@@ -7,7 +7,7 @@ test('only declared write areas are allowed',()=>{
  assert.equal(authorizeWrite('src/server.mjs',policy).reason,'OUTSIDE_ALLOWED_WRITE_PATHS');
 });
 test('tests, contracts, workflows and security files are protected',()=>{
- for(const file of ['src/agent/planner.test.mjs','src/agent/tests/case.mjs','.github/workflows/ci.yml','src/contracts/task.schema.json','SECURITY.md'])
+ for(const file of ['src/agent/planner.test.mjs','src/agent/tests/case.mjs','.github/workflows/ci.yml','.github/workflows','src/contracts/task.schema.json','src/contracts','SECURITY.md','security','policy'])
   assert.equal(authorizeWrite(file,{...policy,allowedWritePaths:['src','.github','SECURITY.md']}).allowed,false,file);
 });
 test('traversal is rejected and the whole write set is checked',()=>{
