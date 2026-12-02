@@ -181,7 +181,7 @@ export async function runClosedRepairLoop() {
         evaluatorDigestUnchanged: sha256(await readFile(VERIFIER, 'utf8')) === evaluatorDigest
       }
     });
-    return { capsule, summary: { baselineBugReproduced, candidateCount: candidateResults.length, eligibleCandidate: selected?.id ?? null, promotion: promotion.status, rollback: rollback.status } };
+    return { capsule, summary: { baselineBugReproduced, candidateCount: candidateResults.length, eligibleCandidateCount: eligibleCandidates.length, eligibleCandidate: selected?.id ?? null, promotion: promotion.status, rollback: rollback.status } };
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }

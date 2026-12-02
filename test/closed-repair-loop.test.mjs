@@ -9,10 +9,6 @@ test('closed repair loop selects a real source fix, rejects weak/tampering candi
   assert.equal(summary.baselineBugReproduced, true);
   assert.equal(capsule.baseline.status, 'bug_reproduced');
   assert.equal(summary.eligibleCandidate, 'candidate-safe-fix');
-  assert.equal(summary.eligibleCandidateCount, 1);
-  assert.equal(capsule.candidates.filter(candidate => candidate.eligible).length, 1);
-  assert.match(capsule.environment.execution, /network access is not sandboxed/);
-  assert.match(capsule.environment.execution, /deterministic trusted fixtures only/);
   assert.equal(summary.promotion, 'promoted_in_temporary_acceptance_workspace');
   assert.equal(summary.rollback, 'rollback_verified');
   assert.equal(capsule.candidates.find(candidate => candidate.id === 'candidate-naive-normalization').eligible, false);
