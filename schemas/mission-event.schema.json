@@ -6,6 +6,20 @@
   "additionalProperties": false,
   "required": ["schema", "eventId", "actor", "correlationId", "causationId", "idempotencyKey", "missionId", "projectId", "type", "seq", "expectedVersion", "occurredAt", "payload"],
   "properties": {
+    "schema": { "const": "nyaninja/mission-event/v1" },
+    "eventId": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["owner", "operator", "capability", "system"] },
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    },
+    "correlationId": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "causationId": { "type": ["string", "null"], "maxLength": 160 },
+    "idempotencyKey": { "type": ["string", "null"], "maxLength": 160 },
     "missionId": { "type": "string", "minLength": 1, "maxLength": 128 },
     "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
     "type": {
