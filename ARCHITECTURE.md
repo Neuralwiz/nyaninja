@@ -19,3 +19,7 @@ Build and test one vertical slice at a time. Avoid placeholder directories, dupl
 ## Implemented orchestration slice
 
 `src/core/agent-loop.mjs` provides a provider-neutral bounded loop. `ToolRegistry` is the explicit tool surface; `authorizeTool` is mandatory; external-risk actions are held for approval; and `answerPolicy` must validate final prose against the current run's receipts, with one no-tool repair attempt. Exact tool arguments receive deterministic idempotency keys. A tool timeout is recorded as `unknown`, and that action is not automatically repeated. `RunJournal` appends sequence-numbered SHA-256 chained receipts and can hydrate/verify a compatible store. The included store is currently in-memory; durable DO persistence and the actual model/tool adapters remain future integration work.
+
+## Evidence ledger boundary
+
+`src/core/evidence-ledger.mjs` appends typed evidence through the existing `RunJournal`; it does not own storage, sequence allocation or a second event history. Optional HMAC-SHA256 proves possession of a shared key only. Journal integrity, MAC verification, semantic validity and evidence sufficiency remain separate fields. Experiment 001 records its trace digests through this adapter. The current store is still in-memory, and the ledger is not a release authorization mechanism.
