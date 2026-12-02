@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {runAgent,memoryIdempotencyStore,runPolicy} from '../src/core/agent-loop.mjs';
+import {RunJournal,memoryJournalStore} from '../src/core/journal.mjs';
+import {ToolRegistry} from '../src/core/tool-registry.mjs';
+const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
+const allow=async()=>({allowed:true});
+test('agent runs a typed tool, journals it and validates final answer',async()=>{
+ const registry=new ToolRegistry().register({name:'read_file',description:'Read project file',risk:'read',execute:async({path})=>({text:'hello '+path})});
+ let calls=0;
+ const model={complete:async()=>{calls++;return calls===1?{kind:'tool_calls',calls:[{name:'read_file',arguments:{path:'README.md'}}]}:{kind:'final',text:'I read the README.'};}};
+ const result=await runAgent({runId:'run-1',goal:'Read the README',model,registry,authorizeTool:allow,answerPolicy});
+ assert.equal(result.status,'completed'); assert.equal(result.receipts.filter(x=>x.kind==='tool'&&x.status==='ok').length,1); assert.equal(await result.journal.verify(),true);
+});
+test('external tools are held for approval and never executed by the loop',async()=>{
+ let executed=false; const registry=new ToolRegistry().register({name:'publish_site',description:'Publish',risk:'external',execute:async()=>{executed=true;}});
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:'publish_site',arguments:{target:'production'}}]})};
+ const result=await runAgent({runId:'run-2',goal:'Publish',model,registry,authorizeTool:allow,answerPolicy});
+ assert.equal(result.status,'awaiting_approval'); assert.equal(executed,false);
+});
+test('policy-denied tools are blocked without execution',async()=>{
+ let executed=false; const registry=new ToolRegistry().register({name:'delete_data',description:'Delete',risk:'write',execute:async()=>{executed=true;}});
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:'delete_data',arguments:{id:'x'}}]})};
+ const result=await runAgent({runId:'run-3',goal:'Delete',model,registry,authorizeTool:async()=>({allowed:false,reason:'DENIED'}),answerPolicy,policy:runPolicy({maxSteps:1})});
+ assert.equal(executed,false); assert.ok(result.receipts.some(x=>x.status==='blocked'));
+});
+test('same run and exact arguments are idempotent across resumed attempts',async()=>{
+ let executions=0; const registry=new ToolRegistry().register({name:'read_data',description:'Read',risk:'read',execute:async()=>{executions++;return {value:1};}});
+ const store=memoryIdempotencyStore(),model={complete:async()=>({kind:'tool_calls',calls:[{name:'read_data',arguments:{id:1}}]})};
+ await runAgent({runId:'run-4',goal:'Read',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy:runPolicy({maxSteps:1})});
+ const result=await runAgent({runId:'run-4',goal:'Read again',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy:runPolicy({maxSteps:1})});
+ assert.equal(executions,1); assert.ok(result.receipts.some(x=>x.status==='duplicate'));
+});
+test('answer policy retries once without tools and checks the revised answer',async()=>{
+ const registry=new ToolRegistry(); let modelCalls=0,validationCalls=0;
+ const model={complete:async({tools})=>{modelCalls++;if(modelCalls===1)return {kind:'final',text:'I deployed it.'};assert.deepEqual(tools,[]);return {kind:'final',text:'I did not deploy it.'};}};
+ const guard={validate:async text=>{validationCalls++;return {ok:text.includes('did not')};},strip:async()=>'Only verified facts are available.'};
+ const result=await runAgent({runId:'run-5',goal:'Deploy',model,registry,authorizeTool:allow,answerPolicy:guard});
+ assert.equal(modelCalls,2);assert.equal(validationCalls,2);assert.equal(result.status,'completed_with_caveat');assert.equal(result.answer,'I did not deploy it.');
+});
+test('journal hydrates and verifies persisted hash chain',async()=>{
+ const store=memoryJournalStore(),first=new RunJournal({runId:'run-journal',store});
+ await first.append({kind:'tool',name:'read',status:'ok',input:{file:'a'},output:{bytes:1}});
+ await first.append({kind:'model',name:'complete',status:'ok'});
+ const resumed=await new RunJournal({runId:'run-journal',store}).hydrate();
+ assert.equal(resumed.entries.length,2);assert.equal(await resumed.verify(),true);
+ await resumed.append({kind:'tool',name:'read',status:'ok'});assert.equal(await resumed.verify(),true);
+});
+test('tool timeout is recorded unknown and is not blindly retried',async()=>{
+ let executions=0;const registry=new ToolRegistry().register({name:'slow_read',description:'Slow read',risk:'read',execute:async()=>{
+  executions++;await new Promise(resolve=>setTimeout(resolve,30));return {value:'late'};
+ }});
+ const store=memoryIdempotencyStore(),model={complete:async()=>({kind:'tool_calls',calls:[{name:'slow_read',arguments:{id:'one'}}]})};
+ const policy=runPolicy({maxSteps:1,toolTimeoutMs:5});
+ await runAgent({runId:'run-timeout',goal:'Read slowly',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
+ const second=await runAgent({runId:'run-timeout',goal:'Retry read',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
+ assert.equal(executions,1);assert.ok(second.receipts.some(x=>x.status==='unknown'));
+});

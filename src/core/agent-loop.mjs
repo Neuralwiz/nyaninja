@@ -1,0 +1,113 @@
+import {createHash} from 'node:crypto';
+import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
+import {isPlainObject} from './tool-registry.mjs';
+const digest=value=>createHash('sha256').update(value).digest('hex');
+const bounded=(value,limit=12000)=>{
+ let text; try{text=JSON.stringify(boundedPayload(value,limit));}catch{text='[unserializable output]';}
+ return text.length>limit?text.slice(0,limit)+'…[truncated]':text;
+};
+async function withTimeout(task,timeoutMs,code) {
+ const controller=new AbortController(); let timer;
+ const work=Promise.resolve().then(()=>task(controller.signal));
+ const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(code));},timeoutMs);});
+ try{return await Promise.race([work,timeout]);}finally{clearTimeout(timer);}
+}
+export function memoryIdempotencyStore() {
+ const rows=new Map();
+ return {
+  async get(key){return rows.has(key)?structuredClone(rows.get(key)):null;},
+  async create(key,value){if(rows.has(key))throw new Error('IDEMPOTENCY_ALREADY_EXISTS');rows.set(key,structuredClone(value));},
+  async update(key,value){if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');rows.set(key,structuredClone(value));}
+ };
+}
+export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,toolTimeoutMs=30000,maxToolInputChars=16000}={}) {
+ return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,toolTimeoutMs,maxToolInputChars};
+}
+/**
+ * Provider-neutral think → tool → verify → continue loop.
+ * Model, authorization and answer-truth adapters are mandatory. External tools are held for approval.
+ */
+export async function runAgent({
+ runId,goal,history=[],model,registry,authorizeTool,answerPolicy,
+ journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now()
+}={}) {
+ if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
+ if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
+    typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
+ const started=now(),messages=[...history,{role:'user',content:goal}],allReceipts=[]; let toolCalls=0;
+ const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
+ for(let step=1;step<=policy.maxSteps;step++) {
+  if(now()-started>policy.maxRunMs)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
+  const modelStartedAt=new Date(now()).toISOString(); let response;
+  try {
+   response=await withTimeout(signal=>model.complete({runId,step,messages,tools:registry.listForModel(),signal}),policy.modelTimeoutMs,'MODEL_TIMEOUT');
+  } catch(error) {
+   await record({kind:'model',name:'complete',status:'failed',input:{step},output:{error:String(error?.message||error).slice(0,500)},startedAt:modelStartedAt});
+   return {status:'failed',reason:'MODEL_CALL_FAILED',receipts:allReceipts,journal};
+  }
+  await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid'},startedAt:modelStartedAt});
+  if(response?.kind==='final'&&typeof response.text==='string') {
+   let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
+   if(first?.ok)return {status:'completed',answer:response.text,receipts:allReceipts,journal};
+   const repair=await withTimeout(signal=>model.complete({
+    runId,step,messages:[...messages,{role:'assistant',content:response.text},
+     {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Violations: '+bounded(first?.violations||[])}],
+    tools:[],signal
+   }),policy.modelTimeoutMs,'MODEL_TIMEOUT');
+   const candidate=repair?.kind==='final'&&typeof repair.text==='string'?repair.text:'';
+   let second={ok:false}; if(candidate){try{second=await answerPolicy.validate(candidate,allReceipts);}catch{second={ok:false,violations:['ANSWER_POLICY_FAILED']};}}
+   let safeAnswer=candidate||response.text;
+   if(!second?.ok){try{safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,second?.violations||first?.violations||[]);}catch{safeAnswer='Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.';}}
+   return {status:'completed_with_caveat',answer:String(safeAnswer||'Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.'),receipts:allReceipts,journal};
+  }
+  if(response?.kind!=='tool_calls'||!Array.isArray(response.calls)||response.calls.length>policy.maxCallsPerStep) {
+   await record({kind:'model',name:'protocol',status:'blocked',input:{step},output:{reason:'MODEL_RESPONSE_INVALID'}});
+   return {status:'blocked',reason:'MODEL_RESPONSE_INVALID',receipts:allReceipts,journal};
+  }
+  for(const call of response.calls) {
+   toolCalls++; if(toolCalls>policy.maxToolCalls)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
+   const tool=registry.get(call?.name);
+   if(!tool||!isPlainObject(call?.arguments)) {
+    const receipt=await record({kind:'tool',name:String(call?.name||'unknown'),status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_NOT_AVAILABLE_OR_ARGUMENTS_INVALID'}});
+    messages.push({role:'tool',name:String(call?.name||'unknown'),content:bounded({status:'blocked',receipt:receipt.id})}); continue;
+   }
+   const serializedArguments=canonicalJson(call.arguments);
+   if(serializedArguments.length>policy.maxToolInputChars) {
+    const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:{bytes:serializedArguments.length},output:{reason:'TOOL_INPUT_TOO_LARGE'}});
+    messages.push({role:'tool',name:tool.name,content:bounded({status:'blocked',receipt:receipt.id})}); continue;
+   }
+   const key='act_'+digest(runId+':'+tool.name+':'+serializedArguments).slice(0,32),prior=await idempotency.get(key);
+   if(prior) {
+    const receipt=await record({kind:'tool',name:tool.name,status:prior.status==='completed'?'duplicate':'unknown',input:call.arguments,output:{idempotencyKey:key,priorStatus:prior.status}});
+    messages.push({role:'tool',name:tool.name,content:bounded({status:receipt.status,receipt:receipt.id})}); continue;
+   }
+   let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,risk:tool.risk},arguments:call.arguments});}
+   catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
+   if(!decision?.allowed||tool.risk==='external'||decision?.requiresApproval) {
+    const status=decision?.allowed?'awaiting_approval':'blocked';
+    await idempotency.create(key,{status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED'),idempotencyKey:key}});
+    messages.push({role:'tool',name:tool.name,content:bounded({status,receipt:receipt.id})});
+    if(status==='awaiting_approval')return {status,pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id},receipts:allReceipts,journal};
+    continue;
+   }
+   // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
+   await idempotency.create(key,{status:'started',tool:tool.name,arguments:call.arguments});
+   const toolStartedAt=new Date(now()).toISOString(),controller=new AbortController(); let timer;
+   const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal}));
+   const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('TOOL_TIMEOUT_UNKNOWN'));},policy.toolTimeoutMs);});
+   try {
+    const output=await Promise.race([execution,timed]); clearTimeout(timer);
+    await idempotency.update(key,{status:'completed',tool:tool.name,arguments:call.arguments,output});
+    const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output,startedAt:toolStartedAt});
+    messages.push({role:'tool',name:tool.name,content:bounded({output,receipt:receipt.id})});
+   } catch(error) {
+    clearTimeout(timer); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':'failed';
+    await idempotency.update(key,{status,tool:tool.name,arguments:call.arguments});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:String(error?.message||error).slice(0,500),idempotencyKey:key},startedAt:toolStartedAt});
+    messages.push({role:'tool',name:tool.name,content:bounded({status,receipt:receipt.id})});
+   }
+  }
+ }
+ return {status:'blocked',reason:'STEP_BUDGET',receipts:allReceipts,journal};
+}

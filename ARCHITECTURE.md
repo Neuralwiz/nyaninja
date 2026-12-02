@@ -14,3 +14,8 @@ A candidate starts from a recorded baseline. Candidate write paths are technical
 
 ## Incremental implementation
 Build and test one vertical slice at a time. Avoid placeholder directories, duplicate registries, parallel job engines and broad dependencies until a demonstrated requirement justifies them.
+
+
+## Implemented orchestration slice
+
+`src/core/agent-loop.mjs` provides a provider-neutral bounded loop. `ToolRegistry` is the explicit tool surface; `authorizeTool` is mandatory; external-risk actions are held for approval; and `answerPolicy` must validate final prose against the current run's receipts, with one no-tool repair attempt. Exact tool arguments receive deterministic idempotency keys. A tool timeout is recorded as `unknown`, and that action is not automatically repeated. `RunJournal` appends sequence-numbered SHA-256 chained receipts and can hydrate/verify a compatible store. The included store is currently in-memory; durable DO persistence and the actual model/tool adapters remain future integration work.
