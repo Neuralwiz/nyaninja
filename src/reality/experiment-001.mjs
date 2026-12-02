@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { minimizeCounterexample } from './counterexample-minimizer.mjs';
 import { createWorld, runScenario, snapshotWorld, restoreWorld, worldDigest } from './deterministic-world.mjs';
 
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -14,14 +15,22 @@ function replay(actions, config) {
 }
 
 export function runExperiment001({ seed = 17 } = {}) {
-  const baseline = replay(exploitActions, { seed, strategy: 'rush', ignitionRule: 'legacy' });
+  const counterexample = minimizeCounterexample({
+    actions: exploitActions,
+    reproduces: actions => {
+      const result = replay(actions, { seed, strategy: 'rush', ignitionRule: 'legacy' });
+      return result.finalState.boss.health === 0 && result.finalState.events.filter(e => e.type === 'oil_ignited').length >= 3;
+    }
+  });
+  const baselineActions = counterexample.status === 'minimized' ? counterexample.actions : exploitActions;
+  const baseline = replay(baselineActions, { seed, strategy: 'rush', ignitionRule: 'legacy' });
   const exploitFound = baseline.finalState.boss.health === 0 && baseline.finalState.events.filter(e => e.type === 'oil_ignited').length >= 3;
   const candidates = [
     { id: 'candidate-edge-trigger', strategy: 'rush', ignitionRule: 'edge-triggered' },
     { id: 'candidate-sidestep', strategy: 'sidestep', ignitionRule: 'edge-triggered' },
     { id: 'candidate-guard', strategy: 'guard', ignitionRule: 'edge-triggered' }
   ].map(candidate => {
-    const exploitReplay = replay(exploitActions, { seed, strategy: candidate.strategy, ignitionRule: candidate.ignitionRule });
+    const exploitReplay = replay(baselineActions, { seed, strategy: candidate.strategy, ignitionRule: candidate.ignitionRule });
     const holdout = replay([
       { type: 'wait' }, { type: 'wait' }, { type: 'strike' }, { type: 'strike' },
       { type: 'wait' }, { type: 'strike' }, { type: 'strike' }, { type: 'strike' },
@@ -56,6 +65,15 @@ export function runExperiment001({ seed = 17 } = {}) {
       repeatedIgnitions: baseline.finalState.events.filter(e => e.type === 'oil_ignited').length,
       traceDigest: baseline.traceDigest,
       stateDigest: baselineDigest
+    },
+    counterexample: {
+      status: counterexample.status,
+      minimality: counterexample.minimality,
+      originalActionCount: exploitActions.length,
+      minimizedActionCount: baselineActions.length,
+      evaluations: counterexample.evaluations,
+      actionDigest: digest(baselineActions),
+      actions: baselineActions
     },
     candidates,
     promotion: promoted ? {
