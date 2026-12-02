@@ -11,8 +11,8 @@ const MAX_WORKSPACE_BYTES = 12 * 1024 * 1024;
 const MAX_WORKSPACE_FILES = 500;
 const MAX_INSPECT_FILES = 80;
 const MAX_CANDIDATES = 6;
-const SENSITIVE_PATH = /(^|\\/)(?:\\.env(?:\\..*)?|\\.npmrc|\\.pypirc|\\.netrc|credentials?|secrets?|id_rsa|id_ed25519|authorized_keys|known_hosts|\\.ssh|\\.aws|\\.azure)(?:\\/|$)|\\.(?:pem|key|p12|pfx)$/i;
-const GENERATED_PATH = /(^|\\/)(?:node_modules|\\.git|\\.wrangler|\\.next|coverage|dist|build|\\.cache)(?:\\/|$)/i;
+const SENSITIVE_PATH = /(^|\/)(?:\.env(?:\..*)?|\.npmrc|\.pypirc|\.netrc|credentials?|secrets?|id_rsa|id_ed25519|authorized_keys|known_hosts|\.ssh|\.aws|\.azure)(?:\/|$)|\.(?:pem|key|p12|pfx)$/i;
+const GENERATED_PATH = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(?:\/|$)/i;
 
 async function readProjectFile(root, projectPath) {
   const normalized = normalizeProjectPath(projectPath);

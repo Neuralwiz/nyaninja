@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nyaninja.invalid/schemas/pattern-card.schema.json",
+  "title": "NyaNinja Pattern Card",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "patternId", "type", "title", "purpose", "mechanism", "invariants", "targetEngine", "falsificationTest", "blastRadius", "state"],
+  "properties": {
+    "schema": { "const": "nyaninja/pattern-card/v1" },
+    "patternId": { "type": "string", "pattern": "^pat_[A-Za-z0-9-]+$" },
+    "type": { "enum": ["primitive", "pattern", "pattern_system", "meta_pattern"] },
+    "title": { "type": "string", "minLength": 1, "maxLength": 180 },
+    "purpose": { "type": "string", "minLength": 1, "maxLength": 1200 },
+    "mechanism": { "type": "string", "minLength": 1, "maxLength": 2400 },
+    "invariants": { "type": "array", "minItems": 1, "maxItems": 24, "items": { "type": "string", "minLength": 1, "maxLength": 240 } },
+    "preconditions": { "type": "array", "maxItems": 24, "items": { "type": "string" } },
+    "targetEngine": { "type": "string", "minLength": 1, "maxLength": 120 },
+    "applicability": { "type": "array", "maxItems": 24, "items": { "type": "string" } },
+    "falsificationTest": { "type": "string", "minLength": 1, "maxLength": 1200 },
+    "blastRadius": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "tradeoffs": { "type": "array", "maxItems": 24, "items": { "type": "string" } },
+    "composition": { "type": "array", "items": { "type": "string" } },
+    "sourceObservationIds": { "type": "array", "items": { "type": "string" } },
+    "state": { "const": "candidate" }
+  }
+}
