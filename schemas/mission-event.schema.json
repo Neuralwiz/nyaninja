@@ -4,7 +4,7 @@
   "title": "NyaNinja Mission Event",
   "type": "object",
   "additionalProperties": false,
-  "required": ["missionId", "projectId", "type", "seq", "expectedVersion", "occurredAt", "payload"],
+  "required": ["schema", "eventId", "actor", "correlationId", "causationId", "idempotencyKey", "missionId", "projectId", "type", "seq", "expectedVersion", "occurredAt", "payload"],
   "properties": {
     "missionId": { "type": "string", "minLength": 1, "maxLength": 128 },
     "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
