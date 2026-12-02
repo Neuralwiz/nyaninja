@@ -27,6 +27,16 @@ test('legacy repeated ignition exposes the seeded oil-fire exploit', () => {
   assert.equal(state.outcome, 'boss_defeated');
 });
 
+test('single-use oil ignition prevents re-ignition after the fire cooldown', () => {
+  let state = createWorld({ seed: 17, ignitionRule: 'single-use' });
+  for (let cycle = 0; cycle < 4; cycle++) {
+    state = stepWorld(state, { type: 'ignite' });
+    for (let wait = 0; wait < 3; wait++) state = stepWorld(state, { type: 'wait' });
+  }
+  assert.ok(state.boss.health > 0);
+  assert.equal(state.arena.oilConsumed, true);
+});
+
 test('edge-triggered ignition prevents repeat-trigger damage', () => {
   let state = createWorld({ seed: 17, ignitionRule: 'edge-triggered' });
   for (let i = 0; i < 5; i++) state = stepWorld(state, { type: 'ignite' });
@@ -41,11 +51,17 @@ test('Experiment 001 discovers, replays, challenges and selects a verified candi
   assert.equal(result.counterexample.status, 'minimized');
   assert.equal(result.counterexample.minimality, 'one_minimal');
   assert.equal(result.counterexample.minimizedActionCount, 3);
-  assert.equal(result.candidates.length, 3);
+  assert.equal(result.candidates.length, 4);
+  assert.ok(result.adversarialLoop.scenariosEvaluated >= 3);
+  assert.ok(result.adversarialLoop.remainingGaps.some(gap => gap.candidateId === 'candidate-edge-trigger'));
+  assert.equal(result.candidates.find(c => c.id === 'candidate-edge-trigger').checks.adversarial_suite.status, 'failed');
+  assert.equal(result.candidates.find(c => c.id === 'candidate-single-use-oil').eligible, true);
   assert.ok(result.candidates.every(c => c.checks.deterministic_replay.status === 'passed'));
   assert.ok(result.candidates.some(c => c.eligible));
-  assert.equal(result.promotion.status, 'candidate_selected');
-  assert.equal(result.promotion.rollback.verification, 'not_run');
+  assert.equal(result.promotion.status, 'promoted_and_rollback_verified');
+  assert.equal(result.promotion.promotedVerified, true);
+  assert.equal(result.promotion.rollback.verification, 'passed');
+  assert.equal(result.promotion.storage, 'volatile_memory_reference_adapter');
 });
 
 test('candidate evaluation cannot claim promotion when the exploit is not reproduced', () => {
