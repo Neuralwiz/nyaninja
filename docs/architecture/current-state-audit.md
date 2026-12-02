@@ -11,7 +11,7 @@ This is a source review, not a fresh execution of the test suite.
 | Explicit tool registry | src/core/tool-registry.mjs | Partial |
 | In-memory run journal with sequence and SHA-256 chain | src/core/journal.mjs | Partial |
 | In-memory idempotency store | src/core/agent-loop.mjs | Partial |
-| Approval hold for external-risk tools | src/core/agent-loop.mjs | Partial |
+| Approval hold for external-risk tools | src/core/agent-loop.mjs | Partial |\n| Pure mission state reducer | src/core/mission-state.mjs | Implemented projection logic; no durable store |
 | Bounded loop, tool-call and timeout policy | src/core/agent-loop.mjs | Partial |
 | Repository genome inventory script | scripts/genome-scan.mjs | Implemented as local inventory utility |
 | Source tree integrity manifest | src/integrity/, scripts/integrity.mjs | Partial; local filesystem utility |
@@ -23,7 +23,7 @@ This is a source review, not a fresh execution of the test suite.
 - Durable Cloudflare Durable Object persistence for mission, journal and idempotency state.
 - Atomic sequence allocation and append-if-absent across concurrent isolates.
 - Project repository adapter and safe file-edit tools.
-- Durable mission state machine, resume, pause, cancellation and user-message append.
+- Durable mission event store, cross-worker sequence allocation, resume recovery and cancellation reconciliation (pure reducer exists, persistence does not).
 - Durable project write leases and fencing tokens.
 - Tool input validation against a real JSON Schema implementation.
 - Capability permits bound to exact action payloads and atomically consumed by executors.
