@@ -12,7 +12,7 @@ export const MISSION_TERMINAL_STATES = Object.freeze([...TERMINAL]);
 export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.accepted', 'mission.understanding_started', 'mission.plan_committed',
   'mission.execution_started', 'mission.verification_started', 'mission.completed',
-  'mission.input_required', 'mission.approval_required', 'mission.approval_granted',
+  'mission.input_required', 'mission.input_satisfied', 'mission.approval_required', 'mission.approval_granted',
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
@@ -110,6 +110,13 @@ export function reduceMission(current, event) {
       resumeState = state;
       state = 'waiting_for_input';
       break;
+    case 'mission.input_satisfied':
+      if (state !== 'waiting_for_input' || !resumeState) fail('MISSION_TRANSITION_DENIED');
+      requirePayloadString(payload, 'messageId', 256);
+      state = resumeState;
+      resumeState = null;
+      waitingReason = null;
+      break;
     case 'mission.approval_required':
       if (!['planned', 'executing', 'verifying'].includes(state)) fail('MISSION_TRANSITION_DENIED');
       waitingReason = requirePayloadString(payload, 'reason', 1000);
@@ -132,9 +139,7 @@ export function reduceMission(current, event) {
       break;
     case 'mission.pause_requested':
       if (!RESUMABLE.has(state)) fail('MISSION_TRANSITION_DENIED');
-      resumeState = state === 'waiting_for_input' || state === 'waiting_for_approval'
-        ? current.resumeState
-        : state;
+      resumeState = state;
       state = 'paused';
       break;
     case 'mission.resume_requested':
