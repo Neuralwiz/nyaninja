@@ -63,7 +63,7 @@ function applyExactEdits(files, edits, policy) {
  */
 export async function runRepairAgent({
   goal, projectRoot, inspectPaths, workspacePaths = inspectPaths, writablePaths,
-  model, executor, evaluator, maxCandidates = 3, signal
+  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null
 } = {}) {
   if (typeof goal !== 'string' || !goal.trim() || !projectRoot || !Array.isArray(inspectPaths) ||
       !Array.isArray(workspacePaths) || !Array.isArray(writablePaths) ||
@@ -196,11 +196,51 @@ export async function runRepairAgent({
       rollback: { status: 'not_run' },
       verificationLearning: { status: 'not_run' }
     });
+    let patternLearning = { status: 'not_connected', observationIds: [] };
+    if (patternEngine != null) {
+      if (typeof patternEngine.recordObservation !== 'function') {
+        patternLearning = { status: 'unavailable', observationIds: [], reason: 'PATTERN_ENGINE_ADAPTER_INVALID' };
+      } else {
+        const observationIds = [];
+        const failures = [];
+        for (const candidate of results) {
+          try {
+            const observation = await patternEngine.recordObservation({
+              domain: 'source-repair',
+              statement: 'Repair candidate ' + candidate.id + ' evaluation=' +
+                String(candidate.evaluation?.status ?? candidate.reason ?? 'not_run') +
+                ', eligible=' + String(candidate.eligible === true),
+              source: {
+                kind: 'change_capsule',
+                id: String(capsule.runId ?? 'unknown') + ':' + candidate.id,
+                digest: capsule.baseline?.sourceSha256 ?? null
+              },
+              payload: {
+                candidateId: candidate.id,
+                eligible: candidate.eligible === true,
+                reason: candidate.reason ?? null,
+                evaluation: candidate.evaluation ?? { status: 'not_run' },
+                candidateFileDigests: candidate.files ?? []
+              }
+            });
+            observationIds.push(observation.id);
+          } catch (error) {
+            failures.push(String(error?.code ?? error?.name ?? 'PATTERN_OBSERVATION_FAILED').slice(0, 120));
+          }
+        }
+        patternLearning = {
+          status: failures.length ? (observationIds.length ? 'partial' : 'unknown') : 'recorded',
+          observationIds,
+          failures
+        };
+      }
+    }
     return {
       status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
       selectedCandidateId: selected?.id ?? null,
       candidates: results,
-      capsule
+      capsule,
+      patternLearning
     };
   } finally {
     await rm(tempRoot, { recursive: true, force: true });

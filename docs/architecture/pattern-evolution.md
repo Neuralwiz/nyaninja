@@ -31,3 +31,12 @@ This is an integration seam, not a claim that a live SubNinja model/provider is 
 - Pattern creation, composition, lineage, outcome gates, retrieval and specialist challenge contracts are implemented as a testable core slice.
 - No automatic background ingestion of chat exports, code repositories, browser evidence or live model-generated abstraction is claimed yet. Those producers must be connected as explicit adapters and must preserve source provenance.
 - Pattern Engine never changes verifier rules, security policy, acceptance tests or release authorization.
+
+
+## Active learning loop
+
+- The repair agent can emit source-bound observations for every candidate evaluation into the shared Pattern Engine. These observations record what actually happened but are not proof and do not automatically create trusted patterns.
+- The discovery adapter can abstract selected observations into structured candidate cards, attach lineage, and invoke SubNinja challengers.
+- The abstraction model and specialist responses are untrusted proposals. They cannot inherit parent proof, modify evaluators, or mark a candidate proven.
+- An independent verifier adapter must validate evidence references, scope and verifier identity before the Pattern Engine accepts a proven_in_scope outcome. Without that adapter, proof promotion is rejected.
+- The current implementation exposes the discovery and evidence-verification seams; live model/provider wiring and durable persistence remain separate integration work.

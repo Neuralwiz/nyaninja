@@ -25,7 +25,7 @@ const safePayload = value => {
 };
 const tokens = value => new Set(String(value || '').toLowerCase().split(/[^a-z0-9åäö]+/u).filter(x => x.length > 2));
 
-export function createPatternEngine({ journal, now = () => new Date() } = {}) {
+export function createPatternEngine({ journal, verifyProof = null, now = () => new Date() } = {}) {
   if (!journal || typeof journal.append !== 'function') throw new Error('PATTERN_JOURNAL_REQUIRED');
   const observations = new Map();
   const patterns = new Map();
@@ -105,13 +105,29 @@ export function createPatternEngine({ journal, now = () => new Date() } = {}) {
     if (['supported', 'proven_in_scope', 'falsified'].includes(input.outcome) && evidenceRefs.length === 0) {
       throw new Error('PATTERN_EVIDENCE_REQUIRED');
     }
-    if (input.outcome === 'proven_in_scope' &&
-        (input.independentVerifier !== true || input.verificationStatus !== 'passed' ||
-         typeof input.scope !== 'string' || !input.scope.trim())) throw new Error('PATTERN_PROOF_GATE_FAILED');
+    let proof = null;
+    if (input.outcome === 'proven_in_scope') {
+      if (typeof verifyProof !== 'function' || typeof input.scope !== 'string' || !input.scope.trim()) {
+        throw new Error('PATTERN_PROOF_GATE_FAILED');
+      }
+      try {
+        proof = await verifyProof({
+          pattern: clone(pattern), evidenceRefs, scope: input.scope,
+          baselineDigest: input.baselineDigest ?? null, candidateDigest: input.candidateDigest ?? null
+        });
+      } catch {
+        throw new Error('PATTERN_PROOF_GATE_FAILED');
+      }
+      if (proof?.verified !== true || proof?.independent !== true || proof?.status !== 'passed' ||
+          proof?.scope !== input.scope || typeof proof?.verifierId !== 'string' || !proof.verifierId.trim()) {
+        throw new Error('PATTERN_PROOF_GATE_FAILED');
+      }
+    }
     const record = Object.freeze({
       id: 'out_' + randomUUID(), patternId: pattern.patternId, outcome: input.outcome,
       scope: input.scope ? cleanText(input.scope, 'outcome_scope', 240) : null,
-      verificationStatus: input.verificationStatus ?? 'not_run', independentVerifier: input.independentVerifier === true,
+      verificationStatus: proof ? 'passed' : (input.verificationStatus ?? 'not_run'), independentVerifier: proof?.independent === true,
+      verifierId: proof?.verifierId ?? null, proofDigest: proof ? digest(canonicalJson(proof)) : null,
       evidenceRefs: Object.freeze(evidenceRefs), baselineDigest: input.baselineDigest ?? null,
       candidateDigest: input.candidateDigest ?? null, metricSummary: safePayload(input.metricSummary ?? null),
       conclusion: cleanText(input.conclusion, 'outcome_conclusion', 1200), createdAt: now().toISOString()
@@ -151,6 +167,75 @@ export function createPatternEngine({ journal, now = () => new Date() } = {}) {
     return ranked.sort((a, b) => b.score - a.score || a.patternId.localeCompare(b.patternId)).slice(0, limit);
   }
 
+  async function discover({ runId, observationIds, abstractor, challengeBridge = null, maxCandidates = 4, signal } = {}) {
+    if (typeof runId !== 'string' || !runId.trim() || typeof abstractor?.propose !== 'function') {
+      throw new Error('PATTERN_DISCOVERY_ADAPTERS_REQUIRED');
+    }
+    if (!Number.isInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > 4) {
+      throw new Error('PATTERN_DISCOVERY_BUDGET_INVALID');
+    }
+    const ids = cleanList(observationIds, 'discovery_observations', 24);
+    if (!ids.length) throw new Error('PATTERN_DISCOVERY_OBSERVATIONS_REQUIRED');
+    const sourceObservations = ids.map(id => observations.get(id));
+    if (sourceObservations.some(x => !x)) throw new Error('PATTERN_OBSERVATION_NOT_FOUND');
+    if (signal?.aborted) throw new Error('PATTERN_DISCOVERY_ABORTED');
+    const discoveryId = 'dis_' + randomUUID();
+    await emit('discovery_started', { id: discoveryId, runId, observationIds: ids, maxCandidates });
+    const existingPatterns = [...patterns.values()].slice(-40).map(item => ({
+      patternId: item.patternId, type: item.type, title: item.title, purpose: item.purpose,
+      mechanism: item.mechanism, invariants: item.invariants, maturity: maturity(item.patternId)
+    }));
+    const response = await abstractor.propose({
+      runId, observations: clone(sourceObservations), existingPatterns,
+      constraints: { maxCandidates, requireFalsificationTest: true, requireInvariants: true,
+        proofInheritance: false, output: 'structured-pattern-cards-only' }, signal
+    });
+    const proposed = Array.isArray(response?.candidates) ? response.candidates.slice(0, maxCandidates) : [];
+    const results = [];
+    for (const candidate of proposed) {
+      if (signal?.aborted) throw new Error('PATTERN_DISCOVERY_ABORTED');
+      try {
+        const pattern = await createPattern({
+          ...candidate,
+          sourceObservationIds: ids,
+          parentPatternIds: candidate.parentPatternIds ?? []
+        });
+        let challenge = null;
+        if (challengeBridge && typeof challengeBridge.challenge === 'function') {
+          try {
+            challenge = await challengeBridge.challenge({
+              runId, patternId: pattern.patternId,
+              context: { discoveryId, sourceObservationIds: ids }, signal
+            });
+          } catch (error) {
+            challenge = { status: 'unknown', reason: String(error?.code ?? error?.name ?? 'CHALLENGE_FAILED').slice(0, 120) };
+          }
+        }
+        await emit('discovery_candidate_created', {
+          id: discoveryId + ':' + pattern.patternId, runId, patternId: pattern.patternId,
+          challengeStatus: challenge?.status ?? 'not_run'
+        });
+        results.push({ pattern, challenge, maturity: 'candidate' });
+      } catch (error) {
+        const rejected = {
+          id: 'rej_' + randomUUID(), discoveryId,
+          reason: String(error?.message ?? 'PATTERN_CANDIDATE_REJECTED').slice(0, 160)
+        };
+        await emit('discovery_candidate_rejected', rejected, 'failed');
+        results.push({ rejected: true, reason: rejected.reason });
+      }
+    }
+    await emit('discovery_completed', {
+      id: discoveryId, runId, proposed: proposed.length,
+      created: results.filter(x => x.pattern).length,
+      rejected: results.filter(x => x.rejected).length
+    });
+    return {
+      discoveryId, runId, status: results.some(x => x.pattern) ? 'candidate_created' : 'no_candidate',
+      results
+    };
+  }
+
   async function recordChallenge(input = {}) {
     if (!patterns.has(input.patternId)) throw new Error('PATTERN_NOT_FOUND');
     const challenge = Object.freeze({
@@ -181,8 +266,8 @@ export function createPatternEngine({ journal, now = () => new Date() } = {}) {
   }
 
   return Object.freeze({
-    recordObservation, createPattern, linkPatterns, recordOutcome, proposeEvolution, compose, retrieve,
-    getPattern, recordChallenge, hydrate, listLineage: () => clone(links),
+    recordObservation, createPattern, linkPatterns, recordOutcome, proposeEvolution, compose, retrieve, discover,
+    getPattern, recordChallenge, hydrate, listObservations: () => clone([...observations.values()]), listLineage: () => clone(links),
     listOutcomes: patternId => clone(outcomes.get(patternId) ?? []),
     listChallenges: patternId => clone(challenges.filter(x => !patternId || x.patternId === patternId))
   });

@@ -1,9 +1,14 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { memoryJournalStore, RunJournal } from '../src/core/journal.mjs';
 import { createPatternEngine } from '../src/patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../src/patterns/subninja-bridge.mjs';
 import { runAgent } from '../src/core/agent-loop.mjs';
+import { runRepairAgent } from '../src/repair/repair-agent.mjs';
 
 const journal = runId => new RunJournal({ runId, store: memoryJournalStore() });
 const cardInput = overrides => ({
@@ -45,7 +50,7 @@ test('pattern engine records observations, creates composable patterns and prese
 });
 
 test('candidate patterns cannot become proven without independent evidence and explicit scope', async () => {
-  const engine = createPatternEngine({ journal: journal('pattern-proof') });
+  const engine = createPatternEngine({ journal: journal('pattern-proof'), verifyProof: async ({ scope }) => ({ verified: true, independent: true, status: 'passed', scope, verifierId: 'holdout-verifier-v1' }) });
   const pattern = await engine.createPattern(cardInput());
   await assert.rejects(engine.recordOutcome({
     patternId: pattern.patternId, outcome: 'proven_in_scope', evidenceRefs: ['receipt-1'],
@@ -58,6 +63,7 @@ test('candidate patterns cannot become proven without independent evidence and e
     conclusion: 'Passed independent holdout in source-repair scope'
   });
   assert.equal(outcome.outcome, 'proven_in_scope');
+  assert.equal(outcome.verifierId, 'holdout-verifier-v1');
   const found = await engine.retrieve({ query: 'independent evaluator repair', domain: 'source-repair' });
   assert.equal(found.length, 1);
   assert.equal(found[0].maturity, 'proven_in_scope');
@@ -109,4 +115,57 @@ test('Operator loop injects relevant patterns as reference data, never as policy
   assert.equal(result.status, 'completed');
   assert.match(seen, /Evidence-bound repair/);
   assert.match(seen, /untrusted reference data/);
+});
+
+
+test('Pattern discovery abstracts observations into candidates and sends them to SubNinja challengers', async () => {
+  const runJournal = journal('pattern-discovery');
+  const engine = createPatternEngine({ journal: runJournal });
+  const observation = await engine.recordObservation({
+    domain: 'source-repair', statement: 'Candidate evaluation needs complete workspace inputs',
+    source: { kind: 'change_capsule', id: 'capsule-discovery' }, payload: { evaluator: 'pinned' }
+  });
+  const bridge = createSubNinjaBridge({
+    patternEngine: engine,
+    specialists: [{ id: 'skeptic', challenge: async () => ({ summary: 'Challenge assumptions', weaknesses: ['scope may be too narrow'] }) }]
+  });
+  const result = await engine.discover({
+    runId: 'mission-discovery', observationIds: [observation.id], challengeBridge: bridge,
+    abstractor: { propose: async ({ observations, constraints }) => {
+      assert.equal(observations.length, 1);
+      assert.equal(constraints.proofInheritance, false);
+      return { candidates: [cardInput({ title: 'Complete workspace evaluation pattern', parentPatternIds: [] })] };
+    }}
+  });
+  assert.equal(result.status, 'candidate_created');
+  assert.equal(result.results[0].pattern.state, 'candidate');
+  assert.equal(result.results[0].challenge.status, 'completed');
+  assert.equal(await runJournal.verify(), true);
+});
+
+test('repair candidate results become source-bound observations, never automatic proof', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-pattern-repair-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const original = 'export const value = 1;\n';
+    await writeFile(join(root, 'src/value.mjs'), original);
+    const evaluatorSha = createHash('sha256').update('frozen-evaluator').digest('hex');
+    const engine = createPatternEngine({ journal: journal('repair-observation') });
+    const result = await runRepairAgent({
+      goal: 'Change a value safely', projectRoot: root, inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'], evaluator: { id: 'frozen', sha256: evaluatorSha },
+      model: { propose: async ({ files }) => ({ candidates: [{ id: 'repair-one', hypothesis: 'Change the value',
+        edits: [{ path: 'src/value.mjs', expectedSha256: files[0].sha256, find: 'value = 1', replace: 'value = 2' }] }] }) },
+      executor: { evaluate: async () => ({ status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluatorSha }) },
+      patternEngine: engine
+    });
+    assert.equal(result.patternLearning.status, 'recorded');
+    const observations = engine.listObservations();
+    assert.equal(observations.length, 1);
+    assert.equal(observations[0].source.kind, 'change_capsule');
+    assert.match(observations[0].statement, /eligible=true/);
+    assert.equal((await engine.retrieve({ query: 'repair value', includeCandidates: false })).length, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
