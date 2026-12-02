@@ -4,7 +4,6 @@ The next-generation foundation for an autonomous creation and engineering system
 
 This repository is intentionally starting with executable trust and execution foundations—not placeholder agent modules. See `ARCHITECTURE.md` and `SECURITY.md` for the initial design.
 
-
 ## Agent-loop foundation (implemented)
 
 - Provider-neutral `runAgent`: think → typed tool call → execution → receipt → continue.
@@ -24,3 +23,11 @@ This is an executable orchestration core, not yet a deployed agent: no productio
 - Cancellation and ambiguous execution use separate states; ambiguous outcomes require reconciliation.
 
 The reducer is not a durable event store. Atomic persistence, durable leases, cross-worker idempotency, approval permit enforcement and recovery remain unconnected.
+
+## Reality experiment foundation (implemented prototype)
+
+- Seeded discrete arena with snapshot/restore, event traces and deterministic replay.
+- Experiment 001 reproduces a repeated oil-ignition exploit, evaluates three candidate configurations against frozen checks and emits SHA-256 trace/state digests.
+- The concrete arena adapter exposes world creation, actions, observations, scenarios and metrics without prematurely creating six generic adapter frameworks.
+
+Run with `npm run experiment:001`. This is a toy discrete model—not a real physics engine, production game runtime, durable experiment store or verified promotion/rollback system. See [Experiment 001](docs/experiments/experiment-001.md) for scope and limitations.

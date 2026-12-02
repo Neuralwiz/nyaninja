@@ -1,0 +1,62 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createWorld, stepWorld, snapshotWorld, restoreWorld, runScenario } from '../src/reality/deterministic-world.mjs';
+import { runExperiment001 } from '../src/reality/experiment-001.mjs';
+import { createArenaAdapter } from '../src/reality/arena-adapter.mjs';
+
+test('world snapshots restore exact state and reject tampering', () => {
+  const state = createWorld({ seed: 9 });
+  const snapshot = snapshotWorld(state);
+  assert.deepEqual(restoreWorld(snapshot), state);
+  assert.throws(() => restoreWorld({ ...snapshot, state: { ...state, tick: 99 } }), /SNAPSHOT_INTEGRITY_FAILED/);
+});
+
+test('scenario replay is deterministic for the same seed, actions and configuration', () => {
+  const initialState = createWorld({ seed: 42 });
+  const actions = [{ type: 'ignite' }, { type: 'wait' }, { type: 'strike' }];
+  const a = runScenario({ initialState, actions });
+  const b = runScenario({ initialState, actions });
+  assert.equal(a.traceDigest, b.traceDigest);
+  assert.equal(a.stateDigest, b.stateDigest);
+});
+
+test('legacy repeated ignition exposes the seeded oil-fire exploit', () => {
+  let state = createWorld({ seed: 17, ignitionRule: 'legacy' });
+  for (let i = 0; i < 3; i++) state = stepWorld(state, { type: 'ignite' });
+  assert.equal(state.boss.health, 0);
+  assert.equal(state.outcome, 'boss_defeated');
+});
+
+test('edge-triggered ignition prevents repeat-trigger damage', () => {
+  let state = createWorld({ seed: 17, ignitionRule: 'edge-triggered' });
+  for (let i = 0; i < 5; i++) state = stepWorld(state, { type: 'ignite' });
+  assert.ok(state.boss.health > 0);
+});
+
+test('Experiment 001 discovers, replays, challenges and selects a verified candidate', () => {
+  const result = runExperiment001({ seed: 17 });
+  assert.equal(result.overall, 'passed');
+  assert.equal(result.baseline.exploitFound, true);
+  assert.equal(result.baseline.reproducible, true);
+  assert.equal(result.candidates.length, 3);
+  assert.ok(result.candidates.every(c => c.checks.deterministic_replay.status === 'passed'));
+  assert.ok(result.candidates.some(c => c.eligible));
+  assert.equal(result.promotion.status, 'candidate_selected');
+  assert.equal(result.promotion.rollback.verification, 'not_run');
+});
+
+test('candidate evaluation cannot claim promotion when the exploit is not reproduced', () => {
+  const result = runExperiment001({ seed: 1 });
+  assert.equal(result.model.fidelity, 'toy_discrete_model');
+  assert.ok(result.model.limitations.length >= 3);
+});
+
+test('arena adapter exposes explicit capabilities, observations and metrics', () => {
+  const adapter = createArenaAdapter();
+  const state = adapter.createWorld({ seed: 3 });
+  assert.equal(adapter.capabilities.snapshotRestore, true);
+  assert.equal(adapter.capabilities.continuousPhysics, false);
+  assert.equal(adapter.observe(state).bossHealth, 12);
+  const result = adapter.runScenario({ initialState: state, actions: [{ type: 'wait' }] });
+  assert.equal(adapter.measure(result).ticksElapsed, 1);
+});

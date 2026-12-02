@@ -9,6 +9,7 @@
     "test:unit": "node --test test/*.test.mjs",
     "genome:scan": "node scripts/genome-scan.mjs",
     "integrity:write": "node scripts/integrity.mjs write",
-    "integrity:verify": "node scripts/integrity.mjs verify"
+    "integrity:verify": "node scripts/integrity.mjs verify",
+    "experiment:001": "node scripts/run-experiment-001.mjs"
   }
 }
