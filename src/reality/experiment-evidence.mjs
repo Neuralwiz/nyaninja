@@ -5,7 +5,7 @@ import { runExperiment001 } from './experiment-001.mjs';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: 'nyaninja/experiment-001-evaluator/v1',
-  checks: ['exploit_blocked', 'holdout_beatable', 'deterministic_replay'],
+  checks: ['exploit_blocked', 'holdout_beatable', 'deterministic_replay', 'counterexample_one_minimal'],
   promotionRequires: 'all_hard_checks_pass'
 });
 
@@ -21,6 +21,7 @@ export async function runAndRecordExperiment001({ ledger, runId, projectId, miss
   const result = runExperiment001({ seed });
   const references = [
     { kind: 'baseline-trace', id: 'baseline-' + seed, digest: result.baseline.traceDigest },
+    { kind: 'counterexample-action-sequence', id: 'counterexample-' + seed, digest: result.counterexample.actionDigest },
     ...result.candidates.flatMap(candidate => [
       { kind: 'candidate-exploit-trace', id: candidate.id + '-exploit-' + seed, digest: candidate.evidence.exploitTraceDigest },
       { kind: 'candidate-holdout-trace', id: candidate.id + '-holdout-' + seed, digest: candidate.evidence.holdoutTraceDigest }
