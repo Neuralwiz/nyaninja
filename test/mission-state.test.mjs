@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { reduceMission, isMissionTerminal } from '../src/core/mission-state.mjs';
+
+let clock = 0;
+const time = () => new Date(Date.UTC(2026, 0, 1, 0, 0, clock++)).toISOString();
+function event(current, type, payload = {}) {
+  return {
+    missionId: current?.missionId || 'mission-1',
+    projectId: current?.projectId || 'project-1',
+    type,
+    seq: (current?.lastSeq || 0) + 1,
+    expectedVersion: current?.version || 0,
+    occurredAt: time(),
+    payload
+  };
+}
+function start() {
+  return reduceMission(null, event(null, 'mission.accepted', { goal: 'Build a website' }));
+}
+function apply(current, type, payload) {
+  return reduceMission(current, event(current, type, payload));
+}
+function planned() {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  return apply(m, 'mission.plan_committed');
+}
+
+test('mission lifecycle advances only through valid states', () => {
+  let m = planned();
+  assert.equal(m.state, 'planned');
+  m = apply(m, 'mission.execution_started');
+  m = apply(m, 'mission.verification_started');
+  m = apply(m, 'mission.completed');
+  assert.equal(m.state, 'completed');
+  assert.equal(isMissionTerminal(m.state), true);
+  assert.throws(() => apply(m, 'mission.message_received', { message: 'hello' }), /MISSION_TERMINAL/);
+});
+
+test('chat messages append without interrupting an executing mission', () => {
+  let m = apply(planned(), 'mission.execution_started');
+  const before = m.state;
+  m = apply(m, 'mission.message_received', { message: 'What is happening?' });
+  assert.equal(m.state, before);
+  assert.equal(m.messageCount, 1);
+  assert.equal(m.version, 4);
+});
+
+test('pause and resume preserve the prior mission state', () => {
+  let m = apply(planned(), 'mission.execution_started');
+  m = apply(m, 'mission.pause_requested');
+  assert.equal(m.state, 'paused');
+  m = apply(m, 'mission.resume_requested');
+  assert.equal(m.state, 'executing');
+});
+
+test('approval grant resumes only after a permit reference is supplied', () => {
+  let m = apply(planned(), 'mission.approval_required', { reason: 'Production publish' });
+  assert.equal(m.state, 'waiting_for_approval');
+  assert.throws(() => apply(m, 'mission.approval_granted', {}), /permitId/);
+  m = apply(m, 'mission.approval_granted', { permitId: 'permit-123' });
+  assert.equal(m.state, 'planned');
+});
+
+test('approval denial pauses and does not resume the protected action', () => {
+  let m = apply(planned(), 'mission.approval_required', { reason: 'Production publish' });
+  m = apply(m, 'mission.approval_denied', { reason: 'Owner denied' });
+  assert.equal(m.state, 'paused');
+  m = apply(m, 'mission.resume_requested');
+  assert.equal(m.state, 'planned');
+});
+
+test('optimistic version and sequence checks reject stale concurrent events', () => {
+  const m = start();
+  const stale = { ...event(m, 'mission.understanding_started'), expectedVersion: 0 };
+  assert.throws(() => reduceMission(m, stale), /MISSION_VERSION_CONFLICT/);
+  const gap = { ...event(m, 'mission.understanding_started'), seq: 4 };
+  assert.throws(() => reduceMission(m, gap), /MISSION_SEQUENCE_CONFLICT/);
+});
+
+test('ambiguous execution enters reconciliation rather than blind replay', () => {
+  let m = apply(planned(), 'mission.execution_started');
+  m = apply(m, 'mission.reconciliation_required', { reason: 'Worker lost after tool start' });
+  assert.equal(m.state, 'needs_reconciliation');
+  m = apply(m, 'mission.reconciled', { resolvedState: 'paused' });
+  assert.equal(m.state, 'paused');
+});
+
+test('mission cannot be created without its accepted event', () => {
+  assert.throws(() => reduceMission(null, event(null, 'mission.execution_started')), /MISSION_MUST_START_WITH_ACCEPTED/);
+});
