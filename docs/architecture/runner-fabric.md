@@ -29,7 +29,7 @@ A production store adapter must provide:
 - `putIfAbsent(key, value)` with atomic create-if-absent semantics
 - `compareAndSwap(key, expectedVersion, value)` with atomic version checking
 
-The in-memory adapter exists only for tests/local development. A Cloudflare Durable Object can implement this contract as the authoritative per-project/job coordinator; Queue messages should be wake-up hints, not the source of truth. Persist job state and artifact references outside ephemeral runners.
+The in-memory adapter exists only for tests/local development. `src/runner/durable-object-store.mjs` now adapts SQLite-backed Durable Object synchronous KV storage to this contract, using `transactionSync` for atomic create-if-absent and compare-and-swap. It is an adapter, not a deployed Durable Object class or endpoint. A Cloudflare Durable Object should be the authoritative per-project/job coordinator; Queue messages should be wake-up hints, not the source of truth. Persist job state and artifact references outside ephemeral runners.
 
 ## Security boundary
 
