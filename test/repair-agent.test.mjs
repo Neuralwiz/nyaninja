@@ -75,3 +75,85 @@ test('repair agent refuses to run without an independent sandbox executor', asyn
     writablePaths: ['src'], model: { propose: async () => ({ candidates: [] }) },
     evaluator: { id: 'e', sha256: sha('e') } }), /REPAIR_AGENT_ADAPTERS_REQUIRED/);
 });
+
+
+test('repair agent materializes the complete bounded workspace while exposing only inspect files to the model', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-workspace-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    await mkdir(join(root, 'test'), { recursive: true });
+    const source = 'export const value = 1;\n';
+    const packageFile = '{"scripts":{"test":"node --test"}}\n';
+    const testFileContent = "import { value } from '../src/value.mjs';\n";
+    await writeFile(join(root, 'src', 'value.mjs'), source);
+    await writeFile(join(root, 'package.json'), packageFile);
+    await writeFile(join(root, 'test', 'value.test.mjs'), testFileContent);
+    await writeFile(join(root, '.env'), 'TOKEN=must-not-enter-sandbox');
+    const evaluatorSha = sha('workspace-evaluator');
+    let modelPaths;
+    let executorFiles;
+    const result = await runRepairAgent({
+      goal: 'Change the value safely',
+      projectRoot: root,
+      inspectPaths: ['src/value.mjs'],
+      workspacePaths: ['src/value.mjs', 'package.json', 'test/value.test.mjs'],
+      writablePaths: ['src'],
+      evaluator: { id: 'workspace-contract', sha256: evaluatorSha },
+      model: { propose: async ({ files }) => {
+        modelPaths = files.map(file => file.path);
+        return { candidates: [{ id: 'workspace-candidate', hypothesis: 'Change value from 1 to 2', edits: [{
+          path: 'src/value.mjs', expectedSha256: files[0].sha256, find: 'value = 1', replace: 'value = 2'
+        }]}] };
+      }},
+      executor: { evaluate: async ({ workspacePath, candidate }) => {
+        const { readFile: read } = await import('node:fs/promises');
+        executorFiles = {
+          source: await read(join(workspacePath, 'src/value.mjs'), 'utf8'),
+          package: await read(join(workspacePath, 'package.json'), 'utf8'),
+          test: await read(join(workspacePath, 'test/value.test.mjs'), 'utf8'),
+          manifest: candidate.files.map(file => file.path).sort()
+        };
+        return { status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluatorSha };
+      }}
+    });
+    assert.deepEqual(modelPaths, ['src/value.mjs']);
+    assert.equal(executorFiles.source, 'export const value = 2;\n');
+    assert.equal(executorFiles.package, packageFile);
+    assert.equal(executorFiles.test, testFileContent);
+    assert.deepEqual(executorFiles.manifest, ['package.json', 'src/value.mjs', 'test/value.test.mjs']);
+    assert.equal(result.status, 'candidate_selected_pending_review');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repair agent rejects secret and generated paths from the sandbox snapshot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-snapshot-deny-test-'));
+  try {
+    await writeFile(join(root, '.env'), 'TOKEN=secret');
+    await assert.rejects(runRepairAgent({
+      goal: 'Inspect safely', projectRoot: root, inspectPaths: ['.env'], workspacePaths: ['.env'],
+      writablePaths: ['src'], evaluator: { id: 'e', sha256: sha('e') },
+      model: { propose: async () => ({ candidates: [] }) },
+      executor: { evaluate: async () => ({}) }
+    }), /REPAIR_SENSITIVE_PATH_DENIED/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('repair agent records executor failures as unknown instead of treating them as passing', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-unknown-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const source = 'export const value = 1;\n';
+    await writeFile(join(root, 'src/value.mjs'), source);
+    const result = await runRepairAgent({
+      goal: 'Change a value', projectRoot: root, inspectPaths: ['src/value.mjs'], writablePaths: ['src'],
+      evaluator: { id: 'e', sha256: sha('e') },
+      model: { propose: async ({ files }) => ({ candidates: [{ id: 'unknown-run', hypothesis: 'try change', edits: [{
+        path: 'src/value.mjs', expectedSha256: files[0].sha256, find: 'value = 1', replace: 'value = 2'
+      }]}] }) },
+      executor: { evaluate: async () => { throw new Error('container disappeared'); } }
+    });
+    assert.equal(result.candidates[0].evaluation.status, 'unknown');
+    assert.equal(result.candidates[0].eligible, false);
+    assert.equal(result.status, 'no_candidate');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

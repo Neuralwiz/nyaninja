@@ -5,16 +5,28 @@
 ## Contract
 
 1. Read a bounded, explicitly selected project snapshot and hash every file.
-2. Ask the model for falsifiable hypotheses and structured exact-match edits, not shell commands.
-3. Require each edit to bind to the exact baseline file SHA and a unique source substring.
-4. Enforce the executable write-scope policy before creating a candidate workspace. Tests, policy, schemas, workflows and verifier files remain protected.
-5. Create temporary candidate workspaces; never write into the source project during candidate generation.
-6. Delegate execution to a separately trusted sandbox executor. The module has no host-execution fallback and refuses to run without that adapter.
-7. Accept a candidate only when the executor reports completed, exit code zero, tests passed, and the evaluator digest matches the frozen evaluator contract.
-8. Emit a Change Capsule. Selection is explicitly pending review; promotion and rollback remain `not_run` here.
+2. Keep the model's inspection view separate from the evaluator workspace: `inspectPaths` controls what the model sees; `workspacePaths` controls the complete source/test/config tree materialized for evaluation.
+3. Exclude credentials, private keys, generated directories and binary files from the snapshot. The model sees only inspection files; the trusted executor receives the full bounded workspace.
+4. Ask the model for falsifiable hypotheses and structured exact-match edits, not shell commands.
+5. Require each edit to bind to the exact baseline file SHA and a unique source substring.
+6. Enforce the executable write-scope policy before creating a candidate workspace. Tests, policy, schemas, workflows and verifier files remain protected.
+7. Create temporary candidate workspaces containing the full declared snapshot; never write into the source project during candidate generation.
+8. Delegate execution to a separately trusted sandbox executor. The module has no host-execution fallback and refuses to run without that adapter.
+9. Accept a candidate only when the executor reports completed, exit code zero, tests passed, and the evaluator digest matches the frozen evaluator contract. Executor exceptions are recorded as `unknown`, never as passes.
+10. Emit a Change Capsule. Selection is explicitly pending review; promotion and rollback remain `not_run` here.
+
+## Snapshot limits
+
+- Up to 80 model-inspection files and 500 workspace files.
+- 256 KiB per file and 12 MiB total workspace content.
+- Explicit file lists only; no implicit recursive crawl.
+- Secret-bearing paths, generated directories and binary files are rejected.
+- The model receives inspection file contents and hashes, not the full workspace contents. The evaluator receives the workspace path and a digest manifest.
 
 ## Trust boundary
 
-The `executor.evaluate` adapter is security-critical. It must enforce filesystem/process/network/resource limits outside the candidate process and return evidence tied to the immutable evaluator digest. A worktree or temporary directory is not a security sandbox. The current repository does not yet include a connected Cloudflare Sandbox Worker or durable job/artifact store, so no production-grade sandbox is claimed.
+The `executor.evaluate` adapter is security-critical. It must enforce filesystem/process/network/resource limits outside the candidate process and independently verify the materialized file manifest and evaluator digest before running commands. A worktree or temporary directory is not a security sandbox.
 
-The model adapter is also not connected to a live provider in this commit. Unit tests use deterministic fake adapters to verify orchestration and fail-closed behavior. This is a working integration contract, not a claim that NyaNinja now independently reasons with a frontier model.
+The workspace is an explicitly declared file set supplied by the trusted project adapter; this module does not silently crawl a checkout or include ignored/generated files. A real repository adapter must include the complete build/test inputs, while leaving dependencies to be installed in the sandbox from the frozen lockfile.
+
+The model adapter is not connected to a live provider, and the Cloudflare Sandbox Worker/container executor and durable job/artifact store are not connected yet. Unit tests use deterministic fake adapters to verify orchestration and fail-closed behavior. This is a working integration contract, not a claim that NyaNinja already runs autonomous production repairs.

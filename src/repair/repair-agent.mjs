@@ -1,31 +1,43 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve, sep } from 'node:path';
+import { dirname, join, resolve, sep } from 'node:path';
 import { authorizeWriteSet, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { createChangeCapsule, sha256 } from './change-capsule.mjs';
 
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const MAX_FILE_BYTES = 256 * 1024;
+const MAX_WORKSPACE_BYTES = 12 * 1024 * 1024;
+const MAX_WORKSPACE_FILES = 500;
+const MAX_INSPECT_FILES = 80;
+const MAX_CANDIDATES = 6;
+const SENSITIVE_PATH = /(^|\\/)(?:\\.env(?:\\..*)?|\\.npmrc|\\.pypirc|\\.netrc|credentials?|secrets?|id_rsa|id_ed25519|authorized_keys|known_hosts|\\.ssh|\\.aws|\\.azure)(?:\\/|$)|\\.(?:pem|key|p12|pfx)$/i;
+const GENERATED_PATH = /(^|\\/)(?:node_modules|\\.git|\\.wrangler|\\.next|coverage|dist|build|\\.cache)(?:\\/|$)/i;
 
 async function readProjectFile(root, projectPath) {
   const normalized = normalizeProjectPath(projectPath);
+  if (SENSITIVE_PATH.test(normalized)) throw new Error('REPAIR_SENSITIVE_PATH_DENIED');
+  if (GENERATED_PATH.test(normalized)) throw new Error('REPAIR_GENERATED_PATH_DENIED');
   const absolute = resolve(root, normalized);
   const actual = await realpath(absolute);
   if (!inside(root, actual)) throw new Error('REPAIR_READ_SYMLINK_ESCAPE');
   const bytes = await readFile(actual);
   if (bytes.length > MAX_FILE_BYTES) throw new Error('REPAIR_FILE_TOO_LARGE');
+  if (bytes.includes(0)) throw new Error('REPAIR_BINARY_FILE_DENIED');
   return { path: normalized, content: bytes.toString('utf8'), sha256: sha256(bytes) };
 }
 
 function applyExactEdits(files, edits, policy) {
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 12) throw new Error('REPAIR_EDIT_SET_INVALID');
-  const paths = edits.map(edit => edit?.path);
-  const authorization = authorizeWriteSet(paths, policy);
+  const normalizedEdits = edits.map(edit => {
+    const path = normalizeProjectPath(edit?.path);
+    return { ...edit, path };
+  });
+  const authorization = authorizeWriteSet(normalizedEdits.map(edit => edit.path), policy);
   if (!authorization.allowed) return { accepted: false, reason: 'WRITE_SCOPE_DENIED', authorization };
   const output = new Map(files.map(file => [file.path, file.content]));
   const baseline = new Map(files.map(file => [file.path, file]));
-  for (const edit of edits) {
+  for (const edit of normalizedEdits) {
     if (typeof edit.find !== 'string' || !edit.find.length || typeof edit.replace !== 'string') {
       throw new Error('REPAIR_EDIT_SHAPE_INVALID');
     }
@@ -36,34 +48,56 @@ function applyExactEdits(files, edits, policy) {
     if (first < 0 || source.indexOf(edit.find, first + edit.find.length) !== -1) throw new Error('REPAIR_EDIT_NOT_UNIQUE');
     output.set(edit.path, source.slice(0, first) + edit.replace + source.slice(first + edit.find.length));
   }
-  return { accepted: true, authorization, files: [...output].map(([path, content]) => ({
-    path, content, sha256: sha256(content)
-  })) };
+  return {
+    accepted: true,
+    authorization,
+    edits: normalizedEdits,
+    files: [...output].map(([path, content]) => ({ path, content, sha256: sha256(content) }))
+  };
 }
 
 /**
- * Provider-neutral repair orchestration. Model proposes structured exact edits;
- * a separately trusted executor runs the frozen evaluator in a real sandbox.
+ * Provider-neutral repair orchestration. The model sees only inspectPaths;
+ * the trusted executor receives the complete, bounded workspacePaths snapshot.
  * This module intentionally has no host-execution fallback.
  */
 export async function runRepairAgent({
-  goal, projectRoot, inspectPaths, writablePaths, model, executor, evaluator,
-  maxCandidates = 3, signal
+  goal, projectRoot, inspectPaths, workspacePaths = inspectPaths, writablePaths,
+  model, executor, evaluator, maxCandidates = 3, signal
 } = {}) {
   if (typeof goal !== 'string' || !goal.trim() || !projectRoot || !Array.isArray(inspectPaths) ||
-      !Array.isArray(writablePaths) || typeof model?.propose !== 'function' ||
-      typeof executor?.evaluate !== 'function' || !evaluator?.id ||
-      !/^[a-f0-9]{64}$/.test(evaluator.sha256 ?? '')) throw new Error('REPAIR_AGENT_ADAPTERS_REQUIRED');
+      !Array.isArray(workspacePaths) || !Array.isArray(writablePaths) ||
+      typeof model?.propose !== 'function' || typeof executor?.evaluate !== 'function' ||
+      !evaluator?.id || !/^[a-f0-9]{64}$/.test(evaluator.sha256 ?? '') ||
+      !Number.isInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > MAX_CANDIDATES) {
+    throw new Error('REPAIR_AGENT_ADAPTERS_REQUIRED');
+  }
+
   const root = await realpath(projectRoot);
-  const readPaths = [...new Set(inspectPaths.map(normalizeProjectPath))];
+  const inspectPathsNormalized = [...new Set(inspectPaths.map(normalizeProjectPath))];
+  const snapshotPaths = [...new Set(workspacePaths.map(normalizeProjectPath))];
   const writePaths = [...new Set(writablePaths.map(normalizeProjectPath))];
+  if (!inspectPathsNormalized.length || inspectPathsNormalized.length > MAX_INSPECT_FILES ||
+      !snapshotPaths.length || snapshotPaths.length > MAX_WORKSPACE_FILES ||
+      inspectPathsNormalized.some(path => !snapshotPaths.includes(path))) {
+    throw new Error('REPAIR_SNAPSHOT_SCOPE_INVALID');
+  }
+
   const policy = { schema: WRITE_POLICY_SCHEMA, allowedWritePaths: writePaths };
-  const baselineFiles = await Promise.all(readPaths.map(path => readProjectFile(root, path)));
+  const baselineFiles = await Promise.all(snapshotPaths.map(path => readProjectFile(root, path)));
+  const inspectFileMap = new Map(baselineFiles.map(file => [file.path, file]));
+  const inspectFiles = inspectPathsNormalized.map(path => inspectFileMap.get(path));
+  const workspaceBytes = baselineFiles.reduce((sum, file) => sum + Buffer.byteLength(file.content, 'utf8'), 0);
+  if (workspaceBytes > MAX_WORKSPACE_BYTES) throw new Error('REPAIR_WORKSPACE_TOO_LARGE');
+
   const baselineDigest = sha256(JSON.stringify(baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))));
   const response = await model.propose({
-    goal, files: baselineFiles.map(file => ({ ...file })),
+    goal,
+    files: inspectFiles.map(file => ({ ...file })),
     constraints: {
-      maxCandidates, allowedWritePaths: writePaths,
+      maxCandidates,
+      allowedWritePaths: writePaths,
+      workspaceFiles: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })),
       protectedPaths: ['tests', 'schemas', 'security', '.github/workflows', 'scripts/repair-verifier-child.mjs'],
       editFormat: 'exact-match-replacement',
       evaluator: { id: evaluator.id, sha256: evaluator.sha256 }
@@ -72,21 +106,27 @@ export async function runRepairAgent({
   });
   const candidates = Array.isArray(response?.candidates) ? response.candidates.slice(0, maxCandidates) : [];
   if (!candidates.length) throw new Error('REPAIR_AGENT_NO_HYPOTHESES');
+
   const tempRoot = await mkdtemp(join(tmpdir(), 'nyaninja-agent-'));
   const results = [];
   const candidateIds = new Set();
   try {
     for (const candidate of candidates) {
       if (signal?.aborted) throw new Error('REPAIR_AGENT_ABORTED');
-      const id = String(candidate.id ?? randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
-      if (!id || candidateIds.has(id)) throw new Error('REPAIR_CANDIDATE_ID_DUPLICATE');
+      const id = candidate?.id == null ? randomUUID() : String(candidate.id);
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(id)) throw new Error('REPAIR_CANDIDATE_ID_INVALID');
+      if (candidateIds.has(id)) throw new Error('REPAIR_CANDIDATE_ID_DUPLICATE');
       candidateIds.add(id);
-      const applied = applyExactEdits(baselineFiles, candidate.edits, policy);
+
+      const applied = applyExactEdits(baselineFiles, candidate?.edits, policy);
       if (!applied.accepted) {
-        results.push({ id, hypothesis: String(candidate.hypothesis ?? ''), eligible: false,
-          reason: applied.reason, writeAuthorization: applied.authorization });
+        results.push({
+          id, hypothesis: String(candidate?.hypothesis ?? ''), eligible: false,
+          reason: applied.reason, writeAuthorization: applied.authorization
+        });
         continue;
       }
+
       const workspace = join(tempRoot, id);
       for (const file of applied.files) {
         const destination = resolve(workspace, file.path);
@@ -94,44 +134,74 @@ export async function runRepairAgent({
         await mkdir(dirname(destination), { recursive: true });
         await writeFile(destination, file.content, { encoding: 'utf8', flag: 'wx' });
       }
-      const evaluation = await executor.evaluate({
-        workspacePath: workspace, candidateId: id,
-        evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
-        baseline: { digest: baselineDigest, files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })) },
-        candidate: { files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })) },
-        signal
-      });
+
+      let evaluation;
+      try {
+        evaluation = await executor.evaluate({
+          workspacePath: workspace,
+          candidateId: id,
+          evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
+          baseline: {
+            digest: baselineDigest,
+            files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))
+          },
+          candidate: { files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })) },
+          signal
+        });
+      } catch (error) {
+        evaluation = { status: 'unknown', errorCode: String(error?.code ?? error?.name ?? 'EXECUTOR_ERROR') };
+      }
+
       const evaluatorTrusted = evaluation?.evaluatorSha256 === evaluator.sha256;
       const passed = evaluation?.status === 'completed' && evaluation.exitCode === 0 &&
         evaluation.testsPassed === true && evaluatorTrusted;
       results.push({
-        id, hypothesis: String(candidate.hypothesis ?? ''),
-        patch: candidate.edits.map(edit => ({ path: edit.path, expectedSha256: edit.expectedSha256, find: edit.find, replace: edit.replace })),
+        id,
+        hypothesis: String(candidate?.hypothesis ?? ''),
+        patch: applied.edits.map(edit => ({
+          path: edit.path, expectedSha256: edit.expectedSha256, find: edit.find, replace: edit.replace
+        })),
         files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
         writeAuthorization: applied.authorization,
         evaluation: {
-          status: evaluation?.status ?? 'not_run', exitCode: evaluation?.exitCode ?? null,
-          testsPassed: evaluation?.testsPassed === true, evaluatorSha256: evaluation?.evaluatorSha256 ?? null,
-          evaluatorTrusted
+          status: evaluation?.status ?? 'not_run',
+          exitCode: Number.isInteger(evaluation?.exitCode) ? evaluation.exitCode : null,
+          testsPassed: evaluation?.testsPassed === true,
+          evaluatorSha256: evaluation?.evaluatorSha256 ?? null,
+          evaluatorTrusted,
+          errorCode: evaluation?.errorCode ?? null
         },
         eligible: passed
       });
     }
+
     const eligible = results.filter(candidate => candidate.eligible);
     const selected = eligible.sort((a, b) => a.id.localeCompare(b.id))[0] ?? null;
     const capsule = createChangeCapsule({
-      runId: randomUUID(), repository: null,
-      baseline: { sourceSha256: baselineDigest, status: 'captured', files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })) },
+      runId: randomUUID(),
+      repository: null,
+      baseline: {
+        sourceSha256: baselineDigest, status: 'captured',
+        files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))
+      },
       hypotheses: results.map(({ id, hypothesis }) => ({ candidateId: id, statement: hypothesis })),
       candidates: results,
       evaluator: { id: evaluator.id, sha256: evaluator.sha256, trustBoundary: 'executor-managed-sandbox' },
       environment: { execution: 'injected-sandbox-executor-required', hostFallback: false },
-      decision: { status: selected ? 'candidate_selected_pending_review' : 'no_candidate', candidateId: selected?.id ?? null },
-      promotion: { status: 'not_run' }, rollback: { status: 'not_run' },
+      decision: {
+        status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
+        candidateId: selected?.id ?? null
+      },
+      promotion: { status: 'not_run' },
+      rollback: { status: 'not_run' },
       verificationLearning: { status: 'not_run' }
     });
-    return { status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
-      selectedCandidateId: selected?.id ?? null, candidates: results, capsule };
+    return {
+      status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
+      selectedCandidateId: selected?.id ?? null,
+      candidates: results,
+      capsule
+    };
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
   }
