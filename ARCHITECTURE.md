@@ -27,4 +27,4 @@ Build and test one vertical slice at a time. Avoid placeholder directories, dupl
 
 ## Runner Bridge
 
-`src/runner/runner-bridge.mjs` defines a provider-neutral job lifecycle with idempotent enqueue, versioned atomic claims, expiring job-scoped capabilities, bounded retries, source/evaluator-bound results, bridge-signed receipts and a separate verifier identity. The in-memory store is a test/reference adapter only. It does not execute code, authenticate a deployed poll endpoint, provide a sandbox, persist production jobs or independently attest runner claims. See `docs/architecture/runner-fabric.md`.
+`src/runner/runner-bridge.mjs` defines a provider-neutral job lifecycle with idempotent enqueue, versioned atomic claims, expiring job-scoped capabilities, bounded retries, source/evaluator-bound results, bridge-signed receipts and a separate verifier identity. The in-memory store is a test/reference adapter; a SQLite-backed Durable Object storage adapter is implemented but not deployed. Neither adapter executes code, authenticates a deployed poll endpoint, provides a sandbox or independently attests runner claims. See `docs/architecture/runner-fabric.md`.
