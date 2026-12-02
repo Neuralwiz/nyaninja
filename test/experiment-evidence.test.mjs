@@ -13,7 +13,12 @@ test('Experiment 001 records its baseline and candidate traces in the shared evi
   assert.equal(recorded.result.overall, 'passed');
   assert.equal(recorded.evidence.evidence.kind, 'experiment');
   assert.equal(recorded.evidence.evidence.status, 'passed');
-  assert.equal(recorded.evidence.evidence.references.length, 8);
+  assert.equal(recorded.evidence.evidence.digests.source, recorded.result.baseline.stateDigest);
+  assert.equal(recorded.evidence.evidence.digests.artifact, recorded.result.promotion.candidateDigest);
+  assert.ok(recorded.evidence.evidence.references.some(ref => ref.kind === 'counterexample-action-sequence'));
+  assert.ok(recorded.evidence.evidence.references.some(ref => ref.kind === 'candidate-adversarial-trace'));
+  assert.ok(recorded.evidence.evidence.references.some(ref => ref.kind === 'promotion-receipt'));
+  assert.ok(recorded.evidence.evidence.references.some(ref => ref.kind === 'rollback-receipt'));
   assert.equal(await journal.verify(), true);
   const verification = await verifyEvidenceJournal(journal, {
     verificationKey: Buffer.alloc(32, 4), expectedKeyId: 'experiment-test-key'
