@@ -71,6 +71,25 @@ async function main() {
   });
 
   if (result.status !== 'candidate_selected_pending_review' || !result.selectedCandidateId) {
+    const diagnostics = {
+      status: result.status,
+      selectedCandidateId: result.selectedCandidateId ?? null,
+      candidates: (result.candidates ?? []).map(candidate => ({
+        id: candidate.id,
+        eligible: candidate.eligible === true,
+        reason: candidate.reason ?? null,
+        evaluation: candidate.evaluation ? {
+          status: candidate.evaluation.status,
+          exitCode: candidate.evaluation.exitCode,
+          testsPassed: candidate.evaluation.testsPassed,
+          evaluatorTrusted: candidate.evaluation.evaluatorTrusted,
+          errorCode: candidate.evaluation.errorCode,
+          sandbox: candidate.evaluation.sandbox
+        } : null,
+        deniedWrites: candidate.writeAuthorization?.denied?.map(item => ({ path: item.path, reason: item.reason })) ?? []
+      }))
+    };
+    process.stderr.write('SELF_REPAIR_CANDIDATE_DIAGNOSTICS: ' + JSON.stringify(diagnostics) + '\\n');
     throw new Error('SELF_REPAIR_MODEL_CANDIDATE_NOT_VERIFIED');
   }
   const eligible = result.candidates.filter(candidate => candidate.eligible === true);

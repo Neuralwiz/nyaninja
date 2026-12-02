@@ -6,6 +6,13 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/self-repair-proof.yml"
+      - "src/repair/bubblewrap-executor.mjs"
+      - "src/repair/route-segment-evaluator.mjs"
+      - "src/repair/ollama-model.mjs"
+      - "src/repair/repair-agent.mjs"
+      - "scripts/run-self-repair-proof.mjs"
+      - "scripts/verify-self-repair-proof.mjs"
+      - "scripts/promote-rollback-self-repair-proof.mjs"
 
 permissions:
   contents: read
@@ -58,6 +65,10 @@ jobs:
         env:
           OLLAMA_MODEL: qwen2.5-coder:3b
         run: npm run repair:self-proof
+
+      - name: Show local model server diagnostics
+        if: always()
+        run: tail -n 80 /tmp/ollama.log || true
 
       - name: Upload model-generated candidate and Change Capsule
         uses: actions/upload-artifact@v4

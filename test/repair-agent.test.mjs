@@ -153,6 +153,7 @@ test('repair agent records executor failures as unknown instead of treating them
       executor: { evaluate: async () => { throw new Error('container disappeared'); } }
     });
     assert.equal(result.candidates[0].evaluation.status, 'unknown');
+    assert.equal(result.candidates[0].evaluation.errorCode, 'container disappeared');
     assert.equal(result.candidates[0].eligible, false);
     assert.equal(result.status, 'no_candidate');
   } finally { await rm(root, { recursive: true, force: true }); }

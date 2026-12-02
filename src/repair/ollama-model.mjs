@@ -68,7 +68,7 @@ export function createOllamaRepairModel({
             stream: false,
             format: 'json',
             keep_alive: '10m',
-            options: { temperature: 0.1, seed: 42, num_predict: 1400 },
+            options: { temperature: 0, seed: 42, num_predict: 700 },
             messages: [
               { role: 'system', content: system },
               { role: 'user', content: user }
@@ -83,6 +83,16 @@ export function createOllamaRepairModel({
             parsed.candidates.length > maxCandidates) {
           throw new Error('OLLAMA_REPAIR_CANDIDATES_INVALID');
         }
+        process.stdout.write('OLLAMA_REPAIR_PROPOSALS: ' + JSON.stringify({
+          provider: 'ollama-local',
+          model,
+          candidateCount: parsed.candidates.length,
+          candidates: parsed.candidates.map(candidate => ({
+            id: candidate.id ?? null,
+            editCount: Array.isArray(candidate.edits) ? candidate.edits.length : null,
+            paths: Array.isArray(candidate.edits) ? candidate.edits.map(edit => edit.path) : []
+          }))
+        }) + '\\n');
         return { candidates: parsed.candidates };
       } catch (error) {
         if (controller.signal.aborted) {

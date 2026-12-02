@@ -66,7 +66,12 @@ function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
     '--unshare-pid',
     '--unshare-net',
     '--unshare-ipc',
-    '--unshare-uts'
+    '--unshare-uts',
+    '--disable-userns',
+    '--uid', '65534',
+    '--gid', '65534',
+    '--cap-drop', 'ALL',
+    '--clearenv'
   ];
   for (const mount of ['/usr', '/bin', '/lib', '/lib64', '/opt', '/etc']) {
     argv.push('--ro-bind', mount, mount);
@@ -74,6 +79,8 @@ function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
   argv.push(
     '--dev', '/dev',
     '--proc', '/proc',
+    '--perms', '1777',
+    '--size', '67108864',
     '--tmpfs', '/tmp',
     '--ro-bind', workspacePath, '/workspace',
     '--chdir', '/workspace',
@@ -83,6 +90,13 @@ function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
     '--setenv', 'LANG', 'C.UTF-8',
     '--setenv', 'LC_ALL', 'C.UTF-8',
     '--setenv', 'NODE_ENV', 'test',
+    '--',
+    '/usr/bin/prlimit',
+    '--cpu=10',
+    '--as=2147483648',
+    '--fsize=1048576',
+    '--nproc=32',
+    '--nofile=128',
     '--',
     process.execPath,
     '--input-type=module',
@@ -218,10 +232,10 @@ export function createBubblewrapRepairExecutor({
 
   const environment = Object.freeze({
     kind: 'bubblewrap-linux-userns-v1',
-    filesystem: 'read-only candidate workspace; read-only system mounts; isolated tmpfs /tmp; host home not mounted',
+    filesystem: 'read-only candidate workspace; read-only system mounts; 64 MiB tmpfs /tmp; host home not mounted',
     network: 'unshared network namespace; no outbound network route',
-    processes: 'isolated PID namespace; bounded process lifetime',
-    credentials: 'empty allowlisted environment; no model, GitHub, or Cloudflare secrets',
+    processes: 'isolated PID namespace; uid/gid 65534; nested user namespaces disabled; all capabilities dropped; CPU, address-space, file-size, process-count and descriptor limits; hard timeout',
+    credentials: 'cleared environment with explicit allowlist; no model, GitHub, or Cloudflare secrets',
     evaluator: 'trusted host-side evaluator; candidate runs in a separate sandbox process'
   });
 
@@ -251,11 +265,14 @@ export function createBubblewrapRepairExecutor({
           Math.min(timeoutMs, 5000)
         );
         if (probe.exitCode !== 0 || probe.timedOut || probe.overflow) {
-          throw new Error(probe.errorCode ?? 'REPAIR_SANDBOX_PREFLIGHT_FAILED');
+          throw new Error('REPAIR_SANDBOX_PREFLIGHT_FAILED:' + JSON.stringify({
+            exitCode: probe.exitCode, errorCode: probe.errorCode,
+            stderr: probe.stderr.slice(-1000), timedOut: probe.timedOut
+          }));
         }
         const probeResult = parseMarkedJson(probe.stdout, PROBE_MARKER);
         if (probeResult.hostHidden !== true || probeResult.workspaceReadOnly !== true || probeResult.networkBlocked !== true) {
-          throw new Error('REPAIR_SANDBOX_BOUNDARY_PROBE_FAILED');
+          throw new Error('REPAIR_SANDBOX_BOUNDARY_PROBE_FAILED:' + JSON.stringify(probeResult));
         }
 
         const cases = createRouteSegmentCases();
@@ -272,7 +289,15 @@ export function createBubblewrapRepairExecutor({
             testsPassed: false,
             evaluatorSha256: evaluator.sha256,
             errorCode: execution.errorCode ?? 'REPAIR_SANDBOX_CANDIDATE_FAILED',
-            sandbox: { ...environment, boundaryProbe: probeResult }
+            sandbox: {
+              ...environment,
+              boundaryProbe: probeResult,
+              candidateExitCode: execution.exitCode,
+              candidateSignal: execution.signal,
+              candidateTimedOut: execution.timedOut,
+              candidateStderr: execution.stderr.slice(-1200),
+              candidateStdout: execution.stdout.slice(-1200)
+            }
           };
         }
         const results = parseMarkedJson(execution.stdout, RESULT_MARKER);

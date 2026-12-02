@@ -155,7 +155,7 @@ export async function runRepairAgent({
           signal
         });
       } catch (error) {
-        evaluation = { status: 'unknown', errorCode: String(error?.code ?? error?.name ?? 'EXECUTOR_ERROR') };
+        evaluation = { status: 'unknown', errorCode: String(error?.code ?? error?.message ?? error?.name ?? 'EXECUTOR_ERROR').slice(0, 160) };
       }
 
       const evaluatorTrusted = evaluation?.evaluatorSha256 === evaluator.sha256;
