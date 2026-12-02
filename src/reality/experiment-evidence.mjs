@@ -5,7 +5,7 @@ import { runExperiment001 } from './experiment-001.mjs';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: 'nyaninja/experiment-001-evaluator/v1',
-  checks: ['exploit_blocked', 'holdout_beatable', 'deterministic_replay', 'counterexample_one_minimal'],
+  checks: ['exploit_blocked', 'holdout_beatable', 'adversarial_suite', 'deterministic_replay', 'counterexample_one_minimal', 'promotion_verified', 'rollback_verified'],
   promotionRequires: 'all_hard_checks_pass'
 });
 
@@ -24,8 +24,16 @@ export async function runAndRecordExperiment001({ ledger, runId, projectId, miss
     { kind: 'counterexample-action-sequence', id: 'counterexample-' + seed, digest: result.counterexample.actionDigest },
     ...result.candidates.flatMap(candidate => [
       { kind: 'candidate-exploit-trace', id: candidate.id + '-exploit-' + seed, digest: candidate.evidence.exploitTraceDigest },
-      { kind: 'candidate-holdout-trace', id: candidate.id + '-holdout-' + seed, digest: candidate.evidence.holdoutTraceDigest }
-    ])
+      { kind: 'candidate-holdout-trace', id: candidate.id + '-holdout-' + seed, digest: candidate.evidence.holdoutTraceDigest },
+      ...candidate.evidence.adversarialTraceDigests.map(trace => ({
+        kind: 'candidate-adversarial-trace', id: candidate.id + '-' + trace.scenarioId, digest: trace.digest
+      }))
+    ]),
+    ...(result.promotion.promotionReceipt ? [
+      { kind: 'candidate-revision', id: result.promotion.candidateRevisionId, digest: result.promotion.candidateDigest },
+      { kind: 'promotion-receipt', id: 'promote-' + seed, digest: result.promotion.promotionReceipt.receiptDigest },
+      { kind: 'rollback-receipt', id: 'rollback-' + seed, digest: result.promotion.rollbackReceipt.receiptDigest }
+    ] : [])
   ];
   const evidence = await ledger.append({
     runId,
@@ -35,6 +43,8 @@ export async function runAndRecordExperiment001({ ledger, runId, projectId, miss
     status: result.overall === 'passed' ? 'passed' : 'needs_human',
     subjectType: 'experiment',
     subjectId: result.experimentId,
+    sourceDigest: result.baseline.stateDigest,
+    artifactDigest: result.promotion.candidateDigest ?? null,
     evaluatorDigest: hash(canonicalJson(EVALUATOR_CONTRACT)),
     environmentDigest: hash(canonicalJson({
       node: process.version,
