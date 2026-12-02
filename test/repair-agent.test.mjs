@@ -54,7 +54,7 @@ test('repair agent rejects protected test paths and evaluator digest mismatch', 
     await writeFile(join(root, 'src', 'x.mjs'), source);
     const evaluatorSha = sha('trusted-evaluator');
     const result = await runRepairAgent({
-      goal: 'Repair', projectRoot: root, inspectPaths: ['src/x.mjs'], writablePaths: ['.'],
+      goal: 'Repair', projectRoot: root, inspectPaths: ['src/x.mjs'], writablePaths: ['src', 'test'],
       evaluator: { id: 'frozen', sha256: evaluatorSha },
       model: { propose: async ({ files }) => ({ candidates: [
         { id: 'protected', hypothesis: 'tamper tests', edits: [{ path: 'test/x.test.mjs', expectedSha256: files[0].sha256, find: 'x', replace: 'y' }] },

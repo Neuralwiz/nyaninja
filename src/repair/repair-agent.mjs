@@ -74,10 +74,13 @@ export async function runRepairAgent({
   if (!candidates.length) throw new Error('REPAIR_AGENT_NO_HYPOTHESES');
   const tempRoot = await mkdtemp(join(tmpdir(), 'nyaninja-agent-'));
   const results = [];
+  const candidateIds = new Set();
   try {
     for (const candidate of candidates) {
       if (signal?.aborted) throw new Error('REPAIR_AGENT_ABORTED');
       const id = String(candidate.id ?? randomUUID()).replace(/[^a-zA-Z0-9_-]/g, '-').slice(0, 64);
+      if (!id || candidateIds.has(id)) throw new Error('REPAIR_CANDIDATE_ID_DUPLICATE');
+      candidateIds.add(id);
       const applied = applyExactEdits(baselineFiles, candidate.edits, policy);
       if (!applied.accepted) {
         results.push({ id, hypothesis: String(candidate.hypothesis ?? ''), eligible: false,
@@ -103,6 +106,7 @@ export async function runRepairAgent({
         evaluation.testsPassed === true && evaluatorTrusted;
       results.push({
         id, hypothesis: String(candidate.hypothesis ?? ''),
+        patch: candidate.edits.map(edit => ({ path: edit.path, expectedSha256: edit.expectedSha256, find: edit.find, replace: edit.replace })),
         files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
         writeAuthorization: applied.authorization,
         evaluation: {
