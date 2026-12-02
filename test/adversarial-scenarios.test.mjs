@@ -7,8 +7,8 @@ test('named attack suite is deterministic and includes rapid and cooldown re-ign
   const b = createInitialAttackSuite({ seed: 17 });
   assert.deepEqual(a, b);
   assert.equal(a[0].id, 'rapid-reignite');
-  assert.equal(a[1].waitTicks, 3);
-  assert.equal(a[1].actions.length, 12);
+  assert.equal(a[1].waitTicks, 2);
+  assert.equal(a[1].actions.length, 9);
 });
 
 test('gap-driven evolution preserves parent lineage and avoids duplicate children', () => {
