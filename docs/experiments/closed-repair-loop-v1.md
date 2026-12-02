@@ -4,7 +4,7 @@ Status: executable acceptance harness; not a production repair service.
 
 ## What it proves
 
-The harness injects a known bug into a repository-owned source fixture at `src/repair/fixtures/route-segment.mjs`: route normalization preserves `..` and path separators. The frozen verifier lives at `test/repair-verifier-child.mjs`, outside every candidate workspace.
+The harness injects a known bug into a repository-owned source fixture at `src/repair/fixtures/route-segment.mjs`: route normalization preserves `..` and path separators. The frozen verifier lives at `scripts/repair-verifier-child.mjs`, outside every candidate workspace.
 
 One run:
 

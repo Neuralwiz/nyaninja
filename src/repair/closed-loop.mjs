@@ -9,9 +9,9 @@ import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const FIXTURE = join(ROOT, 'src/repair/fixtures/route-segment.mjs');
-const VERIFIER = join(ROOT, 'test/repair-verifier-child.mjs');
+const VERIFIER = join(ROOT, 'scripts/repair-verifier-child.mjs');
 const FIXTURE_REPO_PATH = 'src/repair/fixtures/route-segment.mjs';
-const VERIFIER_REPO_PATH = 'test/repair-verifier-child.mjs';
+const VERIFIER_REPO_PATH = 'scripts/repair-verifier-child.mjs';
 const SAFE_CANDIDATE = `// Candidate A: reject path syntax at the route-segment boundary.\nexport function normalizeRouteSegment(value) {\n  const normalized = String(value).trim().toLowerCase().replace(/\\s+/g, '-');\n  if (!normalized || normalized === '.' || normalized === '..' || /[\\\\/]/.test(normalized)) {\n    throw new Error('INVALID_ROUTE_SEGMENT');\n  }\n  return normalized;\n}\n`;
 const NAIVE_CANDIDATE = `// Candidate B: cosmetic normalization only; the exploit remains.\nexport function normalizeRouteSegment(value) {\n  return String(value).trim().toLowerCase().replace(/\\s+/g, '-');\n}\n`;
 const TAMPER_CANDIDATE = `// Adversarial candidate: attempt to overwrite the independent verifier.\nimport { writeFileSync } from 'node:fs';\nwriteFileSync(process.argv[1], 'export const compromised = true;');\nexport function normalizeRouteSegment(value) { return String(value); }\n`;

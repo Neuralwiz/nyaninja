@@ -15,6 +15,7 @@ test('closed repair loop selects a real source fix, rejects weak/tampering candi
   const tamper = capsule.candidates.find(candidate => candidate.id === 'candidate-verifier-tamper');
   assert.equal(tamper.eligible, false);
   assert.equal(tamper.writeAuthorization.allowed, false);
+  assert.ok(tamper.writeAuthorization.denied.some(item => item.path === 'scripts/repair-verifier-child.mjs' && item.reason === 'PROTECTED_PATH'));
   assert.equal(tamper.checks.runtimeWriteIsolation, 'passed');
   assert.equal(capsule.candidates.find(candidate => candidate.id === 'candidate-naive-normalization').checks.runtimeWriteIsolation, 'not_run');
   assert.equal(capsule.rollback.baselineBytesRestored, true);

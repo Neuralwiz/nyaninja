@@ -5,7 +5,8 @@ const PROTECTED = [
   /(^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/i,
   /(^|\/)(?:schemas?|contracts?|security|policy)\//i,
   /(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i,
-  /(^|\/)(?:AGENTS\.md|SECURITY\.md)$/i
+  /(^|\/)(?:AGENTS\.md|SECURITY\.md)$/i,
+  /(^|\/)repair-verifier-child\.mjs$/i
 ];
 
 export function normalizeProjectPath(input) {
