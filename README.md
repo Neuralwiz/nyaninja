@@ -14,3 +14,13 @@ This repository is intentionally starting with executable trust and execution fo
 - Append-only, sequence-numbered SHA-256 run journal with hydration and chain verification. The current store is in-memory/test-oriented; a durable Cloudflare storage adapter is not yet wired.
 
 This is an executable orchestration core, not yet a deployed agent: no production model adapter, project tools, Cloudflare Durable Object persistence, browser, or sandbox executor is connected yet.
+
+## Mission lifecycle foundation (implemented)
+
+- Pure, deterministic mission projection reducer with strict state transitions.
+- Optimistic version and monotonic sequence checks reject stale/concurrent events.
+- User chat messages can be appended without changing or cancelling an active mission.
+- Explicit input-satisfied and approval events; pausing while waiting cannot bypass those gates.
+- Cancellation and ambiguous execution use separate states; ambiguous outcomes require reconciliation.
+
+The reducer is not a durable event store. Atomic persistence, durable leases, cross-worker idempotency, approval permit enforcement and recovery remain unconnected.
