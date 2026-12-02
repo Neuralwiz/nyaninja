@@ -51,7 +51,8 @@ export function runExperiment001({ seed = 17 } = {}) {
         result.finalState.events.filter(e => e.type === 'oil_ignited').length >= 3;
     }
   });
-  const baselineActions = counterexample.status === 'minimized' ? counterexample.actions : exploitActions;
+  const counterexampleVerified = counterexample.status === 'minimized' && counterexample.minimality === 'one_minimal';
+  const baselineActions = counterexampleVerified ? counterexample.actions : exploitActions;
   const baseline = replay(baselineActions, { seed, strategy: 'rush', ignitionRule: 'legacy' });
   const exploitFound = baseline.finalState.boss.health === 0 &&
     baseline.finalState.events.filter(e => e.type === 'oil_ignited').length >= 3;
@@ -107,6 +108,7 @@ export function runExperiment001({ seed = 17 } = {}) {
     return {
       ...candidate,
       checks: {
+        counterexample_minimality: { status: counterexampleVerified ? 'passed' : 'failed' },
         exploit_blocked: { status: exploitBlocked ? 'passed' : 'failed', bossHealth: exploitReplay.finalState.boss.health },
         holdout_beatable: { status: beatable ? 'passed' : 'failed', outcome: holdout.finalState.outcome },
         adversarial_suite: {
@@ -117,7 +119,7 @@ export function runExperiment001({ seed = 17 } = {}) {
         },
         deterministic_replay: { status: replayStable ? 'passed' : 'failed' }
       },
-      eligible: exploitBlocked && beatable && adversarialPassed && replayStable,
+      eligible: counterexampleVerified && exploitBlocked && beatable && adversarialPassed && replayStable,
       evidence: {
         exploitTraceDigest: exploitReplay.traceDigest,
         holdoutTraceDigest: holdout.traceDigest,
@@ -189,7 +191,7 @@ export function runExperiment001({ seed = 17 } = {}) {
         baselineRestored: promotion.rollbackVerified
       }
     } : promotion,
-    overall: exploitFound && baseline.reproducible && selected &&
+    overall: exploitFound && baseline.reproducible && counterexampleVerified && selected &&
       promotion.status === 'promoted_and_rollback_verified' ? 'passed' : 'inconclusive'
   };
 }
