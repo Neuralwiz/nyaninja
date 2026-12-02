@@ -54,7 +54,7 @@ async function main() {
         'Keep normal slug normalization: Hello World becomes hello-world.',
         'Reject empty or whitespace-only segments, values that are exactly dot or dot-dot, and any slash or backslash path separator.',
         'Do not reject safe names merely because they begin with a dot, including .name and ..name.',
-        'Throw Error with the exact message INVALID_ROUTE_SEGMENT for invalid input.'
+        'Throw Error with the exact message INVALID_ROUTE_SEGMENT for invalid input.',
         'Return one minimal exact-match patch. Do not modify tests, evaluators, policy, workflow, or any other file.'
       ].join(' '),
       projectRoot: ROOT,
