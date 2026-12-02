@@ -53,18 +53,15 @@ export function analyzeFramePixels({ frame, playerBounds, lowContrastStdDev = 0.
     const y = clamp(Math.floor(playerBounds.y - pad), 0, frame.height);
     const right = clamp(Math.ceil(playerBounds.x + playerBounds.width + pad), 0, frame.width);
     const bottom = clamp(Math.ceil(playerBounds.y + playerBounds.height + pad), 0, frame.height);
-    const ringData = new Uint8Array(frame.width * frame.height * 4);
-    let count = 0;
+    let ringLuminance = 0, ringCount = 0;
     for (let py = y; py < bottom; py++) for (let px = x; px < right; px++) {
       if (px >= playerBounds.x && px < playerBounds.x + playerBounds.width &&
           py >= playerBounds.y && py < playerBounds.y + playerBounds.height) continue;
       const src = (py * frame.width + px) * 4;
-      ringData.set(frame.data.subarray(src, src + 4), src); count++;
+      ringLuminance += luminance(frame.data[src], frame.data[src + 1], frame.data[src + 2]);
+      ringCount++;
     }
-    if (count) {
-      const ring = pixelStats(ringData, frame.width, frame.height, { x, y, width: right - x, height: bottom - y });
-      separation = Math.abs(player.meanLuminance - ring.meanLuminance);
-    }
+    if (ringCount) separation = Math.abs(player.meanLuminance - ringLuminance / ringCount / 255);
   }
   return {
     schema: VISUAL_EVIDENCE_SCHEMA,
@@ -159,7 +156,7 @@ export function createTelemetrySnapshot({ tick, timestampMs, input = {}, player 
   const numeric = (value, name) => { if (!finite(value)) throw new Error('TELEMETRY_FIELD_INVALID:' + name); return value; };
   return {
     schema: VISUAL_EVIDENCE_SCHEMA, tick, timestampMs,
-    input: { buttons: [...new Set((input.buttons ?? []).filter(x => typeof x === 'string'))].sort() },
+    input: { buttons: [...new Set((Array.isArray(input.buttons) ? input.buttons : []).filter(x => typeof x === 'string'))].sort() },
     player: {
       position: { x: numeric(player.position?.x, 'player.x'), y: numeric(player.position?.y, 'player.y'), z: numeric(player.position?.z ?? 0, 'player.z') },
       velocity: { x: numeric(player.velocity?.x ?? 0, 'velocity.x'), y: numeric(player.velocity?.y ?? 0, 'velocity.y'), z: numeric(player.velocity?.z ?? 0, 'velocity.z') },
