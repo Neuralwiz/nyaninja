@@ -42,6 +42,25 @@ Run with `npm run experiment:001`. This is a toy discrete model—not a real phy
 
 Run with `npm run repair:acceptance`. This proves the acceptance plumbing only: candidate patches are deterministic fixtures, and promotion/rollback are confined to a temporary directory. It does not yet execute model-generated code, modify a real project checkout, promote a Git commit or deploy. See [Closed Repair Loop v1](docs/experiments/closed-repair-loop-v1.md).
 
+## Model-driven repair orchestration (adapter seam)
+
+- `runRepairAgent` reads a bounded project snapshot, binds exact edits to baseline file hashes, enforces protected write paths, creates isolated candidate workspaces, and asks a separately trusted executor to evaluate them.
+- Candidates are selected only when the executor reports a completed passing run and the evaluator digest matches the frozen contract.
+- The Change Capsule retains the exact proposed edits and file digests. Selection remains `candidate_selected_pending_review`; this module does not promote or deploy.
+- There is deliberately no host-execution fallback. The model provider and production sandbox executor are adapter contracts, not connected services yet.
+
+See [Model-driven repair agent](docs/architecture/repair-agent.md).
+
+## Reality Vision evidence (v1 core)
+
+- Four same-tick render passes: player RGB, physics/hitbox overlay, lighting, and AI/state overlay. Engine-specific rendering stays in adapters.
+- Event-driven 2×3 contact sheets with two pre-event frames, the event frame and three post-event frames; original frame digests and timestamps are retained.
+- Tick-bound telemetry for input, player motion/HP, renderer metrics and the nearest five enemies.
+- Deterministic luminance/contrast, player/background separation and stuck-suspicion checks run before any VLM call.
+- A reference-comparison contract requires a target anchor plus baseline/candidate captures from the same scene, camera, seed and viewport.
+
+This is an evidence contract and pixel-analysis core, not yet a connected Three.js/Rapier renderer, browser capture pipeline, artifact store or VLM provider. Pixel thresholds are diagnostics, not universal aesthetic truth. See [Reality Vision](docs/architecture/reality-vision.md).
+
 ## Evidence ledger foundation (implemented adapter)
 
 - Typed evidence records append through the existing SHA-256 chained RunJournal; no second journal or sequence allocator is introduced.

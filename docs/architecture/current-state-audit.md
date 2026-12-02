@@ -1,65 +1,46 @@
 # Current-state audit
 
-Snapshot reviewed: main at cb5184e3500523c06ab7acaac92dae17f73d6c6d (2026-12-02).  
-This is a source review, not a fresh execution of the test suite.
+Snapshot: main at 397894b9179d848905de16108f725b32b6bf0370 (2026-12-02). CI for this snapshot completed successfully.
 
-## Implemented in this snapshot
+## Implemented and exercised
 
-| Area | Evidence in this repository | Status |
+| Capability | Current evidence | Boundary |
 |---|---|---|
-| Provider-neutral orchestration loop | src/core/agent-loop.mjs | Partial |
-| Explicit tool registry | src/core/tool-registry.mjs | Partial |
-| In-memory run journal with sequence and SHA-256 chain | src/core/journal.mjs | Partial |
-| In-memory idempotency store | src/core/agent-loop.mjs | Partial |
-| Approval hold for external-risk tools | src/core/agent-loop.mjs | Partial |\n| Pure mission state reducer | src/core/mission-state.mjs | Implemented projection logic; no durable store |
-| Bounded loop, tool-call and timeout policy | src/core/agent-loop.mjs | Partial |
-| Repository genome inventory script | scripts/genome-scan.mjs | Implemented as local inventory utility |
-| Source tree integrity manifest | src/integrity/, scripts/integrity.mjs | Partial; local filesystem utility |
-| CI unit test, syntax and genome JSON checks | .github/workflows/ci.yml | Implemented workflow definition |
+| Provider-neutral Operator loop | `src/core/agent-loop.mjs`, unit tests | No production model provider or durable state adapter |
+| Mission lifecycle projection | `src/core/mission-state.mjs`, tests | Pure reducer, not durable event store |
+| Run journal and Evidence Ledger | `src/core/journal.mjs`, `src/core/evidence-ledger.mjs` | In-memory store; hashes/MACs do not prove semantic truth |
+| Experiment 001 | deterministic world, attack evolution, minimized counterexample | Toy discrete model; no real game physics |
+| Closed repair acceptance | `npm run repair:acceptance` | Controlled fixture, deterministic candidates, temporary promotion/rollback |
+| Model-driven repair orchestration | `src/repair/repair-agent.mjs` | Model and sandbox adapters are interfaces; no live provider or production executor |
+| Change Capsule | baseline/evaluator/patch/candidate evidence digests | Candidate selection only; no Git promotion or deploy |
+| Reality Vision core | `src/reality/visual-evidence.mjs` | Synchronized evidence contracts, contact sheets, telemetry and pixel heuristics; no live renderer adapter |
+| CI | 70 Node tests, repair acceptance, genome JSON, source syntax | Does not prove runtime/browser/deployment behavior |
 
-## Not connected / not implemented
+## Reality Vision contract
 
-- Production model provider adapter and model routing.
-- Durable Cloudflare Durable Object persistence for mission, journal and idempotency state.
-- Atomic sequence allocation and append-if-absent across concurrent isolates.
-- Project repository adapter and safe file-edit tools.
-- Durable mission event store, cross-worker sequence allocation, resume recovery and cancellation reconciliation (pure reducer exists, persistence does not).
-- Durable project write leases and fencing tokens.
-- Tool input validation against a real JSON Schema implementation.
-- Capability permits bound to exact action payloads and atomically consumed by executors.
-- Approval resume/reconciliation flow.
-- Production execution sandbox with enforced filesystem, process, network, CPU, memory and secret boundaries.
-- Browser/runtime adapter and screenshot/evidence artifact storage.
-- ProductTwin extraction, persistence and revisioning.
-- Candidate workspaces, frozen experiment contracts and independent holdout verification.
-- Evidence-backed memory and experiment learning.
-- Deployment adapter, post-deploy verification and verified rollback.
+- Multi-pass packets reject tick, timestamp and dimension mismatches.
+- Event capture waits for two pre-event frames and three post-event frames around the exact event frame.
+- Contact sheets are 3×2; original frame digests and offsets are retained.
+- Telemetry is bounded and tick-bound.
+- Pixel diagnostics are deterministic; stuck suspicion requires sustained movement input plus both low position delta and low pixel delta.
+- Reference comparison binds anchor, baseline and candidate and rejects mismatched scene/camera/seed/viewport.
 
-## Code-level risks to address before connecting real tools
+Not implemented: Three.js/Rapier debug renderers, 2D engine adapters, browser screenshot acquisition, image artifact persistence, VLM critic, or promotion gates consuming visual evidence.
 
-1. **Memory-backed state is not durable.** Restarting the process loses journal and idempotency rows. Do not connect real write/external tools until durable storage semantics exist.
-2. **Journal append is only locally serialized.** The in-process promise tail does not guarantee atomic sequence allocation across isolates or concurrent instances. Storage must provide compare-and-swap or a single-writer Durable Object boundary.
-3. **Timeout is not cancellation proof.** Aborting an AbortSignal does not guarantee the provider/tool stopped. A timed-out side effect may still complete. Preserve unknown and reconcile before retry.
-4. **Approval is a hold, not a full workflow.** The loop returns awaiting_approval, but this snapshot does not implement a durable approval record, permit consumption, resume or post-action receipt.
-5. **Idempotency is process-local.** A Map cannot prevent duplicate execution across restarts or workers.
-6. **Tool schema is descriptive only.** ToolRegistry exposes inputSchema, but the loop does not validate arguments against it before authorization/execution.
-7. **Tool outputs need security shaping.** Bounded JSON serialization is not redaction. Secrets, personal data and hostile tool output need classification, redaction and provenance before entering model context or journal.
-8. **Run context is not yet bounded end-to-end.** Tool inputs and outputs have local bounds, but accumulated messages/history need explicit token/byte budgets and retention policy.
-9. **Journal hashes are not signatures.** A local hash chain detects accidental/tampered content relative to a trusted tip; it does not authenticate the producer or prevent an attacker with store access from rewriting the entire chain.
-10. **Policy is an injected callback.** Correctness depends on the adapter and the executor. A model-facing tool definition or an authorization response alone cannot enforce OS-level isolation.
+## Repair agent trust boundary
 
-## Release gate before enabling writes
+The model may propose structured exact-match edits only. Each edit binds to the original file SHA and must target an allowed path. Candidate workspaces are temporary and do not modify the source checkout. A trusted executor must run the frozen evaluator and return the exact evaluator digest. No host-execution fallback exists.
 
-Do not expose write-capable project tools until all of these are true:
-- Durable idempotency with atomic reservation and recovery of started actions.
-- Durable mission journal with monotonic sequence and concurrency control.
-- Executor-enforced path allowlists and protected paths.
-- Process sandbox with resource limits and no ambient secrets.
-- Explicit network egress policy.
-- Typed tool input validation and output redaction.
-- Approval permit bound to exact arguments, scope, expiry and idempotency key.
-- Tests for restart, concurrency, timeout-after-side-effect, replay, path traversal, symlink escape, secret leakage and policy denial.
+Not implemented: live model adapter, Cloudflare Sandbox Worker/Container executor, deny-by-default egress enforcement, durable run/checkpoint storage, independent holdout service, atomic Git promotion, and real-project end-to-end repair with rollback. Temporary directories and Node permission flags are not treated as production isolation.
 
-## Important distinction
+## Release gate before enabling writes or production deployment
 
-The current foundation is worth extending: it already establishes the provider-neutral loop and truth-oriented journal vocabulary. It must not be presented as an autonomous coding agent, secure sandbox, durable mission engine or production-ready execution system yet.
+- Cloudflare sandbox execution with strict filesystem/process/resource limits and deny-by-default network egress.
+- Credentials remain in the Worker; the sandbox receives no ambient provider or GitHub secrets.
+- Durable job, evidence, and artifact storage outside the ephemeral container.
+- Restart/replacement recovery that replays a recorded job specification, never a blind side-effect retry.
+- Independent frozen evaluator and holdout, evaluator digest pinning, and tests for test tampering.
+- Git compare-and-swap promotion, post-promotion verification, and verified rollback.
+- Real project repair demonstrated end-to-end before any production deploy.
+
+Status labels must continue to distinguish source/unit, build, runtime, browser/visual, and deployment evidence. Anything not exercised remains `not_run`.
