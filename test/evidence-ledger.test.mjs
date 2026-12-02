@@ -73,3 +73,11 @@ test('evidence signature binds status and every digest', async () => {
   changed.input.evidence.status = 'failed';
   assert.equal(verifyEvidenceEntry(changed, { verificationKey: key }).valid, false);
 });
+
+test('evidence MAC also binds the signing key identifier', async () => {
+  const log = makeJournal();
+  await createEvidenceLedger({ journal: log, signingKey: key, keyId: 'key-a' }).append(base);
+  const changed = structuredClone(log.entries[0]);
+  changed.output.signature.keyId = 'key-b';
+  assert.equal(verifyEvidenceEntry(changed, { verificationKey: key }).valid, false);
+});
