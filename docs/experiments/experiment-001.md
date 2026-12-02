@@ -4,7 +4,7 @@ Status: **implemented local deterministic prototype; not a production physics si
 
 ## Purpose
 
-Prove the smallest end-to-end reality experiment before building a general experiment platform. The prototype creates a seeded arena, snapshots and restores it, replays scenarios, reproduces a deliberately seeded repeated-ignition exploit, evaluates three candidate boss configurations against frozen checks, and emits digest-bound run evidence.
+Prove the smallest end-to-end reality experiment before building a general experiment platform. The prototype creates a seeded arena, snapshots and restores it, replays scenarios, reproduces a deliberately seeded repeated-ignition exploit, minimizes the exploit sequence with bounded delta debugging, evaluates three candidate boss configurations against frozen checks, and emits digest-bound run evidence.
 
 ## Run
 
@@ -30,6 +30,7 @@ Each candidate is evaluated with the same seed and two scenarios:
 1. Repeated ignition exploit replay: candidate must keep the boss alive.
 2. Holdout combat sequence: candidate must remain beatable by the fixed player action sequence.
 3. Replay repeatability: identical inputs must produce identical trace digests.
+4. Counterexample minimization: the reducer removes irrelevant actions and reports `one_minimal` only when no single remaining action can be removed while preserving the exploit. If its evaluation budget is exhausted or the predicate errors, minimality remains `not_established`.
 
 Candidates that fail any hard check are ineligible. The current tie-break prefers the least behavioral change, then stable candidate ID. This is a deterministic prototype evaluator, not an adaptive intelligence or a statistically validated balance model.
 
@@ -41,7 +42,7 @@ The runner can select a candidate and emits a revision digest plus the prior bas
 
 - Persist immutable experiment manifests and receipts in a durable store.
 - Bind evaluator code/version, scenario digest, seed, environment fingerprint and candidate artifact digest into one manifest.
-- Add counterexample minimization and adversarial action generation.
+- Add adversarial action generation and independent holdout ownership.
 - Add independent holdout ownership so candidate code cannot inspect or alter evaluation fixtures.
 - Replace the toy arena with a real game-runtime adapter only after this contract is stable.
 - Implement verified revision promotion and an executed rollback test before claiming the full vertical slice is complete.
