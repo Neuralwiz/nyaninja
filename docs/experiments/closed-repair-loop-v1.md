@@ -11,7 +11,7 @@ One run:
 1. Reproduces the baseline bug against the frozen verifier.
 2. Evaluates three competing candidates in separate temporary workspaces.
 3. Accepts the correct route-segment fix, rejects a cosmetic-only candidate, and rejects a candidate that attempts to overwrite the verifier.
-4. Enforces the existing write-scope policy and starts candidate verification in a separate Node process with the Node permission model. The child receives read access only to the verifier and candidate source; it is not granted filesystem writes, network access or child-process permission.
+4. Enforces the existing write-scope policy and starts candidate verification in a separate Node process with the Node permission model. The child receives read access only to the verifier and candidate source; filesystem writes and child processes are denied by Node's permission model. **That permission model does not sandbox network access.** The harness therefore executes only deterministic, repository-owned fixture candidates; it is not safe for arbitrary model-generated code.
 5. Promotes the eligible fixture candidate into a temporary promotion target and independently verifies its digest and behavior.
 6. Injects a promotion fault, restores the exact baseline bytes, and verifies the restored digest and baseline behavior.
 7. Emits a SHA-256-bound Change Capsule with baseline, hypotheses, candidate patch digests, evaluator digest, execution details, decision, promotion, rollback and verification-learning record.

@@ -120,7 +120,10 @@ export async function runClosedRepairLoop() {
       });
     }
 
-    const selected = candidateResults.find(candidate => candidate.id === 'candidate-safe-fix' && candidate.eligible) ?? null;
+    const eligibleCandidates = candidateResults.filter(candidate => candidate.eligible);
+    const selected = eligibleCandidates.length === 1 && eligibleCandidates[0].id === 'candidate-safe-fix'
+      ? eligibleCandidates[0]
+      : null;
     const activeDir = join(tempRoot, 'promotion-target');
     await mkdir(dirname(join(activeDir, FIXTURE_REPO_PATH)), { recursive: true });
     const activePath = join(activeDir, FIXTURE_REPO_PATH);
@@ -167,7 +170,7 @@ export async function runClosedRepairLoop() {
       hypotheses: candidateSpecs.map(({ id, hypothesis }) => ({ candidateId: id, statement: hypothesis })),
       candidates: candidateResults,
       evaluator: { id: 'frozen-route-segment-acceptance-v1', path: VERIFIER_REPO_PATH, sha256: evaluatorDigest, trustBoundary: 'outside-candidate-workspaces' },
-      environment: { node: process.version, platform: process.platform, arch: process.arch, execution: 'Node permission model; read-only candidate/verifier files; no filesystem writes or network grants' },
+      environment: { node: process.version, platform: process.platform, arch: process.arch, execution: 'Node permission model; candidate and verifier file reads only; filesystem writes and child processes denied; network access is not sandboxed; deterministic trusted fixtures only' },
       decision: { status: selected ? 'candidate_selected' : 'no_candidate', candidateId: selected?.id ?? null, eligibleCandidates: candidateResults.filter(candidate => candidate.eligible).map(candidate => candidate.id) },
       promotion,
       rollback,

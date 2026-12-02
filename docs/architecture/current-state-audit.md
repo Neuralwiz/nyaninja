@@ -1,6 +1,6 @@
 # Current-state audit
 
-Snapshot: main at 397894b9179d848905de16108f725b32b6bf0370 (2026-12-02). CI for this snapshot completed successfully.
+Snapshot: main at b6d05f7fe6e3abd2f8a202e4f7af1553c06adfbb (2026-12-02). GitHub Actions run 46991339648 completed successfully.
 
 ## Implemented and exercised
 
@@ -14,7 +14,7 @@ Snapshot: main at 397894b9179d848905de16108f725b32b6bf0370 (2026-12-02). CI for 
 | Model-driven repair orchestration | `src/repair/repair-agent.mjs` | Model and sandbox adapters are interfaces; no live provider or production executor |
 | Change Capsule | baseline/evaluator/patch/candidate evidence digests | Candidate selection only; no Git promotion or deploy |
 | Reality Vision core | `src/reality/visual-evidence.mjs` | Synchronized evidence contracts, contact sheets, telemetry and pixel heuristics; no live renderer adapter |
-| CI | 70 Node tests, repair acceptance, genome JSON, source syntax | Does not prove runtime/browser/deployment behavior |
+| CI | 81 Node tests, repair acceptance, genome JSON, source syntax | Does not prove runtime/browser/deployment behavior |
 
 ## Reality Vision contract
 
