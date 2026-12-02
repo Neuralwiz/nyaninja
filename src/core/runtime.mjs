@@ -1,0 +1,42 @@
+import { memoryJournalStore, RunJournal } from './journal.mjs';
+import { runAgent } from './agent-loop.mjs';
+import { runRepairAgent } from '../repair/repair-agent.mjs';
+import { createPatternEngine } from '../patterns/pattern-engine.mjs';
+import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
+
+/**
+ * Compose one NyaNinja runtime around one authoritative run journal.
+ * Providers, proof verification and specialist workers remain explicit adapters.
+ */
+export function createNyaNinjaRuntime({
+  runId, journal = null, store = memoryJournalStore(), verifyPatternProof = null,
+  specialists = [], now = () => new Date()
+} = {}) {
+  if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
+  const sharedJournal = journal ?? new RunJournal({ runId, store, now });
+  if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
+
+  const patternEngine = createPatternEngine({
+    journal: sharedJournal,
+    verifyProof: verifyPatternProof,
+    now
+  });
+  const subNinja = createSubNinjaBridge({ patternEngine, specialists });
+
+  return Object.freeze({
+    runId,
+    journal: sharedJournal,
+    patternEngine,
+    subNinja,
+    runAgent: input => runAgent({
+      ...input,
+      runId: input?.runId ?? runId,
+      journal: sharedJournal,
+      patternEngine
+    }),
+    runRepairAgent: input => runRepairAgent({
+      ...input,
+      patternEngine
+    })
+  });
+}

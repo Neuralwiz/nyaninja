@@ -40,3 +40,8 @@ This is an integration seam, not a claim that a live SubNinja model/provider is 
 - The abstraction model and specialist responses are untrusted proposals. They cannot inherit parent proof, modify evaluators, or mark a candidate proven.
 - An independent verifier adapter must validate evidence references, scope and verifier identity before the Pattern Engine accepts a proven_in_scope outcome. Without that adapter, proof promotion is rejected.
 - The current implementation exposes the discovery and evidence-verification seams; live model/provider wiring and durable persistence remain separate integration work.
+
+
+## Runtime composition
+
+The core runtime factory composes Operator, Pattern Engine, repair observation capture and SubNinja challenge adapters around one RunJournal. The factory makes the shared-journal boundary explicit; callers provide real model, executor, specialist and independent proof-verification adapters. The default journal store remains in-memory until the durable Operator storage adapter is connected.

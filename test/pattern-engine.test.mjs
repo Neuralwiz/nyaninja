@@ -9,6 +9,7 @@ import { createPatternEngine } from '../src/patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../src/patterns/subninja-bridge.mjs';
 import { runAgent } from '../src/core/agent-loop.mjs';
 import { runRepairAgent } from '../src/repair/repair-agent.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 
 const journal = runId => new RunJournal({ runId, store: memoryJournalStore() });
 const cardInput = overrides => ({
@@ -176,4 +177,24 @@ test('repair candidate results become source-bound observations, never automatic
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+
+test('NyaNinja runtime wires Operator, Pattern Engine and SubNinja to one journal', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'one-operator-runtime' });
+  await runtime.patternEngine.recordObservation({
+    domain: 'operator', statement: 'A prior run established a reusable execution constraint',
+    source: { kind: 'test_fixture', id: 'runtime-observation' }
+  });
+  const result = await runtime.runAgent({
+    goal: 'Explain the verified constraint',
+    model: { complete: async () => ({ kind: 'final', text: 'The constraint is recorded.' }) },
+    registry: { get: () => null, listForModel: () => [] },
+    authorizeTool: async () => ({ allowed: false }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async value => value }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(runtime.journal.entries.filter(x => x.kind === 'pattern').length, 1);
+  assert.equal(runtime.journal.entries.some(x => x.kind === 'model'), true);
+  assert.equal(await runtime.journal.verify(), true);
 });
