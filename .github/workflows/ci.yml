@@ -1,0 +1,30 @@
+name: NyaNinja CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16'
+      - name: Run unit tests
+        run: npm test
+      - name: Validate Genome Scan JSON
+        run: node scripts/genome-scan.mjs > /tmp/nyaninja-genome.json && node -e "JSON.parse(require('node:fs').readFileSync('/tmp/nyaninja-genome.json','utf8'))"
+      - name: Check source syntax
+        run: |
+          find src scripts test -type f -name '*.mjs' -print0 | xargs -0 -n1 node --check
