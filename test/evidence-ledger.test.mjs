@@ -81,3 +81,11 @@ test('evidence MAC also binds the signing key identifier', async () => {
   changed.output.signature.keyId = 'key-b';
   assert.equal(verifyEvidenceEntry(changed, { verificationKey: key }).valid, false);
 });
+
+test('evidence references are bounded at 64 entries', async () => {
+  const log = makeJournal();
+  const ledger = createEvidenceLedger({ journal: log, signingKey: key, keyId: 'test-key-v1' });
+  const references = Array.from({ length: 65 }, (_, index) => ({ kind: 'trace', id: 'trace-' + index }));
+  await assert.rejects(() => ledger.append({ ...base, references }), /EVIDENCE_REFERENCES_INVALID/);
+  assert.equal(log.entries.length, 0);
+});
