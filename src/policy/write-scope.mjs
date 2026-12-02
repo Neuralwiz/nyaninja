@@ -6,7 +6,7 @@ const PROTECTED = [
   /(^|\/)(?:schemas?|contracts?|security|policy)(?:\/|$)/i,
   /(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i,
   /(^|\/)(?:AGENTS\.md|SECURITY\.md)$/i,
-  /(^|\/)repair-verifier-child\.mjs$/i
+  /(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store)\.mjs$/i
 ];
 
 export function normalizeProjectPath(input) {

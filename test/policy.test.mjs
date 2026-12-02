@@ -24,6 +24,8 @@ test('repair execution and self-repair proof components cannot be overwritten by
   'src/repair/ollama-model.mjs',
   'scripts/run-self-repair-proof.mjs',
   'scripts/verify-self-repair-proof.mjs',
-  'scripts/promote-rollback-self-repair-proof.mjs'
+  'scripts/promote-rollback-self-repair-proof.mjs',
+  'src/core/runtime.mjs', 'src/core/agent-loop.mjs', 'src/core/journal.mjs',
+  'src/patterns/pattern-engine.mjs', 'src/patterns/subninja-bridge.mjs'
  ]) assert.equal(authorizeWrite(file,{...policy,allowedWritePaths:['src','scripts']}).allowed,false,file);
 });

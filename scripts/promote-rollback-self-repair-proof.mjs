@@ -24,6 +24,9 @@ async function main() {
   }
   if (verification.proofSha256 !== proofSha256 ||
       verification.sourceCommitSha !== proof.sourceCommitSha ||
+      verification.candidateId !== proof.candidate.id ||
+      verification.capsuleSha256 !== proof.capsule.capsuleSha256 ||
+      verification.baselineSha256 !== proof.baseline.sha256 ||
       verification.candidateSha256 !== proof.candidate.sha256 ||
       verification.evaluatorSha256 !== proof.evaluator.sha256) {
     throw new Error('PROMOTION_VERIFICATION_BINDING_MISMATCH');
@@ -34,6 +37,28 @@ async function main() {
   if (git(['status', '--porcelain'])) throw new Error('PROMOTION_WORKTREE_NOT_CLEAN');
   const baselineContent = await readFile(resolve(ROOT, TARGET), 'utf8');
   if (sha256(baselineContent) !== proof.baseline.sha256) throw new Error('PROMOTION_BASELINE_FILE_MISMATCH');
+  const selected = proof.capsule.candidates.filter(candidate => candidate.id === proof.candidate.id);
+  if (selected.length !== 1 || selected[0].eligible !== true ||
+      proof.capsule.candidates.filter(candidate => candidate.eligible === true).length !== 1 ||
+      canonicalJson(selected[0].patch) !== canonicalJson(proof.candidate.patch)) {
+    throw new Error('PROMOTION_CANDIDATE_SELECTION_INVALID');
+  }
+  if (!Array.isArray(proof.candidate.patch) || proof.candidate.patch.length !== 1) {
+    throw new Error('PROMOTION_PATCH_SHAPE_INVALID');
+  }
+  let reconstructed = baselineContent;
+  for (const edit of proof.candidate.patch) {
+    if (edit.path !== TARGET || edit.expectedSha256 !== proof.baseline.sha256 ||
+        typeof edit.find !== 'string' || !edit.find ||
+        typeof edit.replace !== 'string' ||
+        reconstructed.indexOf(edit.find) < 0 ||
+        reconstructed.indexOf(edit.find) !== reconstructed.lastIndexOf(edit.find)) {
+      throw new Error('PROMOTION_PATCH_NOT_EXACT');
+    }
+    reconstructed = reconstructed.replace(edit.find, edit.replace);
+  }
+  if (reconstructed !== proof.candidate.content ||
+      sha256(reconstructed) !== proof.candidate.sha256) throw new Error('PROMOTION_PATCH_CONTENT_MISMATCH');
 
   const ref = 'refs/nyaninja/repair-proof/' + String(process.env.GITHUB_RUN_ID ?? Date.now()).replace(/[^a-zA-Z0-9-]/g, '-');
   const zero = '0'.repeat(baselineSha.length);

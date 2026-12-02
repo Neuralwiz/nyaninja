@@ -62,7 +62,11 @@ function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
   const argv = [
     '--die-with-parent',
     '--new-session',
-    '--unshare-all'
+    '--unshare-user',
+    '--unshare-pid',
+    '--unshare-net',
+    '--unshare-ipc',
+    '--unshare-uts'
   ];
   for (const mount of ['/usr', '/bin', '/lib', '/lib64', '/opt', '/etc']) {
     argv.push('--ro-bind', mount, mount);

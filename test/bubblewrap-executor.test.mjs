@@ -8,7 +8,11 @@ test('bubblewrap command requests network, PID and mount namespace isolation wit
     code: 'process.stdout.write("ok")',
     args: ['/workspace/src/example.mjs']
   });
-  assert.ok(args.includes('--unshare-all'));
+  assert.ok(args.includes('--unshare-user'));
+  assert.ok(args.includes('--unshare-pid'));
+  assert.ok(args.includes('--unshare-net'));
+  assert.ok(args.includes('--unshare-ipc'));
+  assert.ok(args.includes('--unshare-uts'));
   assert.ok(args.includes('--die-with-parent'));
   assert.ok(args.includes('--new-session'));
   assert.ok(args.includes('--ro-bind'));

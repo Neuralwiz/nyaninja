@@ -6,16 +6,6 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/self-repair-proof.yml"
-      - "src/repair/**"
-      - "src/core/runtime.mjs"
-      - "src/policy/write-scope.mjs"
-      - "scripts/run-self-repair-proof.mjs"
-      - "scripts/verify-self-repair-proof.mjs"
-      - "scripts/promote-rollback-self-repair-proof.mjs"
-      - "test/repair-agent.test.mjs"
-      - "test/policy.test.mjs"
-      - "test/ollama-model.test.mjs"
-      - "test/bubblewrap-executor.test.mjs"
 
 permissions:
   contents: read

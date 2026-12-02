@@ -38,9 +38,31 @@ async function main() {
 
   const selected = proof.capsule.candidates.filter(candidate => candidate.id === proof.candidate.id);
   if (selected.length !== 1 || selected[0].eligible !== true ||
-      proof.capsule.decision.candidateId !== proof.candidate.id) {
+      proof.capsule.candidates.filter(candidate => candidate.eligible === true).length !== 1 ||
+      proof.capsule.decision.status !== 'candidate_selected_pending_review' ||
+      proof.capsule.decision.candidateId !== proof.candidate.id ||
+      canonicalJson(selected[0].patch) !== canonicalJson(proof.candidate.patch) ||
+      proof.capsule.environment.execution !== 'bubblewrap-linux-userns-v1' ||
+      proof.capsule.environment.hostFallback !== false) {
     throw new Error('INDEPENDENT_CANDIDATE_SELECTION_INVALID');
   }
+  const baselineManifest = proof.capsule.baseline.files.find(file => file.path === TARGET);
+  if (baselineManifest?.sha256 !== proof.baseline.sha256) throw new Error('INDEPENDENT_CAPSULE_BASELINE_MISMATCH');
+  let reconstructed = baselineSource;
+  if (!Array.isArray(proof.candidate.patch) || proof.candidate.patch.length !== 1) {
+    throw new Error('INDEPENDENT_PATCH_SHAPE_INVALID');
+  }
+  for (const edit of proof.candidate.patch) {
+    if (edit.path !== TARGET || edit.expectedSha256 !== proof.baseline.sha256 ||
+        typeof edit.find !== 'string' || !edit.find ||
+        typeof edit.replace !== 'string' ||
+        reconstructed.indexOf(edit.find) < 0 ||
+        reconstructed.indexOf(edit.find) !== reconstructed.lastIndexOf(edit.find)) {
+      throw new Error('INDEPENDENT_PATCH_NOT_EXACT');
+    }
+    reconstructed = reconstructed.replace(edit.find, edit.replace);
+  }
+  if (reconstructed !== proof.candidate.content) throw new Error('INDEPENDENT_PATCH_CONTENT_MISMATCH');
 
   const tempRoot = await mkdtemp(join(ROOT, '.nyaninja-independent-verify-'));
   try {
