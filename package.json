@@ -1,0 +1,14 @@
+{
+  "name": "nyaninja",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.16" },
+  "scripts": {
+    "test": "node --test",
+    "test:unit": "node --test test/*.test.mjs",
+    "genome:scan": "node scripts/genome-scan.mjs",
+    "integrity:write": "node scripts/integrity.mjs write",
+    "integrity:verify": "node scripts/integrity.mjs verify"
+  }
+}
