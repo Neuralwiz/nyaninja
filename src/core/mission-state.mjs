@@ -24,7 +24,12 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
 function assertEvent(event) {
-  if (!isRecord(event) || !MISSION_EVENT_TYPES.includes(event.type)) fail('MISSION_EVENT_INVALID');
+  if (!isRecord(event) || event.schema !== 'nyaninja/mission-event/v1' || !MISSION_EVENT_TYPES.includes(event.type)) fail('MISSION_EVENT_INVALID');
+  if (typeof event.eventId !== 'string' || !event.eventId.trim() || event.eventId.length > 160) fail('MISSION_EVENT_ID_INVALID');
+  if (!isRecord(event.actor) || !['owner', 'operator', 'capability', 'system'].includes(event.actor.kind) || typeof event.actor.id !== 'string' || !event.actor.id.trim()) fail('MISSION_ACTOR_INVALID');
+  if (typeof event.correlationId !== 'string' || !event.correlationId.trim()) fail('MISSION_CORRELATION_REQUIRED');
+  if (event.causationId != null && typeof event.causationId !== 'string') fail('MISSION_CAUSATION_INVALID');
+  if (event.idempotencyKey != null && typeof event.idempotencyKey !== 'string') fail('MISSION_IDEMPOTENCY_INVALID');
   if (typeof event.missionId !== 'string' || !event.missionId.trim()) fail('MISSION_ID_REQUIRED');
   if (typeof event.projectId !== 'string' || !event.projectId.trim()) fail('PROJECT_ID_REQUIRED');
   if (!Number.isSafeInteger(event.seq) || event.seq < 1) fail('MISSION_SEQUENCE_INVALID');
