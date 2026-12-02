@@ -31,3 +31,12 @@ The reducer is not a durable event store. Atomic persistence, durable leases, cr
 - The concrete arena adapter exposes world creation, actions, observations, scenarios and metrics without prematurely creating six generic adapter frameworks.
 
 Run with `npm run experiment:001`. This is a toy discrete model—not a real physics engine, production game runtime, durable experiment store or verified promotion/rollback system. See [Experiment 001](docs/experiments/experiment-001.md) for scope and limitations.
+
+## Evidence ledger foundation (implemented adapter)
+
+- Typed evidence records append through the existing SHA-256 chained RunJournal; no second journal or sequence allocator is introduced.
+- Optional HMAC-SHA256 binds evidence fields and digests to a caller-managed shared key. Unsigned or unverifiable evidence is never described as authenticated.
+- Experiment 001 can record its baseline and candidate trace digests through the same ledger.
+- Integrity, shared-key MAC verification, semantic validity and evidence sufficiency are reported separately.
+
+This is currently an in-memory integration. Durable Cloudflare storage, managed key custody/rotation, independent signer identity and release authorization are not implemented. See [Evidence Ledger](docs/security/evidence-ledger.md).
