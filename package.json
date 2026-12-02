@@ -13,6 +13,9 @@
     "integrity:write": "node scripts/integrity.mjs write",
     "integrity:verify": "node scripts/integrity.mjs verify",
     "experiment:001": "node scripts/run-experiment-001.mjs",
-    "repair:acceptance": "node scripts/run-closed-repair-loop.mjs"
+    "repair:acceptance": "node scripts/run-closed-repair-loop.mjs",
+    "repair:self-proof": "node scripts/run-self-repair-proof.mjs",
+    "repair:self-verify": "node scripts/verify-self-repair-proof.mjs",
+    "repair:self-promote-rollback": "node scripts/promote-rollback-self-repair-proof.mjs"
   }
 }

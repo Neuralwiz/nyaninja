@@ -1,0 +1,98 @@
+const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
+const DEFAULT_MODEL = 'qwen2.5-coder:3b';
+
+function extractJson(content) {
+  if (typeof content !== 'string' || !content.trim()) throw new Error('OLLAMA_REPAIR_RESPONSE_EMPTY');
+  try {
+    return JSON.parse(content.trim());
+  } catch {
+    throw new Error('OLLAMA_REPAIR_RESPONSE_INVALID_JSON');
+  }
+}
+
+export function createOllamaRepairModel({
+  baseUrl = DEFAULT_BASE_URL,
+  model = DEFAULT_MODEL,
+  fetchImpl = globalThis.fetch,
+  timeoutMs = 180_000,
+  maxCandidates = 1
+} = {}) {
+  if (typeof baseUrl !== 'string' || !/^https?:\/\//.test(baseUrl)) throw new Error('OLLAMA_BASE_URL_INVALID');
+  if (typeof model !== 'string' || !model.trim() || model.length > 120) throw new Error('OLLAMA_MODEL_REQUIRED');
+  if (typeof fetchImpl !== 'function') throw new Error('OLLAMA_FETCH_REQUIRED');
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 300_000) throw new Error('OLLAMA_TIMEOUT_INVALID');
+  if (!Number.isInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > 3) throw new Error('OLLAMA_CANDIDATE_LIMIT_INVALID');
+
+  return Object.freeze({
+    provider: 'ollama-local',
+    model,
+    async propose({ goal, files, constraints, signal } = {}) {
+      if (typeof goal !== 'string' || !goal.trim() || !Array.isArray(files) || !files.length) {
+        throw new Error('OLLAMA_REPAIR_INPUT_INVALID');
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(new Error('OLLAMA_REPAIR_TIMEOUT')), timeoutMs);
+      const abort = () => controller.abort(signal?.reason ?? new Error('OLLAMA_REPAIR_ABORTED'));
+      if (signal?.aborted) abort();
+      else signal?.addEventListener('abort', abort, { once: true });
+
+      const system = [
+        'You are the patch-proposal component of NyaNinja.',
+        'Return exactly one valid JSON object. No markdown, no prose, no code fences.',
+        'Generate structured exact-match source edits, never shell commands.',
+        'Use the exact file SHA-256 supplied in the input as expectedSha256. Never invent or alter a hash.',
+        'Only edit files inside allowedWritePaths. Never edit tests, evaluator, policy, workflow, lockfile, or security files.',
+        'Use one candidate only. It must solve the stated goal, not merely hide the failing assertion.',
+        'The find string must occur exactly once in the supplied baseline file.',
+        'The replace value must be the complete replacement text for that exact substring.',
+        'Output schema: {"candidates":[{"id":"model-fix","hypothesis":"short falsifiable explanation","edits":[{"path":"...","expectedSha256":"...","find":"...","replace":"..."}]}]}'
+      ].join('\n');
+      const user = JSON.stringify({
+        goal,
+        baselineFiles: files.map(file => ({ path: file.path, sha256: file.sha256, content: file.content })),
+        constraints: {
+          maxCandidates,
+          allowedWritePaths: constraints?.allowedWritePaths ?? [],
+          protectedPaths: constraints?.protectedPaths ?? [],
+          editFormat: 'exact-match-replacement',
+          evaluator: constraints?.evaluator ?? null
+        }
+      });
+
+      try {
+        const response = await fetchImpl(baseUrl.replace(/\/$/, '') + '/api/chat', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model,
+            stream: false,
+            format: 'json',
+            keep_alive: '10m',
+            options: { temperature: 0.1, seed: 42, num_predict: 1400 },
+            messages: [
+              { role: 'system', content: system },
+              { role: 'user', content: user }
+            ]
+          }),
+          signal: controller.signal
+        });
+        if (!response.ok) throw new Error('OLLAMA_HTTP_' + response.status);
+        const body = await response.json();
+        const parsed = extractJson(body?.message?.content);
+        if (!Array.isArray(parsed?.candidates) || parsed.candidates.length < 1 ||
+            parsed.candidates.length > maxCandidates) {
+          throw new Error('OLLAMA_REPAIR_CANDIDATES_INVALID');
+        }
+        return { candidates: parsed.candidates };
+      } catch (error) {
+        if (controller.signal.aborted) {
+          throw new Error(signal?.aborted ? 'OLLAMA_REPAIR_ABORTED' : 'OLLAMA_REPAIR_TIMEOUT');
+        }
+        throw error;
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abort);
+      }
+    }
+  });
+}

@@ -1,0 +1,164 @@
+name: Self-repair proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/self-repair-proof.yml"
+      - "src/repair/**"
+      - "src/core/runtime.mjs"
+      - "src/policy/write-scope.mjs"
+      - "scripts/run-self-repair-proof.mjs"
+      - "scripts/verify-self-repair-proof.mjs"
+      - "scripts/promote-rollback-self-repair-proof.mjs"
+      - "test/repair-agent.test.mjs"
+      - "test/policy.test.mjs"
+      - "test/ollama-model.test.mjs"
+      - "test/bubblewrap-executor.test.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-self-repair-proof-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-and-sandbox:
+    name: Model-generated repair in isolated Linux sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout trusted baseline
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+
+      - name: Install local model runtime
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve >/tmp/ollama.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ollama.log
+          exit 1
+
+      - name: Pull CPU coding model
+        run: ollama pull qwen2.5-coder:3b
+
+      - name: Run NyaNinja model-driven repair
+        env:
+          OLLAMA_MODEL: qwen2.5-coder:3b
+        run: npm run repair:self-proof
+
+      - name: Upload model-generated candidate and Change Capsule
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-repair-candidate
+          path: artifacts/self-repair-candidate.json
+          if-no-files-found: error
+          retention-days: 3
+
+  independent-verification:
+    name: Independent verification in a fresh VM
+    needs: generate-and-sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned baseline and frozen evaluator
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+
+      - name: Download candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: self-repair-candidate
+          path: artifacts
+
+      - name: Re-apply and independently verify the exact candidate
+        run: npm run repair:self-verify -- artifacts/self-repair-candidate.json
+
+      - name: Upload independent verification receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-repair-verification
+          path: artifacts/self-repair-verification.json
+          if-no-files-found: error
+          retention-days: 3
+
+  git-promotion-and-rollback:
+    name: Git compare-and-swap promotion and rollback
+    needs: independent-verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned baseline
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+
+      - name: Download candidate artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: self-repair-candidate
+          path: artifacts
+
+      - name: Download independent verification receipt
+        uses: actions/download-artifact@v4
+        with:
+          name: self-repair-verification
+          path: artifacts
+
+      - name: Verify temporary Git promotion and exact rollback with CAS
+        run: npm run repair:self-promote-rollback -- artifacts/self-repair-candidate.json artifacts/self-repair-verification.json
+
+      - name: Upload final proof receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-repair-final-proof
+          path: |
+            artifacts/self-repair-candidate.json
+            artifacts/self-repair-verification.json
+            artifacts/self-repair-promotion-rollback.json
+          if-no-files-found: error
+          retention-days: 7

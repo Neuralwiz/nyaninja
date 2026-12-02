@@ -15,3 +15,15 @@ test('traversal is rejected and the whole write set is checked',()=>{
  const result=authorizeWriteSet(['src/agent/a.mjs','src/server.mjs'],policy);
  assert.equal(result.allowed,false); assert.deepEqual(result.denied.map(x=>x.path),['src/server.mjs']);
 });
+
+test('repair execution and self-repair proof components cannot be overwritten by candidates',()=>{
+ for(const file of [
+  'src/repair/repair-agent.mjs',
+  'src/repair/bubblewrap-executor.mjs',
+  'src/repair/route-segment-evaluator.mjs',
+  'src/repair/ollama-model.mjs',
+  'scripts/run-self-repair-proof.mjs',
+  'scripts/verify-self-repair-proof.mjs',
+  'scripts/promote-rollback-self-repair-proof.mjs'
+ ]) assert.equal(authorizeWrite(file,{...policy,allowedWritePaths:['src','scripts']}).allowed,false,file);
+});

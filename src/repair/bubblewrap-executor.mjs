@@ -1,0 +1,298 @@
+import { spawn } from 'node:child_process';
+import { access, lstat, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { tmpdir } from 'node:os';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import {
+  createRouteSegmentCases,
+  verifyRouteSegmentResults
+} from './route-segment-evaluator.mjs';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const RESULT_MARKER = '__NYANINJA_SANDBOX_RESULT__';
+const PROBE_MARKER = '__NYANINJA_SANDBOX_PROBE__';
+
+function cleanEnvironment() {
+  return {
+    PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
+    HOME: '/tmp',
+    TMPDIR: '/tmp',
+    LANG: 'C.UTF-8',
+    LC_ALL: 'C.UTF-8',
+    NODE_ENV: 'test'
+  };
+}
+
+function candidateWrapper() {
+  return [
+    "import { readFileSync, writeSync } from 'node:fs';",
+    "import { pathToFileURL } from 'node:url';",
+    "const parse = JSON.parse.bind(JSON);",
+    "const stringify = JSON.stringify.bind(JSON);",
+    "const input = parse(readFileSync(0, 'utf8'));",
+    "const candidatePath = process.argv[1];",
+    "const candidate = await import(pathToFileURL(candidatePath).href);",
+    "if (typeof candidate.normalizeRouteSegment !== 'function') throw new Error('CANDIDATE_EXPORT_INVALID');",
+    "const results = input.map(item => {",
+    "  try { return { ok: true, value: String(candidate.normalizeRouteSegment(item.input)) }; }",
+    "  catch (error) { return { ok: false, error: String(error?.message ?? error) }; }",
+    "});",
+    "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify(results) + '\\n');"
+  ].join('\n');
+}
+
+function probeWrapper(sentinelPath) {
+  return [
+    "import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';",
+    "const sentinel = process.argv[1];",
+    "let hostHidden = false;",
+    "try { readFileSync(sentinel); } catch (error) { hostHidden = error.code === 'ENOENT'; }",
+    "let workspaceReadOnly = false;",
+    "try { writeFileSync('/workspace/.nyaninja-write-probe', 'blocked'); } catch (error) { workspaceReadOnly = ['EROFS', 'EACCES'].includes(error.code); }",
+    "let networkBlocked = false;",
+    "try { const response = await fetch('http://1.1.1.1/', { signal: AbortSignal.timeout(1200) }); await response.arrayBuffer(); }",
+    "catch { networkBlocked = true; }",
+    "try { unlinkSync('/workspace/.nyaninja-write-probe'); } catch {}",
+    "const result = { hostHidden, workspaceReadOnly, networkBlocked };",
+    "process.stdout.write('\\n" + PROBE_MARKER + "' + JSON.stringify(result) + '\\n');"
+  ].join('\n');
+}
+
+function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
+  const argv = [
+    '--die-with-parent',
+    '--new-session',
+    '--unshare-all'
+  ];
+  for (const mount of ['/usr', '/bin', '/lib', '/lib64', '/opt', '/etc']) {
+    argv.push('--ro-bind', mount, mount);
+  }
+  argv.push(
+    '--dev', '/dev',
+    '--proc', '/proc',
+    '--tmpfs', '/tmp',
+    '--ro-bind', workspacePath, '/workspace',
+    '--chdir', '/workspace',
+    '--setenv', 'PATH', cleanEnvironment().PATH,
+    '--setenv', 'HOME', '/tmp',
+    '--setenv', 'TMPDIR', '/tmp',
+    '--setenv', 'LANG', 'C.UTF-8',
+    '--setenv', 'LC_ALL', 'C.UTF-8',
+    '--setenv', 'NODE_ENV', 'test',
+    '--',
+    process.execPath,
+    '--input-type=module',
+    '-e',
+    code,
+    ...args
+  );
+  return argv;
+}
+
+function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBytes = 256 * 1024 } = {}) {
+  return new Promise(resolvePromise => {
+    let stdout = '';
+    let stderr = '';
+    let timedOut = false;
+    let overflow = false;
+    let settled = false;
+    let timer;
+    const child = spawn(command, args, {
+      cwd: process.cwd(),
+      env: cleanEnvironment(),
+      stdio: ['pipe', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
+      windowsHide: true
+    });
+    const finish = result => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePromise({ ...result, stdout: stdout.slice(-maxOutputBytes), stderr: stderr.slice(-maxOutputBytes) });
+    };
+    const kill = () => {
+      try {
+        if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
+        else child.kill('SIGKILL');
+      } catch {}
+    };
+    timer = setTimeout(() => {
+      timedOut = true;
+      kill();
+    }, timeoutMs);
+    child.stdout.on('data', chunk => {
+      stdout += chunk.toString('utf8');
+      if (Buffer.byteLength(stdout) > maxOutputBytes) {
+        overflow = true;
+        kill();
+      }
+    });
+    child.stderr.on('data', chunk => {
+      stderr += chunk.toString('utf8');
+      if (Buffer.byteLength(stderr) > maxOutputBytes) {
+        overflow = true;
+        kill();
+      }
+    });
+    child.on('error', error => finish({
+      exitCode: null,
+      signal: null,
+      timedOut,
+      overflow,
+      errorCode: error.code ?? error.name ?? 'SPAWN_ERROR'
+    }));
+    child.on('close', (code, signal) => finish({
+      exitCode: Number.isInteger(code) ? code : null,
+      signal,
+      timedOut,
+      overflow,
+      errorCode: timedOut ? 'SANDBOX_TIMEOUT' : overflow ? 'SANDBOX_OUTPUT_LIMIT' : null
+    }));
+    child.stdin.on('error', () => {});
+    child.stdin.end(input);
+  });
+}
+
+async function ensureReadable(path) {
+  try {
+    await access(path);
+  } catch {
+    throw new Error('REPAIR_SANDBOX_RUNTIME_PATH_MISSING:' + path);
+  }
+}
+
+async function listWorkspaceFiles(root, current = root, output = []) {
+  const entries = await readdir(current, { withFileTypes: true });
+  for (const entry of entries) {
+    const absolute = join(current, entry.name);
+    const stat = await lstat(absolute);
+    if (stat.isSymbolicLink()) throw new Error('REPAIR_SANDBOX_SYMLINK_DENIED');
+    if (stat.isDirectory()) await listWorkspaceFiles(root, absolute, output);
+    else if (stat.isFile()) output.push(relative(root, absolute).split(sep).join('/'));
+    else throw new Error('REPAIR_SANDBOX_SPECIAL_FILE_DENIED');
+  }
+  return output.sort();
+}
+
+async function verifyWorkspaceManifest(workspacePath, candidateFiles) {
+  if (!Array.isArray(candidateFiles) || !candidateFiles.length) throw new Error('REPAIR_SANDBOX_MANIFEST_INVALID');
+  const actualPaths = await listWorkspaceFiles(workspacePath);
+  const expectedPaths = candidateFiles.map(file => file.path).sort();
+  if (JSON.stringify(actualPaths) !== JSON.stringify(expectedPaths)) throw new Error('REPAIR_SANDBOX_MANIFEST_PATH_MISMATCH');
+  for (const file of candidateFiles) {
+    const absolute = resolve(workspacePath, file.path);
+    const bytes = await readFile(absolute);
+    if (sha256(bytes) !== file.sha256) throw new Error('REPAIR_SANDBOX_MANIFEST_DIGEST_MISMATCH');
+  }
+}
+
+function parseMarkedJson(stdout, marker) {
+  const line = stdout.split(/\r?\n/).filter(value => value.startsWith(marker)).at(-1);
+  if (!line) throw new Error('REPAIR_SANDBOX_RESULT_MISSING');
+  try {
+    return JSON.parse(line.slice(marker.length));
+  } catch {
+    throw new Error('REPAIR_SANDBOX_RESULT_INVALID_JSON');
+  }
+}
+
+/**
+ * Linux user/mount/PID/network namespace executor for ephemeral GitHub-hosted VMs.
+ * The workspace is read-only, /tmp is a fresh tmpfs, host home directories are
+ * not mounted, and the candidate receives an allowlisted empty environment.
+ * A missing or unavailable bwrap runtime fails closed; there is no host fallback.
+ */
+export function createBubblewrapRepairExecutor({
+  evaluatorPath,
+  timeoutMs = 15_000,
+  maxOutputBytes = 256 * 1024,
+  bwrapPath = 'bwrap'
+} = {}) {
+  if (typeof evaluatorPath !== 'string' || !evaluatorPath.trim()) throw new Error('REPAIR_SANDBOX_EVALUATOR_REQUIRED');
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) throw new Error('REPAIR_SANDBOX_TIMEOUT_INVALID');
+  if (!Number.isInteger(maxOutputBytes) || maxOutputBytes < 1024 || maxOutputBytes > 2 * 1024 * 1024) throw new Error('REPAIR_SANDBOX_OUTPUT_LIMIT_INVALID');
+
+  const environment = Object.freeze({
+    kind: 'bubblewrap-linux-userns-v1',
+    filesystem: 'read-only candidate workspace; read-only system mounts; isolated tmpfs /tmp; host home not mounted',
+    network: 'unshared network namespace; no outbound network route',
+    processes: 'isolated PID namespace; bounded process lifetime',
+    credentials: 'empty allowlisted environment; no model, GitHub, or Cloudflare secrets',
+    evaluator: 'trusted host-side evaluator; candidate runs in a separate sandbox process'
+  });
+
+  async function runSandbox(workspacePath, code, args = [], input = '', limit = timeoutMs) {
+    const argv = buildBubblewrapArgs({ workspacePath, code, args });
+    return runProcess(bwrapPath, argv, { input, timeoutMs: limit, maxOutputBytes });
+  }
+
+  return Object.freeze({
+    id: 'bubblewrap-linux-userns-v1',
+    environment,
+    async evaluate({ workspacePath, evaluator, candidate } = {}) {
+      if (!evaluator || typeof evaluator.sha256 !== 'string' || !candidate) throw new Error('REPAIR_SANDBOX_EVALUATION_INPUT_INVALID');
+      await ensureReadable(evaluatorPath);
+      const evaluatorDigest = sha256(await readFile(evaluatorPath));
+      if (evaluatorDigest !== evaluator.sha256) throw new Error('REPAIR_SANDBOX_EVALUATOR_DIGEST_MISMATCH');
+      await verifyWorkspaceManifest(workspacePath, candidate.files);
+
+      const sentinelPath = join(tmpdir(), 'nyaninja-host-sentinel-' + randomUUID());
+      await writeFile(sentinelPath, 'host-only-secret-marker', { flag: 'wx', mode: 0o600 });
+      try {
+        const probe = await runSandbox(
+          workspacePath,
+          probeWrapper(sentinelPath),
+          [sentinelPath],
+          '',
+          Math.min(timeoutMs, 5000)
+        );
+        if (probe.exitCode !== 0 || probe.timedOut || probe.overflow) {
+          throw new Error(probe.errorCode ?? 'REPAIR_SANDBOX_PREFLIGHT_FAILED');
+        }
+        const probeResult = parseMarkedJson(probe.stdout, PROBE_MARKER);
+        if (probeResult.hostHidden !== true || probeResult.workspaceReadOnly !== true || probeResult.networkBlocked !== true) {
+          throw new Error('REPAIR_SANDBOX_BOUNDARY_PROBE_FAILED');
+        }
+
+        const cases = createRouteSegmentCases();
+        const execution = await runSandbox(
+          workspacePath,
+          candidateWrapper(),
+          ['/workspace/' + candidate.files.find(file => file.path.endsWith('route-segment.mjs'))?.path],
+          JSON.stringify(cases)
+        );
+        if (execution.exitCode !== 0 || execution.timedOut || execution.overflow) {
+          return {
+            status: 'failed',
+            exitCode: execution.exitCode,
+            testsPassed: false,
+            evaluatorSha256: evaluator.sha256,
+            errorCode: execution.errorCode ?? 'REPAIR_SANDBOX_CANDIDATE_FAILED',
+            sandbox: { ...environment, boundaryProbe: probeResult }
+          };
+        }
+        const results = parseMarkedJson(execution.stdout, RESULT_MARKER);
+        const verification = verifyRouteSegmentResults(cases, results);
+        return {
+          status: verification.passed ? 'completed' : 'failed',
+          exitCode: verification.passed ? 0 : 1,
+          testsPassed: verification.passed,
+          evaluatorSha256: evaluator.sha256,
+          artifactDigest: sha256(JSON.stringify(candidate.files)),
+          logsDigest: sha256(execution.stdout + '\n' + execution.stderr),
+          errorCode: verification.reason,
+          sandbox: {
+            ...environment,
+            boundaryProbe: probeResult,
+            holdoutPassed: verification.passedCases,
+            holdoutTotal: verification.totalCases
+          }
+        };
+      } finally {
+        await rm(sentinelPath, { force: true });
+      }
+    }
+  });
+}
+
+export { buildBubblewrapArgs };

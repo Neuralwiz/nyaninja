@@ -30,3 +30,10 @@ The `executor.evaluate` adapter is security-critical. It must enforce filesystem
 The workspace is an explicitly declared file set supplied by the trusted project adapter; this module does not silently crawl a checkout or include ignored/generated files. A real repository adapter must include the complete build/test inputs, while leaving dependencies to be installed in the sandbox from the frozen lockfile.
 
 The model adapter is not connected to a live provider, and the Cloudflare Sandbox Worker/container executor and durable job/artifact store are not connected yet. Unit tests use deterministic fake adapters to verify orchestration and fail-closed behavior. This is a working integration contract, not a claim that NyaNinja already runs autonomous production repairs.
+
+
+## Executable sandbox proof adapter
+
+src/repair/ollama-model.mjs adapts a local Ollama coding model to the existing model.propose contract. src/repair/bubblewrap-executor.mjs is a fail-closed Linux executor: it validates the frozen evaluator and candidate workspace digests, probes network/filesystem/host-path isolation, and runs the candidate in a separate process under bubblewrap namespaces. It never falls back to host execution.
+
+The Self-repair proof workflow composes these adapters through the existing NyaNinja runtime and runRepairAgent. A second fresh VM independently verifies the same candidate and a final job exercises temporary Git CAS promotion/rollback. The detailed trust boundary and explicit non-goals are in ../experiments/self-repair-proof.md.

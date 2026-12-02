@@ -1,0 +1,132 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { createOllamaRepairModel } from '../src/repair/ollama-model.mjs';
+import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
+import { ROUTE_SEGMENT_EVALUATOR_ID } from '../src/repair/route-segment-evaluator.mjs';
+import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const TARGET = 'src/repair/fixtures/route-segment.mjs';
+const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
+const OUTPUT = resolve(ROOT, 'artifacts/self-repair-candidate.json');
+
+function applyPatch(source, edits) {
+  if (!Array.isArray(edits) || edits.length !== 1) throw new Error('SELF_REPAIR_PATCH_SHAPE_INVALID');
+  let output = source;
+  for (const edit of edits) {
+    if (edit.path !== TARGET || edit.expectedSha256 !== sha256(source) ||
+        typeof edit.find !== 'string' || !edit.find ||
+        typeof edit.replace !== 'string' ||
+        output.indexOf(edit.find) < 0 ||
+        output.indexOf(edit.find) !== output.lastIndexOf(edit.find)) {
+      throw new Error('SELF_REPAIR_PATCH_NOT_EXACT');
+    }
+    output = output.replace(edit.find, edit.replace);
+  }
+  return output;
+}
+
+async function main() {
+  const runId = 'self-repair-' + randomUUID();
+  const baselineSource = await readFile(resolve(ROOT, TARGET), 'utf8');
+  const baselineSha256 = sha256(baselineSource);
+  const evaluatorSha256 = sha256(await readFile(EVALUATOR_PATH));
+  const sourceCommitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+  const model = createOllamaRepairModel({
+    baseUrl: process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434',
+    model: process.env.OLLAMA_MODEL ?? 'qwen2.5-coder:3b',
+    timeoutMs: 180_000,
+    maxCandidates: 1
+  });
+  const executor = createBubblewrapRepairExecutor({
+    evaluatorPath: EVALUATOR_PATH,
+    timeoutMs: 15_000,
+    maxOutputBytes: 256 * 1024
+  });
+  const runtime = createNyaNinjaRuntime({ runId });
+  const result = await runtime.runRepairAgent({
+    goal: [
+      'Repair the path-segment validation bug in the supplied JavaScript module.',
+      'Keep normal slug normalization: Hello World becomes hello-world.',
+      'Reject empty or whitespace-only segments, dot and dot-dot segments, and any path separator.',
+      'Throw Error with the exact message INVALID_ROUTE_SEGMENT for invalid input.',
+      'Return one minimal exact-match patch. Do not modify tests, evaluators, policy, workflow, or any other file.'
+    ].join(' '),
+    projectRoot: ROOT,
+    inspectPaths: [TARGET],
+    workspacePaths: [TARGET],
+    writablePaths: ['src/repair/fixtures'],
+    model,
+    executor,
+    evaluator: {
+      id: ROUTE_SEGMENT_EVALUATOR_ID,
+      sha256: evaluatorSha256,
+      command: ['trusted-host-evaluator', ROUTE_SEGMENT_EVALUATOR_ID]
+    },
+    maxCandidates: 1
+  });
+
+  if (result.status !== 'candidate_selected_pending_review' || !result.selectedCandidateId) {
+    throw new Error('SELF_REPAIR_MODEL_CANDIDATE_NOT_VERIFIED');
+  }
+  const eligible = result.candidates.filter(candidate => candidate.eligible === true);
+  if (eligible.length !== 1) throw new Error('SELF_REPAIR_ELIGIBLE_CANDIDATE_COUNT_INVALID');
+  const selected = eligible[0];
+  const candidateSource = applyPatch(baselineSource, selected.patch);
+  const candidateSha256 = sha256(candidateSource);
+  const expectedCandidate = selected.files.find(file => file.path === TARGET)?.sha256;
+  if (!expectedCandidate || candidateSha256 !== expectedCandidate) {
+    throw new Error('SELF_REPAIR_CANDIDATE_DIGEST_MISMATCH');
+  }
+  if (!verifyChangeCapsule(result.capsule)) throw new Error('SELF_REPAIR_CHANGE_CAPSULE_INVALID');
+
+  const body = {
+    schema: 'nyaninja/self-repair-proof-candidate/v1',
+    runId,
+    sourceCommitSha,
+    createdAt: new Date().toISOString(),
+    model: { provider: model.provider, id: model.model },
+    baseline: { path: TARGET, sha256: baselineSha256 },
+    candidate: {
+      id: selected.id,
+      hypothesis: selected.hypothesis,
+      path: TARGET,
+      sha256: candidateSha256,
+      content: candidateSource,
+      patch: selected.patch
+    },
+    evaluator: { id: ROUTE_SEGMENT_EVALUATOR_ID, sha256: evaluatorSha256 },
+    sandbox: selected.evaluation.sandbox,
+    patternLearning: result.patternLearning,
+    capsule: result.capsule
+  };
+  const proof = { ...body, proofSha256: sha256(canonicalJson(body)) };
+  await mkdir(dirname(OUTPUT), { recursive: true });
+  await writeFile(OUTPUT, JSON.stringify(proof, null, 2) + '\n', 'utf8');
+
+  process.stdout.write(JSON.stringify({
+    status: 'model_patch_generated_and_sandbox_verified',
+    runId,
+    sourceCommitSha,
+    model: model.model,
+    candidateId: selected.id,
+    baselineSha256,
+    candidateSha256,
+    evaluatorSha256,
+    hiddenHoldout: selected.evaluation.sandbox?.holdoutPassed + '/' + selected.evaluation.sandbox?.holdoutTotal,
+    networkIsolation: selected.evaluation.sandbox?.boundaryProbe?.networkBlocked === true,
+    filesystemIsolation: selected.evaluation.sandbox?.boundaryProbe?.workspaceReadOnly === true,
+    hostFilesystemHidden: selected.evaluation.sandbox?.boundaryProbe?.hostHidden === true,
+    capsuleSha256: result.capsule.capsuleSha256,
+    artifact: 'artifacts/self-repair-candidate.json'
+  }) + '\n');
+}
+
+main().catch(error => {
+  process.stderr.write('SELF_REPAIR_PROOF_FAILED: ' + String(error?.message ?? error) + '\n');
+  process.exitCode = 1;
+});

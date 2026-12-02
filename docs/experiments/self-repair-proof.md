@@ -1,0 +1,50 @@
+# NyaNinja self-repair proof
+
+## Purpose
+
+This is the first end-to-end acceptance run in which NyaNinja itself asks a real coding model for a patch, applies the patch to an isolated candidate workspace, executes the candidate under a Linux sandbox, verifies it again in a separate fresh VM, and exercises Git compare-and-swap promotion and rollback.
+
+It is deliberately a narrow proof, not a claim that arbitrary projects are already self-repairing.
+
+## Execution path
+
+1. The workflow checks out one pinned source commit.
+2. Ollama runs the CPU coding model qwen2.5-coder:3b in the trusted controller job. The model sees only the target source file, its SHA-256, the repair goal, and the allowed write scope.
+3. NyaNinja's existing createNyaNinjaRuntime().runRepairAgent() receives the model's structured exact-match patch. No candidate patch is hard-coded in the workflow.
+4. createBubblewrapRepairExecutor verifies the evaluator and candidate file digests, then runs the candidate in bubblewrap with user, mount, PID, IPC, UTS and network namespaces; a read-only workspace; a fresh /tmp; a minimal environment; and bounded process lifetime/output.
+5. The trusted evaluator generates random holdout cases only after the model has proposed its patch. The cases are sent to a child process over stdin; the candidate does not receive the expected results or evaluator source.
+6. A second GitHub-hosted VM checks the source commit, baseline file, candidate patch, Change Capsule and evaluator hashes, then repeats the hidden holdout verification in a fresh sandbox.
+7. A final job creates a local temporary Git commit, promotes a temporary ref with git update-ref compare-and-swap, then rolls the ref back to the exact baseline with a second compare-and-swap. It verifies the final HEAD and worktree are clean.
+
+## Security boundary
+
+Candidate code runs without the Ollama process, GitHub token, Cloudflare credentials or other workflow environment variables. It receives no network route, no host home directory, no writable project filesystem, and no access to the evaluator's host-side logic. Missing bubblewrap, a failed boundary probe, a mismatched digest, a timeout or an ambiguous executor result fails closed.
+
+This is defense in depth inside an ephemeral GitHub-hosted VM. It is not a dedicated microVM per candidate, and it shares the host VM kernel. It is materially stronger than running generated code in the controller process, but it is not a formal guarantee against kernel or hypervisor vulnerabilities. Cloudflare Containers provide a separate microVM boundary but require the Workers Paid plan.
+
+## Cost model
+
+The repository is public. GitHub documents standard hosted runners as free for public repositories. This workflow uses standard Ubuntu runners, not larger runners, and no GitHub Actions secrets. Ollama downloads an open model to the ephemeral runner; there is no paid model API call. The workflow is manual or runs only when the repair proof implementation changes, not on every normal commit.
+
+The model download uses network access in the trusted setup phase. The candidate process itself runs with network isolation.
+
+## What this proves
+
+- A real local coding model generated the candidate patch.
+- The existing NyaNinja repair agent applied exact SHA-bound edits under its write policy.
+- Candidate code executed outside the controller process.
+- The sandbox's network, filesystem and host-path boundaries were actively probed.
+- Hidden holdout tests passed in both the generation VM and a separate verification VM.
+- The Change Capsule and evaluator were hash-bound.
+- Git promotion and rollback compare-and-swap were exercised against a temporary local ref.
+
+## What this does not prove yet
+
+- General repair quality across arbitrary repositories, languages or build systems.
+- A production model provider connected to a deployed NyaNinja service.
+- A remote runner API or durable production job queue.
+- A per-candidate microVM independent of the GitHub runner kernel.
+- Promotion to the real main branch, production deployment, or automatic release.
+- Persistent production journal, checkpoint or artifact storage.
+
+A green run means this exact acceptance scenario passed. It must not be generalized into an unqualified claim that every NyaNinja repair is safe or successful.

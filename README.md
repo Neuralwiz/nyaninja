@@ -72,3 +72,8 @@ This is an evidence contract and pixel-analysis core, not yet a connected Three.
 This is currently an in-memory integration. Durable Cloudflare storage, managed key custody/rotation, independent signer identity and release authorization are not implemented. See [Evidence Ledger](docs/security/evidence-ledger.md).
 
 The current loop contract and Sovereign-derived engineering patterns are documented in [Closed-loop engineering](docs/architecture/closed-loop.md).
+
+
+## Model-generated self-repair proof
+
+The Self-repair proof workflow runs NyaNinja's existing runRepairAgent with a real local Ollama coding model, executes the generated candidate in a network-isolated bubblewrap sandbox, re-verifies it in a separate fresh VM, then proves temporary Git compare-and-swap promotion and rollback. It is a narrow acceptance scenario—not a claim of general production autonomy. See docs/experiments/self-repair-proof.md.

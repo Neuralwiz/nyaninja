@@ -157,3 +157,40 @@ test('repair agent records executor failures as unknown instead of treating them
     assert.equal(result.status, 'no_candidate');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('repair agent binds sandbox executor identity and boundary evidence into its Change Capsule', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-sandbox-proof-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const source = 'export const value = 1;\n';
+    await writeFile(join(root, 'src/value.mjs'), source);
+    const evaluatorSha = sha('frozen-sandbox-evaluator');
+    const result = await runRepairAgent({
+      goal: 'Change the value safely',
+      projectRoot: root,
+      inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'],
+      evaluator: { id: 'sandbox-contract', sha256: evaluatorSha },
+      model: { propose: async ({ files }) => ({ candidates: [{
+        id: 'sandbox-candidate',
+        hypothesis: 'Change value from one to two',
+        edits: [{ path: 'src/value.mjs', expectedSha256: files[0].sha256, find: 'value = 1', replace: 'value = 2' }]
+      }] }) },
+      executor: {
+        id: 'bubblewrap-test-adapter',
+        environment: { network: 'unshared', filesystem: 'read-only' },
+        evaluate: async ({ evaluator: pinned }) => ({
+          status: 'completed', exitCode: 0, testsPassed: true,
+          evaluatorSha256: pinned.sha256,
+          sandbox: { network: 'blocked', workspaceReadOnly: true }
+        })
+      }
+    });
+    assert.equal(result.status, 'candidate_selected_pending_review');
+    assert.equal(result.capsule.environment.execution, 'bubblewrap-test-adapter');
+    assert.equal(result.capsule.environment.hostFallback, false);
+    assert.deepEqual(result.capsule.environment.sandbox, { network: 'unshared', filesystem: 'read-only' });
+    assert.deepEqual(result.candidates[0].evaluation.sandbox, { network: 'blocked', workspaceReadOnly: true });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

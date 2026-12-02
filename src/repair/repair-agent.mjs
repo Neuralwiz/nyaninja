@@ -98,7 +98,13 @@ export async function runRepairAgent({
       maxCandidates,
       allowedWritePaths: writePaths,
       workspaceFiles: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })),
-      protectedPaths: ['tests', 'schemas', 'security', '.github/workflows', 'scripts/repair-verifier-child.mjs'],
+      protectedPaths: [
+        'tests', 'schemas', 'security', '.github/workflows',
+        'scripts/repair-verifier-child.mjs', 'scripts/run-self-repair-proof.mjs',
+        'scripts/verify-self-repair-proof.mjs', 'scripts/promote-rollback-self-repair-proof.mjs',
+        'src/repair/repair-agent.mjs', 'src/repair/bubblewrap-executor.mjs',
+        'src/repair/route-segment-evaluator.mjs', 'src/repair/ollama-model.mjs'
+      ],
       editFormat: 'exact-match-replacement',
       evaluator: { id: evaluator.id, sha256: evaluator.sha256 }
     },
@@ -169,6 +175,9 @@ export async function runRepairAgent({
           testsPassed: evaluation?.testsPassed === true,
           evaluatorSha256: evaluation?.evaluatorSha256 ?? null,
           evaluatorTrusted,
+          artifactDigest: evaluation?.artifactDigest ?? null,
+          logsDigest: evaluation?.logsDigest ?? null,
+          sandbox: evaluation?.sandbox ?? null,
           errorCode: evaluation?.errorCode ?? null
         },
         eligible: passed
@@ -187,7 +196,11 @@ export async function runRepairAgent({
       hypotheses: results.map(({ id, hypothesis }) => ({ candidateId: id, statement: hypothesis })),
       candidates: results,
       evaluator: { id: evaluator.id, sha256: evaluator.sha256, trustBoundary: 'executor-managed-sandbox' },
-      environment: { execution: 'injected-sandbox-executor-required', hostFallback: false },
+      environment: {
+        execution: executor.id ?? 'injected-sandbox-executor-required',
+        hostFallback: false,
+        sandbox: executor.environment ?? null
+      },
       decision: {
         status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
         candidateId: selected?.id ?? null
