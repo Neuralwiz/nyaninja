@@ -1,0 +1,40 @@
+# Evidence Ledger v1
+
+Status: **implemented as an append adapter over the existing RunJournal; in-memory persistence only**.
+
+## Purpose
+
+Evidence Ledger adds typed, digest-bound evidence records to the existing append-only run journal. It does not create a second journal, event store, database, or independent sequence allocator.
+
+Each evidence record binds:
+- run, project and optional mission identity;
+- evidence kind and explicit status (passed, failed, not_run, unknown, needs_human);
+- subject identity;
+- optional source, artifact, evaluator and environment SHA-256 digests;
+- references to related receipts or artifacts.
+
+## Integrity and authenticity
+
+The existing RunJournal SHA-256 chain provides tamper detection for stored receipt content when the journal is verified. Optional HMAC-SHA256 signs the canonical evidence envelope using a caller-supplied key of at least 32 bytes. Verification requires the corresponding key and can enforce a key ID.
+
+HMAC proves that a party with access to the shared key created the MAC. It does not provide non-repudiation or identify an individual signer. Key custody, rotation, revocation and Cloudflare/KMS integration are not implemented here.
+
+Unsigned records remain explicitly unsigned. A missing verification key yields unverified, never authenticated.
+
+## Credibility boundaries
+
+The verifier reports integrity and shared-key MAC status separately. Validity remains not_established and sufficiency remains not_assessed: a valid hash or MAC does not prove that a test was correct, a simulation represented reality, or evidence was sufficient for promotion.
+
+## Deliberate exclusions
+
+- No second MMR or WAL: the existing run journal is the source of truth for this first vertical slice.
+- No automatic key derivation/ratchet: production key lifecycle needs a managed secret/KMS boundary and recovery design.
+- No encryption of payloads: sensitive payloads should not be copied into evidence records; store references/commitments instead.
+- No durable Cloudflare adapter yet: the current journal store remains in-memory/test-oriented.
+- No release gate integration yet: evidence records are not yet authorization to deploy or promote.
+
+## API
+
+createEvidenceLedger({ journal, signingKey, keyId }) appends through an existing RunJournal.
+
+verifyEvidenceJournal(journal, { verificationKey, expectedKeyId }) checks the journal chain and then verifies evidence MACs. A successful result explicitly leaves semantic validity and sufficiency unestablished.
