@@ -13,6 +13,7 @@ function validateInput(input) {
   if (typeof input.runId !== 'string' || !input.runId.trim()) throw new Error('EVIDENCE_RUN_ID_REQUIRED');
   if (typeof input.projectId !== 'string' || !input.projectId.trim()) throw new Error('EVIDENCE_PROJECT_ID_REQUIRED');
   if (input.missionId != null && (typeof input.missionId !== 'string' || !input.missionId.trim())) throw new Error('EVIDENCE_MISSION_ID_INVALID');
+  if (input.evidenceId != null && (typeof input.evidenceId !== 'string' || !input.evidenceId.trim() || input.evidenceId.length > 160)) throw new Error('EVIDENCE_ID_INVALID');
   if (!KINDS.has(input.kind)) throw new Error('EVIDENCE_KIND_INVALID');
   if (!STATUSES.has(input.status)) throw new Error('EVIDENCE_STATUS_INVALID');
   if (typeof input.subjectType !== 'string' || !input.subjectType.trim() || input.subjectType.length > 80) throw new Error('EVIDENCE_SUBJECT_TYPE_INVALID');
@@ -27,8 +28,8 @@ function validateInput(input) {
   }
 }
 
-function signedBytes(evidence) {
-  return EVIDENCE_SCHEMA + '\n' + canonicalJson(evidence);
+function signedBytes(evidence, keyId) {
+  return EVIDENCE_SCHEMA + '\n' + keyId + '\n' + canonicalJson(evidence);
 }
 
 export function createEvidenceLedger({ journal, signingKey = null, keyId = null, now = () => new Date() } = {}) {
@@ -61,7 +62,7 @@ export function createEvidenceLedger({ journal, signingKey = null, keyId = null,
         createdAt
       });
       const signature = signingKey
-        ? Object.freeze({ algorithm: 'HMAC-SHA256', keyId, value: mac(signingKey, signedBytes(evidence)) })
+        ? Object.freeze({ algorithm: 'HMAC-SHA256', keyId, value: mac(signingKey, signedBytes(evidence, keyId)) })
         : null;
       const receipt = await journal.append({
         kind: 'evidence',
@@ -87,14 +88,14 @@ export function verifyEvidenceEntry(entry, { verificationKey = null, expectedKey
   }
   const signature = entry.output?.signature;
   if (!signature) return { valid: true, integrity: 'not_checked', authenticity: 'unsigned', reason: 'EVIDENCE_UNSIGNED' };
-  if (signature.algorithm !== 'HMAC-SHA256' || typeof signature.value !== 'string' || !/^[a-f0-9]{64}$/.test(signature.value)) {
+  if (signature.algorithm !== 'HMAC-SHA256' || typeof signature.keyId !== 'string' || !signature.keyId.trim() || typeof signature.value !== 'string' || !/^[a-f0-9]{64}$/.test(signature.value)) {
     return { valid: false, integrity: 'not_checked', authenticity: 'invalid', reason: 'EVIDENCE_SIGNATURE_FORMAT_INVALID' };
   }
   if (!verificationKey) return { valid: true, integrity: 'not_checked', authenticity: 'unverified', keyId: signature.keyId };
   if (expectedKeyId && signature.keyId !== expectedKeyId) {
     return { valid: false, integrity: 'not_checked', authenticity: 'invalid', reason: 'EVIDENCE_KEY_ID_MISMATCH' };
   }
-  const expected = Buffer.from(mac(verificationKey, signedBytes(evidence)), 'hex');
+  const expected = Buffer.from(mac(verificationKey, signedBytes(evidence, signature.keyId)), 'hex');
   const actual = Buffer.from(signature.value, 'hex');
   const valid = expected.length === actual.length && timingSafeEqual(expected, actual);
   return { valid, integrity: 'not_checked', authenticity: valid ? 'shared_key_mac_verified' : 'invalid', keyId: signature.keyId, reason: valid ? null : 'EVIDENCE_SIGNATURE_MISMATCH' };
