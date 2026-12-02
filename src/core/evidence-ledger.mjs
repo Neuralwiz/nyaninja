@@ -21,7 +21,7 @@ function validateInput(input) {
   for (const field of ['sourceDigest', 'artifactDigest', 'evaluatorDigest', 'environmentDigest']) {
     if (input[field] != null && !isDigest(input[field])) throw new Error('EVIDENCE_' + field.replace(/[A-Z]/g, m => '_' + m).toUpperCase() + '_INVALID');
   }
-  if (!Array.isArray(input.references ?? []) || (input.references ?? []).length > 32) throw new Error('EVIDENCE_REFERENCES_INVALID');
+  if (!Array.isArray(input.references ?? []) || (input.references ?? []).length > 64) throw new Error('EVIDENCE_REFERENCES_INVALID');
   for (const ref of input.references ?? []) {
     if (!isObject(ref) || typeof ref.kind !== 'string' || typeof ref.id !== 'string' || !ref.kind.trim() || !ref.id.trim()) throw new Error('EVIDENCE_REFERENCE_INVALID');
     if (ref.digest != null && !isDigest(ref.digest)) throw new Error('EVIDENCE_REFERENCE_DIGEST_INVALID');
