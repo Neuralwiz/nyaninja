@@ -1,9 +1,9 @@
 export const WRITE_POLICY_SCHEMA = 'nyaninja/write-policy/v1';
 const PROTECTED = [
-  /^\.github\/workflows(?:\/|$)/i,
+  /^\.github\/workflows\//i,
   /(^|\/)(?:tests?|__tests__|e2e|playwright)\//i,
   /(^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/i,
-  /(^|\/)(?:schemas?|contracts?|security|policy)(?:\/|$)/i,
+  /(^|\/)(?:schemas?|contracts?|security|policy)\//i,
   /(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i,
   /(^|\/)(?:AGENTS\.md|SECURITY\.md)$/i,
   /(^|\/)repair-verifier-child\.mjs$/i

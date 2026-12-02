@@ -23,3 +23,8 @@ Build and test one vertical slice at a time. Avoid placeholder directories, dupl
 ## Evidence ledger boundary
 
 `src/core/evidence-ledger.mjs` appends typed evidence through the existing `RunJournal`; it does not own storage, sequence allocation or a second event history. Optional HMAC-SHA256 proves possession of a shared key only. Journal integrity, MAC verification, semantic validity and evidence sufficiency remain separate fields. Experiment 001 records its trace digests through this adapter. The current store is still in-memory, and the ledger is not a release authorization mechanism.
+
+
+## Runner Bridge
+
+`src/runner/runner-bridge.mjs` defines a provider-neutral job lifecycle with idempotent enqueue, versioned atomic claims, expiring job-scoped capabilities, bounded retries, source/evaluator-bound results, bridge-signed receipts and a separate verifier identity. The in-memory store is a test/reference adapter only. It does not execute code, authenticate a deployed poll endpoint, provide a sandbox, persist production jobs or independently attest runner claims. See `docs/architecture/runner-fabric.md`.

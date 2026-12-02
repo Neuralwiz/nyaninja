@@ -1,6 +1,6 @@
 # Current-state audit
 
-Snapshot: main at 397894b9179d848905de16108f725b32b6bf0370 (2026-12-02). CI for this snapshot completed successfully.
+Snapshot: main at 20c5d1cc2112ec7c07d6877340aee4de46833299 (2026-12-02). CI run 46993260416 completed successfully.
 
 ## Implemented and exercised
 
@@ -11,10 +11,10 @@ Snapshot: main at 397894b9179d848905de16108f725b32b6bf0370 (2026-12-02). CI for 
 | Run journal and Evidence Ledger | `src/core/journal.mjs`, `src/core/evidence-ledger.mjs` | In-memory store; hashes/MACs do not prove semantic truth |
 | Experiment 001 | deterministic world, attack evolution, minimized counterexample | Toy discrete model; no real game physics |
 | Closed repair acceptance | `npm run repair:acceptance` | Controlled fixture, deterministic candidates, temporary promotion/rollback |
-| Model-driven repair orchestration | `src/repair/repair-agent.mjs` | Model and sandbox adapters are interfaces; no live provider or production executor |
+| Runner Bridge | `src/runner/runner-bridge.mjs`, 8 lifecycle/security tests | Provider-neutral queue/lease/receipt state machine; in-memory store only, no runner process or production sandbox |\n| Model-driven repair orchestration | `src/repair/repair-agent.mjs` | Model and sandbox adapters are interfaces; no live provider or production executor |
 | Change Capsule | baseline/evaluator/patch/candidate evidence digests | Candidate selection only; no Git promotion or deploy |
 | Reality Vision core | `src/reality/visual-evidence.mjs` | Synchronized evidence contracts, contact sheets, telemetry and pixel heuristics; no live renderer adapter |
-| CI | 70 Node tests, repair acceptance, genome JSON, source syntax | Does not prove runtime/browser/deployment behavior |
+| CI | 90 Node tests, repair acceptance, genome JSON, source syntax | Does not prove runtime/browser/deployment behavior |
 
 ## Reality Vision contract
 
@@ -31,13 +31,13 @@ Not implemented: Three.js/Rapier debug renderers, 2D engine adapters, browser sc
 
 The model may propose structured exact-match edits only. Each edit binds to the original file SHA and must target an allowed path. Candidate workspaces are temporary and do not modify the source checkout. A trusted executor must run the frozen evaluator and return the exact evaluator digest. No host-execution fallback exists.
 
-Not implemented: live model adapter, Cloudflare Sandbox Worker/Container executor, deny-by-default egress enforcement, durable run/checkpoint storage, independent holdout service, atomic Git promotion, and real-project end-to-end repair with rollback. Temporary directories and Node permission flags are not treated as production isolation.
+Not implemented: live model adapter, Cloudflare Durable Object runner store and authenticated polling endpoint, ephemeral execution runner, deny-by-default egress enforcement, artifact transfer/storage, independent holdout service, atomic Git promotion, and real-project end-to-end repair with rollback. Temporary directories and Node permission flags are not treated as production isolation.
 
 ## Release gate before enabling writes or production deployment
 
 - Cloudflare sandbox execution with strict filesystem/process/resource limits and deny-by-default network egress.
 - Credentials remain in the Worker; the sandbox receives no ambient provider or GitHub secrets.
-- Durable job, evidence, and artifact storage outside the ephemeral container.
+- Durable Runner Bridge/job, evidence, checkpoint and artifact storage outside the ephemeral runner.\n- Authenticated runner enrollment/polling and one-time capability delivery; never expose claim-next as an unauthenticated public endpoint.
 - Restart/replacement recovery that replays a recorded job specification, never a blind side-effect retry.
 - Independent frozen evaluator and holdout, evaluator digest pinning, and tests for test tampering.
 - Git compare-and-swap promotion, post-promotion verification, and verified rollback.
