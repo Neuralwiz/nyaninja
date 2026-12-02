@@ -27,17 +27,19 @@ The reducer is not a durable event store. Atomic persistence, durable leases, cr
 ## Reality experiment foundation (implemented prototype)
 
 - Seeded discrete arena with snapshot/restore, event traces and deterministic replay.
-- Experiment 001 reproduces a repeated oil-ignition exploit, evaluates three candidate configurations against frozen checks and emits SHA-256 trace/state digests.
+- Experiment 001 reproduces an oil-ignition exploit, minimizes it, evolves adversarial attacks from candidate failures, compares four candidates against frozen checks, then executes digest-verified promotion and rollback in a volatile reference store.
 - The concrete arena adapter exposes world creation, actions, observations, scenarios and metrics without prematurely creating six generic adapter frameworks.
 
-Run with `npm run experiment:001`. This is a toy discrete model—not a real physics engine, production game runtime, durable experiment store or verified promotion/rollback system. See [Experiment 001](docs/experiments/experiment-001.md) for scope and limitations.
+Run with `npm run experiment:001`. This is a toy discrete model—not a real physics engine or production game runtime. Promotion and rollback execute against a volatile reference store; durable storage, independent holdout execution, OS sandboxing and real project patching are not yet connected. See [Experiment 001](docs/experiments/experiment-001.md) for scope and limitations.
 
 ## Evidence ledger foundation (implemented adapter)
 
 - Typed evidence records append through the existing SHA-256 chained RunJournal; no second journal or sequence allocator is introduced.
 - Optional HMAC-SHA256 binds evidence fields and digests to a caller-managed shared key. Unsigned or unverifiable evidence is never described as authenticated.
-- Experiment 001 can record its baseline and candidate trace digests through the same ledger.
+- Experiment 001 records its baseline, minimized counterexample, evolved adversarial traces, candidate artifact and promotion/rollback receipts through the same ledger.
 - Experiment 001 now delta-debug minimizes the reproduced exploit sequence and reports whether a one-minimal counterexample was established.
 - Integrity, shared-key MAC verification, semantic validity and evidence sufficiency are reported separately.
 
 This is currently an in-memory integration. Durable Cloudflare storage, managed key custody/rotation, independent signer identity and release authorization are not implemented. See [Evidence Ledger](docs/security/evidence-ledger.md).
+
+The current loop contract and Sovereign-derived engineering patterns are documented in [Closed-loop engineering](docs/architecture/closed-loop.md).
