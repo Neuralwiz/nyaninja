@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   analyzeFramePixels, createStuckDetector, createMultiPassFrame, createContactSheet,
-  createTelemetrySnapshot, createVisualEvidenceBundle
+  createTelemetrySnapshot, createVisualEvidenceBundle, createEventCaptureBuffer, createReferenceComparison
 } from '../src/reality/visual-evidence.mjs';
 
 const solid = (r,g,b,width=4,height=4) => {
@@ -71,4 +71,26 @@ test('telemetry and visual evidence are bounded and tick-synchronized',()=>{
 test('invalid frame and telemetry values fail closed',()=>{
   assert.throws(()=>analyzeFramePixels({frame:{width:1,height:1,data:new Uint8Array(2)}}),/VISUAL_FRAME_INVALID/);
   assert.throws(()=>createTelemetrySnapshot({tick:1,timestampMs:1,player:{}}),/TELEMETRY_FIELD_INVALID/);
+});
+
+test('event buffer waits for post-event frames and then emits the 2x3 contact sheet',()=>{
+  const buffer=createEventCaptureBuffer();
+  for(let i=0;i<3;i++) buffer.push({...solid(i,0,0,2,2),tick:i,timestampMs:i*100});
+  const capture=buffer.capture({id:'damage-1',type:'onDamage',tick:2,timestampMs:200});
+  assert.equal(capture.status,'capturing');
+  assert.equal(capture.remainingFrames,3);
+  let completed=[];
+  for(let i=3;i<6;i++) completed=buffer.push({...solid(i,0,0,2,2),tick:i,timestampMs:i*100});
+  assert.equal(completed.length,1);
+  assert.equal(completed[0].sheet.frames.length,6);
+  assert.deepEqual(completed[0].sheet.frames.map(frame=>frame.offsetMs),[-200,-100,0,100,200,300]);
+});
+
+test('reference comparison requires a shared deterministic scene and explicit criteria',()=>{
+  const digest='a'.repeat(64), anchor={id:'gothic-style',sha256:digest};
+  const baseline={revision:'base',frameSha256:digest,sceneId:'crypt',cameraId:'main',seed:42,viewport:{width:1280,height:720}};
+  const candidate={...baseline,revision:'candidate',frameSha256:'b'.repeat(64)};
+  const comparison=createReferenceComparison({anchor,baseline,candidate,criteria:['contrast','readability','architecture']});
+  assert.equal(comparison.criteria.length,3);
+  assert.throws(()=>createReferenceComparison({anchor,baseline,candidate:{...candidate,seed:43},criteria:['contrast']}),/VISUAL_COMPARISON_CONTEXT_MISMATCH/);
 });

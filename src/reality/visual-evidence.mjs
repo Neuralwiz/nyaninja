@@ -185,3 +185,70 @@ export function createVisualEvidenceBundle({ multiPass, contactSheets = [], tele
   };
   return Object.freeze({ ...body, evidenceSha256: digest(JSON.stringify(body)) });
 }
+
+
+/** Event-triggered capture: two pre-event frames, the event frame, then three post-event frames. */
+export function createEventCaptureBuffer({ capacity = 24, before = 2, after = 3 } = {}) {
+  if (!Number.isInteger(capacity) || capacity < 6 || before !== 2 || after !== 3) throw new Error('EVENT_BUFFER_CONFIG_INVALID');
+  const ring = [], pending = [];
+  let lastTick = -1, lastTimestamp = -1;
+  return {
+    push(frame) {
+      assertFrame(frame);
+      if (!Number.isInteger(frame.tick) || !finite(frame.timestampMs) ||
+          frame.tick <= lastTick || frame.timestampMs < lastTimestamp) throw new Error('EVENT_FRAME_ORDER_INVALID');
+      const stored = { ...copyFrame(frame), tick: frame.tick, timestampMs: frame.timestampMs };
+      lastTick = frame.tick; lastTimestamp = frame.timestampMs;
+      ring.push(stored);
+      if (ring.length > capacity) ring.shift();
+      const completed = [];
+      for (let i = pending.length - 1; i >= 0; i--) {
+        const item = pending[i];
+        if (stored.tick > item.event.tick) item.frames.push(stored);
+        if (item.frames.length === before + 1 + after) {
+          completed.push({ status: 'captured', sheet: createContactSheet({ event: item.event, frames: item.frames }) });
+          pending.splice(i, 1);
+        }
+      }
+      return completed.reverse();
+    },
+    capture(event) {
+      if (!event?.type || !Number.isInteger(event.tick) || !finite(event.timestampMs)) throw new Error('EVENT_INVALID');
+      if (pending.some(item => item.event.id && item.event.id === event.id)) throw new Error('EVENT_DUPLICATE');
+      const index = ring.findIndex(frame => frame.tick === event.tick);
+      if (index < 0 || ring[index].timestampMs !== event.timestampMs) throw new Error('EVENT_FRAME_NOT_FOUND');
+      const pre = ring.slice(0, index).slice(-before);
+      if (pre.length !== before) throw new Error('EVENT_PRE_ROLL_NOT_READY');
+      const frames = [...pre, ring[index]];
+      const post = ring.slice(index + 1).filter(frame => frame.tick > event.tick).slice(0, after);
+      frames.push(...post);
+      if (frames.length === before + 1 + after) {
+        return { status: 'captured', sheet: createContactSheet({ event, frames }) };
+      }
+      pending.push({ event: structuredClone(event), frames });
+      return { status: 'capturing', remainingFrames: before + 1 + after - frames.length };
+    },
+    get size() { return ring.length; }
+  };
+}
+
+const VISUAL_CRITERIA = new Set(['readability', 'silhouette', 'contrast', 'composition', 'combat-feedback', 'architecture', 'lighting', 'animation']);
+/** A/B critique is only valid when baseline and candidate share the same scene/camera/seed/viewport. */
+export function createReferenceComparison({ anchor, baseline, candidate, criteria = [] } = {}) {
+  const validDigest = value => /^[a-f0-9]{64}$/.test(value ?? '');
+  if (!anchor || !validDigest(anchor.sha256) || !baseline || !candidate ||
+      !validDigest(baseline.frameSha256) || !validDigest(candidate.frameSha256) ||
+      !Array.isArray(criteria) || !criteria.length || criteria.some(item => !VISUAL_CRITERIA.has(item))) {
+    throw new Error('VISUAL_COMPARISON_INPUT_INVALID');
+  }
+  for (const field of ['sceneId', 'cameraId', 'seed', 'viewport']) {
+    if (JSON.stringify(baseline[field]) !== JSON.stringify(candidate[field])) throw new Error('VISUAL_COMPARISON_CONTEXT_MISMATCH:' + field);
+  }
+  return {
+    schema: VISUAL_EVIDENCE_SCHEMA,
+    anchor: { id: String(anchor.id ?? 'style-anchor'), sha256: anchor.sha256, description: String(anchor.description ?? '') },
+    baseline: { revision: String(baseline.revision), frameSha256: baseline.frameSha256, sceneId: baseline.sceneId, cameraId: baseline.cameraId, seed: baseline.seed, viewport: baseline.viewport },
+    candidate: { revision: String(candidate.revision), frameSha256: candidate.frameSha256, sceneId: candidate.sceneId, cameraId: candidate.cameraId, seed: candidate.seed, viewport: candidate.viewport },
+    criteria: [...new Set(criteria)]
+  };
+}
