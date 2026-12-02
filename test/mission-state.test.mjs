@@ -58,7 +58,7 @@ test('pause and resume preserve the prior mission state', () => {
 test('approval grant resumes only after a permit reference is supplied', () => {
   let m = apply(planned(), 'mission.approval_required', { reason: 'Production publish' });
   assert.equal(m.state, 'waiting_for_approval');
-  assert.throws(() => apply(m, 'mission.approval_granted', {}), /permitId/);
+  assert.throws(() => apply(m, 'mission.approval_granted', {}), /PERMITID/);
   m = apply(m, 'mission.approval_granted', { permitId: 'permit-123' });
   assert.equal(m.state, 'planned');
 });
