@@ -68,7 +68,7 @@ test('lease expiry allows a bounded retry but rejects late results', async () =>
   assert.equal(retry.job.attempt, 2);
 });
 
-test('expired jobs beyond the attempt budget become visible for reconciliation', async () => {
+test('expired jobs beyond the attempt budget are moved to reconciliation', async () => {
   let clock = new Date('2026-12-03T10:00:10.000Z');
   const runner = bridge({ now: () => clock });
   await runner.enqueue(base());
@@ -79,8 +79,8 @@ test('expired jobs beyond the attempt budget become visible for reconciliation',
   clock = new Date('2026-12-03T10:01:12.000Z');
   assert.equal(await runner.claimNext({ runnerId: 'runner-c' }), null);
   const job = await runner.getJob(first.job.jobId);
-  assert.equal(job.state, 'running');
-  // A later poller/reconciler must explicitly move exhausted leases to reconciliation.
+  assert.equal(job.state, 'needs_reconciliation');
+  assert.equal(job.lease, null);
 });
 
 test('result receipt binds source, evaluator and artifact and is signed by the bridge', async () => {

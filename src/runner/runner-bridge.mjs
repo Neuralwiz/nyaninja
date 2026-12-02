@@ -213,6 +213,15 @@ export function createRunnerBridge({
       for (const candidate of jobs) {
         const expired = candidate.state === 'running' &&
           Date.parse(candidate.lease?.expiresAt ?? '') <= Date.parse(time());
+        if (expired && candidate.attempt >= maxAttempts) {
+          await mutate(candidate.jobId, current => {
+            const stillExpired = current.state === 'running' &&
+              Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time());
+            if (!stillExpired || current.attempt < maxAttempts) return null;
+            return { ...current, state: 'needs_reconciliation', lease: null };
+          });
+          continue;
+        }
         const eligible = candidate.state === 'queued' || (expired && candidate.attempt < maxAttempts);
         if (!eligible || (supportedKinds.length && !supportedKinds.includes(candidate.task.kind))) continue;
         const token = randomBytes(32).toString('base64url');
