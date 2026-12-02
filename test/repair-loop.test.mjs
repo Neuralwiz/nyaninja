@@ -38,7 +38,12 @@ test('repair agent loop feeds isolated failure evidence into a bounded retry and
       testsPassed: false,
       evaluatorTrusted: true,
       errorCode: 'REPAIR_SANDBOX_CANDIDATE_FAILED',
-      sandbox: { candidateStderr: 'SyntaxError: Unexpected token if', holdoutPassed: 0, holdoutTotal: 15 }
+      sandbox: {
+        candidateStderr: 'SyntaxError: Unexpected token if',
+        holdoutPassed: 1,
+        holdoutTotal: 15,
+        holdoutFailures: [{ input: '..sample', expected: { ok: true, value: '..sample' }, actual: { ok: false, error: 'INVALID_ROUTE_SEGMENT' } }]
+      }
     }
   };
   const passedCandidate = {
@@ -85,6 +90,7 @@ test('repair agent loop feeds isolated failure evidence into a bounded retry and
   assert.match(proposals[1].goal, /AUTONOMOUS REPAIR RETRY 2/);
   assert.match(proposals[1].goal, /SyntaxError: Unexpected token if/);
   assert.equal(proposals[1].constraints.previousFailure.candidates[0].evaluation.status, 'failed');
+  assert.equal(proposals[1].constraints.previousFailure.candidates[0].evaluation.sandbox.holdoutFailures[0].input, '..sample');
   assert.equal(result.capsule.environment.repairLoop.attempts.length, 2);
   assert.equal(result.capsule.environment.repairLoop.attempts[0].status, 'no_candidate');
   assert.equal(result.capsule.environment.repairLoop.attempts[1].status, 'candidate_selected_pending_review');

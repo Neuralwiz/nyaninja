@@ -36,18 +36,34 @@ export function verifyRouteSegmentResults(cases, results) {
     return { passed: false, reason: 'RESULT_COUNT_MISMATCH', passedCases: 0, totalCases: Array.isArray(cases) ? cases.length : 0 };
   }
   let passedCases = 0;
+  const failures = [];
   for (let index = 0; index < cases.length; index++) {
     const wanted = expected(cases[index].input);
     const actual = results[index];
     const valid = wanted.ok
       ? actual?.ok === true && actual.value === wanted.value
       : actual?.ok === false && actual.error === wanted.error;
-    if (valid) passedCases++;
+    if (valid) {
+      passedCases++;
+      continue;
+    }
+    failures.push({
+      input: String(cases[index].input).slice(0, 300),
+      expected: wanted,
+      actual: actual && typeof actual === 'object'
+        ? {
+            ok: actual.ok === true,
+            value: typeof actual.value === 'string' ? actual.value.slice(0, 500) : null,
+            error: typeof actual.error === 'string' ? actual.error.slice(0, 500) : null
+          }
+        : null
+    });
   }
   return {
     passed: passedCases === cases.length,
     reason: passedCases === cases.length ? null : 'HIDDEN_HOLDOUT_ASSERTION_FAILED',
     passedCases,
-    totalCases: cases.length
+    totalCases: cases.length,
+    failures: failures.slice(0, 8)
   };
 }

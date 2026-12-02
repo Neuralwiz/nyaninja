@@ -38,8 +38,8 @@ async function main() {
   const sourceCommitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
   const model = createOllamaRepairModel({
     baseUrl: process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434',
-    model: process.env.OLLAMA_MODEL ?? 'qwen2.5-coder:3b',
-    timeoutMs: 180_000,
+    model: process.env.OLLAMA_MODEL ?? 'qwen2.5-coder:7b',
+    timeoutMs: 240_000,
     maxCandidates: 1
   });
   const executor = createBubblewrapRepairExecutor({
@@ -52,8 +52,9 @@ async function main() {
       goal: [
         'Repair the path-segment validation bug in the supplied JavaScript module.',
         'Keep normal slug normalization: Hello World becomes hello-world.',
-        'Reject empty or whitespace-only segments, dot and dot-dot segments, and any path separator.',
-        'Throw Error with the exact message INVALID_ROUTE_SEGMENT for invalid input.',
+        'Reject empty or whitespace-only segments, values that are exactly dot or dot-dot, and any slash or backslash path separator.',
+        'Do not reject safe names merely because they begin with a dot, including .name and ..name.',
+        'Throw Error with the exact message INVALID_ROUTE_SEGMENT for invalid input.'
         'Return one minimal exact-match patch. Do not modify tests, evaluators, policy, workflow, or any other file.'
       ].join(' '),
       projectRoot: ROOT,

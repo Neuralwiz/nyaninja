@@ -324,7 +324,8 @@ export function createBubblewrapRepairExecutor({
             ...environment,
             boundaryProbe: probeResult,
             holdoutPassed: verification.passedCases,
-            holdoutTotal: verification.totalCases
+            holdoutTotal: verification.totalCases,
+            holdoutFailures: verification.failures ?? []
           }
         };
       } finally {

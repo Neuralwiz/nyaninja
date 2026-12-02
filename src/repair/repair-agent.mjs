@@ -283,6 +283,7 @@ function summarizeRepairCandidate(candidate) {
         boundaryProbe: sandbox.boundaryProbe ?? null,
         holdoutPassed: sandbox.holdoutPassed ?? null,
         holdoutTotal: sandbox.holdoutTotal ?? null,
+        holdoutFailures: sandbox.holdoutFailures ?? [],
         candidateExitCode: sandbox.candidateExitCode ?? null,
         candidateTimedOut: sandbox.candidateTimedOut === true,
         candidateStderr: stderr,
@@ -393,7 +394,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
         evaluationStatus: candidate.evaluation?.status ?? null,
         errorCode: candidate.evaluation?.errorCode ?? null,
         holdoutPassed: candidate.evaluation?.sandbox?.holdoutPassed ?? null,
-        holdoutTotal: candidate.evaluation?.sandbox?.holdoutTotal ?? null
+        holdoutTotal: candidate.evaluation?.sandbox?.holdoutTotal ?? null,
+        holdoutFailureCount: candidate.evaluation?.sandbox?.holdoutFailures?.length ?? 0,
+        holdoutFailuresSha256: sha256(JSON.stringify(candidate.evaluation?.sandbox?.holdoutFailures ?? []))
       }))
     }))
   };

@@ -28,6 +28,7 @@ test('Ollama repair adapter sends bounded source context and parses structured c
   assert.equal(request.body.format, 'json');
   assert.equal(request.body.options.temperature, 0.1);
   assert.equal(request.body.options.seed, 42);
+  assert.equal(request.body.options.num_predict, 500);
   assert.equal(result.candidates[0].id, 'model-fix');
   assert.equal(result.candidates[0].edits[0].expectedSha256, 'a'.repeat(64));
 });

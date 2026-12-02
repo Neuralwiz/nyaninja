@@ -13,6 +13,38 @@ const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const INPUT = resolve(process.argv[2] ?? 'artifacts/self-repair-candidate.json');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-verification.json');
 
+function summarizeCapsuleCandidate(candidate) {
+  const sandbox = candidate.evaluation?.sandbox ?? null;
+  const stderr = typeof sandbox?.candidateStderr === 'string' ? sandbox.candidateStderr.slice(-1600) : '';
+  const stdout = typeof sandbox?.candidateStdout === 'string' ? sandbox.candidateStdout.slice(-800) : '';
+  return {
+    id: candidate.id,
+    eligible: candidate.eligible === true,
+    reason: candidate.reason ?? null,
+    deniedWrites: (candidate.writeAuthorization?.denied ?? []).map(item => ({
+      path: item?.path ?? null,
+      reason: item?.reason ?? null
+    })),
+    evaluation: candidate.evaluation ? {
+      status: candidate.evaluation.status ?? null,
+      exitCode: candidate.evaluation.exitCode ?? null,
+      testsPassed: candidate.evaluation.testsPassed === true,
+      evaluatorTrusted: candidate.evaluation.evaluatorTrusted === true,
+      errorCode: candidate.evaluation.errorCode ?? null,
+      sandbox: sandbox ? {
+        boundaryProbe: sandbox.boundaryProbe ?? null,
+        holdoutPassed: sandbox.holdoutPassed ?? null,
+        holdoutTotal: sandbox.holdoutTotal ?? null,
+        holdoutFailures: sandbox.holdoutFailures ?? [],
+        candidateExitCode: sandbox.candidateExitCode ?? null,
+        candidateTimedOut: sandbox.candidateTimedOut === true,
+        candidateStderr: stderr,
+        candidateStdout: stdout
+      } : null
+    } : null
+  };
+}
+
 async function main() {
   const proof = JSON.parse(await readFile(INPUT, 'utf8'));
   const { proofSha256, ...body } = proof;
@@ -36,10 +68,12 @@ async function main() {
     if (attempt.capsule) {
       if (!verifyChangeCapsule(attempt.capsule) ||
           attempt.capsule.capsuleSha256 !== attempt.capsuleSha256 ||
-          attempt.capsule.decision.status !== attempt.status) {
+          attempt.capsule.decision.status !== attempt.status ||
+          canonicalJson((attempt.capsule.candidates ?? []).map(summarizeCapsuleCandidate)) !==
+            canonicalJson(attempt.candidates ?? [])) {
         throw new Error('INDEPENDENT_REPAIR_ATTEMPT_CAPSULE_INVALID');
       }
-    } else if (attempt.capsuleSha256 !== null) {
+    } else if (attempt.capsuleSha256 !== null || (attempt.candidates ?? []).length > 0) {
       throw new Error('INDEPENDENT_REPAIR_ATTEMPT_CAPSULE_MISSING');
     }
   }
@@ -75,7 +109,9 @@ async function main() {
         evaluationStatus: candidate.evaluation?.status ?? null,
         errorCode: candidate.evaluation?.errorCode ?? null,
         holdoutPassed: candidate.evaluation?.sandbox?.holdoutPassed ?? null,
-        holdoutTotal: candidate.evaluation?.sandbox?.holdoutTotal ?? null
+        holdoutTotal: candidate.evaluation?.sandbox?.holdoutTotal ?? null,
+        holdoutFailureCount: candidate.evaluation?.sandbox?.holdoutFailures?.length ?? 0,
+        holdoutFailuresSha256: sha256(JSON.stringify(candidate.evaluation?.sandbox?.holdoutFailures ?? []))
       }))
     }))
   };

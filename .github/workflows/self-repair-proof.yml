@@ -59,11 +59,13 @@ jobs:
           exit 1
 
       - name: Pull CPU coding model
-        run: ollama pull qwen2.5-coder:3b
+        env:
+          OLLAMA_MODEL: qwen2.5-coder:7b
+        run: ollama pull "$OLLAMA_MODEL"
 
       - name: Run NyaNinja model-driven repair
         env:
-          OLLAMA_MODEL: qwen2.5-coder:3b
+          OLLAMA_MODEL: qwen2.5-coder:7b
         run: npm run repair:self-proof
 
       - name: Show local model server diagnostics
