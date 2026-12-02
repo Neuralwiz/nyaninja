@@ -22,7 +22,10 @@ test('bubblewrap command requests network, PID and mount namespace isolation wit
   assert.ok(args.includes('--size'));
   assert.ok(args.includes('67108864'));
   assert.ok(args.includes('/usr/bin/prlimit'));
-  assert.ok(args.includes('--as=2147483648'));
+  assert.ok(args.includes('--as=6442450944'));
+  assert.ok(args.includes('--frozen-intrinsics'));
+  assert.ok(args.includes('NODE_OPTIONS'));
+  assert.ok(args.includes('--max-old-space-size=1024'));
   assert.ok(args.includes('--die-with-parent'));
   assert.ok(args.includes('--new-session'));
   assert.ok(args.includes('--ro-bind'));

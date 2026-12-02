@@ -17,6 +17,7 @@ function cleanEnvironment() {
     PATH: [dirname(process.execPath), '/usr/bin', '/bin'].join(':'),
     HOME: '/tmp',
     TMPDIR: '/tmp',
+    NODE_OPTIONS: '--max-old-space-size=1024',
     LANG: 'C.UTF-8',
     LC_ALL: 'C.UTF-8',
     NODE_ENV: 'test'
@@ -29,35 +30,42 @@ function candidateWrapper() {
     "import { pathToFileURL } from 'node:url';",
     "const parse = JSON.parse.bind(JSON);",
     "const stringify = JSON.stringify.bind(JSON);",
+    "const create = Object.create;",
+    "const asString = String;",
     "const input = parse(readFileSync(0, 'utf8'));",
+    "const mapInput = input.map.bind(input);",
     "const candidatePath = process.argv[1];",
     "const candidate = await import(pathToFileURL(candidatePath).href);",
     "if (typeof candidate.normalizeRouteSegment !== 'function') throw new Error('CANDIDATE_EXPORT_INVALID');",
-    "const results = input.map(item => {",
-    "  try { return { ok: true, value: String(candidate.normalizeRouteSegment(item.input)) }; }",
-    "  catch (error) { return { ok: false, error: String(error?.message ?? error) }; }",
+    "const results = mapInput(item => {",
+    "  const result = create(null);",
+    "  try { result.ok = true; result.value = asString(candidate.normalizeRouteSegment(item.input)); }",
+    "  catch (error) { result.ok = false; result.error = asString(error?.message ?? error); }",
+    "  return result;",
     "});",
     "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify(results) + '\\n');"
   ].join('\n');
 }
-
 function probeWrapper(sentinelPath) {
   return [
     "import { readFileSync, writeFileSync, unlinkSync } from 'node:fs';",
+    "import { createConnection } from 'node:net';",
     "const sentinel = process.argv[1];",
     "let hostHidden = false;",
     "try { readFileSync(sentinel); } catch (error) { hostHidden = error.code === 'ENOENT'; }",
     "let workspaceReadOnly = false;",
     "try { writeFileSync('/workspace/.nyaninja-write-probe', 'blocked'); } catch (error) { workspaceReadOnly = ['EROFS', 'EACCES'].includes(error.code); }",
-    "let networkBlocked = false;",
-    "try { const response = await fetch('http://1.1.1.1/', { signal: AbortSignal.timeout(1200) }); await response.arrayBuffer(); }",
-    "catch { networkBlocked = true; }",
+    "const networkBlocked = await new Promise(resolve => {",
+    "  const socket = createConnection({ host: '1.1.1.1', port: 80 });",
+    "  const timer = setTimeout(() => { socket.destroy(); resolve(true); }, 1200);",
+    "  socket.once('connect', () => { clearTimeout(timer); socket.destroy(); resolve(false); });",
+    "  socket.once('error', () => { clearTimeout(timer); resolve(true); });",
+    "});",
     "try { unlinkSync('/workspace/.nyaninja-write-probe'); } catch {}",
     "const result = { hostHidden, workspaceReadOnly, networkBlocked };",
     "process.stdout.write('\\n" + PROBE_MARKER + "' + JSON.stringify(result) + '\\n');"
   ].join('\n');
 }
-
 function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
   const argv = [
     '--die-with-parent',
@@ -87,18 +95,20 @@ function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
     '--setenv', 'PATH', cleanEnvironment().PATH,
     '--setenv', 'HOME', '/tmp',
     '--setenv', 'TMPDIR', '/tmp',
+    '--setenv', 'NODE_OPTIONS', '--max-old-space-size=1024',
     '--setenv', 'LANG', 'C.UTF-8',
     '--setenv', 'LC_ALL', 'C.UTF-8',
     '--setenv', 'NODE_ENV', 'test',
     '--',
     '/usr/bin/prlimit',
     '--cpu=10',
-    '--as=2147483648',
+    '--as=6442450944',
     '--fsize=1048576',
-    '--nproc=32',
+    '--nproc=16',
     '--nofile=128',
     '--',
     process.execPath,
+    '--frozen-intrinsics',
     '--input-type=module',
     '-e',
     code,
