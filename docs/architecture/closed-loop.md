@@ -1,0 +1,46 @@
+# Closed-loop engineering contract
+
+NyaNinja should have one execution loop and one authoritative project truth. Domain capabilities (repository, browser, game runtime, build, tests) are adapters used by the loop, not separate agent/task engines.
+
+## Loop
+
+```text
+goal
+  → inspect authoritative project state
+  → capture baseline + immutable manifest
+  → state a falsifiable hypothesis
+  → create isolated candidate workspace
+  → apply smallest scoped patch
+  → execute frozen checks
+  → observe real outputs
+  → minimize counterexample on failure
+  → evolve adversarial cases from measured gaps
+  → independent verification
+  → evidence receipt
+  → approval / compare-and-swap promotion
+  → post-promotion verification
+  → rollback + rollback verification on failure
+```
+
+## Sovereign patterns reused
+
+Sovereign's `authenticity/loop.py`, `adversaries.py`, `evolve.py`, and `gaps.py` implement a useful generator → scorer → gap scanner → evolved-child loop. Its Twin Protocol also keeps an authoritative server state, separates shadow learning from protected state, and requires a deliberate promotion workflow. NyaNinja adapts these as general engineering patterns; chess-specific detectors and mouse-DNA code are not copied.
+
+## Trust boundaries
+
+- Candidate code must never modify the evaluator, tests, security policy, schemas or CI gates that judge it.
+- A candidate workspace is not a security sandbox merely because it is a separate directory or git worktree.
+- Model-generated code must not execute on a host with ambient secrets or unrestricted network/filesystem access.
+- A timeout is an unknown outcome until the executor proves the process stopped or reconciles side effects.
+- A hash proves content identity relative to a trusted digest; it does not prove semantic validity.
+- A holdout is not independent if candidate code can read or mutate it.
+- Promotion requires evidence bound to baseline, candidate, evaluator, environment and exact test outputs.
+- External/destructive actions require a short-lived permit bound to exact arguments and atomically consumed by the executor.
+
+## Current implementation boundary
+
+Experiment 001 now demonstrates adversarial gap evolution and a real promotion/rollback cycle against a volatile in-memory reference store. This proves the control flow and receipts, not durable production deployment. The model remains a toy discrete world. Durable Cloudflare storage, independent holdout execution, OS sandboxing and real project patching are still missing.
+
+## Acceptance rule
+
+A loop is complete only when one real task can be run from baseline to verified result, and when injected failures prove that it refuses promotion, preserves the baseline, records uncertainty, and recovers safely.
