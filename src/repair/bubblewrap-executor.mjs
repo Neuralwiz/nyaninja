@@ -139,10 +139,16 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
       resolvePromise({ ...result, stdout: stdout.slice(-maxOutputBytes), stderr: stderr.slice(-maxOutputBytes) });
     };
     const kill = () => {
-      try {
-        if (child.pid && process.platform !== 'win32') process.kill(-child.pid, 'SIGKILL');
-        else child.kill('SIGKILL');
-      } catch {}
+      let groupKilled = false;
+      if (child.pid && process.platform !== 'win32') {
+        try {
+          process.kill(-child.pid, 'SIGKILL');
+          groupKilled = true;
+        } catch {}
+      }
+      if (!groupKilled) {
+        try { child.kill('SIGKILL'); } catch {}
+      }
     };
     timer = setTimeout(() => {
       timedOut = true;
