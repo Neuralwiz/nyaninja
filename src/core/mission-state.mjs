@@ -1,0 +1,210 @@
+const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
+const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
+const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
+const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
+
+export const MISSION_STATES = Object.freeze([
+  'accepted', 'understanding', 'planned', 'executing', 'verifying',
+  'waiting_for_input', 'waiting_for_approval', 'paused', 'cancelling',
+  'needs_reconciliation', 'completed', 'cancelled', 'failed'
+]);
+export const MISSION_TERMINAL_STATES = Object.freeze([...TERMINAL]);
+export const MISSION_EVENT_TYPES = Object.freeze([
+  'mission.accepted', 'mission.understanding_started', 'mission.plan_committed',
+  'mission.execution_started', 'mission.verification_started', 'mission.completed',
+  'mission.input_required', 'mission.approval_required', 'mission.approval_granted',
+  'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
+  'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
+  'mission.reconciliation_required', 'mission.reconciled',
+  'mission.message_received', 'mission.checkpoint_saved'
+]);
+
+const fail = code => { throw new Error(code); };
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+function assertEvent(event) {
+  if (!isRecord(event) || !MISSION_EVENT_TYPES.includes(event.type)) fail('MISSION_EVENT_INVALID');
+  if (typeof event.missionId !== 'string' || !event.missionId.trim()) fail('MISSION_ID_REQUIRED');
+  if (typeof event.projectId !== 'string' || !event.projectId.trim()) fail('PROJECT_ID_REQUIRED');
+  if (!Number.isSafeInteger(event.seq) || event.seq < 1) fail('MISSION_SEQUENCE_INVALID');
+  if (!Number.isSafeInteger(event.expectedVersion) || event.expectedVersion < 0) fail('MISSION_VERSION_INVALID');
+  if (!validTime(event.occurredAt)) fail('MISSION_TIMESTAMP_INVALID');
+  if (!isRecord(event.payload ?? {})) fail('MISSION_PAYLOAD_INVALID');
+}
+
+function requirePayloadString(payload, key, max = 8000) {
+  const value = payload?.[key];
+  if (typeof value !== 'string' || !value.trim() || value.length > max) fail('MISSION_PAYLOAD_' + key.toUpperCase() + '_INVALID');
+  return value;
+}
+
+/**
+ * Pure event reducer for the single Operator's mission projection.
+ * Persistence, atomic append, sequence allocation and authorization belong to the store/executor.
+ * Every accepted event increments version, including non-state-changing chat/checkpoint events.
+ */
+export function reduceMission(current, event) {
+  assertEvent(event);
+  const payload = event.payload ?? {};
+
+  if (!current) {
+    if (event.type !== 'mission.accepted' || event.seq !== 1 || event.expectedVersion !== 0) {
+      fail('MISSION_MUST_START_WITH_ACCEPTED');
+    }
+    const goal = requirePayloadString(payload, 'goal', 12000);
+    return Object.freeze({
+      missionId: event.missionId,
+      projectId: event.projectId,
+      goal,
+      state: 'accepted',
+      version: 1,
+      lastSeq: 1,
+      createdAt: event.occurredAt,
+      updatedAt: event.occurredAt,
+      messageCount: 0,
+      checkpointId: null,
+      resumeState: null,
+      waitingReason: null,
+      lastEventType: event.type
+    });
+  }
+
+  if (current.missionId !== event.missionId || current.projectId !== event.projectId) fail('MISSION_IDENTITY_MISMATCH');
+  if (event.expectedVersion !== current.version) fail('MISSION_VERSION_CONFLICT');
+  if (event.seq !== current.lastSeq + 1) fail('MISSION_SEQUENCE_CONFLICT');
+  if (TERMINAL.has(current.state)) fail('MISSION_TERMINAL');
+
+  let state = current.state;
+  let resumeState = current.resumeState;
+  let waitingReason = current.waitingReason;
+  let messageCount = current.messageCount;
+  let checkpointId = current.checkpointId;
+
+  switch (event.type) {
+    case 'mission.understanding_started':
+      if (state !== 'accepted') fail('MISSION_TRANSITION_DENIED');
+      state = 'understanding';
+      break;
+    case 'mission.plan_committed':
+      if (state !== 'understanding') fail('MISSION_TRANSITION_DENIED');
+      state = 'planned';
+      break;
+    case 'mission.execution_started':
+      if (state !== 'planned') fail('MISSION_TRANSITION_DENIED');
+      state = 'executing';
+      break;
+    case 'mission.verification_started':
+      if (state !== 'executing') fail('MISSION_TRANSITION_DENIED');
+      state = 'verifying';
+      break;
+    case 'mission.completed':
+      if (state !== 'verifying') fail('MISSION_TRANSITION_DENIED');
+      state = 'completed';
+      resumeState = null;
+      waitingReason = null;
+      break;
+    case 'mission.input_required':
+      if (!ACTIVE.has(state)) fail('MISSION_TRANSITION_DENIED');
+      waitingReason = requirePayloadString(payload, 'reason', 1000);
+      resumeState = state;
+      state = 'waiting_for_input';
+      break;
+    case 'mission.approval_required':
+      if (!['planned', 'executing', 'verifying'].includes(state)) fail('MISSION_TRANSITION_DENIED');
+      waitingReason = requirePayloadString(payload, 'reason', 1000);
+      resumeState = state;
+      state = 'waiting_for_approval';
+      break;
+    case 'mission.approval_granted':
+      if (state !== 'waiting_for_approval' || !resumeState) fail('MISSION_TRANSITION_DENIED');
+      requirePayloadString(payload, 'permitId', 256);
+      state = resumeState;
+      resumeState = null;
+      waitingReason = null;
+      break;
+    case 'mission.approval_denied':
+      if (state !== 'waiting_for_approval') fail('MISSION_TRANSITION_DENIED');
+      waitingReason = requirePayloadString(payload, 'reason', 1000);
+      state = 'paused';
+      // Denial never resumes the protected action. The Operator must re-plan or ask the owner.
+      resumeState = 'planned';
+      break;
+    case 'mission.pause_requested':
+      if (!RESUMABLE.has(state)) fail('MISSION_TRANSITION_DENIED');
+      resumeState = state === 'waiting_for_input' || state === 'waiting_for_approval'
+        ? current.resumeState
+        : state;
+      state = 'paused';
+      break;
+    case 'mission.resume_requested':
+      if (state !== 'paused' || !resumeState || !RESUMABLE.has(resumeState)) fail('MISSION_TRANSITION_DENIED');
+      state = resumeState;
+      resumeState = null;
+      waitingReason = null;
+      break;
+    case 'mission.cancel_requested':
+      if (TERMINAL.has(state) || state === 'cancelling') fail('MISSION_TRANSITION_DENIED');
+      resumeState = state;
+      state = 'cancelling';
+      waitingReason = 'owner_cancel_requested';
+      break;
+    case 'mission.cancelled':
+      if (state !== 'cancelling') fail('MISSION_TRANSITION_DENIED');
+      state = 'cancelled';
+      resumeState = null;
+      waitingReason = null;
+      break;
+    case 'mission.failed':
+      if (TERMINAL.has(state)) fail('MISSION_TRANSITION_DENIED');
+      waitingReason = requirePayloadString(payload, 'reason', 1000);
+      state = 'failed';
+      resumeState = null;
+      break;
+    case 'mission.reconciliation_required':
+      if (!RECONCILABLE.has(state)) fail('MISSION_TRANSITION_DENIED');
+      resumeState = state;
+      state = 'needs_reconciliation';
+      waitingReason = requirePayloadString(payload, 'reason', 1000);
+      break;
+    case 'mission.reconciled': {
+      if (state !== 'needs_reconciliation') fail('MISSION_TRANSITION_DENIED');
+      const resolvedState = requirePayloadString(payload, 'resolvedState', 64);
+      if (!['paused', 'executing', 'verifying', 'cancelling'].includes(resolvedState)) fail('MISSION_RECONCILIATION_TARGET_INVALID');
+      state = resolvedState;
+      resumeState = resolvedState === 'paused' ? (current.resumeState || 'planned') : null;
+      waitingReason = null;
+      break;
+    }
+    case 'mission.message_received':
+      if (TERMINAL.has(state)) fail('MISSION_TERMINAL');
+      requirePayloadString(payload, 'message', 8000);
+      messageCount += 1;
+      break;
+    case 'mission.checkpoint_saved':
+      if (!ACTIVE.has(state) && state !== 'paused') fail('MISSION_TRANSITION_DENIED');
+      checkpointId = requirePayloadString(payload, 'checkpointId', 256);
+      break;
+    case 'mission.accepted':
+      fail('MISSION_ALREADY_EXISTS');
+    default:
+      fail('MISSION_EVENT_UNSUPPORTED');
+  }
+
+  return Object.freeze({
+    ...current,
+    state,
+    version: current.version + 1,
+    lastSeq: event.seq,
+    updatedAt: event.occurredAt,
+    messageCount,
+    checkpointId,
+    resumeState,
+    waitingReason,
+    lastEventType: event.type
+  });
+}
+
+export function isMissionTerminal(state) {
+  return TERMINAL.has(state);
+}
