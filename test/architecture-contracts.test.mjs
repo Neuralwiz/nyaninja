@@ -39,3 +39,12 @@ test('Mission event schema defines explicit event and optimistic concurrency fie
   assert.ok(schema.required.includes('expectedVersion'));
   assert.ok(schema.properties.type.enum.includes('mission.input_satisfied'));
 });
+
+test('Mission event schema requires actor, correlation and idempotency provenance', async () => {
+  const schema = await load('mission-event.schema.json');
+  assert.equal(schema.properties.schema.const, 'nyaninja/mission-event/v1');
+  for (const key of ['eventId', 'actor', 'correlationId', 'causationId', 'idempotencyKey']) {
+    assert.ok(schema.required.includes(key), 'missing event provenance field: ' + key);
+  }
+  assert.deepEqual(schema.properties.actor.properties.kind.enum, ['owner', 'operator', 'capability', 'system']);
+});
