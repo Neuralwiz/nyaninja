@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 
 export const WORLD_SCHEMA = 'nyaninja/reality-world/v1';
 const STRATEGIES = new Set(['rush', 'sidestep', 'guard']);
+const IGNITION_RULES = new Set(['legacy', 'edge-triggered', 'single-use']);
 const hash = value => createHash('sha256').update(canonical(value)).digest('hex');
 function canonical(value) {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
@@ -18,7 +19,7 @@ function nextRandom(state) {
 
 export function createWorld({ seed = 1, strategy = 'rush', ignitionRule = 'legacy', maxTicks = 20 } = {}) {
   if (!Number.isSafeInteger(seed) || seed < 0 || !STRATEGIES.has(strategy)) throw new Error('WORLD_CONFIG_INVALID');
-  if (!['legacy', 'edge-triggered'].includes(ignitionRule)) throw new Error('IGNITION_RULE_INVALID');
+  if (!IGNITION_RULES.has(ignitionRule)) throw new Error('IGNITION_RULE_INVALID');
   if (!Number.isSafeInteger(maxTicks) || maxTicks < 1 || maxTicks > 1000) throw new Error('WORLD_MAX_TICKS_INVALID');
   return {
     schema: WORLD_SCHEMA,
@@ -27,7 +28,7 @@ export function createWorld({ seed = 1, strategy = 'rush', ignitionRule = 'legac
     rngState: (seed >>> 0) || 0x6d2b79f5,
     player: { x: 1, health: 20 },
     boss: { x: 4, health: 12, shield: 0 },
-    arena: { oil: [4], fire: { 4: 0 } },
+    arena: { oil: [4], fire: { 4: 0 }, oilConsumed: false },
     events: [],
     outcome: 'running'
   };
@@ -43,11 +44,17 @@ export function stepWorld(input, action = { type: 'wait' }) {
 
   if (action.type === 'ignite') {
     if (state.arena.oil.includes(state.boss.x)) {
-      if (state.config.ignitionRule === 'legacy' || !fireActive) {
+      const mayIgnite = state.config.ignitionRule === 'legacy' ||
+        (state.config.ignitionRule === 'edge-triggered' && !fireActive) ||
+        (state.config.ignitionRule === 'single-use' && !state.arena.oilConsumed);
+      if (mayIgnite) {
         state.boss.health = Math.max(0, state.boss.health - 3);
         event('oil_ignited', { bossDamage: 3, repeated: fireActive });
-      } else event('ignition_suppressed', { reason: 'already_burning' });
-      state.arena.fire[4] = 3;
+        if (state.config.ignitionRule === 'single-use') state.arena.oilConsumed = true;
+        state.arena.fire[4] = 3;
+      } else event('ignition_suppressed', {
+        reason: state.config.ignitionRule === 'single-use' ? 'oil_consumed' : 'already_burning'
+      });
     } else event('ignition_missed');
   } else if (action.type === 'strike' && Math.abs(state.player.x - state.boss.x) <= 1) {
     const damage = Math.max(1, 2 - state.boss.shield);
