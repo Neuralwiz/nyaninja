@@ -6,6 +6,12 @@ let clock = 0;
 const time = () => new Date(Date.UTC(2026, 0, 1, 0, 0, clock++)).toISOString();
 function event(current, type, payload = {}) {
   return {
+    schema: 'nyaninja/mission-event/v1',
+    eventId: 'event-' + (current?.missionId || 'mission-1') + '-' + ((current?.lastSeq || 0) + 1),
+    actor: { kind: 'operator', id: 'operator-test' },
+    correlationId: 'correlation-' + (current?.missionId || 'mission-1'),
+    causationId: null,
+    idempotencyKey: null,
     missionId: current?.missionId || 'mission-1',
     projectId: current?.projectId || 'project-1',
     type,
