@@ -1,10 +1,10 @@
 # Experiment 001 — The Evolving World
 
-Status: **implemented local deterministic prototype; not a production physics simulation**.
+Status: **working deterministic end-to-end reference loop; volatile storage and toy world only**.
 
 ## Purpose
 
-Prove the smallest end-to-end reality experiment before building a general experiment platform. The prototype creates a seeded arena, snapshots and restores it, replays scenarios, reproduces a deliberately seeded repeated-ignition exploit, minimizes the exploit sequence with bounded delta debugging, evaluates three candidate boss configurations against frozen checks, and emits digest-bound run evidence.
+This is the first acceptance loop for NyaNinja. It must do more than select a candidate: reproduce a failure, reduce it, generate harder attacks from observed gaps, compare candidate fixes against the same frozen checks, bind the evidence, promote a verified candidate, and execute a rollback verification.
 
 ## Run
 
@@ -13,36 +13,55 @@ npm run experiment:001
 npm run experiment:001 -- --seed=42
 ```
 
-## What the prototype actually models
+## Actual loop
 
-- A discrete one-dimensional arena with a player, boss, oil tile and timed fire.
-- Integer health, movement, a small action vocabulary and a seeded PRNG.
-- A legacy ignition rule that applies damage on every ignition request while the boss remains on the oil tile.
-- An edge-triggered candidate rule that applies ignition damage only when fire transitions from inactive to active.
-- Snapshot integrity, deterministic replay, event traces and SHA-256 digests.
+1. Create a seeded world snapshot.
+2. Reproduce the legacy repeated-ignition exploit.
+3. Delta-debug the action sequence; claim `one_minimal` only after single-action removal checks.
+4. Evaluate named rapid and cooldown re-ignition attacks against four candidate configurations.
+5. Scan actual candidate failures and evolve new attacks from those gaps for up to three rounds.
+6. Re-run the expanded suite against every candidate.
+7. Require the candidate to block the original exploit and evolved attacks, preserve the fixed combat holdout, and replay deterministically.
+8. Build a digest-bound candidate revision, promote it using compare-and-swap, verify the active revision, roll back to the baseline, and verify the restored baseline.
+9. Record baseline, minimized counterexample, candidate traces, adversarial traces, candidate digest and promotion/rollback receipts through the shared Evidence Ledger.
 
-It does **not** model continuous collision detection, real rigid-body physics, animation, networking, external clocks, real-time scheduling or a production game engine. Its determinism claim is limited to this pure Node.js model and the captured inputs/configuration.
+## The adversarial finding
 
-## Frozen evaluation
+The original edge-triggered fix blocks repeated ignition while fire is already active. It still permits a delayed re-ignition after the fire expires. The Sovereign-inspired generator → score → gap → evolve cycle discovers and reproduces this second-order exploit.
 
-Each candidate is evaluated with the same seed and two scenarios:
+The stronger `single-use` candidate marks the oil source consumed after its first successful ignition. It is eligible only if it also passes the fixed combat holdout and deterministic replay checks.
 
-1. Repeated ignition exploit replay: candidate must keep the boss alive.
-2. Holdout combat sequence: candidate must remain beatable by the fixed player action sequence.
-3. Replay repeatability: identical inputs must produce identical trace digests.
-4. Counterexample minimization: the reducer removes irrelevant actions and reports `one_minimal` only when no single remaining action can be removed while preserving the exploit. If its evaluation budget is exhausted or the predicate errors, minimality remains `not_established`.
+## What was adapted from Sovereign
 
-Candidates that fail any hard check are ineligible. The current tie-break prefers the least behavioral change, then stable candidate ID. This is a deterministic prototype evaluator, not an adaptive intelligence or a statistically validated balance model.
+The implementation adapts engineering patterns from `Neuralwiz/sovereign`:
+- named adversary catalogues instead of unstructured random attacks;
+- closed rounds of generation, evaluation, gap detection and attack evolution;
+- parent lineage on evolved attacks;
+- stable baseline/holdout controls;
+- separate shadow candidate evaluation from protected baseline state;
+- explicit promotion and rollback discipline.
 
-## Promotion and rollback boundary
+Chess-specific mouse DNA, anti-cheat scoring, player fingerprinting and external-site automation were not copied. The reusable idea is the measured adversarial feedback loop.
 
-The runner can select a candidate and emits a revision digest plus the prior baseline digest as a rollback reference. It does **not** write a durable revision, deploy a build, or execute a rollback. Accordingly, rollback verification is explicitly `not_run`, and `candidate_selected` must not be described as a production promotion.
+## Promotion boundary
+
+The promotion cycle currently uses `volatile_memory_reference_adapter`. It genuinely executes compare-and-swap promotion, verifies the candidate digest, rolls back to the baseline, and verifies the restored digest inside the testable reference adapter. It does **not** persist a source-code revision, modify a real project checkout, deploy a build, or survive process restart.
+
+Therefore this is an end-to-end reference loop for a deterministic world configuration—not yet a production coding-agent loop.
+
+## Model limitations
+
+- One-dimensional discrete arena; no continuous collision detection or rigid-body physics.
+- No real game engine, browser, network or external clock.
+- The holdout is frozen in code but not independently owned or executed in a separate trust boundary.
+- The revision store is volatile; no Cloudflare Durable Object or SQLite adapter is connected.
+- No OS/process sandbox or repository write tool is connected.
+- Evidence signatures and journal storage still depend on caller-provided keys and the current journal adapter.
 
 ## Next acceptance gates
 
-- Persist immutable experiment manifests and receipts in a durable store.
-- Bind evaluator code/version, scenario digest, seed, environment fingerprint and candidate artifact digest into one manifest.
-- Add adversarial action generation and independent holdout ownership.
-- Add independent holdout ownership so candidate code cannot inspect or alter evaluation fixtures.
-- Replace the toy arena with a real game-runtime adapter only after this contract is stable.
-- Implement verified revision promotion and an executed rollback test before claiming the full vertical slice is complete.
+1. Replace the volatile revision adapter with durable, atomic revision storage and restart recovery.
+2. Execute candidate code only in an isolated sandbox with filesystem, process, network, CPU, memory and secret boundaries.
+3. Put the holdout evaluator outside candidate write scope and verify its digest independently.
+4. Connect the same observe → diagnose → patch → verify → rollback contract to one small real NyaNinja-owned code repair.
+5. Only then generalize the runner to web apps, games and other project domains.
