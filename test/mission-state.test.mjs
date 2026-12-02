@@ -44,7 +44,7 @@ test('chat messages append without interrupting an executing mission', () => {
   m = apply(m, 'mission.message_received', { message: 'What is happening?' });
   assert.equal(m.state, before);
   assert.equal(m.messageCount, 1);
-  assert.equal(m.version, 4);
+  assert.equal(m.version, 5);
 });
 
 test('pause and resume preserve the prior mission state', () => {
@@ -89,4 +89,21 @@ test('ambiguous execution enters reconciliation rather than blind replay', () =>
 
 test('mission cannot be created without its accepted event', () => {
   assert.throws(() => reduceMission(null, event(null, 'mission.execution_started')), /MISSION_MUST_START_WITH_ACCEPTED/);
+});
+
+test('waiting for input resumes only after an explicit satisfaction event', () => {
+  let m = apply(planned(), 'mission.input_required', { reason: 'Need API credentials configured by owner' });
+  assert.equal(m.state, 'waiting_for_input');
+  m = apply(m, 'mission.message_received', { message: 'Here is context, but not the requested secret.' });
+  assert.equal(m.state, 'waiting_for_input');
+  m = apply(m, 'mission.input_satisfied', { messageId: 'message-7' });
+  assert.equal(m.state, 'planned');
+});
+
+test('pausing while awaiting approval cannot bypass the approval gate', () => {
+  let m = apply(planned(), 'mission.approval_required', { reason: 'External publish' });
+  m = apply(m, 'mission.pause_requested');
+  assert.equal(m.state, 'paused');
+  m = apply(m, 'mission.resume_requested');
+  assert.equal(m.state, 'waiting_for_approval');
 });
