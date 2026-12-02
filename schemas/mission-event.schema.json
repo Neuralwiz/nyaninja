@@ -12,7 +12,7 @@
       "enum": [
         "mission.accepted", "mission.understanding_started", "mission.plan_committed",
         "mission.execution_started", "mission.verification_started", "mission.completed",
-        "mission.input_required", "mission.approval_required", "mission.approval_granted",
+        "mission.input_required", "mission.input_satisfied", "mission.approval_required", "mission.approval_granted",
         "mission.approval_denied", "mission.pause_requested", "mission.resume_requested",
         "mission.cancel_requested", "mission.cancelled", "mission.failed",
         "mission.reconciliation_required", "mission.reconciled",
