@@ -31,3 +31,11 @@ test('Evidence records bind claims to a revision and a producer', async () => {
   assert.ok(schema.properties.producer.required.includes('version'));
   assert.equal(schema.properties.integrity.properties.algorithm.const, 'sha256');
 });
+
+test('Mission event schema defines explicit event and optimistic concurrency fields', async () => {
+  const schema = await load('mission-event.schema.json');
+  assert.equal(schema.$schema, 'https://json-schema.org/draft/2020-12/schema');
+  assert.ok(schema.required.includes('seq'));
+  assert.ok(schema.required.includes('expectedVersion'));
+  assert.ok(schema.properties.type.enum.includes('mission.input_satisfied'));
+});
