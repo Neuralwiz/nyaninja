@@ -4,9 +4,11 @@ import { runExperiment001 } from './experiment-001.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
-  schema: 'nyaninja/experiment-001-evaluator/v1',
+  schema: 'nyaninja/experiment-001-evaluator/v2',
   checks: ['exploit_blocked', 'holdout_beatable', 'adversarial_suite', 'deterministic_replay', 'counterexample_one_minimal', 'promotion_verified', 'rollback_verified'],
-  promotionRequires: 'all_hard_checks_pass'
+  attackRoundsMax: 3,
+  promotionRequires: 'all_hard_checks_pass',
+  rollbackMustBeExecutedAndVerified: true
 });
 
 /**
