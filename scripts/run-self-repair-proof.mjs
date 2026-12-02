@@ -48,48 +48,45 @@ async function main() {
     maxOutputBytes: 256 * 1024
   });
   const runtime = createNyaNinjaRuntime({ runId });
-  const result = await runtime.runRepairAgent({
-    goal: [
-      'Repair the path-segment validation bug in the supplied JavaScript module.',
-      'Keep normal slug normalization: Hello World becomes hello-world.',
-      'Reject empty or whitespace-only segments, dot and dot-dot segments, and any path separator.',
-      'Throw Error with the exact message INVALID_ROUTE_SEGMENT for invalid input.',
-      'Return one minimal exact-match patch. Do not modify tests, evaluators, policy, workflow, or any other file.'
-    ].join(' '),
-    projectRoot: ROOT,
-    inspectPaths: [TARGET],
-    workspacePaths: [TARGET],
-    writablePaths: ['src/repair/fixtures'],
-    model,
-    executor,
-    evaluator: {
-      id: ROUTE_SEGMENT_EVALUATOR_ID,
-      sha256: evaluatorSha256,
-      command: ['trusted-host-evaluator', ROUTE_SEGMENT_EVALUATOR_ID]
-    },
-    maxCandidates: 1
-  });
+  const result = await runtime.runRepairAgentLoop({
+      goal: [
+        'Repair the path-segment validation bug in the supplied JavaScript module.',
+        'Keep normal slug normalization: Hello World becomes hello-world.',
+        'Reject empty or whitespace-only segments, dot and dot-dot segments, and any path separator.',
+        'Throw Error with the exact message INVALID_ROUTE_SEGMENT for invalid input.',
+        'Return one minimal exact-match patch. Do not modify tests, evaluators, policy, workflow, or any other file.'
+      ].join(' '),
+      projectRoot: ROOT,
+      inspectPaths: [TARGET],
+      workspacePaths: [TARGET],
+      writablePaths: ['src/repair/fixtures'],
+      model,
+      executor,
+      evaluator: {
+        id: ROUTE_SEGMENT_EVALUATOR_ID,
+        sha256: evaluatorSha256,
+        command: ['trusted-host-evaluator', ROUTE_SEGMENT_EVALUATOR_ID]
+      },
+      maxCandidates: 1
+  }, { maxAttempts: 3 });
 
   if (result.status !== 'candidate_selected_pending_review' || !result.selectedCandidateId) {
-    const diagnostics = {
-      status: result.status,
-      selectedCandidateId: result.selectedCandidateId ?? null,
-      candidates: (result.candidates ?? []).map(candidate => ({
-        id: candidate.id,
-        eligible: candidate.eligible === true,
-        reason: candidate.reason ?? null,
-        evaluation: candidate.evaluation ? {
-          status: candidate.evaluation.status,
-          exitCode: candidate.evaluation.exitCode,
-          testsPassed: candidate.evaluation.testsPassed,
-          evaluatorTrusted: candidate.evaluation.evaluatorTrusted,
-          errorCode: candidate.evaluation.errorCode,
-          sandbox: candidate.evaluation.sandbox
-        } : null,
-        deniedWrites: candidate.writeAuthorization?.denied?.map(item => ({ path: item.path, reason: item.reason })) ?? []
-      }))
-    };
-    process.stderr.write('SELF_REPAIR_CANDIDATE_DIAGNOSTICS: ' + JSON.stringify(diagnostics) + '\\n');
+    const diagnostics = (result.repairLoop?.attempts ?? []).map(attempt => ({
+      attempt: attempt.attempt,
+      status: attempt.status,
+      errorCode: attempt.errorCode ?? null,
+      candidates: attempt.candidates ?? []
+    }));
+    const failurePath = resolve(ROOT, 'artifacts/self-repair-failure-diagnostics.json');
+    await mkdir(dirname(failurePath), { recursive: true });
+    await writeFile(failurePath, JSON.stringify({
+      schema: 'nyaninja/self-repair-failure/v1',
+      sourceCommitSha,
+      model: { provider: model.provider, id: model.model },
+      repairLoop: result.repairLoop,
+      diagnostics
+    }, null, 2) + '\n', 'utf8');
+    process.stderr.write('SELF_REPAIR_LOOP_EXHAUSTED: ' + JSON.stringify(diagnostics) + '\n');
     throw new Error('SELF_REPAIR_MODEL_CANDIDATE_NOT_VERIFIED');
   }
   const eligible = result.candidates.filter(candidate => candidate.eligible === true);
@@ -121,6 +118,7 @@ async function main() {
     evaluator: { id: ROUTE_SEGMENT_EVALUATOR_ID, sha256: evaluatorSha256 },
     sandbox: selected.evaluation.sandbox,
     patternLearning: result.patternLearning,
+    repairLoop: result.repairLoop,
     capsule: result.capsule
   };
   const proof = { ...body, proofSha256: sha256(canonicalJson(body)) };
@@ -130,6 +128,8 @@ async function main() {
   process.stdout.write(JSON.stringify({
     status: 'model_patch_generated_and_sandbox_verified',
     runId,
+    repairAttempts: result.repairLoop?.attempts?.length ?? 1,
+    retryCount: Math.max(0, (result.repairLoop?.attempts?.length ?? 1) - 1),
     sourceCommitSha,
     model: model.model,
     candidateId: selected.id,

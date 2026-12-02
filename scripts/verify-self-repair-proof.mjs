@@ -19,6 +19,69 @@ async function main() {
   if (proof.schema !== 'nyaninja/self-repair-proof-candidate/v1' ||
       proofSha256 !== sha256(canonicalJson(body))) throw new Error('INDEPENDENT_PROOF_DIGEST_INVALID');
   if (!verifyChangeCapsule(proof.capsule)) throw new Error('INDEPENDENT_CAPSULE_INVALID');
+  if (!proof.repairLoop || !Number.isInteger(proof.repairLoop.maxAttempts) ||
+      proof.repairLoop.maxAttempts < 1 || proof.repairLoop.maxAttempts > 3 ||
+      !Array.isArray(proof.repairLoop.attempts) ||
+      proof.repairLoop.attempts.length < 1 ||
+      proof.repairLoop.attempts.length > proof.repairLoop.maxAttempts ||
+      proof.repairLoop.attempts.length > 3) {
+    throw new Error('INDEPENDENT_REPAIR_LOOP_HISTORY_INVALID');
+  }
+  for (let index = 0; index < proof.repairLoop.attempts.length; index++) {
+    const attempt = proof.repairLoop.attempts[index];
+    if (attempt.attempt !== index + 1 ||
+        (index < proof.repairLoop.attempts.length - 1 && attempt.status === 'candidate_selected_pending_review')) {
+      throw new Error('INDEPENDENT_REPAIR_ATTEMPT_ORDER_INVALID');
+    }
+    if (attempt.capsule) {
+      if (!verifyChangeCapsule(attempt.capsule) ||
+          attempt.capsule.capsuleSha256 !== attempt.capsuleSha256 ||
+          attempt.capsule.decision.status !== attempt.status) {
+        throw new Error('INDEPENDENT_REPAIR_ATTEMPT_CAPSULE_INVALID');
+      }
+    } else if (attempt.capsuleSha256 !== null) {
+      throw new Error('INDEPENDENT_REPAIR_ATTEMPT_CAPSULE_MISSING');
+    }
+  }
+  const lastAttempt = proof.repairLoop.attempts.at(-1);
+  if (lastAttempt.status !== 'candidate_selected_pending_review' ||
+      lastAttempt.selectedCandidateId !== proof.candidate.id ||
+      !lastAttempt.capsule ||
+      lastAttempt.capsuleSha256 !== lastAttempt.capsule.capsuleSha256) {
+    throw new Error('INDEPENDENT_REPAIR_LOOP_FINAL_ATTEMPT_MISMATCH');
+  }
+  const { capsuleSha256: finalCapsuleSha256, ...finalCapsuleBody } = proof.capsule;
+  const baseEnvironment = { ...finalCapsuleBody.environment };
+  delete baseEnvironment.repairLoop;
+  const originalFinalCapsuleBody = { ...finalCapsuleBody, environment: baseEnvironment };
+  const originalFinalCapsule = {
+    ...originalFinalCapsuleBody,
+    capsuleSha256: sha256(canonicalJson(originalFinalCapsuleBody))
+  };
+  if (canonicalJson(originalFinalCapsule) !== canonicalJson(lastAttempt.capsule)) {
+    throw new Error('INDEPENDENT_REPAIR_LOOP_FINAL_CAPSULE_BINDING_MISMATCH');
+  }
+  const expectedLoopEvidence = {
+    maxAttempts: proof.repairLoop.maxAttempts,
+    attempts: proof.repairLoop.attempts.map(attempt => ({
+      attempt: attempt.attempt,
+      status: attempt.status,
+      selectedCandidateId: attempt.selectedCandidateId,
+      capsuleSha256: attempt.capsuleSha256,
+      errorCode: attempt.errorCode ?? null,
+      candidateOutcomes: (attempt.candidates ?? []).map(candidate => ({
+        id: candidate.id,
+        reason: candidate.reason,
+        evaluationStatus: candidate.evaluation?.status ?? null,
+        errorCode: candidate.evaluation?.errorCode ?? null,
+        holdoutPassed: candidate.evaluation?.sandbox?.holdoutPassed ?? null,
+        holdoutTotal: candidate.evaluation?.sandbox?.holdoutTotal ?? null
+      }))
+    }))
+  };
+  if (canonicalJson(expectedLoopEvidence) !== canonicalJson(proof.capsule.environment.repairLoop)) {
+    throw new Error('INDEPENDENT_REPAIR_LOOP_CAPSULE_BINDING_MISMATCH');
+  }
 
   const checkoutSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
   if (proof.sourceCommitSha !== checkoutSha) throw new Error('INDEPENDENT_SOURCE_COMMIT_MISMATCH');

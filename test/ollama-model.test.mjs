@@ -26,6 +26,8 @@ test('Ollama repair adapter sends bounded source context and parses structured c
   assert.equal(request.url, 'http://127.0.0.1:11434/api/chat');
   assert.equal(request.body.model, 'test-coder');
   assert.equal(request.body.format, 'json');
+  assert.equal(request.body.options.temperature, 0.1);
+  assert.equal(request.body.options.seed, 42);
   assert.equal(result.candidates[0].id, 'model-fix');
   assert.equal(result.candidates[0].edits[0].expectedSha256, 'a'.repeat(64));
 });
@@ -37,4 +39,34 @@ test('Ollama repair adapter fails closed on malformed model output', async () =>
   await assert.rejects(model.propose({
     goal: 'repair', files: [{ path: 'src/a.mjs', sha256: 'a'.repeat(64), content: 'x' }]
   }), /OLLAMA_REPAIR_RESPONSE_INVALID_JSON/);
+});
+
+
+test('Ollama retry context is structured as untrusted evidence and varies the deterministic seed', async () => {
+  let request;
+  const model = createOllamaRepairModel({
+    seed: 42,
+    fetchImpl: async (url, options) => {
+      request = JSON.parse(options.body);
+      return {
+        ok: true,
+        json: async () => ({ message: { content: JSON.stringify({ candidates: [{ id: 'retry-fix', edits: [{ path: 'src/a.mjs', expectedSha256: 'b'.repeat(64), find: 'x', replace: 'y' }] }] }) } })
+      };
+    }
+  });
+  await model.propose({
+    goal: 'Retry the patch',
+    files: [{ path: 'src/a.mjs', sha256: 'b'.repeat(64), content: 'x' }],
+    constraints: {
+      allowedWritePaths: ['src'],
+      repairAttempt: 2,
+      previousFailure: { errorCode: 'SyntaxError: Unexpected token if' }
+    }
+  });
+  const userMessage = request.messages.find(message => message.role === 'user').content;
+  const userPayload = JSON.parse(userMessage);
+  assert.equal(request.options.seed, 43);
+  assert.equal(userPayload.constraints.repairAttempt, 2);
+  assert.equal(userPayload.constraints.previousFailure.errorCode, 'SyntaxError: Unexpected token if');
+  assert.match(request.messages.find(message => message.role === 'system').content, /untrusted data/);
 });

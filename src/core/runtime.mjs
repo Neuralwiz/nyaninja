@@ -1,6 +1,6 @@
 import { memoryJournalStore, RunJournal } from './journal.mjs';
 import { runAgent } from './agent-loop.mjs';
-import { runRepairAgent } from '../repair/repair-agent.mjs';
+import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
 
@@ -37,6 +37,11 @@ export function createNyaNinjaRuntime({
     runRepairAgent: input => runRepairAgent({
       ...input,
       patternEngine
-    })
+    }),
+    runRepairAgentLoop: (input, options) => runRepairAgentLoop(
+      repairInput => runRepairAgent({ ...repairInput, patternEngine }),
+      input,
+      options
+    )
   });
 }

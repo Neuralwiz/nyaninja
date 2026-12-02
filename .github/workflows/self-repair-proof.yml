@@ -70,6 +70,15 @@ jobs:
         if: always()
         run: tail -n 80 /tmp/ollama.log || true
 
+      - name: Upload failed repair diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-repair-failure-diagnostics
+          path: artifacts/self-repair-failure-diagnostics.json
+          if-no-files-found: ignore
+          retention-days: 3
+
       - name: Upload model-generated candidate and Change Capsule
         uses: actions/upload-artifact@v4
         with:

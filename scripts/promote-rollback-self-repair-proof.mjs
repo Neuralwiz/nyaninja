@@ -22,6 +22,14 @@ async function main() {
   if (!verifyChangeCapsule(proof.capsule) || verification.status !== 'passed') {
     throw new Error('PROMOTION_VERIFICATION_NOT_PASSED');
   }
+  if (!proof.repairLoop || !Array.isArray(proof.repairLoop.attempts) ||
+      proof.repairLoop.attempts.length < 1 ||
+      proof.repairLoop.attempts.length > proof.repairLoop.maxAttempts ||
+      proof.repairLoop.attempts.length > 3 ||
+      proof.repairLoop.attempts.at(-1)?.status !== 'candidate_selected_pending_review' ||
+      proof.repairLoop.attempts.at(-1)?.selectedCandidateId !== proof.candidate.id) {
+    throw new Error('PROMOTION_REPAIR_LOOP_HISTORY_INVALID');
+  }
   if (verification.proofSha256 !== proofSha256 ||
       verification.sourceCommitSha !== proof.sourceCommitSha ||
       verification.candidateId !== proof.candidate.id ||
