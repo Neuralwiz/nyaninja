@@ -3,13 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.16" },
+  "engines": {
+    "node": ">=22.16"
+  },
   "scripts": {
     "test": "node --test",
     "test:unit": "node --test test/*.test.mjs",
     "genome:scan": "node scripts/genome-scan.mjs",
     "integrity:write": "node scripts/integrity.mjs write",
     "integrity:verify": "node scripts/integrity.mjs verify",
-    "experiment:001": "node scripts/run-experiment-001.mjs"
+    "experiment:001": "node scripts/run-experiment-001.mjs",
+    "repair:acceptance": "node scripts/run-closed-repair-loop.mjs"
   }
 }

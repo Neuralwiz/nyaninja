@@ -32,6 +32,16 @@ The reducer is not a durable event store. Atomic persistence, durable leases, cr
 
 Run with `npm run experiment:001`. This is a toy discrete model—not a real physics engine or production game runtime. Promotion and rollback execute against a volatile reference store; durable storage, independent holdout execution, OS sandboxing and real project patching are not yet connected. See [Experiment 001](docs/experiments/experiment-001.md) for scope and limitations.
 
+## Closed repair acceptance (v1 harness)
+
+- A repository-owned vulnerable route-segment fixture reproduces a real path-segment validation bug.
+- Three candidate patches are evaluated against a frozen verifier outside candidate workspaces: a correct fix, an insufficient fix, and a verifier-tampering attempt.
+- Candidate execution uses a separate Node process with read-only permissions for the evaluator and candidate files; this is defense in depth for the controlled fixture, not a production sandbox.
+- The winning fixture patch is promoted into a temporary target, independently rechecked, then a fault is injected and exact baseline bytes are restored and verified.
+- CI creates and uploads a SHA-256-bound Change Capsule containing the baseline, patch/evaluator digests, candidate outcomes, promotion and rollback evidence.
+
+Run with `npm run repair:acceptance`. This proves the acceptance plumbing only: candidate patches are deterministic fixtures, and promotion/rollback are confined to a temporary directory. It does not yet execute model-generated code, modify a real project checkout, promote a Git commit or deploy. See [Closed Repair Loop v1](docs/experiments/closed-repair-loop-v1.md).
+
 ## Evidence ledger foundation (implemented adapter)
 
 - Typed evidence records append through the existing SHA-256 chained RunJournal; no second journal or sequence allocator is introduced.

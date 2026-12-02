@@ -23,6 +23,16 @@ jobs:
           node-version: '22.16'
       - name: Run unit tests
         run: npm test
+      - name: Run closed repair acceptance and create Change Capsule
+        run: npm run repair:acceptance
+      - name: Upload Change Capsule
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-change-capsule
+          path: artifacts/change-capsule.json
+          if-no-files-found: warn
+          retention-days: 14
       - name: Validate Genome Scan JSON
         run: node scripts/genome-scan.mjs > /tmp/nyaninja-genome.json && node -e "JSON.parse(require('node:fs').readFileSync('/tmp/nyaninja-genome.json','utf8'))"
       - name: Check source syntax
