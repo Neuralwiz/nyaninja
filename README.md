@@ -37,6 +37,7 @@ Run with `npm run experiment:001`. This is a toy discrete model—not a real phy
 - Typed evidence records append through the existing SHA-256 chained RunJournal; no second journal or sequence allocator is introduced.
 - Optional HMAC-SHA256 binds evidence fields and digests to a caller-managed shared key. Unsigned or unverifiable evidence is never described as authenticated.
 - Experiment 001 can record its baseline and candidate trace digests through the same ledger.
+- Experiment 001 now delta-debug minimizes the reproduced exploit sequence and reports whether a one-minimal counterexample was established.
 - Integrity, shared-key MAC verification, semantic validity and evidence sufficiency are reported separately.
 
 This is currently an in-memory integration. Durable Cloudflare storage, managed key custody/rotation, independent signer identity and release authorization are not implemented. See [Evidence Ledger](docs/security/evidence-ledger.md).
