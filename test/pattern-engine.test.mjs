@@ -49,13 +49,22 @@ test('pattern engine records observations, creates composable patterns and prese
   assert.equal(await runJournal.verify(), true);
 });
 
-test('candidate patterns cannot become proven without independent evidence and explicit scope', async () => {
-  const engine = createPatternEngine({ journal: journal('pattern-proof'), verifyProof: async ({ scope }) => ({ verified: true, independent: true, status: 'passed', scope, verifierId: 'holdout-verifier-v1' }) });
-  const pattern = await engine.createPattern(cardInput());
-  await assert.rejects(engine.recordOutcome({
-    patternId: pattern.patternId, outcome: 'proven_in_scope', evidenceRefs: ['receipt-1'],
-    verificationStatus: 'passed', independentVerifier: false, scope: 'source-repair', conclusion: 'Looks good'
+test('candidate patterns cannot become proven without an independent proof adapter', async () => {
+  const unverifiedEngine = createPatternEngine({ journal: journal('pattern-proof-unverified') });
+  const unverifiedPattern = await unverifiedEngine.createPattern(cardInput());
+  await assert.rejects(unverifiedEngine.recordOutcome({
+    patternId: unverifiedPattern.patternId, outcome: 'proven_in_scope', evidenceRefs: ['receipt-1'],
+    verificationStatus: 'passed', independentVerifier: true, scope: 'source-repair',
+    conclusion: 'Caller assertion is not independent proof'
   }), /PATTERN_PROOF_GATE_FAILED/);
+
+  const engine = createPatternEngine({
+    journal: journal('pattern-proof-verified'),
+    verifyProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'holdout-verifier-v1'
+    })
+  });
+  const pattern = await engine.createPattern(cardInput());
   const outcome = await engine.recordOutcome({
     patternId: pattern.patternId, outcome: 'proven_in_scope', evidenceRefs: ['receipt-1'],
     verificationStatus: 'passed', independentVerifier: true, scope: 'source-repair',
@@ -68,7 +77,6 @@ test('candidate patterns cannot become proven without independent evidence and e
   assert.equal(found.length, 1);
   assert.equal(found[0].maturity, 'proven_in_scope');
 });
-
 test('falsified and inconclusive outcomes remain in lineage and are not retrieved as proven', async () => {
   const engine = createPatternEngine({ journal: journal('pattern-falsify') });
   const pattern = await engine.createPattern(cardInput());
