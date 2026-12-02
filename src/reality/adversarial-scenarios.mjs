@@ -11,7 +11,7 @@ export function createInitialAttackSuite({ seed = 17 } = {}) {
   if (!Number.isSafeInteger(seed) || seed < 0) throw new Error('ATTACK_SEED_INVALID');
   return [
     makeScenario(seed, 'rapid-reignite', 3, 0),
-    makeScenario(seed, 'cooldown-reignite', 3, 3)
+    makeScenario(seed, 'cooldown-reignite', 3, 2)
   ];
 }
 
