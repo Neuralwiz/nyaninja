@@ -51,6 +51,7 @@ test('Experiment 001 discovers, replays, challenges and selects a verified candi
   assert.equal(result.counterexample.status, 'minimized');
   assert.equal(result.counterexample.minimality, 'one_minimal');
   assert.equal(result.counterexample.minimizedActionCount, 3);
+  assert.ok(result.candidates.every(c => c.checks.counterexample_minimality.status === 'passed'));
   assert.equal(result.candidates.length, 4);
   assert.ok(result.adversarialLoop.scenariosEvaluated >= 3);
   assert.ok(result.adversarialLoop.remainingGaps.some(gap => gap.candidateId === 'candidate-edge-trigger'));
