@@ -38,6 +38,9 @@ test('Experiment 001 discovers, replays, challenges and selects a verified candi
   assert.equal(result.overall, 'passed');
   assert.equal(result.baseline.exploitFound, true);
   assert.equal(result.baseline.reproducible, true);
+  assert.equal(result.counterexample.status, 'minimized');
+  assert.equal(result.counterexample.minimality, 'one_minimal');
+  assert.equal(result.counterexample.minimizedActionCount, 3);
   assert.equal(result.candidates.length, 3);
   assert.ok(result.candidates.every(c => c.checks.deterministic_replay.status === 'passed'));
   assert.ok(result.candidates.some(c => c.eligible));
