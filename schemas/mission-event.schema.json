@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nyaninja.cryptchat.chat/schemas/mission-event.schema.json",
+  "title": "NyaNinja Mission Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["missionId", "projectId", "type", "seq", "expectedVersion", "occurredAt", "payload"],
+  "properties": {
+    "missionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "type": {
+      "enum": [
+        "mission.accepted", "mission.understanding_started", "mission.plan_committed",
+        "mission.execution_started", "mission.verification_started", "mission.completed",
+        "mission.input_required", "mission.approval_required", "mission.approval_granted",
+        "mission.approval_denied", "mission.pause_requested", "mission.resume_requested",
+        "mission.cancel_requested", "mission.cancelled", "mission.failed",
+        "mission.reconciliation_required", "mission.reconciled",
+        "mission.message_received", "mission.checkpoint_saved"
+      ]
+    },
+    "seq": { "type": "integer", "minimum": 1 },
+    "expectedVersion": { "type": "integer", "minimum": 0 },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object", "additionalProperties": true }
+  }
+}
