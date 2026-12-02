@@ -44,7 +44,7 @@ Run with `npm run repair:acceptance`. This proves the acceptance plumbing only: 
 
 ## Model-driven repair orchestration (adapter seam)
 
-- `runRepairAgent` reads a bounded project snapshot, binds exact edits to baseline file hashes, enforces protected write paths, creates isolated candidate workspaces, and asks a separately trusted executor to evaluate them.
+- `runRepairAgent` separates model-visible `inspectPaths` from the complete bounded evaluator `workspacePaths`, binds exact edits to baseline file hashes, excludes secret/generated/binary inputs, and records executor failures as `unknown`.
 - Candidates are selected only when the executor reports a completed passing run and the evaluator digest matches the frozen contract.
 - The Change Capsule retains the exact proposed edits and file digests. Selection remains `candidate_selected_pending_review`; this module does not promote or deploy.
 - There is deliberately no host-execution fallback. The model provider and production sandbox executor are adapter contracts, not connected services yet.
