@@ -13,7 +13,7 @@ test('Experiment 001 records its baseline and candidate traces in the shared evi
   assert.equal(recorded.result.overall, 'passed');
   assert.equal(recorded.evidence.evidence.kind, 'experiment');
   assert.equal(recorded.evidence.evidence.status, 'passed');
-  assert.equal(recorded.evidence.evidence.references.length, 7);
+  assert.equal(recorded.evidence.evidence.references.length, 8);
   assert.equal(await journal.verify(), true);
   const verification = await verifyEvidenceJournal(journal, {
     verificationKey: Buffer.alloc(32, 4), expectedKeyId: 'experiment-test-key'
