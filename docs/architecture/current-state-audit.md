@@ -14,7 +14,7 @@ Snapshot: main after the Cloudflare repair-control-plane slice. The preceding ba
 | Model-generated self-repair proof | Ollama model, Bubblewrap, fresh-VM verification, temporary Git CAS/rollback | Narrow route-segment acceptance scenario; not general production autonomy |
 | Runner Bridge | `src/runner/runner-bridge.mjs`, lifecycle/security tests | Durable store adapter and control-plane transport now exist in source; no runner process or production sandbox is deployed |
 | Cloudflare repair control plane | `wrangler.jsonc`, Worker API, per-project SQLite DO, role-separated credentials | Requires secret provisioning and first deployment; no live endpoint claimed |
-| Model-driven repair orchestration | `src/repair/repair-agent.mjs` | Model and sandbox adapters remain scenario-specific; no generic project test runner yet |
+| Model-driven repair orchestration | `src/repair/repair-agent.mjs`, digest-pinned evaluator contract in `src/repair/bubblewrap-executor.mjs` | Candidate invocation is contract-driven and the trusted evaluator is loaded from the exact bytes matching its SHA-256; only the route-segment evaluator exists today, so there is still no general project test/build/runtime evaluator |
 | Change Capsule | baseline/evaluator/patch/candidate evidence digests | Candidate selection only; no real-project Git promotion/deploy |
 | Reality Vision core | `src/reality/visual-evidence.mjs` | Evidence contracts and pixel heuristics; no live renderer/browser capture or VLM adapter |
 | CI | Node tests, repair acceptance, genome JSON, source syntax | Does not prove deployed Worker, runner, browser or production repair behavior |
@@ -31,7 +31,7 @@ Snapshot: main after the Cloudflare repair-control-plane slice. The preceding ba
 
 1. Configure and deploy the Worker with secrets; verify the live Worker and SQLite DO migration.
 2. Provision an ephemeral Linux runner that authenticates with its own identity, checks out the pinned source commit, materializes only the authorized workspace, and never receives provider/GitHub/Cloudflare secrets.
-3. Connect the runner to the existing Bubblewrap executor (or a Cloudflare Sandbox adapter) with network deny-by-default and enforced CPU/memory/process/time/output limits.
+3. Connect the runner to the existing Bubblewrap executor (or a Cloudflare Sandbox adapter) with network deny-by-default and enforced CPU/memory/process/time/output limits. The executor now accepts a digest-pinned host-side evaluator contract (`candidateContract`, `createCases`, `verifyResults`) and invokes the declared candidate export generically; evaluator modules are imported from the exact verified bytes and cannot use relative imports.
 4. Store candidate artifacts outside the runner, verify their SHA-256 on upload/download, and bind immutable object references into receipts.
 5. Run the independent verifier in a separate ephemeral environment, not in the candidate runner.
 6. Demonstrate a repair against a real project source/test tree; require frozen tests, build/runtime checks and explicit evidence statuses.
