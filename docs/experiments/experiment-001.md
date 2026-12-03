@@ -152,9 +152,11 @@ Run the focused tests with:
 node --test test/verifier-ratchet.test.mjs
 ```
 
-This primitive is not wired to a `game-skeptic.mjs`: no such module exists
-in the current repository tree. It is designed to be called by the existing
-game-probe/evaluator adapter once that integration has an explicit interface.
+The Game Skeptic is now connected to the verifier ratchet through
+`src/reality/game-skeptic-ratchet-bridge.mjs`. The bridge judges source- and
+artifact-bound browser evidence; it does not manufacture browser measurements.
+The first real Playwright target and proof runner are documented in
+`docs/experiments/browser-game-proof.md`.
 
 
 ## Scope boundary: current adversarial proof
@@ -170,7 +172,9 @@ a Playwright/browser game runtime adapter or a concrete browser game target.
 The workflow is therefore manual-dispatch only; normal pushes must not trigger
 a costly model download and inference run.
 
-Do not describe this workflow as proof of browser-game repair. That claim
-requires a separately versioned game target, deterministic browser harness,
-runtime telemetry/invariant contract, and an independently replayed browser
-receipt. Until those exist, browser execution remains `not_run`, not passed.
+Do not describe the live-Qwen discrete-arena workflow as proof of browser-game
+repair. The separate Playwright proof establishes a first browser target,
+reproducible cooldown exploit, deterministic fixture patch, independent
+browser replay and verifier-ratchet evidence. Live-model browser repair through
+`runRepairAgent` + Bubblewrap and a fresh independent browser verifier remain
+open gates; those parts remain `not_run`, not passed.
