@@ -30,6 +30,9 @@ test('declared operations must be own methods, not missing or inherited methods'
   const accessor = { contract: adapter.contract };
   Object.defineProperty(accessor, 'observe', { get() { throw new Error('UNTRUSTED_GETTER_EXECUTED'); } });
   assert.throws(() => validateAdapterDeclaration(accessor), /ADAPTER_OPERATION_METHOD_MISSING/);
+  const accessorContract = { ...adapter.contract };
+  Object.defineProperty(accessorContract, 'schema', { get() { throw new Error('UNTRUSTED_CONTRACT_GETTER_EXECUTED'); } });
+  assert.throws(() => validateAdapterDeclaration({ ...adapter, contract: accessorContract }), /ADAPTER_CONTRACT_SCHEMA_INVALID/);
 });
 
 test('duplicate declarations, unknown fields and unsupported capabilities without reasons fail closed', () => {

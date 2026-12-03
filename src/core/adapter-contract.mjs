@@ -10,6 +10,10 @@ const isRecord = value => {
   return prototype === Object.prototype || prototype === null;
 };
 const boundedText = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+const dataProperty = (object, key) => {
+  const descriptor = Object.getOwnPropertyDescriptor(object, key);
+  return descriptor && Object.hasOwn(descriptor, 'value') ? descriptor.value : undefined;
+};
 
 /**
  * Validate an adapter's self-declared, domain-neutral interface.
@@ -17,51 +21,62 @@ const boundedText = (value, max) => typeof value === 'string' && value.trim().le
  * truth, runtime safety, authority or independent verification.
  */
 export function validateAdapterDeclaration(adapter) {
-  if (!isRecord(adapter) || !isRecord(adapter.contract)) fail('ADAPTER_CONTRACT_REQUIRED');
-  const contract = adapter.contract;
-  if (contract.schema !== 'nyaninja/adapter-contract/v1') fail('ADAPTER_CONTRACT_SCHEMA_INVALID');
+  if (!isRecord(adapter)) fail('ADAPTER_CONTRACT_REQUIRED');
+  const contract = dataProperty(adapter, 'contract');
+  if (!isRecord(contract)) fail('ADAPTER_CONTRACT_REQUIRED');
+  if (dataProperty(contract, 'schema') !== 'nyaninja/adapter-contract/v1') fail('ADAPTER_CONTRACT_SCHEMA_INVALID');
   const allowedKeys = new Set(['schema', 'adapterId', 'version', 'operations', 'capabilities', 'limitations']);
   if (Object.keys(contract).some(key => !allowedKeys.has(key))) fail('ADAPTER_CONTRACT_UNKNOWN_FIELD');
-  if (!boundedText(contract.adapterId, 120) || !ID.test(contract.adapterId)) fail('ADAPTER_ID_INVALID');
-  if (typeof contract.version !== 'string' || !VERSION.test(contract.version)) fail('ADAPTER_VERSION_INVALID');
+  const adapterId = dataProperty(contract, 'adapterId');
+  const version = dataProperty(contract, 'version');
+  const declaredOperations = dataProperty(contract, 'operations');
+  const declaredCapabilities = dataProperty(contract, 'capabilities');
+  const limitations = dataProperty(contract, 'limitations');
+  if (!boundedText(adapterId, 120) || adapterId.length < 2 || !ID.test(adapterId)) fail('ADAPTER_ID_INVALID');
+  if (typeof version !== 'string' || !VERSION.test(version)) fail('ADAPTER_VERSION_INVALID');
 
-  if (!Array.isArray(contract.operations) || contract.operations.length < 1 || contract.operations.length > 32) fail('ADAPTER_OPERATIONS_INVALID');
+  if (!Array.isArray(declaredOperations) || declaredOperations.length < 1 || declaredOperations.length > 32) fail('ADAPTER_OPERATIONS_INVALID');
   const operationIds = new Set();
   const methods = new Set();
-  const operations = contract.operations.map(operation => {
+  const operations = declaredOperations.map(operation => {
     if (!isRecord(operation) || Object.keys(operation).some(key => !['id', 'method'].includes(key)) ||
-        !boundedText(operation.id, 96) || !OPERATION_ID.test(operation.id) ||
-        !boundedText(operation.method, 64) || !METHOD.test(operation.method)) fail('ADAPTER_OPERATION_INVALID');
-    if (operationIds.has(operation.id) || methods.has(operation.method)) fail('ADAPTER_OPERATION_DUPLICATE');
-    const methodDescriptor = Object.getOwnPropertyDescriptor(adapter, operation.method);
-    if (!methodDescriptor || !Object.hasOwn(methodDescriptor, 'value') || typeof methodDescriptor.value !== 'function') fail('ADAPTER_OPERATION_METHOD_MISSING:' + operation.id);
-    operationIds.add(operation.id);
-    methods.add(operation.method);
-    return Object.freeze({ id: operation.id, method: operation.method });
+        !boundedText(dataProperty(operation, 'id'), 96) || dataProperty(operation, 'id').length < 2 || !OPERATION_ID.test(dataProperty(operation, 'id')) ||
+        !boundedText(dataProperty(operation, 'method'), 64) || !METHOD.test(dataProperty(operation, 'method'))) fail('ADAPTER_OPERATION_INVALID');
+    const operationId = dataProperty(operation, 'id');
+    const method = dataProperty(operation, 'method');
+    if (operationIds.has(operationId) || methods.has(method)) fail('ADAPTER_OPERATION_DUPLICATE');
+    const methodDescriptor = Object.getOwnPropertyDescriptor(adapter, method);
+    if (!methodDescriptor || !Object.hasOwn(methodDescriptor, 'value') || typeof methodDescriptor.value !== 'function') fail('ADAPTER_OPERATION_METHOD_MISSING:' + operationId);
+    operationIds.add(operationId);
+    methods.add(method);
+    return Object.freeze({ id: operationId, method });
   });
 
-  if (!Array.isArray(contract.capabilities) || contract.capabilities.length < 1 || contract.capabilities.length > 64) fail('ADAPTER_CAPABILITIES_INVALID');
+  if (!Array.isArray(declaredCapabilities) || declaredCapabilities.length < 1 || declaredCapabilities.length > 64) fail('ADAPTER_CAPABILITIES_INVALID');
   const capabilityIds = new Set();
-  const capabilities = contract.capabilities.map(capability => {
+  const capabilities = declaredCapabilities.map(capability => {
     if (!isRecord(capability) || Object.keys(capability).some(key => !['id', 'status', 'reason'].includes(key)) ||
-        !boundedText(capability.id, 96) || !OPERATION_ID.test(capability.id) ||
-        !CAPABILITY_STATUS.has(capability.status)) fail('ADAPTER_CAPABILITY_INVALID');
-    if (capabilityIds.has(capability.id)) fail('ADAPTER_CAPABILITY_DUPLICATE');
-    if (capability.status === 'unsupported' && !boundedText(capability.reason, 500)) fail('ADAPTER_UNSUPPORTED_REASON_REQUIRED');
-    if (capability.reason != null && !boundedText(capability.reason, 500)) fail('ADAPTER_CAPABILITY_REASON_INVALID');
-    capabilityIds.add(capability.id);
-    return Object.freeze({ id: capability.id, status: capability.status, reason: capability.reason ?? null });
+        !boundedText(dataProperty(capability, 'id'), 96) || dataProperty(capability, 'id').length < 2 || !OPERATION_ID.test(dataProperty(capability, 'id')) ||
+        !CAPABILITY_STATUS.has(dataProperty(capability, 'status'))) fail('ADAPTER_CAPABILITY_INVALID');
+    const capabilityId = dataProperty(capability, 'id');
+    const status = dataProperty(capability, 'status');
+    const reason = dataProperty(capability, 'reason');
+    if (capabilityIds.has(capabilityId)) fail('ADAPTER_CAPABILITY_DUPLICATE');
+    if (status === 'unsupported' && !boundedText(reason, 500)) fail('ADAPTER_UNSUPPORTED_REASON_REQUIRED');
+    if (reason != null && !boundedText(reason, 500)) fail('ADAPTER_CAPABILITY_REASON_INVALID');
+    capabilityIds.add(capabilityId);
+    return Object.freeze({ id: capabilityId, status, reason: reason ?? null });
   });
 
-  if (!Array.isArray(contract.limitations) || contract.limitations.length > 32 ||
-      !contract.limitations.every(item => boundedText(item, 500))) fail('ADAPTER_LIMITATIONS_INVALID');
+  if (!Array.isArray(limitations) || limitations.length > 32 ||
+      !limitations.every(item => boundedText(item, 500))) fail('ADAPTER_LIMITATIONS_INVALID');
   return Object.freeze({
     status: 'declaration_validated',
     trust: 'unverified_self_declaration',
-    adapterId: contract.adapterId,
-    version: contract.version,
+    adapterId,
+    version,
     operations: Object.freeze(operations),
     capabilities: Object.freeze(capabilities),
-    limitations: Object.freeze([...contract.limitations])
+    limitations: Object.freeze([...limitations])
   });
 }
