@@ -6,7 +6,7 @@ Status: **bounded pre/post-roll capture state machine implemented; Playwright fr
 
 `createRuntimeTriggeredCaptureBuffer` is deterministic in-memory logic. A trusted runtime sampler pushes one RGBA frame and one telemetry snapshot for the same `tick` and `timestampMs`, together with ordered input events. The buffer copies frame bytes and retains a bounded rolling window.
 
-Only an explicit gate event with `source: RuntimeStateGate` and one of these codes can trigger a capture:
+Only a typed gate-event declaration with `source: RuntimeStateGate` and one of these codes can trigger a capture. The buffer marks its provenance `unverified_gate_declaration`; the source string and state digest do not authenticate the producer. A future RuntimeStateGate adapter must bind the producer identity and gate event to Core-owned evidence before the trigger can be treated as authoritative:
 
 - `RUNTIME_STUCK`
 - `RUNTIME_DESYNC`
