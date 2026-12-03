@@ -544,6 +544,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       repairEpisodeId: result.repairEpisode?.episodeId ?? null,
       repairEpisodeSha256: result.repairEpisode?.episodeSha256 ?? null,
       episodeJournalStatus: result.episodeJournal?.status ?? 'not_connected',
+      repairEpisode: result.repairEpisode ?? null,
       candidates: candidateSummaries
     });
     process.stdout.write('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
