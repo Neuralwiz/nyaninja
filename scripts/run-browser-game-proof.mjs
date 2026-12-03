@@ -10,6 +10,7 @@ import { createEvidenceLedger, verifyEvidenceJournal } from '../src/core/evidenc
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import { createRuntimeStateGate } from '../src/reality/runtime-state-gate.mjs';
 import { createPlaywrightCanvasCaptureAdapter } from '../src/adapters/game/playwright-canvas-capture.mjs';
+import { createPlaywrightEngineXrayAdapter } from '../src/adapters/game/playwright-engine-xray.mjs';
 import {
   runGameSkepticRatchetBridge,
   verifyGameSkepticRatchetBridge
@@ -43,20 +44,29 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
   const captureAdapter = createPlaywrightCanvasCaptureAdapter({
     page, selector: '#arena', captureBuffer: buffer
   });
+  const xrayAdapter = createPlaywrightEngineXrayAdapter({ page });
 
   async function sample(tick, inputEvent = null) {
     const state = await page.evaluate(() => window.__NINJA_GAME__.getState());
+    if (state.tick !== tick) throw new Error('RUNTIME_CAPTURE_GAME_TICK_MISMATCH');
     const timestampMs = state.clockMs;
+    const xray = await xrayAdapter.sample({ tick, timestampMs });
     const telemetry = {
       tick, timestampMs,
       input: { buttons: inputEvent ? [inputEvent.code] : [] },
       player: {
-        position: { x: 0, y: 0, z: 0 },
-        velocity: { x: 0, y: 0, z: 0 },
+        position: { x: state.player.x, y: state.player.y, z: 0 },
+        velocity: { x: state.player.vx, y: state.player.vy, z: 0 },
         hp: 100, maxHp: 100
       },
       renderer: { fps: 60, frameTimeMs: 16.67, drawCalls: 1, activeLights: 0 },
-      collisionEvents: []
+      collisionEvents: state.collisionEvents,
+      engineXray: {
+        mode: xray.snapshot.mode,
+        tick, timestampMs,
+        snapshotSha256: xray.snapshot.snapshotSha256,
+        overlaySha256: xray.overlay.overlaySha256
+      }
     };
     const sampled = await captureAdapter.sample({
       tick, timestampMs, telemetry,
@@ -66,7 +76,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       tick, timestampMs, state, telemetry, frame: sampled.frame,
       movementHeld: false
     });
-    return { state, timestampMs, gateResult, completed: sampled.completed };
+    return { state, timestampMs, gateResult, completed: sampled.completed, xray };
   }
 
   try {
@@ -88,6 +98,14 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     const second = await sample(2, secondInput);
     const antiHit = second.gateResult.events.find(event => event.code === 'ANTI_HIT_FAILURE');
     if (!antiHit) throw new Error('RUNTIME_CAPTURE_ANTI_HIT_GATE_NOT_TRIGGERED');
+    if (!second.xray.snapshot.collisionEvents.some(event =>
+      event.entityA === 'player-1' && event.entityB === 'wall-1' && event.penetration > 0)) {
+      throw new Error('ENGINE_XRAY_KNOWN_COLLISION_NOT_OBSERVED');
+    }
+    if (!second.xray.overlay.primitives.some(item =>
+      item.type === 'collision-normal' && item.entityB === 'wall-1')) {
+      throw new Error('ENGINE_XRAY_COLLISION_OVERLAY_MISSING');
+    }
     const triggerResult = buffer.trigger(antiHit);
     if (triggerResult.status !== 'capturing') throw new Error('RUNTIME_CAPTURE_TRIGGER_NOT_ACCEPTED');
 
@@ -95,9 +113,18 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     const post = await sample(3);
     if (post.completed.length !== 1) throw new Error('RUNTIME_CAPTURE_POST_ROLL_NOT_FLUSHED');
     const capture = post.completed[0];
+    const collisionFrame = capture.frames.find(frame => frame.tick === 2);
+    if (!collisionFrame) throw new Error('ENGINE_XRAY_COLLISION_FRAME_MISSING');
+    const overlayPixelOffset = (180 * collisionFrame.width + 350) * 4;
+    const overlayPixel = collisionFrame.data.subarray(overlayPixelOffset, overlayPixelOffset + 3);
+    if (!(overlayPixel[0] > 200 && overlayPixel[1] < 150 && overlayPixel[2] > 100)) {
+      throw new Error('ENGINE_XRAY_OVERLAY_NOT_PRESENT_IN_CAPTURE_PIXELS');
+    }
     if (capture.frames.length !== 3 || capture.inputEvents.length !== 2 ||
         capture.timeline[1].gateTrigger?.code !== 'ANTI_HIT_FAILURE' ||
-        capture.timeline[1].eventSeq !== antiHit.eventSeq) {
+        capture.timeline[1].eventSeq !== antiHit.eventSeq ||
+        !capture.timeline.every(row => row.engineXray?.tick === row.tick &&
+          row.engineXray?.timestampMs === row.timestampMs)) {
       throw new Error('RUNTIME_CAPTURE_EVIDENCE_BINDING_INVALID');
     }
 
@@ -112,7 +139,9 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       capture
     });
     const ledgerVerification = await verifyEvidenceJournal(captureJournal);
-    if (ledgerVerification.integrity !== 'verified' || ledgerVerification.entriesChecked !== 1) {
+    if (ledgerVerification.integrity !== 'verified' || ledgerVerification.entriesChecked !== 1 ||
+        !ledgerEntry.evidence.references.some(ref => ref.kind === 'engine-xray-snapshot') ||
+        !ledgerEntry.evidence.references.some(ref => ref.kind === 'engine-xray-overlay')) {
       throw new Error('RUNTIME_CAPTURE_LEDGER_VERIFICATION_FAILED');
     }
 
@@ -130,12 +159,28 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       })),
       evidenceSha256: capture.evidenceSha256,
       gateEventSeq: antiHit.eventSeq,
+      engineXray: {
+        mode: second.xray.snapshot.mode,
+        tick: second.xray.snapshot.tick,
+        collisionCount: second.xray.snapshot.collisionEvents.length,
+        snapshotSha256: second.xray.snapshot.snapshotSha256,
+        overlaySha256: second.xray.overlay.overlaySha256,
+        capturedOverlayFrameSha256: capture.frames.find(frame => frame.tick === 2)?.sha256,
+        snapshot: second.xray.snapshot,
+        overlay: second.xray.overlay
+      },
       ledgerEvidenceId: ledgerEntry.evidence.evidenceId,
       ledgerReceiptId: ledgerEntry.receipt.id,
       ledgerIntegrity: ledgerVerification.integrity,
       ledgerAuthenticity: ledgerVerification.authenticity
     };
-    await writeFile(resolve(OUTPUT_DIR, 'runtime-capture-proof.json'), JSON.stringify(summary, null, 2) + '\\n', 'utf8');
+    const proofPath = resolve(OUTPUT_DIR, 'runtime-capture-proof.json');
+    await writeFile(proofPath, JSON.stringify(summary, null, 2) + '\n', 'utf8');
+    const persistedProof = JSON.parse(await readFile(proofPath, 'utf8'));
+    if (persistedProof.evidenceSha256 !== capture.evidenceSha256 ||
+        persistedProof.engineXray?.snapshotSha256 !== second.xray.snapshot.snapshotSha256) {
+      throw new Error('RUNTIME_CAPTURE_PROOF_ARTIFACT_INVALID');
+    }
     return summary;
   } finally {
     await context.close();

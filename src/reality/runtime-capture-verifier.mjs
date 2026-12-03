@@ -43,6 +43,13 @@ export function verifyRuntimeCapture(capture) {
       row.timestampMs === capture.trigger.timestampMs && row.gateTrigger?.eventSeq === capture.trigger.eventSeq &&
       row.gateTrigger?.code === capture.trigger.code);
     if (!triggerFrame || !triggerTimeline) return false;
+    for (const row of capture.timeline) {
+      if (row.engineXray != null &&
+          (row.engineXray.mode !== 'engine_truth' || row.engineXray.tick !== row.tick ||
+           row.engineXray.timestampMs !== row.timestampMs ||
+           !digestPattern.test(row.engineXray.snapshotSha256 ?? '') ||
+           !digestPattern.test(row.engineXray.overlaySha256 ?? ''))) return false;
+    }
     let previousEventSeq = -1;
     for (const event of capture.inputEvents) {
       if (!Number.isSafeInteger(event.seq) || event.seq <= previousEventSeq ||

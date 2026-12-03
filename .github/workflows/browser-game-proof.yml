@@ -6,7 +6,13 @@ on:
       - 'scripts/run-browser-game-proof.mjs'
       - 'src/reality/runtime-capture.mjs'
       - 'src/reality/runtime-state-gate.mjs'
+      - 'src/reality/engine-xray.mjs'
+      - 'src/reality/runtime-capture-ledger.mjs'
+      - 'src/reality/runtime-capture-verifier.mjs'
       - 'src/adapters/game/playwright-canvas-capture.mjs'
+      - 'src/adapters/game/playwright-engine-xray.mjs'
+      - 'test/playwright-engine-xray.test.mjs'
+      - 'test/runtime-capture-ledger.test.mjs'
       - 'fixtures/browser-game/**'
       - '.github/workflows/browser-game-proof.yml'
   push:

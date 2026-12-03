@@ -21,6 +21,22 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+function normalizeEngineXrayReference(value, tick, timestampMs) {
+  if (value == null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      value.mode !== 'engine_truth' || value.tick !== tick ||
+      value.timestampMs !== timestampMs ||
+      !digestPattern.test(value.snapshotSha256 ?? '') ||
+      !digestPattern.test(value.overlaySha256 ?? '')) {
+    throw new Error('RUNTIME_CAPTURE_ENGINE_XRAY_REFERENCE_INVALID');
+  }
+  return Object.freeze({
+    mode: 'engine_truth', tick, timestampMs,
+    snapshotSha256: value.snapshotSha256,
+    overlaySha256: value.overlaySha256
+  });
+}
+
 function normalizeInputEvents(events, tick, timestampMs, lastEventSeq) {
   if (!Array.isArray(events) || events.length > 64) throw new Error('RUNTIME_CAPTURE_INPUT_EVENTS_INVALID');
   let sequence = lastEventSeq;
@@ -99,7 +115,8 @@ export function createRuntimeTriggeredCaptureBuffer({
         position: sample.telemetry?.player?.position ?? null,
         velocity: sample.telemetry?.player?.velocity ?? null,
         collisionEvents: Array.isArray(sample.telemetry?.collisionEvents)
-          ? sample.telemetry.collisionEvents.slice(0, 32) : []
+          ? sample.telemetry.collisionEvents.slice(0, 32) : [],
+        engineXray: sample.telemetry?.engineXray ?? null
       });
     });
     const body = {
@@ -156,6 +173,9 @@ export function createRuntimeTriggeredCaptureBuffer({
         if (error?.message === 'RUNTIME_CAPTURE_TELEMETRY_TOO_LARGE') throw error;
         throw new Error('RUNTIME_CAPTURE_TELEMETRY_INVALID');
       }
+      telemetryCopy.engineXray = normalizeEngineXrayReference(
+        telemetryCopy.engineXray, tick, timestampMs
+      );
       const sample = {
         tick, timestampMs,
         frame: { width: frame.width, height: frame.height, data: storedFrame },
