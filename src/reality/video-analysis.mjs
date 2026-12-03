@@ -213,3 +213,38 @@ export function createVideoFinding({ code, severity = 'info', observation, inter
     analysisDigest: analysis.evidenceSha256
   });
 }
+
+
+/** Append a completed analysis to the existing authoritative Evidence Ledger. */
+export async function appendVideoAnalysisEvidence({
+  ledger, runId, projectId, mediaDigest, environmentDigest = null, analysis
+} = {}) {
+  const validDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (!ledger || typeof ledger.append !== 'function' ||
+      typeof runId !== 'string' || !runId.trim() ||
+      typeof projectId !== 'string' || !projectId.trim() ||
+      !validDigest(mediaDigest) ||
+      (environmentDigest != null && !validDigest(environmentDigest)) ||
+      !analysis || analysis.schema !== VIDEO_EVIDENCE_SCHEMA ||
+      !validDigest(analysis.evidenceSha256) || !Array.isArray(analysis.frames)) {
+    throw new Error('VIDEO_EVIDENCE_LEDGER_INPUT_INVALID');
+  }
+  const references = [{
+    kind: 'video-analysis',
+    id: analysis.evidenceSha256,
+    digest: analysis.evidenceSha256
+  }];
+  for (const cut of (analysis.sceneCuts ?? []).slice(0, 39)) {
+    const frame = analysis.frames[cut.toIndex];
+    if (frame) references.push({
+      kind: 'video-scene-cut-frame',
+      id: String(frame.index),
+      digest: frame.sha256
+    });
+  }
+  return ledger.append({
+    runId, projectId, kind: 'observation', status: 'passed',
+    subjectType: 'video_analysis', subjectId: analysis.evidenceSha256,
+    artifactDigest: mediaDigest, environmentDigest, references
+  });
+}
