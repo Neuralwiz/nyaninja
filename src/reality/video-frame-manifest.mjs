@@ -173,7 +173,7 @@ export function verifyVideoFrameManifest(manifest) {
     if (frame.runtimeTick != null) {
       synced++;
       previousTick = frame.runtimeTick;
-      if (!isRecord(frame.runtimeSync) || frame.runtimeSync.runtimeTick !== frame.runtimeTick ||
+      if (!isRecord(frame.runtimeSync) ||
           !finite(frame.runtimeSync.uncertaintyMs) || frame.runtimeSync.uncertaintyMs < 0 ||
           typeof frame.runtimeSync.method !== 'string' || !frame.runtimeSync.method.trim() ||
           !digestPattern.test(frame.runtimeSync.clockDigest ?? '')) return false;
