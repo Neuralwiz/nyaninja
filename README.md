@@ -77,3 +77,8 @@ The current loop contract and Sovereign-derived engineering patterns are documen
 ## Model-generated self-repair proof
 
 The Self-repair proof workflow runs NyaNinja's existing runRepairAgent with a real local Ollama coding model, executes the generated candidate in a network-isolated bubblewrap sandbox, re-verifies it in a separate fresh VM, then proves temporary Git compare-and-swap promotion and rollback. It is a narrow acceptance scenario—not a claim of general production autonomy. See docs/experiments/self-repair-proof.md.
+
+
+## Cloudflare repair control plane
+
+The existing Runner Bridge is now exposed through a standalone authenticated Cloudflare Worker and one SQLite-backed Durable Object per project. Operator, runner and verifier credentials are separate; runner identities are pre-provisioned; job leases remain one-job capabilities. This is the durable control plane, not a deployed execution runner. See [Repair Control Plane](docs/architecture/repair-control-plane.md) and [Runner Fabric](docs/architecture/runner-fabric.md).

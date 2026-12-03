@@ -1,0 +1,33 @@
+import { Buffer } from 'node:buffer';
+import { DurableObject } from 'cloudflare:workers';
+import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
+import { createRunnerBridge } from './runner-bridge.mjs';
+
+/**
+ * One strongly consistent coordinator per project.
+ * All job transitions and lease CAS operations remain inside this DO's SQLite storage.
+ */
+export class RepairCoordinator extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    const encodedKey = env.RUNNER_RECEIPT_SIGNING_KEY ?? '';
+    if (!/^[A-Za-z0-9+/]{43}=$/.test(encodedKey)) {
+      throw new Error('RUNNER_RECEIPT_SIGNING_KEY_INVALID');
+    }
+    const signingKey = Buffer.from(encodedKey, 'base64');
+    if (signingKey.length !== 32) throw new Error('RUNNER_RECEIPT_SIGNING_KEY_INVALID');
+    this.bridge = createRunnerBridge({
+      store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
+      signingKey,
+      keyId: env.RUNNER_RECEIPT_KEY_ID || 'runner-bridge-v1'
+    });
+  }
+
+  enqueue(input) { return this.bridge.enqueue(input); }
+  claimNext(input) { return this.bridge.claimNext(input); }
+  heartbeat(input) { return this.bridge.heartbeat(input); }
+  submitResult(input) { return this.bridge.submitResult(input); }
+  beginVerification(input) { return this.bridge.beginVerification(input); }
+  completeVerification(input) { return this.bridge.completeVerification(input); }
+  getJob(jobId) { return this.bridge.getJob(jobId); }
+}

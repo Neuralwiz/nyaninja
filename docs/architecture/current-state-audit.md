@@ -1,46 +1,40 @@
 # Current-state audit
 
-Snapshot: main at ee8dfd26fa78090b50e96c1b76504b19987595a7 (2026-12-02). CI run 46993584742 completed successfully.
+Snapshot: main after the Cloudflare repair-control-plane slice. The preceding baseline commit is `1e9deae274ba27d9cc9376d3b70b82945bfc474f`; see CI and Self-repair proof runs linked from the repository Actions page.
 
 ## Implemented and exercised
 
 | Capability | Current evidence | Boundary |
 |---|---|---|
-| Provider-neutral Operator loop | `src/core/agent-loop.mjs`, unit tests | No production model provider or durable state adapter |
+| Provider-neutral Operator loop | `src/core/agent-loop.mjs`, unit tests | No production model provider or durable Operator journal adapter |
 | Mission lifecycle projection | `src/core/mission-state.mjs`, tests | Pure reducer, not durable event store |
 | Run journal and Evidence Ledger | `src/core/journal.mjs`, `src/core/evidence-ledger.mjs` | In-memory store; hashes/MACs do not prove semantic truth |
 | Experiment 001 | deterministic world, attack evolution, minimized counterexample | Toy discrete model; no real game physics |
 | Closed repair acceptance | `npm run repair:acceptance` | Controlled fixture, deterministic candidates, temporary promotion/rollback |
-| Runner Bridge | `src/runner/runner-bridge.mjs`, lifecycle/security tests | Provider-neutral queue/lease/receipt state machine plus SQLite Durable Object storage adapter; no deployed runner process or production sandbox |\n| Model-driven repair orchestration | `src/repair/repair-agent.mjs` | Model and sandbox adapters are interfaces; no live provider or production executor |
-| Change Capsule | baseline/evaluator/patch/candidate evidence digests | Candidate selection only; no Git promotion or deploy |
-| Reality Vision core | `src/reality/visual-evidence.mjs` | Synchronized evidence contracts, contact sheets, telemetry and pixel heuristics; no live renderer adapter |
-| CI | 93 Node tests, repair acceptance, genome JSON, source syntax | Does not prove runtime/browser/deployment behavior |
+| Model-generated self-repair proof | Ollama model, Bubblewrap, fresh-VM verification, temporary Git CAS/rollback | Narrow route-segment acceptance scenario; not general production autonomy |
+| Runner Bridge | `src/runner/runner-bridge.mjs`, lifecycle/security tests | Durable store adapter and control-plane transport now exist in source; no runner process or production sandbox is deployed |
+| Cloudflare repair control plane | `wrangler.jsonc`, Worker API, per-project SQLite DO, role-separated credentials | Requires secret provisioning and first deployment; no live endpoint claimed |
+| Model-driven repair orchestration | `src/repair/repair-agent.mjs` | Model and sandbox adapters remain scenario-specific; no generic project test runner yet |
+| Change Capsule | baseline/evaluator/patch/candidate evidence digests | Candidate selection only; no real-project Git promotion/deploy |
+| Reality Vision core | `src/reality/visual-evidence.mjs` | Evidence contracts and pixel heuristics; no live renderer/browser capture or VLM adapter |
+| CI | Node tests, repair acceptance, genome JSON, source syntax | Does not prove deployed Worker, runner, browser or production repair behavior |
 
-## Reality Vision contract
+## Repair control-plane security boundary
 
-- Multi-pass packets reject tick, timestamp and dimension mismatches.
-- Event capture waits for two pre-event frames and three post-event frames around the exact event frame.
-- Contact sheets are 3×2; original frame digests and offsets are retained.
-- Telemetry is bounded and tick-bound.
-- Pixel diagnostics are deterministic; stuck suspicion requires sustained movement input plus both low position delta and low pixel delta.
-- Reference comparison binds anchor, baseline and candidate and rejects mismatched scene/camera/seed/viewport.
+- Operator, runner and verifier use separate credentials; runner/verifier credentials map identities to unique bearer secrets.
+- The Worker bounds JSON bodies, validates project/job identifiers, uses no-store responses and routes each project to one SQLite-backed Durable Object.
+- The Durable Object is the only holder of the receipt-signing key and persists job transitions using the existing Runner Bridge and atomic store adapter.
+- Job-scoped runner capabilities remain distinct from runner enrollment credentials.
+- The HTTP API is transport/control-plane code. It does not execute candidate code or claim a sandbox boundary.
 
-Not implemented: Three.js/Rapier debug renderers, 2D engine adapters, browser screenshot acquisition, image artifact persistence, VLM critic, or promotion gates consuming visual evidence.
+## Remaining production gates
 
-## Repair agent trust boundary
+1. Configure and deploy the Worker with secrets; verify the live Worker and SQLite DO migration.
+2. Provision an ephemeral Linux runner that authenticates with its own identity, checks out the pinned source commit, materializes only the authorized workspace, and never receives provider/GitHub/Cloudflare secrets.
+3. Connect the runner to the existing Bubblewrap executor (or a Cloudflare Sandbox adapter) with network deny-by-default and enforced CPU/memory/process/time/output limits.
+4. Store candidate artifacts outside the runner, verify their SHA-256 on upload/download, and bind immutable object references into receipts.
+5. Run the independent verifier in a separate ephemeral environment, not in the candidate runner.
+6. Demonstrate a repair against a real project source/test tree; require frozen tests, build/runtime checks and explicit evidence statuses.
+7. Only then add Git CAS promotion, post-promotion verification and exact rollback to the production path.
 
-The model may propose structured exact-match edits only. Each edit binds to the original file SHA and must target an allowed path. Candidate workspaces are temporary and do not modify the source checkout. A trusted executor must run the frozen evaluator and return the exact evaluator digest. No host-execution fallback exists.
-
-Not implemented: live model adapter, Cloudflare Durable Object runner store and authenticated polling endpoint, ephemeral execution runner, deny-by-default egress enforcement, artifact transfer/storage, independent holdout service, atomic Git promotion, and real-project end-to-end repair with rollback. Temporary directories and Node permission flags are not treated as production isolation.
-
-## Release gate before enabling writes or production deployment
-
-- Cloudflare sandbox execution with strict filesystem/process/resource limits and deny-by-default network egress.
-- Credentials remain in the Worker; the sandbox receives no ambient provider or GitHub secrets.
-- Durable Runner Bridge/job, evidence, checkpoint and artifact storage outside the ephemeral runner.\n- Authenticated runner enrollment/polling and one-time capability delivery; never expose claim-next as an unauthenticated public endpoint.
-- Restart/replacement recovery that replays a recorded job specification, never a blind side-effect retry.
-- Independent frozen evaluator and holdout, evaluator digest pinning, and tests for test tampering.
-- Git compare-and-swap promotion, post-promotion verification, and verified rollback.
-- Real project repair demonstrated end-to-end before any production deploy.
-
-Status labels must continue to distinguish source/unit, build, runtime, browser/visual, and deployment evidence. Anything not exercised remains `not_run`.
+Every unexercised stage remains `not_run`; Worker health is not evidence of runner readiness or repair success.

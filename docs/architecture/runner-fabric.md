@@ -46,9 +46,15 @@ The in-memory adapter exists only for tests/local development. `src/runner/durab
 
 Cloudflare Queues and Workers can coordinate low-volume work on free allowances, but they do not provide free unlimited CPU, containers or isolated build machines. A real runner still consumes compute somewhere. A private runner can be added later without changing this contract; do not install it as a host-level executor for untrusted candidate code. GitHub Actions remains useful for repository CI, especially while this repository is public, but it is not required by the Runner Bridge API.
 
+## Cloudflare control-plane slice
+
+`wrangler.jsonc` now defines a standalone Worker with a SQLite-backed `RepairCoordinator` Durable Object per project. `src/runner/worker-api.mjs` exposes authenticated operator, runner and verifier routes with separate pre-provisioned credentials, bounded JSON bodies, opaque job IDs and `no-store` responses. The Durable Object uses the existing `createRunnerBridge` and `createDurableObjectRunnerStore`; it does not add another job state machine. See [Repair Control Plane](repair-control-plane.md) for the endpoint and secret contract.
+
+This code has not been deployed. No runner process, artifact transport, sandbox execution, independent verifier runtime or real-project repair is implied by the HTTP API.
+
 ## Not yet implemented
 
-- Durable Cloudflare store and authenticated runner-poll endpoint.
+- Provisioned/deployed Cloudflare Worker secrets and live DO migration verification.
 - Runner process/container lifecycle and resource limits.
 - Artifact upload/download service with digest verification.
 - Network-egress enforcement and secret isolation at the compute boundary.

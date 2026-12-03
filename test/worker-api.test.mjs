@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
+
+const operatorToken = 'operator-secret-' + 'o'.repeat(40);
+const runnerToken = 'runner-secret-' + 'r'.repeat(40);
+const verifierToken = 'verifier-secret-' + 'v'.repeat(40);
+const calls = [];
+const stub = {
+  async enqueue(input) { calls.push(['enqueue', input]); return { created: true, job: { jobId: 'a'.repeat(32), state: 'queued' } }; },
+  async claimNext(input) { calls.push(['claimNext', input]); return { job: { jobId: 'a'.repeat(32) }, capability: { token: 'lease-secret' } }; },
+  async heartbeat(input) { calls.push(['heartbeat', input]); return { state: 'running' }; },
+  async submitResult(input) { calls.push(['submitResult', input]); return { state: 'result_submitted' }; },
+  async beginVerification(input) { calls.push(['beginVerification', input]); return { state: 'verifying' }; },
+  async completeVerification(input) { calls.push(['completeVerification', input]); return { state: 'completed' }; },
+  async getJob(id) { calls.push(['getJob', id]); return { jobId: id }; }
+};
+const env = {
+  OPERATOR_API_TOKEN: operatorToken,
+  RUNNER_CREDENTIALS_JSON: JSON.stringify({ 'runner-a': runnerToken }),
+  VERIFIER_CREDENTIALS_JSON: JSON.stringify({ 'verifier-a': verifierToken }),
+  REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return stub; } }
+};
+const request = (path, { method = 'POST', token, identityHeader, identity, body, contentType = 'application/json' } = {}) =>
+  new Request('https://repair.example' + path, {
+    method,
+    headers: {
+      ...(token ? { authorization: 'Bearer ' + token } : {}),
+      ...(identityHeader && identity ? { [identityHeader]: identity } : {}),
+      ...(body !== undefined ? { 'content-type': contentType } : {})
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  });
+const parsed = async response => ({ status: response.status, body: await response.json() });
+
+test('public health is minimal and does not initialize a project coordinator', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example/health'), env));
+  assert.deepEqual(result, { status: 200, body: { ok: true, service: 'nyaninja-repair-control' } });
+  assert.equal(calls.length, 0);
+});
+
+test('operator enqueue is authenticated and project scope is taken from the URL', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken,
+    body: { runId: 'run-1', projectId: 'attacker-project', idempotencyKey: 'key' }
+  }), env));
+  assert.equal(result.status, 202);
+  assert.equal(calls.find(call => call[0] === 'enqueue')[1].projectId, 'project-1');
+  assert.equal(calls.find(call => call[0] === 'getByName')[1], 'project-1');
+});
+
+test('missing or wrong operator credential is rejected before coordinator access', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: 'wrong-token', body: { runId: 'run-1' }
+  }), env));
+  assert.equal(result.status, 401);
+  assert.equal(result.body.error, 'REPAIR_CONTROL_UNAUTHORIZED');
+  assert.equal(calls.length, 0);
+});
+
+test('runner claims require a pre-provisioned runner identity and receive a scoped lease', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a', body: { supportedKinds: ['source-repair'] }
+  }), env));
+  assert.equal(result.status, 200);
+  assert.equal(calls.find(call => call[0] === 'claimNext')[1].runnerId, 'runner-a');
+  assert.equal(result.body.capability.token, 'lease-secret');
+});
+
+test('unknown runner identity cannot claim jobs even with an otherwise valid credential', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-unknown', body: {}
+  }), env));
+  assert.equal(result.status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test('runner result is bound to the authenticated runner and one-time lease token', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/jobs/' + 'a'.repeat(32) + '/result', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a',
+    body: { leaseToken: 'one-time-capability', result: { status: 'completed' } }
+  }), env));
+  assert.equal(result.status, 202);
+  assert.deepEqual(calls.find(call => call[0] === 'submitResult')[1], {
+    jobId: 'a'.repeat(32), runnerId: 'runner-a', leaseToken: 'one-time-capability', result: { status: 'completed' }
+  });
+});
+
+test('verifier identity and credential are separate from runner identity', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/verifier/jobs/' + 'a'.repeat(32) + '/start', {
+    token: verifierToken, identityHeader: 'x-verifier-id', identity: 'verifier-a', body: {}
+  }), env));
+  assert.equal(result.status, 200);
+  assert.deepEqual(calls.find(call => call[0] === 'beginVerification')[1], {
+    jobId: 'a'.repeat(32), verifierId: 'verifier-a'
+  });
+});
+
+test('body size, content type and path identifiers fail closed', async () => {
+  const oversized = new Request('https://repair.example/v1/projects/project-1/jobs', {
+    method: 'POST', headers: { authorization: 'Bearer ' + operatorToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ payload: 'x'.repeat(70 * 1024) })
+  });
+  assert.equal((await handleRepairControlRequest(oversized, env)).status, 400);
+  const wrongType = await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken, body: {}, contentType: 'text/plain'
+  }), env);
+  assert.equal(wrongType.status, 400);
+  const badProject = await handleRepairControlRequest(request('/v1/projects/%2e%2e/jobs', {
+    token: operatorToken, body: {}
+  }), env);
+  assert.equal(badProject.status, 400);
+});
+
+test('job lookup requires operator authorization and validates opaque job ids', async () => {
+  calls.length = 0;
+  const denied = await handleRepairControlRequest(request('/v1/projects/project-1/jobs/' + 'a'.repeat(32), {
+    method: 'GET', token: 'wrong'
+  }), env);
+  assert.equal(denied.status, 401);
+  const allowed = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs/' + 'a'.repeat(32), {
+    method: 'GET', token: operatorToken
+  }), env));
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.body.job.jobId, 'a'.repeat(32));
+});
+
+test('missing project coordinator binding fails closed as unavailable', async () => {
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken, body: {}
+  }), { ...env, REPAIR_COORDINATOR: undefined }));
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED');
+});
