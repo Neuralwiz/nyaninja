@@ -89,8 +89,8 @@ test('two-stage pipeline performs sparse overview then bounded anomaly bursts an
   const verified = await verifyEvidenceJournal(journal);
   assert.equal(verified.integrity, 'verified');
   assert.equal(verified.entriesChecked, result.ledgerEntries.length);
-  const entries = journal.entries;
-  assert.ok(entries.every(entry => entry.references.some(ref => ref.kind === 'video-frame-manifest')));
+  assert.ok(result.ledgerEntries.every(entry =>
+    entry.evidence.references.some(ref => ref.kind === 'video-frame-manifest')));
 });
 
 test('two-stage pipeline rejects invalid manifests and never trusts a requested PTS as decoded evidence', async () => {
