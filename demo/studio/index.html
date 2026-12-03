@@ -61,6 +61,15 @@
  .demo-tag{left:15px;bottom:88px;font-size:7px}.room-view{padding:14vh 6vw 10vh}
 }
 
+
+.chat-log{display:none;max-height:32vh;overflow:auto;margin:0 0 10px;padding:12px 14px;border:1px solid #ffffff16;border-radius:14px;background:rgba(10,10,13,.82);backdrop-filter:blur(24px);box-shadow:0 12px 45px #0008;scrollbar-width:thin}
+.chat-log.active{display:flex;flex-direction:column;gap:10px}
+.chat-message{max-width:92%;padding:9px 11px;border-radius:10px;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-message.user{align-self:flex-end;background:#d58b6822;border:1px solid #d58b6844;color:#f2e7df}
+.chat-message.assistant{align-self:flex-start;background:#ffffff08;border:1px solid #ffffff12;color:#e5dfda}
+.chat-message .speaker{display:block;margin-bottom:4px;font:8px var(--mono);letter-spacing:.14em;color:#d99572}
+#commandForm.busy .send{opacity:.55;cursor:wait}
+@media(max-width:700px){.chat-log{max-height:30vh}.chat-message{font-size:11px}}
 </style>
 </head>
 <body>
@@ -92,7 +101,7 @@
 <div class="room-actions"><button class="ghost" data-command="show reality">Open reality inspector</button><button class="ghost" data-command="show game">Back to game</button></div></section>
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 <div class="room-nav" id="roomNav"><button class="active" data-room="game">GAME</button><button data-room="reality">REALITY</button><button data-room="code">CODE</button><button data-room="world">WORLD</button></div>
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> OPERATOR <span style="color:#777">· READY</span></span><span>PROJECT / ASHEN KINGDOM</span></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Tell Ninja what to do…  “show me why the boss misses”"><button class="send" type="submit">Run ↗</button></form><div class="prompt-foot"><span><b>⌘ K</b> COMMAND · <b>ESC</b> DISMISS · <b>CLICK GAME</b> TAKE OVER</span><span>ONE OPERATOR · ONE CONTEXT</span></div></div></div>
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> OPERATOR <span style="color:#777">· GROK 4.7</span></span><span>PROJECT / ASHEN KINGDOM</span></div><div class="chat-log" id="chatLog" aria-live="polite"></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja anything… or describe a game to build"><button class="send" type="submit">Run ↗</button></form><div class="prompt-foot"><span><b>⌘ K</b> COMMAND · <b>ESC</b> DISMISS · <b>CLICK GAME</b> TAKE OVER</span><span>ONE OPERATOR · ONE CONTEXT</span></div></div></div>
 <button class="takeover" id="takeover">↗ TAKE CONTROL</button><div class="toast" id="toast"></div>
 </main>
 <script>
@@ -100,7 +109,28 @@ const $=s=>document.querySelector(s), rooms=["game","reality","code","world"];le
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 function setRoom(next){if(!rooms.includes(next))return;room=next;$("#gameRoom").style.display=next==="game"?"block":"none";rooms.filter(r=>r!=="game").forEach(r=>$("#"+r+"Room").classList.toggle("active",r===next));$("#roomNav").querySelectorAll("button").forEach(b=>b.classList.toggle("active",b.dataset.room===next));$("#whisper").textContent="ASHEN KINGDOM / "+next.toUpperCase()+" ROOM · MISSION #042";if(next==="game")$("#operator").classList.remove("hidden");else $("#operator").classList.remove("hidden");}
 function runCommand(raw){const q=raw.toLowerCase();if(/reality|x.?ray|hitbox|collision|stuck|why.*miss|evidence|tick/.test(q)){setRoom("reality");toast("Reality Inspector focused · demo evidence only");}else if(/diff|code|changed|patch/.test(q)){setRoom("code");toast("Code Inspector opened · illustrative diff");}else if(/world|asset|environment|level/.test(q)){setRoom("world");toast("World Studio opened · concept preview");}else if(/game|play|preview|return|boss/.test(q)){setRoom("game");toast("Fullscreen Game Room restored");}else if(/take over|myself|control/.test(q)){setRoom("game");takeControl();}else if(/mission|continue|resume/.test(q)){setRoom("game");toast("Mission #042 restored · demo session");}else{toast("Operator received: "+raw+" · demo command router");}}
-$("#commandForm").addEventListener("submit",e=>{e.preventDefault();const input=$("#commandInput");if(input.value.trim())runCommand(input.value.trim());input.value="";});
+
+const chatHistory=[];
+function addChatMessage(role,content){
+ chatHistory.push({role,content});
+ while(chatHistory.length>8)chatHistory.shift();
+ const log=$("#chatLog"),item=document.createElement("div"),speaker=document.createElement("span"),body=document.createElement("div");
+ item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"YOU":"NYANINJA · GROK 4.7";
+ body.textContent=content;item.append(speaker,body);log.append(item);log.classList.add("active");log.scrollTop=log.scrollHeight;
+}
+$("#commandForm").addEventListener("submit",async e=>{
+ e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),message=input.value.trim();
+ if(!message||form.classList.contains("busy"))return;
+ input.value="";addChatMessage("user",message);form.classList.add("busy");send.disabled=true;send.textContent="Thinking…";
+ try{
+  const history=chatHistory.slice(0,-1).map(({role,content})=>({role,content}));
+  const result=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history})});
+  const data=await result.json();
+  if(!result.ok||!data.ok)throw new Error(data.error||"CHAT_REQUEST_FAILED");
+  addChatMessage("assistant",data.answer);
+ }catch(error){addChatMessage("assistant","Jag kunde inte nå Grok just nu ("+String(error.message||error)+"). Försök igen om en liten stund.");}
+ finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";input.focus();}
+});
 $("#roomNav").addEventListener("click",e=>{const b=e.target.closest("[data-room]");if(b)setRoom(b.dataset.room)});
 document.querySelectorAll("[data-command]").forEach(b=>b.addEventListener("click",()=>runCommand(b.dataset.command)));
 function takeControl(){docked=true;$("#operator").classList.add("docked");$("#operator").classList.remove("hidden");toast("Control handed to you · press Esc to wake Ninja");}
