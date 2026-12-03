@@ -115,7 +115,7 @@ async function main() {
     entries
   };
   const rootSha256 = sha256(canonicalJson(manifestBody));
-  const signature = privateKeyPem
+  const signature = !unsigned && privateKeyPem
     ? sign(null, Buffer.from(rootSha256, 'hex'), privateKeyPem).toString('base64') + '\n'
     : '';
   const manifest = { ...manifestBody, rootSha256 };
@@ -125,7 +125,7 @@ async function main() {
     ...[...payloads].map(([name, data]) => ({ name, data }))
   ]);
   await writeFile(outputPath, archive, { flag: 'wx' });
-  process.stdout.write(JSON.stringify({ status: privateKeyPem ? 'signed_bundle_created' : 'unsigned_bundle_created', output: outputPath, rootSha256, payloadCount: entries.length, signatureKeyId: keyId }) + '\n');
+  process.stdout.write(JSON.stringify({ status: unsigned ? 'unsigned_bundle_created' : 'signed_bundle_created', output: outputPath, rootSha256, payloadCount: entries.length, signatureKeyId: keyId }) + '\n');
 }
 
 main().catch(error => {
