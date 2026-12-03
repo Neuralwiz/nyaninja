@@ -88,11 +88,11 @@ test('updates require an existing record and invalid payloads fail closed', asyn
   const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
   await assert.rejects(() => store.update('act_missing', { status: 'completed' }), /IDEMPOTENCY_NOT_FOUND/);
   await assert.rejects(() => store.create('act_bad', null), /AGENT_IDEMPOTENCY_VALUE_INVALID/);
-  await assert.rejects(() => store.create('act_large', { status: 'started', payload: 'x'.repeat(70 * 1024) }),
+  await assert.rejects(() => store.create('act_large', { status: 'completed', payload: 'x'.repeat(70 * 1024) }),
     /AGENT_IDEMPOTENCY_VALUE_TOO_LARGE/);
   await store.create('act_terminal', { status: 'started', executionId: 'exec-terminal', leaseExpiresAt: new Date(Date.now()+30_000).toISOString() });
   await store.update('act_terminal', { status: 'completed', executionId: 'exec-terminal' });
-  await assert.rejects(() => store.update('act_terminal', { status: 'started' }),
+  await assert.rejects(() => store.update('act_terminal', { status: 'started', executionId: 'exec-terminal', leaseExpiresAt: new Date(Date.now()+30_000).toISOString() }),
     /AGENT_IDEMPOTENCY_TRANSITION_DENIED/);
   await assert.rejects(() => store.get('../escape'), /AGENT_IDEMPOTENCY_KEY_INVALID/);
 });
