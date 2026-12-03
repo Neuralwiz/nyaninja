@@ -123,8 +123,8 @@ function statusFor(code) {
       code === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ||
       code.endsWith('_CREDENTIALS_CONFIG_INVALID')) return 503;
   if (code === 'REPAIR_CONTROL_INTERNAL_ERROR' || code === 'RUNNER_CAS_RETRY_EXHAUSTED') return 500;
-  if (code === 'RUNNER_JOB_NOT_FOUND') return 404;
-  if (code.startsWith('RUNNER_') || code.startsWith('REPAIR_CONTROL_')) return 400;
+  if (code === 'RUNNER_JOB_NOT_FOUND' || code === 'MISSION_NOT_FOUND') return 404;
+  if (code.startsWith('RUNNER_') || code.startsWith('MISSION_') || code.startsWith('REPAIR_CONTROL_')) return 400;
   return 500;
 }
 
@@ -192,6 +192,52 @@ export async function handleRepairControlRequest(request, env) {
         runnerId, supportedKinds: body.supportedKinds ?? []
       });
       return response(200, claim ? { ok: true, ...claim } : { ok: true, claim: null });
+    }
+
+    if (parts.length === 4 && parts[3] === 'missions' && request.method === 'POST') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const body = await readJson(request);
+      const result = await coordinator(env, projectId).appendMissionEvent({
+        projectId,
+        missionId: body.missionId,
+        type: 'mission.accepted',
+        actor: { kind: 'operator', id: 'commander' },
+        correlationId: body.correlationId ?? body.missionId,
+        causationId: null,
+        idempotencyKey: body.idempotencyKey,
+        payload: { goal: body.goal }
+      });
+      return response(result.created ? 201 : 200, { ok: true, ...result });
+    }
+
+    if (parts.length === 6 && parts[3] === 'missions' && parts[5] === 'messages' && request.method === 'POST') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const body = await readJson(request);
+      const missionId = projectFromPath(parts[4]);
+      const result = await coordinator(env, projectId).appendMissionEvent({
+        projectId,
+        missionId,
+        type: 'mission.message_received',
+        actor: { kind: 'operator', id: 'commander' },
+        correlationId: body.correlationId ?? missionId,
+        causationId: body.causationId ?? null,
+        idempotencyKey: body.idempotencyKey,
+        payload: { message: body.message }
+      });
+      return response(result.created ? 201 : 200, { ok: true, ...result });
+    }
+
+    if (parts.length === 5 && parts[3] === 'missions' && request.method === 'GET') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const missionId = projectFromPath(parts[4]);
+      const query = { projectId, missionId };
+      const mission = await coordinator(env, projectId).getMission(query);
+      if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+      const events = await coordinator(env, projectId).listMissionEvents(query);
+      return response(200, { ok: true, mission, events });
     }
 
     const runnerAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/(heartbeat|result)$/.exec(url.pathname);
