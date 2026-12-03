@@ -18,7 +18,13 @@ function makeCapture() {
     return buffer.push({
       tick, timestampMs,
       frame: { width: 2, height: 2, data },
-      telemetry: { tick, timestampMs, renderer: { fps: 60 } }
+      telemetry: {
+        tick, timestampMs, renderer: { fps: 60 },
+        engineXray: {
+          mode: 'engine_truth', tick, timestampMs,
+          snapshotSha256: digest('c'), overlaySha256: digest('d')
+        }
+      }
     });
   };
   push(0, 0, 10);
@@ -55,6 +61,8 @@ test('runtime capture appends to existing Evidence Ledger with gate, frame, inpu
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'runtime-state-gate'));
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'runtime-frame-set'));
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'runtime-frame'));
+  assert.ok(entry.evidence.references.some(ref => ref.kind === 'engine-xray-snapshot'));
+  assert.ok(entry.evidence.references.some(ref => ref.kind === 'engine-xray-overlay'));
   const verified = await verifyEvidenceJournal(journal);
   assert.equal(verified.integrity, 'verified');
   assert.equal(verified.entriesChecked, 1);
