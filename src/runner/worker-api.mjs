@@ -392,6 +392,7 @@ async function handleXaiChat(request, env) {
   let body;
   try { body = await readJson(request, CHAT_BODY_LIMIT); }
   catch (error) { return errorResponse(error); }
+  if (body.projectId != null && (typeof body.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(body.projectId))) return response(400, { ok: false, error: 'CHAT_PROJECT_ID_INVALID' });
   if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
   }
