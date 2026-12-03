@@ -386,7 +386,20 @@ test('Pattern Engine promotion requires an explicit Core authorizer and independ
     scope: 'source-repair',
     baselineDigest: 'a'.repeat(64),
     candidateDigest: 'b'.repeat(64),
-    conclusion: 'Independent proof accepted in source-repair scope'
+    conclusion: 'Independent proof accepted only in source-repair scope'
+  });
+  await assert.rejects(
+    engine.setPromotionEligibility({ patternId: pattern.patternId, eligibility: 'global_verified' }),
+    /PATTERN_GLOBAL_PROMOTION_PROOF_REQUIRED/
+  );
+  await engine.recordOutcome({
+    patternId: pattern.patternId,
+    outcome: 'proven_in_scope',
+    evidenceRefs: ['receipt-global-holdout-d'],
+    scope: 'global',
+    baselineDigest: 'c'.repeat(64),
+    candidateDigest: 'd'.repeat(64),
+    conclusion: 'Independent proof accepted against the global holdout scope'
   });
   const promoted = await engine.setPromotionEligibility({
     patternId: pattern.patternId, eligibility: 'global_verified'
