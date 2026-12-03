@@ -234,3 +234,83 @@ jobs:
             artifacts/self-repair-proof-bundle*.zip
           if-no-files-found: error
           retention-days: 7
+
+  portable-proof-verification:
+    name: Verify signed proof bundle on a clean machine
+    needs: git-promotion-and-rollback
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout exact proof source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+      - name: Download portable proof bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: self-repair-final-proof
+          path: ${{ runner.temp }}/nyaninja-proof
+      - name: Sign bundle and create local trust roots
+        env:
+          NYANINJA_PROOF_SIGNING_PRIVATE_KEY: ${{ secrets.NYANINJA_PROOF_SIGNING_PRIVATE_KEY }}
+          NYANINJA_PROOF_SIGNING_KEY_ID: ${{ vars.NYANINJA_PROOF_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          proof_dir="$RUNNER_TEMP/nyaninja-proof"
+          bundle="$(find "$proof_dir" -maxdepth 1 -name 'self-repair-proof-bundle*.zip' -print -quit)"
+          test -n "$bundle"
+          private_key="$RUNNER_TEMP/nyaninja-proof-private.pem"
+          public_key="$RUNNER_TEMP/nyaninja-proof-public.pem"
+          if [ -n "${NYANINJA_PROOF_SIGNING_PRIVATE_KEY:-}" ]; then
+            printf '%s\n' "$NYANINJA_PROOF_SIGNING_PRIVATE_KEY" > "$private_key"
+            key_id="${NYANINJA_PROOF_SIGNING_KEY_ID:-nyaninja-proof-key-v1}"
+          else
+            openssl genpkey -algorithm ED25519 -out "$private_key"
+            key_id="ci-ephemeral-$GITHUB_RUN_ID"
+          fi
+          openssl pkey -in "$private_key" -pubout -out "$public_key"
+          signed_bundle="$proof_dir/self-repair-proof-bundle.signed.zip"
+          node scripts/sign-proof-bundle.mjs --in "$bundle" --out "$signed_bundle" --private-key "$private_key" --key-id "$key_id"
+          evaluator_sha="$(sha256sum src/repair/route-segment-evaluator.mjs | cut -d' ' -f1)"
+          verifier_sha="$(sha256sum scripts/verify-self-repair-proof.mjs | cut -d' ' -f1)"
+          public_pem="$(cat "$public_key")"
+          jq -n \
+            --arg keyId "$key_id" \
+            --arg publicKey "$public_pem" \
+            --arg evaluatorSha "$evaluator_sha" \
+            --arg verifierSha "$verifier_sha" \
+            '{schema:"nyaninja/trust-config/v1",signatureKeys:{($keyId):$publicKey},evaluators:{"route-segment-hidden-holdout-v1":$evaluatorSha},verifiers:{"nyaninja-independent-repair-verifier/v1":$verifierSha}}' \
+            > "$proof_dir/trust-config.json"
+          cp "$public_key" "$proof_dir/proof-public-key.pem"
+      - name: Run nyaninja verify on the clean checkout
+        run: |
+          set -euo pipefail
+          proof_dir="$RUNNER_TEMP/nyaninja-proof"
+          node scripts/nyaninja-verify.mjs \
+            "$proof_dir/self-repair-proof-bundle.signed.zip" \
+            --trust-config "$proof_dir/trust-config.json" \
+            --json | tee "$proof_dir/nyaninja-verify.json"
+          git diff --exit-code
+          test -z "$(git status --porcelain)"
+      - name: Upload clean-machine portable verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: self-repair-portable-verification
+          path: |
+            ${{ runner.temp }}/nyaninja-proof/self-repair-proof-bundle.signed.zip
+            ${{ runner.temp }}/nyaninja-proof/trust-config.json
+            ${{ runner.temp }}/nyaninja-proof/proof-public-key.pem
+            ${{ runner.temp }}/nyaninja-proof/nyaninja-verify.json
+          if-no-files-found: error
+          retention-days: 7
