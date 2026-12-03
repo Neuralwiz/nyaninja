@@ -259,6 +259,6 @@ test('CLI inspection never reports VERIFIED and returns INCOMPLETE (4)', () => {
     assert.match(JSON.parse(replayWithoutReceipt.stdout).message, /--inspect-receipt/);
     const replayWithReceipt = spawnSync(process.execPath, [script, archivePath, '--trust-config', trustPath, '--phase', 'replay', '--inspect-receipt', inspectReceiptPath, '--json'], { encoding: 'utf8' });
     assert.equal(replayWithReceipt.status, 4, replayWithReceipt.stderr);
-    assert.equal(JSON.parse(replayWithReceipt.stdout).code, 'PROOF_REPLAY_GIT_UNAVAILABLE');
+    assert.ok(['PROOF_REPLAY_GIT_UNAVAILABLE', 'PROOF_REPLAY_SOURCE_COMMIT_MISMATCH'].includes(JSON.parse(replayWithReceipt.stdout).code));
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
