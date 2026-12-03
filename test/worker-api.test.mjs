@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleRepairControlRequest } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -138,4 +138,18 @@ test('missing project coordinator binding fails closed as unavailable', async ()
   }), { ...env, REPAIR_COORDINATOR: undefined }));
   assert.equal(result.status, 503);
   assert.equal(result.body.error, 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED');
+});
+
+
+test('HTTP handler receives an allowlist that excludes the receipt signing secret', () => {
+  const sanitized = publicRepairControlEnvironment({
+    OPERATOR_API_TOKEN: operatorToken,
+    RUNNER_CREDENTIALS_JSON: env.RUNNER_CREDENTIALS_JSON,
+    VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
+    REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
+    RUNNER_RECEIPT_SIGNING_KEY: 'must-not-enter-http-handler'
+  });
+  assert.equal(sanitized.OPERATOR_API_TOKEN, operatorToken);
+  assert.equal(sanitized.REPAIR_COORDINATOR, env.REPAIR_COORDINATOR);
+  assert.equal(Object.hasOwn(sanitized, 'RUNNER_RECEIPT_SIGNING_KEY'), false);
 });

@@ -12,7 +12,7 @@ The Worker is the authenticated HTTP edge. A SQLite-backed Durable Object is the
 - `src/runner/durable-object-store.mjs`: synchronous SQLite-backed DO KV adapter, using atomic storage transactions.
 - `src/runner/runner-bridge.mjs`: authoritative job lifecycle, lease capabilities, signed receipts and independent-verifier gate.
 
-The Worker routes a project ID to `REPAIR_COORDINATOR.getByName(projectId)`. Job state is private to that project's DO instance. No runner capability or receipt-signing key is placed in the job specification. The signing key is read only by the DO and is never returned by the HTTP API.
+The Worker routes a project ID to `REPAIR_COORDINATOR.getByName(projectId)`. Job state is private to that project's DO instance. No runner capability or receipt-signing key is placed in the job specification. The Worker passes an explicit allowlist of HTTP-edge bindings to the request handler; that handler cannot read the receipt key. The Durable Object constructor consumes the signing key, and the HTTP API never returns it.
 
 ## Authentication
 

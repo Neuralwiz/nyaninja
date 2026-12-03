@@ -215,3 +215,14 @@ export async function handleRepairControlRequest(request, env) {
     return errorResponse(error);
   }
 }
+
+
+/** Pass only the HTTP edge's allowlisted bindings; keep the receipt key in the DO constructor path. */
+export function publicRepairControlEnvironment(env) {
+  return Object.freeze({
+    OPERATOR_API_TOKEN: env.OPERATOR_API_TOKEN,
+    RUNNER_CREDENTIALS_JSON: env.RUNNER_CREDENTIALS_JSON,
+    VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
+    REPAIR_COORDINATOR: env.REPAIR_COORDINATOR
+  });
+}
