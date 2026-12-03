@@ -20,11 +20,9 @@ function cleanEnvironment() {
   };
 }
 
-function candidateWrapper(testFiles = []) {
-  const testFilesLiteral = JSON.stringify(testFiles);
+function candidateWrapper() {
   return [
     "import { readFileSync, writeSync } from 'node:fs';",
-    "import { spawnSync } from 'node:child_process';",
     "import { pathToFileURL } from 'node:url';",
     "const parse = JSON.parse.bind(JSON);",
     "const stringify = JSON.stringify.bind(JSON);",
@@ -32,9 +30,6 @@ function candidateWrapper(testFiles = []) {
     "const input = parse(readFileSync(0, 'utf8'));",
     "const candidatePath = process.argv[1];",
     "const exportName = process.argv[2];",
-    "const TEST_FILES = " + testFilesLiteral + ";",
-    "const NODE_EXECUTABLE = process.execPath;",
-    "const TEST_ENV = { ...process.env };",
     "const candidate = await import(pathToFileURL(candidatePath).href);",
     "const operation = candidate[exportName];",
     "if (typeof operation !== 'function') throw new Error('CANDIDATE_EXPORT_INVALID');",
@@ -48,13 +43,8 @@ function candidateWrapper(testFiles = []) {
     "    results.push({ ok: false, error: asString(error?.message ?? error).slice(0, 500) });",
     "  }",
     "}",
-    "let testSuite = null;",
-    "if (TEST_FILES.length) {",
-    "  const run = spawnSync(NODE_EXECUTABLE, ['--test', ...TEST_FILES], { cwd: '/workspace', env: TEST_ENV, encoding: 'utf8', maxBuffer: 131072 });",
-    "  testSuite = { exitCode: Number.isInteger(run.status) ? run.status : null, errorCode: run.error?.code ?? null, stdout: String(run.stdout ?? '').slice(-32768), stderr: String(run.stderr ?? '').slice(-32768) };",
-    "}",
-    "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify({ results, testSuite }) + '\\n');"
-  ].join('\n');
+    "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify({ results }) + '\\n');"
+  ].join('\\n');
 }
 function probeWrapper(sentinelPath) {
   return [
@@ -76,7 +66,7 @@ function probeWrapper(sentinelPath) {
     "process.stdout.write('\\n" + PROBE_MARKER + "' + JSON.stringify(result) + '\\n');"
   ].join('\n');
 }
-function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
+function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null }) {
   const argv = [
     '--die-with-parent',
     '--new-session',
@@ -119,10 +109,7 @@ function buildBubblewrapArgs({ workspacePath, code, args = [] }) {
     '--',
     process.execPath,
     '--frozen-intrinsics',
-    '--input-type=module',
-    '-e',
-    code,
-    ...args
+    ...(Array.isArray(nodeArgs) ? nodeArgs : ['--input-type=module', '-e', code, ...args])
   );
   return argv;
 }
@@ -270,6 +257,11 @@ export function createBubblewrapRepairExecutor({
     return runProcess(bwrapPath, argv, { input, timeoutMs: limit, maxOutputBytes });
   }
 
+  async function runSandboxNode(workspacePath, nodeArgs, limit = timeoutMs) {
+    const argv = buildBubblewrapArgs({ workspacePath, nodeArgs });
+    return runProcess(bwrapPath, argv, { timeoutMs: limit, maxOutputBytes });
+  }
+
   return Object.freeze({
     id: 'bubblewrap-linux-userns-v1',
     environment,
@@ -333,7 +325,7 @@ export function createBubblewrapRepairExecutor({
 
         const execution = await runSandbox(
           workspacePath,
-          candidateWrapper(testFiles),
+          candidateWrapper(),
           ['/workspace/' + contract.file, contract.exportName],
           casesJson
         );
@@ -357,7 +349,16 @@ export function createBubblewrapRepairExecutor({
         }
         const payload = parseMarkedJson(execution.stdout, RESULT_MARKER);
         const results = Array.isArray(payload) ? payload : payload?.results;
-        const testSuite = Array.isArray(payload) ? null : payload?.testSuite ?? null;
+        let testSuite = null;
+        if (testFiles.length) {
+          const projectTestRun = await runSandboxNode(workspacePath, ['--test', ...testFiles]);
+          testSuite = {
+            exitCode: projectTestRun.exitCode,
+            errorCode: projectTestRun.errorCode,
+            stdout: projectTestRun.stdout,
+            stderr: projectTestRun.stderr
+          };
+        }
         const verification = await evaluatorModule.verifyResults(cases, results);
         if (!verification || typeof verification.passed !== 'boolean') {
           throw new Error('REPAIR_SANDBOX_EVALUATOR_RESULT_INVALID');
@@ -371,7 +372,7 @@ export function createBubblewrapRepairExecutor({
           testsPassed: allChecksPassed,
           evaluatorSha256: evaluator.sha256,
           artifactDigest: sha256(JSON.stringify(candidate.files)),
-          logsDigest: sha256(execution.stdout + '\n' + execution.stderr),
+          logsDigest: sha256(execution.stdout + '\n' + execution.stderr + '\n' + (testSuite?.stdout ?? '') + '\n' + (testSuite?.stderr ?? '')),
           errorCode: verification.reason,
           sandbox: {
             ...environment,
