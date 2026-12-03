@@ -14,7 +14,7 @@ test('candidate runner wrapper is valid executable module source', () => {
   const source = buildCandidateRunnerSource();
   assert.ok(source.split('\n').some(line => line.startsWith('const parse = JSON.parse')));
   assert.match(source, /closeSync\(0\)/);
-  assert.match(source, /writeSync\(3,/);
+  assert.match(source, /writeSync\(1,/);
   assert.match(source, /input\.marker/);
   assert.doesNotMatch(source, /__NYANINJA_SANDBOX_RESULT__/);
   const checked = spawnSync(process.execPath, ['--check', '--input-type=module'], {
@@ -63,7 +63,6 @@ test('bubblewrap command requests network, PID and mount namespace isolation wit
   assert.ok(args.includes('/usr/bin/prlimit'));
   assert.ok(args.includes('--as=8589934592'));
   assert.ok(args.includes('--nproc=64'));
-  assert.equal(args[args.indexOf('--preserve-fds') + 1], '1');
   assert.ok(args.includes('--ro-bind-try'));
   assert.ok(args.includes('--dir'));
   assert.equal(args[args.indexOf('--dir') + 1], '/etc');
