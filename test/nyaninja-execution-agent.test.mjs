@@ -163,10 +163,10 @@ test('Linux workspace import/export uses the same expanded safe path policy as t
   assert.match(api, /isProjectWorkspacePath\(path\)/);
   assert.match(api, /filter\(isProjectWorkspacePath\)/);
   assert.match(store, /\.\.\.PROJECT_WORKSPACE_ROOTS/);
-  assert.match(policy, /'scripts'/);
-  assert.match(policy, /'components'/);
-  assert.match(policy, /'scenes'/);
-  assert.match(policy, /'vite.config.ts'/);
+  assert.match(policy, /"scripts"/);
+  assert.match(policy, /"components"/);
+  assert.match(policy, /"scenes"/);
+  assert.match(policy, /"vite.config.ts"/);
   assert.match(policy, /part.startsWith\('\.'\)/);
 });
 
