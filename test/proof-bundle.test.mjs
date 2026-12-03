@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { deflateRawSync } from 'node:zlib';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -244,13 +244,21 @@ test('CLI inspection never reports VERIFIED and returns INCOMPLETE (4)', () => {
   try {
     const archivePath = join(directory, 'proof.zip');
     const trustPath = join(directory, 'trust.json');
+    const inspectReceiptPath = join(directory, 'inspect-receipt.json');
     writeFileSync(archivePath, bundle.archive);
     writeFileSync(trustPath, JSON.stringify({ schema: 'nyaninja/trust-config/v1', ...bundle.trust }));
     const script = resolve(dirname(fileURLToPath(import.meta.url)), '../scripts/nyaninja-verify.mjs');
-    const result = spawnSync(process.execPath, [script, archivePath, '--trust-config', trustPath, '--phase', 'inspect', '--json'], { encoding: 'utf8' });
+    const result = spawnSync(process.execPath, [script, archivePath, '--trust-config', trustPath, '--phase', 'inspect', '--write-inspect-receipt', inspectReceiptPath, '--json'], { encoding: 'utf8' });
     assert.equal(result.status, 4, result.stderr);
     assert.equal(JSON.parse(result.stdout).verdict, 'INCOMPLETE');
     assert.equal(JSON.parse(result.stdout).integrity, 'verified');
     assert.equal(JSON.parse(result.stdout).replay, 'not_run');
+    assert.equal(JSON.parse(readFileSync(inspectReceiptPath, 'utf8')).verifierTrust, 'verified');
+    const replayWithoutReceipt = spawnSync(process.execPath, [script, archivePath, '--trust-config', trustPath, '--phase', 'replay', '--json'], { encoding: 'utf8' });
+    assert.equal(replayWithoutReceipt.status, 4, replayWithoutReceipt.stderr);
+    assert.match(JSON.parse(replayWithoutReceipt.stdout).message, /--inspect-receipt/);
+    const replayWithReceipt = spawnSync(process.execPath, [script, archivePath, '--trust-config', trustPath, '--phase', 'replay', '--inspect-receipt', inspectReceiptPath, '--json'], { encoding: 'utf8' });
+    assert.equal(replayWithReceipt.status, 4, replayWithReceipt.stderr);
+    assert.equal(JSON.parse(replayWithReceipt.stdout).code, 'PROOF_REPLAY_GIT_UNAVAILABLE');
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
