@@ -222,4 +222,4 @@ Do this in dependency order; do not jump to a large multi-agent game engine:
 | Visual/Audio model critic | **not connected** |
 | VOWROT quality equivalence verdict | **not_run** |
 
-The benchmark file is checked by a unit test for provenance and key anchors. That test protects the reference data only; it is not a game-quality pass.
+The benchmark file is checked by a unit test for provenance and key anchors. That test protects the reference data only; it is not a game-quality pass. The automated Godot reference workflow needs the repository secret `VOWROT_READ_TOKEN`, a fine-grained/read-only credential with Contents read access to `Neuralwiz/vowrot`; the NyaNinja-scoped `GITHUB_TOKEN` cannot clone that private repository. Do not paste this token into chat or commit it.
