@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleRepairControlRequest, publicRepairControlEnvironment } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -48,6 +48,38 @@ const request = (path, { method = 'POST', token, identityHeader, identity, body,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   });
 const parsed = async response => ({ status: response.status, body: await response.json() });
+test('chat answer policy accepts only project-file claims backed by successful matching receipts', async () => {
+  const policy = chatAnswerPolicy();
+  const writeReceipt = {
+    kind: 'tool',
+    name: 'workspace_write_file',
+    status: 'ok',
+    output: { path: 'index.html', sha256: 'a'.repeat(64), version: 1 }
+  };
+
+  assert.deepEqual(
+    await policy.validate('I created index.html and wrote the source file.', [writeReceipt]),
+    { ok: true, violations: [] }
+  );
+  assert.equal((await policy.validate('I created index.html.', [])).ok, false);
+  assert.equal((await policy.validate('I created index.html and built the game.', [writeReceipt])).ok, false);
+  assert.equal((await policy.validate('Jag har skapat filen index.html.', [writeReceipt])).ok, true);
+});
+
+test('chat answer policy never claims no files changed after a successful write receipt', async () => {
+  const policy = chatAnswerPolicy();
+  const writeReceipt = {
+    kind: 'tool',
+    name: 'workspace_write_file',
+    status: 'ok',
+    output: { path: 'src/game.js', sha256: 'b'.repeat(64), version: 2 }
+  };
+  const safe = await policy.strip('I built and tested the game.', [writeReceipt]);
+  assert.match(safe, /src\\/game\\.js/);
+  assert.match(safe, /kan däremot inte styrka/);
+  assert.doesNotMatch(safe, /inte ändrat projektfiler/);
+});
+
 
 test('public health is minimal and does not initialize a project coordinator', async () => {
   calls.length = 0;
