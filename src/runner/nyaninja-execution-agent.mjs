@@ -87,7 +87,7 @@ function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = D
 }
 
 function safeWorkspacePath(value) {
-  if (typeof value !== "string" || !value || value.startsWith("/") || value.includes("\\\\") ||
+  if (typeof value !== "string" || !value || value.startsWith("/") || value.includes("\\") ||
       value.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) return false;
   const parts = value.split("/");
   return ["src", "public", "assets"].includes(parts[0]) ||
@@ -191,9 +191,11 @@ export class NyaNinjaExecutionAgent extends Agent {
       throw new Error("WORKSPACE_SNAPSHOT_INVALID");
     }
     let total = 0;
-    const files = snapshot.files.map(file => {
-      if (!safeWorkspacePath(file.path) || typeof file.content !== "string" ||
-          typeof file.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(file.sha256)) {
+    const files = snapshot.files.flatMap(file => {
+      if (typeof file.path !== "string" || file.path.startsWith("/") || file.path.includes("\\") ||
+          file.path.split("/").some(part => !part || part === "." || part === "..") ||
+          typeof file.content !== "string" || typeof file.sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(file.sha256)) {
         throw new Error("WORKSPACE_SNAPSHOT_FILE_INVALID");
       }
       const size = encoder.encode(file.content).byteLength;
@@ -202,7 +204,9 @@ export class NyaNinjaExecutionAgent extends Agent {
           createHash("sha256").update(file.content).digest("hex") !== file.sha256) {
         throw new Error("WORKSPACE_SNAPSHOT_HASH_OR_SIZE_INVALID");
       }
-      return { path: file.path, content: file.content, sha256: file.sha256 };
+      return safeWorkspacePath(file.path)
+        ? [{ path: file.path, content: file.content, sha256: file.sha256 }]
+        : [];
     });
     if (total !== snapshot.totalBytes || total > MAX_WORKSPACE_BYTES) {
       throw new Error("WORKSPACE_SNAPSHOT_SIZE_MISMATCH");

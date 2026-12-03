@@ -246,11 +246,21 @@ export function chatAnswerPolicy() {
   const unsupportedExecution = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(?:ran|executed|tested|deployed|committed|repaired|built|fixed|kört|testat|driftsatt|reparerat|byggt|fixat)\b|\b(?:and|then|also|och|sedan|därefter)\s+(?:ran|executed|tested|deployed|committed|repaired|built|fixed|kört|testat|driftsatt|reparerat|byggt|fixat)\b/i;
   const claimPattern = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(edited|changed|created|deleted|written|saved|ran|executed|tested|deployed|committed|repaired|built|fixed|ändrat|skapat|raderat|skrivit|sparat|kört|testat|driftsatt|reparerat|byggt|fixat)\b((?:\.(?!\s+[A-ZÅÄÖ])|[^.!?\n]){0,180})/gi;
   const fileReference = /\b(?:files?|fil(?:en|er|erna)?|source|koden?|code)\b/i;
-  const workspaceWrites = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
-    receipt?.kind === 'tool' && receipt.status === 'ok' &&
-    ['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file'].includes(receipt.name) &&
-    typeof receipt.output?.path === 'string'
-  );
+  const workspaceWrites = receipts => (Array.isArray(receipts) ? receipts : []).flatMap(receipt => {
+    if (receipt?.kind !== 'tool' || receipt.status !== 'ok') return [];
+    if (['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file'].includes(receipt.name) &&
+        typeof receipt.output?.path === 'string') {
+      return [{ path: receipt.output.path, operation: receipt.name === 'workspace_delete_file' ? 'delete' : 'write' }];
+    }
+    if (receipt.name === 'terminal_exec' && receipt.output?.workspaceSync) {
+      const sync = receipt.output.workspaceSync;
+      return [
+        ...(Array.isArray(sync.saved) ? sync.saved.filter(item => typeof item?.path === 'string').map(item => ({ path: item.path, operation: 'write' })) : []),
+        ...(Array.isArray(sync.deleted) ? sync.deleted.filter(path => typeof path === 'string').map(path => ({ path, operation: 'delete' })) : [])
+      ];
+    }
+    return [];
+  });
   const terminalRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'terminal_exec' &&
     Number.isInteger(receipt.output?.exitCode) && receipt.output.exitCode === 0 &&
@@ -280,14 +290,14 @@ export function chatAnswerPolicy() {
         continue;
       }
       const referencedWrite = writes.find(receipt => {
-        const path = receipt.output.path;
+        const path = receipt.path;
         const mentionsPath = tail.toLowerCase().includes(path.toLowerCase());
         const mentionsFile = fileReference.test(tail) && writes.length === 1 &&
           text.toLowerCase().includes(path.toLowerCase());
         if (!mentionsPath && !mentionsFile) return false;
         return deleteVerbs.has(verb)
-          ? receipt.name === 'workspace_delete_file'
-          : mutationVerbs.has(verb) && receipt.name !== 'workspace_delete_file';
+          ? receipt.operation === 'delete'
+          : mutationVerbs.has(verb) && receipt.operation === 'write';
       });
       if (!referencedWrite) violations.push('UNVERIFIED_ACTION_CLAIM:' + verb);
     }
@@ -305,7 +315,7 @@ export function chatAnswerPolicy() {
       const runs = terminalRuns(receipts);
       const summary = runs.map(receipt => receipt.input.command.slice(0, 100) + ' (exit ' + receipt.output.exitCode + ')').slice(0, 4);
       if (writes.length) {
-        const paths = [...new Set(writes.map(receipt => receipt.output.path))].slice(0, 6);
+        const paths = [...new Set(writes.map(receipt => receipt.path))].slice(0, 6);
         return 'Projektfiler ändrades: ' + paths.join(', ') + (summary.length ? '. Linux-kommandon kördes: ' + summary.join('; ') : '') +
           '. Jag kan däremot inte styrka att bygget eller testerna kördes eller att appen driftsattes utan separata verifieringskvitton.';
       }
@@ -470,7 +480,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           }
           const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
           sync.revision = refreshed.revision;
-          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path));
+          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(path =>
+            ['src/', 'public/', 'assets/'].some(root => path.startsWith(root)) ||
+            ['index.html', 'game.json', 'package.json', 'README.md'].includes(path)
+          ));
           emit({
             type: 'workspace.sync_completed',
             saved: sync.saved.length,
@@ -725,7 +738,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       return { allowed: false, reason: 'TOOL_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
     },
     answerPolicy: chatAnswerPolicy(),
-    policy: runPolicy({ maxSteps: 24, maxToolCalls: 60, maxCallsPerStep: 6, maxRunMs: 600_000, modelTimeoutMs: 60_000, toolTimeoutMs: 300_000, maxToolInputChars: 56_000 }),
+    policy: runPolicy({ maxSteps: 24, maxToolCalls: 60, maxCallsPerStep: 6, maxRunMs: 600_000, modelTimeoutMs: 60_000, toolTimeoutMs: 360_000, maxToolInputChars: 56_000 }),
     onEvent: emit, signal
   });
   let missionRunPersisted = false;

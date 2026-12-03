@@ -866,3 +866,22 @@ test('chat answer policy accepts terminal execution claims only when matching su
   };
   assert.equal((await policy.validate('I deployed the Worker.', [deployReceipt])).ok, true);
 });
+
+
+test('chat answer policy recognizes terminal-synchronized project file writes and deletions', async () => {
+  const policy = chatAnswerPolicy();
+  const receipt = {
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'python3 scripts/update.py' },
+    output: {
+      exitCode: 1,
+      workspaceSync: {
+        saved: [{ path: 'src/game.js', sha256: 'a'.repeat(64), version: 3 }],
+        deleted: ['src/legacy.js']
+      }
+    }
+  };
+  assert.deepEqual(await policy.validate('I changed src/game.js.', [receipt]), { ok: true, violations: [] });
+  assert.deepEqual(await policy.validate('I deleted src/legacy.js.', [receipt]), { ok: true, violations: [] });
+  assert.equal((await policy.validate('I changed src/other.js.', [receipt])).ok, false);
+});
