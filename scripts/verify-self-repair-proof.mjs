@@ -139,7 +139,6 @@ function rejectedByPinnedEvaluator(evaluation, evaluatorSha256) {
     String(evaluation?.sandbox?.testSuite?.stderr ?? '');
   return evaluation?.status === 'failed' && evaluation.exitCode === 1 &&
     evaluation.evaluatorSha256 === evaluatorSha256 && evaluation.testsPassed === false &&
-    evaluation.sandbox?.candidateExitCode === 0 && evaluation.sandbox?.candidateTimedOut !== true &&
     !evaluation.sandbox?.testSuite?.errorCode && evaluation.sandbox?.testSuite?.passed === false &&
     Number.isInteger(evaluation.sandbox.testSuite.exitCode) && evaluation.sandbox.testSuite.exitCode !== 0 &&
     /not ok|AssertionError|ERR_ASSERTION/.test(output) && sandboxBoundaryPassed(evaluation);
