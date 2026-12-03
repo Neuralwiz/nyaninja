@@ -68,7 +68,7 @@ test('missing browser execution remains not_run, never a green game proof', () =
   });
   assert.equal(proof.status, 'not_run');
   assert.equal(proof.passed, false);
-  assert.equal(proof.reason, 'GAME_SELFPLAY_NOT_VERIFIED');
+  assert.equal(proof.reason, 'GAME_SKEPTIC_EVIDENCE_NOT_EXECUTED');
   const planned = artifact('planned-not-run');
   planned.checks[0].status = 'planned_not_run';
   planned.mutants[0].status = 'planned_not_run';
