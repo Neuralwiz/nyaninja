@@ -13,7 +13,10 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 test('candidate runner wrapper is valid executable module source', () => {
   const source = buildCandidateRunnerSource();
   assert.ok(source.split('\n').some(line => line.startsWith('const parse = JSON.parse')));
-  assert.match(source, /__NYANINJA_SANDBOX_RESULT__/);
+  assert.match(source, /closeSync\\(0\\)/);
+  assert.match(source, /writeSync\\(3,/);
+  assert.match(source, /input\\.marker/);
+  assert.doesNotMatch(source, /__NYANINJA_SANDBOX_RESULT__/);
   const checked = spawnSync(process.execPath, ['--check', '--input-type=module'], {
     input: source,
     encoding: 'utf8'
@@ -58,8 +61,15 @@ test('bubblewrap command requests network, PID and mount namespace isolation wit
   assert.ok(args.includes('--size'));
   assert.ok(args.includes('67108864'));
   assert.ok(args.includes('/usr/bin/prlimit'));
-  assert.ok(args.includes('--as=6442450944'));
+  assert.ok(args.includes('--as=8589934592'));
+  assert.ok(args.includes('--nproc=64'));
+  assert.ok(args.includes('--preserve-fds'));
+  assert.ok(args.includes('1'));
+  assert.ok(args.includes('--ro-bind-try'));
+  assert.ok(!args.includes('/etc'));
   assert.ok(args.includes('--frozen-intrinsics'));
+  const mutableIntrinsics = buildBubblewrapArgs({ workspacePath: '/tmp/nyaninja-candidate', code: '0', frozenIntrinsics: false });
+  assert.ok(!mutableIntrinsics.includes('--frozen-intrinsics'));
   assert.ok(args.includes('NODE_OPTIONS'));
   assert.ok(args.includes('--max-old-space-size=1024'));
   assert.ok(args.includes('--die-with-parent'));
