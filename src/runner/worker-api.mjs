@@ -980,9 +980,9 @@ async function handleXaiChat(request, env) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
         const errorCode = typeof error?.code === 'string' ? error.code.slice(0, 80) : null;
         const diagnostic = String(error?.message ?? '')
-          .replace(/\\b(?:sk|xai)-[A-Za-z0-9_-]{12,}\\b/gi, '[redacted]')
-          .replace(/\\b[A-Za-z0-9+/]{40,}={0,2}\\b/g, '[redacted]')
-          .replace(/(authorization|api[_-]?key|token|secret)\\s*[:=]\\s*[^,\\s]+/gi, '$1=[redacted]')
+          .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, '[redacted]')
+          .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, '[redacted]')
+          .replace(/(authorization|api[_-]?key|token|secret)[^,]{0,80}/gi, '$1=[redacted]')
           .slice(0, 180);
         const publicError = error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
