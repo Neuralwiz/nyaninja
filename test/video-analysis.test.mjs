@@ -45,6 +45,7 @@ test('large scene changes are flagged as candidate cuts, not asserted facts', ()
 test('frame order, dimensions and malformed RGBA fail closed', () => {
   assert.throws(() => analyzeVideoFrames({ frames: [frame(100, () => [0,0,0]), frame(100, () => [0,0,0])] }), /VIDEO_FRAME_ORDER_INVALID/);
   assert.throws(() => analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), frame(100, () => [0,0,0], 24, 24)] }), /VIDEO_FRAME_DIMENSIONS_MISMATCH/);
+  assert.throws(() => analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), frame(100, () => [0,0,0])], maxTotalBytes: 4 }), /VIDEO_ANALYSIS_BYTE_BUDGET_EXCEEDED/);
   assert.throws(() => analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), { width: 1, height: 1, timestampMs: 100, data: new Uint8Array(2) }] }), /VIDEO_FRAME_INVALID/);
 });
 
