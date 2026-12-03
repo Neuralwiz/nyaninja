@@ -1,3 +1,5 @@
+import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+
 const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
@@ -69,6 +71,9 @@ export function reduceMission(current, event) {
       updatedAt: event.occurredAt,
       messageCount: 0,
       checkpointId: null,
+      compiledPlan: null,
+      planDigest: null,
+      capabilityProfileDigest: null,
       resumeState: null,
       waitingReason: null,
       lastEventType: event.type
@@ -85,18 +90,35 @@ export function reduceMission(current, event) {
   let waitingReason = current.waitingReason;
   let messageCount = current.messageCount;
   let checkpointId = current.checkpointId;
+  let compiledPlan = current.compiledPlan ?? null;
+  let planDigest = current.planDigest ?? null;
+  let capabilityProfileDigest = current.capabilityProfileDigest ?? null;
 
   switch (event.type) {
     case 'mission.understanding_started':
       if (state !== 'accepted') fail('MISSION_TRANSITION_DENIED');
       state = 'understanding';
       break;
-    case 'mission.plan_committed':
+    case 'mission.plan_committed': {
       if (state !== 'understanding') fail('MISSION_TRANSITION_DENIED');
+      if (!verifyCompiledMissionPlan(payload.compiledPlan, {
+        missionId: event.missionId,
+        projectId: event.projectId
+      })) fail('MISSION_COMPILED_PLAN_INVALID');
+      if (payload.planDigest !== payload.compiledPlan.planDigest) fail('MISSION_PLAN_DIGEST_MISMATCH');
+      if (typeof payload.capabilityProfileDigest !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(payload.capabilityProfileDigest)) {
+        fail('MISSION_CAPABILITY_PROFILE_DIGEST_INVALID');
+      }
+      compiledPlan = payload.compiledPlan;
+      planDigest = payload.planDigest;
+      capabilityProfileDigest = payload.capabilityProfileDigest;
       state = 'planned';
       break;
+    }
     case 'mission.execution_started':
       if (state !== 'planned') fail('MISSION_TRANSITION_DENIED');
+      if (!planDigest || payload.planDigest !== planDigest) fail('MISSION_EXECUTION_PLAN_DIGEST_MISMATCH');
       state = 'executing';
       break;
     case 'mission.verification_started':
@@ -209,6 +231,9 @@ export function reduceMission(current, event) {
     updatedAt: event.occurredAt,
     messageCount,
     checkpointId,
+    compiledPlan,
+    planDigest,
+    capabilityProfileDigest,
     resumeState,
     waitingReason,
     lastEventType: event.type
