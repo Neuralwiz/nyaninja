@@ -34,6 +34,9 @@ export function evaluateGameSkeptic({
   if (!Array.isArray(checks) || !Array.isArray(mutants)) {
     return notRun('GAME_SKEPTIC_EVIDENCE_INVALID', identity);
   }
+  if (checks.length === 0 || mutants.length === 0) {
+    return notRun('GAME_SKEPTIC_EVIDENCE_NOT_EXECUTED', identity);
+  }
 
   const checkByDevice = new Map(checks.map(row => [row?.device, row]));
   const mutantByDevice = new Map(mutants.map(row => [row?.device, row]));
@@ -43,7 +46,8 @@ export function evaluateGameSkeptic({
 
   const genuine = DEVICES.map(device => {
     const row = checkByDevice.get(device);
-    if (!isRecord(row) || row.status !== 'passed' ||
+    if (!isRecord(row)) return { device, status: 'not_run', reason: 'GAME_INPUT_CHECK_NOT_EXECUTED' };
+    if (row.status !== 'passed' ||
         row.sourceDigest !== sourceDigest || row.artifactSha256 !== artifactSha256 ||
         !SHA256.test(row.replayDigest ?? '') ||
         !Number.isFinite(row.inputEffect) || row.inputEffect < minInputEffect ||
@@ -69,12 +73,13 @@ export function evaluateGameSkeptic({
 
   const genuinePassed = genuine.every(row => row.status === 'passed');
   const skepticPassed = adversarial.every(row => row.status === 'passed');
-  const status = genuinePassed && skepticPassed ? 'passed' : 'failed';
+  const hasNotRun = genuine.some(row => row.status === 'not_run') || adversarial.some(row => row.status === 'not_run');
+  const status = genuinePassed && skepticPassed ? 'passed' : hasNotRun ? 'not_run' : 'failed';
   const body = {
     schema: GAME_SKEPTIC_SCHEMA,
     status,
     passed: status === 'passed',
-    reason: status === 'passed' ? null : !genuinePassed ? 'GAME_SELFPLAY_NOT_VERIFIED' : 'SKEPTIC_MUTATION_NOT_PROVEN',
+    reason: status === 'passed' ? null : status === 'not_run' ? 'GAME_SKEPTIC_EVIDENCE_NOT_EXECUTED' : !genuinePassed ? 'GAME_SELFPLAY_NOT_VERIFIED' : 'SKEPTIC_MUTATION_NOT_PROVEN',
     scope: 'source-bound-input-response-and-negative-control-not-game-win',
     runId, sourceDigest, artifactSha256,
     contract: {
