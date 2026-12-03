@@ -418,6 +418,7 @@ async function main() {
       blue: { status: 'candidate_repaired', runs: blue.length, stable: true },
       negativeControl: { status: 'blocked_as_expected', runs: goodMutants.length },
       verifierRatchet: ratchet,
+      runtimeCapture,
       exploitCapsule,
       changeReceipt,
       rawRuns: { red, blue, goodMutants, historicalChecks, historicalMutants, blindspotMutants }
@@ -433,6 +434,8 @@ async function main() {
       stableReplayPairs: 4,
       negativeControlRuns: goodMutants.length,
       ratchet: ratchet.status,
+      runtimeCaptureStatus: runtimeCapture.status,
+      runtimeCaptureSha256: runtimeCapture.evidenceSha256,
       exploitCapsuleSha256: exploitCapsule.capsuleSha256,
       changeReceiptSha256: changeReceipt.receiptSha256,
       proofSha256: proof.proofSha256,
