@@ -6,12 +6,17 @@ const bounded=(value,limit=12000)=>{
  let text; try{text=JSON.stringify(boundedPayload(value,limit));}catch{text='[unserializable output]';}
  return text.length>limit?text.slice(0,limit)+'…[truncated]':text;
 };
-async function withTimeout(task,timeoutMs,code) {
- const controller=new AbortController(); let timer;
+async function withTimeout(task,timeoutMs,code,parentSignal=null) {
+ const controller=new AbortController(); let timer,abortListener;
+ if(parentSignal?.aborted) throw new Error('AGENT_ABORTED');
+ if(parentSignal) { abortListener=()=>controller.abort(); parentSignal.addEventListener('abort',abortListener,{once:true}); }
  const work=Promise.resolve().then(()=>task(controller.signal));
  const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(code));},timeoutMs);});
- try{return await Promise.race([work,timeout]);}finally{clearTimeout(timer);}
+ const aborted=parentSignal?new Promise((_,reject)=>parentSignal.addEventListener('abort',()=>{controller.abort();reject(new Error('AGENT_ABORTED'));},{once:true})):new Promise(()=>{});
+ try{return await Promise.race([work,timeout,aborted]);}finally{clearTimeout(timer);if(abortListener)parentSignal.removeEventListener('abort',abortListener);}
 }
+const RETRYABLE_MODEL_ERRORS=new Set(['MODEL_TIMEOUT','XAI_RATE_LIMITED','XAI_UPSTREAM_FAILED','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE']);
+const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export function memoryIdempotencyStore() {
  const rows=new Map();
  return {
@@ -20,8 +25,8 @@ export function memoryIdempotencyStore() {
   async update(key,value){if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');rows.set(key,structuredClone(value));}
  };
 }
-export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,toolTimeoutMs=30000,maxToolInputChars=16000}={}) {
- return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,toolTimeoutMs,maxToolInputChars};
+export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,retryBaseDelayMs=250}={}) {
+ return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,retryBaseDelayMs};
 }
 /**
  * Provider-neutral think → tool → verify → continue loop.
@@ -29,7 +34,7 @@ export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunM
  */
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,
- journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null
+ journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -50,25 +55,40 @@ export async function runAgent({
  const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
  const emit=event=>{try{onEvent?.(event);}catch{}};
  for(let step=1;step<=policy.maxSteps;step++) {
+  if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(now()-started>policy.maxRunMs)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
   emit({type:'agent.step_started',step});
-  const modelStartedAt=new Date(now()).toISOString(); let response;
-  try {
-   response=await withTimeout(signal=>model.complete({runId,step,messages,tools:registry.listForModel(),signal,onEvent:emit}),policy.modelTimeoutMs,'MODEL_TIMEOUT');
-  } catch(error) {
-   await record({kind:'model',name:'complete',status:'failed',input:{step},output:{error:String(error?.message||error).slice(0,500)},startedAt:modelStartedAt});
-   return {status:'failed',reason:'MODEL_CALL_FAILED',receipts:allReceipts,journal};
+  const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
+  for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
+   if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
+   try {
+    response=await withTimeout(innerSignal=>model.complete({runId,step,messages,tools:registry.listForModel(),signal:innerSignal,onEvent:emit}),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
+    modelError=null; break;
+   } catch(error) {
+    modelError=error;
+    if(error?.message==='AGENT_ABORTED'||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=policy.maxModelRetries)break;
+    const delayMs=Math.min(1600,policy.retryBaseDelayMs*(2**attempt));
+    emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:policy.maxModelRetries,delayMs,reason:error.message});
+    await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.message,delayMs}});
+    await wait(delayMs);
+   }
+  }
+  if(modelError) {
+   const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
+   await record({kind:'model',name:'complete',status:cancelled?'cancelled':'failed',input:{step},output:{error:String(modelError?.message||modelError).slice(0,500)},startedAt:modelStartedAt});
+   emit({type:cancelled?'agent.cancelled':'agent.model_failed',step,reason:String(modelError?.message||modelError)});
+   return {status:cancelled?'cancelled':'failed',reason:cancelled?'OWNER_CANCELLED':'MODEL_CALL_FAILED',receipts:allReceipts,journal};
   }
   await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid'},startedAt:modelStartedAt});
   emit({type:'agent.model_completed',step,responseKind:response?.kind||'invalid'});
   if(response?.kind==='final'&&typeof response.text==='string') {
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
    if(first?.ok){emit({type:'agent.answer_ready'});return {status:'completed',answer:response.text,receipts:allReceipts,journal};}
-   const repair=await withTimeout(signal=>model.complete({
+   const repair=await withTimeout(innerSignal=>model.complete({
     runId,step,messages:[...messages,{role:'assistant',content:response.text},
      {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Violations: '+bounded(first?.violations||[])}],
-    tools:[],signal
-   }),policy.modelTimeoutMs,'MODEL_TIMEOUT');
+    tools:[],signal:innerSignal
+   }),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
    const candidate=repair?.kind==='final'&&typeof repair.text==='string'?repair.text:'';
    let second={ok:false}; if(candidate){try{second=await answerPolicy.validate(candidate,allReceipts);}catch{second={ok:false,violations:['ANSWER_POLICY_FAILED']};}}
    let safeAnswer=candidate||response.text;
@@ -143,19 +163,22 @@ export async function runAgent({
     leaseExpiresAt:new Date(now()+policy.toolTimeoutMs+5000).toISOString(),
     tool:tool.name,arguments:call.arguments
    });
-   const controller=new AbortController(); let timer;
+   const controller=new AbortController(); let timer,abortListener;
+   if(signal?.aborted){await idempotency.update(key,{status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
+   if(signal){abortListener=()=>controller.abort();signal.addEventListener('abort',abortListener,{once:true});}
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('TOOL_TIMEOUT_UNKNOWN'));},policy.toolTimeoutMs);});
+   const aborted=signal?new Promise((_,reject)=>signal.addEventListener('abort',()=>{controller.abort();reject(new Error('AGENT_ABORTED'));},{once:true})):new Promise(()=>{});
    try {
-    const output=await Promise.race([execution,timed]); clearTimeout(timer);
+    const output=await Promise.race([execution,timed,aborted]); clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener);
     await idempotency.update(key,{status:'completed',executionId,tool:tool.name,arguments:call.arguments,output});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output,startedAt:toolStartedAt});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({output,receipt:receipt.id})}); emit({type:'agent.tool_completed',name:tool.name,output});
    } catch(error) {
-    clearTimeout(timer); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':'failed';
+    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:String(error?.message||error).slice(0,500),idempotencyKey:key},startedAt:toolStartedAt});
-    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:'agent.tool_failed',name:tool.name,status});
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status}); if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
    }
   }
  }
