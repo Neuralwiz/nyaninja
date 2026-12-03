@@ -293,7 +293,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      for(const source of meta.sources){const url=new URL(source.url);if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
      assistant.append(links);
     }
-    if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"DURABLE JOURNAL":"SESSION MEMORY · NOT DURABLE";assistant.append(persistence);}
+    if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJECT FILES + JOURNAL · DURABLE":"SESSION MEMORY · NOT DURABLE";assistant.append(persistence);}
     if(Array.isArray(meta.receipts)&&meta.receipts.length){const receipts=document.createElement("div");receipts.className="chat-receipts";for(const receipt of meta.receipts){const chip=document.createElement("span");chip.className="chat-receipt";chip.textContent=(receipt.name||receipt.kind)+" · "+(receipt.status||"unknown");receipts.append(chip);}assistant.append(receipts);}
     chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
    }
