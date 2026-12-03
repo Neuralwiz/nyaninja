@@ -45,7 +45,7 @@ async function main() {
   });
   const executor = createBubblewrapRepairExecutor({
     evaluatorPath: EVALUATOR_PATH,
-    timeoutMs: 15_000,
+    timeoutMs: 60_000,
     maxOutputBytes: 256 * 1024
   });
   const runtime = createNyaNinjaRuntime({ runId });
