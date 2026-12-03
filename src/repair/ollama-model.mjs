@@ -10,6 +10,57 @@ function extractJson(content) {
   }
 }
 
+async function readOllamaStream(response, onFirstContent) {
+  if (!response.body?.getReader) {
+    const body = await response.json();
+    return { content: body?.message?.content, metadata: body };
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let content = '';
+  let metadata = {};
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        let item;
+        try { item = JSON.parse(line); } catch { throw new Error('OLLAMA_STREAM_INVALID_JSON'); }
+        const piece = item.message?.content;
+        if (typeof piece === 'string' && piece.length) {
+          if (!content) onFirstContent();
+          content += piece;
+        }
+        if (item.error) throw new Error('OLLAMA_STREAM_ERROR');
+        if (item.done) metadata = item;
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) {
+      let item;
+      try { item = JSON.parse(buffer); } catch { throw new Error('OLLAMA_STREAM_INVALID_JSON'); }
+      const piece = item.message?.content;
+      if (typeof piece === 'string' && piece.length) {
+        if (!content) onFirstContent();
+        content += piece;
+      }
+      if (item.error) throw new Error('OLLAMA_STREAM_ERROR');
+      if (item.done) metadata = item;
+    }
+  } catch (error) {
+    try { await reader.cancel(error); } catch {}
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+  return { content, metadata };
+}
+
 export function createOllamaRepairModel({
   baseUrl = DEFAULT_BASE_URL,
   model = DEFAULT_MODEL,
@@ -34,6 +85,9 @@ export function createOllamaRepairModel({
       if (typeof goal !== 'string' || !goal.trim() || !Array.isArray(files) || !files.length) {
         throw new Error('OLLAMA_REPAIR_INPUT_INVALID');
       }
+      const startedAt = Date.now();
+      let firstContentAt = null;
+      let streamMetadata = {};
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error('OLLAMA_REPAIR_TIMEOUT')), timeoutMs);
       const abort = () => controller.abort(signal?.reason ?? new Error('OLLAMA_REPAIR_ABORTED'));
@@ -68,13 +122,33 @@ export function createOllamaRepairModel({
         }
       });
 
+      const emitMetrics = (status, errorCode = null) => {
+        const now = Date.now();
+        process.stdout.write('OLLAMA_REPAIR_METRICS: ' + JSON.stringify({
+          provider: 'ollama-local',
+          model,
+          status,
+          errorCode,
+          timeToFirstContentMs: firstContentAt === null ? null : firstContentAt - startedAt,
+          requestElapsedMs: now - startedAt,
+          ollamaTotalMs: Number.isFinite(streamMetadata.total_duration) ? Math.round(streamMetadata.total_duration / 1e6) : null,
+          loadMs: Number.isFinite(streamMetadata.load_duration) ? Math.round(streamMetadata.load_duration / 1e6) : null,
+          promptEvalMs: Number.isFinite(streamMetadata.prompt_eval_duration) ? Math.round(streamMetadata.prompt_eval_duration / 1e6) : null,
+          promptTokens: Number.isInteger(streamMetadata.prompt_eval_count) ? streamMetadata.prompt_eval_count : null,
+          generationMs: Number.isFinite(streamMetadata.eval_duration) ? Math.round(streamMetadata.eval_duration / 1e6) : null,
+          generatedTokens: Number.isInteger(streamMetadata.eval_count) ? streamMetadata.eval_count : null,
+          tokensPerSecond: Number.isFinite(streamMetadata.eval_duration) && streamMetadata.eval_duration > 0 && Number.isInteger(streamMetadata.eval_count)
+            ? Number((streamMetadata.eval_count / (streamMetadata.eval_duration / 1e9)).toFixed(2)) : null
+        }) + '\n');
+      };
+
       try {
         const response = await fetchImpl(baseUrl.replace(/\/$/, '') + '/api/chat', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             model,
-            stream: false,
+            stream: true,
             format: 'json',
             keep_alive: '10m',
             options: {
@@ -90,12 +164,14 @@ export function createOllamaRepairModel({
           signal: controller.signal
         });
         if (!response.ok) throw new Error('OLLAMA_HTTP_' + response.status);
-        const body = await response.json();
-        const parsed = extractJson(body?.message?.content);
+        const streamed = await readOllamaStream(response, () => { firstContentAt = Date.now(); });
+        streamMetadata = streamed.metadata ?? {};
+        const parsed = extractJson(streamed.content);
         if (!Array.isArray(parsed?.candidates) || parsed.candidates.length < 1 ||
             parsed.candidates.length > maxCandidates) {
           throw new Error('OLLAMA_REPAIR_CANDIDATES_INVALID');
         }
+        emitMetrics('completed');
         process.stdout.write('OLLAMA_REPAIR_PROPOSALS: ' + JSON.stringify({
           provider: 'ollama-local',
           model,
@@ -108,9 +184,11 @@ export function createOllamaRepairModel({
         }) + '\n');
         return { candidates: parsed.candidates };
       } catch (error) {
-        if (controller.signal.aborted) {
-          throw new Error(signal?.aborted ? 'OLLAMA_REPAIR_ABORTED' : 'OLLAMA_REPAIR_TIMEOUT');
-        }
+        const code = controller.signal.aborted
+          ? (signal?.aborted ? 'OLLAMA_REPAIR_ABORTED' : 'OLLAMA_REPAIR_TIMEOUT')
+          : String(error?.message ?? 'OLLAMA_REPAIR_FAILED').replace(/[^A-Z0-9_:-]/gi, '_').slice(0, 100);
+        emitMetrics('failed', code);
+        if (controller.signal.aborted) throw new Error(code);
         throw error;
       } finally {
         clearTimeout(timer);
