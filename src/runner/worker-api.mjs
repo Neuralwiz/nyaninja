@@ -160,6 +160,94 @@ function coordinator(env, projectId) {
   return env.REPAIR_COORDINATOR.getByName(projectId);
 }
 
+
+const chatRate = new Map();
+let activeChatRequests = 0;
+
+async function handleXaiChat(request, env) {
+  if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+  const origin = request.headers.get('origin');
+  if (origin && origin !== new URL(request.url).origin) {
+    return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
+  }
+  if (typeof env.XAI_API_KEY !== 'string' || !env.XAI_API_KEY.trim()) {
+    return response(503, { ok: false, error: 'XAI_API_KEY_NOT_CONFIGURED' });
+  }
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const now = Date.now();
+  const prior = chatRate.get(ip);
+  if (prior && now - prior.startedAt < 60_000 && prior.count >= 6) {
+    return response(429, { ok: false, error: 'CHAT_RATE_LIMITED' });
+  }
+  if (activeChatRequests >= 2) return response(429, { ok: false, error: 'CHAT_BUSY' });
+  let body;
+  try { body = await readJson(request); }
+  catch (error) { return errorResponse(error); }
+  if (typeof body.message !== 'string' || !body.message.trim() || body.message.length > 4000) {
+    return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
+  }
+  const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
+  if (history.length > 8 || history.some(item =>
+    !item || !['user', 'assistant'].includes(item.role) ||
+    typeof item.content !== 'string' || item.content.length > 4000
+  )) {
+    return response(400, { ok: false, error: 'CHAT_HISTORY_INVALID' });
+  }
+  chatRate.set(ip, prior && now - prior.startedAt < 60_000
+    ? { startedAt: prior.startedAt, count: prior.count + 1 }
+    : { startedAt: now, count: 1 });
+  if (chatRate.size > 1000) {
+    for (const [key, value] of chatRate) if (now - value.startedAt > 60_000) chatRate.delete(key);
+  }
+
+  activeChatRequests++;
+  const input = [
+    { role: 'system', content: 'You are NyaNinja, an autonomous software and game-building assistant. Be direct, honest, and precise. You are currently connected for conversation only: do not claim to have edited files, run commands, deployed code, or verified a game unless a connected tool has actually done so. Help the user turn ideas into concrete engineering work.' },
+    ...history,
+    { role: 'user', content: body.message.trim() }
+  ];
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 30_000);
+    let upstream;
+    try {
+      upstream = await fetch('https://api.x.ai/v1/responses', {
+        method: 'POST',
+        headers: {
+          authorization: 'Bearer ' + env.XAI_API_KEY,
+          'content-type': 'application/json'
+        },
+        body: JSON.stringify({
+          model: 'grok-4.7',
+          input,
+          max_output_tokens: 300,
+          store: false
+        }),
+        signal: controller.signal
+      });
+    } finally { clearTimeout(timer); }
+    if (!upstream.ok) {
+      if (upstream.status === 429) return response(429, { ok: false, error: 'XAI_RATE_LIMITED' });
+      if (upstream.status === 401 || upstream.status === 403) {
+        return response(502, { ok: false, error: 'XAI_CREDENTIAL_REJECTED' });
+      }
+      return response(502, { ok: false, error: 'XAI_UPSTREAM_FAILED' });
+    }
+    const result = await upstream.json();
+    const answer = typeof result.output_text === 'string' ? result.output_text :
+      (Array.isArray(result.output) ? result.output.flatMap(item =>
+        Array.isArray(item.content) ? item.content : []
+      ).filter(item => item.type === 'output_text' || item.type === 'text')
+       .map(item => item.text || '').join('\n') : '');
+    if (!answer.trim()) return response(502, { ok: false, error: 'XAI_EMPTY_RESPONSE' });
+    return response(200, { ok: true, model: result.model || 'grok-4.7', answer: answer.slice(0, 12000) });
+  } catch (error) {
+    return response(502, { ok: false, error: error?.name === 'AbortError' ? 'XAI_TIMEOUT' : 'XAI_CONNECTION_FAILED' });
+  } finally {
+    activeChatRequests--;
+  }
+}
+
 /**
  * Authenticated HTTP edge for the project-scoped Durable Object coordinator.
  * Runner and verifier identities use distinct, pre-provisioned credentials.
@@ -168,6 +256,7 @@ function coordinator(env, projectId) {
 export async function handleRepairControlRequest(request, env) {
   try {
     const url = new URL(request.url);
+    if (url.pathname === '/api/chat') return await handleXaiChat(request, env);
     if (url.pathname === '/health' && request.method === 'GET') {
       return response(200, { ok: true, service: 'nyaninja-repair-control' });
     }
@@ -356,6 +445,7 @@ export function publicRepairControlEnvironment(env) {
     OPERATOR_API_TOKEN: env.OPERATOR_API_TOKEN,
     RUNNER_CREDENTIALS_JSON: env.RUNNER_CREDENTIALS_JSON,
     VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
-    REPAIR_COORDINATOR: env.REPAIR_COORDINATOR
+    REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
+    XAI_API_KEY: env.XAI_API_KEY
   });
 }
