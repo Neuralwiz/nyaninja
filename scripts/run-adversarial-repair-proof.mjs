@@ -6,12 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { createOllamaRepairModel } from '../src/repair/ollama-model.mjs';
 import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { verifyExploitCapsule } from '../src/reality/exploit-capsule.mjs';
+import { bridgeExperiment001ToChangeCapsule, verifyExperimentChangeBridge } from '../src/reality/experiment-change-bridge.mjs';
 import { runExperiment001 } from '../src/reality/experiment-001.mjs';
 import { EXPERIMENT_001_REPAIR_EVALUATOR_ID, TARGET_SOURCE_PATH } from '../src/reality/experiment-001-repair-evaluator.mjs';
-import { runRepairFromExploitCapsule, verifyExploitRepairLink } from '../src/reality/repair-from-exploit.mjs';
+import { verifyExploitRepairLink } from '../src/reality/repair-from-exploit.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUTPUT = resolve(ROOT, 'artifacts/adversarial-repair-candidate.json');
+const EXP_OUTPUT = resolve(ROOT, 'artifacts/exp-001.json');
+const CHG_OUTPUT = resolve(ROOT, 'artifacts/chg-001.json');
 const FAILURE = resolve(ROOT, 'artifacts/adversarial-repair-failure-diagnostics.json');
 const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
@@ -52,8 +55,11 @@ async function main() {
     actions: red.exploitCapsule.attack.actions
   }) + '\n');
 
-  const blue = await runRepairFromExploitCapsule({
-    capsule: red.exploitCapsule,
+  await mkdir(resolve(ROOT, 'artifacts'), { recursive: true });
+  await writeFile(EXP_OUTPUT, JSON.stringify(red, null, 2) + '\\n', 'utf8');
+
+  const blue = await bridgeExperiment001ToChangeCapsule({
+    experiment: red,
     projectRoot: ROOT,
     expectedCommitSha: sourceCommitSha,
     model,
@@ -61,9 +67,10 @@ async function main() {
     runId
   });
   const selected = blue.repair.candidates?.find(candidate => candidate.id === blue.repair.selectedCandidateId) ?? null;
-  if (blue.status !== 'candidate_selected_pending_review' || !selected ||
+  if (blue.status !== 'passed_pending_human_review' || !selected ||
       blue.link.verification.sameAttackPassed !== true ||
-      !verifyChangeCapsule(blue.repair.capsule) || !verifyExploitRepairLink(blue.link)) {
+      !verifyChangeCapsule(blue.changeCapsule) || !verifyExploitRepairLink(blue.link) ||
+      !verifyExperimentChangeBridge(blue)) {
     await mkdir(dirname(FAILURE), { recursive: true });
     await writeFile(FAILURE, JSON.stringify({
       schema: 'nyaninja/adversarial-repair-failure/v1',
@@ -87,9 +94,17 @@ async function main() {
     createdAt: new Date().toISOString(),
     model: { provider: model.provider, id: model.model },
     baseline: { path: TARGET_SOURCE_PATH, sha256: baselineSha256 },
+    experiment: red,
+    bridge: {
+      schema: blue.schema, status: blue.status, runId: blue.runId,
+      sourceCommitSha: blue.sourceCommitSha, experiment: blue.experiment,
+      repairSummary: blue.repairSummary, decision: blue.decision,
+      bridgeSha256: blue.bridgeSha256, changeCapsule: blue.changeCapsule,
+      link: blue.link, exploitRepairLink: blue.exploitRepairLink
+    },
     exploitCapsule: red.exploitCapsule,
     link: blue.link,
-    changeCapsule: blue.repair.capsule,
+    changeCapsule: blue.changeCapsule,
     candidate: {
       id: selected.id,
       path: TARGET_SOURCE_PATH,
@@ -115,6 +130,8 @@ async function main() {
     model: model.model,
     exploitCapsuleSha256: proof.exploitCapsule.capsuleSha256,
     changeCapsuleSha256: proof.changeCapsule.capsuleSha256,
+    bridgeSha256: blue.bridgeSha256,
+    artifacts: ['artifacts/exp-001.json', 'artifacts/chg-001.json', 'artifacts/adversarial-repair-candidate.json'],
     candidateSha256,
     evaluatorSha256: proof.evaluator.sha256,
     exactAttack: {
