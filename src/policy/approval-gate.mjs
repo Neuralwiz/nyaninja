@@ -1,4 +1,4 @@
-import { createPublicKey, verify as verifySignature } from 'node:crypto';
+import { createHash, createPublicKey, verify as verifySignature } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 
 export const APPROVAL_SCHEMA = 'nyaninja/promotion-approval/v1';
@@ -49,16 +49,29 @@ export function verifyPromotionApprovals({
   }
 
   const trusted = new Map();
+  const trustedKeyIds = new Set();
+  const trustedKeyFingerprints = new Set();
   for (const reviewer of trustedReviewers) {
     if (!reviewer || typeof reviewer.reviewerId !== 'string' ||
         typeof reviewer.keyId !== 'string' || typeof reviewer.publicKeyPem !== 'string' ||
-        reviewer.active !== true || trusted.has(reviewer.reviewerId)) {
+        reviewer.active !== true || trusted.has(reviewer.reviewerId) || trustedKeyIds.has(reviewer.keyId)) {
       return result('rejected', riskClass, required, 0, ['TRUSTED_REVIEWER_REGISTRY_INVALID']);
     }
-    trusted.set(reviewer.reviewerId, reviewer);
+    try {
+      const publicKey = createPublicKey(reviewer.publicKeyPem);
+      if (publicKey.asymmetricKeyType !== 'ed25519') throw new Error('key type');
+      const fingerprint = createHash('sha256').update(publicKey.export({ type: 'spki', format: 'der' })).digest('hex');
+      if (trustedKeyFingerprints.has(fingerprint)) throw new Error('duplicate key');
+      trustedKeyIds.add(reviewer.keyId);
+      trustedKeyFingerprints.add(fingerprint);
+      trusted.set(reviewer.reviewerId, { ...reviewer, publicKey });
+    } catch {
+      return result('rejected', riskClass, required, 0, ['TRUSTED_REVIEWER_REGISTRY_INVALID']);
+    }
   }
 
   const seenReviewers = new Set();
+  const seenApprovalIds = new Set();
   const reasons = [];
   let validApprovals = 0;
   for (const approval of approvals) {
@@ -74,7 +87,12 @@ export function verifyPromotionApprovals({
       reasons.push('APPROVAL_REVIEWER_NOT_INDEPENDENT');
       continue;
     }
+    if (seenApprovalIds.has(approval.approvalId)) {
+      reasons.push('APPROVAL_ID_DUPLICATE');
+      continue;
+    }
     seenReviewers.add(approval.reviewerId);
+    seenApprovalIds.add(approval.approvalId);
     const reviewer = trusted.get(approval.reviewerId);
     if (!reviewer || reviewer.keyId !== approval.keyId || reviewer.active !== true) {
       reasons.push('APPROVAL_SIGNER_NOT_TRUSTED');
@@ -94,9 +112,7 @@ export function verifyPromotionApprovals({
       if (!signature.length || signature.toString('base64url') !== approval.signature) {
         throw new Error('signature encoding');
       }
-      const publicKey = createPublicKey(reviewer.publicKeyPem);
-      if (publicKey.asymmetricKeyType !== 'ed25519' ||
-          !verifySignature(null, Buffer.from(canonicalJson(approvalSigningPayload(approval))), publicKey, signature)) {
+      if (!verifySignature(null, Buffer.from(canonicalJson(approvalSigningPayload(approval))), reviewer.publicKey, signature)) {
         reasons.push('APPROVAL_SIGNATURE_INVALID');
         continue;
       }

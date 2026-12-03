@@ -79,3 +79,13 @@ test('expired, untrusted, revoked and malformed approvals fail closed', () => {
   assert.equal(verifyPromotionApprovals({ changeDigest, riskClass: 'R3', approvals: [unknown], trustedReviewers: [], now }).status, 'rejected');
   assert.equal(verifyPromotionApprovals({ changeDigest, riskClass: 'R3', approvals: 'not-an-array', trustedReviewers, now }).status, 'rejected');
 });
+
+test('R3 rejects two reviewer identities that share one signing key', () => {
+  const one = reviewer('reviewer-one');
+  const two = { ...one, reviewerId: 'reviewer-two', keyId: 'key-reviewer-two' };
+  const approvals = [approval(one), approval(two)];
+  const trustedReviewers = [one, two].map(({ reviewerId, keyId, publicKeyPem, active }) => ({ reviewerId, keyId, publicKeyPem, active }));
+  const result = verifyPromotionApprovals({ changeDigest, riskClass: 'R3', approvals, trustedReviewers, now });
+  assert.equal(result.status, 'rejected');
+  assert.ok(result.reasons.includes('TRUSTED_REVIEWER_REGISTRY_INVALID'));
+});
