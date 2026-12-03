@@ -81,6 +81,34 @@ test('chat messages append without interrupting an executing mission', () => {
   assert.equal(m.version, 5);
 });
 
+test('assistant responses are durable mission events without completing the mission', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.message_received', { message: 'Add a boss fight.' });
+  m = apply(m, 'mission.assistant_response', {
+    message: 'I will first define the boss encounter and its attack phases.',
+    runId: 'chat-run-1',
+    status: 'completed'
+  });
+  assert.equal(m.state, 'understanding');
+  assert.equal(m.messageCount, 1);
+  assert.equal(m.responseCount, 1);
+  assert.equal(m.lastEventType, 'mission.assistant_response');
+});
+
+test('assistant response event rejects missing run identity or unsupported status', () => {
+  const m = apply(start(), 'mission.understanding_started');
+  assert.throws(() => apply(m, 'mission.assistant_response', {
+    message: 'Response without run identity',
+    status: 'completed'
+  }), /MISSION_PAYLOAD_RUNID_INVALID/);
+  assert.throws(() => apply(m, 'mission.assistant_response', {
+    message: 'Response with unknown outcome',
+    runId: 'chat-run-2',
+    status: 'verified'
+  }), /MISSION_RESPONSE_STATUS_INVALID/);
+});
+
 test('pause and resume preserve the prior mission state', () => {
   let m = apply(planned(), 'mission.execution_started');
   m = apply(m, 'mission.pause_requested');
