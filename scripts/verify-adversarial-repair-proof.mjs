@@ -33,7 +33,7 @@ function reconstruct(source, patch, baselineSha) {
 async function main() {
   const proof = JSON.parse(await readFile(INPUT, 'utf8'));
   const { proofSha256, ...proofBody } = proof;
-  if (proof.schema !== 'nyaninja/adversarial-repair-proof-candidate/v1' ||
+  if (proof.schema !== 'nyaninja/adversarial-repair-proof-candidate/v2' ||
       proofSha256 !== sha256(canonicalJson(proofBody))) throw new Error('ADVERSARIAL_PROOF_DIGEST_INVALID');
   if (!verifyExploitCapsule(proof.exploitCapsule) || !verifyChangeCapsule(proof.changeCapsule) ||
       !verifyExploitRepairLink(proof.link)) throw new Error('ADVERSARIAL_PROOF_CAPSULE_INVALID');
