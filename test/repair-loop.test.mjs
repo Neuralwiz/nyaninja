@@ -66,6 +66,10 @@ test('repair agent loop feeds isolated failure evidence into a bounded retry and
         selectedCandidateId: null,
         candidates: [failedCandidate],
         capsule: capsule('no_candidate', null, [failedCandidate]),
+        baselineDiagnostic: {
+          status: 'completed', exitCode: 0, testsPassed: true,
+          evaluatorTrusted: true, evaluatorSha256: sha256('evaluator')
+        },
         patternLearning: { status: 'recorded', observationIds: ['obs-1'] }
       };
     }
@@ -95,6 +99,7 @@ test('repair agent loop feeds isolated failure evidence into a bounded retry and
   assert.deepEqual(proposals[1].constraints.previousFailure.failureIntelligence.families, ['holdout_regression']);
   assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.hypotheses[0].status, 'unconfirmed');
   assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.nextExperiment.kind, 'holdout_failure_reproduction');
+  assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.baselineComparison.status, 'baseline_passes_candidate_failed');
   assert.equal(result.capsule.environment.repairLoop.attempts.length, 2);
   assert.equal(result.capsule.environment.repairLoop.attempts[0].status, 'no_candidate');
   assert.equal(result.capsule.environment.repairLoop.attempts[1].status, 'candidate_selected_pending_review');
