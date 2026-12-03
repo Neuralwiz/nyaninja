@@ -89,7 +89,7 @@ export function createDurableObjectAgentIdempotencyStore({
         const recoveryAlreadyApplied = current.value.status === 'unknown' && value.status === 'unknown';
         if (!recoveryAlreadyApplied &&
             (current.value.status !== 'started' ||
-             !['completed', 'unknown', 'failed'].includes(value.status))) {
+             !['completed', 'unknown', 'failed', 'cancelled'].includes(value.status))) {
           throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');
         }
         if (recoveryAlreadyApplied) return;
