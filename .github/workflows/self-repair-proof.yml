@@ -343,7 +343,7 @@ jobs:
         with:
           name: self-repair-portable-verification
           path: |
-            ${{ runner.temp }}/nyaninja-proof/self-repair-proof-bundle.signed.zip
+            ${{ runner.temp }}/nyaninja-proof/self-repair-proof-bundle*.zip
             ${{ runner.temp }}/nyaninja-proof/trust-config.json
             ${{ runner.temp }}/nyaninja-proof/proof-public-key.pem
             ${{ runner.temp }}/nyaninja-proof/nyaninja-verify.json
