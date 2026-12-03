@@ -1,0 +1,238 @@
+import { createHash } from 'node:crypto';
+import { verifyRuntimeCapture } from './runtime-capture-verifier.mjs';
+import {
+  createEngineXrayOverlay, verifyEngineXraySnapshot
+} from './engine-xray.mjs';
+
+export const EVIDENCE_PACKET_SCHEMA = 'nyaninja/evidence-packet/v1';
+const digestPattern = /^[a-f0-9]{64}$/;
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+
+function canonical(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort()
+    .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}';
+  return JSON.stringify(value);
+}
+
+function relativePngPath(value) {
+  return typeof value === 'string' && value.length <= 240 &&
+    /^runtime-capture\/[a-zA-Z0-9._/-]+\.png$/.test(value) &&
+    !value.split('/').some(part => part === '.' || part === '..');
+}
+
+function positionDelta(current, previous) {
+  if (!current || !previous) return null;
+  return {
+    x: current.x - previous.x,
+    y: current.y - previous.y,
+    z: current.z - previous.z
+  };
+}
+
+/** Build a deterministic, model-free evidence packet from one verified capture. */
+export function createEvidencePacket({
+  capture, imageArtifacts, engineXraySamples
+} = {}) {
+  if (!verifyRuntimeCapture(capture) ||
+      !Array.isArray(imageArtifacts) || imageArtifacts.length !== capture.frames.length ||
+      !Array.isArray(engineXraySamples) || engineXraySamples.length !== capture.frames.length ||
+      capture.frames.length < 4 || capture.frames.length > 8) {
+    throw new Error('EVIDENCE_PACKET_INPUT_INVALID');
+  }
+
+  const imagesByTick = new Map();
+  for (const artifact of imageArtifacts) {
+    if (!artifact || !Number.isSafeInteger(artifact.tick) ||
+        !relativePngPath(artifact.file) || !digestPattern.test(artifact.sha256 ?? '') ||
+        !Number.isSafeInteger(artifact.byteLength) || artifact.byteLength < 64 ||
+        artifact.byteLength > 8 * 1024 * 1024 || imagesByTick.has(artifact.tick)) {
+      throw new Error('EVIDENCE_PACKET_IMAGE_ARTIFACT_INVALID');
+    }
+    imagesByTick.set(artifact.tick, artifact);
+  }
+
+  const xrayByTick = new Map();
+  for (const sample of engineXraySamples) {
+    const snapshot = sample?.snapshot;
+    const overlay = sample?.overlay;
+    if (!verifyEngineXraySnapshot(snapshot) || !overlay ||
+        overlay.sourceSnapshotSha256 !== snapshot.snapshotSha256 ||
+        overlay.tick !== snapshot.tick || overlay.timestampMs !== snapshot.timestampMs ||
+        createEngineXrayOverlay(snapshot).overlaySha256 !== overlay.overlaySha256 ||
+        xrayByTick.has(snapshot.tick)) {
+      throw new Error('EVIDENCE_PACKET_ENGINE_XRAY_INVALID');
+    }
+    xrayByTick.set(snapshot.tick, { snapshot, overlay });
+  }
+
+  const triggerTick = capture.trigger.tick;
+  const filmstrip = [];
+  const timeline = [];
+  const criticFindings = [];
+
+  for (let index = 0; index < capture.frames.length; index++) {
+    const frame = capture.frames[index];
+    const row = capture.timeline[index];
+    const image = imagesByTick.get(frame.tick);
+    const xray = xrayByTick.get(frame.tick);
+    if (!image || !xray || row.tick !== frame.tick ||
+        row.timestampMs !== frame.timestampMs ||
+        image.sha256 !== row.frameArtifact?.sha256 ||
+        image.byteLength !== row.frameArtifact?.byteLength ||
+        image.file !== imageArtifacts.find(item => item.tick === frame.tick)?.file ||
+        row.engineXray?.snapshotSha256 !== xray.snapshot.snapshotSha256 ||
+        row.engineXray?.overlaySha256 !== xray.overlay.overlaySha256 ||
+        xray.snapshot.timestampMs !== frame.timestampMs) {
+      throw new Error('EVIDENCE_PACKET_FRAME_BINDING_INVALID');
+    }
+
+    const role = frame.tick < triggerTick ? 'before' :
+      frame.tick === triggerTick ? 'trigger' : 'after';
+    filmstrip.push({
+      frameIndex: index, tick: frame.tick, timestampMs: frame.timestampMs,
+      role, width: frame.width, height: frame.height,
+      image: { file: image.file, sha256: image.sha256, byteLength: image.byteLength },
+      engineXray: {
+        snapshotSha256: xray.snapshot.snapshotSha256,
+        overlaySha256: xray.overlay.overlaySha256
+      }
+    });
+    timeline.push({
+      tick: row.tick, timestampMs: row.timestampMs,
+      eventSeq: row.eventSeq, input: row.input,
+      position: row.position,
+      positionDelta: positionDelta(row.position, index ? capture.timeline[index - 1].position : null),
+      velocity: row.velocity,
+      collisionEvents: row.collisionEvents,
+      gateTrigger: row.gateTrigger,
+      engineXray: row.engineXray
+    });
+
+    for (const event of row.collisionEvents) {
+      if (event.penetration > 0) criticFindings.push({
+        kind: 'deterministic_observation',
+        code: 'ENGINE_COLLISION_PENETRATION',
+        tick: row.tick, timestampMs: row.timestampMs,
+        entityA: event.entityA, entityB: event.entityB,
+        penetration: event.penetration, eventSeq: event.seq
+      });
+    }
+  }
+
+  criticFindings.unshift({
+    kind: 'deterministic_gate_finding',
+    code: capture.trigger.code,
+    tick: capture.trigger.tick,
+    timestampMs: capture.trigger.timestampMs,
+    eventSeq: capture.trigger.eventSeq,
+    stateDigest: capture.trigger.stateDigest
+  });
+
+  if (filmstrip.filter(frame => frame.role === 'trigger').length !== 1 ||
+      !filmstrip.some(frame => frame.role === 'before') ||
+      !filmstrip.some(frame => frame.role === 'after')) {
+    throw new Error('EVIDENCE_PACKET_TEMPORAL_COVERAGE_INVALID');
+  }
+
+  const body = {
+    schema: EVIDENCE_PACKET_SCHEMA,
+    captureId: capture.captureId,
+    captureDigest: capture.evidenceSha256,
+    trigger: {
+      code: capture.trigger.code, tick: capture.trigger.tick,
+      timestampMs: capture.trigger.timestampMs, eventSeq: capture.trigger.eventSeq,
+      stateDigest: capture.trigger.stateDigest
+    },
+    filmstrip,
+    timeline,
+    criticFindings,
+    epistemic: {
+      deterministicObservations: true,
+      modelHypotheses: 0,
+      modelCalls: 0
+    }
+  };
+  return Object.freeze({ ...body, packetSha256: sha256(canonical(body)) });
+}
+
+/** Verify packet digest and the same-tick links across images, runtime and X-Ray. */
+export function verifyEvidencePacket(packet) {
+  try {
+    if (!packet || packet.schema !== EVIDENCE_PACKET_SCHEMA ||
+        typeof packet.captureId !== 'string' || !packet.captureId.trim() ||
+        !digestPattern.test(packet.captureDigest ?? '') ||
+        !digestPattern.test(packet.packetSha256 ?? '') ||
+        !Array.isArray(packet.filmstrip) || packet.filmstrip.length < 4 || packet.filmstrip.length > 8 ||
+        !Array.isArray(packet.timeline) || packet.timeline.length !== packet.filmstrip.length ||
+        !Array.isArray(packet.criticFindings) || !packet.criticFindings.length ||
+        packet.epistemic?.deterministicObservations !== true ||
+        packet.epistemic?.modelHypotheses !== 0 || packet.epistemic?.modelCalls !== 0) return false;
+
+    let previousTick = -1, previousTimestamp = -1;
+    let triggerRows = 0, before = 0, after = 0;
+    for (let index = 0; index < packet.filmstrip.length; index++) {
+      const frame = packet.filmstrip[index], row = packet.timeline[index];
+      if (!frame || !row || !Number.isSafeInteger(frame.tick) || frame.tick <= previousTick ||
+          !Number.isFinite(frame.timestampMs) || frame.timestampMs <= previousTimestamp ||
+          row.tick !== frame.tick || row.timestampMs !== frame.timestampMs ||
+          !['before', 'trigger', 'after'].includes(frame.role) ||
+          !Number.isInteger(frame.width) || frame.width < 1 ||
+          !Number.isInteger(frame.height) || frame.height < 1 ||
+          !frame.image || !relativePngPath(frame.image.file) ||
+          !digestPattern.test(frame.image.sha256 ?? '') ||
+          !Number.isSafeInteger(frame.image.byteLength) || frame.image.byteLength < 64 ||
+          !frame.engineXray ||
+          !digestPattern.test(frame.engineXray.snapshotSha256 ?? '') ||
+          !digestPattern.test(frame.engineXray.overlaySha256 ?? '')) return false;
+      if (frame.role === 'trigger') {
+        triggerRows++;
+        if (frame.tick !== packet.trigger?.tick || frame.timestampMs !== packet.trigger?.timestampMs) return false;
+      }
+      if (frame.role === 'before') before++;
+      if (frame.role === 'after') after++;
+      if (row.engineXray?.snapshotSha256 !== frame.engineXray.snapshotSha256 ||
+          row.engineXray?.overlaySha256 !== frame.engineXray.overlaySha256) return false;
+      previousTick = frame.tick;
+      previousTimestamp = frame.timestampMs;
+    }
+    if (triggerRows !== 1 || before < 1 || after < 1 ||
+        packet.criticFindings[0]?.kind !== 'deterministic_gate_finding' ||
+        packet.criticFindings[0]?.code !== packet.trigger?.code ||
+        packet.criticFindings[0]?.tick !== packet.trigger?.tick) return false;
+
+    const { packetSha256, ...body } = packet;
+    return sha256(canonical(body)) === packetSha256;
+  } catch {
+    return false;
+  }
+}
+
+/** Append the packet's digest graph to the same authoritative Evidence Ledger. */
+export async function appendEvidencePacket({
+  ledger, runId, projectId, environmentDigest = null, packet
+} = {}) {
+  if (!ledger || typeof ledger.append !== 'function' ||
+      typeof runId !== 'string' || !runId.trim() ||
+      typeof projectId !== 'string' || !projectId.trim() ||
+      (environmentDigest != null && !digestPattern.test(environmentDigest)) ||
+      !verifyEvidencePacket(packet)) {
+    throw new Error('EVIDENCE_PACKET_LEDGER_INPUT_INVALID');
+  }
+  const references = [
+    { kind: 'runtime-capture', id: packet.captureId, digest: packet.captureDigest },
+    { kind: 'evidence-packet', id: packet.captureId + '-packet', digest: packet.packetSha256 }
+  ];
+  for (const frame of packet.filmstrip) {
+    references.push(
+      { kind: 'runtime-frame-png', id: String(frame.tick), digest: frame.image.sha256 },
+      { kind: 'engine-xray-snapshot', id: String(frame.tick), digest: frame.engineXray.snapshotSha256 },
+      { kind: 'engine-xray-overlay', id: String(frame.tick), digest: frame.engineXray.overlaySha256 }
+    );
+  }
+  return ledger.append({
+    runId, projectId, kind: 'observation', status: 'not_run',
+    subjectType: 'evidence_packet', subjectId: packet.captureId,
+    artifactDigest: packet.packetSha256, environmentDigest, references
+  });
+}
