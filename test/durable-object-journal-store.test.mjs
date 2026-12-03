@@ -163,6 +163,8 @@ test('a process restart reconciles a persisted started action to unknown without
     .digest('hex').slice(0, 32);
   await idempotencyStore.create(key, {
     status: 'started',
+    executionId: 'crashed-execution',
+    leaseExpiresAt: new Date(0).toISOString(),
     tool: toolName,
     arguments: args
   });
@@ -189,6 +191,7 @@ test('a process restart reconciles a persisted started action to unknown without
 
   assert.equal(executions, 0);
   assert.equal((await idempotencyStore.get(key)).status, 'unknown');
+  assert.equal((await idempotencyStore.get(key)).recoveryReason, 'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN');
   assert.ok(result.receipts.some(receipt => receipt.status === 'unknown'));
   assert.equal(await runtime.journal.verify(), true);
 });
