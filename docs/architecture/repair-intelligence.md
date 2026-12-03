@@ -382,16 +382,14 @@ Acceptance:
 
 ### Slice D — Strategy retrieval and guarded feedback
 
-Files:
-- integrate existing Pattern Engine retrieval into repair planning;
-- add repair-specific Strategy Card validation;
-- use existing independent proof gate for promotion.
+Initial retrieval integration is implemented: the Repair Agent retrieves up to four supported/proven-in-scope cards from the existing Pattern Engine, passes their invariants, applicability and evidence as untrusted references, and records the retrieved card IDs plus proof references in the Repair Episode. Exact evaluator digest binding is also enforced again at the selector boundary.
 
-Acceptance:
-- memory-off vs memory-on comparison;
-- strategy scope enforced;
-- falsified strategies are not recommended as successful methods;
-- no automatic policy/write-scope changes from memory.
+Remaining work:
+- add structured compatibility filters for runtime/framework/evaluator/failure family;
+- challenge and revalidate stale or environment-mismatched cards;
+- compare memory-off vs memory-on on the same benchmark;
+- ensure falsified strategies are never surfaced as successful methods;
+- preserve the rule that memory cannot change policy/write scope.
 
 ### Slice E — Hypothesis-driven experiments
 
@@ -447,4 +445,4 @@ Repair Intelligence v1 is complete only when:
 9. Cache hit and performance claims are independently measured.
 10. A full model-generated repair proof runs against the current main SHA, with separate verifier and CAS/rollback evidence.
 
-**Recommended immediate order: Slice A → Slice B → Slice C.** These deliver tangible intelligence and better decisions before adding more model orchestration.
+**Recommended immediate order from the current main: finish Slice D with compatibility-aware retrieval and memory ablation → implement bounded executable experiments (Slice E) → build the Repair Gauntlet (Slice F).** Candidate selection, episodes, fingerprints and the first retrieval integration are already in source; their newest regression tests still need CI confirmation.
