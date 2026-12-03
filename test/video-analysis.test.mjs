@@ -10,7 +10,7 @@ function frame(timestampMs, pixelFn, width = 48, height = 36) {
   }
   return { width, height, timestampMs, data };
 }
-const checker = (shift = 0, invert = false) => frame(0, (x, y) => {
+const checker = (timestampMs, shift = 0, invert = false) => frame(timestampMs, (x, y) => {
   const on = ((Math.floor((x - shift) / 6) + Math.floor(y / 6)) % 2) === 0;
   const value = on !== invert ? 230 : 20;
   return [value, value, value];
@@ -27,8 +27,7 @@ test('sampling plan is deterministic, bounded and preserves event anchors', () =
 });
 
 test('video analysis emits deterministic frame hashes and temporal transitions', () => {
-  const frames = [checker(), frame(100, (x,y) => checker().data.length && (((Math.floor(x/6)+Math.floor(y/6))%2) ? [230,230,230] : [20,20,20])), checker()];
-  frames[0].timestampMs = 0; frames[1].timestampMs = 100; frames[2].timestampMs = 200;
+  const frames = [checker(0), checker(100, 1), checker(200, 2)];
   const a = analyzeVideoFrames({ frames }), b = analyzeVideoFrames({ frames });
   assert.equal(a.evidenceSha256, b.evidenceSha256);
   assert.equal(a.frames.length, 3);
