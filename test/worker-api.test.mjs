@@ -526,9 +526,11 @@ test('first durable chat turn creates and starts a Mission in the existing proje
     assert.ok(events.every(item => item.missionId === missionId));
     assert.equal(events[0].payload.goal, 'Create an original dark fantasy game prototype.');
     assert.equal(events[0].actor.id, 'studio-chat');
-    assert.equal(events[2].payload.runId, events[2].causationId);
-    assert.equal(events[2].payload.status, 'completed');
-    assert.match(events[2].payload.message, /first playable slice/);
+    assert.equal(events[2].payload.runId, events[3].payload.runId);
+    assert.equal(events[3].payload.status, 'completed');
+    assert.equal(events[4].payload.runId, events[4].causationId);
+    assert.equal(events[4].payload.status, 'completed');
+    assert.match(events[4].payload.message, /first playable slice/);
     assert.match(stream, new RegExp('"missionId":"' + missionId + '"'));
     assert.match(stream, /"missionResponsePersisted":true/);
     assert.match(stream, /"status":"completed"/);
@@ -838,7 +840,7 @@ test('chat persists agent run start and receipt summary into the same durable mi
     const completed = missionEvents.find(event => event.type === 'mission.agent_run_completed');
     assert.equal(started.payload.runId, completed.payload.runId);
     assert.equal(completed.payload.status, 'completed');
-    assert.equal(completed.payload.receiptCount, 0);
+    assert.equal(completed.payload.receiptCount, 1);
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
   } finally { globalThis.fetch = originalFetch; }
 });
