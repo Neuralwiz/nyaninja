@@ -816,7 +816,11 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'execution.terminal_started') send('status', { phase: 'terminal_started', tone: 'working', label: 'Startar Linux-terminalen' });
             else if (event.type === 'execution.terminal_completed') send('status', { phase: 'terminal_completed', tone: event.success ? 'success' : 'warning', label: event.success ? 'Linux-kommandot klart' : 'Linux-kommandot avslutades med felkod ' + event.exitCode });
             else if (event.type === 'execution.browser_started') send('status', { phase: 'browser_started', tone: 'working', label: 'Arbetar i Cloudflare-webbläsaren' });
-            else if (event.type === 'execution.browser_completed') send('status', { phase: 'browser_completed', tone: 'success', label: 'Webbläsaråtgärden klar' });
+            else if (event.type === 'execution.browser_completed') send('status', {
+              phase: 'browser_completed',
+              tone: event.success ? 'success' : 'error',
+              label: event.success ? 'Webbläsaråtgärden klar' : 'Webbläsaråtgärden misslyckades'
+            });
             else if (event.type === 'text_delta') send('delta', { text: event.text });
             else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
             else if (event.type === 'agent.tool_completed') {

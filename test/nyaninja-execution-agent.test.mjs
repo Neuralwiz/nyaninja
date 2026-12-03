@@ -39,3 +39,12 @@ test('CI installs runtime dependencies before validating the Cloudflare Worker b
   const workflow = await read('../.github/workflows/ci.yml');
   assert.match(workflow, /npm install --no-audit --no-fund/);
 });
+
+
+test('primary chat stream renders a browser handoff instead of silently dropping it', async () => {
+  const html = await read('../demo/studio/index.html');
+  const submitHandler = html.slice(html.indexOf('$("#commandForm").addEventListener("submit"'));
+  const firstStream = submitHandler.slice(0, submitHandler.indexOf('}catch(error)'));
+  assert.match(firstStream, /onHandoff:payload=>renderBrowserHandoff\(assistant,payload\)/);
+  assert.match(html, /liveUrl\.origin!=="https:\/\/live\.browser\.run"/);
+});

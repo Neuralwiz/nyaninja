@@ -556,6 +556,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
+   onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onDone:meta=>{
     if(typeof meta.answer==="string")body.textContent=meta.answer;
     const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
