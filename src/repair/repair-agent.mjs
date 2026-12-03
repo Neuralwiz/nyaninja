@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { authorizeWriteSet, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
-import { createChangeCapsule, sha256 } from './change-capsule.mjs';
+import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs';
 
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const MAX_FILE_BYTES = 256 * 1024;
@@ -267,6 +267,8 @@ function summarizeRepairCandidate(candidate) {
   const stdout = typeof sandbox?.candidateStdout === 'string' ? sandbox.candidateStdout.slice(-800) : '';
   return {
     id: candidate.id,
+    patchSha256: Array.isArray(candidate.patch) && candidate.patch.length
+      ? sha256(canonicalJson(candidate.patch)) : null,
     eligible: candidate.eligible === true,
     reason: candidate.reason ?? null,
     deniedWrites: (candidate.writeAuthorization?.denied ?? []).map(item => ({
@@ -284,6 +286,7 @@ function summarizeRepairCandidate(candidate) {
         holdoutPassed: sandbox.holdoutPassed ?? null,
         holdoutTotal: sandbox.holdoutTotal ?? null,
         holdoutFailures: sandbox.holdoutFailures ?? [],
+        stability: sandbox.stability ?? null,
         candidateExitCode: sandbox.candidateExitCode ?? null,
         candidateTimedOut: sandbox.candidateTimedOut === true,
         candidateStderr: stderr,
@@ -306,6 +309,23 @@ function summarizeRepairCandidate(candidate) {
  * It does not create another agent or executor: every attempt uses the same
  * runtime callback, policy, baseline project and independent executor contract.
  */
+function failureSignature(status, candidates, errorCode = null) {
+  const normalized = candidates.map(candidate => ({
+    patchSha256: candidate.patchSha256 ?? null,
+    eligible: candidate.eligible === true,
+    reason: candidate.reason ?? null,
+    evaluationStatus: candidate.evaluation?.status ?? null,
+    errorCode: candidate.evaluation?.errorCode ?? null,
+    holdoutFailuresSha256: candidate.evaluation?.sandbox?.holdoutFailures
+      ? sha256(canonicalJson(candidate.evaluation.sandbox.holdoutFailures)) : null,
+    projectTestSuitePassed: candidate.evaluation?.sandbox?.projectTestSuite?.passed ?? null,
+    projectTestSuiteExitCode: candidate.evaluation?.sandbox?.projectTestSuite?.exitCode ?? null,
+    projectTestSuiteErrorCode: candidate.evaluation?.sandbox?.projectTestSuite?.errorCode ?? null,
+    stabilityStatus: candidate.evaluation?.sandbox?.stability?.status ?? null
+  })).sort((a, b) => String(a.patchSha256).localeCompare(String(b.patchSha256)));
+  return sha256(canonicalJson({ status, errorCode, candidates: normalized }));
+}
+
 export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttempts = 3 } = {}) {
   if (typeof runRepairAgent !== 'function') throw new Error('REPAIR_LOOP_RUNNER_REQUIRED');
   if (typeof input.model?.propose !== 'function') throw new Error('REPAIR_LOOP_MODEL_REQUIRED');
@@ -315,6 +335,8 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
 
   const attempts = [];
   let previousFailure = null;
+  let previousFailureSignature = null;
+  let stalled = false;
   let finalResult = null;
   let lastResult = null;
 
@@ -378,11 +400,12 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       finalResult = result;
       break;
     }
+    previousFailureSignature = signature;
     previousFailure = {
-      attempt,
-      status: result.status,
+      attempt, status: result.status, failureSignature: signature, progress,
       candidates: candidateSummaries
     };
+    if (progress === 'no_progress') { stalled = true; break; }
   }
 
   const loopEvidence = {
@@ -393,7 +416,10 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       selectedCandidateId: item.selectedCandidateId,
       capsuleSha256: item.capsuleSha256,
       errorCode: item.errorCode ?? null,
+      failureSignature: item.failureSignature ?? null,
+      progress: item.progress ?? 'unknown',
       candidateOutcomes: item.candidates.map(candidate => ({
+        patchSha256: candidate.patchSha256 ?? null,
         id: candidate.id,
         reason: candidate.reason,
         evaluationStatus: candidate.evaluation?.status ?? null,
@@ -421,7 +447,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
 
   return {
     ...(sourceResult ?? {}),
-    status: finalResult ? finalResult.status : 'repair_loop_exhausted',
+    status: finalResult ? finalResult.status : stalled ? 'repair_loop_stalled' : 'repair_loop_exhausted',
     selectedCandidateId: finalResult?.selectedCandidateId ?? null,
     capsule,
     repairLoop: { ...loopEvidence, attempts }
