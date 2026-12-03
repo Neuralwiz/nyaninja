@@ -137,6 +137,18 @@ html,body,.studio{background:#08090c}
  .ambient-orbit{width:88vw;top:40%}.orbit-two{width:68vw}
 }
 @media(prefers-reduced-motion:reduce){.ninja-emblem{animation:none}}
+
+/* Live status is derived only from server-confirmed execution events. */
+.chat-message .message-status{transition:color .2s ease,opacity .2s ease}
+.chat-message .message-status[data-tone="working"]{color:#d5a07f}
+.chat-message .message-status[data-tone="working"]:before{background:#d58b68;box-shadow:0 0 11px #d58b68;animation:statusPulse 1s ease-in-out infinite}
+.chat-message .message-status[data-tone="warning"]{color:#e7a65b}
+.chat-message .message-status[data-tone="warning"]:before{background:#e7a65b;box-shadow:0 0 12px #e7a65b;animation:statusPulse .72s ease-in-out infinite}
+.chat-message .message-status[data-tone="success"]{color:#91d6a0}
+.chat-message .message-status[data-tone="success"]:before{background:#91d6a0;box-shadow:0 0 10px #91d6a0;animation:none}
+.chat-message .message-status[data-tone="error"]{color:#f07878}
+.chat-message .message-status[data-tone="error"]:before{background:#f07878;box-shadow:0 0 10px #f07878;animation:none}
+@media(prefers-reduced-motion:reduce){.chat-message .message-status:before{animation:none!important}}
 </style>
 </head>
 <body>
@@ -235,7 +247,7 @@ $("#commandForm").addEventListener("drop",async e=>{
  try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
-async function streamChat({message,history,image,webSearch,onDelta,onStatus,onDone}){
+async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -245,7 +257,8 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onDo
   for(const line of frame.split(/\r?\n/)){if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim();}
   if(!data)return;let payload;try{payload=JSON.parse(data)}catch{return}
   if(event==="delta")onDelta(payload.text||"");
-  else if(event==="status")onStatus(payload.label||payload.phase||"Working");
+  else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
+  else if(event==="reset")onReset?.(payload);
   else if(event==="done"){finished=true;onDone(payload);}
   else if(event==="error")throw new Error(payload.error||"XAI_STREAM_FAILED");
  };
@@ -266,7 +279,8 @@ $("#commandForm").addEventListener("submit",async e=>{
    message:message||"Please inspect this screenshot and explain what you see.",
    history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:label=>{assistant._status.textContent=label.toUpperCase();},
+   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
+   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onDone:meta=>{
     if(typeof meta.answer==="string")body.textContent=meta.answer;
     assistant._status.remove();assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
