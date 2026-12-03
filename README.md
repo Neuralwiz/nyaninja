@@ -15,6 +15,16 @@ The repository now includes a Worker-backed xAI chat path, optional web search a
 
 Important boundaries: durable chat now creates/continues a Mission, persists user turns and final assistant responses, and rebuilds prior text context from that event log. The browser still renders a transient in-memory view; tool receipts, per-run lifecycle, plan/task execution and checkpoints are not yet fully projected into Mission events. The preview bridge runs inside project content and is diagnostic rather than trusted verification evidence; preview access is not yet a complete authenticated multi-user project boundary; and arbitrary chat projects still have no connected general build runner or Playwright gameplay runner. Do not store secrets in project files or treat a preview screenshot as a proof receipt.
 
+## Immutable project-to-runner handoff (implemented contract)
+
+- The project Durable Object can freeze the current workspace revision into a content-addressed execution snapshot. The manifest binds every path, file SHA-256, byte size and file version to one revision; the snapshot reads immutable blobs, so later edits cannot silently change the input to an already queued job.
+- The authenticated operator job endpoint accepts `captureWorkspaceSnapshot: true`, captures the snapshot, and attaches its ID, revision and manifest digest to the Runner Bridge job.
+- A claimed runner can retrieve the exact snapshot only through its authenticated runner identity plus its unexpired, job-scoped lease. The API returns the pinned file contents; it never exposes snapshots to an unauthenticated caller.
+- Runner results must echo the exact workspace manifest digest. The signed runner receipt binds that digest alongside the repository commit and evaluator digest. A different project revision cannot be reported as the input that was executed.
+- Snapshot transfer is bounded to 4 MiB and uses the existing immutable workspace blobs and existing per-project Durable Object; no second project store or job queue was introduced.
+
+This closes the durable project-revision handoff contract, not the full execution loop. A production runner still has to materialize these files into its isolated workspace, execute the declared task/evaluator, produce artifact/log digests, and submit the result. A successful snapshot fetch is not a build, gameplay test, independent verification or deployment.
+
 ## Agent-loop foundation (implemented)
 
 - Provider-neutral `runAgent`: think → typed tool call → execution → receipt → continue.
