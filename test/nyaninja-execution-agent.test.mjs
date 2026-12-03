@@ -268,3 +268,14 @@ test('SovereignChess Browser Agent tools launch, watch, inspect and stop a guest
   assert.doesNotMatch(api, /SOVEREIGN_USER|SOVEREIGN_PASS|PlaybotLab1/);
   assert.match(sovereign, /this\.browser\.liveView\(\{ mode: "tab" \}\)/);
 });
+
+
+test('Cloudflare Browser CDP page commands always target the active tab session', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(agent, /Page\.navigate.*sessionId: 'active'/);
+  assert.match(agent, /Runtime\.evaluate.*sessionId: 'active'/);
+  assert.match(agent, /Page\.captureScreenshot.*sessionId: 'active'/);
+  assert.match(api, /Runtime\.evaluate[\s\S]{0,180}sessionId: "active"/);
+  assert.match(api, /Page\.navigate[\s\S]{0,180}sessionId: "active"/);
+});

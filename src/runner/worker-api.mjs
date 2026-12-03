@@ -602,7 +602,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     const sovereignOrigin = 'https://sovereignchess-production.up.railway.app';
     const sovereignPageEval = async (expression) => {
       const code = 'async () => { const response = await browser.cdp({ method: "Runtime.evaluate", params: { expression: ' +
-        JSON.stringify(expression) + ', awaitPromise: true, returnByValue: true } }); ' +
+        JSON.stringify(expression) + ', awaitPromise: true, returnByValue: true }, sessionId: "active" }); ' +
         'const value = response?.result?.result?.value ?? response?.result?.value ?? null; ' +
         'if (typeof value === "string") { try { return JSON.parse(value); } catch {} } return value; }';
       const output = await executionAgent.executeBrowser({ code });
@@ -613,7 +613,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     };
     const sovereignNavigate = async (url) => {
       const code = 'async () => { await browser.cdp({ method: "Page.navigate", params: { url: ' +
-        JSON.stringify(url) + ' } }); await new Promise(resolve => setTimeout(resolve, 1200)); return { navigated: true }; }';
+        JSON.stringify(url) + ' }, sessionId: "active" }); await new Promise(resolve => setTimeout(resolve, 1200)); return { navigated: true }; }';
       const output = await executionAgent.executeBrowser({ code });
       if (output?.status !== 'completed') {
         throw new Error(String(output?.error ?? 'SOVEREIGN_BROWSER_NAVIGATION_FAILED').slice(0, 180));

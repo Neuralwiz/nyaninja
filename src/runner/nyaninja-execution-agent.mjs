@@ -338,9 +338,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     return [
       "Use the persistent Cloudflare Browser Run Chromium session for real websites, rendered UI, navigation, inspection, screenshots and interaction.",
       "The browser session is scoped to this project and persists across chat turns. Use browser_execute with top-level await JavaScript statements and the provided browser object.",
-      "Navigate with: await browser.cdp({ method: 'Page.navigate', params: { url: 'https://example.com' } });",
-      "Inspect rendered content with: const { result } = await browser.cdp({ method: 'Runtime.evaluate', params: { expression: 'JSON.stringify({title: document.title, text: document.body.innerText.slice(0, 1200)})', returnByValue: true } });",
-      "Capture a screenshot with: const { result } = await browser.cdp({ method: 'Page.captureScreenshot', params: { format: 'png' } });",
+      "Navigate with: await browser.cdp({ method: 'Page.navigate', params: { url: 'https://example.com' }, sessionId: 'active' });",
+      "Inspect rendered content with: const { result } = await browser.cdp({ method: 'Runtime.evaluate', params: { expression: 'JSON.stringify({title: document.title, text: document.body.innerText.slice(0, 1200)})', returnByValue: true }, sessionId: 'active' });",
+      "Capture a screenshot with: const { result } = await browser.cdp({ method: 'Page.captureScreenshot', params: { format: 'png' }, sessionId: 'active' });
       "To send the screenshot to Grok vision and display it in chat, return { type: 'browser_screenshot', mediaType: 'image/png', data: result.data } where data is the base64 screenshot. Keep it below 3 MB.",
       "Use the screenshot as visual evidence, not just DOM text. Do not claim a page was inspected unless browser results confirm it. Never include passwords, cookies, access tokens or other secrets in tool output."
     ].join("\n");
