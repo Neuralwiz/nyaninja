@@ -35,7 +35,7 @@ The clean-machine workflow must not generate a key and immediately trust that sa
 - Variable `NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256`.
 - Variable `NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256`.
 
-The workflow derives the public key from the private key and compares it byte-for-byte with the separately configured public-key pin. It also recomputes evaluator and verifier source digests and compares them with their separately configured pins before constructing the local trust configuration. A missing trust root produces an explicit `INCOMPLETE` artifact; a mismatch fails the job. A same-run generated key or same-run digest is never promoted into an external trust anchor.
+The producer job signs the bundle with the configured private key. The clean-machine verifier receives only the separately pinned public key plus evaluator and verifier digest pins; it never receives the private signing key and never signs its own input. It recomputes evaluator and verifier source digests before constructing the local trust configuration. Missing signing material or trust roots produces an explicit `INCOMPLETE` receipt and a failed proof job, not a green verification result. A same-run generated key or same-run digest is never promoted into an external trust anchor.
 
 ## Bundle layout
 
