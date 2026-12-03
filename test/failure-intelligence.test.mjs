@@ -105,3 +105,18 @@ test('execution timeout and sandbox boundary failures remain distinct diagnostic
   assert.deepEqual(result.families, ['execution_timeout', 'sandbox_boundary']);
   assert.equal(result.hypotheses.length, 2);
 });
+
+
+test('different normalized holdout case identities produce different fingerprints', () => {
+  const analyze = caseId => analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      patchSha256: patchA,
+      evaluation: {
+        status: 'failed',
+        sandbox: { holdoutPassed: 1, holdoutTotal: 2, holdoutFailures: [{ caseId, reason: 'INVARIANT_BROKEN' }] }
+      }
+    }]
+  });
+  assert.notEqual(analyze('route-empty-input').fingerprint, analyze('route-encoded-segment').fingerprint);
+});
