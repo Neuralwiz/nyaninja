@@ -47,6 +47,13 @@ test('game skeptic only passes with genuine source-bound input and adversarial m
     sourceDigest: good.sourceDigest,
     artifactSha256: good.artifactSha256
   }), true);
+  const tampered = structuredClone(proof);
+  tampered.evidence.checks[0].inputEffect = 99;
+  assert.equal(verifyGameSkepticProof(tampered, {
+    runId: good.runId,
+    sourceDigest: good.sourceDigest,
+    artifactSha256: good.artifactSha256
+  }), false);
 
   const blindspot = artifact('blindspot', { mutantCaught: false });
   assert.equal(evaluateGameSkeptic(blindspot).status, 'failed');
