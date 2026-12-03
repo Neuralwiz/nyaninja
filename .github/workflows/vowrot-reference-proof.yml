@@ -23,11 +23,21 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Require read-only access to the private VOWROT repository
+        env:
+          VOWROT_READ_TOKEN: ${{ secrets.VOWROT_READ_TOKEN }}
+        run: |
+          if [ -z "$VOWROT_READ_TOKEN" ]; then
+            echo "::error::Configure the repository secret VOWROT_READ_TOKEN with read-only Contents access to Neuralwiz/vowrot. The reference project is not readable with NyaNinja's repository-scoped GITHUB_TOKEN."
+            exit 4
+          fi
+
       - name: Checkout pinned VOWROT reference
         uses: actions/checkout@v4
         with:
           repository: Neuralwiz/vowrot
           ref: 0b19795a14debd1e4a47ce83d4ee1ee480e5807a
+          token: ${{ secrets.VOWROT_READ_TOKEN }}
           path: .reference/vowrot
           persist-credentials: false
 
