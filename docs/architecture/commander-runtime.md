@@ -29,10 +29,18 @@ The plan is an execution request, not an authorization source. A model cannot re
 
 Independent ready tasks can be selected concurrently up to the plan's configured bound. A dependent task is unlocked only after every dependency has a completed result with an independently recorded `verification.status = passed`. A completed-but-unverified result is explicitly `needs_verification`; it is never treated as success. Failed, cancelled or blocked dependencies block downstream work.
 
+## Implemented persistence boundary
+
+The existing per-project SQLite Durable Object now provides atomic mission event append, sequence/version allocation, idempotency conflict detection and projection updates through `durable-object-mission-store.mjs`. The authenticated Worker currently exposes mission creation, message append and mission/event reads. This is a code-level integration; deployment and live Commander use are not yet proven.
+
 ## Deliberate non-claims
 
-This first slice does not yet provide durable task leases, worker spawning, pause/resume/cancel propagation, restart recovery, cost reservation, event append, specialist model invocation or browser/GitHub/Cloudflare adapters. Those must be connected to the existing mission event store and per-project Durable Object boundary before the Commander can claim autonomous multi-agent execution.
+Durable task leases, task-state transitions, worker spawning, pause/resume/cancel propagation, restart recovery, cost reservation, specialist model invocation and browser/GitHub/Cloudflare task adapters are not implemented. `deriveTaskReadiness()` and `selectReadyTasks()` remain pure decision functions, not a dispatcher.
+
+The current `mission.plan_committed` reducer transition is not yet a security gate: it changes the projection to `planned` without requiring a compiled plan, immutable plan digest or trusted capability-profile validation. No task may be dispatched on the strength of this transition until that gap is closed.
 
 ## Next integration gate
 
-Connect the compiled plan to an atomic mission checkpoint/event append path. Persist each task transition with mission sequence, plan digest, capability version, idempotency key and run identity. Only then add a bounded dispatcher using isolated execution adapters. Restart recovery must reconcile any task left running/unknown; it must not replay side effects merely because a lease expired.
+Make `mission.plan_committed` an authoritative commit boundary. It must require the exact mission/project identity, a canonical compiled task graph, a recomputable immutable plan digest, exact capability IDs and versions, and a validation receipt derived from trusted runtime capability profiles. The reducer/store must persist that digest in the mission projection and reject `mission.execution_started` if it is absent or mismatched.
+
+Only after that gate is covered by positive and adversarial tests should a bounded dispatcher be added. Persist every task transition in the existing mission event stream with mission sequence, plan digest, capability version, idempotency key and run identity. Restart recovery must reconcile every task left running/unknown; it must not replay side effects merely because a lease expired.
