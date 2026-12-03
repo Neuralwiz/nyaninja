@@ -83,11 +83,7 @@ async function main() {
     page.on('console', message => {
       if (message.type() === 'error') consoleErrors.push(message.text().slice(0, 300));
     });
-    page.on('response', async response => {
-      if (new URL(response.url()).pathname === '/game.js') {
-        servedGameSource = await response.body();
-      }
-    });
+    const gameResponsePromise = page.waitForResponse(response => new URL(response.url()).pathname === '/game.js');
     await page.addInitScript(mode => {
       window.__NINJA_MUTANT_INPUTS__ = 0;
       if (mode === 'effective-block') {
@@ -101,6 +97,8 @@ async function main() {
       }
     }, intervention);
     await page.goto(baseUrl + (candidate ? '/?candidate=fixed' : '/'), { waitUntil: 'load' });
+    const gameResponse = await gameResponsePromise;
+    servedGameSource = await gameResponse.body();
     if (intervention === 'ineffective-block') {
       await page.evaluate(() => {
         // Deliberately late negative control: the game's earlier window listener
