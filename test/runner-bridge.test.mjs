@@ -168,3 +168,22 @@ test('parallel claims use atomic compare-and-swap and never hand out the same le
   ]);
   assert.equal(claims.filter(Boolean).length, 1);
 });
+
+test('result must execute the exact pinned evaluator argv and completed requires exit zero', async () => {
+  const runner = bridge();
+  await runner.enqueue(base());
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  await assert.rejects(() => runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job, { argv: ['node', '-e', 'process.exit(0)'] })
+  }), /RUNNER_RESULT_ARGV_MISMATCH/);
+  await assert.rejects(() => runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job, { exitCode: 2 })
+  }), /RUNNER_COMPLETED_WITH_NONZERO_EXIT/);
+  const accepted = await runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  assert.equal(accepted.state, 'result_submitted');
+});

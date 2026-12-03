@@ -118,6 +118,9 @@ function safeResult(input, job) {
   if (input.exitCode != null && !Number.isInteger(input.exitCode)) fail('RUNNER_RESULT_EXIT_CODE_INVALID');
   if (!Array.isArray(input.argv) || !input.argv.length || input.argv.length > 24 ||
       !input.argv.every(arg => typeof arg === 'string' && arg.length <= 500)) fail('RUNNER_RESULT_ARGV_INVALID');
+  if (JSON.stringify(input.argv) !== JSON.stringify(job.evaluator.argv)) fail('RUNNER_RESULT_ARGV_MISMATCH');
+  if (input.status === 'completed' && input.exitCode !== 0) fail('RUNNER_COMPLETED_WITH_NONZERO_EXIT');
+  if (input.status === 'failed' && (!Number.isInteger(input.exitCode) || input.exitCode === 0)) fail('RUNNER_FAILED_EXIT_CODE_INVALID');
   if (!validTime(input.startedAt) || !validTime(input.finishedAt) ||
       Date.parse(input.finishedAt) < Date.parse(input.startedAt)) fail('RUNNER_RESULT_TIME_INVALID');
   if (input.artifactDigest != null) assertDigest(input.artifactDigest, 'RUNNER_ARTIFACT_DIGEST_INVALID');
