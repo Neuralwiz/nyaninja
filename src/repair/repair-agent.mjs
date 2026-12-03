@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve, sep } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { authorizeWriteSet, getProtectedPaths, isSensitiveProjectPath, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs';
 import { selectRepairCandidate } from './candidate-selector.mjs';
