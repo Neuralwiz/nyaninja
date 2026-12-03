@@ -3,10 +3,8 @@ import {
   evaluateGameSkeptic,
   judgeGameSkepticV1
 } from './game-skeptic.mjs';
-import {
-  evaluateGameSkepticRatchet,
-  verifyGameSkepticRatchet
-} from './game-skeptic-ratchet.mjs';
+import { verifyGameSkepticRatchet } from './game-skeptic-ratchet.mjs';
+import { evaluateGameSkepticRatchetIsolated } from './game-skeptic-ratchet-process.mjs';
 
 export const GAME_SKEPTIC_RATCHET_BRIDGE_SCHEMA =
   'nyaninja/game-skeptic-ratchet-bridge/v1';
@@ -101,16 +99,20 @@ export async function runGameSkepticRatchetBridge({
     });
   }
 
-  const result = await evaluateGameSkepticRatchet({
+  const result = await evaluateGameSkepticRatchetIsolated({
     goodCorpus, exploitCorpus, newExploit,
     previousCapsuleHash, epoch, maxRunMs
   });
+  if (result.status === 'not_run') {
+    return notRun(result.reason, { execution: result.process });
+  }
   const body = {
     schema: GAME_SKEPTIC_RATCHET_BRIDGE_SCHEMA,
     status: result.acceptedForReview ? 'eligible_for_tcb_review' : 'rejected',
     passed: result.acceptedForReview,
     acceptedForReview: result.acceptedForReview,
     reason: result.reason,
+    execution: result.process,
     corpusDigest: result.capsule.corpusDigest,
     evidence: {
       good: good.map(proof => ({ runId: proof.runId, evidenceDigest: proof.evidenceDigest })),
