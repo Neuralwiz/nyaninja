@@ -57,7 +57,7 @@ async function main() {
   }) + '\n');
 
   await mkdir(resolve(ROOT, 'artifacts'), { recursive: true });
-  await writeFile(EXP_OUTPUT, JSON.stringify(red, null, 2) + '\\n', 'utf8');
+  await writeFile(EXP_OUTPUT, JSON.stringify(red, null, 2) + String.fromCharCode(10), 'utf8');
 
   const blue = await bridgeExperiment001ToChangeCapsule({
     experiment: red,
@@ -123,7 +123,15 @@ async function main() {
   };
   const proof = { ...body, proofSha256: sha256(canonicalJson(body)) };
   await mkdir(dirname(OUTPUT), { recursive: true });
-  await writeFile(OUTPUT, JSON.stringify(proof, null, 2) + '\n', 'utf8');
+  await writeFile(CHG_OUTPUT, JSON.stringify(blue.changeCapsule, null, 2) + String.fromCharCode(10), 'utf8');
+  await writeFile(BRIDGE_OUTPUT, JSON.stringify({
+    schema: blue.schema, status: blue.status, runId: blue.runId,
+    sourceCommitSha: blue.sourceCommitSha, experiment: blue.experiment,
+    repairSummary: blue.repairSummary, decision: blue.decision,
+    bridgeSha256: blue.bridgeSha256, changeCapsule: blue.changeCapsule,
+    link: blue.link, exploitRepairLink: blue.exploitRepairLink
+  }, null, 2) + String.fromCharCode(10), 'utf8');
+  await writeFile(OUTPUT, JSON.stringify(proof, null, 2) + String.fromCharCode(10), 'utf8');
   process.stdout.write(JSON.stringify({
     status: 'adversarial_attack_reproduced_and_repaired_in_bubblewrap',
     runId,
