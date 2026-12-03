@@ -906,15 +906,18 @@ This is a P0 architecture constraint for all subsequent Reality work and for the
 - The existing `createArenaAdapter()` declares the generic contract; tests validate the declaration and its explicit unsupported capabilities.
 - The validator checks schema version, bounded IDs, duplicate operations/capabilities, own-method presence, unsupported reasons and declared limitations.
 - The validator deliberately returns `declaration_validated` / `unverified_self_declaration`. It does not prove that a capability works, is safe or is authoritative.
-- The validator is protected by the existing write-scope policy. The toy adapter remains a test/prototype adapter and is not wired as a general runtime plugin.
+- Added `src/core/adapter-conformance.mjs`: trusted Core composition supplies pinned probe/evaluator/environment identities; only Core-owned assertions can produce `conformance_verified`. Unsupported declarations become `unavailable`, missing probes stay `declared`, failed assertions become `conformance_failed`, and execution/evidence faults become `inconclusive`.
+- Conformance receipts bind adapter identity/version, declaration digest, evaluator pin, probe-suite pin, environment pin and bounded evidence digests. Receipt hashing is tamper detection, not a digital signature or external trust anchor.
+- Tests exercise both the deterministic arena and a distinct HTTP-shaped fixture through the same evaluator, including failed assertions, thrown probes, accessor-backed evidence and pin/tamper rejection. These are fixtures, not production adapters.
+- The validator and conformance evaluator are protected by existing write-scope policy. The toy adapter remains a test/prototype adapter and is not wired as a general runtime plugin.
 
 ### Required next gates
 
-1. Independent adapter conformance harness with frozen positive/negative fixtures and evaluator/source/environment binding.
-2. Connect adapter identity, version and conformance receipts to Proof Protocol v1.
-3. Build the first real project build/test adapter, then a browser/runtime adapter, using the same generic declaration contract.
-4. Keep adapter execution outside the trusted Core process when code is untrusted; declarations never grant write/network/deployment permissions.
-5. Prove two unrelated product types can use the same Core without importing product/domain code into the verification kernel.
-6. Add tenant/project isolation and opt-in cross-project pattern sharing before external customer use.
+1. Bind adapter source/version/conformance receipts into Proof Protocol v1 with independently pinned evaluator and environment trust.
+2. Build the first real project build/test adapter, then a browser/runtime adapter, using the same generic declaration and conformance contracts.
+3. Keep untrusted adapter execution outside the trusted Core process; declarations never grant write/network/deployment permissions.
+4. Prove two real unrelated product types can use the same Core without importing product/domain code into the verification kernel.
+5. Complete external tenant authentication and storage isolation; the Pattern Engine scope filter is a defense-in-depth boundary, not by itself a customer authorization or storage boundary.
+6. Add a separately authorized, opt-in cross-project pattern export path before any external customer learning.
 
 This boundary does not introduce a plugin marketplace, second Operator, new journal or second memory system. Internal NyaNinja Studio and the future external Reality Verification Engine must share the same Core contract and conformance corpus.
