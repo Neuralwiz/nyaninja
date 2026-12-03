@@ -331,8 +331,7 @@ async function handleXaiChat(request, env) {
         try { reader?.releaseLock(); } catch {}
         activeChatRequests--;
       }
-    },
-    cancel() { activeChatRequests--; }
+    }
   });
   return chatSseResponse(stream);
 }
