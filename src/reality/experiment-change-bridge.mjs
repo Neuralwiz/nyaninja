@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { verifyExploitCapsule } from './exploit-capsule.mjs';
 import { runRepairFromExploitCapsule, verifyExploitRepairLink } from './repair-from-exploit.mjs';
-import { verifyChangeCapsule } from '../repair/change-capsule.mjs';
+import { canonicalJson, verifyChangeCapsule } from '../repair/change-capsule.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const isSha = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
@@ -88,6 +88,27 @@ export async function bridgeExperiment001ToChangeCapsule({
     },
     decision: 'candidate_selected_pending_review'
   };
-  return Object.freeze({ ...body, bridgeSha256: sha(JSON.stringify(body)) ,
+  return Object.freeze({ ...body, bridgeSha256: sha(canonicalJson(body)) ,
     changeCapsule, link: blue.link, exploitRepairLink: blue.link, repair: blue.repair });
+}
+
+
+export function verifyExperimentChangeBridge(bridge) {
+  if (!bridge || bridge.schema !== 'nyaninja/exp001-chg001-bridge/v1' ||
+      bridge.status !== 'passed_pending_human_review' ||
+      bridge.decision !== 'candidate_selected_pending_review' ||
+      !isSha(bridge.sourceCommitSha) && !/^[a-f0-9]{40}$/.test(bridge.sourceCommitSha ?? '') ||
+      !isSha(bridge.experiment?.exploitCapsuleSha256) ||
+      !isSha(bridge.repair?.changeCapsuleSha256) ||
+      !isSha(bridge.repair?.exploitRepairLinkSha256) ||
+      bridge.repair?.stability?.passed !== true ||
+      bridge.repair?.stability?.runs !== 2 ||
+      bridge.repair?.projectTestsPassed !== true) return false;
+  const { bridgeSha256, changeCapsule, link, exploitRepairLink, repair, ...body } = bridge;
+  if (!isSha(bridgeSha256) || sha(canonicalJson(body)) !== bridgeSha256) return false;
+  return verifyChangeCapsule(changeCapsule) &&
+    verifyExploitRepairLink(link) &&
+    link.linkSha256 === bridge.repair.exploitRepairLinkSha256 &&
+    link.changeCapsuleSha256 === changeCapsule.capsuleSha256 &&
+    exploitRepairLink?.linkSha256 === link.linkSha256;
 }
