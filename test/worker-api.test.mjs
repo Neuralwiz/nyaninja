@@ -469,8 +469,8 @@ test('public chat automatically recovers a transient provider outage and clears 
   callsToXai++;
   if(callsToXai===1)return new Response('temporary upstream failure',{status:502});
   return new Response([
-   'data: '+JSON.stringify({type:'response.output_text.delta',delta:'Recovered answer.'})+'\\n\\n',
-   'data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',output:[{type:'message',content:[{type:'output_text',text:'Recovered answer.'}]}]}})+'\\n\\n'
+   'data: '+JSON.stringify({type:'response.output_text.delta',delta:'Recovered answer.'})+'\n\n',
+   'data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',output:[{type:'message',content:[{type:'output_text',text:'Recovered answer.'}]}]}})+'\n\n'
   ].join(''),{headers:{'content-type':'text/event-stream'}});
  };
  try{
