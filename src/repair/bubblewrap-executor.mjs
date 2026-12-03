@@ -86,7 +86,7 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, 
   ];
   for (const mount of ['/usr', '/bin', '/lib']) argv.push('--ro-bind', mount, mount);
   for (const mount of ['/lib64', '/opt']) argv.push('--ro-bind-try', mount, mount);
-  argv.push('--dir', '/etc');
+  argv.push('--dir', '/etc', '--dir', '/etc/ssl');
   for (const mount of ['/etc/ld.so.cache', '/etc/localtime', '/etc/nsswitch.conf', '/etc/passwd', '/etc/group', '/etc/ssl/certs']) argv.push('--ro-bind-try', mount, mount);
   argv.push(
     '--dev', '/dev',
