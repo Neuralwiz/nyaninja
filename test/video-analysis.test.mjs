@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createVideoSamplingPlan, analyzeVideoFrames, createVideoFinding } from '../src/reality/video-analysis.mjs';
+
+function frame(timestampMs, pixelFn, width = 48, height = 36) {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const i = (y * width + x) * 4, rgb = pixelFn(x, y);
+    data[i] = rgb[0]; data[i + 1] = rgb[1]; data[i + 2] = rgb[2]; data[i + 3] = 255;
+  }
+  return { width, height, timestampMs, data };
+}
+const checker = (shift = 0, invert = false) => frame(0, (x, y) => {
+  const on = ((Math.floor((x - shift) / 6) + Math.floor(y / 6)) % 2) === 0;
+  const value = on !== invert ? 230 : 20;
+  return [value, value, value];
+});
+
+test('sampling plan is deterministic, bounded and preserves event anchors', () => {
+  const plan = createVideoSamplingPlan({ durationMs: 10000, intervalMs: 100, maxFrames: 12, eventTimesMs: [5000] });
+  assert.equal(plan.requestedFrames.length, 12);
+  assert.ok(plan.requestedFrames.some(frame => frame.timestampMs === 5000 && frame.reasons.includes('event')));
+  assert.equal(plan.requestedFrames[0].timestampMs, 0);
+  assert.equal(plan.requestedFrames.at(-1).timestampMs, 10000);
+  assert.equal(plan.omittedFrames > 0, true);
+  assert.throws(() => createVideoSamplingPlan({ durationMs: 1000, eventTimesMs: [200, 300, 400], maxFrames: 2 }), /VIDEO_EVENT_BUDGET_EXCEEDED/);
+});
+
+test('video analysis emits deterministic frame hashes and temporal transitions', () => {
+  const frames = [checker(), frame(100, (x,y) => checker().data.length && (((Math.floor(x/6)+Math.floor(y/6))%2) ? [230,230,230] : [20,20,20])), checker()];
+  frames[0].timestampMs = 0; frames[1].timestampMs = 100; frames[2].timestampMs = 200;
+  const a = analyzeVideoFrames({ frames }), b = analyzeVideoFrames({ frames });
+  assert.equal(a.evidenceSha256, b.evidenceSha256);
+  assert.equal(a.frames.length, 3);
+  assert.equal(a.transitions.length, 2);
+  assert.equal(a.frames[0].sha256.length, 64);
+});
+
+test('large scene changes are flagged as candidate cuts, not asserted facts', () => {
+  const frames = [frame(0, () => [0,0,0]), frame(100, () => [255,255,255])];
+  const result = analyzeVideoFrames({ frames });
+  assert.equal(result.sceneCuts.length, 1);
+  assert.equal(result.sceneCuts[0].timestampMs, 100);
+});
+
+test('frame order, dimensions and malformed RGBA fail closed', () => {
+  assert.throws(() => analyzeVideoFrames({ frames: [frame(100, () => [0,0,0]), frame(100, () => [0,0,0])] }), /VIDEO_FRAME_ORDER_INVALID/);
+  assert.throws(() => analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), frame(100, () => [0,0,0], 24, 24)] }), /VIDEO_FRAME_DIMENSIONS_MISMATCH/);
+  assert.throws(() => analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), { width: 1, height: 1, timestampMs: 100, data: new Uint8Array(2) }] }), /VIDEO_FRAME_INVALID/);
+});
+
+test('findings distinguish measured observation from model interpretation and cite frame digests', () => {
+  const analysis = analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), frame(100, () => [255,255,255])] });
+  const observed = createVideoFinding({ code: 'SCENE_CHANGE', observation: 'Large pixel transition detected', frameIndices: [0,1], analysis });
+  assert.equal(observed.epistemicStatus, 'observation_only');
+  assert.equal(observed.evidence.length, 2);
+  const hypothesis = createVideoFinding({ code: 'BOSS_PHASE', observation: 'Visual change detected', interpretation: 'May indicate a phase transition', frameIndices: [1], analysis });
+  assert.equal(hypothesis.epistemicStatus, 'model_hypothesis');
+  assert.throws(() => createVideoFinding({ code: 'BAD', observation: 'x', frameIndices: [9], analysis }), /VIDEO_FINDING_INPUT_INVALID/);
+});
