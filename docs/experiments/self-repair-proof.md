@@ -9,7 +9,7 @@ It is deliberately a narrow proof, not a claim that arbitrary projects are alrea
 ## Execution path
 
 1. The workflow checks out one pinned source commit.
-2. Ollama runs the CPU coding model qwen2.5-coder:3b in the trusted controller job. The model sees only the target source file, its SHA-256, the repair goal, and the allowed write scope.
+2. Ollama runs the CPU coding model qwen2.5-coder:7b in the trusted controller job. The model sees only the target source file, its SHA-256, the repair goal, and the allowed write scope. The candidate workspace also includes the frozen `test/repair-fixtures/route-segment.test.mjs` project test file, which is run with Node's test runner inside the same isolated sandbox.
 3. NyaNinja's existing createNyaNinjaRuntime().runRepairAgent() is composed with the bounded runRepairAgentLoop wrapper and receives the model's structured exact-match patch. The bounded repair loop allows up to three attempts; rejected candidates' syntax errors and bounded failing holdout examples are fed back as untrusted diagnostic evidence while the original baseline remains unchanged. Each attempt receives fresh randomized holdout cases, and the independent verifier generates another fresh set. No candidate patch is hard-coded in the workflow.
 4. createBubblewrapRepairExecutor verifies the evaluator and candidate file digests, then runs the candidate in bubblewrap with user, mount, PID, IPC, UTS and network namespaces; a read-only workspace; a 64 MiB fresh /tmp; a cleared minimal environment; dropped capabilities; disabled nested user namespaces; CPU, memory, process and file limits; and a hard timeout.
 5. The trusted evaluator generates random holdout cases only after the model has proposed its patch. The cases are sent to a child process over stdin; the candidate does not receive the expected results or evaluator source.
@@ -35,7 +35,7 @@ The model download uses network access in the trusted setup phase. The candidate
 - The existing NyaNinja repair agent applied exact SHA-bound edits under its write policy.
 - Candidate code executed outside the controller process.
 - The sandbox's network, filesystem and host-path boundaries were actively probed.
-- Hidden holdout tests passed in both the generation VM and a separate verification VM.
+- Hidden holdout tests and the frozen project-level Node test file passed in both the generation VM and a separate verification VM.
 - The Change Capsule and evaluator were hash-bound.
 - Git promotion and rollback compare-and-swap were exercised against a temporary local ref.
 

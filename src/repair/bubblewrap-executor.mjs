@@ -20,9 +20,11 @@ function cleanEnvironment() {
   };
 }
 
-function candidateWrapper() {
+function candidateWrapper(testFiles = []) {
+  const testFilesLiteral = JSON.stringify(testFiles);
   return [
     "import { readFileSync, writeSync } from 'node:fs';",
+    "import { spawnSync } from 'node:child_process';",
     "import { pathToFileURL } from 'node:url';",
     "const parse = JSON.parse.bind(JSON);",
     "const stringify = JSON.stringify.bind(JSON);",
@@ -30,6 +32,7 @@ function candidateWrapper() {
     "const input = parse(readFileSync(0, 'utf8'));",
     "const candidatePath = process.argv[1];",
     "const exportName = process.argv[2];",
+    "const TEST_FILES = " + testFilesLiteral + ";",
     "const candidate = await import(pathToFileURL(candidatePath).href);",
     "const operation = candidate[exportName];",
     "if (typeof operation !== 'function') throw new Error('CANDIDATE_EXPORT_INVALID');",
@@ -43,7 +46,12 @@ function candidateWrapper() {
     "    results.push({ ok: false, error: asString(error?.message ?? error).slice(0, 500) });",
     "  }",
     "}",
-    "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify(results) + '\\n');"
+    "let testSuite = null;",
+    "if (TEST_FILES.length) {",
+    "  const run = spawnSync(process.execPath, ['--test', ...TEST_FILES], { cwd: '/workspace', env: process.env, encoding: 'utf8', maxBuffer: 131072 });",
+    "  testSuite = { exitCode: Number.isInteger(run.status) ? run.status : null, errorCode: run.error?.code ?? null, stdout: String(run.stdout ?? '').slice(-32768), stderr: String(run.stderr ?? '').slice(-32768) };",
+    "}",
+    "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify({ results, testSuite }) + '\\n');"
   ].join('\n');
 }
 function probeWrapper(sentinelPath) {
@@ -273,15 +281,22 @@ export function createBubblewrapRepairExecutor({
       // unsupported so an evaluator cannot pull in unpinned host-side code.
       const evaluatorModule = await import('data:text/javascript;base64,' + evaluatorBytes.toString('base64'));
       const contract = evaluatorModule.candidateContract;
-      if (!contract || typeof contract.file !== 'string' ||
-          contract.file.startsWith('/') || contract.file.split('/').some(part => !part || part === '.' || part === '..') ||
+      const validWorkspacePath = value => typeof value === 'string' && !value.startsWith('/') &&
+        !value.includes(String.fromCharCode(92)) && value.split('/').every(part => part && part !== '.' && part !== '..');
+      const testFiles = contract?.testFiles ?? [];
+      if (!contract || !validWorkspacePath(contract.file) ||
           typeof contract.exportName !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(contract.exportName) ||
+          !Array.isArray(testFiles) || testFiles.length > 100 ||
+          new Set(testFiles).size !== testFiles.length || testFiles.some(path => !validWorkspacePath(path)) ||
           typeof evaluatorModule.createCases !== 'function' || typeof evaluatorModule.verifyResults !== 'function') {
         throw new Error('REPAIR_SANDBOX_EVALUATOR_CONTRACT_INVALID');
       }
       await verifyWorkspaceManifest(workspacePath, candidate.files);
       if (!candidate.files.some(file => file.path === contract.file)) {
         throw new Error('REPAIR_SANDBOX_CANDIDATE_ENTRYPOINT_MISSING');
+      }
+      if (testFiles.some(path => !candidate.files.some(file => file.path === path))) {
+        throw new Error('REPAIR_SANDBOX_PROJECT_TEST_FILE_MISSING');
       }
       const cases = await evaluatorModule.createCases();
       if (!Array.isArray(cases) || !cases.length || cases.length > 2000 ||
@@ -316,7 +331,7 @@ export function createBubblewrapRepairExecutor({
 
         const execution = await runSandbox(
           workspacePath,
-          candidateWrapper(),
+          candidateWrapper(testFiles),
           ['/workspace/' + contract.file, contract.exportName],
           casesJson
         );
@@ -338,15 +353,20 @@ export function createBubblewrapRepairExecutor({
             }
           };
         }
-        const results = parseMarkedJson(execution.stdout, RESULT_MARKER);
+        const payload = parseMarkedJson(execution.stdout, RESULT_MARKER);
+        const results = Array.isArray(payload) ? payload : payload?.results;
+        const testSuite = Array.isArray(payload) ? null : payload?.testSuite ?? null;
         const verification = await evaluatorModule.verifyResults(cases, results);
         if (!verification || typeof verification.passed !== 'boolean') {
           throw new Error('REPAIR_SANDBOX_EVALUATOR_RESULT_INVALID');
         }
+        const projectTestsPassed = testFiles.length === 0 ||
+          (testSuite?.exitCode === 0 && !testSuite?.errorCode);
+        const allChecksPassed = verification.passed && projectTestsPassed;
         return {
-          status: verification.passed ? 'completed' : 'failed',
-          exitCode: verification.passed ? 0 : 1,
-          testsPassed: verification.passed,
+          status: allChecksPassed ? 'completed' : 'failed',
+          exitCode: allChecksPassed ? 0 : 1,
+          testsPassed: allChecksPassed,
           evaluatorSha256: evaluator.sha256,
           artifactDigest: sha256(JSON.stringify(candidate.files)),
           logsDigest: sha256(execution.stdout + '\n' + execution.stderr),
@@ -356,7 +376,15 @@ export function createBubblewrapRepairExecutor({
             boundaryProbe: probeResult,
             holdoutPassed: verification.passedCases,
             holdoutTotal: verification.totalCases,
-            holdoutFailures: verification.failures ?? []
+            holdoutFailures: verification.failures ?? [],
+            testSuite: testSuite ? {
+              passed: projectTestsPassed,
+              exitCode: testSuite.exitCode,
+              errorCode: testSuite.errorCode,
+              files: testFiles,
+              stdout: testSuite.stdout,
+              stderr: testSuite.stderr
+            } : null
           }
         };
       } finally {

@@ -3,7 +3,8 @@ import { randomBytes } from 'node:crypto';
 export const ROUTE_SEGMENT_EVALUATOR_ID = 'route-segment-hidden-holdout-v1';
 export const candidateContract = Object.freeze({
   file: 'src/repair/fixtures/route-segment.mjs',
-  exportName: 'normalizeRouteSegment'
+  exportName: 'normalizeRouteSegment',
+  testFiles: ['test/repair-fixtures/route-segment.test.mjs']
 });
 
 function expected(input) {

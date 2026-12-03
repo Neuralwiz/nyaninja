@@ -9,6 +9,7 @@ import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET = 'src/repair/fixtures/route-segment.mjs';
+const TEST_FILE = 'test/repair-fixtures/route-segment.test.mjs';
 const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const INPUT = resolve(process.argv[2] ?? 'artifacts/self-repair-candidate.json');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-verification.json');
@@ -48,7 +49,7 @@ function summarizeCapsuleCandidate(candidate) {
 async function main() {
   const proof = JSON.parse(await readFile(INPUT, 'utf8'));
   const { proofSha256, ...body } = proof;
-  if (proof.schema !== 'nyaninja/self-repair-proof-candidate/v1' ||
+  if (proof.schema !== 'nyaninja/self-repair-proof-candidate/v2' ||
       proofSha256 !== sha256(canonicalJson(body))) throw new Error('INDEPENDENT_PROOF_DIGEST_INVALID');
   if (!verifyChangeCapsule(proof.capsule)) throw new Error('INDEPENDENT_CAPSULE_INVALID');
   if (!proof.repairLoop || !Number.isInteger(proof.repairLoop.maxAttempts) ||
@@ -124,6 +125,8 @@ async function main() {
   if (proof.baseline?.path !== TARGET || proof.candidate?.path !== TARGET) throw new Error('INDEPENDENT_TARGET_PATH_INVALID');
   const baselineSource = await readFile(resolve(ROOT, TARGET), 'utf8');
   if (sha256(baselineSource) !== proof.baseline.sha256) throw new Error('INDEPENDENT_BASELINE_DIGEST_MISMATCH');
+  const baselineTestSource = await readFile(resolve(ROOT, TEST_FILE), 'utf8');
+  const baselineTestSha256 = sha256(baselineTestSource);
   const evaluatorSha256 = sha256(await readFile(EVALUATOR_PATH));
   if (proof.evaluator?.id !== ROUTE_SEGMENT_EVALUATOR_ID ||
       proof.evaluator.sha256 !== evaluatorSha256 ||
@@ -146,7 +149,17 @@ async function main() {
     throw new Error('INDEPENDENT_CANDIDATE_SELECTION_INVALID');
   }
   const baselineManifest = proof.capsule.baseline.files.find(file => file.path === TARGET);
-  if (baselineManifest?.sha256 !== proof.baseline.sha256) throw new Error('INDEPENDENT_CAPSULE_BASELINE_MISMATCH');
+  const baselineTestManifest = proof.capsule.baseline.files.find(file => file.path === TEST_FILE);
+  if (baselineManifest?.sha256 !== proof.baseline.sha256 ||
+      baselineTestManifest?.sha256 !== baselineTestSha256) throw new Error('INDEPENDENT_CAPSULE_BASELINE_MISMATCH');
+  const expectedCandidateFiles = [
+    { path: TARGET, sha256: proof.candidate.sha256 },
+    { path: TEST_FILE, sha256: baselineTestSha256 }
+  ];
+  if (!Array.isArray(proof.candidate.files) ||
+      canonicalJson(proof.candidate.files) !== canonicalJson(expectedCandidateFiles)) {
+    throw new Error('INDEPENDENT_CANDIDATE_WORKSPACE_MANIFEST_INVALID');
+  }
   let reconstructed = baselineSource;
   if (!Array.isArray(proof.candidate.patch) || proof.candidate.patch.length !== 1) {
     throw new Error('INDEPENDENT_PATCH_SHAPE_INVALID');
@@ -168,6 +181,9 @@ async function main() {
     const candidatePath = resolve(tempRoot, TARGET);
     await mkdir(dirname(candidatePath), { recursive: true });
     await writeFile(candidatePath, proof.candidate.content, { encoding: 'utf8', flag: 'wx' });
+    const testPath = resolve(tempRoot, TEST_FILE);
+    await mkdir(dirname(testPath), { recursive: true });
+    await writeFile(testPath, baselineTestSource, { encoding: 'utf8', flag: 'wx' });
     const executor = createBubblewrapRepairExecutor({
       evaluatorPath: EVALUATOR_PATH,
       timeoutMs: 15_000,
@@ -182,10 +198,12 @@ async function main() {
         command: ['trusted-host-evaluator', ROUTE_SEGMENT_EVALUATOR_ID]
       },
       baseline: { files: [{ path: TARGET, sha256: proof.baseline.sha256 }] },
-      candidate: { files: [{ path: TARGET, sha256: proof.candidate.sha256 }] }
+      candidate: { files: proof.candidate.files }
     });
     if (evaluation.status !== 'completed' || evaluation.exitCode !== 0 ||
         evaluation.testsPassed !== true || evaluation.evaluatorSha256 !== evaluatorSha256 ||
+        evaluation.sandbox?.testSuite?.passed !== true ||
+        evaluation.sandbox?.testSuite?.exitCode !== 0 ||
         evaluation.sandbox?.boundaryProbe?.networkBlocked !== true ||
         evaluation.sandbox?.boundaryProbe?.workspaceReadOnly !== true ||
         evaluation.sandbox?.boundaryProbe?.hostHidden !== true) {
@@ -203,6 +221,11 @@ async function main() {
       baselineSha256: proof.baseline.sha256,
       candidateSha256: proof.candidate.sha256,
       evaluatorSha256,
+      projectTestSuite: {
+        passed: evaluation.sandbox.testSuite.passed,
+        exitCode: evaluation.sandbox.testSuite.exitCode,
+        files: evaluation.sandbox.testSuite.files
+      },
       status: 'passed',
       environment: executor.environment,
       sandbox: evaluation.sandbox,
@@ -218,6 +241,7 @@ async function main() {
       candidateSha256: receipt.candidateSha256,
       evaluatorSha256,
       holdout: evaluation.sandbox.holdoutPassed + '/' + evaluation.sandbox.holdoutTotal,
+      projectTestSuite: evaluation.sandbox.testSuite,
       networkBlocked: evaluation.sandbox.boundaryProbe.networkBlocked,
       workspaceReadOnly: evaluation.sandbox.boundaryProbe.workspaceReadOnly,
       hostFilesystemHidden: evaluation.sandbox.boundaryProbe.hostHidden,

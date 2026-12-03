@@ -11,6 +11,7 @@ import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET = 'src/repair/fixtures/route-segment.mjs';
+const TEST_FILE = 'test/repair-fixtures/route-segment.test.mjs';
 const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-candidate.json');
 
@@ -61,7 +62,7 @@ async function main() {
       ].join(' '),
       projectRoot: ROOT,
       inspectPaths: [TARGET],
-      workspacePaths: [TARGET],
+      workspacePaths: [TARGET, TEST_FILE],
       writablePaths: ['src/repair/fixtures'],
       model,
       executor,
@@ -104,7 +105,7 @@ async function main() {
   if (!verifyChangeCapsule(result.capsule)) throw new Error('SELF_REPAIR_CHANGE_CAPSULE_INVALID');
 
   const body = {
-    schema: 'nyaninja/self-repair-proof-candidate/v1',
+    schema: 'nyaninja/self-repair-proof-candidate/v2',
     runId,
     sourceCommitSha,
     createdAt: new Date().toISOString(),
@@ -116,7 +117,8 @@ async function main() {
       path: TARGET,
       sha256: candidateSha256,
       content: candidateSource,
-      patch: selected.patch
+      patch: selected.patch,
+      files: selected.files
     },
     evaluator: { id: ROUTE_SEGMENT_EVALUATOR_ID, sha256: evaluatorSha256 },
     sandbox: selected.evaluation.sandbox,
@@ -140,6 +142,11 @@ async function main() {
     candidateSha256,
     evaluatorSha256,
     hiddenHoldout: selected.evaluation.sandbox?.holdoutPassed + '/' + selected.evaluation.sandbox?.holdoutTotal,
+    projectTestSuite: selected.evaluation.sandbox?.testSuite ? {
+      passed: selected.evaluation.sandbox.testSuite.passed,
+      exitCode: selected.evaluation.sandbox.testSuite.exitCode,
+      files: selected.evaluation.sandbox.testSuite.files
+    } : null,
     networkIsolation: selected.evaluation.sandbox?.boundaryProbe?.networkBlocked === true,
     filesystemIsolation: selected.evaluation.sandbox?.boundaryProbe?.workspaceReadOnly === true,
     hostFilesystemHidden: selected.evaluation.sandbox?.boundaryProbe?.hostHidden === true,
