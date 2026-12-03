@@ -191,7 +191,6 @@ test('proof bundle can be signed after export using an external Ed25519 key', ()
   const bundle = makeBundle();
   const files = readSafeZip(bundle.archive);
   const manifest = JSON.parse(files.get('bundle.manifest.json').toString('utf8'));
-  manifest.signature.keyId = 'pending';
   files.set('bundle.manifest.json', Buffer.from(JSON.stringify(manifest)));
   files.set('bundle.signature', Buffer.from(''));
   const unsigned = writeProofZip([...files].map(([name, data]) => ({ name, data })));
