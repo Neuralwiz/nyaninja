@@ -1,12 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { buildBubblewrapArgs, createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
+import { buildBubblewrapArgs, buildCandidateRunnerSource, createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
+
+
+test('candidate runner wrapper is valid executable module source', () => {
+  const source = buildCandidateRunnerSource();
+  assert.match(source, /\\nconst parse = JSON\\.parse/);
+  assert.match(source, /__NYANINJA_SANDBOX_RESULT__/);
+  const checked = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+    input: source,
+    encoding: 'utf8'
+  });
+  assert.equal(checked.status, 0, checked.stderr || checked.error?.message || 'wrapper syntax check failed');
+});
 
 test('bubblewrap command requests network, PID and mount namespace isolation with a read-only workspace', () => {
   const args = buildBubblewrapArgs({

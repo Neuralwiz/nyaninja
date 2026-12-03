@@ -20,7 +20,7 @@ function cleanEnvironment() {
   };
 }
 
-function candidateWrapper() {
+export function buildCandidateRunnerSource() {
   return [
     "import { readFileSync, writeSync } from 'node:fs';",
     "import { pathToFileURL } from 'node:url';",
@@ -44,7 +44,7 @@ function candidateWrapper() {
     "  }",
     "}",
     "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify({ results }) + '\\n');"
-  ].join('\\n');
+  ].join('\n');
 }
 function probeWrapper(sentinelPath) {
   return [
@@ -325,7 +325,7 @@ export function createBubblewrapRepairExecutor({
 
         const execution = await runSandbox(
           workspacePath,
-          candidateWrapper(),
+          buildCandidateRunnerSource(),
           ['/workspace/' + contract.file, contract.exportName],
           casesJson
         );
