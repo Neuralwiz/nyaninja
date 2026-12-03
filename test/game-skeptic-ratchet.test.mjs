@@ -69,6 +69,12 @@ test('missing browser execution remains not_run, never a green game proof', () =
   assert.equal(proof.status, 'not_run');
   assert.equal(proof.passed, false);
   assert.equal(proof.reason, 'GAME_SELFPLAY_NOT_VERIFIED');
+  const planned = artifact('planned-not-run');
+  planned.checks[0].status = 'planned_not_run';
+  planned.mutants[0].status = 'planned_not_run';
+  const plannedProof = evaluateGameSkeptic(planned);
+  assert.equal(plannedProof.status, 'not_run');
+  assert.equal(plannedProof.passed, false);
 });
 
 test('game-skeptic ratchet closes a V1 blind spot without regressing good or historical exploit corpus', async () => {
