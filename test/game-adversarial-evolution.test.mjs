@@ -182,6 +182,7 @@ test('Blue repairs the capsule attack, preserves first ignition, and passes the 
   executor.evaluate = evaluateCandidateInTestExecutor('capsule-fix', evaluatorSha256);
 
   let modelReceivedCapsule = false;
+  let modelReceivedOilHint = false;
   const result = await runRepairFromExploitCapsule({
     capsule,
     projectRoot: project.root,
@@ -193,6 +194,7 @@ test('Blue repairs the capsule attack, preserves first ignition, and passes the 
       propose: async ({ files, goal }) => {
         modelReceivedCapsule = goal.includes(capsule.capsuleSha256) &&
           goal.includes(capsule.attack.actionDigest);
+        modelReceivedOilHint = goal.includes('state.arena.oilConsumed') && goal.includes('Do not invent lastIgniteTick');
         const source = files.find(file => file.path === TARGET_SOURCE_PATH);
         assert.ok(source);
         return {
@@ -220,6 +222,7 @@ test('Blue repairs the capsule attack, preserves first ignition, and passes the 
   });
 
   assert.equal(modelReceivedCapsule, true);
+  assert.equal(modelReceivedOilHint, true);
   assert.equal(result.status, 'candidate_selected_pending_review');
   assert.equal(result.repair.selectedCandidateId, 'capsule-fix');
   assert.equal(result.repair.candidates[0].eligible, true);
