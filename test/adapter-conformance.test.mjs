@@ -74,6 +74,8 @@ test('Core-owned conformance probes verify arena capabilities and preserve unsup
   });
 
   assert.equal(receipt.schema, 'nyaninja/adapter-conformance-receipt/v2');
+  assert.deepEqual(receipt.probes[0].evidence, { sameState: true, tick: 0 });
+  assert.equal(verifyAdapterConformanceReceipt(receipt), true);
   assert.equal(receipt.capabilities.find(x => x.id === 'runtime.snapshot_restore').status, 'conformance_verified');
   assert.equal(receipt.capabilities.find(x => x.id === 'runtime.deterministic_replay').status, 'conformance_verified');
   assert.equal(receipt.capabilities.find(x => x.id === 'runtime.seeded_randomness').status, 'declared');
@@ -141,6 +143,8 @@ test('probe errors and unsafe evidence downgrade capabilities to inconclusive', 
     }]
   });
   assert.equal(receipt.capabilities[0].status, 'inconclusive');
+  assert.equal(receipt.probes[0].evidence, null);
+  assert.equal(verifyAdapterConformanceReceipt(receipt), true);
 
   const unsafe = await evaluateAdapterConformance({
     adapter, ...trusted,
