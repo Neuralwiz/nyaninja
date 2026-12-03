@@ -5,6 +5,8 @@ on:
       - 'src/adapters/video/**'
       - 'src/reality/video-*.mjs'
       - 'test/ffmpeg-bubblewrap-adapter.test.mjs'
+      - 'test/two-stage-video-analysis.test.mjs'
+      - 'src/adapters/video/two-stage-analysis.mjs'
       - '.github/workflows/video-adapter-ci.yml'
   push:
     branches: [main]
@@ -34,7 +36,7 @@ jobs:
         env:
           NYANINJA_REQUIRE_BWRAP: '1'
           NYANINJA_REQUIRE_FFMPEG_BWRAP: '1'
-        run: node --test test/ffmpeg-bubblewrap-adapter.test.mjs
+        run: node --test test/ffmpeg-bubblewrap-adapter.test.mjs test/two-stage-video-analysis.test.mjs
       - name: Verify Worker bundle does not import host adapters
         run: |
           if grep -R "adapters/video/ffmpeg-bubblewrap" src/core src/reality; then
