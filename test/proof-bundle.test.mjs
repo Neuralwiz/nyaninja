@@ -103,11 +103,27 @@ function makeBundle({ trustedEvaluator = true } = {}) {
     capsule: finalCapsule
   };
   const candidate = { ...candidateBody, proofSha256: sha256(canonicalJson(candidateBody)) };
+  const passingReplay = {
+    status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256,
+    holdoutPassed: 15, holdoutTotal: 15, holdoutFailures: [],
+    testSuite: { passed: true, exitCode: 0, files: ['scripts/repair-proof-tests/route-segment.test.mjs'] },
+    boundaryProbe: { networkBlocked: true, workspaceReadOnly: true, hostHidden: true }
+  };
+  const rejectedReplay = {
+    status: 'failed', exitCode: 1, testsPassed: false, evaluatorSha256, candidateExitCode: 0, candidateTimedOut: false,
+    testSuite: { passed: false, exitCode: 1, files: ['scripts/repair-proof-tests/route-segment.test.mjs'] },
+    boundaryProbe: { networkBlocked: true, workspaceReadOnly: true, hostHidden: true }
+  };
   const verificationBody = {
     schema: 'nyaninja/self-repair-independent-verification/v1', status: 'passed',
     proofSha256: candidate.proofSha256, capsuleSha256: finalCapsule.capsuleSha256,
     sourceCommitSha, evaluatorSha256, candidateSha256: candidate.candidate.sha256,
-    baselineSha256: candidate.baseline.sha256
+    baselineSha256: candidate.baseline.sha256,
+    replay: {
+      exploit: { reproduced: true, baselineSha256: candidate.baseline.sha256, evaluation: rejectedReplay },
+      candidateRuns: [passingReplay, passingReplay],
+      regressionMutant: { rejected: true, sourceSha256: sha256('regression mutant'), evaluation: rejectedReplay }
+    }
   };
   const verification = { ...verificationBody, receiptSha256: sha256(canonicalJson(verificationBody)) };
   const rollbackBody = {
