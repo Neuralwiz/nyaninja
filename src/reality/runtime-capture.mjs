@@ -184,6 +184,9 @@ export function createRuntimeTriggeredCaptureBuffer({
     },
 
     trigger(trigger) {
+      if (typeof trigger?.id === 'string' && seenCaptureIds.has(trigger.id)) {
+        throw new Error('RUNTIME_CAPTURE_TRIGGER_DUPLICATE');
+      }
       if (!trigger || typeof trigger.id !== 'string' || !trigger.id.trim() ||
           trigger.id.length > 128 || !TRIGGER_CODES.has(trigger.code) ||
           !Number.isSafeInteger(trigger.tick) || !Number.isFinite(trigger.timestampMs) ||
@@ -192,7 +195,6 @@ export function createRuntimeTriggeredCaptureBuffer({
           trigger.source !== 'RuntimeStateGate') {
         throw new Error('RUNTIME_CAPTURE_TRIGGER_INVALID');
       }
-      if (seenCaptureIds.has(trigger.id)) throw new Error('RUNTIME_CAPTURE_TRIGGER_DUPLICATE');
       if (pending.length >= maxPendingCaptures) throw new Error('RUNTIME_CAPTURE_PENDING_LIMIT');
       const index = ring.findIndex(sample => sample.tick === trigger.tick);
       if (index < 0 || ring[index].timestampMs !== trigger.timestampMs) {
