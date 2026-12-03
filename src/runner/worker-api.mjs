@@ -5,6 +5,7 @@ import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
+import { chatConversationGuidance, chatFailureMessage } from '../core/chat-experience.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -722,6 +723,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
+      'Operate by mission outcomes, not a rigid checklist. Infer the smallest useful plan, keep it internal unless sharing it helps, and adapt it whenever tool results, failures or new evidence change the best route. Skip irrelevant steps; do not mechanically call every available tool.',
+      'Use bounded autonomy: independently inspect, reason, experiment, edit project-local files, run commands and operate the project browser when those actions are within the user\'s request and the available tool authorization. Do not ask for permission for every ordinary step. Ask only when a genuinely missing decision changes the outcome, or when an action crosses an external, irreversible, financial, account-security or production-publication boundary that requires approval.',
+      'Work in an observe → decide → act → inspect-result → adapt rhythm. Treat tool output as observations, not assumptions. After an error, diagnose its cause, choose a materially different safe approach when useful, and continue; do not repeat the same failed action without a reason. Prefer the shortest reliable route, but spend extra steps when they materially improve correctness.',
+      'Use the tools opportunistically rather than ceremonially: inspect existing project state before changing it; use Linux for real file, dependency, build and test work; use Browser Run to inspect and interact with the actual running page; use web search for current external facts; use screenshots and visual reasoning when appearance or layout matters. Do not use a tool merely because it exists.',
+      'Keep the user informed through meaningful progress and blockers, not noisy narration. Preserve unrelated work, make reversible project-local changes where possible, and recover from your own mistakes. Never claim a file changed, command ran, build passed, browser interaction succeeded or deployment completed without the corresponding tool result or authoritative evidence.',
+      chatConversationGuidance({ webSearchEnabled: webSearch }),
       'This chat has a persistent, content-addressed project workspace when durable persistence is available. Use workspace_list_files and workspace_read_file before modifying an existing project. Use workspace_write_file for new files, workspace_append_file for code chunks, workspace_read_file_version to inspect history and workspace_restore_file to recover earlier code. Every mutation must use the exact expected sha256 from the latest read or write receipt. Never overwrite project code blindly.',
       'For game creation requests, infer the intended genre, camera, core loop, combat, progression, atmosphere and visual direction from the request and your general knowledge. Named games are high-level creative references, not permission to copy protected characters, maps, names, art, music, story text or assets. Produce an original game with the requested broad feel.',
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
@@ -763,7 +770,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       return { allowed: false, reason: 'TOOL_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
     },
     answerPolicy: chatAnswerPolicy(),
-    policy: runPolicy({ maxSteps: 24, maxToolCalls: 60, maxCallsPerStep: 6, maxRunMs: 600_000, modelTimeoutMs: 60_000, toolTimeoutMs: 360_000, maxToolInputChars: 56_000 }),
+    policy: runPolicy({ maxSteps: 60, maxToolCalls: 120, maxCallsPerStep: 6, maxRunMs: 600_000, modelTimeoutMs: 60_000, toolTimeoutMs: 360_000, maxToolInputChars: 56_000 }),
     onEvent: emit, signal
   });
   let missionRunPersisted = false;
@@ -987,9 +994,14 @@ async function handleXaiChat(request, env) {
         const answer = result.status === 'completed' || result.status === 'completed_with_caveat'
           ? result.answer
           : result.status === 'awaiting_approval'
-            ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
-            : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+            ? chatFailureMessage('OWNER_APPROVAL_REQUIRED', body.message)
+            : result.status === 'failed'
+              ? chatFailureMessage(result.reason || 'AGENT_RUN_FAILED', body.message)
+              : result.status === 'cancelled'
+                ? chatFailureMessage('OWNER_CANCELLED', body.message)
+                : 'Jag kunde inte slutföra just den här åtgärden. Inga obekräftade ändringar eller resultat rapporteras som utförda.';
+        const deliveryStatus = result.status === 'failed' ? 'temporarily_unavailable' : result.status;
+        send('done', { status: deliveryStatus, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
@@ -1007,9 +1019,11 @@ async function handleXaiChat(request, env) {
           : undefined;
         const publicError = error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
-          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' : 'AGENT_RUN_FAILED';
+          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' :
+          ['XAI_UPSTREAM_FAILED','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE','MODEL_TIMEOUT'].includes(error?.message) ? 'AGENT_TEMPORARILY_UNAVAILABLE' :
+          'AGENT_RUN_FAILED';
         console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic, debugStack });
-        send('error', { error: publicError, diagnostic: { name: errorName, code: errorCode, message: diagnostic, ...(debugStack ? { stack: debugStack } : {}) } });
+        send('error', { error: publicError, message: chatFailureMessage(publicError, body?.message), retryable: publicError === 'XAI_RATE_LIMITED' || publicError === 'AGENT_TEMPORARILY_UNAVAILABLE' || publicError === 'AGENT_RUN_FAILED', diagnostic: { name: errorName, code: errorCode, message: diagnostic, ...(debugStack ? { stack: debugStack } : {}) } });
         if (!closed) controllerStream.close();
       } finally { activeChatRequests--; request.signal.removeEventListener('abort', abortRun); }
     },
