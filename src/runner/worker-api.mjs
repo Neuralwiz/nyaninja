@@ -458,6 +458,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         });
         emit({ type: 'execution.terminal_started' });
         const result = await executionAgent.executeTerminal(input, snapshot);
+        emit({
+          type: 'execution.terminal_output',
+          stdout: result.stdout,
+          stderr: result.stderr,
+          exitCode: result.exitCode,
+          cwd: result.cwd,
+          outputTruncated: result.outputTruncated === true
+        });
         emit({ type: 'workspace.sync_started', fileCount: Array.isArray(result.workspaceFiles) ? result.workspaceFiles.length : 0 });
         const rejectedPaths = Array.isArray(result.workspaceRejectedPaths) ? result.workspaceRejectedPaths : [];
         const sync = {
@@ -929,6 +937,13 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'workspace.snapshot_started') send('status', { phase: 'workspace_snapshot', tone: 'working', label: 'Läser projektets gemensamma arbetsyta' });
             else if (event.type === 'workspace.snapshot_ready') send('status', { phase: 'workspace_snapshot_ready', tone: 'working', label: 'Arbetsyta redo · ' + event.fileCount + ' filer · revision ' + event.revision });
             else if (event.type === 'execution.terminal_started') send('status', { phase: 'terminal_started', tone: 'working', label: 'Startar Linux-terminalen' });
+            else if (event.type === 'execution.terminal_output') send('terminal_output', {
+              stdout: String(event.stdout ?? '').slice(-10_000),
+              stderr: String(event.stderr ?? '').slice(-10_000),
+              exitCode: Number.isInteger(event.exitCode) ? event.exitCode : null,
+              cwd: String(event.cwd ?? '/workspace').slice(0, 240),
+              outputTruncated: event.outputTruncated === true
+            });
             else if (event.type === 'workspace.sync_started') send('status', { phase: 'workspace_sync', tone: 'working', label: 'Synkroniserar Linux-ändringar tillbaka till projektet' });
             else if (event.type === 'execution.terminal_completed') send('status', {
               phase: 'terminal_completed',

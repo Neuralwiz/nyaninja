@@ -208,3 +208,15 @@ test('terminal export rejects paths blocked by the shared write policy before sy
   assert.match(api, /rejectedPaths\.map\(path => \(\{ path, reason: 'WRITE_POLICY_DENIED' \}\)\)/);
   assert.match(api, /exportComplete: result\.workspaceExportComplete === true && rejectedPaths\.length === 0/);
 });
+
+
+test('terminal stdout and stderr are returned to the owner as safe live chat output', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  const ui = await read('../demo/studio/index.html');
+  assert.match(api, /type: 'execution\.terminal_output'/);
+  assert.match(api, /send\('terminal_output'/);
+  assert.match(api, /stdout: String\(event\.stdout/);
+  assert.match(ui, /event==="terminal_output"/);
+  assert.match(ui, /function renderTerminalOutput/);
+  assert.match(ui, /onTerminalOutput:payload=>renderTerminalOutput/);
+});

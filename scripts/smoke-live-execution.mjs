@@ -37,6 +37,7 @@ async function runChat(message, turnId) {
     text: "",
     statuses: [],
     terminalCompleted: 0,
+    terminalOutputs: [],
     workspaceSynced: [],
     browserCompleted: false,
     screenshots: 0,
@@ -60,6 +61,7 @@ async function runChat(message, turnId) {
       if (payload.phase === "workspace_synced") summary.workspaceSynced.push(payload);
       if (payload.phase === "browser_completed" && payload.tone === "success") summary.browserCompleted = true;
     }
+    if (eventName === "terminal_output") summary.terminalOutputs.push(payload);
     if (eventName === "screenshot") {
       summary.screenshots++;
       summary.screenshotBytes += Math.floor(String(payload.data ?? "").length * 3 / 4);
@@ -90,7 +92,7 @@ async function runChat(message, turnId) {
 
 const firstMessage = [
   "This is an authorized one-time production integration test. You MUST use the real tools, not simulate them.",
-  "First call terminal_exec with this exact command: mkdir -p src && printf 'NYANINJA_LIVE_E2E_OK' > " + smokePath + " && node --version && python3 --version && pwd",
+  "First call terminal_exec with this exact command: mkdir -p src && printf 'NYANINJA_LIVE_E2E_OK' > " + smokePath + " && printf 'NYANINJA_LIVE_E2E_OK\\n' && node --version && python3 --version && pwd",
   "Wait for that tool result and confirm it was synchronized into the durable project workspace.",
   "Then, in a separate sequential tool call, use terminal_exec with: rm -f " + smokePath,
   "Wait for the result and confirm the durable workspace reports that file as deleted.",
@@ -103,6 +105,11 @@ let cleanup = null;
 try {
   primary = await runChat(firstMessage, missionId);
   if (primary.terminalCompleted < 2) throw new Error("LIVE_E2E_TERMINAL_CALLS_MISSING");
+  if (primary.terminalOutputs.length < 2 ||
+      !primary.terminalOutputs[0].stdout?.includes("NYANINJA_LIVE_E2E_OK") ||
+      !primary.terminalOutputs[0].stdout?.includes("/workspace")) {
+    throw new Error("LIVE_E2E_TERMINAL_OUTPUT_NOT_CONFIRMED");
+  }
   if (primary.workspaceSynced.length < 2) throw new Error("LIVE_E2E_WORKSPACE_SYNC_MISSING");
   if (!primary.workspaceSynced.some(item => /1 sparade/.test(item.label ?? ""))) {
     throw new Error("LIVE_E2E_WORKSPACE_WRITE_NOT_CONFIRMED");
@@ -129,6 +136,7 @@ console.log(JSON.stringify({
   service: "nyaninja-repair-control",
   projectScopedExecution: true,
   terminalCalls: primary.terminalCompleted,
+  terminalOutputs: primary.terminalOutputs.length,
   workspaceSyncs: primary.workspaceSynced.length,
   browserCompleted: primary.browserCompleted,
   screenshotsForwardedToVisionAndChat: primary.screenshots,
