@@ -159,6 +159,37 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
 }
 
 /**
+ * Verify the self-contained integrity and identity of a compiled plan.
+ * This does not replace compilation against trusted capability profiles; it lets
+ * the reducer reject mutated or mismatched compiled-plan payloads on every transition.
+ */
+export function verifyCompiledMissionPlan(compiledPlan, { missionId, projectId } = {}) {
+  if (!isRecord(compiledPlan) ||
+      compiledPlan.schema !== 'nyaninja/mission-plan/v1' ||
+      typeof compiledPlan.missionId !== 'string' ||
+      typeof compiledPlan.projectId !== 'string' ||
+      (missionId !== undefined && compiledPlan.missionId !== missionId) ||
+      (projectId !== undefined && compiledPlan.projectId !== projectId) ||
+      !Number.isInteger(compiledPlan.maxParallelism) ||
+      !Array.isArray(compiledPlan.tasks) ||
+      !Array.isArray(compiledPlan.topologicalOrder) ||
+      compiledPlan.topologicalOrder.length !== compiledPlan.tasks.length ||
+      !/^[a-f0-9]{64}$/.test(compiledPlan.planDigest || '')) return false;
+  const taskIds = compiledPlan.tasks.map(task => task?.id);
+  if (taskIds.some(id => typeof id !== 'string') ||
+      new Set(taskIds).size !== taskIds.length ||
+      taskIds.some((id, index) => compiledPlan.topologicalOrder[index] !== id)) return false;
+  const canonicalPlan = {
+    schema: compiledPlan.schema,
+    missionId: compiledPlan.missionId,
+    projectId: compiledPlan.projectId,
+    maxParallelism: compiledPlan.maxParallelism,
+    tasks: compiledPlan.tasks
+  };
+  return digest(canonicalJson(canonicalPlan)) === compiledPlan.planDigest;
+}
+
+/**
  * Derive dispatch eligibility from observed task states.
  * A dependency unlocks work only after its result has an independent passed verification.
  */
