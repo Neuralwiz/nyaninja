@@ -125,19 +125,29 @@ jobs:
             echo "- Exit code: ${repair_status}"
             echo "- Ollama cache hit: ${{ steps.ollama-cache.outputs.cache-hit || 'false' }}"
             echo "- Model already present: ${{ steps.qwen-model.outputs.cache_hit || 'false' }}"
+            echo
+            echo "#### Ollama token and latency metrics"
+            grep '^OLLAMA_REPAIR_METRICS:' /tmp/nyaninja-qwen-generation.log | tail -n 1 | sed 's/^OLLAMA_REPAIR_METRICS: //' || echo "No model metrics emitted (request may have timed out before completion)."
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$repair_status"
 
       - name: Show Ollama diagnostics
         if: always()
-        run: tail -n 100 /tmp/ollama.log || true
+        run: |
+          echo "=== Ollama server ==="
+          tail -n 100 /tmp/ollama.log || true
+          echo "=== Qwen generation ==="
+          tail -n 160 /tmp/nyaninja-qwen-generation.log || true
 
       - name: Upload failed repair diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: adversarial-repair-failure-diagnostics
-          path: artifacts/adversarial-repair-failure-diagnostics.json
+          path: |
+            artifacts/adversarial-repair-failure-diagnostics.json
+            /tmp/nyaninja-qwen-generation.log
+            /tmp/ollama.log
           if-no-files-found: ignore
           retention-days: 7
 
