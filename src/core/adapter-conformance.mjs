@@ -63,6 +63,7 @@ export async function evaluateAdapterConformance({
   if (!Array.isArray(probes) || probes.length > 128) fail('ADAPTER_CONFORMANCE_PROBES_INVALID');
 
   const probeIds = new Set();
+  const declaredCapabilityIds = new Set(declaration.capabilities.map(item => item.id));
   const probesByCapability = new Map();
   for (const probe of probes) {
     if (!probe || typeof probe !== 'object' || !ID.test(probe.id ?? '') ||
@@ -70,6 +71,7 @@ export async function evaluateAdapterConformance({
         typeof probe.assert !== 'function' || probeIds.has(probe.id)) {
       fail('ADAPTER_CONFORMANCE_PROBE_INVALID');
     }
+    if (!declaredCapabilityIds.has(probe.capabilityId)) fail('ADAPTER_CONFORMANCE_UNDECLARED_CAPABILITY');
     probeIds.add(probe.id);
     if (!probesByCapability.has(probe.capabilityId)) probesByCapability.set(probe.capabilityId, []);
     probesByCapability.get(probe.capabilityId).push(probe);
