@@ -30,6 +30,38 @@ async function readProjectFile(root, projectPath) {
   return { path: normalized, content: bytes.toString('utf8'), sha256: sha256(bytes) };
 }
 
+function summarizeBaselineDiagnostic(evaluation, evaluatorSha256) {
+  const sandbox = evaluation?.sandbox ?? null;
+  const trusted = evaluation?.evaluatorSha256 === evaluatorSha256;
+  const completed = evaluation?.status === 'completed' && Number.isInteger(evaluation?.exitCode);
+  return {
+    status: completed ? 'completed' : (evaluation?.status ?? 'unknown'),
+    exitCode: Number.isInteger(evaluation?.exitCode) ? evaluation.exitCode : null,
+    testsPassed: evaluation?.testsPassed === true,
+    evaluatorSha256: evaluation?.evaluatorSha256 ?? null,
+    evaluatorTrusted: trusted,
+    errorCode: evaluation?.errorCode ?? null,
+    sandbox: sandbox ? {
+      holdoutPassed: Number.isInteger(sandbox.holdoutPassed) ? sandbox.holdoutPassed : null,
+      holdoutTotal: Number.isInteger(sandbox.holdoutTotal) ? sandbox.holdoutTotal : null,
+      holdoutFailures: (sandbox.holdoutFailures ?? []).slice(0, 100).map(item => ({
+        caseId: item?.caseId ?? item?.testId ?? item?.id ?? item?.code ?? null,
+        reason: item?.reason ?? item?.errorCode ?? null
+      })),
+      boundaryProbe: sandbox.boundaryProbe ? {
+        hostHidden: sandbox.boundaryProbe.hostHidden === true,
+        workspaceReadOnly: sandbox.boundaryProbe.workspaceReadOnly === true,
+        networkBlocked: sandbox.boundaryProbe.networkBlocked === true
+      } : null,
+      testSuite: sandbox.testSuite ? {
+        passed: sandbox.testSuite.passed === true,
+        exitCode: Number.isInteger(sandbox.testSuite.exitCode) ? sandbox.testSuite.exitCode : null,
+        errorCode: sandbox.testSuite.errorCode ?? null
+      } : null
+    } : null
+  };
+}
+
 function applyExactEdits(files, edits, policy) {
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 12) throw new Error('REPAIR_EDIT_SET_INVALID');
   const normalizedEdits = edits.map(edit => {
@@ -259,6 +291,37 @@ export async function runRepairAgent({
 
     const selection = selectRepairCandidate(results, { expectedEvaluatorSha256: evaluator.sha256 });
     const selected = selection.selectedCandidate;
+    let baselineDiagnostic = null;
+    if (!selected) {
+      // Run the unchanged snapshot through the same pinned executor/evaluator.
+      // This is a bounded differential diagnostic, not a model-authored command.
+      const baselineWorkspace = join(tempRoot, 'baseline-diagnostic');
+      for (const file of baselineFiles) {
+        const destination = resolve(baselineWorkspace, file.path);
+        if (!inside(baselineWorkspace, destination)) throw new Error('REPAIR_BASELINE_WRITE_PATH_ESCAPE');
+        await mkdir(dirname(destination), { recursive: true });
+        await writeFile(destination, file.content, { encoding: 'utf8', flag: 'wx' });
+      }
+      try {
+        const evaluation = await executor.evaluate({
+          workspacePath: baselineWorkspace,
+          candidateId: 'baseline-diagnostic',
+          evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
+          baseline: {
+            digest: baselineDigest,
+            files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))
+          },
+          candidate: { files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })) },
+          signal
+        });
+        baselineDiagnostic = summarizeBaselineDiagnostic(evaluation, evaluator.sha256);
+      } catch (error) {
+        baselineDiagnostic = summarizeBaselineDiagnostic({
+          status: 'unknown',
+          errorCode: String(error?.code ?? error?.message ?? error?.name ?? 'BASELINE_DIAGNOSTIC_FAILED').slice(0, 160)
+        }, evaluator.sha256);
+      }
+    }
     const capsule = createChangeCapsule({
       runId: randomUUID(),
       repository: null,
@@ -272,7 +335,16 @@ export async function runRepairAgent({
       environment: {
         execution: executor.id ?? 'injected-sandbox-executor-required',
         hostFallback: false,
-        sandbox: executor.environment ?? null
+        sandbox: executor.environment ?? null,
+        baselineDiagnostic: baselineDiagnostic ? {
+          status: baselineDiagnostic.status,
+          exitCode: baselineDiagnostic.exitCode,
+          testsPassed: baselineDiagnostic.testsPassed,
+          evaluatorSha256: baselineDiagnostic.evaluatorSha256,
+          evaluatorTrusted: baselineDiagnostic.evaluatorTrusted,
+          errorCode: baselineDiagnostic.errorCode,
+          sandbox: baselineDiagnostic.sandbox
+        } : { status: 'not_run' }
       },
       decision: {
         status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
@@ -339,6 +411,7 @@ export async function runRepairAgent({
       capsule,
       patternLearning,
       strategyContext,
+      baselineDiagnostic,
       repairEpisode,
       episodeJournal
     };
