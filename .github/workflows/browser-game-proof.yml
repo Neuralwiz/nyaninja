@@ -1,6 +1,14 @@
 name: Browser game exploit and repair proof
 
 on:
+  pull_request:
+    paths:
+      - 'scripts/run-browser-game-proof.mjs'
+      - 'src/reality/runtime-capture.mjs'
+      - 'src/reality/runtime-state-gate.mjs'
+      - 'src/adapters/game/playwright-canvas-capture.mjs'
+      - 'fixtures/browser-game/**'
+      - '.github/workflows/browser-game-proof.yml'
   push:
     branches: [main]
   workflow_dispatch:

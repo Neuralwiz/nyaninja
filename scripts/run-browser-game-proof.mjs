@@ -4,6 +4,9 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { createRuntimeTriggeredCaptureBuffer } from '../src/reality/runtime-capture.mjs';
+import { createRuntimeStateGate } from '../src/reality/runtime-state-gate.mjs';
+import { createPlaywrightCanvasCaptureAdapter } from '../src/adapters/game/playwright-canvas-capture.mjs';
 import {
   runGameSkepticRatchetBridge,
   verifyGameSkepticRatchetBridge
@@ -24,6 +27,98 @@ const FIX_FIND = `// BUG (intentional): the cooldown deadline is written but nev
 const FIX_REPLACE = `// Fixed: reject attacks before the deterministic cooldown deadline.
     if (state.clockMs < state.cooldownUntil) return getState();
     state.attacks += 1;`;
+
+async function runRuntimeCaptureProof({ browser, baseUrl }) {
+  const context = await browser.newContext({ viewport: { width: 640, height: 480 } });
+  const page = await context.newPage();
+  const buffer = createRuntimeTriggeredCaptureBuffer({
+    capacity: 12, preRollMs: 100, postRollMs: 100,
+    maxFrameBytes: 4 * 640 * 360,
+    maxRetainedBytes: 8 * 4 * 640 * 360
+  });
+  const gate = createRuntimeStateGate({ antiHitCooldownMs: 500 });
+  const captureAdapter = createPlaywrightCanvasCaptureAdapter({
+    page, selector: '#arena', captureBuffer: buffer
+  });
+
+  async function sample(tick, inputEvent = null) {
+    const state = await page.evaluate(() => window.__NINJA_GAME__.getState());
+    const timestampMs = state.clockMs;
+    const telemetry = {
+      tick, timestampMs,
+      input: { buttons: inputEvent ? [inputEvent.code] : [] },
+      player: {
+        position: { x: 0, y: 0, z: 0 },
+        velocity: { x: 0, y: 0, z: 0 },
+        hp: 100, maxHp: 100
+      },
+      renderer: { fps: 60, frameTimeMs: 16.67, drawCalls: 1, activeLights: 0 },
+      collisionEvents: []
+    };
+    const sampled = await captureAdapter.sample({
+      tick, timestampMs, telemetry,
+      inputEvents: inputEvent ? [inputEvent] : []
+    });
+    const gateResult = gate.evaluate({
+      tick, timestampMs, state, telemetry, frame: sampled.frame,
+      movementHeld: false
+    });
+    return { state, timestampMs, gateResult, completed: sampled.completed };
+  }
+
+  try {
+    await page.goto(baseUrl, { waitUntil: 'load' });
+    await page.evaluate(() => window.__NINJA_GAME__.reset(17));
+    await sample(0);
+
+    await page.keyboard.press('Space');
+    const firstInput = gate.recordInputEvent({
+      tick: 1, timestampMs: 100, type: 'keydown', code: 'Space', value: true
+    });
+    const first = await sample(1, firstInput);
+    if (first.gateResult.status !== 'clear') throw new Error('RUNTIME_CAPTURE_FIRST_ATTACK_UNEXPECTED_GATE');
+
+    await page.keyboard.press('Space');
+    const secondInput = gate.recordInputEvent({
+      tick: 2, timestampMs: 200, type: 'keydown', code: 'Space', value: true
+    });
+    const second = await sample(2, secondInput);
+    const antiHit = second.gateResult.events.find(event => event.code === 'ANTI_HIT_FAILURE');
+    if (!antiHit) throw new Error('RUNTIME_CAPTURE_ANTI_HIT_GATE_NOT_TRIGGERED');
+    const triggerResult = buffer.trigger(antiHit);
+    if (triggerResult.status !== 'capturing') throw new Error('RUNTIME_CAPTURE_TRIGGER_NOT_ACCEPTED');
+
+    await page.evaluate(() => window.__NINJA_GAME__.step({ advanceMs: 100 }));
+    const post = await sample(3);
+    if (post.completed.length !== 1) throw new Error('RUNTIME_CAPTURE_POST_ROLL_NOT_FLUSHED');
+    const capture = post.completed[0];
+    if (capture.frames.length !== 3 || capture.inputEvents.length !== 2 ||
+        capture.timeline[1].gateTrigger?.code !== 'ANTI_HIT_FAILURE' ||
+        capture.timeline[1].eventSeq !== antiHit.eventSeq) {
+      throw new Error('RUNTIME_CAPTURE_EVIDENCE_BINDING_INVALID');
+    }
+
+    const summary = {
+      schema: 'nyaninja/playwright-runtime-capture-proof/v1',
+      status: 'passed',
+      trigger: capture.trigger,
+      frameCount: capture.frameCount,
+      inputEventCount: capture.inputEventCount,
+      firstTick: capture.firstTick,
+      lastTick: capture.lastTick,
+      timeline: capture.timeline,
+      frameDigests: capture.frames.map(frame => ({
+        tick: frame.tick, timestampMs: frame.timestampMs, sha256: frame.sha256
+      })),
+      evidenceSha256: capture.evidenceSha256,
+      gateEventSeq: antiHit.eventSeq
+    };
+    await writeFile(resolve(OUTPUT_DIR, 'runtime-capture-proof.json'), JSON.stringify(summary, null, 2) + '\\n', 'utf8');
+    return summary;
+  } finally {
+    await context.close();
+  }
+}
 
 async function main() {
   const runId = 'browser-game-' + randomUUID();
@@ -211,6 +306,8 @@ async function main() {
       }
     }
 
+    const runtimeCapture = await runRuntimeCaptureProof({ browser, baseUrl });
+
     const packet = ({ id, checks, mutants }) => {
       const first = checks[0];
       return {
@@ -321,6 +418,7 @@ async function main() {
       blue: { status: 'candidate_repaired', runs: blue.length, stable: true },
       negativeControl: { status: 'blocked_as_expected', runs: goodMutants.length },
       verifierRatchet: ratchet,
+      runtimeCapture,
       exploitCapsule,
       changeReceipt,
       rawRuns: { red, blue, goodMutants, historicalChecks, historicalMutants, blindspotMutants }
@@ -336,6 +434,8 @@ async function main() {
       stableReplayPairs: 4,
       negativeControlRuns: goodMutants.length,
       ratchet: ratchet.status,
+      runtimeCaptureStatus: runtimeCapture.status,
+      runtimeCaptureSha256: runtimeCapture.evidenceSha256,
       exploitCapsuleSha256: exploitCapsule.capsuleSha256,
       changeReceiptSha256: changeReceipt.receiptSha256,
       proofSha256: proof.proofSha256,
