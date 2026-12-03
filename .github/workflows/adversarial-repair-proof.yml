@@ -1,0 +1,182 @@
+name: Adversarial model repair proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/adversarial-repair-proof.yml"
+      - "scripts/run-adversarial-repair-proof.mjs"
+      - "scripts/verify-adversarial-repair-proof.mjs"
+      - "scripts/promote-rollback-adversarial-repair-proof.mjs"
+      - "src/repair/bubblewrap-executor.mjs"
+      - "src/repair/ollama-model.mjs"
+      - "src/repair/repair-agent.mjs"
+      - "src/reality/experiment-001.mjs"
+      - "src/reality/experiment-001-repair-evaluator.mjs"
+      - "src/reality/exploit-capsule.mjs"
+      - "src/reality/repair-from-exploit.mjs"
+      - "src/reality/deterministic-world.mjs"
+      - "test/game-adversarial-evolution.test.mjs"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-adversarial-repair-proof-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  generate-and-sandbox:
+    name: Ollama-generated repair in isolated Linux sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned trusted baseline
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+
+      - name: Install and start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve >/tmp/ollama.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ollama.log
+          exit 1
+
+      - name: Pull coding model
+        env:
+          OLLAMA_MODEL: qwen2.5-coder:7b
+        run: ollama pull "$OLLAMA_MODEL"
+
+      - name: Generate exploit-driven repair candidate
+        env:
+          OLLAMA_MODEL: qwen2.5-coder:7b
+          OLLAMA_BASE_URL: http://127.0.0.1:11434
+        run: npm run repair:adversarial-proof
+
+      - name: Show Ollama diagnostics
+        if: always()
+        run: tail -n 100 /tmp/ollama.log || true
+
+      - name: Upload failed repair diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-repair-failure-diagnostics
+          path: artifacts/adversarial-repair-failure-diagnostics.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload model-generated candidate proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-repair-candidate
+          path: artifacts/adversarial-repair-candidate.json
+          if-no-files-found: error
+          retention-days: 7
+
+  independent-verification:
+    name: Independent verification in a fresh VM
+    needs: generate-and-sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned baseline and frozen evaluator
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+
+      - name: Download candidate proof
+        uses: actions/download-artifact@v4
+        with:
+          name: adversarial-repair-candidate
+          path: artifacts
+
+      - name: Reconstruct and independently verify exact patch
+        run: npm run repair:adversarial-verify -- artifacts/adversarial-repair-candidate.json
+
+      - name: Upload independent verification receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-repair-verification
+          path: artifacts/adversarial-repair-verification.json
+          if-no-files-found: error
+          retention-days: 7
+
+  git-promotion-and-rollback:
+    name: Git CAS promotion and exact rollback
+    needs: independent-verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned baseline
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+
+      - name: Download candidate proof
+        uses: actions/download-artifact@v4
+        with:
+          name: adversarial-repair-candidate
+          path: artifacts
+
+      - name: Download independent verification receipt
+        uses: actions/download-artifact@v4
+        with:
+          name: adversarial-repair-verification
+          path: artifacts
+
+      - name: Verify temporary Git CAS promotion and rollback
+        run: npm run repair:adversarial-promote-rollback -- artifacts/adversarial-repair-candidate.json artifacts/adversarial-repair-verification.json
+
+      - name: Upload complete proof receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-repair-final-proof
+          path: |
+            artifacts/adversarial-repair-candidate.json
+            artifacts/adversarial-repair-verification.json
+            artifacts/adversarial-repair-promotion-rollback.json
+          if-no-files-found: error
+          retention-days: 14
