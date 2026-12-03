@@ -12,8 +12,8 @@ function crc32(bytes) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 function validPath(name) {
-  if (typeof name !== 'string' || !name || name.includes('\\') || name.startsWith('/') || name.endsWith('/') ||
-      name.includes('\0') || /^[a-zA-Z]:/.test(name) || name.split('/').some(part => !part || part === '.' || part === '..')) {
+  if (typeof name !== 'string' || !name || name.includes('\\') || name.includes(':') || name.startsWith('/') || name.endsWith('/') ||
+      name.includes('\0') || /^[a-zA-Z]:/.test(name) || name.split('/').length > 8 || name.split('/').some(part => !part || part === '.' || part === '..' || part.endsWith('.') || part.endsWith(' ') || /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\\.|$)/i.test(part)) || name.normalize('NFC') !== name) {
     throw new Error('PROOF_ZIP_WRITE_PATH_INVALID');
   }
   return Buffer.from(name, 'utf8');
@@ -23,15 +23,21 @@ function validPath(name) {
 export function writeProofZip(entries) {
   if (!Array.isArray(entries) || entries.length < 1 || entries.length > 64) throw new Error('PROOF_ZIP_WRITE_ENTRY_COUNT_INVALID');
   const names = new Set();
+  const foldedNames = new Set();
   const localParts = [];
   const centralParts = [];
   let offset = 0;
+  let totalSize = 0;
   for (const entry of [...entries].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
     const name = validPath(entry.name);
-    if (names.has(entry.name)) throw new Error('PROOF_ZIP_WRITE_DUPLICATE_PATH');
+    const foldedName = entry.name.toLowerCase();
+    if (names.has(entry.name) || foldedNames.has(foldedName)) throw new Error('PROOF_ZIP_WRITE_DUPLICATE_PATH');
     names.add(entry.name);
+    foldedNames.add(foldedName);
     const data = Buffer.isBuffer(entry.data) ? entry.data : Buffer.from(entry.data);
     if (data.length > 8 * 1024 * 1024) throw new Error('PROOF_ZIP_WRITE_FILE_TOO_LARGE');
+    totalSize += data.length;
+    if (totalSize > 32 * 1024 * 1024) throw new Error('PROOF_ZIP_WRITE_TOTAL_SIZE_LIMIT');
     const deflated = deflateRawSync(data, { level: 9 });
     const method = deflated.length > 0 && data.length / deflated.length <= 100 ? 8 : 0;
     const compressed = method === 8 ? deflated : data;
