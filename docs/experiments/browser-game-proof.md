@@ -1,0 +1,52 @@
+# Browser Game Proof 001 — Cooldown Arena
+
+Status: **first real Playwright browser target and deterministic repair receipt; live model repair is not yet connected**.
+
+## Purpose
+
+This target closes the gap between the deterministic discrete arena and browser-executed game evidence. It is intentionally tiny: one Canvas, one Space-key attack, a 500 ms cooldown, and a frozen runtime contract.
+
+## Runtime contract
+
+The browser exposes `window.__NINJA_GAME__` with:
+
+- `reset(seed)` — reset the deterministic logical clock and state.
+- `step(input)` — apply a deterministic input and logical-time advance.
+- `getState()` — return a structured clone of the current state.
+
+The baseline intentionally writes a cooldown deadline but does not enforce it. Two Space presses at logical times 100 ms and 200 ms therefore produce two attacks inside one 500 ms cooldown window.
+
+## Browser proof
+
+Run:
+
+```sh
+npm install --no-save --package-lock=false playwright@1.65.2
+npx playwright install chromium
+npm run game:browser-proof
+```
+
+The runner launches Chromium and serves the actual target through a local HTTP server. It performs the following browser interactions on desktop and mobile viewports:
+
+1. Red reproduces the cooldown bypass twice and requires identical replay digests.
+2. Blue applies one exact-match candidate patch in memory; it does not edit the checked-in vulnerable fixture.
+3. Independent Playwright replays require one attack, not two, on both viewports and across two runs per viewport.
+4. An effective input-capture mutant must stop all attacks.
+5. A deliberately late/ineffective negative control demonstrates the V1 verifier blind spot; V2 must reject it.
+6. Source and built-page digests, replay digests, console errors and screenshot digests are recorded.
+7. The resulting source-bound evidence is passed through Game Skeptic and the verifier ratchet.
+
+The workflow is `.github/workflows/browser-game-proof.yml`. It uploads `artifacts/browser-game-proof.json` and screenshots even on failure when those artifacts exist.
+
+## Trust and claim boundaries
+
+- This is a real Chromium/Playwright execution of a browser game target, not a screenshot mock or a direct unit-test call.
+- The repair in this first proof is a deterministic exact-match fixture adapter. It is **not** a Qwen-generated patch and does not claim that `runRepairAgent` has repaired a browser game yet.
+- The Browser Run proof workflow is separate from the existing live-Qwen discrete-arena workflow.
+- The proof's Change Receipt is a browser-game-specific receipt, not a claim that the standard repository Change Capsule promotion path has accepted it.
+- A successful verifier ratchet is only `eligible_for_tcb_review`; it does not automatically promote a verifier.
+- The checked-in game remains intentionally vulnerable so Red can reproduce the exploit on every run. The verified candidate is served as a separate in-memory artifact and its digest is recorded.
+
+## Next integration gate
+
+Connect this exact Browser Run evaluator to the existing `runRepairAgent` + Bubblewrap candidate path so the model proposes the exact source patch, while the frozen Playwright evaluator independently launches Chromium against the candidate artifact. Keep the evaluator, workflow and target contract outside the model's write scope. Then run the same browser replay in a fresh verifier job and bind its receipt to the candidate source/artifact hashes before creating a standard Change Capsule.
