@@ -4,7 +4,7 @@ import { canonicalJson } from './journal.mjs';
 const MAX_TASKS = 24;
 const MAX_PARALLELISM = 4;
 const RISK = Object.freeze({ read: 0, write: 1, external: 2 });
-const TASK_ID = /^[a-z][a-z0-9_-]{1,63}$/;
+const TASK_ID = /^[a-z][a-z0-9_-]{0,63}$/;
 const CAPABILITY_ID = /^[a-z][a-z0-9._-]{1,63}$/;
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);

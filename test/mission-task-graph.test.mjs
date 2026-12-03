@@ -56,7 +56,7 @@ test('independent tasks can be selected in parallel within the configured cap', 
 test('dependent work unlocks only after dependency completion and independent verification', () => {
   const compiled = compile(plan([task('build', { dependsOn: ['research'] }), task('research')]));
   assert.deepEqual(selectReadyTasks(compiled), ['research']);
-  assert.deepEqual(deriveTaskReadiness(compiled, { research: { status: 'completed' } })[0],
+  assert.deepEqual(deriveTaskReadiness(compiled, { research: { status: 'completed' } }).find(item => item.taskId === 'build'),
     { taskId: 'build', status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:research' });
   assert.deepEqual(selectReadyTasks(compiled, {
     research: { status: 'completed', verification: { status: 'passed' } }
