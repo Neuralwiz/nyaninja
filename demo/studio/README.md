@@ -1,43 +1,29 @@
-# NyaNinja Studio — interactive concept demo
+# NyaNinja Studio
 
-This is an isolated, dependency-free product concept at `demo/studio/index.html`.
+The dependency-free Studio shell is served from demo/studio/index.html. It contains the live chat transport and project preview alongside product-concept surfaces. Some room, Reality/X-Ray and diff content remains illustrative.
 
-## Run locally
+## Connected behavior
 
-Open `index.html` in a modern browser, or serve the repository root with any static file server and visit `/demo/studio/`.
+- Chat submits to POST /api/chat and streams model output and status events.
+- The browser can attach a compressed screenshot by file picker, paste or drag-and-drop.
+- With durable Worker configuration, chat can inspect and mutate the current project workspace through hash-checked file tools.
+- A saved index.html can be loaded in the sandboxed preview iframe; local text assets resolve from the same project workspace.
+- Canvas screenshots and preview runtime exceptions can trigger one bounded visual-review turn.
+- Chat stream events carry sequence numbers. The client rejects gaps and lets the existing bounded reconciliation path inspect the saved workspace.
 
-## Interactions
+## Truth and security boundaries
 
-- The Game Room opens as a full-bleed, edge-to-edge scene.
-- Type requests into the floating Operator bar:
-  - "show me why the boss misses" → Reality Inspector
-  - "show code diff" → Code Inspector
-  - "show world" → World Studio
-  - "back to game" → fullscreen Game Room
-- Click the game scene or choose **Take Control** to hand input to the user.
-- Press `Esc` or `Ctrl/Cmd + K` to wake the Operator.
-- The room labels can also be used to explore the concept directly.
+- The preview screenshot bridge runs inside the project iframe. Treat its messages as diagnostics, not trusted evidence; an independent Playwright runner must capture authoritative browser evidence.
+- A Canvas screenshot is not a full-page screenshot and does not prove gameplay, accessibility, performance or correctness.
+- The preview is HTML execution with a restrictive CSP, not a general package/build environment. External network access is intentionally disabled.
+- Chat history is currently held in browser memory, not persisted as a durable Mission conversation.
+- The Mission Store and Runner Bridge have authenticated control-plane routes, but chat runs do not yet use Mission Store as their lifecycle owner.
+- Project IDs are browser-generated identifiers, not user authentication. The current preview endpoints do not establish a complete private multi-user ownership boundary. Do not put secrets in project files or use this preview as a confidential workspace.
+- There is no general build executor or automated Playwright/gameplay runner for arbitrary chat projects. The existing Browser Game Proof is a deterministic fixture workflow, not proof of a newly generated chat project.
+- Room navigation, demo game visuals, illustrative diff and Reality/X-Ray values must not be interpreted as live game telemetry or verified evidence.
 
-## Truth boundary
+## Local use
 
-This is a UI/interaction prototype. The game scene, command routing, code diff and evidence values are illustrative demo content. It does not call the NyaNinja Operator, write to the journal, execute code, capture a real game runtime, or produce Proof Receipts. In particular, the Reality view is explicitly demo data and must not be interpreted as verified evidence.
+Open index.html in a modern browser for the static shell. To exercise Worker-backed chat and preview, run the Worker with its required environment and Durable Object bindings and serve the Studio through the Worker asset route. A static file server alone cannot provide /api/chat or the project API.
 
-The demo is intentionally isolated from `src/core`, `src/runner`, and the proof pipeline. Product integration should follow only after the actual frontend/transport boundary and authoritative project/mission contracts are established.
-
-
-## Cloudflare preview
-
-The Studio is served as Worker Static Assets by the existing `nyaninja-repair-control` Worker. The same Worker keeps the authenticated `/v1/*` Repair Control API and the public `/health` endpoint; unmatched paths continue to return the API's 404 response.
-
-Preview deployment uses the Worker `workers.dev` hostname first. The `demo/studio/_headers` file marks preview pages as `noindex` and applies baseline browser security headers. The existing `ninja.cryptchat.chat` hostname is intentionally not changed. The NyaNinja custom domain should only be attached after the first preview has been deployed and checked.
-
-The Studio remains a design prototype: game state, Reality/X-Ray evidence, and room content are illustrative. A successful static-site deployment does not mean the Operator, model adapters, durable project journal, or real game runtime are production-integrated.
-
-For deployment, use the repository's `wrangler.jsonc` with Wrangler 4 and run:
-
-```sh
-npx wrangler@4 deploy --dry-run
-npx wrangler@4 deploy
-```
-
-The repository CI dry-run validates the Worker bundle and static asset manifest. Do not deploy while the required CI or Browser Game Proof workflows are failing or still running.
+The CI Worker dry-run validates bundling and the static asset manifest. It is not a deployment. Do not attach the production custom domain or claim production readiness until secrets, project ownership, Worker deployment, runner execution and independent verification have been tested end to end.
