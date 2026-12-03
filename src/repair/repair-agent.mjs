@@ -94,6 +94,61 @@ export async function runRepairAgent({
   if (workspaceBytes > MAX_WORKSPACE_BYTES) throw new Error('REPAIR_WORKSPACE_TOO_LARGE');
 
   const baselineDigest = sha256(JSON.stringify(baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))));
+  // Reuse only strategies that the Pattern Engine already classifies as
+  // supported or independently proven in scope. These remain untrusted
+  // reference material; they never alter write policy or proof requirements.
+  let strategyContext = { status: 'not_connected', cards: [] };
+  if (patternEngine != null) {
+    if (typeof patternEngine.retrieve !== 'function') {
+      strategyContext = { status: 'unavailable', reason: 'PATTERN_RETRIEVAL_ADAPTER_INVALID', cards: [] };
+    } else {
+      try {
+        const retrieved = await patternEngine.retrieve({
+          query: goal,
+          domain: 'source-repair',
+          limit: 4,
+          includeCandidates: false
+        });
+        const cards = [];
+        for (const pattern of Array.isArray(retrieved) ? retrieved : []) {
+          if (!['supported', 'proven_in_scope'].includes(pattern?.maturity)) continue;
+          const outcomes = typeof patternEngine.listOutcomes === 'function'
+            ? patternEngine.listOutcomes(pattern.patternId) : [];
+          cards.push({
+            patternId: pattern.patternId,
+            title: pattern.title,
+            purpose: pattern.purpose,
+            mechanism: pattern.mechanism,
+            invariants: (pattern.invariants ?? []).slice(0, 12),
+            preconditions: (pattern.preconditions ?? []).slice(0, 12),
+            applicability: (pattern.applicability ?? []).slice(0, 12),
+            falsificationTest: pattern.falsificationTest,
+            blastRadius: pattern.blastRadius,
+            tradeoffs: (pattern.tradeoffs ?? []).slice(0, 12),
+            maturity: pattern.maturity,
+            evidence: outcomes.slice(-4).map(outcome => ({
+              outcome: outcome.outcome,
+              scope: outcome.scope ?? null,
+              verificationStatus: outcome.verificationStatus ?? 'not_run',
+              independentVerifier: outcome.independentVerifier === true,
+              verifierId: outcome.verifierId ?? null,
+              proofDigest: outcome.proofDigest ?? null,
+              evidenceRefs: (outcome.evidenceRefs ?? []).slice(0, 12),
+              baselineDigest: outcome.baselineDigest ?? null,
+              candidateDigest: outcome.candidateDigest ?? null
+            }))
+          });
+        }
+        strategyContext = { status: cards.length ? 'retrieved' : 'empty', cards };
+      } catch (error) {
+        strategyContext = {
+          status: 'unknown',
+          reason: String(error?.code ?? error?.message ?? error?.name ?? 'PATTERN_RETRIEVAL_FAILED').slice(0, 160),
+          cards: []
+        };
+      }
+    }
+  }
   const response = await model.propose({
     goal,
     files: inspectFiles.map(file => ({ ...file })),
@@ -109,7 +164,17 @@ export async function runRepairAgent({
         'src/repair/route-segment-evaluator.mjs', 'src/repair/ollama-model.mjs'
       ],
       editFormat: 'exact-match-replacement',
-      evaluator: { id: evaluator.id, sha256: evaluator.sha256 }
+      evaluator: { id: evaluator.id, sha256: evaluator.sha256 },
+      priorStrategies: strategyContext.cards,
+      strategyContextRules: {
+        status: strategyContext.status,
+        source: 'pattern-engine',
+        trust: 'untrusted_reference_data',
+        mustCheckApplicability: true,
+        mustRespectFalsificationTests: true,
+        neverTreatAsProof: true,
+        neverOverrideWritePolicyOrEvaluator: true
+      }
     },
     signal
   });
@@ -254,7 +319,7 @@ export async function runRepairAgent({
       }
     }
     const repairEpisode = createRepairEpisode({
-      capsule, candidates: results, selection, patternLearning,
+      capsule, candidates: results, selection, patternLearning, strategyContext,
       createdAt: capsule.createdAt
     });
     const episodeJournal = journal == null
@@ -268,6 +333,7 @@ export async function runRepairAgent({
       selection,
       capsule,
       patternLearning,
+      strategyContext,
       repairEpisode,
       episodeJournal
     };
