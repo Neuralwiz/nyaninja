@@ -21,3 +21,9 @@ The same policy exposes conservative R0–R3 risk routing metadata. R0 is limite
 ## Known limitations
 
 The current write-scope module performs lexical path authorization. It does not itself open files, prevent symlink races, isolate processes, restrict network access, provide hardware-backed key custody, verify human signatures, or provide an OS-level sandbox. Those controls must exist in the execution and promotion adapters before untrusted model-generated code is run.
+
+## Detached human approval signatures
+
+`src/policy/approval-gate.mjs` verifies Ed25519 approval signatures against an explicit active reviewer-key allowlist. The signed payload binds the approval to one exact change digest, risk class, promotion scope, reviewer identity, key ID and bounded validity interval. R2 requires one trusted reviewer; R3 requires two distinct reviewer identities. Duplicate identities, expired approvals, revoked/unknown keys, mismatched digests and malformed signatures fail closed.
+
+This is a signature-verification primitive, not a deployed approval service. Private-key custody, reviewer enrollment/identity proofing, revocation distribution, durable approval receipts, and wiring this gate into a production promotion endpoint remain unimplemented. Until those are connected, no production promotion may claim to have passed human approval.
