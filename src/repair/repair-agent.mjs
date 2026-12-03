@@ -252,7 +252,7 @@ export async function runRepairAgent({
       });
     }
 
-    const selection = selectRepairCandidate(results);
+    const selection = selectRepairCandidate(results, { expectedEvaluatorSha256: evaluator.sha256 });
     const selected = selection.selectedCandidate;
     const capsule = createChangeCapsule({
       runId: randomUUID(),
