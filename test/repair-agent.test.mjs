@@ -390,3 +390,22 @@ test('failed candidates trigger a bounded same-evaluator baseline diagnostic and
     assert.equal(verifyChangeCapsule(result.capsule), true);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('repair agent never exposes credential files to the model snapshot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-secret-path-test-'));
+  try {
+    await mkdir(join(root, 'config'), { recursive: true });
+    await writeFile(join(root, 'config', 'credentials.json'), '{"token":"must-not-be-read"}');
+    await assert.rejects(runRepairAgent({
+      goal: 'Inspect project configuration safely',
+      projectRoot: root,
+      inspectPaths: ['config/credentials.json'],
+      workspacePaths: ['config/credentials.json'],
+      writablePaths: ['src'],
+      evaluator: { id: 'e', sha256: sha('e') },
+      model: { propose: async () => ({ candidates: [] }) },
+      executor: { evaluate: async () => ({}) }
+    }), /REPAIR_SENSITIVE_PATH_DENIED/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
