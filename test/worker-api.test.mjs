@@ -793,3 +793,52 @@ test('project preview resolves relative source files from the same persistent wo
   assert.equal(await result.text(), '<main>game</main>');
   assert.equal(calls.find(call => call[0] === 'readWorkspaceFile')[1].path, 'src/game.js');
 });
+
+
+test('chat persists agent run start and receipt summary into the same durable mission stream', async () => {
+  const originalFetch = globalThis.fetch;
+  const missionEvents = [
+    { type: 'mission.accepted', payload: { goal: 'Create a small game.' } },
+    { type: 'mission.understanding_started', payload: {} }
+  ];
+  const missionId = 'studio-run-lifecycle';
+  const missionStub = {
+    ...stub,
+    async getMission() { return { missionId, projectId: 'f'.repeat(32), state: 'understanding' }; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async appendMissionEvent(command) {
+      missionEvents.push({ type: command.type, payload: command.payload });
+      return { created: true, event: { seq: missionEvents.length }, mission: { missionId, state: 'understanding' } };
+    },
+    async getWorkspaceSnapshot() { return { revision: 0, fileCount: 0, files: [] }; }
+  };
+  globalThis.fetch = async () => new Response(
+    'data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'I can outline the first playable slice.' }] }]
+    } }) + '\\n\\n',
+    { headers: { 'content-type': 'text/event-stream' } }
+  );
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.98' },
+      body: JSON.stringify({ message: 'Outline the game.', projectId: 'f'.repeat(32), missionId, webSearch: false })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const reader = response.body.getReader();
+    const chunks = [];
+    while (true) { const { done, value } = await reader.read(); if (done) break; chunks.push(new TextDecoder().decode(value)); }
+    const streamText = chunks.join('');
+    assert.match(streamText, /missionRunPersisted/);
+    const started = missionEvents.find(event => event.type === 'mission.agent_run_started');
+    const completed = missionEvents.find(event => event.type === 'mission.agent_run_completed');
+    assert.equal(started.payload.runId, completed.payload.runId);
+    assert.equal(completed.payload.status, 'completed');
+    assert.equal(completed.payload.receiptCount, 0);
+    assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
+  } finally { globalThis.fetch = originalFetch; }
+});

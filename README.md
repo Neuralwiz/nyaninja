@@ -44,6 +44,10 @@ This closes the durable project-revision handoff contract, not the full executio
 
 This is a Worker-backed chat agent at the code level, not proof of a deployed production service. When XAI_API_KEY, RECEIPT_SIGNING_KEY_CONFIGURED, the project Durable Object binding and the required signing configuration are present, /api/chat uses Grok through the Responses API and composes the Operator journal, idempotency and project-file tools over the same project Durable Object. Without that durable configuration, the route deliberately falls back to an ephemeral runtime without project-file tools. The model-driven repair and Bubblewrap pipeline remains a separate proof/adapter path; it is not automatically invoked by ordinary chat requests.
 
+## Durable chat-run audit linkage (implemented)
+
+Each durable chat turn now appends agent-run start and completion events to the same project Mission stream used for user messages and assistant responses. Completion binds the run ID, terminal agent status, receipt count and SHA-256 digest of a bounded receipt identity/status summary. The Mission projection exposes the latest run summary without changing the mission's execution state. This is durable traceability of the chat agent run; it does not mark a project built, gameplay-tested or independently verified.
+
 ## Mission lifecycle foundation (implemented)
 
 - Pure, deterministic mission projection reducer with strict state transitions.

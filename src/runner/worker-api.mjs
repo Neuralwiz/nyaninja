@@ -334,6 +334,24 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   }
   return { missionId, history: missionHistoryFromEvents(priorEvents) };
 }
+async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, type, payload }) {
+  return projectCoordinator.appendMissionEvent({
+    projectId, missionId, type,
+    actor: { kind: 'operator', id: 'studio-chat' },
+    correlationId: missionId, causationId: runId,
+    idempotencyKey: type + ':' + runId, payload
+  });
+}
+
+function chatReceiptDigest(receipts) {
+  const summary = (Array.isArray(receipts) ? receipts : []).map(receipt => ({
+    id: receipt?.id ?? null, seq: receipt?.seq ?? null,
+    kind: receipt?.kind ?? null, name: receipt?.name ?? null,
+    status: receipt?.status ?? null, hash: receipt?.hash ?? null
+  }));
+  return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
+}
+
 async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
@@ -505,6 +523,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
       ]
     }] : [])
   ];
+  let missionRunStarted = false;
+  if (projectCoordinator && missionId) {
+    try {
+      await appendChatMissionEvent(projectCoordinator, {
+        projectId, missionId, runId, type: 'mission.agent_run_started', payload: { runId }
+      });
+      missionRunStarted = true;
+      emit({ type: 'mission.agent_run_started', missionId, runId });
+    } catch (error) {
+      emit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
+    }
+  }
   const result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
@@ -518,6 +548,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
     policy: runPolicy({ maxSteps: 12, maxToolCalls: 24, maxCallsPerStep: 2, maxRunMs: 240_000, modelTimeoutMs: 45_000, toolTimeoutMs: 20_000, maxToolInputChars: 56_000 }),
     onEvent: emit, signal
   });
+  let missionRunPersisted = false;
+  if (projectCoordinator && missionId && missionRunStarted) {
+    try {
+      await appendChatMissionEvent(projectCoordinator, {
+        projectId, missionId, runId, type: 'mission.agent_run_completed',
+        payload: {
+          runId, status: result.status,
+          receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
+          receiptDigest: chatReceiptDigest(result.receipts)
+        }
+      });
+      missionRunPersisted = true;
+      emit({ type: 'mission.agent_run_completed', missionId, runId, status: result.status });
+    } catch (error) {
+      emit({ type: 'mission.audit_persist_failed', event: 'agent_run_completed', reason: String(error?.message ?? 'unknown').slice(0, 120) });
+    }
+  }
   let missionResponsePersisted = false;
   if (projectCoordinator && missionId && typeof result.answer === 'string' &&
       ['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked'].includes(result.status)) {
@@ -547,6 +594,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
     runId,
     missionId,
     missionResponsePersisted,
+    missionRunPersisted,
     projectId,
     workspaceRevision: workspaceSnapshot?.revision ?? null,
     hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true

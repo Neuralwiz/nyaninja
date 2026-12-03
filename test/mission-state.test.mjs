@@ -202,3 +202,38 @@ test('execution cannot start without the exact committed plan digest', () => {
   m = apply(m, 'mission.execution_started', { planDigest: m.planDigest });
   assert.equal(m.state, 'executing');
 });
+
+
+test('chat agent run lifecycle is recorded without pretending the mission was executed or verified', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'chat-run-42' });
+  assert.equal(m.state, 'understanding');
+  assert.equal(m.agentRunCount, 1);
+  assert.deepEqual(m.lastAgentRun, {
+    runId: 'chat-run-42', status: 'running', receiptCount: 0, receiptDigest: null
+  });
+  m = apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-42', status: 'completed_with_caveat',
+    receiptCount: 3, receiptDigest: 'a'.repeat(64)
+  });
+  assert.equal(m.state, 'understanding');
+  assert.equal(m.agentRunCount, 1);
+  assert.deepEqual(m.lastAgentRun, {
+    runId: 'chat-run-42', status: 'completed_with_caveat',
+    receiptCount: 3, receiptDigest: 'a'.repeat(64)
+  });
+});
+
+test('agent run completion rejects invalid receipt evidence and unrecognized status', () => {
+  const m = apply(apply(start(), 'mission.understanding_started'), 'mission.agent_run_started', { runId: 'chat-run-43' });
+  assert.throws(() => apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-43', status: 'verified', receiptCount: 0, receiptDigest: 'a'.repeat(64)
+  }), /MISSION_AGENT_RUN_STATUS_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-43', status: 'failed', receiptCount: -1, receiptDigest: 'a'.repeat(64)
+  }), /MISSION_AGENT_RUN_RECEIPT_COUNT_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-43', status: 'failed', receiptCount: 0, receiptDigest: 'bad'
+  }), /MISSION_AGENT_RUN_RECEIPT_DIGEST_INVALID/);
+});

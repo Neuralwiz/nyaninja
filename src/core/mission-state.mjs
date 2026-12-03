@@ -18,7 +18,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -71,6 +71,8 @@ export function reduceMission(current, event) {
       updatedAt: event.occurredAt,
       messageCount: 0,
       responseCount: 0,
+      agentRunCount: 0,
+      lastAgentRun: null,
       checkpointId: null,
       compiledPlan: null,
       planDigest: null,
@@ -91,6 +93,8 @@ export function reduceMission(current, event) {
   let waitingReason = current.waitingReason;
   let messageCount = current.messageCount;
   let responseCount = current.responseCount ?? 0;
+  let agentRunCount = current.agentRunCount ?? 0;
+  let lastAgentRun = current.lastAgentRun ?? null;
   let checkpointId = current.checkpointId;
   let compiledPlan = current.compiledPlan ?? null;
   let planDigest = current.planDigest ?? null;
@@ -224,6 +228,27 @@ export function reduceMission(current, event) {
       }
       responseCount += 1;
       break;
+    case 'mission.agent_run_started': {
+      const runId = requirePayloadString(payload, 'runId', 160);
+      agentRunCount += 1;
+      lastAgentRun = { runId, status: 'running', receiptCount: 0, receiptDigest: null };
+      break;
+    }
+    case 'mission.agent_run_completed': {
+      const runId = requirePayloadString(payload, 'runId', 160);
+      const status = requirePayloadString(payload, 'status', 64);
+      if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked', 'failed', 'cancelled'].includes(status)) {
+        fail('MISSION_AGENT_RUN_STATUS_INVALID');
+      }
+      if (!Number.isSafeInteger(payload.receiptCount) || payload.receiptCount < 0 || payload.receiptCount > 1000) {
+        fail('MISSION_AGENT_RUN_RECEIPT_COUNT_INVALID');
+      }
+      if (typeof payload.receiptDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.receiptDigest)) {
+        fail('MISSION_AGENT_RUN_RECEIPT_DIGEST_INVALID');
+      }
+      lastAgentRun = { runId, status, receiptCount: payload.receiptCount, receiptDigest: payload.receiptDigest };
+      break;
+    }
     case 'mission.checkpoint_saved':
       if (!ACTIVE.has(state) && state !== 'paused') fail('MISSION_TRANSITION_DENIED');
       checkpointId = requirePayloadString(payload, 'checkpointId', 256);
@@ -242,6 +267,8 @@ export function reduceMission(current, event) {
     updatedAt: event.occurredAt,
     messageCount,
     responseCount,
+    agentRunCount,
+    lastAgentRun,
     checkpointId,
     compiledPlan,
     planDigest,
