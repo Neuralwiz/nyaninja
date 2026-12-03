@@ -461,3 +461,30 @@ test('public chat rejects malformed screenshot data before making a paid request
     assert.equal(called, false);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test('public chat automatically recovers a transient provider outage and clears partial output', async () => {
+ const originalFetch=globalThis.fetch;let callsToXai=0;
+ globalThis.fetch=async()=>{
+  callsToXai++;
+  if(callsToXai===1)return new Response('temporary upstream failure',{status:502});
+  return new Response([
+   'data: '+JSON.stringify({type:'response.output_text.delta',delta:'Recovered answer.'})+'\\n\\n',
+   'data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',output:[{type:'message',content:[{type:'output_text',text:'Recovered answer.'}]}]}})+'\\n\\n'
+  ].join(''),{headers:{'content-type':'text/event-stream'}});
+ };
+ try{
+  const chatEnv={...env,XAI_API_KEY:'xai-test-secret'};
+  const req=new Request('https://repair.example/api/chat',{
+   method:'POST',headers:{'content-type':'application/json','cf-connecting-ip':'198.51.100.91'},
+   body:JSON.stringify({message:'Continue despite a temporary provider outage.',history:[],webSearch:false})
+  });
+  const result=await handleRepairControlRequest(req,chatEnv);
+  const stream=await result.text();
+  assert.equal(callsToXai,2);
+  assert.match(stream,/event: reset/);
+  assert.match(stream,/Tillfälligt avbrott/);
+  assert.match(stream,/Recovered answer/);
+  assert.match(stream,/"status":"completed"/);
+ }finally{globalThis.fetch=originalFetch;}
+});
