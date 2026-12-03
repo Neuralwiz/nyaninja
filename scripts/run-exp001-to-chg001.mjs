@@ -31,7 +31,33 @@ async function main() {
   process.stdout.write('EXP001_VERIFIED: ' + experiment.exploitCapsule.capsuleSha256 + '\n');
 
   const evaluatorPath = resolve(ROOT, 'src/reality/experiment-001-repair-evaluator.mjs');
-  const model = createOllamaRepairModel({
+  const fixtureModel = {
+    provider: 'deterministic-fixture',
+    model: 'experiment-001-known-safe-patch',
+    async propose({ files }) {
+      const sourceFile = files.find(file => file.path === 'src/reality/deterministic-world.mjs');
+      if (!sourceFile) throw new Error('EXP001_FIXTURE_SOURCE_NOT_FOUND');
+      return { candidates: [{
+        id: 'exp001-reference-safe-fix',
+        hypothesis: 'Consume the oil source after its first successful edge-triggered ignition.',
+        edits: [
+          {
+            path: 'src/reality/deterministic-world.mjs',
+            expectedSha256: sourceFile.sha256,
+            find: "state.config.ignitionRule === 'edge-triggered' && !fireActive",
+            replace: "state.config.ignitionRule === 'edge-triggered' && !fireActive && !state.arena.oilConsumed"
+          },
+          {
+            path: 'src/reality/deterministic-world.mjs',
+            expectedSha256: sourceFile.sha256,
+            find: "if (state.config.ignitionRule === 'single-use') state.arena.oilConsumed = true;",
+            replace: "if (state.config.ignitionRule === 'single-use' || state.config.ignitionRule === 'edge-triggered') state.arena.oilConsumed = true;"
+          }
+        ]
+      }] };
+    }
+  };
+  const model = process.env.NYANINJA_MODEL_MODE === 'fixture' ? fixtureModel : createOllamaRepairModel({
     baseUrl: process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434',
     model: process.env.OLLAMA_MODEL ?? 'qwen2.5-coder:7b',
     timeoutMs: 300_000,
