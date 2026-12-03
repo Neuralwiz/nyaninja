@@ -324,7 +324,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
 
   return Object.freeze({
     recordObservation, createPattern, linkPatterns, recordOutcome, proposeEvolution, compose, retrieve, discover,
-    getPattern, recordChallenge, setPromotionEligibility, hydrate, listObservations: () => clone([...observations.values()]),
+    getPattern, recordChallenge, setPromotionEligibility, hydrate, listObservations: () => clone([...observations.values()]), listLineage: () => clone(links),
     listOutcomes: patternId => clone(outcomes.get(patternId) ?? []),
     listChallenges: patternId => clone(challenges.filter(x => !patternId || x.patternId === patternId))
   });
