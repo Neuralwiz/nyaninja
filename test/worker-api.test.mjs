@@ -557,15 +557,15 @@ test('chat writes generated source into the durable workspace with a live saved 
               path: 'index.html', content: '<canvas id="game"></canvas>', mode: 'create', expectedSha256: null
             })
           }]
-        } }) + '\\n\\n'
+        } }) + '\n\n'
       ].join(''), { headers: { 'content-type': 'text/event-stream' } });
     }
     return new Response([
-      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'The game source is saved in your project.' }) + '\\n\\n',
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'The game source is saved in your project.' }) + '\n\n',
       'data: ' + JSON.stringify({ type: 'response.completed', response: {
         model: 'grok-4.7',
         output: [{ type: 'message', content: [{ type: 'output_text', text: 'The game source is saved in your project.' }] }]
-      } }) + '\\n\\n'
+      } }) + '\n\n'
     ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   };
   calls.length = 0; journalRows.clear(); idempotencyRows.clear();
