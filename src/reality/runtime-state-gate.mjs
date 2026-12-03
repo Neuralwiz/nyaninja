@@ -55,7 +55,7 @@ export function createRuntimeStateGate({
 
   return Object.freeze({
     recordInputEvent({ tick, timestampMs, type, code = null, value = null } = {}) {
-      if (!Number.isSafeInteger(tick) || tick < lastTick ||
+      if (!Number.isSafeInteger(tick) || tick < 0 || tick < lastTick ||
           !Number.isFinite(timestampMs) || timestampMs < lastTimestampMs ||
           typeof type !== 'string' || !type.trim() || type.length > 80 ||
           (code != null && (typeof code !== 'string' || code.length > 80)) ||
