@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
 import {isPlainObject} from './tool-registry.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -92,13 +92,21 @@ export async function runAgent({
    let prior=await idempotency.get(key);
    if(prior) {
     if(prior.status==='started') {
-     // A previous process may have died after the side effect began. Persist ambiguity;
-     // never infer that the tool did not run and never replay it automatically.
-     await idempotency.update(key,{...prior,status:'unknown',recoveryReason:'PRIOR_EXECUTION_OUTCOME_UNKNOWN'});
-     prior=await idempotency.get(key)??{...prior,status:'unknown'};
+     const leaseExpiry=Date.parse(prior.leaseExpiresAt??'');
+     if(Number.isFinite(leaseExpiry)&&leaseExpiry>now()) {
+      // Another execution may still own the bounded tool lease. Do not steal it or replay.
+      prior={...prior,status:'in_progress'};
+     } else {
+      // The persisted execution lease expired without a terminal receipt: reconcile as unknown.
+      await idempotency.update(key,{
+       ...prior,status:'unknown',recoveryReason:'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN'
+      });
+      prior=await idempotency.get(key)??{...prior,status:'unknown'};
+     }
     }
     const priorReceiptStatus={
      completed:'duplicate',
+     in_progress:'in_progress',
      unknown:'unknown',
      pending_approval:'awaiting_approval',
      blocked:'blocked',
@@ -121,18 +129,24 @@ export async function runAgent({
     continue;
    }
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
-   await idempotency.create(key,{status:'started',tool:tool.name,arguments:call.arguments});
-   const toolStartedAt=new Date(now()).toISOString(),controller=new AbortController(); let timer;
+   const executionId=randomUUID();
+   const toolStartedAt=new Date(now()).toISOString();
+   await idempotency.create(key,{
+    status:'started',executionId,startedAt:toolStartedAt,
+    leaseExpiresAt:new Date(now()+policy.toolTimeoutMs+5000).toISOString(),
+    tool:tool.name,arguments:call.arguments
+   });
+   const controller=new AbortController(); let timer;
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal}));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('TOOL_TIMEOUT_UNKNOWN'));},policy.toolTimeoutMs);});
    try {
     const output=await Promise.race([execution,timed]); clearTimeout(timer);
-    await idempotency.update(key,{status:'completed',tool:tool.name,arguments:call.arguments,output});
+    await idempotency.update(key,{status:'completed',executionId,tool:tool.name,arguments:call.arguments,output});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output,startedAt:toolStartedAt});
     messages.push({role:'tool',name:tool.name,content:bounded({output,receipt:receipt.id})});
    } catch(error) {
     clearTimeout(timer); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':'failed';
-    await idempotency.update(key,{status,tool:tool.name,arguments:call.arguments});
+    await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:String(error?.message||error).slice(0,500),idempotencyKey:key},startedAt:toolStartedAt});
     messages.push({role:'tool',name:tool.name,content:bounded({status,receipt:receipt.id})});
    }
