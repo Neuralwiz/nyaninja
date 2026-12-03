@@ -48,3 +48,13 @@ test('primary chat stream renders a browser handoff instead of silently dropping
   assert.match(firstStream, /onHandoff:payload=>renderBrowserHandoff\(assistant,payload\)/);
   assert.match(html, /liveUrl\.origin!=="https:\/\/live\.browser\.run"/);
 });
+
+
+test('Linux workspace snapshots are restored after the container stops and refreshed after commands', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  assert.match(source, /TERMINAL_SNAPSHOT_KEY/);
+  assert.match(source, /containerSnapshot: \{ id: snapshotId \}/);
+  assert.match(source, /snapshotContainer\(\{ name: "nyaninja-workspace" \}\)/);
+  assert.match(source, /workspacePersistence = "durable"/);
+  assert.match(source, /workspacePersistence = "snapshot_failed"/);
+});

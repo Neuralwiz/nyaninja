@@ -5,6 +5,7 @@ import { browserTool } from "agents/browser/ai-sdk";
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const BROWSER_KEEP_ALIVE_MS = 20 * 60 * 1000;
+const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
 const DEFAULT_TERMINAL_TIMEOUT_SECONDS = 120;
 const MAX_TERMINAL_TIMEOUT_SECONDS = 300;
 const decoder = new TextDecoder();
@@ -47,11 +48,19 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
 
     if (!container.running) {
-      await container.start({
-        image: "cloudflare/debian-trixie",
+      const snapshotId = await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY);
+      const startup = {
         entrypoint: ["sleep", "infinity"],
         enableInternet: true
-      });
+      };
+      if (typeof snapshotId === "string" && snapshotId) {
+        await container.start({ ...startup, containerSnapshot: { id: snapshotId } });
+      } else {
+        await container.start({
+          ...startup,
+          image: "cloudflare/debian-trixie"
+        });
+      }
     }
     await container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS);
 
@@ -60,10 +69,19 @@ export class NyaNinjaExecutionAgent extends Agent {
       "bash", "-lc", command
     ], { cwd, signal });
     const output = await process.output();
+    let workspacePersistence = "unknown";
+    try {
+      const snapshot = await container.snapshotContainer({ name: "nyaninja-workspace" });
+      await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, snapshot.id);
+      workspacePersistence = "durable";
+    } catch {
+      workspacePersistence = "snapshot_failed";
+    }
     return {
       success: output.exitCode === 0,
       exitCode: output.exitCode,
       cwd,
+      workspacePersistence,
       stdout: decoder.decode(output.stdout).slice(-MAX_TERMINAL_OUTPUT_CHARS),
       stderr: decoder.decode(output.stderr).slice(-MAX_TERMINAL_OUTPUT_CHARS)
     };
