@@ -10,7 +10,7 @@ test('failure fingerprints are deterministic and ignore candidate identifiers an
     status: 'no_candidate',
     candidates: [{
       id: 'model-preferred',
-      patchSha256: patchA,
+      patchSha256: patchB,
       files: [{ path: 'src/route.mjs' }],
       eligible: false,
       evaluation: {
@@ -37,6 +37,8 @@ test('failure fingerprints are deterministic and ignore candidate identifiers an
   assert.equal(first.schema, FAILURE_INTELLIGENCE_SCHEMA);
   assert.equal(first.fingerprint, second.fingerprint);
   assert.deepEqual(first.families, ['project_test_regression']);
+  assert.notDeepEqual(first.candidatePatchDigests, second.candidatePatchDigests);
+  assert.equal(first.fingerprint, second.fingerprint, 'different patch artifacts with the same observed failure should share a failure fingerprint');
 });
 
 test('holdout regression produces an unconfirmed hypothesis and a falsifiable reproduction experiment', () => {
