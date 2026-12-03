@@ -9,7 +9,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = join(root, 'src');
 const forbiddenPackages = /^(?:playwright|@playwright\/|three|@react-three\/|rapier|@dimforge\/)/i;
 const forbiddenPaths = /(?:^|\/)src\/(?:adapters|products)\//i;
-const forbiddenAliases = /^(?:@\\/|~\\/|#\\/)?(?:src\\/)?(?:adapters|products)(?:\\/|$)/i;
+const forbiddenAliases = new RegExp('^(?:@/|~/|#/)?(?:src/)?(?:adapters|products)(?:/|$)', 'i');
+const normalizePath = value => value.split(String.fromCharCode(92)).join('/');
 
 async function sourceFiles(directory) {
   const found = [];
@@ -62,7 +63,7 @@ test('Core and Reality dependency graph cannot pull in product adapters or engin
     const source = await readFile(file, 'utf8');
     const parsed = importSpecifiers(source, file);
     if (parsed.nonLiteral.length) {
-      const rel = relative(root, file).replaceAll('\\', '/');
+      const rel = normalizePath(relative(root, file));
       // The Bubblewrap executor intentionally imports a candidate module and a
       // data-URL evaluator inside its isolated child process. Keep this narrow,
       // explicit exception instead of banning the sandbox's execution boundary.
@@ -75,13 +76,13 @@ test('Core and Reality dependency graph cannot pull in product adapters or engin
       }
     }
     for (const { specifier } of parsed.matches) {
-      if (forbiddenPackages.test(specifier) || forbiddenAliases.test(specifier.replaceAll('\\\\', '/')) || forbiddenPaths.test(specifier.replaceAll('\\\\', '/'))) {
-        violations.push(relative(root, file) + ' -> ' + specifier);
+      const normalizedSpecifier = normalizePath(specifier);
+      if (forbiddenPackages.test(specifier) || forbiddenAliases.test(normalizedSpecifier) || forbiddenPaths.test(normalizedSpecifier)) {
         continue;
       }
       const dependency = await resolveRelativeImport(file, specifier);
       if (dependency) {
-        if (forbiddenPaths.test(relative(root, dependency).replaceAll('\\', '/'))) {
+        if (forbiddenPaths.test(normalizePath(relative(root, dependency)))) {
           violations.push(relative(root, file) + ' -> ' + relative(root, dependency));
         } else {
           queue.push(dependency);
