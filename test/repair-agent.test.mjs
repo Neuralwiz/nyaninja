@@ -378,6 +378,8 @@ test('failed candidates trigger a bounded same-evaluator baseline diagnostic and
     assert.equal(result.baselineDiagnostic.evaluatorTrusted, true);
     assert.equal(result.capsule.environment.baselineDiagnostic.testsPassed, true);
     assert.equal(result.capsule.environment.baselineDiagnostic.evaluatorSha256, evaluatorSha);
+    assert.equal(result.repairEpisode.baselineDiagnostic.status, 'completed');
+    assert.equal(result.repairEpisode.baselineDiagnostic.testsPassed, true);
     assert.equal(verifyChangeCapsule(result.capsule), true);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
