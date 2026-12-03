@@ -246,6 +246,7 @@ export async function runRepairAgent({
           id, hypothesis: String(candidate?.hypothesis ?? ''), eligible: false,
           reason: applied.reason, writeAuthorization: applied.authorization
         });
+        emit({ type: 'repair.candidate_rejected', candidateId: id, reason: applied.reason });
         continue;
       }
 
@@ -274,6 +275,7 @@ export async function runRepairAgent({
           reason: 'DUPLICATE_PATCH',
           duplicateOf
         });
+        emit({ type: 'repair.candidate_skipped', candidateId: id, reason: 'DUPLICATE_PATCH', duplicateOf });
         continue;
       }
       evaluatedPatchDigests.set(patchSha256, id);
@@ -328,6 +330,7 @@ export async function runRepairAgent({
         },
         eligible: passed
       });
+      emit({ type: 'repair.candidate_finished', candidateId: id, eligible: passed, evaluationStatus: evaluation?.status ?? 'not_run', errorCode: evaluation?.errorCode ?? null });
     }
 
     const selection = selectRepairCandidate(results, { expectedEvaluatorSha256: evaluator.sha256 });
@@ -337,6 +340,7 @@ export async function runRepairAgent({
     if (!selected && results.some(candidate => candidate.evaluation && candidate.evaluation.status !== 'not_run')) {
       // Run the unchanged snapshot through the same pinned executor/evaluator.
       // This is a bounded differential diagnostic, not a model-authored command.
+      emit({ type: 'repair.baseline_diagnostic_started' });
       const baselineWorkspace = join(tempRoot, '.diagnostics', 'baseline');
       for (const file of baselineFiles) {
         const destination = resolve(baselineWorkspace, file.path);
@@ -357,11 +361,13 @@ export async function runRepairAgent({
           signal
         });
         baselineDiagnostic = summarizeBaselineDiagnostic(evaluation, evaluator.sha256, baselineDigest);
+        emit({ type: 'repair.baseline_diagnostic_completed', status: baselineDiagnostic.status, testsPassed: baselineDiagnostic.testsPassed, errorCode: baselineDiagnostic.errorCode });
       } catch (error) {
         baselineDiagnostic = summarizeBaselineDiagnostic({
           status: 'unknown',
           errorCode: String(error?.code ?? error?.message ?? error?.name ?? 'BASELINE_DIAGNOSTIC_FAILED').slice(0, 160)
         }, evaluator.sha256, baselineDigest);
+        emit({ type: 'repair.baseline_diagnostic_completed', status: baselineDiagnostic.status, testsPassed: false, errorCode: baselineDiagnostic.errorCode });
       }
     }
     emit({ type: 'repair.capsule_started' });
