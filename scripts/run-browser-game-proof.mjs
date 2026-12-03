@@ -158,7 +158,9 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
         collisionCount: second.xray.snapshot.collisionEvents.length,
         snapshotSha256: second.xray.snapshot.snapshotSha256,
         overlaySha256: second.xray.overlay.overlaySha256,
-        capturedOverlayFrameSha256: capture.frames.find(frame => frame.tick === 2)?.sha256
+        capturedOverlayFrameSha256: capture.frames.find(frame => frame.tick === 2)?.sha256,
+        snapshot: second.xray.snapshot,
+        overlay: second.xray.overlay
       },
       ledgerEvidenceId: ledgerEntry.evidence.evidenceId,
       ledgerReceiptId: ledgerEntry.receipt.id,
