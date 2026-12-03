@@ -133,7 +133,7 @@ These properties are covered by `test/failure-intelligence.test.mjs` and the rep
 
 ## 5. Hypothesis and experiment selection
 
-The first deterministic diagnostic templates are implemented in `analyzeRepairFailure`. For each observed failure family they emit an unconfirmed hypothesis, supporting signal codes, an experiment with expected-if-true/expected-if-false observations, and a risk label. The repair loop passes this record to the next model attempt as untrusted context. It does not execute the suggested experiment automatically yet.
+The deterministic experiment selector is implemented in `src/repair/experiment-planner.mjs` and connected to `runRepairAgentLoop`. It ranks falsifiability, evidence support and risk with stable tie-breaking, skips experiment kinds already present in an explicit attempt history, and returns `inconclusive` when no valid untried diagnostic remains. The selected plan is passed to the next model attempt as untrusted structured context. It is explicitly marked `planned_not_run`: no trusted diagnostic-execution adapter exists yet, so the planner does not claim that a diagnostic ran.
 
 Do not ask the model to “try again” with an unstructured dump of prior logs. Give it a bounded diagnostic task.
 
@@ -405,9 +405,11 @@ Files:
 
 Acceptance:
 - at least two competing hypotheses in a seeded task;
-- selected experiment distinguishes them;
-- planner can return inconclusive;
-- no duplicate uninformative retries.
+- selected plan is deterministic and falsifiable;
+- risk ordering and tie-breaking are covered by tests;
+- planner can return inconclusive when no valid untried plan remains;
+- retry prompt receives the selected plan with an explicit `planned_not_run` status;
+- no execution or PASS claim is made until a trusted diagnostic adapter is implemented and independently tested.
 
 ### Slice F — Gauntlet and ablation
 
