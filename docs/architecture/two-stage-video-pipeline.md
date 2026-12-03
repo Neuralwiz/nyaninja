@@ -18,7 +18,7 @@ A burst with fewer than two decoded frames is retained as a manifest but marked 
 
 ## Trust and clock semantics
 
-The adapter's declared capability is checked, but remains an unverified self-declaration until Core-owned boundary probes establish host isolation, read-only input visibility and network denial. Decoder PTS is kept separate from runtime ticks. No runtime tick is synthesized by this pipeline.
+The adapter opens the source once with `O_NOFOLLOW`, validates metadata and reads bytes through that same file descriptor, then digest-checks a private copy before mounting it read-only. This avoids a final-component symlink swap between path validation and reading. The adapter's declared capability is checked, but remains an unverified self-declaration until Core-owned boundary probes establish host isolation, read-only input visibility and network denial. Decoder PTS is kept separate from runtime ticks. No runtime tick is synthesized by this pipeline.
 
 The orchestrator performs zero model calls. VLM Evidence Packets are deliberately downstream of deterministic capture and are not implemented here.
 
