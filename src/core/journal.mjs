@@ -3,8 +3,24 @@ export const JOURNAL_SCHEMA='nyaninja/run-journal/v1';
 const sha256=value=>createHash('sha256').update(value).digest('hex');
 export function canonicalJson(value) {
  if(Array.isArray(value)) return '['+value.map(canonicalJson).join(',')+']';
- if(value&&typeof value==='object') return '{'+Object.keys(value).sort().map(k=>JSON.stringify(k)+':'+canonicalJson(value[k])).join(',')+'}';
+ if(value&&typeof value==='object') return '{'+Object.keys(value).filter(k=>value[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+canonicalJson(value[k])).join(',')+'}';
  return JSON.stringify(value??null);
+}
+function assertSignedEvidenceBounded(value, max = 8000, depth = 0, inArray = false, seen = new WeakSet()) {
+ if(typeof value==='string') { if(value.length> (inArray?Math.min(max,1200):max)) throw new Error('JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE'); return; }
+ if(value===null||typeof value==='number'||typeof value==='boolean'||value===undefined) return;
+ if(depth>5) throw new Error('JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE');
+ if(typeof value==='object') {
+  if(seen.has(value)) throw new Error('JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE'); seen.add(value);
+  if(Array.isArray(value)) {
+   if(value.length>40) throw new Error('JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE');
+   for(const item of value) assertSignedEvidenceBounded(item,Math.min(max,1200),depth+1,true,seen);
+  } else {
+   const entries=Object.entries(value);
+   if(entries.length>40) throw new Error('JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE');
+   for(const [key,item] of entries) { if(key.length>max) throw new Error('JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE'); assertSignedEvidenceBounded(item,max,depth+1,false,seen); }
+  }
+ }
 }
 export function boundedPayload(value,max=8000,depth=0,seen=new WeakSet()) {
  if(typeof value==='string') return value.length>max?value.slice(0,max)+'…':value;
@@ -34,6 +50,7 @@ export class RunJournal {
  append(entry) { const pending=this.tail.then(()=>this.#append(entry)); this.tail=pending.catch(()=>{}); return pending; }
  async #append(entry) {
   if(this.entries.length>=2000) throw new Error('JOURNAL_FULL');
+  if(entry?.kind==='evidence' && entry?.output?.signature) { assertSignedEvidenceBounded(entry.input); assertSignedEvidenceBounded(entry.output); }
   const seq=this.entries.length+1;
   const body={
    id:'r'+seq,seq,runId:this.runId,kind:String(entry.kind||'event').slice(0,40),
