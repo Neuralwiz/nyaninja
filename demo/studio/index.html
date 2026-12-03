@@ -197,6 +197,7 @@ html,body,.studio{background:#08090c}
 </main>
 <script>
 const $=s=>document.querySelector(s), rooms=["game","reality","code","world"];let room="game",docked=false,timer;
+const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 function setRoom(next){if(!rooms.includes(next))return;room=next;$("#gameRoom").style.display=next==="game"?"block":"none";rooms.filter(r=>r!=="game").forEach(r=>$("#"+r+"Room").classList.toggle("active",r===next));$("#roomNav").querySelectorAll("button").forEach(b=>b.classList.toggle("active",b.dataset.room===next));$("#whisper").textContent="ASHEN KINGDOM / "+next.toUpperCase()+" ROOM · MISSION #042";if(next==="game")$("#operator").classList.remove("hidden");else $("#operator").classList.remove("hidden");}
 function runCommand(raw){const q=raw.toLowerCase();if(/reality|x.?ray|hitbox|collision|stuck|why.*miss|evidence|tick/.test(q)){setRoom("reality");toast("Reality Inspector focused · demo evidence only");}else if(/diff|code|changed|patch/.test(q)){setRoom("code");toast("Code Inspector opened · illustrative diff");}else if(/world|asset|environment|level/.test(q)){setRoom("world");toast("World Studio opened · concept preview");}else if(/game|play|preview|return|boss/.test(q)){setRoom("game");toast("Fullscreen Game Room restored");}else if(/take over|myself|control/.test(q)){setRoom("game");takeControl();}else if(/mission|continue|resume/.test(q)){setRoom("game");toast("Mission #042 restored · demo session");}else{toast("Operator received: "+raw+" · demo command router");}}
@@ -248,7 +249,7 @@ $("#commandForm").addEventListener("drop",async e=>{
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
 async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone}){
- const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true})});
+ const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false;
