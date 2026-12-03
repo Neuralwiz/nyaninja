@@ -150,10 +150,31 @@ export function inspectProofBundle(input, trust = {}) {
       candidate.repairLoopJournal?.status !== 'recorded' || candidate.repairLoopJournal.receipt?.id !== loopReceipt.id ||
       candidate.repairLoopJournal.receipt?.seq !== loopReceipt.seq || candidate.repairLoopJournal.receipt?.hash !== loopReceipt.hash) fail('PROOF_FINAL_CAPSULE_JOURNAL_LINK_INVALID');
 
+  const candidateRuns = verification.replay?.candidateRuns;
+  const replayRunPassed = run => run?.status === 'completed' && run.exitCode === 0 &&
+    run.testsPassed === true && run.evaluatorSha256 === candidate.evaluator?.sha256 &&
+    run.testSuite?.passed === true && run.testSuite.exitCode === 0 &&
+    run.boundaryProbe?.networkBlocked === true && run.boundaryProbe?.workspaceReadOnly === true &&
+    run.boundaryProbe?.hostHidden === true;
+  const rejectedReplay = replay => replay?.status === 'completed' &&
+    replay.testsPassed === false && replay.testSuite?.passed === false &&
+    Number.isInteger(replay.testSuite.exitCode) && replay.testSuite.exitCode !== 0 &&
+    replay.evaluatorSha256 === candidate.evaluator?.sha256 &&
+    replay.boundaryProbe?.networkBlocked === true && replay.boundaryProbe?.workspaceReadOnly === true &&
+    replay.boundaryProbe?.hostHidden === true;
   if (verification.schema !== 'nyaninja/self-repair-independent-verification/v1' || verification.status !== 'passed' ||
       verification.proofSha256 !== proofSha256 || verification.capsuleSha256 !== finalCapsuleSha256 ||
       verification.sourceCommitSha !== candidate.sourceCommitSha || verification.evaluatorSha256 !== candidate.evaluator?.sha256 ||
       verification.candidateSha256 !== candidate.candidate.sha256 || verification.baselineSha256 !== candidate.baseline.sha256 ||
+      verification.replay?.exploit?.reproduced !== true ||
+      verification.replay.exploit.baselineSha256 !== candidate.baseline.sha256 ||
+      !rejectedReplay(verification.replay.exploit.evaluation) ||
+      !Array.isArray(candidateRuns) || candidateRuns.length !== 2 ||
+      !candidateRuns.every(replayRunPassed) || canonicalJson(candidateRuns[0]) !== canonicalJson(candidateRuns[1]) ||
+      verification.replay.regressionMutant?.rejected !== true ||
+      !digestPattern.test(verification.replay.regressionMutant.sourceSha256 ?? '') ||
+      verification.replay.regressionMutant.sourceSha256 === candidate.candidate.sha256 ||
+      !rejectedReplay(verification.replay.regressionMutant.evaluation) ||
       !digestPattern.test(verification.receiptSha256 ?? '')) fail('PROOF_INDEPENDENT_VERIFICATION_BINDING_INVALID');
   const { receiptSha256, ...verificationBody } = verification;
   if (sha256(canonicalJson(verificationBody)) !== receiptSha256) fail('PROOF_VERIFICATION_RECEIPT_DIGEST_INVALID');
