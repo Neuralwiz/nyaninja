@@ -1,7 +1,8 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {runAgent,memoryIdempotencyStore,runPolicy} from '../src/core/agent-loop.mjs';
-import {RunJournal,memoryJournalStore} from '../src/core/journal.mjs';
+import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.mjs';
 import {ToolRegistry} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
 const allow=async()=>({allowed:true});
@@ -55,4 +56,25 @@ test('tool timeout is recorded unknown and is not blindly retried',async()=>{
  await runAgent({runId:'run-timeout',goal:'Read slowly',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
  const second=await runAgent({runId:'run-timeout',goal:'Retry read',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
  assert.equal(executions,1);assert.ok(second.receipts.some(x=>x.status==='unknown'));
+});
+
+test('a resumed started tool call is durably marked unknown and never replayed',async()=>{
+ const runId='run-crash-recovery',toolName='charge_card',args={invoice:'invoice-7'};
+ const key='act_'+createHash('sha256').update(runId+':'+toolName+':'+canonicalJson(args)).digest('hex').slice(0,32);
+ const store=memoryIdempotencyStore();
+ await store.create(key,{status:'started',tool:toolName,arguments:args});
+ let executions=0;
+ const registry=new ToolRegistry().register({
+  name:toolName,description:'Charge one invoice',risk:'write',
+  execute:async()=>{executions++;return {charged:true};}
+ });
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:toolName,arguments:args}]})};
+ const result=await runAgent({
+  runId,goal:'Recover after worker restart',model,registry,authorizeTool:allow,answerPolicy,
+  idempotency:store,policy:runPolicy({maxSteps:1})
+ });
+ assert.equal(executions,0);
+ assert.equal((await store.get(key)).status,'unknown');
+ assert.equal((await store.get(key)).recoveryReason,'PRIOR_EXECUTION_OUTCOME_UNKNOWN');
+ assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'));
 });
