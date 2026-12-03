@@ -80,7 +80,7 @@
 .chat-message .message-image{display:block;max-width:min(100%,520px);max-height:230px;object-fit:contain;margin-top:8px;border:1px solid #ffffff24;border-radius:9px}
 .chat-message .message-status{display:inline-flex;align-items:center;gap:7px;margin:2px 0 7px;color:#d69b7d;font:9px var(--mono);letter-spacing:.08em}
 .chat-message .message-status:before{content:"";width:6px;height:6px;border-radius:50%;background:#df956e;box-shadow:0 0 10px #df956e;animation:statusPulse 1s infinite}
-.chat-sources{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chat-receipts{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.chat-receipt{padding:4px 7px;border-radius:7px;background:#9ad7a510;border:1px solid #9ad7a522;color:#a8c7a6;font:8px var(--mono);letter-spacing:.08em}.chat-sources{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chat-sources a{color:#dca17f;text-decoration:none;font:10px var(--mono);border:1px solid #dca17f35;border-radius:8px;padding:5px 8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-sources a:hover{background:#dca17f18}
 .chat-tools{display:flex;align-items:center;gap:8px;padding:0 15px 9px}
@@ -206,22 +206,24 @@ $("#commandForm").addEventListener("submit",async e=>{
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
  const image=pendingScreenshot;clearAttachment();input.value="";
  const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
- chatHistory.push({role:"user",content:message||"Please inspect this screenshot."});while(chatHistory.length>8)chatHistory.shift();
+ chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
  form.classList.add("busy");send.disabled=true;send.textContent="Thinking…";
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
    message:message||"Please inspect this screenshot and explain what you see.",
-   history:chatHistory.slice(0,-1),image,webSearch:$("#webSearchToggle").checked,
+   history:chatHistory.slice(-4,-1),image,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:label=>{assistant._status.textContent=label.toUpperCase();},
    onDone:meta=>{
+    if(typeof meta.answer==="string")body.textContent=meta.answer;
     assistant._status.remove();assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
     if(Array.isArray(meta.sources)&&meta.sources.length){
      const links=document.createElement("div");links.className="chat-sources";
      for(const source of meta.sources){const url=new URL(source.url);if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
      assistant.append(links);
     }
+    if(Array.isArray(meta.receipts)&&meta.receipts.length){const receipts=document.createElement("div");receipts.className="chat-receipts";for(const receipt of meta.receipts){const chip=document.createElement("span");chip.className="chat-receipt";chip.textContent=(receipt.name||receipt.kind)+" · "+(receipt.status||"unknown");receipts.append(chip);}assistant.append(receipts);}
     chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
    }
   });
