@@ -201,14 +201,15 @@ export async function runGameAuthoringLoop({
     journal, idempotency, patternEngine, policy, now
   });
 
-  const digest = finalCandidateDigest ?? await currentDigest();
+  const digest = await currentDigest();
   const milestoneResults = required.map(milestone => ({
     milestoneId: milestone.id,
     result: results.get(milestone.id + ':' + digest) ?? {
       status: 'not_run', candidateDigest: digest, reason: 'MILESTONE_NOT_VERIFIED'
     }
   }));
-  const allPassed = milestoneResults.every(item => item.result.status === 'passed') &&
+  const allPassed = finalCandidateDigest === digest &&
+    milestoneResults.every(item => item.result.status === 'passed') &&
     passed.size >= required.length;
   return Object.freeze({
     ...result,
