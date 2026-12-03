@@ -29,7 +29,7 @@ export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunM
  */
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,
- journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now()
+ journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -48,19 +48,22 @@ export async function runAgent({
   }
  }
  const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
+ const emit=event=>{try{onEvent?.(event);}catch{}};
  for(let step=1;step<=policy.maxSteps;step++) {
   if(now()-started>policy.maxRunMs)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
+  emit({type:'agent.step_started',step});
   const modelStartedAt=new Date(now()).toISOString(); let response;
   try {
-   response=await withTimeout(signal=>model.complete({runId,step,messages,tools:registry.listForModel(),signal}),policy.modelTimeoutMs,'MODEL_TIMEOUT');
+   response=await withTimeout(signal=>model.complete({runId,step,messages,tools:registry.listForModel(),signal,onEvent:emit}),policy.modelTimeoutMs,'MODEL_TIMEOUT');
   } catch(error) {
    await record({kind:'model',name:'complete',status:'failed',input:{step},output:{error:String(error?.message||error).slice(0,500)},startedAt:modelStartedAt});
    return {status:'failed',reason:'MODEL_CALL_FAILED',receipts:allReceipts,journal};
   }
   await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid'},startedAt:modelStartedAt});
+  emit({type:'agent.model_completed',step,responseKind:response?.kind||'invalid'});
   if(response?.kind==='final'&&typeof response.text==='string') {
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
-   if(first?.ok)return {status:'completed',answer:response.text,receipts:allReceipts,journal};
+   if(first?.ok){emit({type:'agent.answer_ready'});return {status:'completed',answer:response.text,receipts:allReceipts,journal};}
    const repair=await withTimeout(signal=>model.complete({
     runId,step,messages:[...messages,{role:'assistant',content:response.text},
      {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Violations: '+bounded(first?.violations||[])}],
@@ -76,17 +79,20 @@ export async function runAgent({
    await record({kind:'model',name:'protocol',status:'blocked',input:{step},output:{reason:'MODEL_RESPONSE_INVALID'}});
    return {status:'blocked',reason:'MODEL_RESPONSE_INVALID',receipts:allReceipts,journal};
   }
-  for(const call of response.calls) {
+  const callsWithIds=response.calls.map((call,index)=>({...call,id:typeof call?.id==='string'&&call.id?call.id:'local-'+step+'-'+(index+1)}));
+  messages.push({role:'assistant',content:'',toolCalls:callsWithIds.map(call=>({id:call.id,name:call.name,arguments:call.arguments}))});
+  for(const call of callsWithIds) {
    toolCalls++; if(toolCalls>policy.maxToolCalls)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
    const tool=registry.get(call?.name);
+   emit({type:'agent.tool_started',step,name:String(call?.name||'unknown')});
    if(!tool||!isPlainObject(call?.arguments)) {
     const receipt=await record({kind:'tool',name:String(call?.name||'unknown'),status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_NOT_AVAILABLE_OR_ARGUMENTS_INVALID'}});
-    messages.push({role:'tool',name:String(call?.name||'unknown'),content:bounded({status:'blocked',receipt:receipt.id})}); continue;
+    messages.push({role:'tool',name:String(call?.name||'unknown'),toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:String(call?.name||'unknown')}); continue;
    }
    const serializedArguments=canonicalJson(call.arguments);
    if(serializedArguments.length>policy.maxToolInputChars) {
     const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:{bytes:serializedArguments.length},output:{reason:'TOOL_INPUT_TOO_LARGE'}});
-    messages.push({role:'tool',name:tool.name,content:bounded({status:'blocked',receipt:receipt.id})}); continue;
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name}); continue;
    }
    const key='act_'+digest(runId+':'+tool.name+':'+serializedArguments).slice(0,32);
    let prior=await idempotency.get(key);
@@ -124,7 +130,7 @@ export async function runAgent({
     const status=decision?.allowed?'awaiting_approval':'blocked';
     await idempotency.create(key,{status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED'),idempotencyKey:key}});
-    messages.push({role:'tool',name:tool.name,content:bounded({status,receipt:receipt.id})});
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name,status});
     if(status==='awaiting_approval')return {status,pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id},receipts:allReceipts,journal};
     continue;
    }
@@ -143,12 +149,12 @@ export async function runAgent({
     const output=await Promise.race([execution,timed]); clearTimeout(timer);
     await idempotency.update(key,{status:'completed',executionId,tool:tool.name,arguments:call.arguments,output});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output,startedAt:toolStartedAt});
-    messages.push({role:'tool',name:tool.name,content:bounded({output,receipt:receipt.id})});
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({output,receipt:receipt.id})}); emit({type:'agent.tool_completed',name:tool.name,output});
    } catch(error) {
     clearTimeout(timer); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:String(error?.message||error).slice(0,500),idempotencyKey:key},startedAt:toolStartedAt});
-    messages.push({role:'tool',name:tool.name,content:bounded({status,receipt:receipt.id})});
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:'agent.tool_failed',name:tool.name,status});
    }
   }
  }
