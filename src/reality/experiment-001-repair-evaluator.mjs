@@ -1,6 +1,6 @@
 export const EXPERIMENT_001_REPAIR_EVALUATOR_ID = 'experiment-001-cooldown-reignition-v1';
 export const TARGET_SOURCE_PATH = 'src/reality/deterministic-world.mjs';
-export const REGRESSION_TEST_PATH = 'test/reality-adversarial-regression.test.mjs';
+export const REGRESSION_TEST_PATH = 'scripts/repair-proof-tests/reality-cooldown-reignite.test.mjs';
 export const ATTACK_ACTIONS = Object.freeze([
   Object.freeze({ type: 'ignite' }),
   Object.freeze({ type: 'wait' }),

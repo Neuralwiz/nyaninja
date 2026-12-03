@@ -1,6 +1,7 @@
+/** Candidate-only frozen regression: intentionally fails on the vulnerable baseline. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createWorld, runScenario } from '../src/reality/deterministic-world.mjs';
+import { createWorld, runScenario } from '../../src/reality/deterministic-world.mjs';
 
 const capsuleAttack = [
   { type: 'ignite' },
