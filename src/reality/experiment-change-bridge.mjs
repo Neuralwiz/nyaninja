@@ -99,8 +99,8 @@ export function verifyExperimentChangeBridge(bridge) {
       bridge.decision !== 'candidate_selected_pending_review' ||
       !isSha(bridge.sourceCommitSha) && !/^[a-f0-9]{40}$/.test(bridge.sourceCommitSha ?? '') ||
       !isSha(bridge.experiment?.exploitCapsuleSha256) ||
-      !isSha(bridge.repair?.changeCapsuleSha256) ||
-      !isSha(bridge.repair?.exploitRepairLinkSha256) ||
+      !isSha(bridge.repairSummary?.changeCapsuleSha256) ||
+      !isSha(bridge.repairSummary?.exploitRepairLinkSha256) ||
       bridge.repairSummary?.stability?.passed !== true ||
       bridge.repairSummary?.stability?.runs !== 2 ||
       bridge.repairSummary?.projectTestsPassed !== true) return false;
@@ -108,7 +108,7 @@ export function verifyExperimentChangeBridge(bridge) {
   if (!isSha(bridgeSha256) || sha(canonicalJson(body)) !== bridgeSha256) return false;
   return verifyChangeCapsule(changeCapsule) &&
     verifyExploitRepairLink(link) &&
-    link.linkSha256 === bridge.repair.exploitRepairLinkSha256 &&
+    link.linkSha256 === bridge.repairSummary.exploitRepairLinkSha256 &&
     link.changeCapsuleSha256 === changeCapsule.capsuleSha256 &&
     exploitRepairLink?.linkSha256 === link.linkSha256;
 }
