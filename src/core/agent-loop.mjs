@@ -73,6 +73,7 @@ export async function runAgent({
    let second={ok:false}; if(candidate){try{second=await answerPolicy.validate(candidate,allReceipts);}catch{second={ok:false,violations:['ANSWER_POLICY_FAILED']};}}
    let safeAnswer=candidate||response.text;
    if(!second?.ok){try{safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,second?.violations||first?.violations||[]);}catch{safeAnswer='Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.';}}
+   emit({type:'agent.answer_ready'});
    return {status:'completed_with_caveat',answer:String(safeAnswer||'Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.'),receipts:allReceipts,journal};
   }
   if(response?.kind!=='tool_calls'||!Array.isArray(response.calls)||response.calls.length>policy.maxCallsPerStep) {
