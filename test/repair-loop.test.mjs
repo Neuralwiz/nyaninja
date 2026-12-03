@@ -91,6 +91,10 @@ test('repair agent loop feeds isolated failure evidence into a bounded retry and
   assert.equal(proposals[1].constraints.repairAttempt, 2);
   assert.equal(proposals[1].constraints.previousFailure.candidates[0].evaluation.status, 'failed');
   assert.equal(proposals[1].constraints.previousFailure.candidates[0].evaluation.sandbox.holdoutFailures[0].input, '..sample');
+  assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.rootCause, 'unknown');
+  assert.deepEqual(proposals[1].constraints.previousFailure.failureIntelligence.families, ['holdout_regression']);
+  assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.hypotheses[0].status, 'unconfirmed');
+  assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.nextExperiment.kind, 'holdout_failure_reproduction');
   assert.equal(result.capsule.environment.repairLoop.attempts.length, 2);
   assert.equal(result.capsule.environment.repairLoop.attempts[0].status, 'no_candidate');
   assert.equal(result.capsule.environment.repairLoop.attempts[1].status, 'candidate_selected_pending_review');
@@ -124,6 +128,8 @@ test('repair agent loop stops at its configured bound when all candidates fail',
   assert.equal(result.status, 'repair_loop_stalled');
   assert.equal(result.repairLoop.attempts.length, 2);
   assert.equal(result.repairLoop.attempts[1].progress, 'no_progress');
+  assert.deepEqual(result.repairLoop.attempts[0].failureIntelligence.families, ['insufficient_evidence']);
+  assert.equal(result.repairLoop.attempts[0].failureIntelligence.nextExperiment.kind, 'collect_missing_evidence');
 });
 
 test('repair loop stops after the same patch reproduces the same normalized failure', async () => {
@@ -158,4 +164,6 @@ test('repair loop stops after the same patch reproduces the same normalized fail
   assert.equal(result.repairLoop.attempts[0].progress, 'initial');
   assert.equal(result.repairLoop.attempts[1].progress, 'no_progress');
   assert.equal(result.repairLoop.attempts[0].failureSignature, result.repairLoop.attempts[1].failureSignature);
+  assert.equal(result.repairLoop.attempts[0].failureIntelligence.fingerprint, result.repairLoop.attempts[1].failureIntelligence.fingerprint);
+  assert.equal(result.repairLoop.attempts[0].failureIntelligence.nextExperiment.kind, 'holdout_failure_reproduction');
 });
