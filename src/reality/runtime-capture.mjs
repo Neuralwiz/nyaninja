@@ -232,6 +232,7 @@ export function createRuntimeTriggeredCaptureBuffer({
       }
       const normalizedTrigger = Object.freeze({
         id: trigger.id, code: trigger.code, source: trigger.source,
+        trust: 'unverified_gate_declaration',
         tick: trigger.tick, timestampMs: trigger.timestampMs,
         eventSeq: trigger.eventSeq, stateDigest: trigger.stateDigest,
         details: trigger.details == null ? null : structuredClone(trigger.details)
