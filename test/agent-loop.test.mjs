@@ -228,3 +228,19 @@ test('tool adapters can send multimodal content to the model while redacting bin
  assert.equal(JSON.stringify(result.receipts).includes(imageData),false);
  assert.equal(result.receipts.find(receipt=>receipt.kind==='tool').output.result.bytes,8);
 });
+
+test('tool failures give the model a safe diagnostic so it can choose a different recovery path', async () => {
+ const seen=[]; const registry=new ToolRegistry().register({name:'browser_execute',description:'Use browser',risk:'write',execute:async()=>{throw new Error('BROWSER_SESSION_EXPIRED');}});
+ let turn=0;
+ const model={complete:async({messages})=>{turn++;seen.push(structuredClone(messages));if(turn===1)return {kind:'tool_calls',calls:[{name:'browser_execute',arguments:{code:'inspect'}}]};return {kind:'final',text:'The browser session expired; I could not inspect the page.'};}};
+ const result=await runAgent({runId:'run-tool-recovery-context',goal:'Inspect the page',model,registry,authorizeTool:allow,answerPolicy});
+ const toolOutput=seen[1].find(message=>message.role==='tool').content;
+ assert.match(toolOutput,/BROWSER_SESSION_EXPIRED/); assert.match(toolOutput,/Do not blindly repeat/); assert.equal(result.status,'completed');
+});
+test('answer-policy repair failure degrades to a verified caveat instead of failing the whole chat request', async () => {
+ let calls=0; const registry=new ToolRegistry();
+ const guard={validate:async text=>({ok:text.includes('verified')}),strip:async()=> 'Only verified information is available.'};
+ const model={complete:async()=>{calls++;if(calls===1)return {kind:'final',text:'I deployed the project.'};throw new Error('XAI_UPSTREAM_FAILED');}};
+ const result=await runAgent({runId:'run-answer-repair-outage',goal:'Explain deployment status',model,registry,authorizeTool:allow,answerPolicy:guard});
+ assert.equal(result.status,'completed_with_caveat'); assert.equal(result.answer,'Only verified information is available.'); assert.equal(calls,2);
+});
