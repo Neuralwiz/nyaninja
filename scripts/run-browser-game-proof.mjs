@@ -5,6 +5,9 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createRuntimeTriggeredCaptureBuffer } from '../src/reality/runtime-capture.mjs';
+import { appendRuntimeCaptureEvidence } from '../src/reality/runtime-capture-ledger.mjs';
+import { createEvidenceLedger, verifyEvidenceJournal } from '../src/core/evidence-ledger.mjs';
+import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import { createRuntimeStateGate } from '../src/reality/runtime-state-gate.mjs';
 import { createPlaywrightCanvasCaptureAdapter } from '../src/adapters/game/playwright-canvas-capture.mjs';
 import {
@@ -28,7 +31,7 @@ const FIX_REPLACE = `// Fixed: reject attacks before the deterministic cooldown 
     if (state.clockMs < state.cooldownUntil) return getState();
     state.attacks += 1;`;
 
-async function runRuntimeCaptureProof({ browser, baseUrl }) {
+async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
   const context = await browser.newContext({ viewport: { width: 640, height: 480 } });
   const page = await context.newPage();
   const buffer = createRuntimeTriggeredCaptureBuffer({
@@ -98,6 +101,21 @@ async function runRuntimeCaptureProof({ browser, baseUrl }) {
       throw new Error('RUNTIME_CAPTURE_EVIDENCE_BINDING_INVALID');
     }
 
+    const captureJournal = new RunJournal({
+      runId: runId + '-runtime-capture', store: memoryJournalStore()
+    });
+    const captureLedger = createEvidenceLedger({ journal: captureJournal });
+    const ledgerEntry = await appendRuntimeCaptureEvidence({
+      ledger: captureLedger,
+      runId: runId + '-runtime-capture',
+      projectId: 'fixtures/browser-game',
+      capture
+    });
+    const ledgerVerification = await verifyEvidenceJournal(captureJournal);
+    if (ledgerVerification.integrity !== 'verified' || ledgerVerification.entriesChecked !== 1) {
+      throw new Error('RUNTIME_CAPTURE_LEDGER_VERIFICATION_FAILED');
+    }
+
     const summary = {
       schema: 'nyaninja/playwright-runtime-capture-proof/v1',
       status: 'passed',
@@ -111,7 +129,11 @@ async function runRuntimeCaptureProof({ browser, baseUrl }) {
         tick: frame.tick, timestampMs: frame.timestampMs, sha256: frame.sha256
       })),
       evidenceSha256: capture.evidenceSha256,
-      gateEventSeq: antiHit.eventSeq
+      gateEventSeq: antiHit.eventSeq,
+      ledgerEvidenceId: ledgerEntry.evidence.evidenceId,
+      ledgerReceiptId: ledgerEntry.receipt.id,
+      ledgerIntegrity: ledgerVerification.integrity,
+      ledgerAuthenticity: ledgerVerification.authenticity
     };
     await writeFile(resolve(OUTPUT_DIR, 'runtime-capture-proof.json'), JSON.stringify(summary, null, 2) + '\\n', 'utf8');
     return summary;
@@ -306,7 +328,7 @@ async function main() {
       }
     }
 
-    const runtimeCapture = await runRuntimeCaptureProof({ browser, baseUrl });
+    const runtimeCapture = await runRuntimeCaptureProof({ browser, baseUrl, runId });
 
     const packet = ({ id, checks, mutants }) => {
       const first = checks[0];
