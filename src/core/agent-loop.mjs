@@ -144,7 +144,7 @@ export async function runAgent({
     tool:tool.name,arguments:call.arguments
    });
    const controller=new AbortController(); let timer;
-   const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal}));
+   const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('TOOL_TIMEOUT_UNKNOWN'));},policy.toolTimeoutMs);});
    try {
     const output=await Promise.race([execution,timed]); clearTimeout(timer);
