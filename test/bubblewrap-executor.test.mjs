@@ -115,14 +115,14 @@ test('bubblewrap evaluator requires every frozen project test file in the candid
   try {
     const workspace = join(root, 'workspace');
     await mkdir(join(workspace, 'src'), { recursive: true });
-    const candidateSource = 'export const run = value => value;\\n';
+    const candidateSource = 'export const run = value => value;\n';
     await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
     const evaluatorPath = join(root, 'trusted-evaluator.mjs');
     const evaluatorSource = [
       "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: ['test/project.test.mjs'] };",
       "export function createCases() { return [{ args: ['ok'] }]; }",
       "export function verifyResults(cases, results) { return { passed: results[0]?.value === 'ok', passedCases: 1, totalCases: 1 }; }"
-    ].join('\\n') + '\\n';
+    ].join('\n') + '\n';
     await writeFile(evaluatorPath, evaluatorSource);
     const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
     await assert.rejects(executor.evaluate({
@@ -140,14 +140,14 @@ test('bubblewrap evaluator rejects traversal paths in the frozen project test co
   try {
     const workspace = join(root, 'workspace');
     await mkdir(join(workspace, 'src'), { recursive: true });
-    const candidateSource = 'export const run = value => value;\\n';
+    const candidateSource = 'export const run = value => value;\n';
     await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
     const evaluatorPath = join(root, 'trusted-evaluator.mjs');
     const evaluatorSource = [
       "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: ['../outside.test.mjs'] };",
       "export function createCases() { return [{ args: ['ok'] }]; }",
       "export function verifyResults(cases, results) { return { passed: true, passedCases: 1, totalCases: 1 }; }"
-    ].join('\\n') + '\\n';
+    ].join('\n') + '\n';
     await writeFile(evaluatorPath, evaluatorSource);
     const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
     await assert.rejects(executor.evaluate({
