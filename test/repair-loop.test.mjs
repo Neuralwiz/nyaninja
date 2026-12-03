@@ -99,6 +99,8 @@ test('repair agent loop feeds isolated failure evidence into a bounded retry and
   assert.deepEqual(proposals[1].constraints.previousFailure.failureIntelligence.families, ['holdout_regression']);
   assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.hypotheses[0].status, 'unconfirmed');
   assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.nextExperiment.kind, 'holdout_failure_reproduction');
+  assert.equal(proposals[1].constraints.diagnosticExperiment.selected.kind, 'holdout_failure_reproduction');
+  assert.equal(proposals[1].constraints.diagnosticExperiment.selected.executionStatus, 'planned_not_run');
   assert.equal(proposals[1].constraints.previousFailure.failureIntelligence.baselineComparison.status, 'baseline_passes_candidate_failed');
   assert.equal(result.capsule.environment.repairLoop.attempts.length, 2);
   assert.equal(result.capsule.environment.repairLoop.attempts[0].status, 'no_candidate');
