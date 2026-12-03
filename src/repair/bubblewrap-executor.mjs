@@ -3,7 +3,6 @@ import { access, lstat, readFile, readdir, rm, writeFile } from 'node:fs/promise
 import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import { pathToFileURL } from 'node:url';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const RESULT_MARKER = '__NYANINJA_SANDBOX_RESULT__';
@@ -267,9 +266,12 @@ export function createBubblewrapRepairExecutor({
     async evaluate({ workspacePath, evaluator, candidate } = {}) {
       if (!evaluator || typeof evaluator.sha256 !== 'string' || !candidate) throw new Error('REPAIR_SANDBOX_EVALUATION_INPUT_INVALID');
       await ensureReadable(evaluatorPath);
-      const evaluatorDigest = sha256(await readFile(evaluatorPath));
+      const evaluatorBytes = await readFile(evaluatorPath);
+      const evaluatorDigest = sha256(evaluatorBytes);
       if (evaluatorDigest !== evaluator.sha256) throw new Error('REPAIR_SANDBOX_EVALUATOR_DIGEST_MISMATCH');
-      const evaluatorModule = await import(pathToFileURL(resolve(evaluatorPath)).href + '?sha256=' + evaluatorDigest);
+      // Import the exact bytes that were hashed. Relative imports are intentionally
+      // unsupported so an evaluator cannot pull in unpinned host-side code.
+      const evaluatorModule = await import('data:text/javascript;base64,' + evaluatorBytes.toString('base64'));
       const contract = evaluatorModule.candidateContract;
       if (!contract || typeof contract.file !== 'string' ||
           contract.file.startsWith('/') || contract.file.split('/').some(part => !part || part === '.' || part === '..') ||
