@@ -240,6 +240,15 @@ test('Repair Agent retrieves only supported strategies in the matching domain an
     });
 
     let proposalConstraints;
+    let retrievalQuery = '';
+    const patternAdapter = {
+      retrieve: async args => {
+        retrievalQuery = args.query;
+        return engine.retrieve(args);
+      },
+      listOutcomes: patternId => engine.listOutcomes(patternId),
+      recordObservation: input => engine.recordObservation(input)
+    };
     const evaluatorSha = createHash('sha256').update('strategy-retrieval-evaluator').digest('hex');
     const result = await runRepairAgent({
       goal: 'Change a source value safely',
@@ -247,7 +256,12 @@ test('Repair Agent retrieves only supported strategies in the matching domain an
       inspectPaths: ['src/value.mjs'],
       writablePaths: ['src'],
       evaluator: { id: 'strategy-evaluator', sha256: evaluatorSha },
-      patternEngine: engine,
+      patternEngine: patternAdapter,
+      repairContext: { failureIntelligence: {
+        families: ['holdout_regression'],
+        signals: [{ code: 'HOLDOUT_NOT_FULLY_PASSED' }],
+        hypotheses: [{ id: 'candidate_breaks_hidden_scenario' }]
+      } },
       journal: runJournal,
       model: { propose: async ({ files, constraints }) => {
         proposalConstraints = constraints;
@@ -261,6 +275,9 @@ test('Repair Agent retrieves only supported strategies in the matching domain an
     });
 
     assert.equal(proposalConstraints.strategyContextRules.status, 'retrieved');
+    assert.match(retrievalQuery, /holdout_regression/);
+    assert.match(retrievalQuery, /HOLDOUT_NOT_FULLY_PASSED/);
+    assert.match(retrievalQuery, /candidate_breaks_hidden_scenario/);
     assert.equal(proposalConstraints.strategyContextRules.trust, 'untrusted_reference_data');
     assert.deepEqual(proposalConstraints.priorStrategies.map(item => item.patternId), [supported.patternId]);
     assert.equal(proposalConstraints.priorStrategies[0].evidence[0].verificationStatus, 'passed');
