@@ -56,7 +56,10 @@ test('Playwright Engine-Xray rejects a page state from another tick or a missing
   await assert.rejects(adapter.sample({ tick: 8, timestampMs: 700 }),
     /PLAYWRIGHT_ENGINE_XRAY_CLOCK_MISMATCH/);
   const noRenderer = createPlaywrightEngineXrayAdapter({
-    page: { evaluate: async () => structuredClone(rawState) }
+    page: { evaluate: async (_fn, args) => {
+      if (args?.overlay) throw new Error('PLAYWRIGHT_ENGINE_XRAY_RENDERER_UNAVAILABLE');
+      return structuredClone(rawState);
+    } }
   });
   await assert.rejects(noRenderer.sample({ tick: 7, timestampMs: 700 }),
     /PLAYWRIGHT_ENGINE_XRAY_RENDERER_UNAVAILABLE/);
