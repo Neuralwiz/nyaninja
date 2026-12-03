@@ -52,6 +52,9 @@ test('runtime exposes the bounded repair loop through the same Pattern Engine an
     assert.equal(result.status, 'candidate_selected_pending_review');
     assert.equal(result.selectedCandidateId, 'runtime-fix');
     assert.equal(result.patternLearning.status, 'recorded');
+    assert.equal(runtime.journal.entries.filter(entry => entry.kind === 'repair_episode').length, 1);
+    assert.equal(runtime.journal.entries.find(entry => entry.kind === 'repair_episode').input.episode.episodeId.startsWith('repair_'), true);
+    assert.equal(await runtime.journal.verify(), true);
     assert.equal(result.capsule.environment.execution, 'runtime-test-sandbox');
     assert.equal(result.capsule.environment.repairLoop.attempts.length, 1);
     assert.equal(verifyChangeCapsule(result.capsule), true);
