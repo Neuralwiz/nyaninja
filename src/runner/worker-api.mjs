@@ -292,7 +292,7 @@ export function chatAnswerPolicy() {
       if (!referencedWrite) violations.push('UNVERIFIED_ACTION_CLAIM:' + verb);
     }
     for (const match of text.matchAll(new RegExp(unsupportedExecution.source, 'gi'))) {
-      const verbMatch = match[0].match(/\\b(ran|executed|tested|deployed|committed|repaired|built|fixed|kört|testat|driftsatt|reparerat|byggt|fixat)\\b/i);
+      const verbMatch = match[0].match(/\b(ran|executed|tested|deployed|committed|repaired|built|fixed|kört|testat|driftsatt|reparerat|byggt|fixat)\b/i);
       const verb = verbMatch?.[1]?.toLowerCase();
       if (verb && !terminalEvidence(verb, receipts)) violations.push('UNVERIFIED_EXECUTION_CLAIM:' + verb);
     }
