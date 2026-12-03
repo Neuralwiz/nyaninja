@@ -20,6 +20,7 @@ function summarizeCapsuleCandidate(candidate) {
   const stdout = typeof sandbox?.candidateStdout === 'string' ? sandbox.candidateStdout.slice(-800) : '';
   return {
     id: candidate.id,
+    files: (candidate.files ?? []).map(file => ({ path: file.path, sha256: file.sha256 })),
     patchSha256: Array.isArray(candidate.patch) && candidate.patch.length
       ? sha256(canonicalJson(candidate.patch)) : null,
     eligible: candidate.eligible === true,
@@ -32,7 +33,7 @@ function summarizeCapsuleCandidate(candidate) {
       status: candidate.evaluation.status ?? null,
       exitCode: candidate.evaluation.exitCode ?? null,
       testsPassed: candidate.evaluation.testsPassed === true,
-      evaluatorTrusted: candidate.evaluation.evaluatorTrusted === true,
+      evaluatorTrusted: candidate.evaluation.evaluatorTrusted == null ? null : candidate.evaluation.evaluatorTrusted === true,
       errorCode: candidate.evaluation.errorCode ?? null,
       sandbox: sandbox ? {
         boundaryProbe: sandbox.boundaryProbe ?? null,
@@ -117,6 +118,7 @@ async function main() {
       errorCode: attempt.errorCode ?? null,
       failureSignature: attempt.failureSignature ?? null,
       progress: attempt.progress ?? 'unknown',
+      failureIntelligence: attempt.failureIntelligence ?? null,
       candidateOutcomes: (attempt.candidates ?? []).map(candidate => ({
         patchSha256: candidate.patchSha256 ?? null,
         id: candidate.id,
