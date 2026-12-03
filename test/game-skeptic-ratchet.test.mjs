@@ -57,7 +57,7 @@ test('game skeptic only passes with genuine source-bound input and adversarial m
 
   const blindspot = artifact('blindspot', { mutantCaught: false });
   assert.equal(evaluateGameSkeptic(blindspot).status, 'failed');
-  assert.equal(evaluateGameSkeptic({ ...good, mutants: [] }).status, 'failed');
+  assert.equal(evaluateGameSkeptic({ ...good, mutants: [] }).status, 'not_run');
 });
 
 test('missing browser execution remains not_run, never a green game proof', () => {
