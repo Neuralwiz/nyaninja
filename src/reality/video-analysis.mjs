@@ -30,52 +30,99 @@ export function createVideoSamplingPlan({
   durationMs, intervalMs = 500, maxFrames = 240, eventTimesMs = [], contextBeforeMs = 200,
   contextAfterMs = 300
 } = {}) {
-  if (!finite(durationMs) || durationMs <= 0 || !finite(intervalMs) || intervalMs <= 0 ||
+  if (!finite(durationMs) || durationMs <= 0 || !finite(intervalMs) || intervalMs < 1 ||
       !Number.isInteger(maxFrames) || maxFrames < 2 || maxFrames > 2000 ||
-      !Array.isArray(eventTimesMs) || !finite(contextBeforeMs) || contextBeforeMs < 0 ||
+      !Array.isArray(eventTimesMs) || eventTimesMs.length > 2000 ||
+      !finite(contextBeforeMs) || contextBeforeMs < 0 ||
       !finite(contextAfterMs) || contextAfterMs < 0 ||
       eventTimesMs.some(value => !finite(value) || value < 0 || value > durationMs)) {
     throw new Error('VIDEO_PLAN_INPUT_INVALID');
   }
-  const requested = new Map();
-  const add = (timeMs, reason) => {
-    const time = Math.round(clamp(timeMs, 0, durationMs));
-    const prior = requested.get(time) ?? [];
-    if (!prior.includes(reason)) prior.push(reason);
-    requested.set(time, prior);
+
+  const priority = new Map();
+  const addPriority = (timeMs, reason) => {
+    const timestampMs = Math.round(clamp(timeMs, 0, durationMs));
+    const reasons = priority.get(timestampMs) ?? [];
+    if (!reasons.includes(reason)) reasons.push(reason);
+    priority.set(timestampMs, reasons);
   };
-  add(0, 'first_frame');
-  add(durationMs, 'last_frame');
-  for (let time = intervalMs; time < durationMs; time += intervalMs) add(time, 'uniform_sample');
+  addPriority(0, 'first_frame');
+  addPriority(durationMs, 'last_frame');
   for (const eventTime of eventTimesMs) {
-    add(eventTime, 'event');
-    add(eventTime - contextBeforeMs, 'event_context_before');
-    add(eventTime + contextAfterMs, 'event_context_after');
+    addPriority(eventTime, 'event');
+    addPriority(eventTime - contextBeforeMs, 'event_context_before');
+    addPriority(eventTime + contextAfterMs, 'event_context_after');
   }
-  const all = [...requested.entries()].sort((a, b) => a[0] - b[0])
-    .map(([timestampMs, reasons]) => ({ timestampMs, reasons: reasons.sort() }));
-  if (all.length <= maxFrames) {
+  if (priority.size > maxFrames) throw new Error('VIDEO_EVENT_BUDGET_EXCEEDED');
+
+  const uniformCount = Math.max(0, Math.ceil(durationMs / intervalMs) - 1);
+  if (!Number.isSafeInteger(uniformCount)) throw new Error('VIDEO_PLAN_RANGE_INVALID');
+  const uniformTime = index => Math.round((index + 1) * intervalMs);
+  const priorityEntries = [...priority.entries()].map(([timestampMs, reasons]) => ({
+    timestampMs, reasons: reasons.sort()
+  }));
+
+  // For modest timelines, materialize a small bounded pool so we can report exact
+  // omission counts. For long videos, select only the required stratified indices.
+  if (uniformCount <= maxFrames * 4) {
+    const requested = new Map(priorityEntries.map(item => [item.timestampMs, item]));
+    for (let index = 0; index < uniformCount; index++) {
+      const timestampMs = uniformTime(index);
+      const prior = requested.get(timestampMs);
+      if (prior) {
+        if (!prior.reasons.includes('uniform_sample')) prior.reasons.push('uniform_sample');
+      } else {
+        requested.set(timestampMs, { timestampMs, reasons: ['uniform_sample'] });
+      }
+    }
+    const all = [...requested.values()].sort((a, b) => a.timestampMs - b.timestampMs);
+    if (all.length <= maxFrames) {
+      return Object.freeze({ schema: VIDEO_EVIDENCE_SCHEMA, durationMs, intervalMs, maxFrames,
+        requestedFrames: all, omittedFrames: 0, selection: 'complete' });
+    }
+    const pool = all.filter(item => !priority.has(item.timestampMs));
+    const slots = maxFrames - priority.size;
+    const selected = [...priorityEntries];
+    for (let index = 0; index < slots && pool.length; index++) {
+      const poolIndex = Math.min(pool.length - 1, Math.floor((index + 0.5) * pool.length / slots));
+      selected.push(pool[poolIndex]);
+    }
+    const unique = [...new Map(selected.map(item => [item.timestampMs, item])).values()]
+      .sort((a, b) => a.timestampMs - b.timestampMs);
     return Object.freeze({ schema: VIDEO_EVIDENCE_SCHEMA, durationMs, intervalMs, maxFrames,
-      requestedFrames: all, omittedFrames: 0, selection: 'complete' });
+      requestedFrames: unique, omittedFrames: all.length - unique.length, selection: 'bounded_stratified' });
   }
-  // Preserve event frames first, then endpoints; fill remaining capacity evenly from the
-  // non-event pool. No silent overflow and no random sampling.
-  const mandatory = all.filter(item => item.reasons.includes('event') ||
-    item.reasons.includes('first_frame') || item.reasons.includes('last_frame'));
-  if (mandatory.length > maxFrames) throw new Error('VIDEO_EVENT_BUDGET_EXCEEDED');
-  const pool = all.filter(item => !mandatory.includes(item));
-  const slots = maxFrames - mandatory.length;
-  const selected = [...mandatory];
-  if (slots > 0 && pool.length) {
-    for (let i = 0; i < slots; i++) {
-      const index = Math.min(pool.length - 1, Math.floor((i + 0.5) * pool.length / slots));
-      selected.push(pool[index]);
+
+  const slots = maxFrames - priority.size;
+  const selected = new Map(priorityEntries.map(item => [item.timestampMs, item]));
+  if (slots > 0) {
+    for (let slot = 0; slot < slots; slot++) {
+      const baseIndex = Math.min(uniformCount - 1, Math.floor((slot + 0.5) * uniformCount / slots));
+      let added = false;
+      for (let offset = 0; offset <= priority.size + slots + 1; offset++) {
+        const sampleIndex = (baseIndex + offset) % uniformCount;
+        const timestampMs = uniformTime(sampleIndex);
+        if (!selected.has(timestampMs)) {
+          selected.set(timestampMs, { timestampMs, reasons: ['uniform_sample'] });
+          added = true;
+          break;
+        }
+      }
+      if (!added) throw new Error('VIDEO_SAMPLING_BUDGET_UNSATISFIABLE');
     }
   }
-  const unique = [...new Map(selected.map(item => [item.timestampMs, item])).values()]
-    .sort((a, b) => a.timestampMs - b.timestampMs);
+
+  let priorityUniformCollisions = 0;
+  for (const timestampMs of priority.keys()) {
+    const sampleIndex = Math.round(timestampMs / intervalMs) - 1;
+    if (sampleIndex >= 0 && sampleIndex < uniformCount && uniformTime(sampleIndex) === timestampMs) {
+      priorityUniformCollisions++;
+    }
+  }
+  const uniqueTotal = uniformCount + priority.size - priorityUniformCollisions;
+  const requestedFrames = [...selected.values()].sort((a, b) => a.timestampMs - b.timestampMs);
   return Object.freeze({ schema: VIDEO_EVIDENCE_SCHEMA, durationMs, intervalMs, maxFrames,
-    requestedFrames: unique, omittedFrames: all.length - unique.length, selection: 'bounded_stratified' });
+    requestedFrames, omittedFrames: uniqueTotal - requestedFrames.length, selection: 'bounded_stratified' });
 }
 
 function toGray(frame, gridWidth, gridHeight) {
