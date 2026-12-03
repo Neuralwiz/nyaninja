@@ -92,7 +92,7 @@ export function createVideoFrameManifest({
       typeof decoderVersion !== 'string' || !decoderVersion.trim() || decoderVersion.length > 80 ||
       !Array.isArray(frames) || frames.length < 1 ||
       !Number.isInteger(maxFrames) || maxFrames < 1 || maxFrames > 2000 || frames.length > maxFrames ||
-      !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 || maxTotalBytes > 1024 * 1024 * 1024) {
+      !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 || maxTotalBytes > 256 * 1024 * 1024) {
     throw new Error('VIDEO_FRAME_MANIFEST_INPUT_INVALID');
   }
   const clock = normalizeRuntimeClock(runtimeClock);
@@ -108,15 +108,17 @@ export function createVideoFrameManifest({
       throw new Error('VIDEO_FRAME_MANIFEST_FRAME_INVALID');
     }
     const byteLength = frame.data.byteLength;
-    const frameSha256 = sha256(frame.data);
     previousPts = frame.ptsMs;
     totalBytes += byteLength;
     if (!Number.isSafeInteger(totalBytes) || totalBytes > maxTotalBytes) {
       throw new Error('VIDEO_FRAME_MANIFEST_BYTE_BUDGET_EXCEEDED');
     }
+    const frameSha256 = sha256(frame.data);
     const sync = frame.runtimeSync;
     if (sync != null) {
-      if (!isRecord(sync) || !Number.isSafeInteger(sync.runtimeTick) || sync.runtimeTick < 0 ||
+      if (!clock || !isRecord(sync) ||
+          Object.keys(sync).some(key => !['runtimeTick', 'uncertaintyMs', 'method', 'clockDigest'].includes(key)) ||
+          !Number.isSafeInteger(sync.runtimeTick) || sync.runtimeTick < 0 ||
           sync.runtimeTick < previousTick || !finite(sync.uncertaintyMs) || sync.uncertaintyMs < 0 ||
           typeof sync.method !== 'string' || !sync.method.trim() || sync.method.length > 80 ||
           !digestPattern.test(sync.clockDigest ?? '') ||
@@ -177,6 +179,7 @@ export function verifyVideoFrameManifest(manifest) {
           !digestPattern.test(frame.runtimeSync.clockDigest ?? '')) return false;
     } else if (frame.runtimeSync != null) return false;
   }
+  if (synced > 0 && manifest.runtimeClock == null) return false;
   const expectedSync = synced === manifest.frames.length ? 'per_frame_synced' :
     synced > 0 ? 'partially_synced' : 'unsynced';
   if (bytes !== manifest.totalBytes || expectedSync !== manifest.synchronization) return false;
