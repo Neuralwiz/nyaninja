@@ -17,6 +17,7 @@ export function createRepairEpisode({
   candidates = [],
   selection = null,
   patternLearning = null,
+  strategyContext = null,
   createdAt = new Date().toISOString()
 } = {}) {
   if (!verifyChangeCapsule(capsule)) throw new Error('REPAIR_EPISODE_CAPSULE_INVALID');
@@ -74,6 +75,25 @@ export function createRepairEpisode({
       status: patternLearning?.status ?? 'not_connected',
       observationIds: Array.isArray(patternLearning?.observationIds)
         ? patternLearning.observationIds.slice(0, 40) : []
+    },
+    strategyContext: {
+      status: strategyContext?.status ?? 'not_connected',
+      reason: strategyContext?.reason ?? null,
+      cards: (strategyContext?.cards ?? []).slice(0, 4).map(card => ({
+        patternId: card.patternId,
+        maturity: card.maturity,
+        evidence: (card.evidence ?? []).slice(-4).map(item => ({
+          outcome: item.outcome,
+          scope: item.scope ?? null,
+          verificationStatus: item.verificationStatus ?? 'not_run',
+          independentVerifier: item.independentVerifier === true,
+          verifierId: item.verifierId ?? null,
+          proofDigest: item.proofDigest ?? null,
+          evidenceRefs: (item.evidenceRefs ?? []).slice(0, 12),
+          baselineDigest: item.baselineDigest ?? null,
+          candidateDigest: item.candidateDigest ?? null
+        }))
+      }))
     }
   };
 
