@@ -83,6 +83,25 @@ test('materializer rejects traversal, sensitive paths and portable path collisio
   }
 });
 
+test('materializer rejects file-versus-directory path conflicts', async () => {
+  const parent = await temporaryParent();
+  try {
+    for (const entries of [
+      [['a', 'file'], ['a/child.js', 'child']],
+      [['A/child.js', 'child'], ['a', 'file']]
+    ]) {
+      const snapshot = makeSnapshot(entries);
+      await assert.rejects(
+        () => materializeWorkspaceSnapshot(snapshot, { parentDirectory: parent }),
+        /RUNNER_SNAPSHOT_FILE_DIRECTORY_CONFLICT/
+      );
+      assert.deepEqual(await readdir(parent), []);
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
 test('materializer rejects a parent directory that is a symbolic link', async () => {
   const parent = await temporaryParent();
   const link = join(parent, 'link');
