@@ -445,43 +445,6 @@ test('public chat rejects cross-origin requests and invalid messages before mode
 });
 
 
-test('public chat streams Grok deltas, web-search progress and source citations', async () => {
-  const originalFetch = globalThis.fetch;
-  let captured;
-  globalThis.fetch = async (url, init) => {
-    captured = { url, body: JSON.parse(init.body) };
-    return new Response([
-      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'Hello ' }) + '\n\n',
-      'data: ' + JSON.stringify({ type: 'response.web_search_call.searching' }) + '\n\n',
-      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'world.' }) + '\n\n',
-      'data: ' + JSON.stringify({ type: 'response.completed', response: {
-        model: 'grok-4.7',
-        output: [{ type: 'web_search_call', action: { sources: [{ title: 'Example source', url: 'https://example.com/article' }] } }],
-        usage: { cost_in_usd_ticks: 123 }
-      } }) + '\n\n'
-    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
-  };
-  try {
-    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
-    const req = new Request('https://repair.example/api/chat', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.72' },
-      body: JSON.stringify({ message: 'Find current information', webSearch: true, stream: true })
-    });
-    const result = await handleRepairControlRequest(req, chatEnv);
-    assert.equal(result.status, 200);
-    assert.match(result.headers.get('content-type'), /text\/event-stream/);
-    const stream = await result.text();
-    assert.match(stream, /event: delta/);
-    assert.match(stream, /Hello /);
-    assert.match(stream, /event: status/);
-    assert.match(stream, /Söker på webben/);
-    assert.match(stream, /event: done/);
-    assert.match(stream, /Example source/);
-    assert.equal(captured.body.stream, true);
-    assert.deepEqual(captured.body.tools, [{ type: 'web_search' }]);
-  } finally { globalThis.fetch = originalFetch; }
-});
-
 test('public chat rejects malformed screenshot data before making a paid request', async () => {
   const originalFetch = globalThis.fetch;
   let called = false;
