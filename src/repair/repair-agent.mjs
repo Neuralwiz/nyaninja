@@ -292,7 +292,7 @@ export async function runRepairAgent({
     const selection = selectRepairCandidate(results, { expectedEvaluatorSha256: evaluator.sha256 });
     const selected = selection.selectedCandidate;
     let baselineDiagnostic = null;
-    if (!selected) {
+    if (!selected && results.some(candidate => candidate.evaluation && candidate.evaluation.status !== 'not_run')) {
       // Run the unchanged snapshot through the same pinned executor/evaluator.
       // This is a bounded differential diagnostic, not a model-authored command.
       const baselineWorkspace = join(tempRoot, '.diagnostics', 'baseline');
