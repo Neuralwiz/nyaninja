@@ -94,7 +94,13 @@ function hypothesesFor(signals, candidates) {
   });
 
   for (const signal of signals) {
-    if (signal.family === 'evaluator_trust') add(
+    if (signal.family === 'repair_execution_error') add(
+      'repair_executor_or_adapter_failure',
+      'The repair attempt may have failed in orchestration or executor setup before candidate behavior could be evaluated.',
+      [signal.code], [],
+      { kind: 'executor_health_probe', action: 'Run a read-only executor availability and pinned-evaluator identity probe without executing a candidate.', expectedIfTrue: 'The executor or evaluator prerequisite fails independently.', expectedIfFalse: 'The executor and evaluator prerequisites pass; the original failure remains unexplained.', risk: 'read_only' }
+    );
+    else if (signal.family === 'evaluator_trust') add(
       'evaluator_identity_mismatch',
       'The evaluator identity or digest may not match the configured trusted evaluator.',
       [signal.code], [],
