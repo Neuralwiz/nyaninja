@@ -172,7 +172,6 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     errorCode: normalizedError,
     candidates: distinctSemanticCandidates
   };
-  const fingerprint = sha256(canonicalJson(fingerprintInput));
   const families = unique(signals.map(signal => signal.family));
   const hypotheses = hypothesesFor(signals, normalizedCandidates);
   const baselineTrusted = baselineDiagnostic?.evaluatorTrusted === true &&
@@ -194,6 +193,8 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   } else if (baselineComparison.status === 'baseline_also_fails' || baselineComparison.status === 'inconclusive') {
     for (const hypothesis of hypotheses) hypothesis.baselineComparison = baselineComparison;
   }
+  fingerprintInput.baselineComparison = baselineComparison;
+  const fingerprint = sha256(canonicalJson(fingerprintInput));
   const experiment = hypotheses.map(item => item.discriminatingExperiment)
     .sort((a, b) => a.risk.localeCompare(b.risk) || a.kind.localeCompare(b.kind))[0];
 
