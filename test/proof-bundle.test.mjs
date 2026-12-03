@@ -373,13 +373,19 @@ test('CLI inspection never reports VERIFIED and returns INCOMPLETE (4)', () => {
 test('explicit unsigned export ignores incomplete signing configuration', () => {
   const bundle = makeBundle();
   const files = readSafeZip(bundle.archive);
+  const proof = JSON.parse(files.get('self-repair-candidate.json').toString('utf8'));
+  proof.repairEpisodes = JSON.parse(files.get('repair-episodes.json').toString('utf8')).episodes;
+  proof.runJournal = JSON.parse(files.get('run-journal.json').toString('utf8'));
+  proof.verifierManifest = JSON.parse(files.get('verifier-manifest.json').toString('utf8'));
+  const { proofSha256, ...proofBody } = proof;
+  proof.proofSha256 = sha256(canonicalJson(proofBody));
   const directory = mkdtempSync(join(tmpdir(), 'nyaninja-proof-unsigned-env-'));
   try {
     const proofPath = join(directory, 'candidate.json');
     const verificationPath = join(directory, 'verification.json');
     const rollbackPath = join(directory, 'rollback.json');
     const bundlePath = join(directory, 'proof.unsigned.zip');
-    writeFileSync(proofPath, files.get('self-repair-candidate.json'));
+    writeFileSync(proofPath, JSON.stringify(proof));
     writeFileSync(verificationPath, files.get('self-repair-verification.json'));
     writeFileSync(rollbackPath, files.get('self-repair-promotion-rollback.json'));
 
