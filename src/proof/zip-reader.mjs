@@ -47,7 +47,7 @@ export function readSafeZip(input, limits = ZIP_LIMITS) {
   for (let offset = bytes.length - 22; offset >= min; offset--) {
     if (bytes.readUInt32LE(offset) === EOCD) {
       const commentLength = bytes.readUInt16LE(offset + 20);
-      if (offset + 22 + commentLength === bytes.length) { eocd = offset; break; }
+      if (commentLength === 0 && offset + 22 === bytes.length) { eocd = offset; break; }
     }
   }
   if (eocd < 0) fail('PROOF_ZIP_EOCD_MISSING');
