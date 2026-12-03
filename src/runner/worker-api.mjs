@@ -282,8 +282,8 @@ export function chatAnswerPolicy() {
       const referencedWrite = writes.find(receipt => {
         const path = receipt.output.path;
         const mentionsPath = tail.toLowerCase().includes(path.toLowerCase());
-        const mentionsAnotherPath = /\b[a-z0-9_./-]+\.(?:html?|mjs?|cjs|tsx?|jsx?|json|css|scss|md|ya?ml|toml|py|rs|go|java|sql|sh)\b/i.test(tail) && !mentionsPath;
-        const mentionsFile = fileReference.test(tail) && writes.length === 1 && !mentionsAnotherPath;
+        const mentionsFile = fileReference.test(tail) && writes.length === 1 &&
+          text.toLowerCase().includes(path.toLowerCase());
         if (!mentionsPath && !mentionsFile) return false;
         return deleteVerbs.has(verb)
           ? receipt.name === 'workspace_delete_file'
