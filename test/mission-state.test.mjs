@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { reduceMission, isMissionTerminal } from '../src/core/mission-state.mjs';
 
 let clock = 0;
@@ -24,7 +26,33 @@ function event(current, type, payload = {}) {
 function start() {
   return reduceMission(null, event(null, 'mission.accepted', { goal: 'Build a website' }));
 }
-function apply(current, type, payload) {
+function compiledPlanFor(missionId = 'mission-1', projectId = 'project-1') {
+  const tasks = [{ id: 'research' }];
+  const canonicalPlan = {
+    schema: 'nyaninja/mission-plan/v1',
+    missionId,
+    projectId,
+    maxParallelism: 1,
+    tasks
+  };
+  return {
+    ...canonicalPlan,
+    topologicalOrder: ['research'],
+    planDigest: createHash('sha256').update(canonicalJson(canonicalPlan)).digest('hex')
+  };
+}
+function apply(current, type, payload = {}) {
+  if (type === 'mission.plan_committed' && !payload.compiledPlan) {
+    const compiledPlan = compiledPlanFor(current.missionId, current.projectId);
+    payload = {
+      compiledPlan,
+      planDigest: compiledPlan.planDigest,
+      capabilityProfileDigest: 'a'.repeat(64)
+    };
+  }
+  if (type === 'mission.execution_started' && !payload.planDigest) {
+    payload = { planDigest: current.planDigest };
+  }
   return reduceMission(current, event(current, type, payload));
 }
 function planned() {
@@ -112,4 +140,32 @@ test('pausing while awaiting approval cannot bypass the approval gate', () => {
   assert.equal(m.state, 'paused');
   m = apply(m, 'mission.resume_requested');
   assert.equal(m.state, 'waiting_for_approval');
+});
+
+test('plan commit requires a digest-bound compiled plan for this exact mission and project', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  assert.throws(() => reduceMission(m, event(m, 'mission.plan_committed', {})), /MISSION_COMPILED_PLAN_INVALID/);
+  const wrongIdentity = compiledPlanFor('another-mission', m.projectId);
+  assert.throws(() => reduceMission(m, event(m, 'mission.plan_committed', {
+    compiledPlan: wrongIdentity,
+    planDigest: wrongIdentity.planDigest,
+    capabilityProfileDigest: 'a'.repeat(64)
+  })), /MISSION_COMPILED_PLAN_INVALID/);
+  const compiledPlan = compiledPlanFor(m.missionId, m.projectId);
+  const committed = apply(m, 'mission.plan_committed', {
+    compiledPlan,
+    planDigest: 'b'.repeat(64),
+    capabilityProfileDigest: 'a'.repeat(64)
+  });
+  assert.equal(committed.planDigest, compiledPlan.planDigest);
+  assert.equal(committed.state, 'planned');
+});
+
+test('execution cannot start without the exact committed plan digest', () => {
+  let m = planned();
+  assert.throws(() => apply(m, 'mission.execution_started', { planDigest: 'b'.repeat(64) }),
+    /MISSION_EXECUTION_PLAN_DIGEST_MISMATCH/);
+  m = apply(m, 'mission.execution_started', { planDigest: m.planDigest });
+  assert.equal(m.state, 'executing');
 });
