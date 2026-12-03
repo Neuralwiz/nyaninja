@@ -117,7 +117,10 @@ async function main() {
   }
   if (!Array.isArray(proof.repairEpisodes) || proof.runJournal?.schema !== 'nyaninja/run-journal-export/v1' ||
       proof.runJournal.runId !== proof.runId) throw new Error('INDEPENDENT_PROOF_JOURNAL_EXPORT_MISSING');
-  verifyExportedJournal(proof.runJournal.entries, proof.runId);
+  const exportedJournalTip = verifyExportedJournal(proof.runJournal.entries, proof.runId);
+  if (proof.runJournal.tip !== exportedJournalTip || proof.runJournal.entryCount !== proof.runJournal.entries.length) {
+    throw new Error('INDEPENDENT_JOURNAL_TIP_BINDING_INVALID');
+  }
   const episodeById = new Map();
   for (const episode of proof.repairEpisodes) {
     const { episodeSha256, ...episodeBody } = episode ?? {};
@@ -147,6 +150,8 @@ async function main() {
   const loopEntry = proof.runJournal.entries.find(entry =>
     entry.kind === 'repair_loop' && entry.name === 'repair_loop_completed');
   if (!loopEntry || loopEntry.input?.finalCapsuleSha256 !== proof.capsule.capsuleSha256 ||
+      loopEntry.input?.attempts?.at(-1)?.capsuleSha256 !== proof.repairLoop.baseCapsuleSha256 ||
+      loopEntry.input?.attempts?.at(-1)?.repairEpisodeSha256 !== proof.repairLoop.attempts.at(-1)?.repairEpisodeSha256 ||
       loopEntry.output?.finalCapsuleSha256 !== proof.capsule.capsuleSha256 ||
       proof.repairLoopJournal?.status !== 'recorded' ||
       proof.repairLoopJournal.receipt?.id !== loopEntry.id ||
