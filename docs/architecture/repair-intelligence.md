@@ -1,8 +1,8 @@
 # Repair Intelligence v1 — evidence-bounded learning for NyaNinja
 
-Status: proposed implementation specification  
+Status: active implementation specification; first selector, episode and journal slices are implemented  
 Repository: `Neuralwiz/nyaninja`  
-Baseline reviewed: `548fe57c9a907b11d6df697f8d2fae28341e0f0c` plus current documentation-only main commits  
+Original source baseline: `548fe57c9a907b11d6df697f8d2fae28341e0f0c`; implementation reviewed through `ac54cea4c32cd0df10eee1566bfc60bf9cd42026`  
 Depends on: the existing Repair Agent, Change Capsule, Pattern Engine, Evidence Ledger, sandbox evaluator and self-repair proof workflow.
 
 ## 1. Product decision
@@ -29,14 +29,20 @@ The following are source-level findings, not assumptions:
 
 1. `src/repair/repair-agent.mjs` already accepts up to six candidates and evaluates each against a bounded baseline snapshot through an injected executor.
 2. Candidate eligibility currently requires a completed evaluation, zero exit code, `testsPassed === true`, and an evaluator digest matching the expected digest.
-3. After evaluation, eligible candidates are currently selected by lexicographic candidate ID:
-   `eligible.sort((a, b) => a.id.localeCompare(b.id))[0]`.
-   This is deterministic but is not a quality or risk ranking. Replace it with an explicit, evidence-backed selector.
+3. Candidate selection now runs through `src/repair/candidate-selector.mjs` (`evidence-risk-selector-v1`). Candidate IDs and model-authored scores do not participate in ranking. The selector fails closed on incomplete or contradictory proof fields, then ranks by verified holdout coverage, touched paths, edit count, changed-text volume (a proxy, not semantic analysis), and patch digest. The ranking is bound into the Change Capsule.
 4. The repair agent can already emit candidate observations into `patternEngine.recordObservation`. Those observations are marked `untrusted_input`, which is appropriate: they are raw observations, not learned truths.
 5. `src/patterns/pattern-engine.mjs` already supports pattern cards, applicability, invariants, falsification tests, lineage, challenges, outcomes, independent proof gates, retrieval and journal hydration.
 6. `runRepairAgentLoop` already records failure signatures, attempt summaries and whether a retry made progress. It passes previous failure evidence to the next model attempt as structured untrusted data.
 7. `Change Capsule` already binds the baseline, hypotheses, candidates, evaluator, environment and decision into a content digest.
 8. The current model-driven proof has separate model-generation, independent-verification and Git CAS promotion/rollback jobs. That is a strong proof slice, not yet a general strategy-learning benchmark.
+
+### Implemented foundation (2026-12-03)
+
+- **Candidate selection:** `src/repair/candidate-selector.mjs` is integrated into the existing Repair Agent. It rejects missing required holdout, sandbox-boundary or project-suite evidence when those fields are present elsewhere in the same candidate portfolio. The selector decision and ordered ranking are included in the Change Capsule.
+- **Repair Episodes:** `src/repair/repair-episode.mjs` creates a compact projection containing baseline/evaluator/capsule digests, candidate evidence summaries, selection reasons, promotion/rollback states and Pattern Engine observation IDs. It omits source contents and raw logs.
+- **Shared journal:** `src/core/runtime.mjs` passes its authoritative journal into both direct repair and the bounded repair loop. Each attempt appends a Repair Episode; the loop appends a final summary that links episode digests to the final loop-augmented capsule digest.
+- **Durable Object adapter:** `src/core/durable-object-journal-store.mjs` provides append-only SQLite-backed storage and a remote coordinator-stub adapter. `src/runner/repair-coordinator.mjs` exposes internal DO RPC methods, and `src/runner/runtime-factory.mjs` hydrates the journal before composing a project runtime.
+- **Boundary of proof:** unit tests, real Bubblewrap integration and browser exploit/repair proof have passed on earlier implementation commits in this sequence. The newest Durable Object adapter still needs its own final CI result and a live Cloudflare deployment/runtime proof. The default local runtime still uses memory storage unless a durable store or project runtime factory is supplied.
 
 ### Critical status nuance from the supplied workflow runs
 
@@ -52,7 +58,7 @@ The cache-save step succeeded in the reported self-repair run. That proves an up
 
 ## 3. The new core object: Repair Episode
 
-Add a versioned Repair Episode record. It is a projection over existing mission, journal, evidence and Change Capsule records; it is not a second journal.
+A compact v1 projection is implemented in `src/repair/repair-episode.mjs` and appended to the existing RunJournal. The full schema below remains the target contract; mission/project metadata, detailed hypotheses/experiments, environment fingerprint and independent promotion receipts are not yet all captured.
 
 Suggested schema: `schemas/repair-episode.schema.json`.
 
@@ -184,7 +190,7 @@ Retrieval should initially filter by hard compatibility (language, framework, fa
 
 ## 7. Candidate portfolio and evidence-backed selection
 
-This is the first code change to make after the design is accepted.
+The first selector implementation is now in place. Its current policy is intentionally conservative and transparent:
 
 The current lexicographic-ID selection is not a valid quality policy. Replace it with a versioned selector, e.g. `src/repair/candidate-selector.mjs`.
 
@@ -211,8 +217,8 @@ Use a transparent lexicographic policy rather than an opaque model score:
 
 1. all mandatory proof gates passed;
 2. no regression or holdout failure;
-3. lowest measured blast radius;
-4. smallest semantic change / fewest changed files, where equivalent;
+3. fewest touched paths (a coarse blast-radius proxy);
+4. fewest exact edits, then lowest changed-text byte count (coarse change-size proxies);
 5. lower runtime/performance cost, if measured;
 6. lower complexity and fewer new dependencies;
 7. deterministic digest tie-breaker.

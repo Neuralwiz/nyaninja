@@ -9,10 +9,14 @@ The Worker is the authenticated HTTP edge. A SQLite-backed Durable Object is the
 - `src/runner/worker.mjs`: Worker entry point.
 - `src/runner/worker-api.mjs`: bounded JSON API, role authentication and project routing.
 - `src/runner/repair-coordinator.mjs`: one `RepairCoordinator` Durable Object per project.
-- `src/runner/durable-object-store.mjs`: synchronous SQLite-backed DO KV adapter, using atomic storage transactions.
+- `src/runner/durable-object-store.mjs`: synchronous SQLite-backed DO KV adapter for runner job state.
+- `src/core/durable-object-journal-store.mjs`: append-only RunJournal adapter using the same DO SQLite KV with a separate `nyaninja:journal:` prefix.
+- `src/runner/runtime-factory.mjs`: hydrates a project journal through the coordinator stub before composing the NyaNinja runtime.
 - `src/runner/runner-bridge.mjs`: authoritative job lifecycle, lease capabilities, signed receipts and independent-verifier gate.
 
 The Worker routes a project ID to `REPAIR_COORDINATOR.getByName(projectId)`. Job state is private to that project's DO instance. No runner capability or receipt-signing key is placed in the job specification. The Worker passes an explicit allowlist of HTTP-edge bindings to the request handler; that handler cannot read the receipt key. The Durable Object constructor consumes the signing key, and the HTTP API never returns it.
+
+The same project DO also stores the RunJournal under a separate key prefix. Its internal RPC methods `appendJournalEntry` and `listJournalEntries` are used by `createRemoteDurableObjectJournalStore`; `createProjectNyaNinjaRuntime` hydrates the chain before any new append, so a restart cannot silently reset the journal tip to `GENESIS`. These journal methods are DO-binding RPC only and are not exposed as public HTTP routes.
 
 ## Authentication
 
@@ -61,4 +65,4 @@ Generate each secret outside the repository. The receipt key must be base64 for 
 
 ## Deliberate non-claims
 
-This slice deploys the control-plane code and durable state machine only. It does not create a runner VM/container, install a sandbox executor, transfer candidate artifacts, execute code, or deploy repaired projects. A successful `/health` response proves only Worker liveness. A production repair still requires a separately provisioned ephemeral runner and independent verifier, with artifact digest verification and real-project end-to-end evidence.
+This slice contains code for the control-plane state machine and a project-scoped durable RunJournal adapter. It does not prove that the Worker/DO has been deployed with these latest changes, that a production Operator is invoking `createProjectNyaNinjaRuntime`, or that a runner VM/container has been provisioned. It also does not transfer candidate artifacts, execute repairs in the deployed control plane, or deploy repaired projects. A successful `/health` response proves only Worker liveness. A production repair still requires a separately provisioned ephemeral runner and independent verifier, with artifact digest verification and real-project end-to-end evidence.
