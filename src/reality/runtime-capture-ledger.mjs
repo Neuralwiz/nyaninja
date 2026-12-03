@@ -34,6 +34,13 @@ export async function appendRuntimeCaptureEvidence({
   for (const frame of capture.frames.slice(0, 35)) references.push({
     kind: 'runtime-frame', id: String(frame.tick), digest: frame.sha256
   });
+  for (const row of capture.timeline) {
+    if (!row.engineXray) continue;
+    references.push(
+      { kind: 'engine-xray-snapshot', id: String(row.tick), digest: row.engineXray.snapshotSha256 },
+      { kind: 'engine-xray-overlay', id: String(row.tick), digest: row.engineXray.overlaySha256 }
+    );
+  }
   return ledger.append({
     runId, projectId, kind: 'observation', status: 'not_run',
     subjectType: 'runtime_capture', subjectId: capture.captureId,
