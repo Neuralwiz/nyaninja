@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createHash } from 'node:crypto';
 import { buildBubblewrapArgs, createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
+
+const sha = value => createHash('sha256').update(value).digest('hex');
 
 test('bubblewrap command requests network, PID and mount namespace isolation with a read-only workspace', () => {
   const args = buildBubblewrapArgs({
@@ -45,4 +51,55 @@ test('bubblewrap executor describes its real trust boundary and has no host fall
   assert.match(executor.environment.filesystem, /read-only candidate workspace/);
   assert.match(executor.environment.credentials, /no model, GitHub, or Cloudflare secrets/);
   assert.equal(typeof executor.evaluate, 'function');
+});
+
+
+test('bubblewrap executor loads a digest-pinned evaluator contract instead of hardcoding one candidate module', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-generic-evaluator-'));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(join(workspace, 'src'), { recursive: true });
+    const candidateSource = 'export const run = value => value;\\n';
+    await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
+    const evaluatorPath = join(root, 'trusted-evaluator.mjs');
+    const evaluatorSource = [
+      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run' };",
+      "export function createCases() { return [{ args: ['ok'] }]; }",
+      "export function verifyResults(cases, results) { return { passed: cases.length === 1 && results[0]?.value === 'ok', passedCases: 1, totalCases: 1 }; }"
+    ].join('\\n') + '\\n';
+    await writeFile(evaluatorPath, evaluatorSource);
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
+    const candidate = { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] };
+    await assert.rejects(executor.evaluate({
+      workspacePath: workspace,
+      evaluator: { id: 'generic-contract', sha256: sha(evaluatorSource) },
+      candidate
+    }), /REPAIR_SANDBOX_PREFLIGHT_FAILED/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('bubblewrap executor rejects a digest-pinned evaluator without a valid candidate contract', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-invalid-evaluator-'));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(join(workspace, 'src'), { recursive: true });
+    const candidateSource = 'export const run = value => value;\\n';
+    await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
+    const evaluatorPath = join(root, 'trusted-evaluator.mjs');
+    const evaluatorSource = [
+      "export function createCases() { return [{ args: ['ok'] }]; }",
+      "export function verifyResults() { return { passed: true }; }"
+    ].join('\\n') + '\\n';
+    await writeFile(evaluatorPath, evaluatorSource);
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
+    await assert.rejects(executor.evaluate({
+      workspacePath: workspace,
+      evaluator: { id: 'missing-contract', sha256: sha(evaluatorSource) },
+      candidate: { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] }
+    }), /REPAIR_SANDBOX_EVALUATOR_CONTRACT_INVALID/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
