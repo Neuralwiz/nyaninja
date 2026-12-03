@@ -62,7 +62,7 @@ test('a resumed started tool call is durably marked unknown and never replayed',
  const runId='run-crash-recovery',toolName='charge_card',args={invoice:'invoice-7'};
  const key='act_'+createHash('sha256').update(runId+':'+toolName+':'+canonicalJson(args)).digest('hex').slice(0,32);
  const store=memoryIdempotencyStore();
- await store.create(key,{status:'started',tool:toolName,arguments:args});
+ await store.create(key,{status:'started',executionId:'crashed-execution',leaseExpiresAt:new Date(0).toISOString(),tool:toolName,arguments:args});
  let executions=0;
  const registry=new ToolRegistry().register({
   name:toolName,description:'Charge one invoice',risk:'write',
@@ -75,6 +75,30 @@ test('a resumed started tool call is durably marked unknown and never replayed',
  });
  assert.equal(executions,0);
  assert.equal((await store.get(key)).status,'unknown');
- assert.equal((await store.get(key)).recoveryReason,'PRIOR_EXECUTION_OUTCOME_UNKNOWN');
+ assert.equal((await store.get(key)).recoveryReason,'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN');
  assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'));
+});
+
+test('an unexpired tool lease is reported in progress and is not stolen by a concurrent run',async()=>{
+ const runId='run-live-lease',toolName='write_record',args={id:'record-2'};
+ const key='act_'+createHash('sha256').update(runId+':'+toolName+':'+canonicalJson(args)).digest('hex').slice(0,32);
+ const store=memoryIdempotencyStore();
+ await store.create(key,{
+  status:'started',executionId:'active-execution',
+  leaseExpiresAt:new Date(Date.now()+60_000).toISOString(),
+  tool:toolName,arguments:args
+ });
+ let executions=0;
+ const registry=new ToolRegistry().register({
+  name:toolName,description:'Write one record',risk:'write',
+  execute:async()=>{executions++;return {written:true};}
+ });
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:toolName,arguments:args}]})};
+ const result=await runAgent({
+  runId,goal:'Do not duplicate active write',model,registry,authorizeTool:allow,answerPolicy,
+  idempotency:store,policy:runPolicy({maxSteps:1})
+ });
+ assert.equal(executions,0);
+ assert.equal((await store.get(key)).status,'started');
+ assert.ok(result.receipts.some(receipt=>receipt.status==='in_progress'));
 });
