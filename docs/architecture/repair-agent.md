@@ -31,14 +31,20 @@ The workspace is an explicitly declared file set supplied by the trusted project
 
 The model adapter is not connected to a live provider, and the Cloudflare Sandbox Worker/container executor and durable job/artifact store are not connected yet. Unit tests use deterministic fake adapters to verify orchestration and fail-closed behavior. This is a working integration contract, not a claim that NyaNinja already runs autonomous production repairs.
 
-
 ## Executable sandbox proof adapter
 
 src/repair/ollama-model.mjs adapts a local Ollama coding model to the existing model.propose contract. src/repair/bubblewrap-executor.mjs is a fail-closed Linux executor: it validates the frozen evaluator and candidate workspace digests, probes network/filesystem/host-path isolation, and runs the candidate in a separate process under bubblewrap namespaces. It never falls back to host execution.
 
 The Self-repair proof workflow composes these adapters through the existing NyaNinja runtime and runRepairAgent. A second fresh VM independently verifies the same candidate and a final job exercises temporary Git CAS promotion/rollback. The detailed trust boundary and explicit non-goals are in ../experiments/self-repair-proof.md.
 
-
 ## Bounded evidence-driven repair retries
 
 runRepairAgentLoop wraps the existing runRepairAgent callback; it does not create a second agent, queue or executor. It reuses the same project baseline, write policy, model adapter, executor and runtime Pattern Engine for up to five configured attempts (the self-repair proof uses three). Failed candidate diagnostics are bounded and passed back as untrusted evidence. Every attempt is retained with its Change Capsule hash, and the final capsule binds the retry summary. A retry never inherits a failed candidate workspace or baseline mutation.
+
+## Game Skeptic → verifier ratchet bridge
+
+`src/reality/game-skeptic-ratchet-bridge.mjs` is the explicit hand-off from Browser Run measurements to the existing game-skeptic verifier ratchet. It accepts only source- and artifact-bound evidence packets for desktop and mobile, evaluates them with the current skeptic, and then asks the ratchet to prove all four properties: known-good behavior is retained, historical exploits remain rejected, the V1 blind spot is reproduced, and V2 blocks that new exploit.
+
+This bridge is an evidence judge, not a browser runner. The trusted Browser Run adapter must produce the raw replay and negative-control measurements; the bridge never fabricates them. Missing evidence, including `planned_not_run`, returns `not_run` and cannot produce a ratchet capsule or an eligible-for-review result. A successful result is only `eligible_for_tcb_review`, not an automatic verifier promotion.
+
+The bridge contract and its fail-closed cases are covered by `test/game-skeptic-ratchet-bridge.test.mjs`. The current deterministic Experiment 001 arena repair remains a separate proof path; it is not misrepresented as a browser-game proof.
