@@ -194,7 +194,7 @@ test('Blue repair orchestration passes through an explicitly test-only injected 
       propose: async ({ files, goal }) => {
         modelReceivedCapsule = goal.includes(capsule.capsuleSha256) &&
           goal.includes(capsule.attack.actionDigest);
-        modelReceivedOilHint = goal.includes('state.arena.oilConsumed') && goal.includes('Do not invent lastIgniteTick');
+        modelReceivedOilHint = goal.includes('TWO coordinated source edits') && goal.includes('predicate-only change is insufficient') && goal.includes('oilConsumed stays false');
         const source = files.find(file => file.path === TARGET_SOURCE_PATH);
         assert.ok(source);
         return {
