@@ -60,8 +60,9 @@ test('runner claims, fetches exact lease-bound snapshot, executes and submits a 
   assert.equal(state.calls[1].body.leaseToken, capability.token);
   const submitted = state.calls.find(call => call.path.endsWith('/result')).body.result;
   assert.equal(submitted.executed, true);
-  assert.equal(submitted.artifactDigest, snapshot.manifestSha256);
+  assert.equal(submitted.artifactDigest, null, 'input snapshot must never masquerade as a produced artifact');
   assert.equal(submitted.workspaceSnapshotDigest, snapshot.manifestSha256);
+  assert.match(submitted.logsDigest, /^[a-f0-9]{64}$/);
   assert.equal(submitted.status, 'completed');
   assert.deepEqual(state.cleaned, [true]);
   for (const call of state.calls) {
