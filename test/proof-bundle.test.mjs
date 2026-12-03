@@ -302,6 +302,34 @@ test('portable proof manifest binds adapter receipt, runner, evaluator, environm
   }), /PROOF_ADAPTER_CONFORMANCE_TRUST_PIN_MISMATCH/);
 });
 
+
+
+test('proof inspector rejects a missing repairEpisodeSha256 even when bundle hashes are recomputed', () => {
+  const bundle = makeBundle();
+  const files = readSafeZip(bundle.archive);
+  const candidate = JSON.parse(files.get('self-repair-candidate.json').toString('utf8'));
+  candidate.repairLoop.attempts[0].repairEpisodeId = null;
+  candidate.repairLoop.attempts[0].repairEpisodeSha256 = null;
+  candidate.repairLoop.attempts[0].episodeJournalStatus = 'not_connected';
+  const { proofSha256, ...candidateBody } = candidate;
+  candidate.proofSha256 = sha256(canonicalJson(candidateBody));
+  const candidateBytes = Buffer.from(JSON.stringify(candidate));
+  files.set('self-repair-candidate.json', candidateBytes);
+
+  const manifest = JSON.parse(files.get('bundle.manifest.json').toString('utf8'));
+  const candidateEntry = manifest.entries.find(entry => entry.path === 'self-repair-candidate.json');
+  candidateEntry.size = candidateBytes.length;
+  candidateEntry.sha256 = sha256(candidateBytes);
+  delete manifest.rootSha256;
+  manifest.rootSha256 = sha256(canonicalJson(manifest));
+  files.set('bundle.manifest.json', Buffer.from(JSON.stringify(manifest)));
+  files.set('bundle.signature', Buffer.from(''));
+
+  const unsigned = writeProofZip([...files].map(([name, data]) => ({ name, data })));
+  const signed = signProofBundleArchive(unsigned, { keyId: 'test-key', privateKey: bundle.privateKey });
+  assert.throws(() => inspectProofBundle(signed.archive, bundle.trust), /PROOF_REPAIR_EPISODE_BINDING_REQUIRED/);
+});
+
 test('proof inspector distinguishes an untrusted evaluator from invalid bytes', () => {
   const bundle = makeBundle({ trustedEvaluator: false });
   assert.throws(() => inspectProofBundle(bundle.archive, bundle.trust), error => error.verdict === 'UNTRUSTED_EVALUATOR');
@@ -374,7 +402,7 @@ test('unsigned proof export tolerates empty GitHub Actions key variables', () =>
       encoding: 'utf8',
       env: {
         ...process.env,
-        NYANINJA_PROOF_SIGNING_PRIVATE_KEY: '',
+        NYANINJA_PROOF_SIGNING_PRIVATE_KEY: 'configured-but-key-id-missing',
         NYANINJA_PROOF_SIGNING_KEY_ID: ''
       }
     });
