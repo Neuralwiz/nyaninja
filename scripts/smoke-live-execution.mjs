@@ -80,7 +80,10 @@ async function runChat(message, turnId) {
     }
   }
   try { await reader.cancel(); } catch {}
-  if (summary.error) throw new Error("LIVE_CHAT_STREAM_ERROR:" + JSON.stringify(summary.error).slice(0, 500));
+  if (summary.error) throw new Error("LIVE_CHAT_STREAM_ERROR:" + JSON.stringify({
+    error: summary.error,
+    statuses: summary.statuses.map(item => ({ phase: item.phase, tone: item.tone, label: item.label }))
+  }).slice(0, 1200));
   if (!summary.done) throw new Error("LIVE_CHAT_STREAM_ENDED_WITHOUT_DONE");
   return summary;
 }

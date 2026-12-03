@@ -977,9 +977,18 @@ async function handleXaiChat(request, env) {
         send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
-        send('error', { error: error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
+        const errorName = String(error?.name ?? 'Error').slice(0, 48);
+        const errorCode = typeof error?.code === 'string' ? error.code.slice(0, 80) : null;
+        const diagnostic = String(error?.message ?? '')
+          .replace(/\\b(?:sk|xai)-[A-Za-z0-9_-]{12,}\\b/gi, '[redacted]')
+          .replace(/\\b[A-Za-z0-9+/]{40,}={0,2}\\b/g, '[redacted]')
+          .replace(/(authorization|api[_-]?key|token|secret)\\s*[:=]\\s*[^,\\s]+/gi, '$1=[redacted]')
+          .slice(0, 180);
+        const publicError = error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
-          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' : 'AGENT_RUN_FAILED' });
+          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' : 'AGENT_RUN_FAILED';
+        console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic });
+        send('error', { error: publicError, diagnostic: { name: errorName, code: errorCode, message: diagnostic } });
         if (!closed) controllerStream.close();
       } finally { activeChatRequests--; request.signal.removeEventListener('abort', abortRun); }
     },
