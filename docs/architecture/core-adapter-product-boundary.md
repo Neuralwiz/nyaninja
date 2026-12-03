@@ -45,6 +45,8 @@ No adapter-provided \`passed\`, \`trusted\`, \`authoritative\` or \`verified\` f
 5. The Core must not import product adapters. Products select adapters through explicit composition; no implicit auto-discovery or dynamic import from project-controlled paths.
 6. Each run binds adapter ID/version, adapter source digest, declared capabilities, actual conformance evidence and environment digest.
 7. Unsupported and best-effort behavior remains visible. Missing runtime authority is \`inconclusive\`, never silently promoted to success.
+8. Tenant scope is assigned by trusted Core composition from authenticated organization/project context; it must never be accepted from model output or a client-supplied record.
+9. Pattern Engine tenant filtering is defense in depth, not the customer authorization boundary. External use still requires tenant-bound journals/storage, authenticated routing and a service layer that never exposes another tenant's raw journal.
 
 ## Two product paths, one engine
 
@@ -79,6 +81,7 @@ The current \`createArenaAdapter()\` is a deterministic toy-world adapter. It no
 - [ ] Add a real browser adapter and a real project build/test adapter behind the same contract.
 - [ ] Demonstrate two unrelated product types using the same Core without domain imports in Core.
 - [x] Pattern Engine records are tenant-scoped; legacy unscoped records hydrate only into the internal Studio scope, and cross-tenant retrieval is blocked.
-- [x] Pattern promotion eligibility defaults to `private_only`; non-private promotion requires an injected Core authorizer, and `global_verified` additionally requires independent proof.
-- [ ] Implement a separately governed, explicitly opted-in cross-tenant pattern export path; `global_verified` is currently promotion metadata, not automatic global distribution.
+- [x] Pattern promotion eligibility defaults to `private_only`; non-private promotion requires an injected Core authorizer, and `global_verified` additionally requires independent proof explicitly verified for `global` scope.
+- [ ] Implement tenant-bound journal/storage and authenticated tenant assignment before external customer use; current Pattern Engine filtering is not a standalone security boundary.
+- [ ] Implement a separately governed, explicitly opted-in cross-tenant pattern export path; `global_verified` is a promotion eligibility label, not automatic global distribution.
 - [ ] Package the external verifier only after offline proof verification and independent replay are complete.
