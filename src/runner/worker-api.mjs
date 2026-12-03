@@ -554,17 +554,51 @@ async function handleXaiChat(request, env) {
  * Runner and verifier identities use distinct, pre-provisioned credentials.
  * The Worker never receives or forwards the receipt-signing key.
  */
+const PREVIEW_MIME = Object.freeze({
+  html: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
+  js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+  json: 'application/json; charset=utf-8', svg: 'image/svg+xml',
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp',
+  mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav',
+  woff: 'font/woff', woff2: 'font/woff2', txt: 'text/plain; charset=utf-8'
+});
+async function readCompleteWorkspaceText(project, path, maxBytes = 256 * 1024) {
+  let content = '', offset = 0;
+  while (true) {
+    const part = await project.readWorkspaceFile({ path, offset, maxChars: 24_000 });
+    if (!part) return null;
+    content += part.content;
+    if (new TextEncoder().encode(content).byteLength > maxBytes) throw new Error('PROJECT_PREVIEW_FILE_TOO_LARGE');
+    if (part.nextOffset == null) return content;
+    offset = part.nextOffset;
+  }
+}
+async function serveProjectPreviewFile(projectId, filePath, env) {
+  const project = coordinator(env, projectId);
+  const content = await readCompleteWorkspaceText(project, filePath);
+  if (content == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_FILE_NOT_FOUND' });
+  const extension = filePath.split('.').pop()?.toLowerCase() ?? 'txt';
+  const contentType = PREVIEW_MIME[extension] ?? 'application/octet-stream';
+  if (contentType === 'application/octet-stream') return response(415, { ok: false, error: 'PROJECT_PREVIEW_FILE_TYPE_UNSUPPORTED' });
+  return new Response(content, {
+    status: 200,
+    headers: {
+      'content-type': contentType, 'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+      'content-security-policy': "default-src 'none'; connect-src 'none'; object-src 'none'; frame-ancestors 'self'"
+    }
+  });
+}
+
 async function serveProjectPreview(projectId, env) {
   const project = coordinator(env, projectId);
-  let html = '', offset = 0;
-  while (true) {
-    const part = await project.readWorkspaceFile({ path: 'index.html', offset, maxChars: 24_000 });
-    if (!part) return response(404, { ok: false, error: 'PROJECT_PREVIEW_NOT_FOUND' });
-    html += part.content;
-    if (part.nextOffset == null) break;
-    offset = part.nextOffset;
-    if (offset > 256 * 1024) return response(413, { ok: false, error: 'PROJECT_PREVIEW_TOO_LARGE' });
-  }
+  let html;
+  try { html = await readCompleteWorkspaceText(project, 'index.html'); }
+  catch (error) { return errorResponse(error); }
+  if (html == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_NOT_FOUND' });
+  const baseTag = '<base href="/v1/projects/' + encodeURIComponent(projectId) + '/preview-file/">';
+  if (/<head(?:\\s[^>]*)?>/i.test(html)) html = html.replace(/<head(?:\\s[^>]*)?>/i, match => match + baseTag);
+  else html = baseTag + html;
   const bridge = `<script>
 (() => {
   const report = () => {
@@ -604,7 +638,7 @@ async function serveProjectPreview(projectId, env) {
       'cache-control': 'no-store, no-cache, must-revalidate',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'"
+      'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'"
     }
   });
 }
@@ -622,6 +656,7 @@ export async function handleRepairControlRequest(request, env) {
     }
     const projectId = projectFromPath(parts[2]);
     if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, env);
+    if (parts.length >= 5 && parts[3] === 'preview-file' && request.method === 'GET') return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), env);
 
     if (parts.length === 4 && parts[3] === 'jobs' && request.method === 'POST') {
       assertRoleCredentialSeparation(env);
