@@ -75,7 +75,7 @@ test('chat answer policy never claims no files changed after a successful write 
     output: { path: 'src/game.js', sha256: 'b'.repeat(64), version: 2 }
   };
   const safe = await policy.strip('I built and tested the game.', [writeReceipt]);
-  assert.match(safe, /src\\/game\\.js/);
+  assert.ok(safe.includes('src/game.js'));
   assert.match(safe, /kan däremot inte styrka/);
   assert.doesNotMatch(safe, /inte ändrat projektfiler/);
 });
