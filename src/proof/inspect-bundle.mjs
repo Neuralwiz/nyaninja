@@ -154,11 +154,14 @@ export function inspectProofBundle(input, trust = {}) {
   const replayRunPassed = run => run?.status === 'completed' && run.exitCode === 0 &&
     run.testsPassed === true && run.evaluatorSha256 === candidate.evaluator?.sha256 &&
     run.testSuite?.passed === true && run.testSuite.exitCode === 0 &&
+    Array.isArray(run.testSuite.files) && run.testSuite.files.includes('route-segment.test.mjs') &&
+    Number.isInteger(run.holdoutPassed) && run.holdoutPassed > 0 && run.holdoutPassed === run.holdoutTotal &&
     run.boundaryProbe?.networkBlocked === true && run.boundaryProbe?.workspaceReadOnly === true &&
     run.boundaryProbe?.hostHidden === true;
   const rejectedReplay = replay => replay?.status === 'failed' && replay.exitCode === 1 &&
     replay.testsPassed === false && replay.testSuite?.passed === false &&
     Number.isInteger(replay.testSuite.exitCode) && replay.testSuite.exitCode !== 0 &&
+    Array.isArray(replay.testSuite.files) && replay.testSuite.files.includes('route-segment.test.mjs') &&
     replay.evaluatorSha256 === candidate.evaluator?.sha256 &&
     replay.boundaryProbe?.networkBlocked === true && replay.boundaryProbe?.workspaceReadOnly === true &&
     replay.boundaryProbe?.hostHidden === true;
@@ -173,7 +176,7 @@ export function inspectProofBundle(input, trust = {}) {
       !candidateRuns.every(replayRunPassed) || canonicalJson(candidateRuns[0]) !== canonicalJson(candidateRuns[1]) ||
       verification.replay.regressionMutant?.rejected !== true ||
       !digestPattern.test(verification.replay.regressionMutant.sourceSha256 ?? '') ||
-      verification.replay.regressionMutant.sourceSha256 === candidate.candidate.sha256 ||
+      verification.replay.regressionMutant.sourceSha256 !== candidate.baseline.sha256 ||
       !rejectedReplay(verification.replay.regressionMutant.evaluation) ||
       !digestPattern.test(verification.receiptSha256 ?? '')) fail('PROOF_INDEPENDENT_VERIFICATION_BINDING_INVALID');
   const { receiptSha256, ...verificationBody } = verification;
