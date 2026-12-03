@@ -31,7 +31,7 @@ function normalizeFailure(candidate) {
     errorCode: cleanCode(evaluation.errorCode),
     exitCode: Number.isInteger(evaluation.exitCode) ? evaluation.exitCode : null,
     testsPassed: evaluation.testsPassed === true,
-    evaluatorTrusted: evaluation.evaluatorTrusted === true,
+    evaluatorTrusted: evaluation.evaluatorTrusted == null ? null : evaluation.evaluatorTrusted === true,
     holdout: Number.isInteger(sandbox.holdoutPassed) && Number.isInteger(sandbox.holdoutTotal)
       ? { passed: sandbox.holdoutPassed, total: sandbox.holdoutTotal, failures: holdoutFailures }
       : null,
