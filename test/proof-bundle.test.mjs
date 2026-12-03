@@ -106,12 +106,12 @@ function makeBundle({ trustedEvaluator = true } = {}) {
   const passingReplay = {
     status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256,
     holdoutPassed: 15, holdoutTotal: 15, holdoutFailures: [],
-    testSuite: { passed: true, exitCode: 0, files: ['scripts/repair-proof-tests/route-segment.test.mjs'] },
+    testSuite: { passed: true, exitCode: 0, files: ['route-segment.test.mjs'] },
     boundaryProbe: { networkBlocked: true, workspaceReadOnly: true, hostHidden: true }
   };
   const rejectedReplay = {
     status: 'failed', exitCode: 1, testsPassed: false, evaluatorSha256, candidateExitCode: 0, candidateTimedOut: false,
-    testSuite: { passed: false, exitCode: 1, files: ['scripts/repair-proof-tests/route-segment.test.mjs'] },
+    testSuite: { passed: false, exitCode: 1, files: ['route-segment.test.mjs'] },
     boundaryProbe: { networkBlocked: true, workspaceReadOnly: true, hostHidden: true }
   };
   const verificationBody = {
