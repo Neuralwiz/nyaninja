@@ -35,6 +35,7 @@ export function createRepairEpisode({
       sha256: capsule.evaluator.sha256
     },
     capsuleSha256: capsule.capsuleSha256,
+    baselineDiagnostic: structuredClone(capsule.environment?.baselineDiagnostic ?? { status: 'not_run' }),
     candidates: candidates.map(candidate => {
       const ranking = rankingById.get(candidate.id);
       const sandbox = candidate.evaluation?.sandbox ?? {};
