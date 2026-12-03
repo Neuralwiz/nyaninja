@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runExperiment001 } from '../src/reality/experiment-001.mjs';
-import { bridgeExperiment001ToChangeCapsule } from '../src/reality/experiment-change-bridge.mjs';
+import { bridgeExperiment001ToChangeCapsule, verifyExperimentChangeBridge } from '../src/reality/experiment-change-bridge.mjs';
 import { createOllamaRepairModel } from '../src/repair/ollama-model.mjs';
 import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
 import { verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
@@ -53,7 +53,7 @@ async function main() {
     maxAttempts: 3,
     runId
   });
-  if (!verifyChangeCapsule(bridged.changeCapsule)) throw new Error('CHG001_SELF_VERIFICATION_FAILED');
+  if (!verifyChangeCapsule(bridged.changeCapsule) || !verifyExperimentChangeBridge(bridged)) throw new Error('CHG001_SELF_VERIFICATION_FAILED');
   await writeJson(resolve(OUT, 'chg-001.json'), bridged.changeCapsule);
   await writeJson(resolve(OUT, 'exp001-chg001-bridge.json'), {
     schema: bridged.schema,
@@ -61,7 +61,9 @@ async function main() {
     runId: bridged.runId,
     sourceCommitSha: bridged.sourceCommitSha,
     experiment: bridged.experiment,
-    repair: bridged.repair,
+    repairSummary: bridged.repairSummary,
+    link: bridged.link,
+    changeCapsule: bridged.changeCapsule,
     decision: bridged.decision,
     bridgeSha256: bridged.bridgeSha256
   });
@@ -70,8 +72,8 @@ async function main() {
     sourceCommitSha: commit,
     experimentCapsuleSha256: experiment.exploitCapsule.capsuleSha256,
     changeCapsuleSha256: bridged.changeCapsule.capsuleSha256,
-    selectedCandidateId: bridged.repair.selectedCandidateId,
-    stability: bridged.repair.stability,
+    selectedCandidateId: bridged.repairSummary.selectedCandidateId,
+    stability: bridged.repairSummary.stability,
     artifacts: ['artifacts/exp-001.json', 'artifacts/chg-001.json', 'artifacts/exp001-chg001-bridge.json']
   }, null, 2) + '\n');
 }
