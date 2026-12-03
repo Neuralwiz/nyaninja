@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { createRuntimeTriggeredCaptureBuffer } from '../src/reality/runtime-capture.mjs';
 import { appendRuntimeCaptureEvidence } from '../src/reality/runtime-capture-ledger.mjs';
+import { createEvidencePacket, verifyEvidencePacket, appendEvidencePacket } from '../src/reality/evidence-packet.mjs';
 import { createEvidenceLedger, verifyEvidenceJournal } from '../src/core/evidence-ledger.mjs';
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 import { createRuntimeStateGate } from '../src/reality/runtime-state-gate.mjs';
@@ -36,12 +37,13 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
   const context = await browser.newContext({ viewport: { width: 640, height: 480 } });
   const page = await context.newPage();
   const buffer = createRuntimeTriggeredCaptureBuffer({
-    capacity: 12, preRollMs: 100, postRollMs: 100,
+    capacity: 12, preRollMs: 100, postRollMs: 200,
     maxFrameBytes: 4 * 640 * 360,
     maxRetainedBytes: 8 * 4 * 640 * 360
   });
   const gate = createRuntimeStateGate({ antiHitCooldownMs: 500 });
   const pngFrames = new Map();
+  const xraySamples = new Map();
   const captureAdapter = createPlaywrightCanvasCaptureAdapter({
     page, selector: '#arena', captureBuffer: buffer
   });
@@ -52,6 +54,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     if (state.tick !== tick) throw new Error('RUNTIME_CAPTURE_GAME_TICK_MISMATCH');
     const timestampMs = state.clockMs;
     const xray = await xrayAdapter.sample({ tick, timestampMs });
+    xraySamples.set(tick, xray);
     const dataUrl = await page.evaluate(() => document.querySelector('#arena')?.toDataURL('image/png'));
     const pngPrefix = 'data:image/png;base64,';
     if (typeof dataUrl !== 'string' || !dataUrl.startsWith(pngPrefix)) {
@@ -128,7 +131,10 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     if (triggerResult.status !== 'capturing') throw new Error('RUNTIME_CAPTURE_TRIGGER_NOT_ACCEPTED');
 
     await page.evaluate(() => window.__NINJA_GAME__.step({ advanceMs: 100 }));
-    const post = await sample(3);
+    const postOne = await sample(3);
+    if (postOne.completed.length !== 0) throw new Error('RUNTIME_CAPTURE_POST_ROLL_FLUSHED_EARLY');
+    await page.evaluate(() => window.__NINJA_GAME__.step({ advanceMs: 100 }));
+    const post = await sample(4);
     if (post.completed.length !== 1) throw new Error('RUNTIME_CAPTURE_POST_ROLL_NOT_FLUSHED');
     const capture = post.completed[0];
     const collisionFrame = capture.frames.find(frame => frame.tick === 2);
@@ -138,7 +144,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     if (!(overlayPixel[0] > 200 && overlayPixel[1] < 150 && overlayPixel[2] > 100)) {
       throw new Error('ENGINE_XRAY_OVERLAY_NOT_PRESENT_IN_CAPTURE_PIXELS');
     }
-    if (capture.frames.length !== 3 || capture.inputEvents.length !== 2 ||
+    if (capture.frames.length !== 4 || capture.inputEvents.length !== 2 ||
         capture.timeline[1].gateTrigger?.code !== 'ANTI_HIT_FAILURE' ||
         capture.timeline[1].eventSeq !== antiHit.eventSeq ||
         !capture.timeline.every(row => row.engineXray?.tick === row.tick &&
@@ -169,6 +175,20 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       });
     }
 
+    const packet = createEvidencePacket({
+      capture,
+      imageArtifacts,
+      engineXraySamples: capture.frames.map(frame => xraySamples.get(frame.tick))
+    });
+    if (!verifyEvidencePacket(packet)) throw new Error('EVIDENCE_PACKET_VERIFICATION_FAILED');
+    const packetPath = resolve(OUTPUT_DIR, 'runtime-capture/evidence-packet.json');
+    await writeFile(packetPath, JSON.stringify(packet, null, 2) + '\n', 'utf8');
+    const persistedPacket = JSON.parse(await readFile(packetPath, 'utf8'));
+    if (!verifyEvidencePacket(persistedPacket) ||
+        persistedPacket.packetSha256 !== packet.packetSha256) {
+      throw new Error('EVIDENCE_PACKET_ARTIFACT_INVALID');
+    }
+
     const captureJournal = new RunJournal({
       runId: runId + '-runtime-capture', store: memoryJournalStore()
     });
@@ -179,10 +199,17 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       projectId: 'fixtures/browser-game',
       capture
     });
+    const packetEntry = await appendEvidencePacket({
+      ledger: captureLedger,
+      runId: runId + '-runtime-capture',
+      projectId: 'fixtures/browser-game',
+      packet
+    });
     const ledgerVerification = await verifyEvidenceJournal(captureJournal);
-    if (ledgerVerification.integrity !== 'verified' || ledgerVerification.entriesChecked !== 1 ||
+    if (ledgerVerification.integrity !== 'verified' || ledgerVerification.entriesChecked !== 2 ||
         !ledgerEntry.evidence.references.some(ref => ref.kind === 'engine-xray-snapshot') ||
-        !ledgerEntry.evidence.references.some(ref => ref.kind === 'engine-xray-overlay')) {
+        !ledgerEntry.evidence.references.some(ref => ref.kind === 'engine-xray-overlay') ||
+        !packetEntry.evidence.references.some(ref => ref.kind === 'runtime-frame-png')) {
       throw new Error('RUNTIME_CAPTURE_LEDGER_VERIFICATION_FAILED');
     }
 
@@ -200,6 +227,12 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       })),
       imageArtifacts,
       evidenceSha256: capture.evidenceSha256,
+      evidencePacket: {
+        packetSha256: packet.packetSha256,
+        file: 'runtime-capture/evidence-packet.json',
+        filmstripFrames: packet.filmstrip.length,
+        criticFindings: packet.criticFindings.map(item => ({ code: item.code, tick: item.tick }))
+      },
       gateEventSeq: antiHit.eventSeq,
       engineXray: {
         mode: second.xray.snapshot.mode,
@@ -213,6 +246,8 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       },
       ledgerEvidenceId: ledgerEntry.evidence.evidenceId,
       ledgerReceiptId: ledgerEntry.receipt.id,
+      packetEvidenceId: packetEntry.evidence.evidenceId,
+      packetReceiptId: packetEntry.receipt.id,
       ledgerIntegrity: ledgerVerification.integrity,
       ledgerAuthenticity: ledgerVerification.authenticity
     };
