@@ -117,13 +117,13 @@ export async function evaluateAdapterConformance({
         results.push(status);
         probeReceipts.push({
           probeId: probe.id, capabilityId: capability.id, status,
-          evidenceSha256: sha256(evidenceJson)
+          evidence, evidenceSha256: sha256(evidenceJson)
         });
       } catch (error) {
         results.push('inconclusive');
         probeReceipts.push({
           probeId: probe.id, capabilityId: capability.id, status: 'inconclusive',
-          evidenceSha256: null,
+          evidence: null, evidenceSha256: null,
           reason: String(error?.code ?? error?.message ?? 'PROBE_EXECUTION_FAILED').slice(0, 160)
         });
       }
