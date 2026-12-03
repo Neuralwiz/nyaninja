@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { authorizeWriteSet, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
+import { authorizeWriteSet, getProtectedPaths, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs';
 import { selectRepairCandidate } from './candidate-selector.mjs';
 import { appendRepairEpisode, createRepairEpisode } from './repair-episode.mjs';
@@ -200,13 +200,7 @@ export async function runRepairAgent({
       maxCandidates,
       allowedWritePaths: writePaths,
       workspaceFiles: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })),
-      protectedPaths: [
-        'tests', 'schemas', 'security', '.github/workflows',
-        'scripts/repair-verifier-child.mjs', 'scripts/run-self-repair-proof.mjs',
-        'scripts/verify-self-repair-proof.mjs', 'scripts/promote-rollback-self-repair-proof.mjs',
-        'src/repair/repair-agent.mjs', 'src/repair/bubblewrap-executor.mjs',
-        'src/repair/route-segment-evaluator.mjs', 'src/repair/ollama-model.mjs'
-      ],
+      protectedPaths: getProtectedPaths(),
       editFormat: 'exact-match-replacement',
       evaluator: { id: evaluator.id, sha256: evaluator.sha256 },
       priorStrategies: strategyContext.cards,
