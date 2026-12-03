@@ -172,7 +172,7 @@ export function createOllamaRepairModel({
           process.stdout.write('OLLAMA_REPAIR_PROGRESS: ' + JSON.stringify({
             model, phase: progress.firstContent ? 'first_content' : 'streaming',
             elapsedMs: Date.now() - startedAt, chunks: progress.chunks, characters: progress.characters
-          }) + '\\n');
+          }) + String.fromCharCode(10));
         });
         streamMetadata = streamed.metadata ?? {};
         const parsed = extractJson(streamed.content);
