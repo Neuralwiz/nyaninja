@@ -179,14 +179,17 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
       signal: null,
       timedOut,
       overflow,
-      errorCode: error.code ?? error.name ?? 'SPAWN_ERROR'
+      errorCode: ['EAGAIN', 'ENOMEM', 'EMFILE', 'ENFILE'].includes(error.code) ? 'SANDBOX_INFRA_LIMIT' :
+        error.code === 'ENOENT' ? 'SANDBOX_INFRA_RUNTIME_UNAVAILABLE' :
+        error.code === 'EACCES' ? 'SANDBOX_INFRA_RUNTIME_DENIED' : 'SANDBOX_INFRA_SPAWN_FAILED'
     }));
     child.on('close', (code, signal) => finish({
       exitCode: Number.isInteger(code) ? code : null,
       signal,
       timedOut,
       overflow,
-      errorCode: timedOut ? 'SANDBOX_TIMEOUT' : overflow ? 'SANDBOX_OUTPUT_LIMIT' : null
+      errorCode: timedOut ? 'SANDBOX_TIMEOUT' : overflow ? 'SANDBOX_OUTPUT_LIMIT' :
+        !Number.isInteger(code) && signal === 'SIGKILL' ? 'SANDBOX_TERMINATED_UNCLASSIFIED' : null
     }));
     child.stdin.on('error', () => {});
     child.stdin.end(input);
