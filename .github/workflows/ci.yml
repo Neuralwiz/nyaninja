@@ -38,3 +38,6 @@ jobs:
       - name: Check source syntax
         run: |
           find src scripts test -type f -name '*.mjs' -print0 | xargs -0 -n1 node --check
+
+      - name: Validate Cloudflare repair Worker bundle
+        run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
