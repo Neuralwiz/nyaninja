@@ -194,6 +194,52 @@ export async function handleRepairControlRequest(request, env) {
       return response(200, claim ? { ok: true, ...claim } : { ok: true, claim: null });
     }
 
+    if (parts.length === 4 && parts[3] === 'missions' && request.method === 'POST') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const body = await readJson(request);
+      const result = await coordinator(env, projectId).appendMissionEvent({
+        projectId,
+        missionId: body.missionId,
+        type: 'mission.accepted',
+        actor: { kind: 'operator', id: 'commander' },
+        correlationId: body.correlationId ?? body.missionId,
+        causationId: null,
+        idempotencyKey: body.idempotencyKey,
+        payload: { goal: body.goal }
+      });
+      return response(result.created ? 201 : 200, { ok: true, ...result });
+    }
+
+    if (parts.length === 6 && parts[3] === 'missions' && parts[5] === 'messages' && request.method === 'POST') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const body = await readJson(request);
+      const missionId = projectFromPath(parts[4]);
+      const result = await coordinator(env, projectId).appendMissionEvent({
+        projectId,
+        missionId,
+        type: 'mission.message_received',
+        actor: { kind: 'operator', id: 'commander' },
+        correlationId: body.correlationId ?? missionId,
+        causationId: body.causationId ?? null,
+        idempotencyKey: body.idempotencyKey,
+        payload: { message: body.message }
+      });
+      return response(result.created ? 201 : 200, { ok: true, ...result });
+    }
+
+    if (parts.length === 5 && parts[3] === 'missions' && request.method === 'GET') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const missionId = projectFromPath(parts[4]);
+      const query = { projectId, missionId };
+      const mission = await coordinator(env, projectId).getMission(query);
+      if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+      const events = await coordinator(env, projectId).listMissionEvents(query);
+      return response(200, { ok: true, mission, events });
+    }
+
     const runnerAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/(heartbeat|result)$/.exec(url.pathname);
     if (runnerAction && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
