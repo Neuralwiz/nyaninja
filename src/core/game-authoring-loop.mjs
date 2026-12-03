@@ -111,14 +111,17 @@ export async function runGameAuthoringLoop({
     inputSchema: {
       type: 'object',
       additionalProperties: false,
-      required: ['milestoneId'],
-      properties: { milestoneId: { type: 'string', enum: required.map(item => item.id) } }
+      required: ['milestoneId', 'attempt'],
+      properties: {
+        milestoneId: { type: 'string', enum: required.map(item => item.id) },
+        attempt: { type: 'integer', minimum: 1 }
+      }
     },
-    execute: async ({ milestoneId }, context = {}) => {
+    execute: async ({ milestoneId, attempt: verificationAttempt }, context = {}) => {
       const milestone = required.find(item => item.id === milestoneId);
+      if (!Number.isSafeInteger(verificationAttempt) || verificationAttempt < 1) fail('GAME_AUTHORING_VERIFICATION_ATTEMPT_INVALID');
       if (!milestone) fail('GAME_AUTHORING_MILESTONE_NOT_IN_PLAN');
       const before = await currentDigest();
-      const verificationAttempt = ++attempt;
       let raw;
       try {
         raw = await verifyMilestone({
@@ -169,7 +172,7 @@ export async function runGameAuthoringLoop({
         return {
           ...response,
           calls: response.calls.map(call => call?.name === 'verify_milestone'
-            ? { ...call, arguments: { milestoneId: call?.arguments?.milestoneId } }
+            ? { ...call, arguments: { milestoneId: call?.arguments?.milestoneId, attempt: ++attempt } }
             : call)
         };
       }
@@ -181,7 +184,7 @@ export async function runGameAuthoringLoop({
           // Inject the next required check into the ordinary tool loop.
           return {
             kind: 'tool_calls',
-            calls: [{ name: 'verify_milestone', arguments: { milestoneId: pending.id } }]
+            calls: [{ name: 'verify_milestone', arguments: { milestoneId: pending.id, attempt: ++attempt } }]
           };
         }
         finalCandidateDigest = digest;
