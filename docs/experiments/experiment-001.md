@@ -97,3 +97,30 @@ npm run repair:adversarial-promote-rollback
 - `repair:adversarial-promote-rollback` requires a clean checkout and the independent verification receipt. It exercises a temporary local Git ref with compare-and-swap, then restores the original local HEAD. It does not push or change remote `main`.
 
 These model-driven commands are not run by ordinary CI because they require a local model and Linux sandbox runtime. A green unit-test run is not a substitute for their candidate, independent-verification or promotion/rollback receipts.
+
+## Bootstrapped verifier ratchet (v1)
+
+The first verifier-ratchet primitive lives in `src/reality/verifier-ratchet.mjs`.
+It evaluates a candidate verifier against a known-good corpus, the historical
+exploit corpus, and one newly discovered exploit. Promotion eligibility requires:
+all known-good artifacts pass, V1 is shown to miss the new exploit, V2 rejects
+the new exploit, V2 retains every historical rejection, and V2 stays within
+the per-run and aggregate measured execution budgets.
+
+Runner exceptions, malformed results, and budget overruns are recorded as
+inconclusive and fail closed. The emitted `VerifierUpgradeCapsule` is a
+content-hashed evidence record linked to the previous capsule hash. It is
+**not** a cryptographic proof that the verifier is correct, a signature from
+the trusted core, or automatic authorization to replace the TCB. A separate
+trusted promotion gate must review and atomically pin the verifier artifact
+before it becomes active.
+
+Run the focused tests with:
+
+```sh
+node --test test/verifier-ratchet.test.mjs
+```
+
+This primitive is not wired to a `game-skeptic.mjs`: no such module exists
+in the current repository tree. It is designed to be called by the existing
+game-probe/evaluator adapter once that integration has an explicit interface.
