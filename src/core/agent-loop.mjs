@@ -9,11 +9,14 @@ const bounded=(value,limit=12000)=>{
 async function withTimeout(task,timeoutMs,code,parentSignal=null) {
  const controller=new AbortController(); let timer,abortListener;
  if(parentSignal?.aborted) throw new Error('AGENT_ABORTED');
- if(parentSignal) { abortListener=()=>controller.abort(); parentSignal.addEventListener('abort',abortListener,{once:true}); }
  const work=Promise.resolve().then(()=>task(controller.signal));
  const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(code));},timeoutMs);});
- const aborted=parentSignal?new Promise((_,reject)=>parentSignal.addEventListener('abort',()=>{controller.abort();reject(new Error('AGENT_ABORTED'));},{once:true})):new Promise(()=>{});
- try{return await Promise.race([work,timeout,aborted]);}finally{clearTimeout(timer);if(abortListener)parentSignal.removeEventListener('abort',abortListener);}
+ const aborted=parentSignal?new Promise((_,reject)=>{
+  abortListener=()=>{controller.abort();reject(new Error('AGENT_ABORTED'));};
+  parentSignal.addEventListener('abort',abortListener,{once:true});
+ }):new Promise(()=>{});
+ try{return await Promise.race([work,timeout,aborted]);}
+ finally{clearTimeout(timer);if(abortListener)parentSignal.removeEventListener('abort',abortListener);}
 }
 const RETRYABLE_MODEL_ERRORS=new Set(['MODEL_TIMEOUT','XAI_RATE_LIMITED','XAI_UPSTREAM_FAILED','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE']);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
