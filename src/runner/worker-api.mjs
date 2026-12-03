@@ -999,11 +999,17 @@ async function handleXaiChat(request, env) {
           .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, '[redacted]')
           .replace(/(authorization|api[_-]?key|token|secret)[^,]{0,80}/gi, '$1=[redacted]')
           .slice(0, 180);
+        const debugStack = typeof body?.missionId === 'string' && body.missionId.startsWith('live-e2e-')
+          ? String(error?.stack ?? '').split('\n').slice(0, 8).join('\n')
+            .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, '[redacted]')
+            .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, '[redacted]')
+            .slice(0, 1200)
+          : undefined;
         const publicError = error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
           error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' : 'AGENT_RUN_FAILED';
-        console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic });
-        send('error', { error: publicError, diagnostic: { name: errorName, code: errorCode, message: diagnostic } });
+        console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic, debugStack });
+        send('error', { error: publicError, diagnostic: { name: errorName, code: errorCode, message: diagnostic, ...(debugStack ? { stack: debugStack } : {}) } });
         if (!closed) controllerStream.close();
       } finally { activeChatRequests--; request.signal.removeEventListener('abort', abortRun); }
     },
