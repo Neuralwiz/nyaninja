@@ -77,7 +77,7 @@ export async function runTwoStageVideoAnalysis({
     maxFramesPerWindow: 16, windowBeforeMs: 250, windowAfterMs: 350,
     ...burst
   };
-  if (!Number.isInteger(burstOptions.maxBurstWindows) || burstOptions.maxBurstWindows < 0 ||
+  if (!Number.isInteger(burstOptions.maxBurstWindows) || burstOptions.maxBurstWindows < 2 ||
       burstOptions.maxBurstWindows > MAX_BURST_WINDOWS ||
       !Number.isInteger(burstOptions.maxFramesPerWindow) || burstOptions.maxFramesPerWindow < 2 ||
       burstOptions.maxFramesPerWindow > MAX_BURST_FRAMES ||
@@ -122,8 +122,11 @@ export async function runTwoStageVideoAnalysis({
       requestedFps: burstOptions.framesPerSecond
     });
     const frames = analysisFrames(decoded);
-    const analysis = analyzeVideoFrames({ frames, ...analysisOptions });
-    bursts.push(Object.freeze({ window, manifest: decoded.manifest, analysis }));
+    const analysis = frames.length >= 2 ? analyzeVideoFrames({ frames, ...analysisOptions }) : null;
+    bursts.push(Object.freeze({
+      window, manifest: decoded.manifest, analysis,
+      status: analysis ? 'analyzed' : 'insufficient_temporal_frames'
+    }));
   }
 
   const ledgerEntries = [];
@@ -135,6 +138,7 @@ export async function runTwoStageVideoAnalysis({
     });
     ledgerEntries.push(overviewEntry);
     for (const item of bursts) {
+      if (!item.analysis) continue;
       const entry = await appendVideoAnalysisEvidence({
         ledger, runId, projectId, mediaDigest: sourceDigest,
         environmentDigest, analysis: item.analysis,
@@ -158,7 +162,7 @@ export async function runTwoStageVideoAnalysis({
     execution: Object.freeze({
       overviewFrames: overviewDecoded.frames.length,
       burstCount: bursts.length,
-      burstFrames: bursts.reduce((sum, item) => sum + item.analysis.frames.length, 0),
+      burstFrames: bursts.reduce((sum, item) => sum + item.manifest.frameCount, 0),
       modelCalls: 0,
       sourceDecodePasses: 1 + bursts.length
     })
