@@ -339,3 +339,17 @@ test('unconfigured trusted mission profiles return unavailable, never a false pl
   assert.equal(result.status, 503);
   assert.equal(result.body.error, 'MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
 });
+
+test('missing Durable Object receipt signing key is surfaced as unavailable', async () => {
+  const failingStub = {
+    ...stub,
+    async appendMissionEvent() { throw new Error('RUNNER_RECEIPT_SIGNING_KEY_INVALID'); }
+  };
+  const failingEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return failingStub; } } };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions', {
+    token: operatorToken,
+    body: { missionId: 'mission-1', goal: 'Test unavailable DO', idempotencyKey: 'missing-do-key' }
+  }), failingEnv));
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, 'RUNNER_RECEIPT_SIGNING_KEY_INVALID');
+});
