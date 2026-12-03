@@ -54,7 +54,7 @@ function requireMappedCredential(request, encoded, identityHeader, role) {
 }
 
 async function readJson(request) {
-  if (!/^application\\/json(?:\\s*;|$)/i.test(request.headers.get('content-type') ?? '')) {
+  if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')) {
     throw new Error('REPAIR_CONTROL_JSON_REQUIRED');
   }
   if (!request.body) return {};
