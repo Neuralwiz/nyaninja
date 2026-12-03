@@ -141,6 +141,24 @@ function makeBundle({ trustedEvaluator = true } = {}) {
   return { archive: zip(archiveEntries), privateKey, trust: { signatureKeys: { 'test-key': publicKey.export({ type: 'spki', format: 'pem' }) }, evaluators: { [evaluatorId]: trustedEvaluator ? evaluatorSha256 : 'f'.repeat(64) }, verifiers: { 'nyaninja-independent-repair-verifier/v1': '9'.repeat(64) } }, rootSha256 };
 }
 
+test('repair episode digest survives JSON serialization when optional fields are undefined', () => {
+  const capsule = createChangeCapsule({
+    runId: 'episode-json-portable',
+    baseline: { sourceSha256: 'c'.repeat(64), status: 'captured', files: [] },
+    evaluator: { id: 'test-evaluator-v1', sha256: 'a'.repeat(64) },
+    decision: { status: 'candidate_selected_pending_review' }
+  });
+  const episode = createRepairEpisode({
+    capsule,
+    candidates: [{ id: 'candidate-1', eligible: true, reason: undefined, evaluation: { status: 'passed' } }],
+    strategyContext: { cards: [{ patternId: 'pattern-1', maturity: undefined, evidence: [{ outcome: 'passed', scope: undefined }] }] }
+  });
+  const portable = JSON.parse(JSON.stringify(episode));
+  const { episodeSha256, ...body } = portable;
+  assert.equal(sha256(canonicalJson(body)), episodeSha256);
+  assert.equal(Object.hasOwn(portable.strategyContext.cards[0], 'maturity'), false);
+});
+
 test('proof ZIP writer output round-trips through the fail-closed reader', () => {
   const archive = writeProofZip([{ name: 'nested/proof.json', data: '{\"verified\":true}' }, { name: 'receipt.txt', data: 'receipt' }]);
   const parsed = readSafeZip(archive);
