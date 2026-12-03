@@ -6,6 +6,7 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_FILES = 300;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
+const MAX_REVISION_EVENTS = 5000;
 const DEFAULT_WRITE_PATHS = Object.freeze(['src', 'public', 'assets', 'index.html', 'game.json', 'package.json', 'README.md']);
 const fail = code => { throw new Error(code); };
 
@@ -94,6 +95,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         if (mode === 'replace' && !exists) fail('PROJECT_WORKSPACE_FILE_NOT_FOUND');
         if ((exists ? current.sha256 : null) !== expectedSha256) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
         const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+        if (meta.revision >= MAX_REVISION_EVENTS) fail('PROJECT_WORKSPACE_REVISION_LIMIT');
         if (!exists && meta.fileCount >= MAX_FILES) fail('PROJECT_WORKSPACE_FILE_COUNT_LIMIT');
         if (storage.kv.get(blobKey(digest)) === undefined) {
           if (meta.blobBytes + size > MAX_BLOB_BYTES) fail('PROJECT_WORKSPACE_STORAGE_QUOTA');
@@ -166,6 +168,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         if (!current || current.deleted) fail('PROJECT_WORKSPACE_FILE_NOT_FOUND');
         if (current.sha256 !== expectedSha256) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
         const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+        if (meta.revision >= MAX_REVISION_EVENTS) fail('PROJECT_WORKSPACE_REVISION_LIMIT');
         const updatedAt = new Date().toISOString();
         const version = current.version + 1;
         const row = { path: normalized, sha256: current.sha256, size: current.size, version, updatedAt, deleted: true };
@@ -193,20 +196,3 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
   });
 }
 
-/** Remote adapter to the same project's RepairCoordinator Durable Object. */
-export function createRemoteDurableObjectProjectWorkspaceStore({ coordinator } = {}) {
-  for (const method of ['listWorkspaceFiles', 'readWorkspaceFile', 'readWorkspaceFileVersion', 'writeWorkspaceFile', 'appendWorkspaceFile', 'restoreWorkspaceFile', 'deleteWorkspaceFile', 'listWorkspaceRevisions', 'getWorkspaceSnapshot']) {
-    if (typeof coordinator?.[method] !== 'function') fail('PROJECT_WORKSPACE_COORDINATOR_INVALID');
-  }
-  return Object.freeze({
-    listFiles: () => coordinator.listWorkspaceFiles(),
-    readFile: input => coordinator.readWorkspaceFile(input),
-    readFileVersion: input => coordinator.readWorkspaceFileVersion(input),
-    writeFile: input => coordinator.writeWorkspaceFile(input),
-    appendFile: input => coordinator.appendWorkspaceFile(input),
-    restoreFile: input => coordinator.restoreWorkspaceFile(input),
-    deleteFile: input => coordinator.deleteWorkspaceFile(input),
-    listRevisions: input => coordinator.listWorkspaceRevisions(input),
-    getSnapshot: () => coordinator.getWorkspaceSnapshot()
-  });
-}
