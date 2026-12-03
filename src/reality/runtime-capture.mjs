@@ -66,6 +66,7 @@ export function createRuntimeTriggeredCaptureBuffer({
   let lastTimestampMs = -1;
   let lastEventSeq = -1;
   let retainedBytes = 0;
+  let frameDimensions = null;
 
   function recalculateRetainedBytes() {
     const unique = new Set(ring);
@@ -133,6 +134,9 @@ export function createRuntimeTriggeredCaptureBuffer({
           telemetry?.tick !== tick || telemetry?.timestampMs !== timestampMs) {
         throw new Error('RUNTIME_CAPTURE_SAMPLE_INVALID');
       }
+      if (frameDimensions && (frame.width !== frameDimensions.width || frame.height !== frameDimensions.height)) {
+        throw new Error('RUNTIME_CAPTURE_DIMENSIONS_CHANGED');
+      }
       const normalizedEvents = normalizeInputEvents(inputEvents, tick, timestampMs, lastEventSeq);
       const nextEventSeq = normalizedEvents.length ? normalizedEvents.at(-1).seq : lastEventSeq;
       const storedFrame = new Uint8ClampedArray(frame.data);
@@ -145,13 +149,15 @@ export function createRuntimeTriggeredCaptureBuffer({
         inputEvents: normalizedEvents,
         eventSeq: nextEventSeq
       };
+      const evicted = ring.length >= capacity ? ring[0] : null;
       ring.push(sample);
-      if (ring.length > capacity) ring.shift();
+      if (evicted) ring.shift();
       for (const capture of pending) {
         if (tick > capture.trigger.tick) capture.samples.push(sample);
       }
       if (recalculateRetainedBytes() > maxRetainedBytes) {
         ring.pop();
+        if (evicted) ring.unshift(evicted);
         for (const capture of pending) {
           if (capture.samples.at(-1) === sample) capture.samples.pop();
         }
@@ -160,6 +166,7 @@ export function createRuntimeTriggeredCaptureBuffer({
       }
       lastTick = tick;
       lastTimestampMs = timestampMs;
+      frameDimensions ??= { width: frame.width, height: frame.height };
       lastEventSeq = nextEventSeq;
       const completed = [];
       for (let index = pending.length - 1; index >= 0; index--) {
@@ -194,12 +201,16 @@ export function createRuntimeTriggeredCaptureBuffer({
       const triggerSample = ring[index];
       const preRollStart = trigger.timestampMs - preRollMs;
       const preRoll = ring.slice(0, index + 1).filter(sample => sample.timestampMs >= preRollStart);
-      if (preRoll.length < 2 || preRoll[0].timestampMs > preRollStart) {
+      const minimumPreRollFrames = preRollMs === 0 ? 1 : 2;
+      if (preRoll.length < minimumPreRollFrames || preRoll[0].timestampMs > preRollStart) {
         return Object.freeze({
           status: 'pre_roll_unavailable',
           availableMs: trigger.timestampMs - (preRoll[0]?.timestampMs ?? trigger.timestampMs),
           requiredMs: preRollMs
         });
+      }
+      if (trigger.details != null && Buffer.byteLength(JSON.stringify(trigger.details), 'utf8') > 4096) {
+        throw new Error('RUNTIME_CAPTURE_TRIGGER_DETAILS_TOO_LARGE');
       }
       const normalizedTrigger = Object.freeze({
         id: trigger.id, code: trigger.code, source: trigger.source,
