@@ -73,10 +73,13 @@ export function createDurableObjectAgentIdempotencyStore({
         if (!Number.isSafeInteger(current.version) || current.version < 1 || !isRecord(current.value)) {
           throw new Error('AGENT_IDEMPOTENCY_RECORD_CORRUPT');
         }
-        if (current.value.status !== 'started' ||
-            !['completed', 'unknown', 'failed'].includes(value.status)) {
+        const recoveryAlreadyApplied = current.value.status === 'unknown' && value.status === 'unknown';
+        if (!recoveryAlreadyApplied &&
+            (current.value.status !== 'started' ||
+             !['completed', 'unknown', 'failed'].includes(value.status))) {
           throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');
         }
+        if (recoveryAlreadyApplied) return;
         storage.kv.put(storageKey, {
           version: current.version + 1,
           value: clone(value)
