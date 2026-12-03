@@ -143,7 +143,7 @@ async function main() {
     },
     capsule: result.capsule
   };
-  const proof = { ...body, proofSha256: sha256(canonicalJson(body)) };
+  const portableBody = JSON.parse(JSON.stringify(body));\n  const proof = { ...portableBody, proofSha256: sha256(canonicalJson(portableBody)) };
   await mkdir(dirname(OUTPUT), { recursive: true });
   await writeFile(OUTPUT, JSON.stringify(proof, null, 2) + '\n', 'utf8');
 
