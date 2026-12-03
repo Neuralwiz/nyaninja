@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizeWrite,authorizeWriteSet,WRITE_POLICY_SCHEMA} from '../src/policy/write-scope.mjs';
+import {authorizeWrite,authorizeWriteSet,isSensitiveProjectPath,WRITE_POLICY_SCHEMA} from '../src/policy/write-scope.mjs';
 const policy={schema:WRITE_POLICY_SCHEMA,allowedWritePaths:['src/agent','src/ui']};
 test('only declared write areas are allowed',()=>{
  assert.equal(authorizeWrite('src/agent/planner.mjs',policy).allowed,true);
@@ -28,4 +28,36 @@ test('repair execution and self-repair proof components cannot be overwritten by
   'src/core/runtime.mjs', 'src/core/agent-loop.mjs', 'src/core/journal.mjs',
   'src/patterns/pattern-engine.mjs', 'src/patterns/subninja-bridge.mjs'
  ]) assert.equal(authorizeWrite(file,{...policy,allowedWritePaths:['src','scripts']}).allowed,false,file);
+});
+
+
+test('secret-bearing project paths cannot be added to an agent write allowlist', () => {
+  const paths = [
+    '.env',
+    '.env.production',
+    'config/credentials.json',
+    'config/secrets.yaml',
+    '.ssh/id_ed25519',
+    '.aws/credentials',
+    '.azure/profile',
+    '.config/gcloud/application_default_credentials.json',
+    'certs/private.pem',
+    'certs/signing.key',
+    'keys/service-account.json'
+  ];
+  for (const file of paths) {
+    const parent = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : file;
+    const result = authorizeWrite(file, {
+      schema: WRITE_POLICY_SCHEMA,
+      allowedWritePaths: [parent]
+    });
+    assert.equal(result.allowed, false, file);
+    assert.equal(result.reason, 'PROTECTED_PATH', file);
+  }
+  assert.equal(authorizeWrite('src/config-loader.mjs', {
+    schema: WRITE_POLICY_SCHEMA,
+    allowedWritePaths: ['src']
+  }).allowed, true);
+  assert.equal(isSensitiveProjectPath('config/credentials.json'), true);
+  assert.equal(isSensitiveProjectPath('src/config-loader.mjs'), false);
 });

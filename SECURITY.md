@@ -3,7 +3,7 @@
 This document describes repository rules; it does not claim that a complete execution sandbox already exists.
 
 - Never expose environment variables, credentials, private keys or secret files to a model or candidate tool by default.
-- Agent-originated filesystem writes must be constrained by a per-task allowlist enforced in the executor. The current write-scope module is an authorization primitive, not a complete sandbox.
+- Agent-originated filesystem writes must be constrained by a per-task allowlist enforced in the executor. The current write-scope module is an authorization primitive, not a complete sandbox. Sensitive project paths (`.env*`, credential/secret files, SSH/cloud credential directories, service-account keys and private-key formats) are denied by the shared write policy and excluded from repair snapshots.
 - Test files, schemas/contracts, security policy, workflow definitions, dependency lockfiles, verifier code, the run journal, evidence ledger and runner authorization code are protected from candidate writes by default.
 - Run subprocesses with argument arrays, a minimal environment, explicit working directory, output limits and timeouts. Never interpolate model text into shell commands.
 - Network access is a separate capability with explicit destination policy.

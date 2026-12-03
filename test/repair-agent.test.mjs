@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -388,5 +388,45 @@ test('failed candidates trigger a bounded same-evaluator baseline diagnostic and
     assert.equal(result.repairEpisode.baselineDiagnostic.status, 'completed');
     assert.equal(result.repairEpisode.baselineDiagnostic.testsPassed, true);
     assert.equal(verifyChangeCapsule(result.capsule), true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('repair agent never exposes credential files to the model snapshot', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-secret-path-test-'));
+  try {
+    await mkdir(join(root, 'config'), { recursive: true });
+    await writeFile(join(root, 'config', 'credentials.json'), '{"token":"must-not-be-read"}');
+    await assert.rejects(runRepairAgent({
+      goal: 'Inspect project configuration safely',
+      projectRoot: root,
+      inspectPaths: ['config/credentials.json'],
+      workspacePaths: ['config/credentials.json'],
+      writablePaths: ['src'],
+      evaluator: { id: 'e', sha256: sha('e') },
+      model: { propose: async () => ({ candidates: [] }) },
+      executor: { evaluate: async () => ({}) }
+    }), /REPAIR_SENSITIVE_PATH_DENIED/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('repair snapshot rejects an innocuous symlink alias to a secret inside the project', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-secret-symlink-test-'));
+  try {
+    await mkdir(join(root, 'config'), { recursive: true });
+    await mkdir(join(root, 'secrets'), { recursive: true });
+    await writeFile(join(root, 'secrets', 'settings.json'), '{"token":"must-not-be-read"}');
+    await symlink(join(root, 'secrets'), join(root, 'config', 'public-settings'), 'junction');
+    await assert.rejects(runRepairAgent({
+      goal: 'Inspect project configuration safely',
+      projectRoot: root,
+      inspectPaths: ['config/public-settings/settings.json'],
+      workspacePaths: ['config/public-settings/settings.json'],
+      writablePaths: ['src'],
+      evaluator: { id: 'e', sha256: sha('e') },
+      model: { propose: async () => ({ candidates: [] }) },
+      executor: { evaluate: async () => ({}) }
+    }), /REPAIR_SENSITIVE_PATH_DENIED/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

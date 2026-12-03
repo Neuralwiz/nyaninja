@@ -1,4 +1,8 @@
 export const WRITE_POLICY_SCHEMA = 'nyaninja/write-policy/v1';
+export const SENSITIVE_PATHS = Object.freeze([
+  String.raw`(^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.pypirc|\.netrc|\.ssh|\.aws|\.azure|\.config\/gcloud|credentials?(?:\.[^/]*)?|secrets?(?:\.[^/]*)?|id_(?:rsa|ed25519)(?:\.(?:pem|key))?|authorized_keys|known_hosts|service[-_]account(?:\.[^/]*)?)(?:\/|$)`,
+  String.raw`(^|\/)[^/]+\.(?:pem|key|p12|pfx|p8|jks|keystore)$`,
+]);
 export const PROTECTED_PATHS = Object.freeze([
   String.raw`^\.github\/workflows(?:\/|$)`,
   String.raw`(^|\/)(?:tests?|__tests__|e2e|playwright)\/`,
@@ -6,10 +10,13 @@ export const PROTECTED_PATHS = Object.freeze([
   String.raw`(^|\/)(?:schemas?|contracts?|security|policy)(?:\/|$)`,
   String.raw`(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$`,
   String.raw`(^|\/)(?:AGENTS\.md|SECURITY\.md)$`,
+  ...SENSITIVE_PATHS,
   String.raw`(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api)\.mjs$`,
 ]);
 const PROTECTED = PROTECTED_PATHS.map(pattern => new RegExp(pattern, 'i'));
 export function getProtectedPaths() { return [...PROTECTED_PATHS]; }
+
+const SENSITIVE = SENSITIVE_PATHS.map(pattern => new RegExp(pattern, 'i'));
 
 export function normalizeProjectPath(input) {
   if(typeof input!=='string'||!input||input.includes('\0')) throw new Error('WRITE_PATH_INVALID');
@@ -25,6 +32,10 @@ function matchesAllowed(file,allowed) {
     return file===prefix||file.startsWith(prefix+'/');
   });
 }
+export function isSensitiveProjectPath(projectPath) {
+  return SENSITIVE.some(pattern => pattern.test(normalizeProjectPath(projectPath)));
+}
+
 export function authorizeWrite(filePath,policy={}) {
   if(policy.schema!==WRITE_POLICY_SCHEMA) return {allowed:false,reason:'POLICY_SCHEMA_INVALID'};
   let file;
