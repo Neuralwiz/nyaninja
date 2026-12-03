@@ -140,12 +140,16 @@ function rejectedByPinnedEvaluator(evaluation, evaluatorSha256) {
   return evaluation?.status === 'failed' && evaluation.exitCode === 1 &&
     evaluation.evaluatorSha256 === evaluatorSha256 && evaluation.testsPassed === false &&
     !evaluation.sandbox?.testSuite?.errorCode && evaluation.sandbox?.testSuite?.passed === false &&
+    evaluation.sandbox.testSuite.files?.some(file => String(file).endsWith('route-segment.test.mjs')) === true &&
     Number.isInteger(evaluation.sandbox.testSuite.exitCode) && evaluation.sandbox.testSuite.exitCode !== 0 &&
     /not ok|AssertionError|ERR_ASSERTION/.test(output) && sandboxBoundaryPassed(evaluation);
 }
 function passedByPinnedEvaluator(evaluation, evaluatorSha256) {
   return evaluation?.status === 'completed' && evaluation.exitCode === 0 &&
     evaluation.testsPassed === true && evaluation.evaluatorSha256 === evaluatorSha256 &&
+    Number.isInteger(evaluation.sandbox?.holdoutPassed) && evaluation.sandbox.holdoutPassed > 0 &&
+    evaluation.sandbox.holdoutPassed === evaluation.sandbox.holdoutTotal &&
+    evaluation.sandbox?.testSuite?.files?.some(file => String(file).endsWith('route-segment.test.mjs')) === true &&
     evaluation.sandbox?.testSuite?.passed === true && evaluation.sandbox.testSuite.exitCode === 0 &&
     sandboxBoundaryPassed(evaluation);
 }
