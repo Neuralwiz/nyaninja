@@ -6,6 +6,7 @@ import { authorizeWriteSet, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '..
 import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs';
 import { selectRepairCandidate } from './candidate-selector.mjs';
 import { appendRepairEpisode, createRepairEpisode } from './repair-episode.mjs';
+import { analyzeRepairFailure } from './failure-intelligence.mjs';
 
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const MAX_FILE_BYTES = 256 * 1024;
@@ -282,6 +283,7 @@ function summarizeRepairCandidate(candidate) {
   const stdout = typeof sandbox?.candidateStdout === 'string' ? sandbox.candidateStdout.slice(-800) : '';
   return {
     id: candidate.id,
+    files: (candidate.files ?? []).map(file => ({ path: file.path, sha256: file.sha256 })),
     patchSha256: Array.isArray(candidate.patch) && candidate.patch.length
       ? sha256(canonicalJson(candidate.patch)) : null,
     eligible: candidate.eligible === true,
@@ -376,14 +378,15 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       result = await runRepairAgent({ ...input, model });
     } catch (error) {
       const errorCode = String(error?.code ?? error?.message ?? error?.name ?? 'REPAIR_AGENT_ATTEMPT_FAILED').slice(0, 240);
-      const signature = failureSignature('error', [], errorCode);
+      const failureIntelligence = analyzeRepairFailure({ status: 'error', errorCode, candidates: [] });
+      const signature = failureIntelligence.fingerprint;
       const progress = previousFailureSignature === null ? 'initial' :
         previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
       attempts.push({
-        attempt, status: 'error', errorCode, failureSignature: signature, progress,
+        attempt, status: 'error', errorCode, failureSignature: signature, failureIntelligence, progress,
         selectedCandidateId: null, capsuleSha256: null, capsule: null, candidates: []
       });
-      previousFailure = { attempt, status: 'error', errorCode, failureSignature: signature, progress };
+      previousFailure = { attempt, status: 'error', errorCode, failureSignature: signature, progress, failureIntelligence };
       previousFailureSignature = signature;
       process.stdout.write('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
         attempt, status: 'error', errorCode, progress
@@ -394,11 +397,12 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
 
     lastResult = result;
     const candidateSummaries = (result.candidates ?? []).map(summarizeRepairCandidate);
-    const signature = failureSignature(result.status, candidateSummaries);
+    const failureIntelligence = analyzeRepairFailure({ status: result.status, candidates: candidateSummaries });
+    const signature = failureIntelligence.fingerprint;
     const progress = previousFailureSignature === null ? 'initial' :
       previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
     attempts.push({
-      attempt, status: result.status, failureSignature: signature, progress,
+      attempt, status: result.status, failureSignature: signature, failureIntelligence, progress,
       selectedCandidateId: result.selectedCandidateId ?? null,
       capsuleSha256: result.capsule?.capsuleSha256 ?? null,
       capsule: result.capsule ?? null,
@@ -422,6 +426,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     previousFailureSignature = signature;
     previousFailure = {
       attempt, status: result.status, failureSignature: signature, progress,
+      failureIntelligence,
       candidates: candidateSummaries
     };
     if (progress === 'no_progress') { stalled = true; break; }
@@ -437,6 +442,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       errorCode: item.errorCode ?? null,
       failureSignature: item.failureSignature ?? null,
       progress: item.progress ?? 'unknown',
+      failureIntelligence: item.failureIntelligence ?? null,
       repairEpisodeId: item.repairEpisodeId ?? null,
       repairEpisodeSha256: item.repairEpisodeSha256 ?? null,
       episodeJournalStatus: item.episodeJournalStatus ?? 'not_connected',
