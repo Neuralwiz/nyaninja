@@ -88,9 +88,26 @@ export async function runAgent({
     const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:{bytes:serializedArguments.length},output:{reason:'TOOL_INPUT_TOO_LARGE'}});
     messages.push({role:'tool',name:tool.name,content:bounded({status:'blocked',receipt:receipt.id})}); continue;
    }
-   const key='act_'+digest(runId+':'+tool.name+':'+serializedArguments).slice(0,32),prior=await idempotency.get(key);
+   const key='act_'+digest(runId+':'+tool.name+':'+serializedArguments).slice(0,32);
+   let prior=await idempotency.get(key);
    if(prior) {
-    const receipt=await record({kind:'tool',name:tool.name,status:prior.status==='completed'?'duplicate':'unknown',input:call.arguments,output:{idempotencyKey:key,priorStatus:prior.status}});
+    if(prior.status==='started') {
+     // A previous process may have died after the side effect began. Persist ambiguity;
+     // never infer that the tool did not run and never replay it automatically.
+     await idempotency.update(key,{...prior,status:'unknown',recoveryReason:'PRIOR_EXECUTION_OUTCOME_UNKNOWN'});
+     prior=await idempotency.get(key)??{...prior,status:'unknown'};
+    }
+    const priorReceiptStatus={
+     completed:'duplicate',
+     unknown:'unknown',
+     pending_approval:'awaiting_approval',
+     blocked:'blocked',
+     failed:'failed'
+    }[prior.status]??'unknown';
+    const receipt=await record({
+     kind:'tool',name:tool.name,status:priorReceiptStatus,input:call.arguments,
+     output:{idempotencyKey:key,priorStatus:prior.status,recoveryReason:prior.recoveryReason??null}
+    });
     messages.push({role:'tool',name:tool.name,content:bounded({status:receipt.status,receipt:receipt.id})}); continue;
    }
    let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,risk:tool.risk},arguments:call.arguments});}
