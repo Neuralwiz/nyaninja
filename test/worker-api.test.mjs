@@ -165,3 +165,70 @@ test('unexpected coordinator errors return a sanitized 500 rather than a client 
   assert.equal(result.body.error, 'REPAIR_CONTROL_INTERNAL_ERROR');
   assert.equal(JSON.stringify(result.body).includes('private storage'), false);
 });
+
+
+test('role credentials must be unique across operator, runner and verifier trust domains', async () => {
+  const cases = [
+    {
+      name: 'runner and verifier reuse one bearer credential',
+      candidateEnv: {
+        ...env,
+        VERIFIER_CREDENTIALS_JSON: JSON.stringify({ 'verifier-a': runnerToken })
+      },
+      path: '/v1/projects/project-1/runner/claim',
+      token: runnerToken,
+      identityHeader: 'x-runner-id',
+      identity: 'runner-a'
+    },
+    {
+      name: 'operator and runner reuse one bearer credential',
+      candidateEnv: {
+        ...env,
+        RUNNER_CREDENTIALS_JSON: JSON.stringify({ 'runner-a': operatorToken })
+      },
+      path: '/v1/projects/project-1/jobs',
+      token: operatorToken
+    },
+    {
+      name: 'two runner identities reuse one bearer credential',
+      candidateEnv: {
+        ...env,
+        RUNNER_CREDENTIALS_JSON: JSON.stringify({
+          'runner-a': runnerToken,
+          'runner-b': runnerToken
+        })
+      },
+      path: '/v1/projects/project-1/runner/claim',
+      token: runnerToken,
+      identityHeader: 'x-runner-id',
+      identity: 'runner-a'
+    }
+  ];
+
+  for (const item of cases) {
+    calls.length = 0;
+    const result = await parsed(await handleRepairControlRequest(request(item.path, {
+      token: item.token,
+      identityHeader: item.identityHeader,
+      identity: item.identity,
+      body: {}
+    }), item.candidateEnv));
+    assert.equal(result.status, 503, item.name);
+    assert.equal(result.body.error, 'REPAIR_CONTROL_ROLE_CREDENTIALS_CONFIG_INVALID', item.name);
+    assert.equal(calls.length, 0, item.name + ': no coordinator access before configuration is rejected');
+  }
+});
+
+test('credential maps reject empty or malformed identity entries before coordinator access', async () => {
+  calls.length = 0;
+  const malformed = {
+    ...env,
+    RUNNER_CREDENTIALS_JSON: JSON.stringify({ 'bad identity': runnerToken })
+  };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a', body: {}
+  }), malformed));
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, 'RUNNER_CREDENTIALS_CONFIG_INVALID');
+  assert.equal(calls.length, 0);
+});

@@ -28,7 +28,7 @@ Set secrets before exposing the Worker:
 - `RUNNER_RECEIPT_SIGNING_KEY`: base64 encoding of exactly 32 random bytes, used only inside the Durable Object.
 - Optional `RUNNER_RECEIPT_KEY_ID`: receipt key identifier; keep stable while receipts signed with that key remain verifiable.
 
-Runner and verifier credentials are checked with constant-time byte comparison. Their identities are supplied in `X-Runner-Id` and `X-Verifier-Id`; an identity without a provisioned credential is rejected. Rotate credentials by replacing the corresponding secret mapping. Do not put credentials in source, Wrangler vars, job payloads, logs or artifacts.
+Runner and verifier credentials are checked with constant-time byte comparison. Their identities are supplied in `X-Runner-Id` and `X-Verifier-Id`; an identity without a provisioned credential is rejected. Rotate credentials by replacing the corresponding secret mapping. Do not put credentials in source, Wrangler vars, job payloads, logs or artifacts. The Worker also validates that the operator token and every runner/verifier credential are globally unique, including across identities within one role. Any collision or malformed identity map fails closed with HTTP 503 before coordinator access; distinct identity headers alone are not treated as credential separation.
 
 ## HTTP contract
 
