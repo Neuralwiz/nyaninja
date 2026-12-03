@@ -25,7 +25,7 @@ jobs:
   generate-and-sandbox:
     name: Model-generated repair in isolated Linux sandbox
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     permissions:
       contents: read
     steps:
