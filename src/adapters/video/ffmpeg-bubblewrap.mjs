@@ -231,8 +231,8 @@ export function createBubblewrapFfmpegDecoder({
         });
         const manifest = createVideoFrameManifest({
           sourceDigest, decoder: 'ffmpeg', decoderVersion,
-          frames: frames.map(({ frameIndex, ptsMs, sha256: frameDigest, byteLength }) => ({
-            frameIndex, ptsMs, sha256: frameDigest, byteLength
+          frames: frames.map(({ frameIndex, ptsMs, data }) => ({
+            frameIndex, ptsMs, data
           })),
           maxFrames, maxTotalBytes: limits.maxOutputBytes
         });
