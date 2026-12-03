@@ -30,6 +30,7 @@ function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = D
  * The container receives no Worker bindings, API keys, or signing secrets.
  */
 export class NyaNinjaExecutionAgent extends Agent {
+  terminalQueue = Promise.resolve();
   browser = new Browser({
     provider: browserRun(this.env.BROWSER, { keepAliveMs: BROWSER_KEEP_ALIVE_MS })
   });
@@ -42,7 +43,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
   }
 
-  async executeTerminal(input = {}, signal) {
+  executeTerminal(input = {}, signal) {
+    const execution = this.terminalQueue.then(() => this.executeTerminalSerial(input, signal));
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async executeTerminalSerial(input = {}, signal) {
     const { command, cwd, timeoutSeconds } = validateTerminalInput(input);
     const container = this.ctx.container;
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
