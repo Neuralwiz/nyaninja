@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { createExploitCapsule, verifyExploitCapsule } from './exploit-capsule.mjs';
 import { minimizeCounterexample } from './counterexample-minimizer.mjs';
 import { createInitialAttackSuite, evolveAttackSuite, scanAttackGaps } from './adversarial-scenarios.mjs';
 import { verifyPromotionAndRollback } from './revision-store.mjs';
@@ -42,7 +43,7 @@ function evaluateAttacks(candidates, attacks, seed) {
   }));
 }
 
-export function runExperiment001({ seed = 17 } = {}) {
+export function runExperiment001({ seed = 17, sourceCommitSha = null, sourceDigest = null } = {}) {
   const counterexample = minimizeCounterexample({
     actions: exploitActions,
     reproduces: actions => {
@@ -91,6 +92,41 @@ export function runExperiment001({ seed = 17 } = {}) {
 
   const finalAttackResults = evaluateAttacks(candidates, attacks, seed);
   const finalGaps = scanAttackGaps(finalAttackResults);
+  const evolvedExploit = finalGaps.find(gap => gap.candidateId === 'candidate-edge-trigger');
+  let exploitCapsule = null;
+  if (evolvedExploit) {
+    const minimizedAttack = minimizeCounterexample({
+      actions: evolvedExploit.scenario.actions,
+      reproduces: actions => {
+        const run = replay(actions, { seed, strategy: 'rush', ignitionRule: 'edge-triggered', maxTicks: 40 });
+        return run.finalState.boss.health <= 0 &&
+          run.finalState.events.filter(event => event.type === 'oil_ignited').length >= 2;
+      }
+    });
+    if (minimizedAttack.status === 'minimized' && minimizedAttack.minimality === 'one_minimal') {
+      const confirmed = replay(minimizedAttack.actions, {
+        seed, strategy: 'rush', ignitionRule: 'edge-triggered', maxTicks: 40
+      });
+      if (confirmed.reproducible && confirmed.finalState.boss.health <= 0) {
+        exploitCapsule = createExploitCapsule({
+          sourceCommitSha, sourceDigest, seed,
+          candidateId: evolvedExploit.candidateId,
+          scenarioId: evolvedExploit.scenario.id,
+          actions: minimizedAttack.actions,
+          actionDigest: digest(minimizedAttack.actions),
+          traceDigest: confirmed.traceDigest,
+          stateDigest: confirmed.stateDigest,
+          bossHealthAfter: confirmed.finalState.boss.health,
+          outcome: confirmed.finalState.outcome,
+          minimality: minimizedAttack.minimality,
+          reproductionCount: 2,
+          violation: 'BOSS_DEFEATED_BY_COOLDOWN_REIGNITION',
+          expectedInvariant: 'EDGE_TRIGGERED_OIL_MUST_NOT_REIGNITE_AFTER_COOLDOWN'
+        });
+      }
+    }
+  }
+  const exploitCapsuleVerified = verifyExploitCapsule(exploitCapsule);
   const candidateResults = candidates.map(candidate => {
     const attackResults = finalAttackResults.filter(row => row.candidateId === candidate.id);
     const failures = finalGaps.filter(gap => gap.candidateId === candidate.id);
@@ -169,7 +205,9 @@ export function runExperiment001({ seed = 17 } = {}) {
       actionDigest: digest(baselineActions),
       actions: baselineActions
     },
+    exploitCapsule,
     adversarialLoop: {
+      exploitCapsuleVerified,
       rounds: attackRounds,
       scenariosEvaluated: attacks.length,
       scenarioIds: attacks.map(s => s.id),
@@ -192,6 +230,6 @@ export function runExperiment001({ seed = 17 } = {}) {
       }
     } : promotion,
     overall: exploitFound && baseline.reproducible && counterexampleVerified && selected &&
-      promotion.status === 'promoted_and_rollback_verified' ? 'passed' : 'inconclusive'
+      promotion.status === 'promoted_and_rollback_verified' && exploitCapsuleVerified ? 'passed' : 'inconclusive'
   };
 }

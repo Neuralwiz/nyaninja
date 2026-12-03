@@ -23,7 +23,14 @@ npm run experiment:001 -- --seed=42
 6. Re-run the expanded suite against every candidate.
 7. Require the candidate to block the original exploit and evolved attacks, preserve the fixed combat holdout, and replay deterministically.
 8. Build a digest-bound candidate revision, promote it using compare-and-swap, verify the active revision, roll back to the baseline, and verify the restored baseline.
-9. Record baseline, minimized counterexample, candidate traces, adversarial traces, candidate digest and promotion/rollback receipts through the shared Evidence Ledger.
+9. Create a replay-confirmed Exploit Capsule for the minimized cooldown re-ignition attack, binding the source commit/digest when supplied.
+10. Record the Exploit Capsule, baseline, minimized counterexample, candidate traces, adversarial traces, candidate digest and promotion/rollback receipts through the shared Evidence Ledger.
+
+## Exploit Capsule
+
+The experiment emits `nyaninja/exploit-capsule/v1` for the evolved cooldown re-ignition attack that defeats the edge-triggered candidate. The capsule records the exact seed and one-minimal action sequence, target candidate, observed invariant violation, state/trace digests, two identical replay digests, and optional source commit/source-file SHA-256. Its own SHA-256 covers the complete canonical envelope. Tampering invalidates verification. It is evidence only; it does not authorize code changes or promotion.
+
+This capsule still describes the deterministic toy arena, not a real browser/game runtime. It is the immutable counterexample contract to carry into a future project-level repair adapter.
 
 ## The adversarial finding
 

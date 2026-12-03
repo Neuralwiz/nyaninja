@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld, stepWorld, snapshotWorld, restoreWorld, runScenario } from '../src/reality/deterministic-world.mjs';
 import { runExperiment001 } from '../src/reality/experiment-001.mjs';
+import { verifyExploitCapsule } from '../src/reality/exploit-capsule.mjs';
 import { createArenaAdapter } from '../src/reality/arena-adapter.mjs';
 
 test('world snapshots restore exact state and reject tampering', () => {
@@ -63,6 +64,29 @@ test('Experiment 001 discovers, replays, challenges and selects a verified candi
   assert.equal(result.promotion.promotedVerified, true);
   assert.equal(result.promotion.rollback.verification, 'passed');
   assert.equal(result.promotion.storage, 'volatile_memory_reference_adapter');
+});
+
+
+test('Experiment 001 emits an immutable, replay-confirmed Exploit Capsule for the evolved cooldown attack', () => {
+  const result = runExperiment001({
+    seed: 17,
+    sourceCommitSha: 'a'.repeat(40),
+    sourceDigest: 'b'.repeat(64)
+  });
+  const capsule = result.exploitCapsule;
+  assert.equal(result.adversarialLoop.exploitCapsuleVerified, true);
+  assert.equal(verifyExploitCapsule(capsule), true);
+  assert.equal(capsule.source.commitSha, 'a'.repeat(40));
+  assert.equal(capsule.source.sourceSha256, 'b'.repeat(64));
+  assert.equal(capsule.attack.candidateId, 'candidate-edge-trigger');
+  assert.equal(capsule.attack.scenarioId, 'cooldown-reignite');
+  assert.equal(capsule.attack.minimality, 'one_minimal');
+  assert.equal(capsule.attack.actions.length, 7);
+  assert.equal(capsule.reproduction.attempts, 2);
+  assert.deepEqual(capsule.reproduction.traceDigests, [capsule.observation.traceDigest, capsule.observation.traceDigest]);
+  const tampered = structuredClone(capsule);
+  tampered.attack.actions[0] = { type: 'wait' };
+  assert.equal(verifyExploitCapsule(tampered), false);
 });
 
 test('candidate evaluation cannot claim promotion when the exploit is not reproduced', () => {

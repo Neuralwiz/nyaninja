@@ -15,13 +15,14 @@ const EVALUATOR_CONTRACT = Object.freeze({
  * Runs Experiment 001 and records its outcome through the shared evidence ledger.
  * The caller owns journal persistence and key custody; this helper does not create either.
  */
-export async function runAndRecordExperiment001({ ledger, runId, projectId, missionId = null, seed = 17 } = {}) {
+export async function runAndRecordExperiment001({ ledger, runId, projectId, missionId = null, seed = 17, sourceCommitSha = null, sourceDigest = null } = {}) {
   if (!ledger || typeof ledger.append !== 'function') throw new Error('EXPERIMENT_EVIDENCE_LEDGER_REQUIRED');
   if (typeof runId !== 'string' || !runId.trim() || typeof projectId !== 'string' || !projectId.trim()) {
     throw new Error('EXPERIMENT_EVIDENCE_IDENTITY_REQUIRED');
   }
-  const result = runExperiment001({ seed });
+  const result = runExperiment001({ seed, sourceCommitSha, sourceDigest });
   const references = [
+    ...(result.exploitCapsule ? [{ kind: 'exploit-capsule', id: result.exploitCapsule.capsuleId, digest: result.exploitCapsule.capsuleSha256 }] : []),
     { kind: 'baseline-trace', id: 'baseline-' + seed, digest: result.baseline.traceDigest },
     { kind: 'counterexample-action-sequence', id: 'counterexample-' + seed, digest: result.counterexample.actionDigest },
     ...result.candidates.flatMap(candidate => [
