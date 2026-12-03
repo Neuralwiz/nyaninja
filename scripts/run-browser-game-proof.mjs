@@ -77,7 +77,6 @@ async function main() {
     const context = await browser.newContext({ viewport, isMobile: device === 'mobile', hasTouch: device === 'mobile' });
     const page = await context.newPage();
     const consoleErrors = [];
-    const trace = [];
     let servedGameSource = null;
     page.on('pageerror', error => consoleErrors.push(String(error.message).slice(0, 300)));
     page.on('console', message => {
