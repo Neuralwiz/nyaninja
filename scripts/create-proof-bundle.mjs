@@ -25,7 +25,9 @@ async function main() {
   const verification = JSON.parse(await readFile(verificationPath, 'utf8'));
   const rollback = JSON.parse(await readFile(rollbackPath, 'utf8'));
   if (!Array.isArray(proof.repairEpisodes) || !proof.runJournal || !proof.verifierManifest ||
-      typeof proof.baseline?.content !== 'string' || typeof proof.candidate?.content !== 'string') {
+      typeof proof.baseline?.content !== 'string' || typeof proof.candidate?.content !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(proof.repairLoop?.baseCapsuleSha256 ?? '') ||
+      !/^[a-f0-9]{64}$/.test(proof.capsule?.capsuleSha256 ?? '') || !Array.isArray(proof.repairLoop?.attempts)) {
     throw new Error('PROOF_EXPORT_MATERIAL_MISSING');
   }
   const payloads = new Map([
