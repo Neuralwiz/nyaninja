@@ -239,3 +239,39 @@ test('candidate stdout cannot forge a trusted result or turn process.exit(0) int
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('per-run result nonce is absent from candidate argv, environment, process source and reopened stdin', { skip: !bubblewrapAvailable }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-private-result-nonce-'));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(join(workspace, 'src'), { recursive: true });
+    const candidateSource = [
+      "import { readFileSync } from 'node:fs';",
+      "export function run() {",
+      "  let stdinClosed = false;",
+      "  try { readFileSync(0, 'utf8'); } catch { stdinClosed = true; }",
+      "  const visible = [process._eval ?? '', JSON.stringify(process.env), process.argv.join(' '), readFileSync('/proc/self/cmdline').toString('utf8')].join(' ');",
+      "  return stdinClosed && !visible.includes('__NYANINJA_');",
+      "}"
+    ].join('\n') + '\n';
+    await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
+    const evaluatorPath = join(root, 'trusted-evaluator.mjs');
+    const evaluatorSource = [
+      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: [] };",
+      "export function createCases() { return [{ args: [] }]; }",
+      "export function verifyResults(cases, results) { return { passed: results.length === 1 && results[0]?.value === true, passedCases: results[0]?.value === true ? 1 : 0, totalCases: 1 }; }"
+    ].join('\n') + '\n';
+    await writeFile(evaluatorPath, evaluatorSource);
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath });
+    const result = await executor.evaluate({
+      workspacePath: workspace,
+      evaluator: { id: 'nonce-visibility-test', sha256: sha(evaluatorSource) },
+      candidate: { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] }
+    });
+    assert.equal(result.status, 'completed', JSON.stringify(result));
+    assert.equal(result.testsPassed, true);
+    assert.equal(result.sandbox.holdoutPassed, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
