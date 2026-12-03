@@ -218,11 +218,17 @@ jobs:
           path: artifacts
       - name: Verify temporary Git promotion and exact rollback with CAS
         run: npm run repair:self-promote-rollback -- artifacts/self-repair-candidate.json artifacts/self-repair-verification.json
-      - name: Create portable proof bundle (signed when key is configured)
+      - name: Create portable proof bundle
         env:
           NYANINJA_PROOF_SIGNING_PRIVATE_KEY: ${{ secrets.NYANINJA_PROOF_SIGNING_PRIVATE_KEY }}
           NYANINJA_PROOF_SIGNING_KEY_ID: ${{ vars.NYANINJA_PROOF_SIGNING_KEY_ID }}
-        run: npm run proof:bundle -- --unsigned
+        run: |
+          set -euo pipefail
+          if [ -n "${NYANINJA_PROOF_SIGNING_PRIVATE_KEY:-}" ] && [ -n "${NYANINJA_PROOF_SIGNING_KEY_ID:-}" ]; then
+            npm run proof:bundle
+          else
+            npm run proof:bundle -- --unsigned
+          fi
       - name: Upload final proof receipts
         uses: actions/upload-artifact@v4
         with:
@@ -232,7 +238,7 @@ jobs:
             artifacts/self-repair-verification.json
             artifacts/self-repair-promotion-rollback.json
             artifacts/self-repair-proof-bundle*.zip
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 7
 
   portable-proof-verification:
@@ -264,7 +270,6 @@ jobs:
       - name: Resolve independently pinned trust roots
         id: proof-trust
         env:
-          NYANINJA_PROOF_SIGNING_PRIVATE_KEY: ${{ secrets.NYANINJA_PROOF_SIGNING_PRIVATE_KEY }}
           NYANINJA_PROOF_SIGNING_KEY_ID: ${{ vars.NYANINJA_PROOF_SIGNING_KEY_ID }}
           NYANINJA_PROOF_TRUSTED_PUBLIC_KEY: ${{ vars.NYANINJA_PROOF_TRUSTED_PUBLIC_KEY }}
           NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256: ${{ vars.NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256 }}
@@ -272,39 +277,31 @@ jobs:
         run: |
           set -euo pipefail
           proof_dir="$RUNNER_TEMP/nyaninja-proof"
-          bundle="$(find "$proof_dir" -maxdepth 1 -name 'self-repair-proof-bundle*.zip' -print -quit)"
-          test -n "$bundle"
+          bundle="$proof_dir/self-repair-proof-bundle.zip"
 
-          if [ -z "${NYANINJA_PROOF_SIGNING_PRIVATE_KEY:-}" ] ||
+          if [ ! -f "$bundle" ] ||
              [ -z "${NYANINJA_PROOF_SIGNING_KEY_ID:-}" ] ||
              [ -z "${NYANINJA_PROOF_TRUSTED_PUBLIC_KEY:-}" ] ||
              [ -z "${NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256:-}" ] ||
              [ -z "${NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256:-}" ]; then
-            echo "trusted=false" >> "$GITHUB_OUTPUT"
             jq -n '{
               verdict:"INCOMPLETE",
               phase:"trust-bootstrap",
               signatureTrust:"unverified",
               evaluatorTrust:"unverified",
               verifierTrust:"unverified",
-              reason:"Independent trust roots are not configured. No self-generated key or same-run digest is accepted as an external trust anchor."
+              reason:"A producer-signed bundle and independently pinned public key, evaluator digest and verifier digest are required. The clean verifier never signs its own input."
             }' > "$proof_dir/nyaninja-verify.json"
             {
               echo "### Portable proof verification: INCOMPLETE"
-              echo "The bundle was produced, but independent verification was not claimed."
-              echo "Configure the signing private key plus separately pinned public key, evaluator digest and verifier digest."
+              echo "No VERIFIED result is possible until the producer signs the bundle and independent trust roots are configured."
+              echo "Required: signing secret, key ID, separately pinned public key, evaluator digest and verifier digest."
             } >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            exit 4
           fi
 
-          private_key="$RUNNER_TEMP/nyaninja-proof-private.pem"
           trusted_public_key="$RUNNER_TEMP/nyaninja-proof-trusted-public.pem"
-          derived_public_key="$RUNNER_TEMP/nyaninja-proof-derived-public.pem"
-          printf '%s\n' "$NYANINJA_PROOF_SIGNING_PRIVATE_KEY" > "$private_key"
-          printf '%s\n' "$NYANINJA_PROOF_TRUSTED_PUBLIC_KEY" > "$trusted_public_key"
-          openssl pkey -in "$private_key" -pubout -out "$derived_public_key"
-          diff -u "$trusted_public_key" "$derived_public_key"
-
+          printf '%s\\n' "$NYANINJA_PROOF_TRUSTED_PUBLIC_KEY" > "$trusted_public_key"
           evaluator_sha="$(sha256sum src/repair/route-segment-evaluator.mjs | cut -d' ' -f1)"
           verifier_sha="$(sha256sum scripts/verify-self-repair-proof.mjs | cut -d' ' -f1)"
           if [ "$evaluator_sha" != "$NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256" ]; then
@@ -316,14 +313,12 @@ jobs:
             exit 1
           fi
 
-          signed_bundle="$proof_dir/self-repair-proof-bundle.signed.zip"
-          node scripts/sign-proof-bundle.mjs --in "$bundle" --out "$signed_bundle" --private-key "$private_key" --key-id "$NYANINJA_PROOF_SIGNING_KEY_ID"
-          jq -n \
-            --arg keyId "$NYANINJA_PROOF_SIGNING_KEY_ID" \
-            --arg publicKey "$(cat "$trusted_public_key")" \
-            --arg evaluatorSha "$NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256" \
-            --arg verifierSha "$NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256" \
-            '{schema:"nyaninja/trust-config/v1",signatureKeys:{($keyId):$publicKey},evaluators:{"route-segment-hidden-holdout-v1":$evaluatorSha},verifiers:{"nyaninja-independent-repair-verifier/v1":$verifierSha}}' \
+          jq -n \\
+            --arg keyId "$NYANINJA_PROOF_SIGNING_KEY_ID" \\
+            --arg publicKey "$(cat "$trusted_public_key")" \\
+            --arg evaluatorSha "$NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256" \\
+            --arg verifierSha "$NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256" \\
+            '{schema:"nyaninja/trust-config/v1",signatureKeys:{($keyId):$publicKey},evaluators:{"route-segment-hidden-holdout-v1":$evaluatorSha},verifiers:{"nyaninja-independent-repair-verifier/v1":$verifierSha}}' \\
             > "$proof_dir/trust-config.json"
           cp "$trusted_public_key" "$proof_dir/proof-public-key.pem"
           echo "trusted=true" >> "$GITHUB_OUTPUT"
@@ -333,12 +328,13 @@ jobs:
           set -euo pipefail
           proof_dir="$RUNNER_TEMP/nyaninja-proof"
           node scripts/nyaninja-verify.mjs \
-            "$proof_dir/self-repair-proof-bundle.signed.zip" \
+            "$proof_dir/self-repair-proof-bundle.zip" \
             --trust-config "$proof_dir/trust-config.json" \
             --json | tee "$proof_dir/nyaninja-verify.json"
           git diff --exit-code
           test -z "$(git status --porcelain)"
       - name: Upload clean-machine portable verification
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: self-repair-portable-verification
