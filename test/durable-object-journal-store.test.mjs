@@ -30,9 +30,16 @@ test('project runtime hydrates and appends the same RunJournal through Durable O
     storage,
     prefix: 'project:alpha:journal:'
   });
+  const idempotencyStore = createDurableObjectAgentIdempotencyStore({
+    storage,
+    prefix: 'project:alpha:idempotency:'
+  });
   const coordinator = {
     appendJournalEntry: ({ key, value }) => localStore.append(key, value),
-    listJournalEntries: ({ prefix }) => localStore.list(prefix)
+    listJournalEntries: ({ prefix }) => localStore.list(prefix),
+    getAgentIdempotency: ({ key }) => idempotencyStore.get(key),
+    createAgentIdempotency: ({ key, value }) => idempotencyStore.create(key, value),
+    updateAgentIdempotency: ({ key, value }) => idempotencyStore.update(key, value)
   };
 
   const firstRuntime = await createProjectNyaNinjaRuntime({
