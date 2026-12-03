@@ -1,7 +1,7 @@
-const ID = /^[a-z][a-z0-9._/-]{1,119}$/;
+const ID = /^[a-z][a-z0-9._-]*(?:\/[a-z][a-z0-9._-]*)*$/;
 const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const METHOD = /^[A-Za-z_$][A-Za-z0-9_$]{0,63}$/;
-const OPERATION_ID = /^[a-z][a-z0-9._-]{1,95}$/;
+const OPERATION_ID = /^[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)*$/;
 const CAPABILITY_STATUS = new Set(['supported', 'best_effort', 'unsupported']);
 const fail = code => { throw new Error(code); };
 const isRecord = value => {
@@ -33,7 +33,8 @@ export function validateAdapterDeclaration(adapter) {
         !boundedText(operation.id, 96) || !OPERATION_ID.test(operation.id) ||
         !boundedText(operation.method, 64) || !METHOD.test(operation.method)) fail('ADAPTER_OPERATION_INVALID');
     if (operationIds.has(operation.id) || methods.has(operation.method)) fail('ADAPTER_OPERATION_DUPLICATE');
-    if (!Object.hasOwn(adapter, operation.method) || typeof adapter[operation.method] !== 'function') fail('ADAPTER_OPERATION_METHOD_MISSING:' + operation.id);
+    const methodDescriptor = Object.getOwnPropertyDescriptor(adapter, operation.method);
+    if (!methodDescriptor || !Object.hasOwn(methodDescriptor, 'value') || typeof methodDescriptor.value !== 'function') fail('ADAPTER_OPERATION_METHOD_MISSING:' + operation.id);
     operationIds.add(operation.id);
     methods.add(operation.method);
     return Object.freeze({ id: operation.id, method: operation.method });

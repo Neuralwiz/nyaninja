@@ -27,6 +27,9 @@ test('declared operations must be own methods, not missing or inherited methods'
   const inherited = Object.create({ observe() { return null; } });
   inherited.contract = adapter.contract;
   assert.throws(() => validateAdapterDeclaration(inherited), /ADAPTER_CONTRACT_REQUIRED/);
+  const accessor = { contract: adapter.contract };
+  Object.defineProperty(accessor, 'observe', { get() { throw new Error('UNTRUSTED_GETTER_EXECUTED'); } });
+  assert.throws(() => validateAdapterDeclaration(accessor), /ADAPTER_OPERATION_METHOD_MISSING/);
 });
 
 test('duplicate declarations, unknown fields and unsupported capabilities without reasons fail closed', () => {
@@ -46,6 +49,21 @@ test('duplicate declarations, unknown fields and unsupported capabilities withou
   const unsupported = base();
   unsupported.contract.capabilities = [{ id: 'runtime.observe', status: 'unsupported' }];
   assert.throws(() => validateAdapterDeclaration(unsupported), /ADAPTER_UNSUPPORTED_REASON_REQUIRED/);
+});
+
+test('adapter and operation identifiers reject malformed namespace separators', () => {
+  const base = () => ({
+    contract: { schema: 'nyaninja/adapter-contract/v1', adapterId: 'example/adapter', version: '1.0.0',
+      operations: [{ id: 'runtime.observe', method: 'observe' }],
+      capabilities: [{ id: 'runtime.observe', status: 'supported' }], limitations: [] },
+    observe() { return null; }
+  });
+  const badAdapterId = base();
+  badAdapterId.contract.adapterId = 'example//adapter';
+  assert.throws(() => validateAdapterDeclaration(badAdapterId), /ADAPTER_ID_INVALID/);
+  const badOperationId = base();
+  badOperationId.contract.operations[0].id = 'runtime..observe';
+  assert.throws(() => validateAdapterDeclaration(badOperationId), /ADAPTER_OPERATION_INVALID/);
 });
 
 test('adapter schema is versioned and explicitly disclaims capability attestation', async () => {
