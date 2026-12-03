@@ -118,3 +118,16 @@ test('trigger IDs and event sequences are single-use', () => {
   assert.equal(buffer.trigger(trigger).status, 'captured');
   assert.throws(() => buffer.trigger(trigger), /RUNTIME_CAPTURE_TRIGGER_DUPLICATE/);
 });
+
+test('capture bounds telemetry and trigger detail payloads', () => {
+  const buffer = createRuntimeTriggeredCaptureBuffer({ capacity: 8, preRollMs: 0, postRollMs: 0 });
+  const oversized = sample(0, 0, 1);
+  oversized.telemetry.extra = 'x'.repeat(17 * 1024);
+  assert.throws(() => buffer.push(oversized), /RUNTIME_CAPTURE_TELEMETRY_TOO_LARGE/);
+  buffer.push(sample(0, 0, 1));
+  assert.throws(() => buffer.trigger({
+    id: 'large-details', code: 'ANTI_HIT_FAILURE', source: 'RuntimeStateGate',
+    tick: 0, timestampMs: 0, eventSeq: 1, stateDigest: digest('d'),
+    details: { payload: 'x'.repeat(5000) }
+  }), /RUNTIME_CAPTURE_TRIGGER_DETAILS_TOO_LARGE/);
+});
