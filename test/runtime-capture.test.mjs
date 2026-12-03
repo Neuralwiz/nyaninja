@@ -59,6 +59,8 @@ test('RuntimeStateGate trigger flushes pre-roll, event tick and post-roll with s
   assert.deepEqual(capture.inputEvents.map(item => item.seq), [1, 3]);
   assert.equal(capture.timeline[3].input[0], 'keyup:ArrowRight');
   assert.equal(capture.timeline[2].collisionEvents[0].entityId, 'wall-1');
+  assert.equal(capture.timeline[2].eventSeq, 2);
+  assert.equal(capture.timeline[2].gateTrigger.code, 'RUNTIME_STUCK');
   assert.equal(capture.evidenceSha256.length, 64);
   assert.equal(buffer.stats.pendingCaptures, 0);
 });
