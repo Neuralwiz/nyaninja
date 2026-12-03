@@ -1,6 +1,6 @@
 # Core–Adapter–Product Boundary
 
-Status: **implemented contract validator + one conformance-tested prototype declaration; not a general adapter runtime or commercial SDK**  
+Status: **implemented contract validator + one declaration-tested prototype adapter; not a general adapter runtime or commercial SDK**  
 Repository: \`Neuralwiz/nyaninja\`
 
 ## Governing rule
@@ -62,7 +62,7 @@ The external product is a packaging and integration path, not a second verifier 
 
 ## Current proof boundary
 
-The current \`createArenaAdapter()\` is a deterministic toy-world adapter. It now declares this generic contract and is validated by tests. It is not a browser adapter, general game engine, production runtime adapter or proof that arbitrary adapters are safe. The current adapter validator is not yet a runtime registry or process isolation layer.
+The current \`createArenaAdapter()\` is a deterministic toy-world adapter. It now declares this generic contract and is validated by schema/shape tests. It is not a browser adapter, general game engine, production runtime adapter or proof that arbitrary adapters are safe. The current adapter validator is not yet a runtime registry or process isolation layer.
 
 ## Acceptance gates
 

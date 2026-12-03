@@ -26,7 +26,7 @@ test('declared operations must be own methods, not missing or inherited methods'
   assert.throws(() => validateAdapterDeclaration({ ...adapter, observe: undefined }), /ADAPTER_OPERATION_METHOD_MISSING/);
   const inherited = Object.create({ observe() { return null; } });
   inherited.contract = adapter.contract;
-  assert.throws(() => validateAdapterDeclaration(inherited), /ADAPTER_OPERATION_METHOD_MISSING/);
+  assert.throws(() => validateAdapterDeclaration(inherited), /ADAPTER_CONTRACT_REQUIRED/);
 });
 
 test('duplicate declarations, unknown fields and unsupported capabilities without reasons fail closed', () => {

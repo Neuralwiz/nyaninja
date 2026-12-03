@@ -763,7 +763,7 @@ The binding rule is: **Core owns truth, policy and proof. Adapters own observati
 
 The versioned declaration contract is defined by `schemas/adapter-contract.schema.json` and validated by `src/core/adapter-contract.mjs`. Its current implementation checks declaration shape, bounded IDs, duplicate declarations and that declared operation methods exist as own methods. It does not attest capability truth, runtime safety or authority. The result is explicitly `declaration_validated` / `unverified_self_declaration`.
 
-The current discrete arena adapter is the first conformance-tested example only. It explicitly declares continuous physics and external I/O recording unsupported. It is not a browser adapter or a production runtime. A trusted conformance harness must independently exercise adapters and bind source, evaluator, environment and result digests before capability claims can influence policy.
+The current discrete arena adapter is the first declaration-tested example only. It explicitly declares continuous physics and external I/O recording unsupported. It is not a browser adapter or a production runtime. A trusted conformance harness must independently exercise adapters and bind source, evaluator, environment and result digests before capability claims can influence policy.
 
 NyaNinja Studio and the future external Reality Verification Engine must use the same Core contracts. Product-specific probes and domain semantics remain in adapters; user intent, Product Twin, assets and UX remain in the product layer. Customer data and Pattern Engine scopes remain isolated by tenant/project; cross-project learning is opt-in and provenance-filtered.
 
