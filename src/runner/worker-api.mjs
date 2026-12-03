@@ -543,6 +543,61 @@ async function handleXaiChat(request, env) {
  * Runner and verifier identities use distinct, pre-provisioned credentials.
  * The Worker never receives or forwards the receipt-signing key.
  */
+async function serveProjectPreview(projectId, env) {
+  const project = coordinator(env, projectId);
+  let html = '', offset = 0;
+  while (true) {
+    const part = await project.readWorkspaceFile({ path: 'index.html', offset, maxChars: 24_000 });
+    if (!part) return response(404, { ok: false, error: 'PROJECT_PREVIEW_NOT_FOUND' });
+    html += part.content;
+    if (part.nextOffset == null) break;
+    offset = part.nextOffset;
+    if (offset > 256 * 1024) return response(413, { ok: false, error: 'PROJECT_PREVIEW_TOO_LARGE' });
+  }
+  const bridge = `<script>
+(() => {
+  const report = () => {
+    try {
+      const source = document.querySelector('canvas');
+      if (!source || !source.width || !source.height) {
+        parent.postMessage({ type: 'nyaninja.preview.ready', hasCanvas: false }, '*');
+        return;
+      }
+      const scale = Math.min(1, 960 / source.width, 540 / source.height);
+      const capture = document.createElement('canvas');
+      capture.width = Math.max(1, Math.round(source.width * scale));
+      capture.height = Math.max(1, Math.round(source.height * scale));
+      capture.getContext('2d').drawImage(source, 0, 0, capture.width, capture.height);
+      parent.postMessage({
+        type: 'nyaninja.preview.screenshot',
+        image: capture.toDataURL('image/jpeg', 0.72),
+        width: capture.width,
+        height: capture.height
+      }, '*');
+    } catch {
+      parent.postMessage({ type: 'nyaninja.preview.capture_failed' }, '*');
+    }
+  };
+  addEventListener('load', () => setTimeout(report, 900), { once: true });
+  addEventListener('message', event => {
+    if (event.data?.type === 'nyaninja.preview.capture') report();
+  });
+})();
+</script>`;
+  const bodyEnd = html.toLowerCase().lastIndexOf('</body>');
+  html = bodyEnd >= 0 ? html.slice(0, bodyEnd) + bridge + html.slice(bodyEnd) : html + bridge;
+  return new Response(html, {
+    status: 200,
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'no-store, no-cache, must-revalidate',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+      'content-security-policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'"
+    }
+  });
+}
+
 export async function handleRepairControlRequest(request, env) {
   try {
     const url = new URL(request.url);
@@ -555,6 +610,7 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, env);
 
     if (parts.length === 4 && parts[3] === 'jobs' && request.method === 'POST') {
       assertRoleCredentialSeparation(env);
