@@ -47,11 +47,25 @@ export async function runGameSkepticRatchetBridge({
       !isRecord(newExploit) || !isRecord(newExploit.artifact)) {
     return notRun('GAME_SKEPTIC_RATCHET_INPUT_NOT_EXECUTED');
   }
+  if (goodCorpus.length < 1 || goodCorpus.length > 500 ||
+      exploitCorpus.length < 1 || exploitCorpus.length > 500) {
+    return notRun('GAME_SKEPTIC_RATCHET_CORPUS_INCOMPLETE');
+  }
+
   const all = [...goodCorpus, ...exploitCorpus, newExploit];
   if (all.some(item => !isRecord(item) || typeof item.id !== 'string' ||
-      !isRecord(item.artifact) ||
+      !item.id.trim() || !isRecord(item.artifact) ||
       item.artifact.schema !== 'nyaninja/game-skeptic-proof/v1')) {
     return notRun('GAME_SKEPTIC_RATCHET_ARTIFACT_INVALID');
+  }
+  if (new Set(all.map(item => item.id)).size !== all.length) {
+    return Object.freeze({
+      schema: GAME_SKEPTIC_RATCHET_BRIDGE_SCHEMA,
+      status: 'failed',
+      passed: false,
+      acceptedForReview: false,
+      reason: 'GAME_SKEPTIC_RATCHET_CORPUS_IDS_NOT_UNIQUE'
+    });
   }
 
   const good = goodCorpus.map(item => evaluateGameSkeptic(item.artifact));
