@@ -34,7 +34,7 @@ test('Playwright Engine-Xray reads exact tick state and renders a digest-bound c
   let rendered = null;
   const page = {
     async evaluate(_fn, args) {
-      if (args?.overlay) { rendered = args.overlay; return true; }
+      if (args?.overlay) { rendered = args.overlay; return { rendered: true, tick: args.overlay.tick, overlaySha256: args.overlay.overlaySha256 }; }
       return structuredClone(rawState);
     }
   };
@@ -63,4 +63,44 @@ test('Playwright Engine-Xray rejects a page state from another tick or a missing
   });
   await assert.rejects(noRenderer.sample({ tick: 7, timestampMs: 700 }),
     /PLAYWRIGHT_ENGINE_XRAY_RENDERER_UNAVAILABLE/);
+});
+
+
+test('Playwright Engine-Xray accepts an injected engine bridge without fixture globals', async () => {
+  let renderReceipt = null;
+  const adapter = createPlaywrightEngineXrayAdapter({
+    page: { engineHandle: 'mock-three-runtime' },
+    adapterId: 'nyaninja/playwright-three-rapier-v1',
+    engine: 'Three.js+Rapier',
+    engineVersion: '0.180.0+0.30.0',
+    capabilities: { supportsRaycasts: true },
+    readState: async ({ page, tick, timestampMs }) => {
+      assert.equal(page.engineHandle, 'mock-three-runtime');
+      assert.equal(tick, 7);
+      assert.equal(timestampMs, 700);
+      return { ...structuredClone(rawState), engine: 'Three.js+Rapier', engineVersion: '0.180.0+0.30.0' };
+    },
+    renderOverlay: async ({ overlay }) => {
+      renderReceipt = {
+        rendered: true, tick: overlay.tick, overlaySha256: overlay.overlaySha256,
+        renderer: 'mock-three-debug-pass'
+      };
+      return renderReceipt;
+    }
+  });
+  const result = await adapter.sample({ tick: 7, timestampMs: 700 });
+  assert.equal(adapter.capabilities.adapterId, 'nyaninja/playwright-three-rapier-v1');
+  assert.equal(adapter.capabilities.supportsRaycasts, true);
+  assert.equal(result.snapshot.worldDigest.length, 64);
+  assert.deepEqual(result.renderReceipt, renderReceipt);
+});
+
+test('Playwright Engine-Xray rejects a renderer acknowledgement for another overlay', async () => {
+  const adapter = createPlaywrightEngineXrayAdapter({
+    page: {},
+    readState: async () => structuredClone(rawState),
+    renderOverlay: async () => ({ rendered: true, tick: 7, overlaySha256: '0'.repeat(64) })
+  });
+  await assert.rejects(adapter.sample({ tick: 7, timestampMs: 700 }),
+    /PLAYWRIGHT_ENGINE_XRAY_OVERLAY_RENDER_UNVERIFIED/);
 });
