@@ -607,3 +607,16 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.match(html, /nyaninja\.preview\.capture_failed/);
   assert.equal(calls.find(call => call[0] === 'getByName')[1], 'project-preview');
 });
+
+
+test('project preview resolves relative source files from the same persistent workspace', async () => {
+  calls.length = 0;
+  const result = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/project-preview/preview-file/src/game.js',
+    { method: 'GET' }
+  ), env);
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('content-type'), /javascript/);
+  assert.equal(await result.text(), '<main>game</main>');
+  assert.equal(calls.find(call => call[0] === 'readWorkspaceFile')[1].path, 'src/game.js');
+});
