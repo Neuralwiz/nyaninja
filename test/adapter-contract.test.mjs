@@ -82,3 +82,27 @@ test('generic adapter contract has no imports or product/domain-specific depende
   assert.doesNotMatch(source, /^\s*import\s/m);
   assert.doesNotMatch(source, /deterministic-world|playwright|three\.js|route-segment|oil-arena|playerHealth|bossHealth/i);
 });
+
+
+test('arena adapter smoke fixture executes every declared operation against the deterministic world', () => {
+  const adapter = createArenaAdapter();
+  const declaration = validateAdapterDeclaration(adapter);
+  const expectedMethods = ['createWorld', 'snapshot', 'restore', 'act', 'runScenario', 'observe', 'measure'];
+  assert.deepEqual(declaration.operations.map(item => item.method).sort(), [...expectedMethods].sort());
+
+  const initial = adapter.createWorld({ seed: 23 });
+  const snapshot = adapter.snapshot(initial);
+  const restored = adapter.restore(snapshot);
+  assert.deepEqual(restored, initial);
+
+  const advanced = adapter.act(restored, { type: 'wait' });
+  assert.equal(advanced.tick, 1);
+  const replay = adapter.runScenario({ initialState: advanced, actions: [{ type: 'wait' }] });
+  assert.equal(replay.finalState.tick, 2);
+
+  const observation = adapter.observe(replay.finalState);
+  const metrics = adapter.measure(replay);
+  assert.equal(observation.tick, 2);
+  assert.equal(metrics.ticksElapsed, 2);
+  assert.equal(metrics.playerSurvived, true);
+});

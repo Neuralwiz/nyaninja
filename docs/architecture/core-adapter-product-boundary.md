@@ -70,6 +70,7 @@ The current \`createArenaAdapter()\` is a deterministic toy-world adapter. It no
 - [x] Operation IDs resolve only to own adapter methods; duplicate and unknown fields fail closed.
 - [x] Unsupported capabilities require explicit reasons; limitations are bounded.
 - [x] Tests state that declaration validation does not establish trust or capability truth.
+- [x] Deterministic toy-arena smoke fixture executes all seven declared operations.
 - [ ] Add independent conformance fixtures and negative controls for each adapter operation.
 - [ ] Bind adapter source/version/capability-conformance/environment digests into portable Proof Protocol receipts.
 - [ ] Add a real browser adapter and a real project build/test adapter behind the same contract.
