@@ -1,5 +1,4 @@
 name: Self-repair proof
-
 on:
   workflow_dispatch:
   push:
@@ -14,14 +13,11 @@ on:
       - "scripts/run-self-repair-proof.mjs"
       - "scripts/verify-self-repair-proof.mjs"
       - "scripts/promote-rollback-self-repair-proof.mjs"
-
 permissions:
   contents: read
-
 concurrency:
   group: nyaninja-self-repair-proof-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   generate-and-sandbox:
     name: Model-generated repair in isolated Linux sandbox
@@ -35,39 +31,35 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-
-      # Cache only trusted main-branch runtime/model assets, never source or proof artifacts.
-      - name: Restore Ollama runtime and Qwen model cache
+      # Cache only trusted main-branch Qwen model weights, never runtime binaries, source or proof artifacts.
+      - name: Restore Qwen model weights cache
         id: ollama-cache
         if: github.ref == 'refs/heads/main'
+        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: |
             ~/.ollama/models
           key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-models-v2
-
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: "22.16.0"
-
       - name: Install bubblewrap
         timeout-minutes: 8
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
-
-      - name: Install Ollama only when cache is unavailable
+      - name: Install Ollama runtime if missing
         timeout-minutes: 10
         run: |
           started=$(date +%s)
           if command -v ollama >/dev/null 2>&1 && ollama --version >/dev/null 2>&1; then
-            echo "Ollama runtime restored from cache: $(ollama --version)"
+            echo "Ollama runtime already available: $(ollama --version)"
           else
             curl -fsSL https://ollama.com/install.sh | sh
           fi
           echo "OLLAMA_RUNTIME_SETUP_SECONDS=$(( $(date +%s) - started ))"
-
       - name: Start Ollama
         timeout-minutes: 3
         run: |
@@ -82,7 +74,6 @@ jobs:
           done
           cat /tmp/ollama.log
           exit 1
-
       - name: Pull CPU coding model only when absent
         id: qwen-model
         timeout-minutes: 10
@@ -98,7 +89,6 @@ jobs:
             echo "cache_hit=false" >> "$GITHUB_OUTPUT"
           fi
           echo "QWEN_MODEL_SETUP_SECONDS=$(( $(date +%s) - started ))"
-
       - name: Save Qwen model weights cache
         if: github.ref == 'refs/heads/main' && steps.ollama-cache.outputs.cache-hit != 'true'
         continue-on-error: true
@@ -108,7 +98,6 @@ jobs:
           path: |
             ~/.ollama/models
           key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-models-v2
-
       - name: Run NyaNinja model-driven repair
         timeout-minutes: 18
         env:
@@ -125,14 +114,13 @@ jobs:
             echo "### Qwen self-repair generation"
             echo "- Duration: ${duration}s"
             echo "- Exit code: ${repair_status}"
-            echo "- Ollama cache hit: ${{ steps.ollama-cache.outputs.cache-hit || 'false' }}"
+            echo "- Qwen model cache hit: ${{ steps.ollama-cache.outputs.cache-hit || 'false' }}"
             echo "- Model already present: ${{ steps.qwen-model.outputs.cache_hit || 'false' }}"
             echo
             echo "#### Ollama token and latency metrics"
             grep '^OLLAMA_REPAIR_METRICS:' /tmp/nyaninja-qwen-generation.log | tail -n 1 | sed 's/^OLLAMA_REPAIR_METRICS: //' || echo "No model metrics emitted."
           } >> "$GITHUB_STEP_SUMMARY"
           exit "$repair_status"
-
       - name: Show local model server and generation diagnostics
         if: always()
         run: |
@@ -140,7 +128,6 @@ jobs:
           tail -n 100 /tmp/ollama.log || true
           echo "=== Qwen generation ==="
           tail -n 160 /tmp/nyaninja-qwen-generation.log || true
-
       - name: Upload failed repair diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
@@ -152,7 +139,6 @@ jobs:
             /tmp/ollama.log
           if-no-files-found: ignore
           retention-days: 3
-
       - name: Upload model-generated candidate and Change Capsule
         uses: actions/upload-artifact@v4
         with:
@@ -160,7 +146,6 @@ jobs:
           path: artifacts/self-repair-candidate.json
           if-no-files-found: error
           retention-days: 3
-
   independent-verification:
     name: Independent verification in a fresh VM
     needs: generate-and-sandbox
@@ -174,26 +159,21 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: "22.16.0"
-
       - name: Install bubblewrap
         run: |
           sudo apt-get update
           sudo apt-get install -y bubblewrap
-
       - name: Download candidate artifact
         uses: actions/download-artifact@v4
         with:
           name: self-repair-candidate
           path: artifacts
-
       - name: Re-apply and independently verify the exact candidate
         run: npm run repair:self-verify -- artifacts/self-repair-candidate.json
-
       - name: Upload independent verification receipt
         uses: actions/upload-artifact@v4
         with:
@@ -201,7 +181,6 @@ jobs:
           path: artifacts/self-repair-verification.json
           if-no-files-found: error
           retention-days: 3
-
   git-promotion-and-rollback:
     name: Git compare-and-swap promotion and rollback
     needs: independent-verification
@@ -215,27 +194,22 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: "22.16.0"
-
       - name: Download candidate artifact
         uses: actions/download-artifact@v4
         with:
           name: self-repair-candidate
           path: artifacts
-
       - name: Download independent verification receipt
         uses: actions/download-artifact@v4
         with:
           name: self-repair-verification
           path: artifacts
-
       - name: Verify temporary Git promotion and exact rollback with CAS
         run: npm run repair:self-promote-rollback -- artifacts/self-repair-candidate.json artifacts/self-repair-verification.json
-
       - name: Upload final proof receipts
         uses: actions/upload-artifact@v4
         with:
