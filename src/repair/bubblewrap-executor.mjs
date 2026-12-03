@@ -81,7 +81,8 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, 
     '--uid', '65534',
     '--gid', '65534',
     '--cap-drop', 'ALL',
-    '--clearenv'
+    '--clearenv',
+    '--preserve-fds', '1'
   ];
   for (const mount of ['/usr', '/bin', '/lib']) argv.push('--ro-bind', mount, mount);
   for (const mount of ['/lib64', '/opt']) argv.push('--ro-bind-try', mount, mount);
