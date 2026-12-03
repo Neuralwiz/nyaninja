@@ -201,7 +201,7 @@ html,body,.studio{background:#08090c}
 </main>
 <script>
 const $=s=>document.querySelector(s), rooms=["game","reality","code","world"];let room="game",docked=false,timer;
-let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,autoInspectBusy=false;
+let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false;
 function setPreviewState(label,tone="working"){const state=$("#previewState");state.textContent=label;state.dataset.tone=tone;}
 function showProjectPreview(revision){
  if(!Number.isSafeInteger(revision)||revision<1)return;
@@ -214,33 +214,51 @@ window.addEventListener("message",event=>{
  if(event.source!==frame.contentWindow||!event.data||typeof event.data.type!=="string")return;
  if(event.data.type==="nyaninja.preview.ready"){
   setPreviewState(event.data.hasCanvas?"CAPTURING LIVE FRAME":"PREVIEW OPEN · NO CANVAS DETECTED",event.data.hasCanvas?"working":"warning");
+ }else if(event.data.type==="nyaninja.preview.runtime_error"){
+  pendingRuntimeError={
+   kind:String(event.data.kind||"runtime_error").slice(0,80),
+   message:String(event.data.message||"Runtime error").slice(0,1000),
+   file:typeof event.data.file==="string"?event.data.file.slice(0,240):null,
+   line:Number.isInteger(event.data.line)?event.data.line:null,
+   column:Number.isInteger(event.data.column)?event.data.column:null
+  };
+  setPreviewState("RUNTIME ERROR · AUTO-RECOVERY", "warning");
+  clearTimeout(runtimeErrorTimer);
+  frame.contentWindow.postMessage({type:"nyaninja.preview.capture"},"*");
+  runtimeErrorTimer=setTimeout(()=>{
+   if(pendingRuntimeError){const error=pendingRuntimeError;pendingRuntimeError=null;autoInspectPreview(null,previewRevision,error);}
+  },1600);
  }else if(event.data.type==="nyaninja.preview.screenshot"){
   if(typeof event.data.image!=="string"||!event.data.image.startsWith("data:image/jpeg;base64,")||event.data.image.length>900_000)return;
   setPreviewState("LIVE FRAME CAPTURED · ANALYSING", "success");
-  clearTimeout(previewCaptureTimer);previewCaptureTimer=setTimeout(()=>autoInspectPreview(event.data.image,previewRevision),220);
+  clearTimeout(runtimeErrorTimer);clearTimeout(previewCaptureTimer);
+  const runtimeError=pendingRuntimeError;pendingRuntimeError=null;
+  previewCaptureTimer=setTimeout(()=>autoInspectPreview(event.data.image,previewRevision,runtimeError),220);
  }else if(event.data.type==="nyaninja.preview.capture_failed"){
   setPreviewState("SCREENSHOT CAPTURE FAILED","error");
  }
 });
-async function autoInspectPreview(image,revision){
+async function autoInspectPreview(image,revision,runtimeError=null){
  if(autoInspectBusy||previewInspectionRevision===revision)return;
  previewInspectionRevision=revision;autoInspectBusy=true;
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
-   message:"Inspect this automatically captured live game frame. Treat it as visual evidence, not proof that the game builds or plays correctly. Identify concrete visual/runtime issues and, if a clear fix is needed, update the existing project files using the workspace tools and exact current hashes. Preserve the current game and do not claim tests or gameplay verification. If the frame looks coherent, report only what is visible.",
-   history:[],image,webSearch:false,
+   message:"Inspect the current live game preview. Treat screenshots and runtime diagnostics as evidence, not proof that the game builds or plays correctly. "+(runtimeError?"The preview reported this runtime error: "+JSON.stringify(runtimeError)+". Diagnose and repair the actual source if the cause is clear. ":"Review the visual frame for concrete issues. " )+"Use workspace tools and exact current hashes, preserve existing work, and do not claim tests or gameplay verification. If no clear fix is justified, report the observed state honestly.",
+   history:[],image:image||null,webSearch:false,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");},
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onDone:meta=>{
     if(typeof meta.answer==="string")body.textContent=meta.answer;
     const ok=meta.status==="completed";
-    assistant._status.dataset.tone=ok?"success":"error";
-    assistant._status.textContent=ok?"VISUAL REVIEW COMPLETE":"VISUAL REVIEW INTERRUPTED";
+    const tone=!ok?"error":runtimeError?"warning":"success";
+    assistant._status.dataset.tone=tone;
+    assistant._status.textContent=!ok?"VISUAL REVIEW INTERRUPTED":runtimeError?"RUNTIME ERROR REVIEWED":"VISUAL REVIEW COMPLETE";
     if(Number.isSafeInteger(meta.workspaceRevision)&&meta.workspaceRevision>revision&&meta.hasPreview){
+     setPreviewState("SOURCE UPDATED · RELOADING PREVIEW","working");
      showProjectPreview(meta.workspaceRevision);
-    }else setPreviewState(ok?"VISUAL REVIEW COMPLETE · NO NEW SOURCE REVISION":"VISUAL REVIEW NEEDS ATTENTION",ok?"success":"error");
+    }else setPreviewState(!ok?"VISUAL REVIEW NEEDS ATTENTION":runtimeError?"RUNTIME ISSUE NEEDS FURTHER WORK":"VISUAL REVIEW COMPLETE · NO NEW SOURCE REVISION",tone);
     chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
    }
   });
