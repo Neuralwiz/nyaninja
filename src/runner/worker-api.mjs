@@ -296,7 +296,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
         type: 'object',
         properties: {
           path: { type: 'string', minLength: 1, maxLength: 240 },
-          content: { type: 'string', maxLength: 260000 },
+          content: { type: 'string', maxLength: 48000 },
           mode: { type: 'string', enum: ['create', 'replace'] },
           expectedSha256: { type: ['string', 'null'] }
         },
@@ -317,7 +317,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
         type: 'object',
         properties: {
           path: { type: 'string', minLength: 1, maxLength: 240 },
-          content: { type: 'string', maxLength: 260000 },
+          content: { type: 'string', maxLength: 48000 },
           expectedSha256: { type: 'string', pattern: '^[a-f0-9]{64}$' }
         },
         required: ['path', 'content', 'expectedSha256'], additionalProperties: false
@@ -376,7 +376,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
       return { allowed: false, reason: 'TOOL_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
     },
     answerPolicy: chatAnswerPolicy(),
-    policy: runPolicy({ maxSteps: 12, maxToolCalls: 24, maxCallsPerStep: 4, maxRunMs: 180_000, modelTimeoutMs: 24_000, toolTimeoutMs: 20_000, maxToolInputChars: 260_000 }),
+    policy: runPolicy({ maxSteps: 12, maxToolCalls: 24, maxCallsPerStep: 4, maxRunMs: 180_000, modelTimeoutMs: 24_000, toolTimeoutMs: 20_000, maxToolInputChars: 56_000 }),
     onEvent: emit, signal
   });
 }
@@ -467,12 +467,14 @@ async function handleXaiChat(request, env) {
                 : 'working';
               send('status', { phase: event.type, tone, label: labels[event.type] || 'Reparationsstatus uppdaterad' });
             }
-            else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
+            else if (event.type === 'workspace.write_started' || event.type === 'workspace.append_started') send('status', { phase: 'workspace_write', tone: 'working', label: 'Sparar kod · ' + event.path });
+            else if (event.type === 'workspace.write_completed') send('status', { phase: 'workspace_saved', tone: 'success', label: 'Källkod sparad · ' + event.path + ' · v' + event.version });
+            else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Arbetar · steg ' + event.step });
             else if (event.type === 'text_delta') send('delta', { text: event.text });
-            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : 'Kör verktyg: ' + event.name });
+            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
             else if (event.type === 'agent.tool_completed') {
-              send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : 'Verktyg klart' });
+              send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
             } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', { phase: 'tool_issue', tone: 'error', label: 'Verktyget stoppades eller misslyckades' });
