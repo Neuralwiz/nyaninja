@@ -262,3 +262,51 @@ test('CLI inspection never reports VERIFIED and returns INCOMPLETE (4)', () => {
     assert.ok(['PROOF_REPLAY_GIT_UNAVAILABLE', 'PROOF_REPLAY_SOURCE_COMMIT_MISMATCH'].includes(JSON.parse(replayWithReceipt.stdout).code));
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
+
+
+test('unsigned proof export tolerates empty GitHub Actions key variables', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'nyaninja-proof-unsigned-env-'));
+  try {
+    const proofPath = join(directory, 'candidate.json');
+    const verificationPath = join(directory, 'verification.json');
+    const rollbackPath = join(directory, 'rollback.json');
+    const bundlePath = join(directory, 'proof.unsigned.zip');
+    writeFileSync(proofPath, JSON.stringify({
+      runId: 'unsigned-empty-key-id',
+      repairEpisodes: [],
+      runJournal: { entries: [] },
+      verifierManifest: { schema: 'nyaninja/verifier-manifest/v1' },
+      baseline: { content: 'baseline' },
+      candidate: { content: 'candidate' },
+      repairLoop: { baseCapsuleSha256: 'a'.repeat(64), attempts: [] },
+      capsule: { capsuleSha256: 'b'.repeat(64) }
+    }));
+    writeFileSync(verificationPath, JSON.stringify({ status: 'passed' }));
+    writeFileSync(rollbackPath, JSON.stringify({ status: 'rolled_back' }));
+
+    const script = resolve(dirname(fileURLToPath(import.meta.url)), '../scripts/create-proof-bundle.mjs');
+    const result = spawnSync(process.execPath, [
+      script,
+      '--proof', proofPath,
+      '--verification', verificationPath,
+      '--rollback', rollbackPath,
+      '--out', bundlePath,
+      '--unsigned'
+    ], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        NYANINJA_PROOF_SIGNING_PRIVATE_KEY: '',
+        NYANINJA_PROOF_SIGNING_KEY_ID: ''
+      }
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).status, 'unsigned_bundle_created');
+    const archive = readSafeZip(readFileSync(bundlePath));
+    const manifest = JSON.parse(archive.get('bundle.manifest.json').toString('utf8'));
+    assert.equal(manifest.signature.keyId, 'unsigned-pending-key');
+    assert.equal(archive.get('bundle.signature').length, 0);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
