@@ -312,7 +312,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { count: new Set(paths).size };
   }
 
-  async executeBrowser({ code } = {}, signal) {
+  async executeBrowser({ code } = {}) {
     if (typeof code !== "string" || !code.trim() || code.length > 24_000) {
       return { status: "error", error: "BROWSER_CODE_INVALID" };
     }
@@ -323,7 +323,7 @@ export class NyaNinjaExecutionAgent extends Agent {
         scope: "nyaninja-chat",
         timeoutMs: 120_000
       });
-      return await tool.execute({ code }, { scope: "nyaninja-chat", signal });
+      return await tool.execute({ code }, { scope: "nyaninja-chat" });
     } catch (error) {
       const message = String(error?.message ?? "Browser execution failed")
         .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, "[redacted]")
@@ -342,7 +342,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       "Capture a screenshot with: const { result } = await browser.cdp({ method: 'Page.captureScreenshot', params: { format: 'png' } });",
       "To send the screenshot to Grok vision and display it in chat, return { type: 'browser_screenshot', mediaType: 'image/png', data: result.data } where data is the base64 screenshot. Keep it below 3 MB.",
       "Use the screenshot as visual evidence, not just DOM text. Do not claim a page was inspected unless browser results confirm it. Never include passwords, cookies, access tokens or other secrets in tool output."
-    ].join("\\n");
+    ].join("\n");
   }
 
   async getBrowserLiveView() {

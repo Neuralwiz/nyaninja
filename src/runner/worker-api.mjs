@@ -537,9 +537,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         required: ['code'],
         additionalProperties: false
       },
-      execute: async ({ code }, context) => {
+      execute: async ({ code }) => {
         emit({ type: 'execution.browser_started' });
-        const result = await executionAgent.executeBrowser({ code }, context.signal);
+        const result = await executionAgent.executeBrowser({ code });
         emit({
           type: 'execution.browser_completed',
           status: result?.status ?? 'unknown',
