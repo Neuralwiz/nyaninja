@@ -107,7 +107,8 @@ function applyExactEdits(files, edits, policy) {
  */
 export async function runRepairAgent({
   goal, projectRoot, inspectPaths, workspacePaths = inspectPaths, writablePaths,
-  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null
+  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null,
+  onEvent = null
 } = {}) {
   if (typeof goal !== 'string' || !goal.trim() || !projectRoot || !Array.isArray(inspectPaths) ||
       !Array.isArray(workspacePaths) || !Array.isArray(writablePaths) ||
@@ -117,7 +118,9 @@ export async function runRepairAgent({
     throw new Error('REPAIR_AGENT_ADAPTERS_REQUIRED');
   }
 
+  const emit = event => { try { onEvent?.(Object.freeze({ at: new Date().toISOString(), ...event })); } catch {} };
   const root = await realpath(projectRoot);
+  emit({ type: 'repair.snapshot_started' });
   const inspectPathsNormalized = [...new Set(inspectPaths.map(normalizeProjectPath))];
   const snapshotPaths = [...new Set(workspacePaths.map(normalizeProjectPath))];
   const writePaths = [...new Set(writablePaths.map(normalizeProjectPath))];
@@ -135,6 +138,7 @@ export async function runRepairAgent({
   if (workspaceBytes > MAX_WORKSPACE_BYTES) throw new Error('REPAIR_WORKSPACE_TOO_LARGE');
 
   const baselineDigest = sha256(JSON.stringify(baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))));
+  emit({ type: 'repair.snapshot_ready', fileCount: baselineFiles.length, inspectFileCount: inspectFiles.length, baselineDigest });
   // Reuse only strategies that the Pattern Engine already classifies as
   // supported or independently proven in scope. These remain untrusted
   // reference material; they never alter write policy or proof requirements.
@@ -195,6 +199,7 @@ export async function runRepairAgent({
       }
     }
   }
+  emit({ type: 'repair.model_started', provider: model.provider ?? null, model: model.model ?? null });
   const response = await model.propose({
     goal,
     files: inspectFiles.map(file => ({ ...file })),
@@ -219,6 +224,7 @@ export async function runRepairAgent({
     signal
   });
   const candidates = Array.isArray(response?.candidates) ? response.candidates.slice(0, maxCandidates) : [];
+  emit({ type: 'repair.model_completed', candidateCount: candidates.length });
   if (!candidates.length) throw new Error('REPAIR_AGENT_NO_HYPOTHESES');
 
   const tempRoot = await mkdtemp(join(tmpdir(), 'nyaninja-agent-'));
@@ -233,6 +239,7 @@ export async function runRepairAgent({
       if (candidateIds.has(id)) throw new Error('REPAIR_CANDIDATE_ID_DUPLICATE');
       candidateIds.add(id);
 
+      emit({ type: 'repair.candidate_started', candidateId: id, index: results.length + 1, total: candidates.length });
       const applied = applyExactEdits(baselineFiles, candidate?.edits, policy);
       if (!applied.accepted) {
         results.push({
@@ -280,6 +287,7 @@ export async function runRepairAgent({
       }
 
       let evaluation;
+      emit({ type: 'repair.evaluation_started', candidateId: id, patchSha256 });
       try {
         evaluation = await executor.evaluate({
           workspacePath: workspace,
@@ -297,6 +305,7 @@ export async function runRepairAgent({
       }
 
       const evaluatorTrusted = evaluation?.evaluatorSha256 === evaluator.sha256;
+      emit({ type: 'repair.evaluation_completed', candidateId: id, status: evaluation?.status ?? 'not_run', exitCode: Number.isInteger(evaluation?.exitCode) ? evaluation.exitCode : null, testsPassed: evaluation?.testsPassed === true, evaluatorTrusted });
       const passed = evaluation?.status === 'completed' && evaluation.exitCode === 0 &&
         evaluation.testsPassed === true && evaluatorTrusted;
       results.push({
@@ -322,6 +331,7 @@ export async function runRepairAgent({
     }
 
     const selection = selectRepairCandidate(results, { expectedEvaluatorSha256: evaluator.sha256 });
+    emit({ type: 'repair.selection_completed', selectedCandidateId: selection.selectedCandidate?.id ?? null, candidateCount: results.length, eligibleCount: results.filter(candidate => candidate.eligible === true).length });
     const selected = selection.selectedCandidate;
     let baselineDiagnostic = null;
     if (!selected && results.some(candidate => candidate.evaluation && candidate.evaluation.status !== 'not_run')) {
@@ -354,6 +364,7 @@ export async function runRepairAgent({
         }, evaluator.sha256, baselineDigest);
       }
     }
+    emit({ type: 'repair.capsule_started' });
     const capsule = createChangeCapsule({
       runId: randomUUID(),
       repository: null,
@@ -438,6 +449,7 @@ export async function runRepairAgent({
       ? { status: 'not_connected' }
       : await appendRepairEpisode(journal, repairEpisode);
 
+    emit({ type: 'repair.completed', status: selected ? 'candidate_selected_pending_review' : 'no_candidate', capsuleSha256: capsule.capsuleSha256, selectedCandidateId: selected?.id ?? null });
     return {
       status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
       selectedCandidateId: selected?.id ?? null,
@@ -506,13 +518,14 @@ function summarizeRepairCandidate(candidate) {
  * runtime callback, policy, baseline project and independent executor contract.
  */
 
-export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttempts = 3 } = {}) {
+export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttempts = 3, onEvent = input.onEvent } = {}) {
   if (typeof runRepairAgent !== 'function') throw new Error('REPAIR_LOOP_RUNNER_REQUIRED');
   if (typeof input.model?.propose !== 'function') throw new Error('REPAIR_LOOP_MODEL_REQUIRED');
   if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 5) {
     throw new Error('REPAIR_LOOP_ATTEMPT_LIMIT_INVALID');
   }
 
+  const emit = event => { try { onEvent?.(Object.freeze({ at: new Date().toISOString(), ...event })); } catch {} };
   const attempts = [];
   let previousFailure = null;
   let previousFailureSignature = null;
@@ -521,6 +534,8 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
   let lastResult = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    if (input.signal?.aborted) { emit({ type: 'repair.cancelled', attempt, reason: 'OWNER_CANCELLED' }); break; }
+    emit({ type: 'repair.attempt_started', attempt, maxAttempts });
     const model = {
       provider: input.model.provider ?? null,
       model: input.model.model ?? null,
@@ -539,9 +554,14 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
 
     let result;
     try {
-      result = await runRepairAgent({ ...input, model, repairContext: previousFailure });
+      result = await runRepairAgent({ ...input, model, repairContext: previousFailure, onEvent: event => emit({ ...event, attempt }) });
     } catch (error) {
       const errorCode = String(error?.code ?? error?.message ?? error?.name ?? 'REPAIR_AGENT_ATTEMPT_FAILED').slice(0, 240);
+      if (input.signal?.aborted || errorCode === 'REPAIR_AGENT_ABORTED' || errorCode === 'ABORT_ERR') {
+        attempts.push({ attempt, status: 'cancelled', errorCode, failureSignature: null, failureIntelligence: null, progress: 'cancelled', selectedCandidateId: null, capsuleSha256: null, capsule: null, candidates: [] });
+        emit({ type: 'repair.cancelled', attempt, reason: errorCode });
+        break;
+      }
       const failureIntelligence = analyzeRepairFailure({ status: 'error', errorCode, candidates: [] });
       const signature = failureIntelligence.fingerprint;
       const progress = previousFailureSignature === null ? 'initial' :
@@ -552,14 +572,17 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       });
       previousFailure = { attempt, status: 'error', errorCode, failureSignature: signature, progress, failureIntelligence };
       previousFailureSignature = signature;
+      emit({ type: 'repair.attempt_failed', attempt, errorCode, progress, failureSignature: signature });
       process.stdout.write('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
         attempt, status: 'error', errorCode, progress
       }) + '\n');
-      if (progress === 'no_progress') { stalled = true; break; }
+      if (progress === 'no_progress') { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
+      emit({ type: 'repair.retry_scheduled', attempt, nextAttempt: attempt + 1, reason: 'NEW_FAILURE_SIGNATURE' });
       continue;
     }
 
     lastResult = result;
+    emit({ type: 'repair.attempt_completed', attempt, status: result.status, selectedCandidateId: result.selectedCandidateId ?? null, candidateCount: result.candidates?.length ?? 0 });
     const candidateSummaries = (result.candidates ?? []).map(summarizeRepairCandidate);
     const failureIntelligence = result.status === 'candidate_selected_pending_review'
       ? null
@@ -588,6 +611,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
 
     if (result.status === 'candidate_selected_pending_review' && result.selectedCandidateId) {
       finalResult = result;
+      emit({ type: 'repair.candidate_selected', attempt, candidateId: result.selectedCandidateId });
       break;
     }
     previousFailureSignature = signature;
@@ -596,7 +620,8 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       failureIntelligence,
       candidates: candidateSummaries
     };
-    if (progress === 'no_progress') { stalled = true; break; }
+    if (progress === 'no_progress') { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
+    if (attempt < maxAttempts) emit({ type: 'repair.retry_scheduled', attempt, nextAttempt: attempt + 1, reason: 'CANDIDATES_NOT_ELIGIBLE' });
   }
 
   const sourceResult = finalResult ?? lastResult;
@@ -675,6 +700,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     }
   }
 
+  emit({ type: 'repair.loop_completed', status: loopStatus, attempts: attempts.length, selectedCandidateId: finalResult?.selectedCandidateId ?? null, capsuleSha256: capsule?.capsuleSha256 ?? null });
   return {
     ...(sourceResult ?? {}),
     status: loopStatus,
