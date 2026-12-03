@@ -547,9 +547,13 @@ $("#commandForm").addEventListener("drop",async e=>{
  try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
+function chatErrorCopy(code){
+ const messages={CHAT_RATE_LIMITED:"Du har skickat många meddelanden på kort tid. Vänta en liten stund och försök igen.",CHAT_BUSY:"NyaNinja arbetar redan med andra förfrågningar. Försök igen om en liten stund.",XAI_RATE_LIMITED:"Grok är tillfälligt överbelastad. Försök igen om en liten stund.",AGENT_TEMPORARILY_UNAVAILABLE:"Jag tappade tillfälligt kontakten med AI-motorn. Inget obekräftat arbete markeras som klart. Försök igen om en liten stund.",AGENT_COORDINATOR_NOT_READY:"Projektets säkra arbetsmiljö är inte tillgänglig just nu. Dina sparade projektfiler påverkas inte.",AGENT_RECEIPT_KEY_NOT_CONFIGURED:"Projektets verifieringsnyckel är inte korrekt konfigurerad. Jag kan inte starta en säker agentkörning just nu.",AGENT_RUN_FAILED:"Något oväntat avbröt körningen. Inget obekräftat arbete markeras som klart. Försök igen om en liten stund.",XAI_STREAM_INCOMPLETE:"Svaret bröts innan det blev färdigt. Försök igen om en liten stund.",XAI_STREAM_FAILED:"Anslutningen till chatten bröts. Försök igen om en liten stund.",STREAM_UNAVAILABLE:"Chatten kunde inte öppna en stabil anslutning. Försök igen om en liten stund."};
+ return messages[code]||"Jag kunde inte slutföra förfrågan just nu. Inget obekräftat resultat rapporteras som klart. Försök igen om en liten stund.";
+}
 async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
- if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
+ if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(chatErrorCopy(detail.error||"CHAT_REQUEST_FAILED"));}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=0;
  const handle=frame=>{
@@ -572,7 +576,7 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onRe
    }
    finished=true;onDone(payload);
   }
-  else if(event==="error")throw new Error(payload.error||"XAI_STREAM_FAILED");
+  else if(event==="error")throw new Error(payload.message||chatErrorCopy(payload.error||"XAI_STREAM_FAILED"));
  };
  while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);}
  buffer+=decoder.decode();if(buffer.trim())handle(buffer);
@@ -598,9 +602,9 @@ $("#commandForm").addEventListener("submit",async e=>{
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
    onDone:meta=>{
     if(typeof meta.answer==="string")body.textContent=meta.answer;
-    const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
+    const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"||meta.status==="temporarily_unavailable"?"warning":"error";
     assistant._status.dataset.tone=terminalTone;
-    assistant._status.textContent=meta.status==="completed"?"SVAR KLART":meta.status==="completed_with_caveat"?"SVAR MED FÖRBEHÅLL":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET":meta.status==="blocked"?"STOPPAT · POLICY": "KÖRNINGEN MISSLYCKADES";
+    assistant._status.textContent=meta.status==="completed"?"SVAR KLART":meta.status==="completed_with_caveat"?"SVAR MED FÖRBEHÅLL":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="temporarily_unavailable"?"TILLFÄLLIGT AVBROTT":meta.status==="cancelled"?"AVBRUTET":meta.status==="blocked"?"STOPPAT · POLICY": "KÖRNINGEN MISSLYCKADES";
     assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
     if(Array.isArray(meta.sources)&&meta.sources.length){
      const links=document.createElement("div");links.className="chat-sources";
@@ -614,7 +618,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    }
   });
  }catch(error){
-  const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR");
+  const rawReason=String(error?.message||error||"UNKNOWN_STREAM_ERROR"); const reason=/^(CHAT_|XAI_|AGENT_|STREAM_)[A-Z0-9_:-]+$/.test(rawReason)||/Failed to fetch|NetworkError|fetch failed/i.test(rawReason)?chatErrorCopy(rawReason):rawReason;
   const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason);
   if(recoverable){
    body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING SAVED PROJECT";assistant._status.dataset.tone="warning";
@@ -641,11 +645,12 @@ $("#commandForm").addEventListener("submit",async e=>{
     });
    }catch(recoveryError){
     assistant._status.dataset.tone="error";assistant._status.textContent="RECOVERY FAILED";
-    body.textContent="The stream was interrupted and automatic reconciliation also failed. Saved project files remain in the durable workspace; no successful recovery is being claimed. ("+String(recoveryError.message||recoveryError)+")";
+    body.textContent="Anslutningen bröts och automatisk återhämtning lyckades inte. Sparade projektfiler ligger kvar; inget obekräftat resultat markeras som klart. "+chatErrorCopy(String(recoveryError.message||recoveryError));
    }
   }else{
-   assistant._status.dataset.tone="error";assistant._status.textContent="REQUEST FAILED";
-   body.textContent="The request could not complete: "+reason;
+   assistant._status.dataset.tone="warning";assistant._status.textContent="TILLFÄLLIGT AVBROTT";
+   body.textContent=reason;
+   chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
   }
  }
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";input.focus();}
