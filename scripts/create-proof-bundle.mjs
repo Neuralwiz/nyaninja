@@ -18,7 +18,8 @@ async function main() {
   const privateKeyPem = process.env.NYANINJA_PROOF_SIGNING_PRIVATE_KEY;
   const unsigned = process.argv.includes('--unsigned') && !privateKeyPem;
   const outputPath = resolve(option('--out', unsigned ? 'artifacts/self-repair-proof-bundle.unsigned.zip' : 'artifacts/self-repair-proof-bundle.zip'));
-  const keyId = process.env.NYANINJA_PROOF_SIGNING_KEY_ID ?? (privateKeyPem ? 'nyaninja-proof-key-v1' : (unsigned ? 'unsigned-pending-key' : null));
+  const configuredKeyId = process.env.NYANINJA_PROOF_SIGNING_KEY_ID?.trim();
+  const keyId = configuredKeyId || (privateKeyPem ? 'nyaninja-proof-key-v1' : (unsigned ? 'unsigned-pending-key' : null));
   if (!keyId || (!privateKeyPem && !unsigned)) throw new Error('PROOF_SIGNING_KEY_REQUIRED');
 
   const proof = JSON.parse(await readFile(proofPath, 'utf8'));
