@@ -153,9 +153,14 @@ test('plan commit requires a digest-bound compiled plan for this exact mission a
     capabilityProfileDigest: 'a'.repeat(64)
   })), /MISSION_COMPILED_PLAN_INVALID/);
   const compiledPlan = compiledPlanFor(m.missionId, m.projectId);
-  const committed = apply(m, 'mission.plan_committed', {
+  assert.throws(() => apply(m, 'mission.plan_committed', {
     compiledPlan,
     planDigest: 'b'.repeat(64),
+    capabilityProfileDigest: 'a'.repeat(64)
+  }), /MISSION_PLAN_DIGEST_MISMATCH/);
+  const committed = apply(m, 'mission.plan_committed', {
+    compiledPlan,
+    planDigest: compiledPlan.planDigest,
     capabilityProfileDigest: 'a'.repeat(64)
   });
   assert.equal(committed.planDigest, compiledPlan.planDigest);
