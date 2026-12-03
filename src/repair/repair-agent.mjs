@@ -66,7 +66,7 @@ function applyExactEdits(files, edits, policy) {
  */
 export async function runRepairAgent({
   goal, projectRoot, inspectPaths, workspacePaths = inspectPaths, writablePaths,
-  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null
+  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null
 } = {}) {
   if (typeof goal !== 'string' || !goal.trim() || !projectRoot || !Array.isArray(inspectPaths) ||
       !Array.isArray(workspacePaths) || !Array.isArray(writablePaths) ||
@@ -103,8 +103,13 @@ export async function runRepairAgent({
       strategyContext = { status: 'unavailable', reason: 'PATTERN_RETRIEVAL_ADAPTER_INVALID', cards: [] };
     } else {
       try {
+        const failureQuery = [
+          ...(repairContext?.failureIntelligence?.families ?? []),
+          ...(repairContext?.failureIntelligence?.signals ?? []).map(signal => signal.code),
+          ...(repairContext?.failureIntelligence?.hypotheses ?? []).map(hypothesis => hypothesis.id)
+        ].filter(value => typeof value === 'string').join(' ');
         const retrieved = await patternEngine.retrieve({
-          query: goal,
+          query: [goal, failureQuery].filter(Boolean).join(' '),
           domain: 'source-repair',
           limit: 4,
           includeCandidates: false
@@ -425,7 +430,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
 
     let result;
     try {
-      result = await runRepairAgent({ ...input, model });
+      result = await runRepairAgent({ ...input, model, repairContext: previousFailure });
     } catch (error) {
       const errorCode = String(error?.code ?? error?.message ?? error?.name ?? 'REPAIR_AGENT_ATTEMPT_FAILED').slice(0, 240);
       const failureIntelligence = analyzeRepairFailure({ status: 'error', errorCode, candidates: [] });
