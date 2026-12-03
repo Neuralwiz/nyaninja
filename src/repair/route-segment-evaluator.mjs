@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto';
 
 export const ROUTE_SEGMENT_EVALUATOR_ID = 'route-segment-hidden-holdout-v1';
+export const candidateContract = Object.freeze({
+  file: 'src/repair/fixtures/route-segment.mjs',
+  exportName: 'normalizeRouteSegment'
+});
 
 function expected(input) {
   const normalized = String(input).trim().toLowerCase().replace(/\s+/g, '-');
@@ -66,4 +70,20 @@ export function verifyRouteSegmentResults(cases, results) {
     totalCases: cases.length,
     failures: failures.slice(0, 8)
   };
+}
+
+
+/**
+ * Generic Bubblewrap evaluator contract. Candidate code only receives args;
+ * all expected behavior and hidden holdout assertions remain host-side.
+ */
+export function createCases() {
+  return createRouteSegmentCases().map(item => ({ args: [item.input], input: item.input }));
+}
+
+export function verifyResults(cases, results) {
+  return verifyRouteSegmentResults(
+    cases.map(item => ({ input: item.input })),
+    results
+  );
 }
