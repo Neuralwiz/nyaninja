@@ -40,3 +40,81 @@ export function authorizeWriteSet(paths,policy={}) {
   const decisions=paths.map(p=>authorizeWrite(p,policy)), denied=decisions.filter(x=>!x.allowed);
   return {allowed:!denied.length,reason:denied.length?'WRITE_SET_DENIED':null,denied,authorized:decisions.filter(x=>x.allowed).map(x=>x.path)};
 }
+
+const HIGH_RISK_PATH = /(^|\/)(?:\.github\/workflows|security|policy|schemas?|migrations?)(?:\/|$)|(^|\/)(?:wrangler\.(?:toml|jsonc?)|SECURITY\.md)$/i;
+const CRITICAL_PATH = /(^|\/)(?:security|policy)(?:\/|$)|(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|change-capsule|journal|evidence-ledger|runner-bridge|durable-object-store|worker-api)\.mjs$/i;
+const HIGH_RISK_CAPABILITIES = new Set(['network', 'external-api', 'secrets', 'database-write', 'deployment', 'destructive']);
+const CRITICAL_CAPABILITIES = new Set(['physical-control', 'signing-key', 'trust-core', 'security-policy']);
+const HIGH_RISK_EFFECTS = new Set(['external-side-effect', 'schema-change', 'permission-change', 'persistent-data-change']);
+const CRITICAL_EFFECTS = new Set(['physical-actuation', 'key-custody-change', 'safety-boundary-change']);
+
+/**
+ * Conservative routing hint only. This does not authorize promotion: callers
+ * must independently inspect the actual diff and require signed approval.
+ */
+export function classifyChangeRisk({ paths, capabilities = [], effects = [] } = {}) {
+  if (!Array.isArray(paths) || paths.length === 0 ||
+      !Array.isArray(capabilities) || !Array.isArray(effects) ||
+      [...paths, ...capabilities, ...effects].some(value => typeof value !== 'string' || !value.trim())) {
+    return Object.freeze({ riskClass: 'R3', requiresHumanApproval: true, requiredApprovals: 2, reason: 'RISK_INPUT_INVALID_OR_INCOMPLETE' });
+  }
+  let normalized;
+  try { normalized = [...new Set(paths.map(normalizeProjectPath))]; }
+  catch { return Object.freeze({ riskClass: 'R3', requiresHumanApproval: true, requiredApprovals: 2, reason: 'RISK_PATH_INVALID' }); }
+  const capSet = new Set(capabilities);
+  const effectSet = new Set(effects);
+  if (normalized.some(path => CRITICAL_PATH.test(path)) ||
+      [...capSet].some(value => CRITICAL_CAPABILITIES.has(value)) ||
+      [...effectSet].some(value => CRITICAL_EFFECTS.has(value))) {
+    return Object.freeze({ riskClass: 'R3', requiresHumanApproval: true, requiredApprovals: 2, reason: 'TRUST_OR_SAFETY_BOUNDARY' });
+  }
+  if (normalized.some(path => HIGH_RISK_PATH.test(path)) ||
+      [...capSet].some(value => HIGH_RISK_CAPABILITIES.has(value)) ||
+      [...effectSet].some(value => HIGH_RISK_EFFECTS.has(value))) {
+    return Object.freeze({ riskClass: 'R2', requiresHumanApproval: true, requiredApprovals: 1, reason: 'PRIVILEGED_OR_EXTERNAL_EFFECT' });
+  }
+  if (normalized.length > 1) {
+    return Object.freeze({ riskClass: 'R1', requiresHumanApproval: false, requiredApprovals: 0, reason: 'MULTI_FILE_CHANGE' });
+  }
+  return Object.freeze({ riskClass: 'R0', requiresHumanApproval: false, requiredApprovals: 0, reason: 'SINGLE_FILE_LOCAL_CHANGE' });
+}
+
+const HIGH_RISK_PATH = /(^|\\/)(?:\\.github\\/workflows|security|policy|schemas?|migrations?)(?:\\/|$)|(^|\\/)(?:wrangler\\.(?:toml|jsonc?))$/i;
+const CRITICAL_PATH = /(^|\\/)(?:security|policy)(?:\\/|$)|(^|\\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|change-capsule|journal|evidence-ledger|runner-bridge|durable-object-store|worker-api)\\.mjs$/i;
+const HIGH_RISK_CAPABILITIES = new Set(['network', 'external-api', 'secrets', 'database-write', 'deployment', 'destructive']);
+const CRITICAL_CAPABILITIES = new Set(['physical-control', 'signing-key', 'trust-core', 'security-policy']);
+const HIGH_RISK_EFFECTS = new Set(['external-side-effect', 'schema-change', 'permission-change', 'persistent-data-change']);
+const CRITICAL_EFFECTS = new Set(['physical-actuation', 'key-custody-change', 'safety-boundary-change']);
+
+/**
+ * Conservative routing hint only. This does not authorize promotion: callers
+ * must independently inspect the actual diff and require signed approval.
+ */
+export function classifyChangeRisk({ paths, capabilities = [], effects = [] } = {}) {
+  if (!Array.isArray(paths) || paths.length === 0 ||
+      !Array.isArray(capabilities) || !Array.isArray(effects) ||
+      [...paths, ...capabilities, ...effects].some(value => typeof value !== 'string' || !value.trim())) {
+    return Object.freeze({ riskClass: 'R3', requiresHumanApproval: true, requiredApprovals: 2, reason: 'RISK_INPUT_INVALID_OR_INCOMPLETE' });
+  }
+  let normalized;
+  try { normalized = [...new Set(paths.map(normalizeProjectPath))]; }
+  catch {
+    return Object.freeze({ riskClass: 'R3', requiresHumanApproval: true, requiredApprovals: 2, reason: 'RISK_PATH_INVALID' });
+  }
+  const capSet = new Set(capabilities);
+  const effectSet = new Set(effects);
+  if (normalized.some(path => CRITICAL_PATH.test(path)) ||
+      [...capSet].some(value => CRITICAL_CAPABILITIES.has(value)) ||
+      [...effectSet].some(value => CRITICAL_EFFECTS.has(value))) {
+    return Object.freeze({ riskClass: 'R3', requiresHumanApproval: true, requiredApprovals: 2, reason: 'TRUST_OR_SAFETY_BOUNDARY' });
+  }
+  if (normalized.some(path => HIGH_RISK_PATH.test(path)) ||
+      [...capSet].some(value => HIGH_RISK_CAPABILITIES.has(value)) ||
+      [...effectSet].some(value => HIGH_RISK_EFFECTS.has(value))) {
+    return Object.freeze({ riskClass: 'R2', requiresHumanApproval: true, requiredApprovals: 1, reason: 'PRIVILEGED_OR_EXTERNAL_EFFECT' });
+  }
+  if (normalized.length > 1) {
+    return Object.freeze({ riskClass: 'R1', requiresHumanApproval: false, requiredApprovals: 0, reason: 'MULTI_FILE_CHANGE' });
+  }
+  return Object.freeze({ riskClass: 'R0', requiresHumanApproval: false, requiredApprovals: 0, reason: 'SINGLE_FILE_LOCAL_CHANGE' });
+}
