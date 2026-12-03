@@ -131,6 +131,25 @@ test('unknown runner identity cannot claim jobs even with an otherwise valid cre
   assert.equal(calls.length, 0);
 });
 
+test('operator can capture a project revision and runners can retrieve it only with their live lease', async () => {
+  calls.length = 0;
+  const queued = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken,
+    body: { captureWorkspaceSnapshot: true, runId: 'run-snapshot', idempotencyKey: 'snapshot-job' }
+  }), env));
+  assert.equal(queued.status, 202);
+  assert.equal(queued.body.workspaceSnapshot.snapshotId, 'b'.repeat(32));
+  const enqueueCall = calls.find(call => call[0] === 'enqueue');
+  assert.equal(enqueueCall[1].workspaceSnapshot.manifestSha256, 'c'.repeat(64));
+  const read = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/jobs/' + 'a'.repeat(32) + '/workspace-snapshot', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a',
+    body: { leaseToken: 'lease-token-bound-to-job' }
+  }), env));
+  assert.equal(read.status, 200);
+  assert.equal(read.body.snapshot.files[0].content, '<main>game</main>');
+  assert.equal(calls.find(call => call[0] === 'readWorkspaceExecutionSnapshotForRunner')[1].leaseToken, 'lease-token-bound-to-job');
+});
+
 test('runner result is bound to the authenticated runner and one-time lease token', async () => {
   calls.length = 0;
   const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/jobs/' + 'a'.repeat(32) + '/result', {

@@ -191,7 +191,10 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       return [...rows.values()].sort((a, b) => b.seq - a.seq).slice(0, limit).reverse().map(clone);
     },
     async createExecutionSnapshot() {
-      const files = await this.listFiles();
+      const rows = storage.kv.list({ prefix: key('file:') });
+      const files = [...rows.values()].filter(row => row && row.deleted !== true)
+        .map(row => ({ path: row.path, sha256: row.sha256, size: row.size, version: row.version, updatedAt: row.updatedAt }))
+        .sort((a, b) => a.path.localeCompare(b.path));
       const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
       const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
       if (totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_TOO_LARGE');

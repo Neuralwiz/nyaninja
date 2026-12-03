@@ -54,6 +54,31 @@ test('write scope rejects protected workflow and security paths before queueing'
   }), /RUNNER_WRITE_SCOPE_DENIED/);
 });
 
+test('runner snapshot access is lease-bound and result receipts bind the exact project revision', async () => {
+  const runner = bridge();
+  const workspaceSnapshot = {
+    snapshotId: 'b'.repeat(32), revision: 7, manifestSha256: digest('workspace-revision-7')
+  };
+  await runner.enqueue({ ...base(), workspaceSnapshot });
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  assert.deepEqual(claim.capability.scope.workspaceSnapshot, workspaceSnapshot);
+  assert.deepEqual(await runner.authorizeWorkspaceSnapshot({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token
+  }), workspaceSnapshot);
+  await assert.rejects(() => runner.authorizeWorkspaceSnapshot({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: 'x'.repeat(48)
+  }), /RUNNER_LEASE_DENIED/);
+  await assert.rejects(() => runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job, { workspaceSnapshotDigest: digest('wrong-workspace') })
+  }), /RUNNER_RESULT_WORKSPACE_SNAPSHOT_MISMATCH/);
+  const submitted = await runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  assert.equal(submitted.runnerReceipt.workspaceSnapshotDigest, workspaceSnapshot.manifestSha256);
+});
+
 test('lease expiry allows a bounded retry but rejects late results', async () => {
   let clock = new Date('2026-12-03T10:00:10.000Z');
   const runner = bridge({ now: () => clock });
