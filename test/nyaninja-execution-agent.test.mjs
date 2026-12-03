@@ -249,3 +249,22 @@ test('chat agent has a larger bounded action horizon and outcome-driven tool rec
   assert.match(api, /Stop for owner approval at external, irreversible, financial, account-security or production-publication boundaries/);
   assert.match(api, /A tool call succeeding is not itself proof that the user outcome succeeded/);
 });
+
+
+test('SovereignChess Browser Agent tools launch, watch, inspect and stop a guest-only Railway match', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  const sovereign = await read('../src/runner/nyaninja-execution-agent.mjs');
+  assert.match(api, /name: 'sovereign_chess_start_match'/);
+  assert.match(api, /name: 'sovereign_chess_match_status'/);
+  assert.match(api, /name: 'sovereign_chess_stop_match'/);
+  assert.match(api, /mission: 'browser_agent_pvp'/);
+  assert.match(api, /practice_only: true/);
+  assert.match(api, /rated: false/);
+  assert.match(api, /\/api\/pvp\/lab\/launch/);
+  assert.match(api, /browser\.handoff/);
+  assert.match(api, /getBrowserLiveView\(\)/);
+  assert.match(api, /login_required/);
+  assert.match(api, /sovereignchess-production\.up\.railway\.app/);
+  assert.doesNotMatch(api, /SOVEREIGN_USER|SOVEREIGN_PASS|PlaybotLab1/);
+  assert.match(sovereign, /this\.browser\.liveView\(\{ mode: "tab" \}\)/);
+});
