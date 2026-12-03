@@ -8,7 +8,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET = 'src/repair/fixtures/route-segment.mjs';
 const PROOF_PATH = resolve(process.argv[2] ?? 'artifacts/self-repair-candidate.json');
 const RECEIPT_PATH = resolve(process.argv[3] ?? 'artifacts/self-repair-verification.json');
-const OUTPUT = resolve(ROOT, 'artifacts/self-repair-promotion-rollback.json');
+const OUTPUT = resolve(process.env.NYANINJA_PROMOTION_ROLLBACK_OUTPUT ?? resolve(ROOT, 'artifacts/self-repair-promotion-rollback.json'));
 
 const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
