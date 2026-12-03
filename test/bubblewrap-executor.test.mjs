@@ -26,7 +26,7 @@ test('frozen project test runner avoids nested worker processes inside the PID n
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-project-test-runner-'));
   try {
     await writeFile(join(root, 'smoke.test.mjs'),
-      "import test from 'node:test'; import assert from 'node:assert/strict'; test('isolated suite', () => assert.equal(2 + 2, 4));\\n");
+      "import test from 'node:test'; import assert from 'node:assert/strict'; test('isolated suite', () => assert.equal(2 + 2, 4));");
     const args = buildProjectTestRunnerArgs(['smoke.test.mjs']);
     assert.deepEqual(args, ['--experimental-test-isolation=none', '--test', 'smoke.test.mjs']);
     const result = spawnSync(process.execPath, ['--frozen-intrinsics', ...args], {
