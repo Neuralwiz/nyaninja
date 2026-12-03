@@ -1,0 +1,70 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createDurableObjectProjectWorkspaceStore } from '../src/core/durable-object-project-workspace-store.mjs';
+
+function fakeStorage() {
+  let rows = new Map();
+  const kv = {
+    get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
+    put(key, value) { rows.set(key, structuredClone(value)); },
+    list({ prefix = '' } = {}) {
+      return new Map([...rows.entries()].filter(([key]) => key.startsWith(prefix))
+        .map(([key, value]) => [key, structuredClone(value)]));
+    }
+  };
+  return {
+    kv,
+    transactionSync(callback) {
+      const before = new Map([...rows.entries()].map(([key, value]) => [key, structuredClone(value)]));
+      try { return callback(); } catch (error) { rows = before; throw error; }
+    }
+  };
+}
+
+test('project files persist as content-addressed blobs with monotonic revisions', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const created = await store.writeFile({ path: 'src/main.js', content: 'export const start = true;', mode: 'create', expectedSha256: null });
+  assert.equal(created.created, true);
+  assert.equal(created.version, 1);
+  assert.match(created.sha256, /^[a-f0-9]{64}$/);
+  const read = await store.readFile({ path: 'src/main.js' });
+  assert.equal(read.content, 'export const start = true;');
+  assert.equal(read.sha256, created.sha256);
+  const updated = await store.appendFile({ path: 'src/main.js', content: '\nstart();', expectedSha256: created.sha256 });
+  assert.equal(updated.version, 2);
+  assert.equal((await store.readFile({ path: 'src/main.js' })).content, 'export const start = true;\nstart();');
+  const snapshot = await store.getSnapshot();
+  assert.equal(snapshot.revision, 2);
+  assert.equal(snapshot.fileCount, 1);
+  assert.equal(snapshot.files.length, 1);
+  assert.deepEqual((await store.listRevisions()).map(row => row.seq), [1, 2]);
+});
+
+test('workspace compare-and-swap prevents stale writes and never overwrites code silently', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const first = await store.writeFile({ path: 'index.html', content: '<main>one</main>', mode: 'create', expectedSha256: null });
+  await assert.rejects(() => store.writeFile({
+    path: 'index.html', content: '<main>stale</main>', mode: 'replace', expectedSha256: '0'.repeat(64)
+  }), /PROJECT_WORKSPACE_CONCURRENT_MODIFICATION/);
+  assert.equal((await store.readFile({ path: 'index.html' })).sha256, first.sha256);
+  await assert.rejects(() => store.writeFile({
+    path: 'index.html', content: '<main>duplicate</main>', mode: 'create', expectedSha256: null
+  }), /PROJECT_WORKSPACE_FILE_ALREADY_EXISTS/);
+});
+
+test('workspace rejects traversal, sensitive and protected writes', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  await assert.rejects(() => store.writeFile({ path: '../escape.js', content: 'x', mode: 'create', expectedSha256: null }), /WRITE_PATH_TRAVERSAL/);
+  await assert.rejects(() => store.writeFile({ path: '.env', content: 'secret', mode: 'create', expectedSha256: null }), /PROJECT_WORKSPACE_SENSITIVE_PATH_DENIED/);
+  await assert.rejects(() => store.writeFile({ path: 'src/agent-loop.mjs', content: 'unsafe', mode: 'create', expectedSha256: null }), /PROJECT_WORKSPACE_WRITE_DENIED/);
+});
+
+test('deleting a file creates a tombstone but retains its immutable history and blob', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const created = await store.writeFile({ path: 'public/game.js', content: 'game();', mode: 'create', expectedSha256: null });
+  const deleted = await store.deleteFile({ path: 'public/game.js', expectedSha256: created.sha256 });
+  assert.equal(deleted.deleted, true);
+  assert.equal(await store.readFile({ path: 'public/game.js' }), null);
+  assert.equal((await store.listFiles()).length, 0);
+  assert.equal((await store.listRevisions()).length, 2);
+});
