@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {authorizeWrite,authorizeWriteSet,WRITE_POLICY_SCHEMA} from '../src/policy/write-scope.mjs';
+import {authorizeWrite,authorizeWriteSet,isSensitiveProjectPath,WRITE_POLICY_SCHEMA} from '../src/policy/write-scope.mjs';
 const policy={schema:WRITE_POLICY_SCHEMA,allowedWritePaths:['src/agent','src/ui']};
 test('only declared write areas are allowed',()=>{
  assert.equal(authorizeWrite('src/agent/planner.mjs',policy).allowed,true);
@@ -55,4 +55,6 @@ test('secret-bearing project paths cannot be added to an agent write allowlist',
     assert.equal(result.reason, 'PROTECTED_PATH', file);
   }
   assert.equal(authorizeWrite('src/config-loader.mjs', policy).allowed, true);
+  assert.equal(isSensitiveProjectPath('config/credentials.json'), true);
+  assert.equal(isSensitiveProjectPath('src/config-loader.mjs'), false);
 });
