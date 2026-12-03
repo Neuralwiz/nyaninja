@@ -34,6 +34,11 @@ function positionDelta(current, previous) {
   };
 }
 
+function sameVector(left, right) {
+  if (left == null || right == null) return left === right;
+  return left.x === right.x && left.y === right.y && left.z === right.z;
+}
+
 /** Build a deterministic, model-free evidence packet from one verified capture. */
 export function createEvidencePacket({
   capture, imageArtifacts, engineXraySamples
@@ -197,12 +202,18 @@ export function verifyEvidencePacket(packet) {
           !frame.engineXray ||
           !digestPattern.test(frame.engineXray.snapshotSha256 ?? '') ||
           !digestPattern.test(frame.engineXray.overlaySha256 ?? '')) return false;
+      const expectedRole = frame.tick < packet.trigger.tick ? 'before' :
+        frame.tick === packet.trigger.tick ? 'trigger' : 'after';
+      if (frame.role !== expectedRole) return false;
       if (frame.role === 'trigger') {
         triggerRows++;
-        if (frame.tick !== packet.trigger?.tick || frame.timestampMs !== packet.trigger?.timestampMs) return false;
+        if (frame.tick !== packet.trigger.tick || frame.timestampMs !== packet.trigger.timestampMs) return false;
       }
       if (frame.role === 'before') before++;
       if (frame.role === 'after') after++;
+      const previousPosition = index ? packet.timeline[index - 1].position : null;
+      if (!sameVector(row.positionDelta, positionDelta(row.position, previousPosition)) ||
+          !Array.isArray(row.input) || !Array.isArray(row.collisionEvents)) return false;
       if (row.engineXray?.mode !== 'engine_truth' || row.engineXray?.tick !== row.tick ||
           row.engineXray?.timestampMs !== row.timestampMs ||
           row.engineXray?.snapshotSha256 !== frame.engineXray.snapshotSha256 ||
@@ -212,10 +223,22 @@ export function verifyEvidencePacket(packet) {
       previousTick = frame.tick;
       previousTimestamp = frame.timestampMs;
     }
+    const gateFinding = packet.criticFindings[0];
     if (triggerRows !== 1 || before < 1 || after < 1 ||
-        packet.criticFindings[0]?.kind !== 'deterministic_gate_finding' ||
-        packet.criticFindings[0]?.code !== packet.trigger?.code ||
-        packet.criticFindings[0]?.tick !== packet.trigger?.tick) return false;
+        gateFinding?.kind !== 'deterministic_gate_finding' ||
+        gateFinding?.code !== packet.trigger.code ||
+        gateFinding?.tick !== packet.trigger.tick ||
+        gateFinding?.timestampMs !== packet.trigger.timestampMs ||
+        gateFinding?.eventSeq !== packet.trigger.eventSeq ||
+        gateFinding?.stateDigest !== packet.trigger.stateDigest) return false;
+    for (const finding of packet.criticFindings.slice(1)) {
+      if (finding.kind !== 'deterministic_observation' ||
+          finding.code !== 'ENGINE_COLLISION_PENETRATION' ||
+          !Number.isSafeInteger(finding.tick) || !Number.isFinite(finding.timestampMs) ||
+          typeof finding.entityA !== 'string' || typeof finding.entityB !== 'string' ||
+          !Number.isFinite(finding.penetration) || finding.penetration <= 0 ||
+          !Number.isSafeInteger(finding.eventSeq)) return false;
+    }
 
     const { packetSha256, ...body } = packet;
     return sha256(canonical(body)) === packetSha256;
