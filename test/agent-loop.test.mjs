@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import {runAgent,memoryIdempotencyStore,runPolicy} from '../src/core/agent-loop.mjs';
 import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.mjs';
-import {ToolRegistry} from '../src/core/tool-registry.mjs';
+import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
 const allow=async()=>({allowed:true});
 test('agent runs a typed tool, journals it and validates final answer',async()=>{
@@ -227,4 +227,47 @@ test('tool adapters can send multimodal content to the model while redacting bin
  assert.equal(toolMessage.content[1].image_url,'data:image/png;base64,'+imageData);
  assert.equal(JSON.stringify(result.receipts).includes(imageData),false);
  assert.equal(result.receipts.find(receipt=>receipt.kind==='tool').output.result.bytes,8);
+});
+
+
+test('executor rejects malformed tool arguments before any side effect and lets the model recover',async()=>{
+ let executions=0,turn=0;const observed=[];
+ const registry=new ToolRegistry().register({
+  name:'read_project_file',description:'Read a project file',risk:'read',
+  inputSchema:{
+   type:'object',properties:{path:{type:'string',minLength:1,maxLength:240}},
+   required:['path'],additionalProperties:false
+  },
+  execute:async({path})=>{executions++;return {path,content:'ok'};}
+ });
+ const model={complete:async({messages})=>{
+  observed.push(structuredClone(messages));turn++;
+  return turn===1
+   ? {kind:'tool_calls',calls:[{id:'bad-args',name:'read_project_file',arguments:{path:'README.md',unexpected:'must be rejected'}}]}
+   : {kind:'final',text:'The malformed call was rejected before execution.'};
+ }};
+ const result=await runAgent({
+  runId:'run-tool-schema-enforcement',goal:'Inspect README safely',model,registry,
+  authorizeTool:allow,answerPolicy
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(executions,0);
+ assert.ok(result.receipts.some(receipt=>receipt.status==='blocked'&&receipt.output.reason==='TOOL_ARGUMENTS_INVALID'));
+ const toolReply=observed[1].find(message=>message.role==='tool'&&message.toolCallId==='bad-args');
+ assert.match(JSON.stringify(toolReply.content),/ADDITIONAL_PROPERTY_NOT_ALLOWED/);
+ assert.match(JSON.stringify(toolReply.content),/tool was not executed/i);
+});
+
+test('tool argument validation supports nullable fields, patterns and nested object constraints',()=>{
+ const schema={
+  type:'object',properties:{
+   expectedSha256:{type:['string','null'],pattern:'^[a-f0-9]{64}$'},
+   options:{type:'object',properties:{mode:{type:'string',enum:['create','replace']}},required:['mode'],additionalProperties:false}
+  },required:['expectedSha256','options'],additionalProperties:false
+ };
+ assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'create'}}).ok,true);
+ assert.equal(validateToolArguments(schema,{expectedSha256:'not-a-digest',options:{mode:'create'}}).code,'PATTERN_MISMATCH');
+ assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'unsafe'}}).code,'ENUM_MISMATCH');
+ assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'create',extra:true}}).code,'ADDITIONAL_PROPERTY_NOT_ALLOWED');
+ assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'create'},constructor:{polluted:true}}).code,'UNSAFE_PROPERTY_NAME');
 });
