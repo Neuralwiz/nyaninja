@@ -61,6 +61,9 @@ test('holdout regression produces an unconfirmed hypothesis and a falsifiable re
   assert.equal(result.hypotheses[0].status, 'unconfirmed');
   assert.equal(result.hypotheses[0].id, 'candidate_breaks_hidden_scenario');
   assert.equal(result.nextExperiment.kind, 'holdout_failure_reproduction');
+  assert.equal(result.experimentPlan.status, 'selected');
+  assert.equal(result.experimentPlan.selected.executionStatus, 'planned_not_run');
+  assert.equal(result.experimentPlan.selected.executionReason, 'NO_TRUSTED_DIAGNOSTIC_EXECUTOR');
   assert.match(result.nextExperiment.expectedIfTrue, /baseline passes/);
 });
 
