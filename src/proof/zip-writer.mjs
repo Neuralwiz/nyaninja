@@ -38,6 +38,8 @@ export function writeProofZip(entries) {
     if (data.length > 8 * 1024 * 1024) throw new Error('PROOF_ZIP_WRITE_FILE_TOO_LARGE');
     totalSize += data.length;
     if (totalSize > 32 * 1024 * 1024) throw new Error('PROOF_ZIP_WRITE_TOTAL_SIZE_LIMIT');
+    totalSize += data.length;
+    if (totalSize > 32 * 1024 * 1024) throw new Error('PROOF_ZIP_WRITE_TOTAL_SIZE_LIMIT');
     const deflated = deflateRawSync(data, { level: 9 });
     const method = deflated.length > 0 && data.length / deflated.length <= 100 ? 8 : 0;
     const compressed = method === 8 ? deflated : data;
@@ -75,5 +77,7 @@ export function writeProofZip(entries) {
   end.writeUInt16LE(names.size, 10);
   end.writeUInt32LE(centralBytes.length, 12);
   end.writeUInt32LE(offset, 16);
-  return Buffer.concat([...localParts, centralBytes, end]);
+  const archive = Buffer.concat([...localParts, centralBytes, end]);
+  if (archive.length > 32 * 1024 * 1024) throw new Error('PROOF_ZIP_WRITE_ARCHIVE_SIZE_LIMIT');
+  return archive;
 }
