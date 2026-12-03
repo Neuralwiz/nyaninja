@@ -67,7 +67,8 @@ export async function runRunnerOnce({
   }
   const api = createApi({ ...config, fetchImpl });
   const claimed = await api.claim(config.supportedKinds);
-  if (!claimed.claim) return Object.freeze({ status: 'idle' });
+  if (claimed.claim === null && claimed.job == null) return Object.freeze({ status: 'idle' });
+  if (!claimed.job) fail('RUNNER_AGENT_CLAIM_INVALID');
   const { job, capability } = claimed;
   if (!isRecord(job) || !isRecord(capability) || capability.jobId !== job.jobId ||
       capability.runnerId !== config.runnerId || typeof capability.token !== 'string' ||
