@@ -527,7 +527,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     const candidateSummaries = (result.candidates ?? []).map(summarizeRepairCandidate);
     const failureIntelligence = result.status === 'candidate_selected_pending_review'
       ? null
-      : analyzeRepairFailure({ status: result.status, candidates: candidateSummaries });
+      : analyzeRepairFailure({ status: result.status, candidates: candidateSummaries, baselineDiagnostic: result.baselineDiagnostic });
     const signature = failureIntelligence?.fingerprint ?? null;
     const progress = previousFailureSignature === null ? 'initial' :
       previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
