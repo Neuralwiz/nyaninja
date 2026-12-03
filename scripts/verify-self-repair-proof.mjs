@@ -29,7 +29,7 @@ function verifyAttemptBaselineDiagnostic(attempt) {
   }
   const expected = analyzeRepairFailure({
     status: attempt.status,
-    candidates: attempt.candidates ?? [],
+    candidates: (capsule.candidates ?? []).map(summarizeCapsuleCandidate),
     baselineDiagnostic: diagnostic
   });
   if (canonicalJson(attempt.failureIntelligence ?? null) !== canonicalJson(expected)) {
