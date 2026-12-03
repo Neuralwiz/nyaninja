@@ -98,6 +98,37 @@ npm run repair:adversarial-promote-rollback
 
 These model-driven commands are not run by ordinary CI because they require a local model and Linux sandbox runtime. A green unit-test run is not a substitute for their candidate, independent-verification or promotion/rollback receipts.
 
+### Production-executor integration and repeatability gate
+
+The ordinary CI suite now installs Bubblewrap and requires
+`test/adversarial-production-loop.test.mjs` to execute on its Linux runner.
+That test uses a deterministic model adapter (not a live LLM) but the actual
+production `createBubblewrapRepairExecutor` through the existing
+`runRepairFromExploitCapsule` path. It checks the real namespace boundary
+probes, the frozen holdout, and the frozen project regression test. It then
+runs the vulnerable baseline as a regression mutant and requires the same
+verifier to reject it.
+
+The repair path now wraps its executor with `stable-repeat-v1`: the same
+candidate and pinned evaluator must pass two sequential, independent sandbox
+executions with matching semantic receipts. Log text and elapsed-time noise are
+excluded; artifact identity, holdout results, isolation probes, and frozen test
+outcomes are compared. A failed run, exception, timeout, or semantic mismatch
+cannot become eligible.
+
+The bounded retry loop also hashes a normalized failure signature including
+the proposed patch digest and verifier outcomes. If the same patch produces
+the same failure signature again, the loop stops as `repair_loop_stalled`
+instead of spending the remaining attempts repeating an unchanged failure.
+A materially different patch or failure signature may continue through the
+configured attempt budget.
+
+This CI integration proves the deterministic arena repair plumbing and the
+real Bubblewrap boundary on the hosted Linux runner. It does not prove live
+LLM reasoning quality or browser-game repair. Those remain separate evidence
+requirements; browser execution stays `not_run`.
+
+
 ## Bootstrapped verifier ratchet (v1)
 
 The first verifier-ratchet primitive lives in `src/reality/verifier-ratchet.mjs`.
