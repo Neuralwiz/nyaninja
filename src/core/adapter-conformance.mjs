@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { types as utilTypes } from 'node:util';
 import { canonicalJson } from './journal.mjs';
 import { validateAdapterDeclaration } from './adapter-contract.mjs';
 
@@ -12,13 +13,23 @@ function safeEvidence(value, state = { nodes: 0 }, depth = 0) {
   if (state.nodes > 512 || depth > 12) fail('ADAPTER_CONFORMANCE_EVIDENCE_LIMIT');
   if (value === null || typeof value === 'string' || typeof value === 'boolean') return value;
   if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (!value || typeof value !== 'object' || utilTypes.isProxy(value)) fail('ADAPTER_CONFORMANCE_EVIDENCE_UNSAFE');
   if (Array.isArray(value)) {
-    if (value.length > 128) fail('ADAPTER_CONFORMANCE_EVIDENCE_LIMIT');
-    return value.map(item => safeEvidence(item, state, depth + 1));
+    const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
+    if (!lengthDescriptor || !Object.hasOwn(lengthDescriptor, 'value') ||
+        !Number.isInteger(lengthDescriptor.value) || lengthDescriptor.value > 128 ||
+        Object.getOwnPropertySymbols(value).length) fail('ADAPTER_CONFORMANCE_EVIDENCE_LIMIT');
+    const output = [];
+    for (let index = 0; index < lengthDescriptor.value; index++) {
+      const descriptor = Object.getOwnPropertyDescriptor(value, String(index));
+      if (!descriptor || !Object.hasOwn(descriptor, 'value')) fail('ADAPTER_CONFORMANCE_EVIDENCE_ACCESSOR');
+      output.push(safeEvidence(descriptor.value, state, depth + 1));
+    }
+    return output;
   }
-  if (!value || typeof value !== 'object') fail('ADAPTER_CONFORMANCE_EVIDENCE_UNSAFE');
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) fail('ADAPTER_CONFORMANCE_EVIDENCE_UNSAFE');
+  if (Object.getOwnPropertySymbols(value).length) fail('ADAPTER_CONFORMANCE_EVIDENCE_UNSAFE');
   const output = {};
   for (const key of Object.keys(value).sort()) {
     if (['__proto__', 'constructor', 'prototype'].includes(key)) fail('ADAPTER_CONFORMANCE_EVIDENCE_UNSAFE');
