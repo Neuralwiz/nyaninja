@@ -89,5 +89,5 @@ export async function bridgeExperiment001ToChangeCapsule({
     decision: 'candidate_selected_pending_review'
   };
   return Object.freeze({ ...body, bridgeSha256: sha(JSON.stringify(body)) ,
-    changeCapsule, exploitRepairLink: blue.link, repair: blue.repair });
+    changeCapsule, link: blue.link, exploitRepairLink: blue.link, repair: blue.repair });
 }
