@@ -104,3 +104,17 @@ test('Playwright Engine-Xray rejects a renderer acknowledgement for another over
   await assert.rejects(adapter.sample({ tick: 7, timestampMs: 700 }),
     /PLAYWRIGHT_ENGINE_XRAY_OVERLAY_RENDER_UNVERIFIED/);
 });
+
+
+test('Playwright Engine-Xray requires explicit engine and version identity', async () => {
+  const { engine: _engine, engineVersion: _version, ...unidentified } = structuredClone(rawState);
+  const adapter = createPlaywrightEngineXrayAdapter({
+    page: {},
+    readState: async () => unidentified,
+    renderOverlay: async ({ overlay }) => ({
+      rendered: true, tick: overlay.tick, overlaySha256: overlay.overlaySha256
+    })
+  });
+  await assert.rejects(adapter.sample({ tick: 7, timestampMs: 700 }),
+    /PLAYWRIGHT_ENGINE_XRAY_ENGINE_MISMATCH/);
+});
