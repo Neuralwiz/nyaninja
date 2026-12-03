@@ -435,17 +435,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         required: ['command'],
         additionalProperties: false
       },
-      execute: async (input, context) => {
+      execute: async (input) => {
         emit({ type: 'execution.terminal_started' });
         const snapshot = projectCoordinator
           ? await projectCoordinator.getWorkspaceExecutionSnapshot()
           : null;
-        const result = await executionAgent.executeTerminal(input, context?.signal, snapshot);
+        const result = await executionAgent.executeTerminal(input, snapshot);
         const sync = { saved: [], deleted: [], rejected: [], revision: snapshot?.revision ?? null };
         if (projectCoordinator && snapshot && Array.isArray(result.workspaceFiles)) {
           const prior = new Map(snapshot.files.map(file => [file.path, file]));
           const current = new Map(result.workspaceFiles.map(file => [file.path, file]));
-          for (const [path, file] of prior) {
+          if (result.workspaceExportComplete === true) for (const [path, file] of prior) {
             if (current.has(path) || !['src', 'public', 'assets'].some(root => path.startsWith(root + '/')) &&
                 !['index.html', 'game.json', 'package.json', 'README.md'].includes(path)) continue;
             try {
@@ -499,9 +499,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         required: ['code'],
         additionalProperties: false
       },
-      execute: async ({ code }, context) => {
+      execute: async ({ code }) => {
         emit({ type: 'execution.browser_started' });
-        const result = await executionAgent.executeBrowser({ code }, context.signal);
+        const result = await executionAgent.executeBrowser({ code });
         emit({
           type: 'execution.browser_completed',
           status: result?.status ?? 'unknown',

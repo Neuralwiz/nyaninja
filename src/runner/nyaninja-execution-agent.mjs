@@ -64,7 +64,7 @@ const COLLECT_WORKSPACE_SCRIPT = [
   "        if lower in sensitive or lower.startswith(('.env', 'credentials.', 'secret.')) or lower.endswith(('.pem', '.key', '.p12', '.pfx', '.p8', '.jks', '.keystore')): continue",
   "        try: raw = path.read_bytes(); text = raw.decode('utf-8')",
   "        except Exception: complete = False; continue",
-  "        if b'\\x00' in raw: continue",
+  "        if b'\\x00' in raw: complete = False; continue",
   "        if len(raw) > 262144 or total + len(raw) > 4194304 or len(files) >= 300:",
   "            complete = False; continue",
   "        files.append({'path': rel, 'content': text, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)})",
@@ -123,11 +123,10 @@ async function readLimited(stream, maxBytes) {
   return { text: decoder.decode(bytes), truncated };
 }
 
-async function runPython(container, script, input, signal) {
+async function runPython(container, script, input) {
   const process = await container.exec(["python3", "-c", script], {
     cwd: "/workspace",
     stdin: byteStream(input),
-    ...(signal ? { signal } : {})
   });
   const output = await process.output();
   if (output.exitCode !== 0) {
@@ -154,9 +153,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
   }
 
-  executeTerminal(input = {}, signal, workspaceSnapshot = null) {
+  executeTerminal(input = {}, workspaceSnapshot = null) {
     const execution = this.terminalQueue.then(() =>
-      this.executeTerminalSerial(input, signal, workspaceSnapshot));
+      this.executeTerminalSerial(input, workspaceSnapshot));
     this.terminalQueue = execution.catch(() => undefined);
     return execution;
   }
@@ -184,7 +183,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     return container;
   }
 
-  async importWorkspace(container, snapshot, signal) {
+  async importWorkspace(container, snapshot) {
     if (!snapshot) return { imported: 0, revision: null };
     if (snapshot.schema !== "nyaninja/project-execution-snapshot/v1" ||
         !Array.isArray(snapshot.files) || snapshot.files.length > MAX_WORKSPACE_FILES ||
@@ -213,7 +212,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     const remove = Array.isArray(priorPaths)
       ? priorPaths.filter(path => safeWorkspacePath(path) && !currentPaths.has(path))
       : [];
-    const output = await runPython(container, SYNC_WORKSPACE_SCRIPT, { files, remove }, signal);
+    const output = await runPython(container, SYNC_WORKSPACE_SCRIPT, { files, remove });
     const result = JSON.parse(output);
     if (result.written !== files.length || result.removed !== remove.length) {
       throw new Error("WORKSPACE_IMPORT_INCOMPLETE");
@@ -222,10 +221,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { imported: files.length, removed: remove.length, revision: snapshot.revision };
   }
 
-  async collectWorkspace(container, signal) {
+  async collectWorkspace(container) {
     const process = await container.exec(["python3", "-c", COLLECT_WORKSPACE_SCRIPT], {
-      cwd: "/workspace",
-      ...(signal ? { signal } : {})
+      cwd: "/workspace"
     });
     const output = await process.output();
     if (output.exitCode !== 0) throw new Error("WORKSPACE_EXPORT_FAILED");
@@ -244,14 +242,14 @@ export class NyaNinjaExecutionAgent extends Agent {
     return result;
   }
 
-  async executeTerminalSerial(input = {}, signal, workspaceSnapshot = null) {
+  async executeTerminalSerial(input = {}, workspaceSnapshot = null) {
     const { command, cwd, timeoutSeconds } = validateTerminalInput(input);
     const container = await this.ensureContainer();
-    const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, signal);
+    const workspaceImport = await this.importWorkspace(container, workspaceSnapshot);
     const process = await container.exec([
       "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
       "bash", "-lc", command
-    ], { cwd, ...(signal ? { signal } : {}) });
+    ], { cwd });
     const [stdout, stderr, exitCode] = await Promise.all([
       readLimited(process.stdout, MAX_TERMINAL_OUTPUT_BYTES),
       readLimited(process.stderr, MAX_TERMINAL_OUTPUT_BYTES),
@@ -259,7 +257,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     ]);
     let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null;
     try {
-      const collected = await this.collectWorkspace(container, signal);
+      const collected = await this.collectWorkspace(container);
       workspaceFiles = collected.files;
       workspaceExportComplete = collected.complete === true;
       await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, workspaceFiles.map(file => file.path));
@@ -299,7 +297,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { count: new Set(paths).size };
   }
 
-  async executeBrowser({ code } = {}, signal) {
+  async executeBrowser({ code } = {}) {
     if (typeof code !== "string" || !code.trim() || code.length > 24_000) {
       throw new Error("BROWSER_CODE_INVALID");
     }
@@ -308,7 +306,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       loader: this.env.LOADER,
       scope: "nyaninja-chat"
     });
-    return tool.execute({ code }, { scope: "nyaninja-chat", signal });
+    return tool.execute({ code }, { scope: "nyaninja-chat" });
   }
 
   async getBrowserLiveView() {

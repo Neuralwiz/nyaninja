@@ -86,8 +86,10 @@ test('powerful execution sessions are scoped by a client-held project capability
 
 test('terminal execution forwards the tool cancellation signal and syncs files before reporting success', async () => {
   const api = await read('../src/runner/worker-api.mjs');
-  assert.match(api, /execute: async \(input, context\)/);
-  assert.match(api, /executeTerminal\(input, context\?\.signal, snapshot\)/);
+  assert.match(api, /execute: async \(input\)/);
+  assert.match(api, /executeTerminal\(input, snapshot\)/);
+  assert.doesNotMatch(api, /executionAgent\.executeTerminal\([^)]*signal/);
+  assert.doesNotMatch(api, /executionAgent\.executeBrowser\([^)]*signal/);
   assert.match(api, /workspace\.sync_completed/);
 });
 
