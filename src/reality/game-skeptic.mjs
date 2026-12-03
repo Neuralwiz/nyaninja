@@ -1,0 +1,121 @@
+import { createHash } from 'node:crypto';
+
+export const GAME_SKEPTIC_SCHEMA = 'nyaninja/game-skeptic-proof/v1';
+export const GAME_SKEPTIC_MUTATION = 'input_capture_block';
+const SHA256 = /^[a-f0-9]{64}$/;
+const DEVICES = Object.freeze(['desktop', 'mobile']);
+const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const notRun = (reason, identity = {}) => ({
+  schema: GAME_SKEPTIC_SCHEMA,
+  status: 'not_run',
+  passed: false,
+  reason,
+  ...identity
+});
+
+/**
+ * Judge source/artifact-bound browser evidence. This parser does not run a
+ * browser itself: only the trusted Browser Run adapter may create the raw
+ * measurements. Missing execution is explicitly not_run, never a green.
+ */
+export function evaluateGameSkeptic({
+  runId, sourceDigest, artifactSha256, checks = [], mutants = [],
+  minInputEffect = 0.05
+} = {}) {
+  const identity = { runId, sourceDigest, artifactSha256 };
+  if (typeof runId !== 'string' || !runId || runId.length > 120 ||
+      !SHA256.test(sourceDigest ?? '') || !SHA256.test(artifactSha256 ?? '') ||
+      !Number.isFinite(minInputEffect) || minInputEffect <= 0 || minInputEffect > 10) {
+    return notRun('GAME_SKEPTIC_CONTRACT_INVALID', identity);
+  }
+  if (!Array.isArray(checks) || !Array.isArray(mutants)) {
+    return notRun('GAME_SKEPTIC_EVIDENCE_INVALID', identity);
+  }
+
+  const checkByDevice = new Map(checks.map(row => [row?.device, row]));
+  const mutantByDevice = new Map(mutants.map(row => [row?.device, row]));
+  if (checkByDevice.size !== checks.length || mutantByDevice.size !== mutants.length) {
+    return notRun('GAME_SKEPTIC_DUPLICATE_DEVICE', identity);
+  }
+
+  const genuine = DEVICES.map(device => {
+    const row = checkByDevice.get(device);
+    if (!isRecord(row) || row.status !== 'passed' ||
+        row.sourceDigest !== sourceDigest || row.artifactSha256 !== artifactSha256 ||
+        !SHA256.test(row.replayDigest ?? '') ||
+        !Number.isFinite(row.inputEffect) || row.inputEffect < minInputEffect ||
+        row.loaded !== true || row.consoleErrors?.length) {
+      return { device, status: 'failed', reason: 'GAME_INPUT_RESPONSE_NOT_PROVEN' };
+    }
+    return { device, status: 'passed', replayDigest: row.replayDigest, inputEffect: row.inputEffect };
+  });
+
+  const adversarial = DEVICES.map(device => {
+    const row = mutantByDevice.get(device);
+    const valid = isRecord(row) &&
+      row.mutation === GAME_SKEPTIC_MUTATION &&
+      row.sourceDigest === sourceDigest && row.artifactSha256 === artifactSha256 &&
+      row.loaded === true && Number.isInteger(row.interceptedInputs) &&
+      row.interceptedInputs >= 1 && row.status === 'failed' &&
+      ['GAME_INPUT_RESPONSE_NOT_PROVEN', 'GAME_INPUT_IGNORED', 'GAME_PLAYFIELD_STATIC'].includes(row.reason) &&
+      SHA256.test(row.mutantReplayDigest ?? '');
+    return valid
+      ? { device, status: 'passed', mutation: GAME_SKEPTIC_MUTATION, interceptedInputs: row.interceptedInputs, mutantReplayDigest: row.mutantReplayDigest }
+      : { device, status: row ? 'failed' : 'not_run', reason: 'SKEPTIC_MUTATION_NOT_PROVEN', mutation: GAME_SKEPTIC_MUTATION };
+  });
+
+  const genuinePassed = genuine.every(row => row.status === 'passed');
+  const skepticPassed = adversarial.every(row => row.status === 'passed');
+  const status = genuinePassed && skepticPassed ? 'passed' : 'failed';
+  const body = {
+    schema: GAME_SKEPTIC_SCHEMA,
+    status,
+    passed: status === 'passed',
+    reason: status === 'passed' ? null : !genuinePassed ? 'GAME_SELFPLAY_NOT_VERIFIED' : 'SKEPTIC_MUTATION_NOT_PROVEN',
+    scope: 'source-bound-input-response-and-negative-control-not-game-win',
+    runId, sourceDigest, artifactSha256,
+    contract: {
+      devices: [...DEVICES],
+      mutation: GAME_SKEPTIC_MUTATION,
+      minInputEffect
+    },
+    genuine,
+    adversarial,
+    evidenceDigest: digest({ checks, mutants })
+  };
+  return Object.freeze(body);
+}
+
+export function verifyGameSkepticProof(proof, expected = {}) {
+  if (!isRecord(proof) || proof.schema !== GAME_SKEPTIC_SCHEMA ||
+      proof.status !== 'passed' || proof.passed !== true ||
+      proof.runId !== expected.runId ||
+      proof.sourceDigest !== expected.sourceDigest ||
+      proof.artifactSha256 !== expected.artifactSha256 ||
+      !SHA256.test(proof.evidenceDigest ?? '') ||
+      !Array.isArray(proof.genuine) || !Array.isArray(proof.adversarial) ||
+      proof.genuine.length !== DEVICES.length || proof.adversarial.length !== DEVICES.length ||
+      proof.genuine.some(row => row.status !== 'passed') ||
+      proof.adversarial.some(row => row.status !== 'passed')) return false;
+  return true;
+}
+
+/** Legacy V1 judgement is intentionally weaker and exists only as ratchet baseline. */
+export function judgeGameSkepticV1(artifact = {}) {
+  const { runId, sourceDigest, artifactSha256, checks = [] } = artifact;
+  if (typeof runId !== 'string' || !SHA256.test(sourceDigest ?? '') ||
+      !SHA256.test(artifactSha256 ?? '') || !Array.isArray(checks)) return 'failed';
+  const byDevice = new Map(checks.map(row => [row?.device, row]));
+  return DEVICES.every(device => {
+    const row = byDevice.get(device);
+    return row?.status === 'passed' && row.sourceDigest === sourceDigest &&
+      row.artifactSha256 === artifactSha256 && Number.isFinite(row.inputEffect) &&
+      row.inputEffect >= 0.05 && SHA256.test(row.replayDigest ?? '');
+  }) ? 'passed' : 'failed';
+}
+
+export function judgeGameSkepticV2(artifact = {}) {
+  const proof = evaluateGameSkeptic(artifact);
+  return proof.status === 'passed' ? 'passed' : proof.status === 'not_run' ? 'inconclusive' : 'failed';
+}
