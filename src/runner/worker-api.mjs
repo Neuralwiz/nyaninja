@@ -31,23 +31,47 @@ function requireSingleCredential(request, expected) {
   if (!constantTimeEqual(bearer(request), expected)) throw new Error('REPAIR_CONTROL_UNAUTHORIZED');
 }
 
-function requireMappedCredential(request, encoded, identityHeader, role) {
+function parseCredentialMap(encoded, role) {
   if (typeof encoded !== 'string' || encoded.length > 16 * 1024) {
     throw new Error(role + '_CREDENTIALS_CONFIG_INVALID');
   }
   let credentials;
   try { credentials = JSON.parse(encoded); }
   catch { throw new Error(role + '_CREDENTIALS_CONFIG_INVALID'); }
-  if (!credentials || typeof credentials !== 'object' || Array.isArray(credentials)) {
+  if (!credentials || typeof credentials !== 'object' || Array.isArray(credentials) ||
+      Object.keys(credentials).length === 0) {
     throw new Error(role + '_CREDENTIALS_CONFIG_INVALID');
   }
+  for (const [identity, credential] of Object.entries(credentials)) {
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(identity) ||
+        typeof credential !== 'string' || credential.length < 32) {
+      throw new Error(role + '_CREDENTIALS_CONFIG_INVALID');
+    }
+  }
+  return credentials;
+}
+
+/** Identities alone do not create independent trust domains: credentials must also be unique. */
+function assertRoleCredentialSeparation(env) {
+  if (typeof env.OPERATOR_API_TOKEN !== 'string' || env.OPERATOR_API_TOKEN.length < 32) {
+    throw new Error('REPAIR_CONTROL_CREDENTIALS_CONFIG_INVALID');
+  }
+  const runners = parseCredentialMap(env.RUNNER_CREDENTIALS_JSON, 'RUNNER');
+  const verifiers = parseCredentialMap(env.VERIFIER_CREDENTIALS_JSON, 'VERIFIER');
+  const credentials = [env.OPERATOR_API_TOKEN, ...Object.values(runners), ...Object.values(verifiers)];
+  if (new Set(credentials).size !== credentials.length) {
+    throw new Error('REPAIR_CONTROL_ROLE_CREDENTIALS_CONFIG_INVALID');
+  }
+  return { runners, verifiers };
+}
+
+function requireMappedCredential(request, credentials, identityHeader, role) {
   const identity = request.headers.get(identityHeader) ?? '';
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(identity)) {
     throw new Error(role + '_IDENTITY_INVALID');
   }
   const expected = Object.hasOwn(credentials, identity) ? credentials[identity] : null;
-  if (typeof expected !== 'string' || expected.length < 32 ||
-      !constantTimeEqual(bearer(request), expected)) {
+  if (typeof expected !== 'string' || !constantTimeEqual(bearer(request), expected)) {
     throw new Error('REPAIR_CONTROL_UNAUTHORIZED');
   }
   return identity;
@@ -151,6 +175,7 @@ export async function handleRepairControlRequest(request, env) {
     const projectId = projectFromPath(parts[2]);
 
     if (parts.length === 4 && parts[3] === 'jobs' && request.method === 'POST') {
+      assertRoleCredentialSeparation(env);
       requireSingleCredential(request, env.OPERATOR_API_TOKEN);
       const body = await readJson(request);
       const result = await coordinator(env, projectId).enqueue({ ...body, projectId });
@@ -158,8 +183,9 @@ export async function handleRepairControlRequest(request, env) {
     }
 
     if (parts.length === 5 && parts[3] === 'runner' && parts[4] === 'claim' && request.method === 'POST') {
+      const credentialMaps = assertRoleCredentialSeparation(env);
       const runnerId = requireMappedCredential(
-        request, env.RUNNER_CREDENTIALS_JSON, 'x-runner-id', 'RUNNER'
+        request, credentialMaps.runners, 'x-runner-id', 'RUNNER'
       );
       const body = await readJson(request);
       const claim = await coordinator(env, projectId).claimNext({
@@ -170,8 +196,9 @@ export async function handleRepairControlRequest(request, env) {
 
     const runnerAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/(heartbeat|result)$/.exec(url.pathname);
     if (runnerAction && request.method === 'POST') {
+      const credentialMaps = assertRoleCredentialSeparation(env);
       const runnerId = requireMappedCredential(
-        request, env.RUNNER_CREDENTIALS_JSON, 'x-runner-id', 'RUNNER'
+        request, credentialMaps.runners, 'x-runner-id', 'RUNNER'
       );
       const jobId = jobFromPath(runnerAction[1]);
       const body = await readJson(request);
@@ -187,8 +214,9 @@ export async function handleRepairControlRequest(request, env) {
 
     const verifierAction = /^\/v1\/projects\/[^/]+\/verifier\/jobs\/([^/]+)\/(start|complete)$/.exec(url.pathname);
     if (verifierAction && request.method === 'POST') {
+      const credentialMaps = assertRoleCredentialSeparation(env);
       const verifierId = requireMappedCredential(
-        request, env.VERIFIER_CREDENTIALS_JSON, 'x-verifier-id', 'VERIFIER'
+        request, credentialMaps.verifiers, 'x-verifier-id', 'VERIFIER'
       );
       const jobId = jobFromPath(verifierAction[1]);
       const body = await readJson(request);
@@ -205,6 +233,7 @@ export async function handleRepairControlRequest(request, env) {
     }
 
     if (parts.length === 5 && parts[3] === 'jobs' && request.method === 'GET') {
+      assertRoleCredentialSeparation(env);
       requireSingleCredential(request, env.OPERATOR_API_TOKEN);
       const jobId = jobFromPath(parts[4]);
       const job = await coordinator(env, projectId).getJob(jobId);
