@@ -816,7 +816,7 @@ test('chat persists agent run start and receipt summary into the same durable mi
     'data: ' + JSON.stringify({ type: 'response.completed', response: {
       model: 'grok-4.7',
       output: [{ type: 'message', content: [{ type: 'output_text', text: 'I can outline the first playable slice.' }] }]
-    } }) + '\\n\\n',
+    } }) + '\n\n',
     { headers: { 'content-type': 'text/event-stream' } }
   );
   try {
