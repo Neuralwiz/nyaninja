@@ -361,27 +361,29 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       result = await runRepairAgent({ ...input, model });
     } catch (error) {
       const errorCode = String(error?.code ?? error?.message ?? error?.name ?? 'REPAIR_AGENT_ATTEMPT_FAILED').slice(0, 240);
+      const signature = failureSignature('error', [], errorCode);
+      const progress = previousFailureSignature === null ? 'initial' :
+        previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
       attempts.push({
-        attempt,
-        status: 'error',
-        errorCode,
-        selectedCandidateId: null,
-        capsuleSha256: null,
-        capsule: null,
-        candidates: []
+        attempt, status: 'error', errorCode, failureSignature: signature, progress,
+        selectedCandidateId: null, capsuleSha256: null, capsule: null, candidates: []
       });
-      previousFailure = { attempt, status: 'error', errorCode };
+      previousFailure = { attempt, status: 'error', errorCode, failureSignature: signature, progress };
+      previousFailureSignature = signature;
       process.stdout.write('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
-        attempt, status: 'error', errorCode
+        attempt, status: 'error', errorCode, progress
       }) + '\n');
+      if (progress === 'no_progress') { stalled = true; break; }
       continue;
     }
 
     lastResult = result;
     const candidateSummaries = (result.candidates ?? []).map(summarizeRepairCandidate);
+    const signature = failureSignature(result.status, candidateSummaries);
+    const progress = previousFailureSignature === null ? 'initial' :
+      previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
     attempts.push({
-      attempt,
-      status: result.status,
+      attempt, status: result.status, failureSignature: signature, progress,
       selectedCandidateId: result.selectedCandidateId ?? null,
       capsuleSha256: result.capsule?.capsuleSha256 ?? null,
       capsule: result.capsule ?? null,
@@ -389,8 +391,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       candidates: candidateSummaries
     });
     process.stdout.write('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
-      attempt,
-      status: result.status,
+      attempt, status: result.status, progress,
       selectedCandidateId: result.selectedCandidateId ?? null,
       candidateCount: candidateSummaries.length,
       eligibleCount: candidateSummaries.filter(candidate => candidate.eligible).length
