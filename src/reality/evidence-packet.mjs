@@ -189,7 +189,8 @@ export function verifyEvidencePacket(packet) {
     let triggerRows = 0, before = 0, after = 0;
     for (let index = 0; index < packet.filmstrip.length; index++) {
       const frame = packet.filmstrip[index], row = packet.timeline[index];
-      if (!frame || !row || !Number.isSafeInteger(frame.tick) || frame.tick <= previousTick ||
+      if (!frame || !row || frame.frameIndex !== index ||
+          !Number.isSafeInteger(frame.tick) || frame.tick <= previousTick ||
           !Number.isFinite(frame.timestampMs) || frame.timestampMs <= previousTimestamp ||
           row.tick !== frame.tick || row.timestampMs !== frame.timestampMs ||
           !['before', 'trigger', 'after'].includes(frame.role) ||
