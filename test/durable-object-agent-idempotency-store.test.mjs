@@ -35,6 +35,7 @@ test('tool idempotency survives a new store instance and preserves completed out
   });
   assert.deepEqual(await first.get('act_123'), {
     status: 'started',
+    executionId: 'exec-read-1',
     tool: 'read_file',
     arguments: { path: 'README.md' }
   });
@@ -50,6 +51,7 @@ test('tool idempotency survives a new store instance and preserves completed out
   const afterRestart = createDurableObjectAgentIdempotencyStore({ storage });
   assert.deepEqual(await afterRestart.get('act_123'), {
     status: 'completed',
+    executionId: 'exec-read-1',
     tool: 'read_file',
     arguments: { path: 'README.md' },
     output: { text: 'durable result' }
