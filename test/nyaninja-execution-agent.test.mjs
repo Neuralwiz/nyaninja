@@ -230,3 +230,12 @@ test('production deploy-tag smoke receives full git history to identify the late
   assert.match(workflow, /uses: actions\/checkout@v4\s+with:\s+fetch-depth: 0/);
   assert.match(smoke, /DEPLOYABLE_COMMIT_NOT_FOUND_IN_CHECKOUT_HISTORY/);
 });
+
+
+test('terminal export failure cannot throw on an out-of-scope collector variable after command execution', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  assert.match(source, /let workspaceFiles = \[\], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = \[\]/);
+  assert.match(source, /workspaceRejectedPaths = Array\.isArray\(collected\.rejectedPaths\) \? collected\.rejectedPaths : \[\]/);
+  assert.match(source, /workspaceRejectedPaths,\s*workspaceExportComplete/);
+  assert.doesNotMatch(source, /workspaceRejectedPaths:\s*collected\.rejectedPaths/);
+});
