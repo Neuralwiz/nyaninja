@@ -295,7 +295,7 @@ export async function runRepairAgent({
     if (!selected) {
       // Run the unchanged snapshot through the same pinned executor/evaluator.
       // This is a bounded differential diagnostic, not a model-authored command.
-      const baselineWorkspace = join(tempRoot, 'baseline-diagnostic');
+      const baselineWorkspace = join(tempRoot, '.diagnostics', 'baseline');
       for (const file of baselineFiles) {
         const destination = resolve(baselineWorkspace, file.path);
         if (!inside(baselineWorkspace, destination)) throw new Error('REPAIR_BASELINE_WRITE_PATH_ESCAPE');
