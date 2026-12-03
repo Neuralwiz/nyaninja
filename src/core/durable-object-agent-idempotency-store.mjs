@@ -73,6 +73,10 @@ export function createDurableObjectAgentIdempotencyStore({
         if (!Number.isSafeInteger(current.version) || current.version < 1 || !isRecord(current.value)) {
           throw new Error('AGENT_IDEMPOTENCY_RECORD_CORRUPT');
         }
+        if (typeof current.value.executionId !== 'string' ||
+            current.value.executionId !== value.executionId) {
+          throw new Error('AGENT_IDEMPOTENCY_EXECUTION_MISMATCH');
+        }
         const recoveryAlreadyApplied = current.value.status === 'unknown' && value.status === 'unknown';
         if (!recoveryAlreadyApplied &&
             (current.value.status !== 'started' ||
