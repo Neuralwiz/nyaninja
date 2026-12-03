@@ -301,12 +301,12 @@ async function handleXaiChat(request, env) {
   let body;
   try { body = await readJson(request, CHAT_BODY_LIMIT); }
   catch (error) { return errorResponse(error); }
-  if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && !Array.isArray(body.images))) {
+  if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
   }
   const history = Array.isArray(body.history) ? body.history.slice(-8) : [];
   if (history.length > 8 || history.some(item =>
-    !item || !['user', 'assistant', 'system'].includes(item.role) || !validHistoryContent(item.content)
+    !item || !['user', 'assistant'].includes(item.role) || !validHistoryContent(item.content)
   )) return response(400, { ok: false, error: 'CHAT_HISTORY_INVALID' });
   const images = Array.isArray(body.images) ? body.images : [];
   if (images.length > 1 || images.some(image => !validChatImage(image))) return response(400, { ok: false, error: 'CHAT_IMAGES_INVALID' });
