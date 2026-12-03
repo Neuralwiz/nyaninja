@@ -290,7 +290,7 @@ export async function appendVideoAnalysisEvidence({
     });
   }
   return ledger.append({
-    runId, projectId, kind: 'observation', status: 'passed',
+    runId, projectId, kind: 'observation', status: 'not_run',
     subjectType: 'video_analysis', subjectId: analysis.evidenceSha256,
     artifactDigest: mediaDigest, environmentDigest, references
   });
