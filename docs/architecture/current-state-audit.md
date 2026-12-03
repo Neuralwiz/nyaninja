@@ -38,3 +38,12 @@ Snapshot: main after the Cloudflare repair-control-plane slice. The preceding ba
 7. Only then add Git CAS promotion, post-promotion verification and exact rollback to the production path.
 
 Every unexercised stage remains `not_run`; Worker health is not evidence of runner readiness or repair success.
+
+
+## Core–Adapter–Product boundary status
+
+- `schemas/adapter-contract.schema.json` and `src/core/adapter-contract.mjs` define and validate a domain-neutral adapter declaration.
+- The existing toy `createArenaAdapter()` declares the contract and is exercised by unit tests.
+- This is declaration validation only. There is no general adapter registry, process-isolated plugin loader, production browser adapter or independent conformance attestation yet.
+- The validator lives in the existing Core owner and has no product/domain imports. The repair write policy protects it from candidate edits.
+- Internal Studio and external Reality Verification Engine are intended to use the same Core contracts; neither external packaging nor tenant-isolated shared learning is implemented.

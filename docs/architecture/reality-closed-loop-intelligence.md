@@ -751,3 +751,20 @@ The current `src/core/evidence-ledger.mjs` supports optional HMAC-SHA256 receipt
 - Treat missing signer trust, unsigned evidence, unknown algorithms, revoked keys, unsupported protocol versions and incomplete manifests as explicit non-pass states.
 
 This is a prerequisite for the user's stated goal of portable, externally verifiable proof. Do not silently relabel the existing HMAC receipt as an external signature.
+
+
+---
+
+## 12. Core–Adapter–Product boundary
+
+The Reality State Gate, Critic and Policy must remain project-independent. Their contracts consume normalized observations, typed evidence and explicit capabilities; they must not import game rules, browser implementation details, app routes or product UI.
+
+The binding rule is: **Core owns truth, policy and proof. Adapters own observation and execution. Products own intent and experience.**
+
+The versioned declaration contract is defined by `schemas/adapter-contract.schema.json` and validated by `src/core/adapter-contract.mjs`. Its current implementation checks declaration shape, bounded IDs, duplicate declarations and that declared operation methods exist as own methods. It does not attest capability truth, runtime safety or authority. The result is explicitly `declaration_validated` / `unverified_self_declaration`.
+
+The current discrete arena adapter is the first conformance-tested example only. It explicitly declares continuous physics and external I/O recording unsupported. It is not a browser adapter or a production runtime. A trusted conformance harness must independently exercise adapters and bind source, evaluator, environment and result digests before capability claims can influence policy.
+
+NyaNinja Studio and the future external Reality Verification Engine must use the same Core contracts. Product-specific probes and domain semantics remain in adapters; user intent, Product Twin, assets and UX remain in the product layer. Customer data and Pattern Engine scopes remain isolated by tenant/project; cross-project learning is opt-in and provenance-filtered.
+
+No general adapter registry, dynamic plugin loader, process isolation framework or commercial SDK is introduced by this slice.

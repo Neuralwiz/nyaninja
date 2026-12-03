@@ -20,6 +20,7 @@ This map separates **useful design knowledge** from **verified integration**. A 
 |---|---|---|---|
 | One authoritative Operator | Ninja Operator + NyaNinja loop | Partial loop + pure mission reducer | NyaNinja Operator owns mission/project lifecycle |
 | Provider-neutral model/tool loop | NyaNinja src/core/agent-loop.mjs | Partial | Keep the small core; add adapters and protocol validation |
+| Core–Adapter–Product boundary | NyaNinja src/core/adapter-contract.mjs + schemas/adapter-contract.schema.json | Partial; declaration validation and toy-arena test only | Keep Core domain-neutral; require independent adapter conformance before trust |
 | Typed tool registry | NyaNinja src/core/tool-registry.mjs | Partial; schema not enforced | JSON Schema validation at executor boundary |
 | Durable journal | Ninja DO/SQLite journal; NyaNinja src/core/journal.mjs | In-memory only | One durable event/evidence stream with atomic sequence |
 | Source-bound repair proof | Ninja src/repair-proof.mjs | Not implemented | Port the proof contract, generalize beyond repair |
@@ -68,6 +69,7 @@ Do not use “integrated” to mean “we have a design or adapter stub”.
 - NinjaBuild Meta-Forge candidate creation has been observed checking old text without applying the proposed edit before evaluation; candidate semantics must be corrected before reuse.
 - Omega worktrees are not OS security sandboxes.
 - NyaNinja's current run journal and idempotency store are in-memory only.
+- Adapter contract v1 validates declarations and method presence only; it is not a runtime registry, sandbox or capability attestation.
 - The NyaNinja agent loop is not yet connected to production model, browser, project or sandbox adapters.
 
 This inventory is a design baseline. Each row must gain an exact source path, commit, test or runtime receipt when implementation work begins; maturity must be revised when evidence changes.

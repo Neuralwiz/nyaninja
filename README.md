@@ -86,3 +86,9 @@ The Self-repair proof workflow runs NyaNinja's existing runRepairAgent with a re
 ## Cloudflare repair control plane
 
 The existing Runner Bridge is now exposed through a standalone authenticated Cloudflare Worker and one SQLite-backed Durable Object per project. Operator, runner and verifier credentials are separate; runner identities are pre-provisioned; job leases remain one-job capabilities. This is the durable control plane, not a deployed execution runner. See [Repair Control Plane](docs/architecture/repair-control-plane.md) and [Runner Fabric](docs/architecture/runner-fabric.md).
+
+
+## Architecture boundaries
+
+- [Core–Adapter–Product Boundary](docs/architecture/core-adapter-product-boundary.md): one verification core for internal NyaNinja products and future external integrations.
+- [Reality-Closed-Loop Intelligence](docs/architecture/reality-closed-loop-intelligence.md): state, critic, policy, evidence and adversarial-loop design.

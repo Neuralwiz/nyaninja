@@ -890,3 +890,31 @@ The Reality State Gate and Critic depend on durable mission identity, evidence c
 
 At this roadmap revision, the Reality State Gate, layered Critic, two-lane policy, critic calibration harness, counterfactual browser replay and adversarial solvability gate remain **proposed**. Existing deterministic-world, visual-evidence, Game Skeptic, verifier-ratchet, Failure Intelligence, Repair Episode, Evidence Ledger and Pattern Engine code are foundations to extend, not evidence that the full target loop already exists.
 
+
+
+---
+
+## 14. Core–Adapter–Product boundary (2026-12-03)
+
+This is a P0 architecture constraint for all subsequent Reality work and for the future external verification product.
+
+**Governing rule:** Core owns truth, policy and proof. Adapters own observation and execution. Products own intent and experience.
+
+### Boundary implementation status
+
+- Added `schemas/adapter-contract.schema.json` and `src/core/adapter-contract.mjs`.
+- The existing `createArenaAdapter()` declares the generic contract; tests validate the declaration and its explicit unsupported capabilities.
+- The validator checks schema version, bounded IDs, duplicate operations/capabilities, own-method presence, unsupported reasons and declared limitations.
+- The validator deliberately returns `declaration_validated` / `unverified_self_declaration`. It does not prove that a capability works, is safe or is authoritative.
+- The validator is protected by the existing write-scope policy. The toy adapter remains a test/prototype adapter and is not wired as a general runtime plugin.
+
+### Required next gates
+
+1. Independent adapter conformance harness with frozen positive/negative fixtures and evaluator/source/environment binding.
+2. Connect adapter identity, version and conformance receipts to Proof Protocol v1.
+3. Build the first real project build/test adapter, then a browser/runtime adapter, using the same generic declaration contract.
+4. Keep adapter execution outside the trusted Core process when code is untrusted; declarations never grant write/network/deployment permissions.
+5. Prove two unrelated product types can use the same Core without importing product/domain code into the verification kernel.
+6. Add tenant/project isolation and opt-in cross-project pattern sharing before external customer use.
+
+This boundary does not introduce a plugin marketplace, second Operator, new journal or second memory system. Internal NyaNinja Studio and the future external Reality Verification Engine must share the same Core contract and conformance corpus.

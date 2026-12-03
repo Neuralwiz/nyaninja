@@ -5,6 +5,7 @@ import { runExperiment001 } from '../src/reality/experiment-001.mjs';
 import { verifyExploitCapsule } from '../src/reality/exploit-capsule.mjs';
 import { ATTACK_ACTIONS } from '../src/reality/experiment-001-repair-evaluator.mjs';
 import { createArenaAdapter } from '../src/reality/arena-adapter.mjs';
+import { validateAdapterDeclaration } from '../src/core/adapter-contract.mjs';
 
 test('world snapshots restore exact state and reject tampering', () => {
   const state = createWorld({ seed: 9 });
@@ -99,6 +100,9 @@ test('candidate evaluation cannot claim promotion when the exploit is not reprod
 test('arena adapter exposes explicit capabilities, observations and metrics', () => {
   const adapter = createArenaAdapter();
   const state = adapter.createWorld({ seed: 3 });
+  const declaration = validateAdapterDeclaration(adapter);
+  assert.equal(declaration.status, 'declaration_validated');
+  assert.equal(declaration.trust, 'unverified_self_declaration');
   assert.equal(adapter.capabilities.snapshotRestore, true);
   assert.equal(adapter.capabilities.continuousPhysics, false);
   assert.equal(adapter.observe(state).bossHealth, 12);

@@ -5,6 +5,32 @@ import { createWorld, stepWorld, runScenario, snapshotWorld, restoreWorld, world
 export function createArenaAdapter() {
   return Object.freeze({
     id: 'nyaninja/discrete-oil-arena/v1',
+    contract: Object.freeze({
+      schema: 'nyaninja/adapter-contract/v1',
+      adapterId: 'nyaninja/discrete-oil-arena',
+      version: '1.0.0',
+      operations: Object.freeze([
+        Object.freeze({ id: 'world.create', method: 'createWorld' }),
+        Object.freeze({ id: 'world.snapshot', method: 'snapshot' }),
+        Object.freeze({ id: 'world.restore', method: 'restore' }),
+        Object.freeze({ id: 'runtime.act', method: 'act' }),
+        Object.freeze({ id: 'runtime.replay', method: 'runScenario' }),
+        Object.freeze({ id: 'runtime.observe', method: 'observe' }),
+        Object.freeze({ id: 'runtime.measure', method: 'measure' })
+      ]),
+      capabilities: Object.freeze([
+        Object.freeze({ id: 'runtime.snapshot_restore', status: 'supported' }),
+        Object.freeze({ id: 'runtime.deterministic_replay', status: 'supported' }),
+        Object.freeze({ id: 'runtime.seeded_randomness', status: 'supported' }),
+        Object.freeze({ id: 'runtime.external_io_recording', status: 'unsupported', reason: 'The toy world has no external I/O.' }),
+        Object.freeze({ id: 'runtime.continuous_physics', status: 'unsupported', reason: 'The toy world is discrete and has no continuous physics engine.' })
+      ]),
+      limitations: Object.freeze([
+        'This is a toy discrete world, not a production game runtime or general physics engine.',
+        'The adapter has no browser, network or external I/O observation.',
+        'Capability declarations are self-reported and require independent conformance evidence.'
+      ])
+    }),
     capabilities: Object.freeze({
       snapshotRestore: true,
       deterministicReplay: true,

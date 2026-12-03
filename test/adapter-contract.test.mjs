@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { createArenaAdapter } from '../src/reality/arena-adapter.mjs';
+import { validateAdapterDeclaration } from '../src/core/adapter-contract.mjs';
+
+test('arena adapter declares a generic contract and explicit unsupported capabilities', () => {
+  const declaration = validateAdapterDeclaration(createArenaAdapter());
+  assert.equal(declaration.status, 'declaration_validated');
+  assert.equal(declaration.trust, 'unverified_self_declaration');
+  assert.equal(declaration.adapterId, 'nyaninja/discrete-oil-arena');
+  assert.ok(declaration.operations.some(item => item.id === 'runtime.observe' && item.method === 'observe'));
+  assert.equal(declaration.capabilities.find(item => item.id === 'runtime.continuous_physics').status, 'unsupported');
+  assert.equal(declaration.capabilities.find(item => item.id === 'runtime.external_io_recording').status, 'unsupported');
+  assert.ok(declaration.limitations.some(item => item.includes('toy discrete')));
+});
+
+test('declared operations must be own methods, not missing or inherited methods', () => {
+  const adapter = {
+    contract: { schema: 'nyaninja/adapter-contract/v1', adapterId: 'example/adapter', version: '1.0.0',
+      operations: [{ id: 'runtime.observe', method: 'observe' }],
+      capabilities: [{ id: 'runtime.observe', status: 'supported' }], limitations: [] },
+    observe() { return null; }
+  };
+  assert.equal(validateAdapterDeclaration(adapter).status, 'declaration_validated');
+  assert.throws(() => validateAdapterDeclaration({ ...adapter, observe: undefined }), /ADAPTER_OPERATION_METHOD_MISSING/);
+  const inherited = Object.create({ observe() { return null; } });
+  inherited.contract = adapter.contract;
+  assert.throws(() => validateAdapterDeclaration(inherited), /ADAPTER_OPERATION_METHOD_MISSING/);
+});
+
+test('duplicate declarations, unknown fields and unsupported capabilities without reasons fail closed', () => {
+  const base = () => ({
+    contract: { schema: 'nyaninja/adapter-contract/v1', adapterId: 'example/adapter', version: '1.0.0',
+      operations: [{ id: 'runtime.observe', method: 'observe' }],
+      capabilities: [{ id: 'runtime.observe', status: 'supported' }], limitations: [] },
+    observe() { return null; }
+  });
+  const duplicate = base();
+  duplicate.contract.operations.push({ id: 'runtime.observe', method: 'observeAgain' });
+  duplicate.observeAgain = () => null;
+  assert.throws(() => validateAdapterDeclaration(duplicate), /ADAPTER_OPERATION_DUPLICATE/);
+  const unknown = base();
+  unknown.contract.secretPolicyOverride = true;
+  assert.throws(() => validateAdapterDeclaration(unknown), /ADAPTER_CONTRACT_UNKNOWN_FIELD/);
+  const unsupported = base();
+  unsupported.contract.capabilities = [{ id: 'runtime.observe', status: 'unsupported' }];
+  assert.throws(() => validateAdapterDeclaration(unsupported), /ADAPTER_UNSUPPORTED_REASON_REQUIRED/);
+});
+
+test('adapter schema is versioned and explicitly disclaims capability attestation', async () => {
+  const schema = JSON.parse(await readFile(new URL('../schemas/adapter-contract.schema.json', import.meta.url), 'utf8'));
+  assert.equal(schema.properties.schema.const, 'nyaninja/adapter-contract/v1');
+  assert.equal(schema.additionalProperties, false);
+  assert.match(schema.description, /does not attest capability truth or safety/);
+  assert.deepEqual(schema.required, ['schema', 'adapterId', 'version', 'operations', 'capabilities', 'limitations']);
+});
+
+test('generic adapter contract has no imports or product/domain-specific dependencies', async () => {
+  const source = await readFile(new URL('../src/core/adapter-contract.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /^\s*import\s/m);
+  assert.doesNotMatch(source, /deterministic-world|playwright|three\.js|route-segment|oil-arena|playerHealth|bossHealth/i);
+});

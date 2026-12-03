@@ -54,3 +54,8 @@ The expanded research synthesis, proposed Runtime State Gate, layered Critic, sh
 ## Runtime Reality hardening
 
 The Reality-specific contract, predicted failure register and dependency-aware implementation overlay live in [Reality-Closed-Loop Intelligence](./reality-closed-loop-intelligence.md) and [the implementation roadmap](./implementation-roadmap.md). In particular, action delivery is at-least-once with durable deduplication/reconciliation—not assumed exactly-once; semantic hashes are contract projections, not raw scene dumps; and statistical Early-N must never delay confirmed integrity/security failures.
+
+
+## Core–Adapter–Product boundary
+
+Core owns mission truth, policy and proof; adapters own observation and execution; products own intent and experience. The versioned adapter declaration and its deliberately limited validator are specified in [Core–Adapter–Product Boundary](./core-adapter-product-boundary.md). A valid declaration is not proof that a capability works: trusted conformance runs must bind the adapter source, evaluator and environment before any capability is treated as verified.

@@ -12,6 +12,7 @@ test('write policy protects the verifier, policy, journal, evidence and runner t
     'src/repair/change-capsule.mjs',
     'src/core/journal.mjs',
     'src/core/evidence-ledger.mjs',
+    'src/core/adapter-contract.mjs',
     'src/core/agent-loop.mjs',
     'src/runner/runner-bridge.mjs',
     'src/runner/durable-object-store.mjs',
