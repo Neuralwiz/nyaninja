@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
+import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
@@ -242,9 +243,12 @@ function chatAnswerPolicy() {
 }
 async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit }) {
   const projectId = 'chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24);
-  const coordinatorStub = coordinator(env, projectId);
   const runId = 'chat-' + randomUUID();
-  const runtime = await createProjectNyaNinjaRuntime({ runId, coordinator: coordinatorStub });
+  const durableJournalReady = typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY);
+  const runtime = durableJournalReady
+    ? await createProjectNyaNinjaRuntime({ runId, coordinator: coordinator(env, projectId) })
+    : createNyaNinjaRuntime({ runId });
+  emit({ type: 'agent.persistence', mode: durableJournalReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   if (webSearch) registry.register({
     name: 'search_web',
@@ -321,7 +325,8 @@ async function handleXaiChat(request, env) {
         const result = await runNyaNinjaChat({
           body, images, webSearch: body.webSearch === true, env, ip,
           emit: event => {
-            if (event.type === 'agent.step_started') send('status', { phase: 'thinking', label: 'Resonerar · steg ' + event.step });
+            if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Journal · SQLite Durable Object' : 'Session memory · durable journal saknas' });
+            else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', label: 'Resonerar · steg ' + event.step });
             else if (event.type === 'text_delta') send('delta', { text: event.text });
             else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', label: event.name === 'search_web' ? 'Söker på webben' : 'Kör verktyg: ' + event.name });
             else if (event.type === 'agent.tool_completed') {
@@ -337,7 +342,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, persistence: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY) ? 'durable' : 'ephemeral', sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         send('error', { error: error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
@@ -549,6 +554,7 @@ export function publicRepairControlEnvironment(env) {
     RUNNER_CREDENTIALS_JSON: env.RUNNER_CREDENTIALS_JSON,
     VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
-    XAI_API_KEY: env.XAI_API_KEY
+    XAI_API_KEY: env.XAI_API_KEY,
+    RUNNER_RECEIPT_SIGNING_KEY: env.RUNNER_RECEIPT_SIGNING_KEY
   });
 }
