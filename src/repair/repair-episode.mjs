@@ -98,7 +98,7 @@ export function createRepairEpisode({
     }
   };
 
-  return Object.freeze({ ...episode, episodeSha256: sha256(canonicalJson(episode)) });
+  // Hash the JSON-portable projection, so an undefined property cannot disappear during export and invalidate its digest.\n  const portableEpisode = JSON.parse(JSON.stringify(episode));\n  return Object.freeze({ ...portableEpisode, episodeSha256: sha256(canonicalJson(portableEpisode)) });
 }
 
 /** Append the episode to the caller's existing RunJournal; no second store. */
