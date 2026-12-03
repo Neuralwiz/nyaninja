@@ -425,7 +425,7 @@ test('durable Mission events, not browser memory, rebuild prior chat context', a
       'data: ' + JSON.stringify({ type: 'response.completed', response: {
         model: 'grok-4.7',
         output: [{ type: 'message', content: [{ type: 'output_text', text: 'I will improve the ranged enemy behavior.' }] }]
-      } }) + '\\n\\n',
+      } }) + '\n\n',
       { headers: { 'content-type': 'text/event-stream' } }
     );
   };
