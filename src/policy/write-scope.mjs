@@ -52,8 +52,9 @@ const CRITICAL_EFFECTS = new Set(['physical-actuation', 'key-custody-change', 's
  * Conservative routing hint only. This does not authorize promotion: callers
  * must independently inspect the actual diff and require signed approval.
  */
-export function classifyChangeRisk({ paths, capabilities = [], effects = [] } = {}) {
-  if (!Array.isArray(paths) || paths.length === 0 ||
+export function classifyChangeRisk({ paths, capabilities, effects, diffSha256, evidenceComplete = false } = {}) {
+  if (evidenceComplete !== true || !/^[a-f0-9]{64}$/.test(diffSha256 ?? '') ||
+      !Array.isArray(paths) || paths.length === 0 ||
       !Array.isArray(capabilities) || !Array.isArray(effects) ||
       [...paths, ...capabilities, ...effects].some(value => typeof value !== 'string' || !value.trim())) {
     return Object.freeze({ riskClass: 'R3', requiresHumanApproval: true, requiredApprovals: 2, reason: 'RISK_INPUT_INVALID_OR_INCOMPLETE' });

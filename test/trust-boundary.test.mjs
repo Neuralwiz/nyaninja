@@ -30,25 +30,25 @@ test('write policy protects the verifier, policy, journal, evidence and runner t
 });
 
 test('risk routing sends ordinary single-file work to R0 and multi-file work to R1', () => {
-  assert.deepEqual(classifyChangeRisk({ paths: ['src/ui/view.mjs'] }), {
+  assert.deepEqual(classifyChangeRisk({ paths: ['src/ui/view.mjs'], capabilities: [], effects: [], evidenceComplete: true, diffSha256: 'a'.repeat(64) }), {
     riskClass: 'R0', requiresHumanApproval: false, requiredApprovals: 0, reason: 'SINGLE_FILE_LOCAL_CHANGE'
   });
-  assert.equal(classifyChangeRisk({ paths: ['src/a.mjs', 'src/b.mjs'] }).riskClass, 'R1');
+  assert.equal(classifyChangeRisk({ paths: ['src/a.mjs', 'src/b.mjs'], capabilities: [], effects: [], evidenceComplete: true, diffSha256: 'b'.repeat(64) }).riskClass, 'R1');
 });
 
 test('risk routing requires human approval for external and persistent effects', () => {
-  const external = classifyChangeRisk({ paths: ['src/integrations/mail.mjs'], capabilities: ['external-api'] });
+  const external = classifyChangeRisk({ paths: ['src/integrations/mail.mjs'], capabilities: ['external-api'], effects: [], evidenceComplete: true, diffSha256: 'c'.repeat(64) });
   assert.equal(external.riskClass, 'R2');
   assert.equal(external.requiresHumanApproval, true);
   assert.equal(external.requiredApprovals, 1);
-  assert.equal(classifyChangeRisk({ paths: ['src/data/schema.mjs'], effects: ['schema-change'] }).riskClass, 'R2');
+  assert.equal(classifyChangeRisk({ paths: ['src/data/schema.mjs'], capabilities: [], effects: ['schema-change'], evidenceComplete: true, diffSha256: 'd'.repeat(64) }).riskClass, 'R2');
 });
 
 test('risk routing requires two approvals for trust-core and physical-control changes', () => {
   for (const result of [
     classifyChangeRisk({ paths: ['src/core/journal.mjs'] }),
-    classifyChangeRisk({ paths: ['src/device/arm.mjs'], capabilities: ['physical-control'] }),
-    classifyChangeRisk({ paths: ['src/security/keys.mjs'], effects: ['key-custody-change'] })
+    classifyChangeRisk({ paths: ['src/device/arm.mjs'], capabilities: ['physical-control'], effects: [], evidenceComplete: true, diffSha256: 'e'.repeat(64) }),
+    classifyChangeRisk({ paths: ['src/security/keys.mjs'], capabilities: [], effects: ['key-custody-change'], evidenceComplete: true, diffSha256: 'f'.repeat(64) })
   ]) {
     assert.equal(result.riskClass, 'R3');
     assert.equal(result.requiresHumanApproval, true);
@@ -58,6 +58,8 @@ test('risk routing requires two approvals for trust-core and physical-control ch
 
 test('risk routing fails closed on malformed or missing path evidence', () => {
   assert.equal(classifyChangeRisk({}).riskClass, 'R3');
-  assert.equal(classifyChangeRisk({ paths: ['../escape.mjs'] }).riskClass, 'R3');
-  assert.equal(classifyChangeRisk({ paths: [null] }).requiresHumanApproval, true);
+  assert.equal(classifyChangeRisk({ paths: ['src/ui/view.mjs'], capabilities: [], effects: [] }).riskClass, 'R3');
+  assert.equal(classifyChangeRisk({ paths: ['src/ui/view.mjs'], capabilities: [], effects: [], evidenceComplete: true, diffSha256: 'bad' }).riskClass, 'R3');
+  assert.equal(classifyChangeRisk({ paths: ['../escape.mjs'], capabilities: [], effects: [], evidenceComplete: true, diffSha256: 'a'.repeat(64) }).riskClass, 'R3');
+  assert.equal(classifyChangeRisk({ paths: [null], capabilities: [], effects: [], evidenceComplete: true, diffSha256: 'a'.repeat(64) }).requiresHumanApproval, true);
 });
