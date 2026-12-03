@@ -573,7 +573,10 @@ async function readCompleteWorkspaceText(project, path, maxBytes = 256 * 1024) {
     offset = part.nextOffset;
   }
 }
-async function serveProjectPreviewFile(projectId, filePath, env) {
+async function serveProjectPreviewFile(projectId, encodedPath, env) {
+  let filePath;
+  try { filePath = decodeURIComponent(encodedPath); }
+  catch { return response(400, { ok: false, error: 'PROJECT_PREVIEW_PATH_INVALID' }); }
   const project = coordinator(env, projectId);
   const content = await readCompleteWorkspaceText(project, filePath);
   if (content == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_FILE_NOT_FOUND' });
