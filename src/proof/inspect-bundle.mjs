@@ -156,7 +156,7 @@ export function inspectProofBundle(input, trust = {}) {
     run.testSuite?.passed === true && run.testSuite.exitCode === 0 &&
     run.boundaryProbe?.networkBlocked === true && run.boundaryProbe?.workspaceReadOnly === true &&
     run.boundaryProbe?.hostHidden === true;
-  const rejectedReplay = replay => replay?.status === 'completed' &&
+  const rejectedReplay = replay => replay?.status === 'failed' && replay.exitCode === 1 &&
     replay.testsPassed === false && replay.testSuite?.passed === false &&
     Number.isInteger(replay.testSuite.exitCode) && replay.testSuite.exitCode !== 0 &&
     replay.evaluatorSha256 === candidate.evaluator?.sha256 &&
