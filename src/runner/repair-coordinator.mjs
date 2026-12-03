@@ -3,6 +3,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
 import { createDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
 import { createDurableObjectMissionStore } from '../core/durable-object-mission-store.mjs';
+import { createDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
@@ -31,6 +32,10 @@ export class RepairCoordinator extends DurableObject {
     const signingKey = Buffer.from(encodedKey, 'base64');
     if (signingKey.length !== 32) throw new Error('RUNNER_RECEIPT_SIGNING_KEY_INVALID');
     this.journalStore = createDurableObjectJournalStore({ storage: ctx.storage, prefix: 'nyaninja:journal:' });
+    this.agentIdempotencyStore = createDurableObjectAgentIdempotencyStore({
+      storage: ctx.storage,
+      prefix: 'nyaninja:agent-idempotency:'
+    });
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
       prefix: 'nyaninja:missions:',
@@ -57,4 +62,8 @@ export class RepairCoordinator extends DurableObject {
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMission(query) { return this.missionStore.getMission(query); }
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
+
+  getAgentIdempotency({ key } = {}) { return this.agentIdempotencyStore.get(key); }
+  createAgentIdempotency({ key, value } = {}) { return this.agentIdempotencyStore.create(key, value); }
+  updateAgentIdempotency({ key, value } = {}) { return this.agentIdempotencyStore.update(key, value); }
 }
