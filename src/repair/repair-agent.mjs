@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
-import { authorizeWriteSet, getProtectedPaths, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
+import { authorizeWriteSet, getProtectedPaths, isSensitiveProjectPath, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs';
 import { selectRepairCandidate } from './candidate-selector.mjs';
 import { appendRepairEpisode, createRepairEpisode } from './repair-episode.mjs';
@@ -14,12 +14,11 @@ const MAX_WORKSPACE_BYTES = 12 * 1024 * 1024;
 const MAX_WORKSPACE_FILES = 500;
 const MAX_INSPECT_FILES = 80;
 const MAX_CANDIDATES = 6;
-const SENSITIVE_PATH = /(^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.pypirc|\.netrc|\.ssh|\.aws|\.azure|\.config\/gcloud|credentials?(?:\.[^/]*)?|secrets?(?:\.[^/]*)?|id_(?:rsa|ed25519)(?:\.(?:pem|key))?|authorized_keys|known_hosts|service[-_]account(?:\.[^/]*)?)(?:\/|$)|\.(?:pem|key|p12|pfx|p8|jks|keystore)$/i;
 const GENERATED_PATH = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(?:\/|$)/i;
 
 async function readProjectFile(root, projectPath) {
   const normalized = normalizeProjectPath(projectPath);
-  if (SENSITIVE_PATH.test(normalized)) throw new Error('REPAIR_SENSITIVE_PATH_DENIED');
+  if (isSensitiveProjectPath(normalized)) throw new Error('REPAIR_SENSITIVE_PATH_DENIED');
   if (GENERATED_PATH.test(normalized)) throw new Error('REPAIR_GENERATED_PATH_DENIED');
   const absolute = resolve(root, normalized);
   const actual = await realpath(absolute);
