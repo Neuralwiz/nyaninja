@@ -47,9 +47,11 @@ function createApi({ baseUrl, projectId, runnerId, credential, fetchImpl }) {
 
 /**
  * Execute one snapshot-bound job. The runner credential stays in this process;
- * Bubblewrap receives only the allowlisted empty environment. The artifact
- * digest identifies the exact immutable workspace snapshot, not a compiled
- * game/build output. A separate verifier is still required to mark a job done.
+ * Bubblewrap receives only the allowlisted empty environment. The snapshot
+ * digest identifies the immutable input; it is not a produced artifact. This
+ * runner currently executes the pinned evaluator only, so artifactDigest stays
+ * null until a separately captured output artifact exists. A separate verifier
+ * is still required to mark a job done.
  */
 export async function runRunnerOnce({
   config,
@@ -120,7 +122,7 @@ export async function runRunnerOnce({
       exitCode: execution.exitCode,
       startedAt: execution.startedAt ?? finishedAt,
       finishedAt,
-      artifactDigest: job.workspaceSnapshot.manifestSha256,
+      artifactDigest: null,
       logsDigest: sha256(String(execution.stdout ?? '') + '\n' + String(execution.stderr ?? ''))
     };
     const submitted = await api.submit(job.jobId, capability.token, result);
