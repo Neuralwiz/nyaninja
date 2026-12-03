@@ -202,3 +202,40 @@ test('a process restart reconciles a persisted started action to unknown without
   assert.ok(result.receipts.some(receipt => receipt.status === 'unknown'));
   assert.equal(await runtime.journal.verify(), true);
 });
+
+test('concurrent project runtimes serialize RunJournal appends through the DO store', async () => {
+  const storage = mockSqliteStorage();
+  const journalStore = createDurableObjectJournalStore({
+    storage,
+    prefix: 'project:concurrent:journal:'
+  });
+  const idempotencyStore = createDurableObjectAgentIdempotencyStore({
+    storage,
+    prefix: 'project:concurrent:idempotency:'
+  });
+  const coordinator = {
+    appendJournalEntry: ({ key, value }) => journalStore.append(key, value),
+    listJournalEntries: ({ prefix }) => journalStore.list(prefix),
+    getAgentIdempotency: ({ key }) => idempotencyStore.get(key),
+    createAgentIdempotency: ({ key, value }) => idempotencyStore.create(key, value),
+    updateAgentIdempotency: ({ key, value }) => idempotencyStore.update(key, value)
+  };
+  const [runtimeA, runtimeB] = await Promise.all([
+    createProjectNyaNinjaRuntime({ runId: 'concurrent-run', coordinator }),
+    createProjectNyaNinjaRuntime({ runId: 'concurrent-run', coordinator })
+  ]);
+  const receipts = await Promise.all([
+    runtimeA.journal.append({ kind: 'concurrency', name: 'writer-a', status: 'recorded' }),
+    runtimeB.journal.append({ kind: 'concurrency', name: 'writer-b', status: 'recorded' })
+  ]);
+  assert.deepEqual(receipts.map(receipt => receipt.seq).sort(), [1, 2]);
+
+  const recovered = await createProjectNyaNinjaRuntime({
+    runId: 'concurrent-run',
+    coordinator
+  });
+  assert.equal(recovered.journal.entries.length, 2);
+  assert.equal(await recovered.journal.verify(), true);
+  assert.equal(recovered.journal.entries[0].previousHash, 'GENESIS');
+  assert.equal(recovered.journal.entries[1].previousHash, recovered.journal.entries[0].hash);
+});
