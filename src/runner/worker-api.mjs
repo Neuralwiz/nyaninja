@@ -403,7 +403,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
       ]
     }] : [])
   ];
-  return runtime.runAgent({
+  const result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
     authorizeTool: async ({ tool }) => {
@@ -416,6 +416,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
     policy: runPolicy({ maxSteps: 12, maxToolCalls: 24, maxCallsPerStep: 2, maxRunMs: 240_000, modelTimeoutMs: 45_000, toolTimeoutMs: 20_000, maxToolInputChars: 56_000 }),
     onEvent: emit, signal
   });
+  let workspaceSnapshot = null;
+  if (projectCoordinator) {
+    try { workspaceSnapshot = await projectCoordinator.getWorkspaceSnapshot(); }
+    catch { emit({ type: 'workspace.snapshot_unknown' }); }
+  }
+  return {
+    ...result,
+    projectId,
+    workspaceRevision: workspaceSnapshot?.revision ?? null,
+    hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true
+  };
 }
 async function handleXaiChat(request, env) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
@@ -524,7 +535,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         send('error', { error: error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
