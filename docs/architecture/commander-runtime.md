@@ -6,7 +6,7 @@ Status: deterministic task-graph kernel and atomic mission event persistence are
 
 The Commander remains the only user-facing Operator. A mission owns one immutable plan digest, one mission event stream and one authoritative project/policy context. Specialist runs are bounded execution identities, not new Operators and not independent long-term memory or journal owners.
 
-The existing `mission-state.mjs` reducer remains the lifecycle authority. `durable-object-mission-store.mjs` appends events, allocates sequence/version and updates the projection atomically in the existing per-project `RepairCoordinator` SQLite Durable Object. Idempotency conflicts fail closed. The existing RunJournal and Proof Protocol remain the execution-evidence authority. No second mission engine, scheduler service, journal or credential vault is introduced.
+The existing `mission-state.mjs` reducer remains the lifecycle authority. `durable-object-mission-store.mjs` appends events, allocates sequence/version and updates the projection atomically in the existing per-project `RepairCoordinator` SQLite Durable Object. Idempotency conflicts fail closed. The existing RunJournal and Proof Protocol remain the execution-evidence authority. RunJournal append-if-absent conflicts now trigger rehydration and bounded retry, allowing separate Worker runtimes to serialize concurrent appends against the same SQLite chain tip without forking or overwriting it. No second mission engine, scheduler service, journal or credential vault is introduced.
 
 ## Task graph contract
 
@@ -44,7 +44,7 @@ The project runtime now injects a remote idempotency adapter backed by the same 
 - Updates are bound to the original execution ID, terminal state cannot be downgraded, and records are size-bounded.
 - The journal remains the evidence chain; the idempotency store is execution coordination state, not a second journal or proof registry.
 
-The local/default `createNyaNinjaRuntime` still uses memory idempotency unless a store is supplied. The project-scoped `createProjectNyaNinjaRuntime` requires the coordinator's durable idempotency methods and fails closed if they are unavailable.
+The local/default `createNyaNinjaRuntime` still uses memory idempotency unless a store is supplied. The project-scoped `createProjectNyaNinjaRuntime` requires the coordinator's durable idempotency methods and fails closed if they are unavailable. The same project DO is also the cross-runtime serialization point for RunJournal appends: concurrent writers rehydrate after a key collision and retry from the committed hash tip.
 
 ## Deliberate non-claims
 
