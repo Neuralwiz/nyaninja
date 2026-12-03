@@ -1,23 +1,8 @@
-name: Adversarial model repair proof
+name: Bounded adversarial model repair proof (discrete arena)
 
 on:
+  # Expensive model/sandbox proof is opt-in; ordinary pushes use the fast CI workflow.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/adversarial-repair-proof.yml"
-      - "scripts/run-adversarial-repair-proof.mjs"
-      - "scripts/verify-adversarial-repair-proof.mjs"
-      - "scripts/promote-rollback-adversarial-repair-proof.mjs"
-      - "src/repair/bubblewrap-executor.mjs"
-      - "src/repair/ollama-model.mjs"
-      - "src/repair/repair-agent.mjs"
-      - "src/reality/experiment-001.mjs"
-      - "src/reality/experiment-001-repair-evaluator.mjs"
-      - "src/reality/exploit-capsule.mjs"
-      - "src/reality/repair-from-exploit.mjs"
-      - "src/reality/deterministic-world.mjs"
-      - "test/game-adversarial-evolution.test.mjs"
 
 permissions:
   contents: read
