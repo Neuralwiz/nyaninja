@@ -296,7 +296,7 @@ function summarizeRepairCandidate(candidate) {
       status: candidate.evaluation.status ?? null,
       exitCode: candidate.evaluation.exitCode ?? null,
       testsPassed: candidate.evaluation.testsPassed === true,
-      evaluatorTrusted: candidate.evaluation.evaluatorTrusted === true,
+      evaluatorTrusted: candidate.evaluation.evaluatorTrusted == null ? null : candidate.evaluation.evaluatorTrusted === true,
       errorCode: candidate.evaluation.errorCode ?? null,
       sandbox: sandbox ? {
         boundaryProbe: sandbox.boundaryProbe ?? null,
@@ -326,22 +326,6 @@ function summarizeRepairCandidate(candidate) {
  * It does not create another agent or executor: every attempt uses the same
  * runtime callback, policy, baseline project and independent executor contract.
  */
-function failureSignature(status, candidates, errorCode = null) {
-  const normalized = candidates.map(candidate => ({
-    patchSha256: candidate.patchSha256 ?? null,
-    eligible: candidate.eligible === true,
-    reason: candidate.reason ?? null,
-    evaluationStatus: candidate.evaluation?.status ?? null,
-    errorCode: candidate.evaluation?.errorCode ?? null,
-    holdoutFailuresSha256: candidate.evaluation?.sandbox?.holdoutFailures
-      ? sha256(canonicalJson(candidate.evaluation.sandbox.holdoutFailures)) : null,
-    projectTestSuitePassed: candidate.evaluation?.sandbox?.projectTestSuite?.passed ?? null,
-    projectTestSuiteExitCode: candidate.evaluation?.sandbox?.projectTestSuite?.exitCode ?? null,
-    projectTestSuiteErrorCode: candidate.evaluation?.sandbox?.projectTestSuite?.errorCode ?? null,
-    stabilityStatus: candidate.evaluation?.sandbox?.stability?.status ?? null
-  })).sort((a, b) => String(a.patchSha256).localeCompare(String(b.patchSha256)));
-  return sha256(canonicalJson({ status, errorCode, candidates: normalized }));
-}
 
 export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttempts = 3 } = {}) {
   if (typeof runRepairAgent !== 'function') throw new Error('REPAIR_LOOP_RUNNER_REQUIRED');
