@@ -8,6 +8,7 @@ function candidatePatchDigest(candidate) {
 }
 
 function proofState(candidate, requirements = {}, expectedEvaluatorSha256 = null) {
+  if (candidate?.reason === 'DUPLICATE_PATCH') return 'DUPLICATE_PATCH';
   const evaluation = candidate?.evaluation;
   if (evaluation?.status !== 'completed') return 'EVALUATION_NOT_COMPLETED';
   if (evaluation.exitCode !== 0 || evaluation.testsPassed !== true) return 'EVALUATION_FAILED';
