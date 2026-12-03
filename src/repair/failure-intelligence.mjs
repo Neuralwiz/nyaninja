@@ -158,11 +158,19 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     .sort((a, b) => String(a.patchSha256).localeCompare(String(b.patchSha256)) ||
       canonicalJson(a).localeCompare(canonicalJson(b)));
   const signals = classifySignals(status, normalizedError, normalizedCandidates);
+  // Patch identity is an evidence reference, not the failure itself. Excluding
+  // it lets the same underlying failing contract be recognized across new fixes.
+  const semanticCandidates = normalizedCandidates
+    .map(({ patchSha256, ...failure }) => failure)
+    .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)));
+  const distinctSemanticCandidates = [...new Map(
+    semanticCandidates.map(candidate => [canonicalJson(candidate), candidate])
+  ).values()];
   const fingerprintInput = {
     schema: FAILURE_INTELLIGENCE_SCHEMA,
     status: cleanCode(status) ?? 'UNKNOWN',
     errorCode: normalizedError,
-    candidates: normalizedCandidates
+    candidates: distinctSemanticCandidates
   };
   const fingerprint = sha256(canonicalJson(fingerprintInput));
   const families = unique(signals.map(signal => signal.family));
@@ -183,6 +191,8 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
       ? normalizedCandidates.every(item => item.evaluationStatus && item.evaluationStatus !== 'UNKNOWN')
         ? 'partial' : 'incomplete'
       : 'incomplete',
-    candidateCount: normalizedCandidates.length
+    candidateCount: normalizedCandidates.length,
+    distinctFailureObservations: distinctSemanticCandidates.length,
+    candidatePatchDigests: unique(normalizedCandidates.map(item => item.patchSha256))
   });
 }
