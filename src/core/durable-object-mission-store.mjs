@@ -1,11 +1,13 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
+import { compileMissionPlan } from './mission-task-graph.mjs';
 import { reduceMission, MISSION_EVENT_TYPES } from './mission-state.mjs';
 
 const clone = value => structuredClone(value);
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const MISSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const fail = code => { throw new Error(code); };
+const sha256 = value => createHash('sha256').update(value).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function validateStorage(storage) {
@@ -50,7 +52,7 @@ function validateCommand(command) {
  * Atomic mission event log + projection store for the existing per-project SQLite DO.
  * Sequence allocation, idempotency and reduction happen in one transaction.
  */
-export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:' } = {}) {
+export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null } = {}) {
   validateStorage(storage);
   if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 160) fail('MISSION_DURABLE_OBJECT_PREFIX_INVALID');
   const key = value => {
@@ -64,10 +66,36 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
   return Object.freeze({
     async append(input) {
       const command = validateCommand(input);
+      let eventPayload = command.payload;
+      if (command.type === 'mission.plan_committed') {
+        if (!Array.isArray(capabilityProfiles) || capabilityProfiles.length === 0) {
+          fail('MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
+        }
+        const rawPlan = command.payload.plan;
+        if (!isRecord(rawPlan) || rawPlan.missionId !== command.missionId ||
+            rawPlan.projectId !== command.projectId) fail('MISSION_PLAN_IDENTITY_MISMATCH');
+        const compiledPlan = compileMissionPlan({
+          plan: rawPlan,
+          capabilityProfiles
+        });
+        if (command.payload.planDigest != null && command.payload.planDigest !== compiledPlan.planDigest) {
+          fail('MISSION_PLAN_DIGEST_MISMATCH');
+        }
+        const profileSnapshot = capabilityProfiles.map(profile => ({
+          ...profile,
+          permissions: Array.isArray(profile?.permissions) ? [...profile.permissions].sort() : profile?.permissions
+        })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
+          String(left.version).localeCompare(String(right.version)));
+        eventPayload = {
+          compiledPlan,
+          planDigest: compiledPlan.planDigest,
+          capabilityProfileDigest: sha256(canonicalJson(profileSnapshot))
+        };
+      }
       const commandIdentity = canonicalJson({
         projectId: command.projectId, missionId: command.missionId, type: command.type,
         actor: command.actor, correlationId: command.correlationId, causationId: command.causationId,
-        payload: command.payload
+        payload: eventPayload
       });
       let result;
       storage.transactionSync(() => {
@@ -94,7 +122,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
           seq,
           expectedVersion: current?.version ?? 0,
           occurredAt: command.occurredAt,
-          payload: command.payload
+          payload: eventPayload
         };
         const mission = reduceMission(current, event);
         const eventStorageKey = eventPrefix(command.missionId) + String(seq).padStart(8, '0');
