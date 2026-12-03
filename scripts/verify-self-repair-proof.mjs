@@ -14,6 +14,41 @@ const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const INPUT = resolve(process.argv[2] ?? 'artifacts/self-repair-candidate.json');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-verification.json');
 
+function expectedBaselineComparison(diagnostic) {
+  if (!diagnostic || diagnostic.status === 'not_run') {
+    return { status: 'not_run', evidence: 'not_run' };
+  }
+  const completed = diagnostic.status === 'completed' && Number.isInteger(diagnostic.exitCode);
+  if (!completed || diagnostic.evaluatorTrusted !== true) {
+    return { status: 'inconclusive', evidence: diagnostic.status ?? 'unknown' };
+  }
+  if (diagnostic.exitCode === 0 && diagnostic.testsPassed === true) {
+    return { status: 'baseline_passes_candidate_failed', evidence: 'baseline_passed_same_pinned_evaluator' };
+  }
+  if (diagnostic.exitCode !== 0 || diagnostic.testsPassed === false) {
+    return { status: 'baseline_also_fails', evidence: 'baseline_failed_same_pinned_evaluator' };
+  }
+  return { status: 'inconclusive', evidence: 'baseline_result_inconsistent' };
+}
+
+function verifyAttemptBaselineDiagnostic(attempt) {
+  const capsule = attempt.capsule;
+  if (!capsule || attempt.status === 'candidate_selected_pending_review') return;
+  const diagnostic = capsule.environment?.baselineDiagnostic ?? { status: 'not_run' };
+  if (diagnostic.status !== 'not_run') {
+    if (diagnostic.baselineDigest !== capsule.baseline.sourceSha256 ||
+        diagnostic.evaluatorTrusted !== (diagnostic.evaluatorSha256 === capsule.evaluator.sha256) ||
+        (diagnostic.artifactDigest != null && !/^[a-f0-9]{64}$/.test(diagnostic.artifactDigest)) ||
+        (diagnostic.logsDigest != null && !/^[a-f0-9]{64}$/.test(diagnostic.logsDigest))) {
+      throw new Error('INDEPENDENT_BASELINE_DIAGNOSTIC_BINDING_INVALID');
+    }
+  }
+  const expected = expectedBaselineComparison(diagnostic);
+  if (canonicalJson(attempt.failureIntelligence?.baselineComparison ?? null) !== canonicalJson(expected)) {
+    throw new Error('INDEPENDENT_BASELINE_DIFFERENTIAL_INVALID');
+  }
+}
+
 function summarizeCapsuleCandidate(candidate) {
   const sandbox = candidate.evaluation?.sandbox ?? null;
   const stderr = typeof sandbox?.candidateStderr === 'string' ? sandbox.candidateStderr.slice(-1600) : '';
@@ -79,6 +114,7 @@ async function main() {
       throw new Error('INDEPENDENT_REPAIR_ATTEMPT_ORDER_INVALID');
     }
     if (attempt.capsule) {
+      verifyAttemptBaselineDiagnostic(attempt);
       if (!verifyChangeCapsule(attempt.capsule) ||
           attempt.capsule.capsuleSha256 !== attempt.capsuleSha256 ||
           attempt.capsule.decision.status !== attempt.status ||
