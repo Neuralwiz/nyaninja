@@ -25,7 +25,7 @@ The durable project path is conditional. The Worker must have the expected xAI k
 |---|---|---|
 | Agent loop | src/core/agent-loop.mjs, ToolRegistry, policy adapters | Tested think/tool/receipt/continue loop with time, step, tool and idempotency limits |
 | Durable journal | Durable Object journal and idempotency stores | Project runtime can bind both to the same DO when configured |
-| Mission lifecycle | mission-state reducer, mission-task-graph and durable mission store | Authenticated mission API and SQLite event/projection storage exist; chat runs do not yet create/advance these missions |
+| Mission lifecycle | mission-state reducer, mission-task-graph and durable mission store | Authenticated mission API and SQLite event/projection storage exist; durable chat creates/continues a mission and records user turns, but does not yet project assistant transcript, tool receipts, plan/task execution or full run lifecycle |
 | Runner control plane | Runner Bridge, durable store and authenticated Worker routes | Queue, leases, role separation, heartbeat, result and verifier endpoints; no always-on/ephemeral project runner process is connected |
 | Model-driven repair | Repair Agent, candidate selector, failure intelligence, Change Capsule | Candidate generation/evaluation seam exists; ordinary chat does not dispatch it automatically |
 | Sandbox executor | Bubblewrap executor | Real Linux isolation is exercised in CI; not a Worker-side arbitrary project build service |
@@ -38,7 +38,7 @@ The durable project path is conditional. The Worker must have the expected xAI k
 ## Critical missing connections
 
 1. **Project ownership and private access.** Studio project IDs are browser-generated identifiers, not authentication. Current preview routes do not establish an authenticated multi-user ownership boundary. This must be solved before treating projects as private or handling confidential source.
-2. **Mission-owned chat lifecycle.** Chat history remains in browser memory. Mission Store is a separate authenticated API, not the authoritative lifecycle for chat runs. Connect project, conversation, mission, run, checkpoint and evidence identities without creating another queue or registry.
+2. **Mission-owned chat lifecycle.** Chat now creates or continues a mission in the existing project Durable Object and records the initial goal plus user follow-up messages. However, assistant transcript, per-run lifecycle, tool receipts, plan/task execution and checkpoint/evidence linkage are not yet fully projected into Mission events. The visible chat history remains in browser memory. Complete this same lifecycle connection without creating another queue or registry.
 3. **Actual runner process.** Runner Bridge has a control-plane API and durable queue, but no connected runner that securely exports the exact project revision, materializes it in isolation, executes build/test commands and returns artifacts.
 4. **General build and runtime contract.** Define an allowlisted project manifest/build profile, dependency policy, network policy, resource/time/output limits, artifact store and deterministic launch contract. Do not execute arbitrary model-selected shell commands in the Worker.
 5. **Authoritative Browser Run.** A separate Playwright runner must capture screenshots, console/network failures, viewport, input trace, runtime telemetry and replay digest against the exact built artifact and workspace revision.
