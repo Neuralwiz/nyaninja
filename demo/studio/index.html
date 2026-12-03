@@ -149,6 +149,147 @@ html,body,.studio{background:#08090c}
 .chat-message .message-status[data-tone="error"]{color:#f07878}
 .chat-message .message-status[data-tone="error"]:before{background:#f07878;box-shadow:0 0 10px #f07878;animation:none}
 @media(prefers-reduced-motion:reduce){.chat-message .message-status:before{animation:none!important}}
+
+/* NyaNinja layout normalization — one responsive sizing contract. */
+:root {
+  --studio-gutter: clamp(16px, 3vw, 32px);
+  --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+html, body {
+  min-width: 320px;
+  min-height: 100%;
+  overscroll-behavior: none;
+}
+.studio {
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  min-height: 100svh;
+  isolation: isolate;
+}
+.scene {
+  min-width: 0;
+  min-height: 100%;
+}
+.identity {
+  top: 42%;
+  width: min(90vw, 560px);
+  padding-inline: 12px;
+}
+.ninja-emblem {
+  width: clamp(136px, 18vw, 202px);
+}
+.identity-name {
+  font-size: clamp(11px, 1.1vw, 13px);
+  letter-spacing: .38em;
+}
+.identity-caption {
+  max-width: 100%;
+  font-size: clamp(10px, .95vw, 12px);
+  line-height: 1.5;
+}
+.operator {
+  left: 50%;
+  right: auto;
+  bottom: max(18px, var(--studio-safe-bottom));
+  width: min(720px, calc(100vw - 2 * var(--studio-gutter)));
+  max-width: 100%;
+  transform: translateX(-50%);
+}
+.prompt-shell {
+  width: 100%;
+}
+.chat-log {
+  width: 100%;
+  max-height: min(38dvh, 360px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+.chat-message {
+  max-width: min(94%, 680px);
+  overflow-wrap: anywhere;
+}
+.prompt-row {
+  min-width: 0;
+  min-height: 56px;
+  gap: 10px;
+}
+#commandInput {
+  min-width: 0;
+  min-height: 42px;
+  line-height: 1.45;
+}
+.send {
+  flex: 0 0 40px;
+  min-width: 40px;
+  min-height: 40px;
+}
+.chat-tools {
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.chat-tool {
+  min-height: 32px;
+}
+button:focus-visible, input:focus-visible {
+  outline: 2px solid rgba(213, 139, 104, .9);
+  outline-offset: 3px;
+}
+@media (max-width: 760px) {
+  :root { --studio-gutter: 18px; }
+  .identity { top: 39%; width: min(92vw, 480px); }
+  .ninja-emblem { width: clamp(132px, 27vw, 176px); }
+  .operator {
+    width: calc(100vw - 2 * var(--studio-gutter));
+    bottom: max(12px, var(--studio-safe-bottom));
+  }
+  .chat-log { max-height: min(34dvh, 300px); }
+  .chat-message { max-width: 96%; }
+  .prompt-row { min-height: 54px; }
+  .chat-tools { gap: 7px; padding-inline: 12px; }
+}
+@media (max-width: 420px) {
+  :root { --studio-gutter: 12px; }
+  .identity { top: 37%; }
+  .ninja-emblem { width: 142px; }
+  .identity-name { margin-top: 16px; font-size: 10px; letter-spacing: .34em; }
+  .identity-caption { margin-top: 8px; font-size: 10px; }
+  .operator { width: calc(100vw - 24px); }
+  .prompt-meta { padding-inline: 12px; }
+  .prompt-row { gap: 7px; padding-inline: 9px; }
+  .prompt-row input { font-size: 12px; }
+  .chat-log { max-height: min(32dvh, 250px); padding: 10px; }
+  .chat-message { padding: 9px 10px; font-size: 11px; }
+  .chat-tool { padding-inline: 8px; }
+}
+@media (max-height: 680px) and (min-width: 761px) {
+  .identity { top: 35%; }
+  .ninja-emblem { width: clamp(112px, 20vh, 160px); }
+  .identity-name { margin-top: 14px; }
+  .operator { bottom: max(10px, var(--studio-safe-bottom)); }
+  .chat-log { max-height: 28dvh; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .identity { top: 30%; }
+  .ninja-emblem { width: clamp(92px, 17vh, 126px); }
+  .identity-name { margin-top: 10px; }
+  .identity-caption { margin-top: 6px; }
+  .operator { bottom: max(6px, var(--studio-safe-bottom)); }
+  .prompt-meta { padding-top: 6px; }
+  .prompt-row { min-height: 48px; padding-block: 4px 6px; }
+  .chat-log { max-height: 24dvh; }
+}
+@media (hover: none) {
+  .send, .chat-tool { -webkit-tap-highlight-color: transparent; }
+  .chat-tool { min-height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-message, .message-status:before { animation: none !important; }
+  .operator, .prompt-shell { transition: none !important; }
+}
+
 </style>
 </head>
 <body>
