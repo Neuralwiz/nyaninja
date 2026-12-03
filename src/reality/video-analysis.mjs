@@ -287,7 +287,7 @@ export async function appendVideoAnalysisEvidence({
       typeof projectId !== 'string' || !projectId.trim() ||
       !validDigest(mediaDigest) ||
       (environmentDigest != null && !validDigest(environmentDigest)) ||
-      !Array.isArray(frameManifestDigests) || frameManifestDigests.length > 40 ||
+      !Array.isArray(frameManifestDigests) || frameManifestDigests.length > 39 ||
       frameManifestDigests.some(digest => !validDigest(digest)) ||
       !isValidVideoAnalysis(analysis)) {
     throw new Error('VIDEO_EVIDENCE_LEDGER_INPUT_INVALID');
