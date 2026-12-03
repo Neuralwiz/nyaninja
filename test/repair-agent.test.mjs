@@ -40,6 +40,9 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
     });
     assert.equal(result.status, 'candidate_selected_pending_review');
     assert.equal(result.selectedCandidateId, 'candidate-fix');
+    assert.equal(result.selection.selector, 'evidence-risk-selector-v1');
+    assert.equal(result.capsule.decision.selector, 'evidence-risk-selector-v1');
+    assert.equal(result.capsule.decision.ranking[0].candidateId, 'candidate-fix');
     assert.equal(result.candidates.find(c => c.id === 'candidate-weak').eligible, false);
     assert.equal(verifyChangeCapsule(result.capsule), true);
     assert.equal(result.capsule.promotion.status, 'not_run');
