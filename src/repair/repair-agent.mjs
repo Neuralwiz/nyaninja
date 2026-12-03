@@ -530,11 +530,12 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
   let previousFailure = null;
   let previousFailureSignature = null;
   let stalled = false;
+  let cancelled = false;
   let finalResult = null;
   let lastResult = null;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    if (input.signal?.aborted) { emit({ type: 'repair.cancelled', attempt, reason: 'OWNER_CANCELLED' }); break; }
+    if (input.signal?.aborted) { cancelled = true; emit({ type: 'repair.cancelled', attempt, reason: 'OWNER_CANCELLED' }); break; }
     emit({ type: 'repair.attempt_started', attempt, maxAttempts });
     const model = {
       provider: input.model.provider ?? null,
@@ -559,6 +560,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       const errorCode = String(error?.code ?? error?.message ?? error?.name ?? 'REPAIR_AGENT_ATTEMPT_FAILED').slice(0, 240);
       if (input.signal?.aborted || errorCode === 'REPAIR_AGENT_ABORTED' || errorCode === 'ABORT_ERR') {
         attempts.push({ attempt, status: 'cancelled', errorCode, failureSignature: null, failureIntelligence: null, progress: 'cancelled', selectedCandidateId: null, capsuleSha256: null, capsule: null, candidates: [] });
+        cancelled = true;
         emit({ type: 'repair.cancelled', attempt, reason: errorCode });
         break;
       }
@@ -667,7 +669,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     });
   }
 
-  const loopStatus = finalResult ? finalResult.status : stalled ? 'repair_loop_stalled' : 'repair_loop_exhausted';
+  const loopStatus = finalResult ? finalResult.status : cancelled ? 'repair_loop_cancelled' : stalled ? 'repair_loop_stalled' : 'repair_loop_exhausted';
   let repairLoopJournal = { status: 'not_connected' };
   if (input.journal != null) {
     if (typeof input.journal.append !== 'function') {
