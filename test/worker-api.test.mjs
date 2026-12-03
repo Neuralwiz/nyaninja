@@ -589,3 +589,21 @@ test('chat writes generated source into the durable workspace with a live saved 
     assert.match(stream, /"status":"completed"/);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test('project preview serves saved HTML with an isolated screenshot bridge and strict CSP', async () => {
+  calls.length = 0;
+  const result = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/project-preview/preview?revision=7',
+    { method: 'GET' }
+  ), env);
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('content-type'), /text\/html/);
+  assert.match(result.headers.get('content-security-policy'), /connect-src 'none'/);
+  assert.match(result.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  const html = await result.text();
+  assert.match(html, /<main>game<\/main>/);
+  assert.match(html, /nyaninja\.preview\.screenshot/);
+  assert.match(html, /nyaninja\.preview\.capture_failed/);
+  assert.equal(calls.find(call => call[0] === 'getByName')[1], 'project-preview');
+});
