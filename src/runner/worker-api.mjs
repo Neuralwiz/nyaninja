@@ -241,7 +241,7 @@ function chatAnswerPolicy() {
     strip: async () => 'Jag har inte ändrat projektfiler eller kört tester i den här chatten. Jag kan däremot analysera underlaget och hjälpa dig att ta fram nästa verifierbara steg.'
   };
 }
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal }) {
   const projectId = 'chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24);
   const runId = 'chat-' + randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
@@ -286,7 +286,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit }) {
       ? { allowed: true } : { allowed: false, reason: 'TOOL_NOT_ENABLED' },
     answerPolicy: chatAnswerPolicy(),
     policy: runPolicy({ maxSteps: 4, maxToolCalls: 1, maxCallsPerStep: 1, maxRunMs: 55_000, modelTimeoutMs: 24_000, toolTimeoutMs: 12_000 }),
-    onEvent: emit
+    onEvent: emit, signal
   });
 }
 async function handleXaiChat(request, env) {
@@ -315,6 +315,10 @@ async function handleXaiChat(request, env) {
     ? { startedAt: prior.startedAt, count: prior.count + 1 } : { startedAt: now, count: 1 });
   if (chatRate.size > 1000) for (const [key, value] of chatRate) if (now - value.startedAt > 60_000) chatRate.delete(key);
   activeChatRequests++;
+  const runController = new AbortController();
+  const abortRun = () => runController.abort();
+  if (request.signal.aborted) abortRun();
+  else request.signal.addEventListener('abort', abortRun, { once: true });
   const stream = new ReadableStream({
     async start(controllerStream) {
       const sources = [];
@@ -324,8 +328,15 @@ async function handleXaiChat(request, env) {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
           body, images, webSearch: body.webSearch === true, env, ip,
+          signal: runController.signal,
           emit: event => {
-            if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Journal · SQLite Durable Object' : 'Session memory · durable journal saknas' });
+            if (event.type === 'agent.model_retry') {
+              send('reset', { reason: event.reason });
+              send('status', { phase: 'model_retry', tone: 'warning', label: 'Tillfälligt avbrott · återhämtar automatiskt · försök ' + event.attempt + '/' + event.maxRetries });
+            }
+            else if (event.type === 'agent.model_failed') send('status', { phase: 'model_failed', tone: 'error', label: 'Kodmotorn kunde inte återhämta anslutningen' });
+            else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
+            else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Journal · SQLite Durable Object' : 'Session memory · durable journal saknas' });
             else if (event.type?.startsWith('repair.')) {
               const labels = {
                 'repair.snapshot_started': 'Läser projektets utgångsläge',
@@ -357,15 +368,15 @@ async function handleXaiChat(request, env) {
               send('status', { phase: event.type, label: labels[event.type] || 'Reparationsstatus uppdaterad' });
             }
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
-            else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', label: 'Resonerar · steg ' + event.step });
+            else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Arbetar · steg ' + event.step });
             else if (event.type === 'text_delta') send('delta', { text: event.text });
-            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', label: event.name === 'search_web' ? 'Söker på webben' : 'Kör verktyg: ' + event.name });
+            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : 'Kör verktyg: ' + event.name });
             else if (event.type === 'agent.tool_completed') {
-              send('status', { phase: 'tool_complete', label: event.name === 'search_web' ? 'Webbsökningen klar' : 'Verktyg klart' });
+              send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : 'Verktyg klart' });
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
-            } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', { phase: 'tool_issue', label: 'Verktyget stoppades eller misslyckades' });
-            else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', label: 'Svar klart' });
+            } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', { phase: 'tool_issue', tone: 'error', label: 'Verktyget stoppades eller misslyckades' });
+            else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'success', label: 'Svar klart' });
           }
         });
         const answer = result.status === 'completed' || result.status === 'completed_with_caveat'
@@ -380,9 +391,9 @@ async function handleXaiChat(request, env) {
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
           error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' : 'AGENT_RUN_FAILED' });
         if (!closed) controllerStream.close();
-      } finally { activeChatRequests--; }
+      } finally { activeChatRequests--; request.signal.removeEventListener('abort', abortRun); }
     },
-    cancel() { /* the bounded agent run still records its final outcome in the durable journal */ }
+    cancel() { runController.abort(); request.signal.removeEventListener('abort', abortRun); }
   });
   return chatSseResponse(stream);
 }
