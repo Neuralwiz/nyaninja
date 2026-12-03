@@ -39,7 +39,7 @@ async function main() {
   const model = createOllamaRepairModel({
     baseUrl: process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434',
     model: process.env.OLLAMA_MODEL ?? 'qwen2.5-coder:3b',
-    timeoutMs: 240_000,
+    timeoutMs: 300_000,
     maxCandidates: 1
   });
   const executor = createBubblewrapRepairExecutor({
