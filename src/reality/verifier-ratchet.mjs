@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { performance } from 'node:perf_hooks';
 
 export const VERIFIER_RATCHET_SCHEMA = 'nyaninja/verifier-upgrade-capsule/v1';
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -48,21 +49,42 @@ function validateResult(result) {
 }
 
 async function execute(runVerifier, verifier, item, budgetMs) {
-  let raw;
+  const started = performance.now();
+  const controller = new AbortController();
+  let timer;
   try {
-    raw = await runVerifier(verifier, {
-      id: item.id,
-      artifact: clone(item.artifact)
+    const timeout = new Promise(resolve => {
+      timer = setTimeout(() => {
+        controller.abort(new Error('VERIFIER_EXECUTION_TIMEOUT'));
+        resolve({ timedOut: true });
+      }, budgetMs);
     });
+    const execution = Promise.resolve().then(() => runVerifier(verifier, {
+      id: item.id,
+      artifact: clone(item.artifact),
+      signal: controller.signal
+    })).then(value => ({ value }), error => ({ error }));
+    const settled = await Promise.race([execution, timeout]);
+    const durationMs = Math.max(0, performance.now() - started);
+    if (settled?.timedOut) return {
+      status: 'inconclusive', reason: 'VERIFIER_WALL_CLOCK_TIMEOUT', durationMs
+    };
+    if (settled?.error) return {
+      status: 'inconclusive', reason: 'VERIFIER_EXECUTION_ERROR', durationMs
+    };
+    const result = validateResult(settled?.value);
+    if (!result) return {
+      status: 'inconclusive', reason: 'VERIFIER_RESULT_INVALID', durationMs
+    };
+    if (durationMs > budgetMs) return {
+      status: 'inconclusive', reason: 'RESOURCE_BUDGET_EXCEEDED', durationMs
+    };
+    return { status: result.status, durationMs };
   } catch {
-    return { status: 'inconclusive', reason: 'VERIFIER_EXECUTION_ERROR', durationMs: null };
+    return { status: 'inconclusive', reason: 'VERIFIER_EXECUTION_ERROR', durationMs: Math.max(0, performance.now() - started) };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  const result = validateResult(raw);
-  if (!result) return { status: 'inconclusive', reason: 'VERIFIER_RESULT_INVALID', durationMs: null };
-  if (result.durationMs > budgetMs) {
-    return { status: 'inconclusive', reason: 'RESOURCE_BUDGET_EXCEEDED', durationMs: result.durationMs };
-  }
-  return result;
 }
 
 const totalDuration = rows => rows.reduce((sum, row) => sum + row.durationMs, 0);
