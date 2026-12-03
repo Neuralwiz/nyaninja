@@ -284,6 +284,36 @@ export function chatAnswerPolicy() {
     }
   };
 }
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId }) {
+  let missionId = requestedMissionId || randomUUID();
+  let current = await projectCoordinator.getMission({ projectId, missionId });
+  if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
+    missionId = randomUUID();
+    current = null;
+  }
+  const append = (type, payload, idempotencyKey, causationId = runId) =>
+    projectCoordinator.appendMissionEvent({
+      projectId,
+      missionId,
+      type,
+      actor: { kind: 'operator', id: 'studio-chat' },
+      correlationId: missionId,
+      causationId,
+      idempotencyKey,
+      payload
+    });
+  if (!current) {
+    await append('mission.accepted', { goal: message }, 'chat-accepted:' + missionId, missionId);
+    current = { state: 'accepted' };
+  }
+  if (current.state === 'accepted') {
+    await append('mission.understanding_started', {}, 'chat-understanding:' + missionId, missionId);
+  } else {
+    await append('mission.message_received', { message }, 'chat-message:' + runId);
+  }
+  return missionId;
+}
+
 async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
@@ -291,6 +321,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
   const runId = 'chat-' + randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
   const projectCoordinator = durableJournalReady ? coordinator(env, projectId) : null;
+  const missionId = projectCoordinator
+    ? await recordChatMission(projectCoordinator, {
+      projectId,
+      requestedMissionId: body.missionId,
+      message: body.message.trim() || 'Inspect the attached screenshot.',
+      runId
+    })
+    : null;
   const runtime = durableJournalReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator })
     : createNyaNinjaRuntime({ runId });
@@ -467,6 +505,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
   return {
     ...result,
     runId,
+    missionId,
     projectId,
     workspaceRevision: workspaceSnapshot?.revision ?? null,
     hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true
@@ -485,6 +524,7 @@ async function handleXaiChat(request, env) {
   try { body = await readJson(request, CHAT_BODY_LIMIT); }
   catch (error) { return errorResponse(error); }
   if (body.projectId != null && (typeof body.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(body.projectId))) return response(400, { ok: false, error: 'CHAT_PROJECT_ID_INVALID' });
+  if (body.missionId != null && (typeof body.missionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.missionId))) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
   if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
   }
@@ -590,7 +630,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, runId: result.runId ?? null, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         send('error', { error: error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
