@@ -287,6 +287,9 @@ jobs:
           set -euo pipefail
           proof_dir="$RUNNER_TEMP/nyaninja-proof"
           bundle="$proof_dir/self-repair-proof-bundle.zip"
+          if [ ! -f "$bundle" ] && [ -f "$proof_dir/self-repair-proof-bundle.unsigned.zip" ]; then
+            bundle="$proof_dir/self-repair-proof-bundle.unsigned.zip"
+          fi
 
           if [ ! -f "$bundle" ] ||
              [ -z "${NYANINJA_PROOF_SIGNING_KEY_ID:-}" ] ||
