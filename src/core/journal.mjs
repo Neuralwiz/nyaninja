@@ -49,18 +49,35 @@ export class RunJournal {
  }
  append(entry) { const pending=this.tail.then(()=>this.#append(entry)); this.tail=pending.catch(()=>{}); return pending; }
  async #append(entry) {
-  if(this.entries.length>=2000) throw new Error('JOURNAL_FULL');
   if(entry?.kind==='evidence' && entry?.output?.signature) { assertSignedEvidenceBounded(entry.input); assertSignedEvidenceBounded(entry.output); }
-  const seq=this.entries.length+1;
-  const body={
-   id:'r'+seq,seq,runId:this.runId,kind:String(entry.kind||'event').slice(0,40),
-   name:String(entry.name||'unknown').slice(0,120),status:String(entry.status||'not_run').slice(0,40),
-   input:boundedPayload(entry.input??null),output:boundedPayload(entry.output??null),
-   startedAt:entry.startedAt||this.now().toISOString(),finishedAt:entry.finishedAt||this.now().toISOString(),previousHash:this.tip
-  };
-  const hash=sha256(this.tip+':'+canonicalJson(body)),receipt=Object.freeze({...body,hash});
-  await this.store.append('run:'+this.runId+':'+String(seq).padStart(6,'0'),receipt);
-  this.entries.push(receipt); this.tip=hash; return receipt;
+  // Multiple Worker instances can hydrate the same run concurrently. The DO store's
+  // append-if-absent is the cross-instance serialization point; on contention, hydrate
+  // the winner's receipt and retry from its new tip rather than corrupting the chain.
+  for(let attempt=0;attempt<8;attempt++) {
+   if(this.entries.length>=2000) throw new Error('JOURNAL_FULL');
+   const seq=this.entries.length+1;
+   const body={
+    id:'r'+seq,seq,runId:this.runId,kind:String(entry.kind||'event').slice(0,40),
+    name:String(entry.name||'unknown').slice(0,120),status:String(entry.status||'not_run').slice(0,40),
+    input:boundedPayload(entry.input??null),output:boundedPayload(entry.output??null),
+    startedAt:entry.startedAt||this.now().toISOString(),finishedAt:entry.finishedAt||this.now().toISOString(),previousHash:this.tip
+   };
+   const hash=sha256(this.tip+':'+canonicalJson(body)),receipt=Object.freeze({...body,hash});
+   const key='run:'+this.runId+':'+String(seq).padStart(6,'0');
+   try {
+    await this.store.append(key,receipt);
+    this.entries.push(receipt); this.tip=hash; return receipt;
+   } catch(error) {
+    const originalError=error;
+    try { await this.hydrate(); }
+    catch { throw originalError; }
+    const committed=this.entries[seq-1];
+    if(committed?.hash===hash) return committed;
+    if(this.entries.length>=seq) continue;
+    throw originalError;
+   }
+  }
+  throw new Error('JOURNAL_APPEND_CONTENTION');
  }
  async hydrate() {
   const entries=await this.store.list('run:'+this.runId+':'); let previousHash='GENESIS';
