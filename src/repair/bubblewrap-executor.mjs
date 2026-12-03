@@ -3,10 +3,7 @@ import { access, lstat, readFile, readdir, rm, writeFile } from 'node:fs/promise
 import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
-import {
-  createRouteSegmentCases,
-  verifyRouteSegmentResults
-} from './route-segment-evaluator.mjs';
+import { pathToFileURL } from 'node:url';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const RESULT_MARKER = '__NYANINJA_SANDBOX_RESULT__';
@@ -30,19 +27,23 @@ function candidateWrapper() {
     "import { pathToFileURL } from 'node:url';",
     "const parse = JSON.parse.bind(JSON);",
     "const stringify = JSON.stringify.bind(JSON);",
-    "const create = Object.create;",
     "const asString = String;",
     "const input = parse(readFileSync(0, 'utf8'));",
-    "const mapInput = input.map.bind(input);",
     "const candidatePath = process.argv[1];",
+    "const exportName = process.argv[2];",
     "const candidate = await import(pathToFileURL(candidatePath).href);",
-    "if (typeof candidate.normalizeRouteSegment !== 'function') throw new Error('CANDIDATE_EXPORT_INVALID');",
-    "const results = mapInput(item => {",
-    "  const result = create(null);",
-    "  try { result.ok = true; result.value = asString(candidate.normalizeRouteSegment(item.input)); }",
-    "  catch (error) { result.ok = false; result.error = asString(error?.message ?? error); }",
-    "  return result;",
-    "});",
+    "const operation = candidate[exportName];",
+    "if (typeof operation !== 'function') throw new Error('CANDIDATE_EXPORT_INVALID');",
+    "const results = [];",
+    "for (const item of input) {",
+    "  try {",
+    "    const result = { ok: true, value: await operation(...item.args) };",
+    "    stringify(result);",
+    "    results.push(result);",
+    "  } catch (error) {",
+    "    results.push({ ok: false, error: asString(error?.message ?? error).slice(0, 500) });",
+    "  }",
+    "}",
     "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify(results) + '\\n');"
   ].join('\n');
 }
@@ -268,7 +269,27 @@ export function createBubblewrapRepairExecutor({
       await ensureReadable(evaluatorPath);
       const evaluatorDigest = sha256(await readFile(evaluatorPath));
       if (evaluatorDigest !== evaluator.sha256) throw new Error('REPAIR_SANDBOX_EVALUATOR_DIGEST_MISMATCH');
+      const evaluatorModule = await import(pathToFileURL(resolve(evaluatorPath)).href + '?sha256=' + evaluatorDigest);
+      const contract = evaluatorModule.candidateContract;
+      if (!contract || typeof contract.file !== 'string' ||
+          contract.file.startsWith('/') || contract.file.split('/').some(part => !part || part === '.' || part === '..') ||
+          typeof contract.exportName !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(contract.exportName) ||
+          typeof evaluatorModule.createCases !== 'function' || typeof evaluatorModule.verifyResults !== 'function') {
+        throw new Error('REPAIR_SANDBOX_EVALUATOR_CONTRACT_INVALID');
+      }
       await verifyWorkspaceManifest(workspacePath, candidate.files);
+      if (!candidate.files.some(file => file.path === contract.file)) {
+        throw new Error('REPAIR_SANDBOX_CANDIDATE_ENTRYPOINT_MISSING');
+      }
+      const cases = await evaluatorModule.createCases();
+      if (!Array.isArray(cases) || !cases.length || cases.length > 2000 ||
+          cases.some(item => !item || !Array.isArray(item.args))) {
+        throw new Error('REPAIR_SANDBOX_EVALUATOR_CASES_INVALID');
+      }
+      const casesJson = JSON.stringify(cases);
+      if (Buffer.byteLength(casesJson, 'utf8') > 1024 * 1024) {
+        throw new Error('REPAIR_SANDBOX_EVALUATOR_CASES_TOO_LARGE');
+      }
 
       const sentinelPath = join(tmpdir(), 'nyaninja-host-sentinel-' + randomUUID());
       await writeFile(sentinelPath, 'host-only-secret-marker', { flag: 'wx', mode: 0o600 });
@@ -291,12 +312,11 @@ export function createBubblewrapRepairExecutor({
           throw new Error('REPAIR_SANDBOX_BOUNDARY_PROBE_FAILED:' + JSON.stringify(probeResult));
         }
 
-        const cases = createRouteSegmentCases();
         const execution = await runSandbox(
           workspacePath,
           candidateWrapper(),
-          ['/workspace/' + candidate.files.find(file => file.path.endsWith('route-segment.mjs'))?.path],
-          JSON.stringify(cases)
+          ['/workspace/' + contract.file, contract.exportName],
+          casesJson
         );
         if (execution.exitCode !== 0 || execution.timedOut || execution.overflow) {
           return {
@@ -317,7 +337,10 @@ export function createBubblewrapRepairExecutor({
           };
         }
         const results = parseMarkedJson(execution.stdout, RESULT_MARKER);
-        const verification = verifyRouteSegmentResults(cases, results);
+        const verification = await evaluatorModule.verifyResults(cases, results);
+        if (!verification || typeof verification.passed !== 'boolean') {
+          throw new Error('REPAIR_SANDBOX_EVALUATOR_RESULT_INVALID');
+        }
         return {
           status: verification.passed ? 'completed' : 'failed',
           exitCode: verification.passed ? 0 : 1,
