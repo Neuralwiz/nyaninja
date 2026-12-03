@@ -54,7 +54,8 @@ export async function bridgeExperiment001ToChangeCapsule({
       blue.link.exploitCapsuleSha256 !== experiment.exploitCapsule.capsuleSha256 ||
       blue.link.changeCapsuleSha256 !== changeCapsule.capsuleSha256 ||
       blue.link.sourceCommitSha !== expectedCommitSha) {
-    throw new Error('EXP001_CHG001_LINK_NOT_VERIFIED');
+    const candidateDiagnostics = (blue.repair?.candidates ?? []).slice(0, 3).map(candidate => ({ id: candidate.id, reason: candidate.reason ?? null, status: candidate.evaluation?.status ?? null, errorCode: candidate.evaluation?.errorCode ?? null, sandboxExitCode: candidate.evaluation?.sandbox?.candidateExitCode ?? null, sandboxSignal: candidate.evaluation?.sandbox?.candidateSignal ?? null }));
+    throw new Error('EXP001_CHG001_LINK_NOT_VERIFIED:' + JSON.stringify({ repairStatus: blue.repair?.status ?? blue.status, candidateDiagnostics }));
   }
 
   const body = {
