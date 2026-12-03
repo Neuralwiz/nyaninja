@@ -122,6 +122,15 @@ test('Evidence Packet rejects altered image digests, wrong-tick X-Ray and incomp
     engineXraySamples: fixture.engineXraySamples.map((item, index) => index === 0
       ? { ...item, overlay: { ...item.overlay, tick: 99 } } : item)
   }), /EVIDENCE_PACKET_ENGINE_XRAY_INVALID/);
+  assert.throws(() => createEvidencePacket({
+    ...fixture,
+    engineXraySamples: fixture.engineXraySamples.map((item, index) => index === 0
+      ? { ...item, overlay: {
+        ...item.overlay,
+        primitives: item.overlay.primitives.map((primitive, primitiveIndex) =>
+          primitiveIndex === 0 ? { ...primitive, entityId: 'forged' } : primitive)
+      } } : item)
+  }), /EVIDENCE_PACKET_ENGINE_XRAY_INVALID/);
 });
 
 test('Evidence Packet appends a verifiable digest graph to the existing Evidence Ledger', async () => {
