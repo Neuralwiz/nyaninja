@@ -27,5 +27,8 @@
     "proof:sign": "node scripts/sign-proof-bundle.mjs",
     "test:proof": "node --test test/proof-bundle.test.mjs",
     "runner": "node scripts/runner-agent.mjs"
+  },
+  "dependencies": {
+    "agents": "0.34.1"
   }
 }

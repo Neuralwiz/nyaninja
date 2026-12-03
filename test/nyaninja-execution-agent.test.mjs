@@ -1,0 +1,41 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const read = path => readFile(new URL(path, import.meta.url), 'utf8');
+
+test('NyaNinja execution agent binds one project identity to Browser Run and Linux container', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  assert.match(source, /class NyaNinjaExecutionAgent extends Agent/);
+  assert.match(source, /browserRun\(this\.env\.BROWSER, \{ keepAliveMs: BROWSER_KEEP_ALIVE_MS \}\)/);
+  assert.match(source, /browserTool\(/);
+  assert.match(source, /this\.lifecycle\.use\(this\.browser\)/);
+  assert.match(source, /enableInternet: true/);
+  assert.match(source, /container\.exec\(/);
+  assert.match(source, /this\.browser\.liveView\(\{ mode: "tab" \}\)/);
+  assert.doesNotMatch(source, /this\.env\.[A-Z0-9_]+\s*\}\s*\)/);
+});
+
+test('Cloudflare Worker declares Browser Run, Worker Loader and project-scoped container bindings', async () => {
+  const config = JSON.parse(await read('../wrangler.jsonc'));
+  assert.equal(config.browser.binding, 'BROWSER');
+  assert.ok(config.worker_loaders.some(item => item.binding === 'LOADER'));
+  assert.ok(config.containers.some(item => item.class_name === 'NyaNinjaExecutionAgent' && item.scheduling_policy === 'durable_object'));
+  assert.ok(config.durable_objects.bindings.some(item => item.name === 'NYANINJA_EXECUTION' && item.class_name === 'NyaNinjaExecutionAgent'));
+  assert.ok(config.migrations.some(item => item.tag === 'v2' && item.new_sqlite_classes.includes('NyaNinjaExecutionAgent')));
+});
+
+test('chat wires Linux, browser and user-only handoff tools without exposing Live View URLs to the model', async () => {
+  const source = await read('../src/runner/worker-api.mjs');
+  assert.match(source, /name: 'terminal_exec'/);
+  assert.match(source, /name: 'browser_execute'/);
+  assert.match(source, /name: 'browser_handoff'/);
+  assert.match(source, /type: 'browser\.handoff'/);
+  assert.match(source, /return \{ handoffRequired: true, pageUrl: target\.pageUrl, title: target\.title, reason \}/);
+  assert.doesNotMatch(source, /return \{[^}]*url: target\.url/);
+});
+
+test('CI installs runtime dependencies before validating the Cloudflare Worker bundle', async () => {
+  const workflow = await read('../.github/workflows/ci.yml');
+  assert.match(workflow, /npm install --no-audit --no-fund/);
+});

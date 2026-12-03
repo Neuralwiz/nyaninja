@@ -217,10 +217,12 @@ test('HTTP handler receives an allowlist that excludes the receipt signing secre
     RUNNER_CREDENTIALS_JSON: env.RUNNER_CREDENTIALS_JSON,
     VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
+    NYANINJA_EXECUTION: { getByName() { return {}; } },
     RUNNER_RECEIPT_SIGNING_KEY: 'must-not-enter-http-handler'
   });
   assert.equal(sanitized.OPERATOR_API_TOKEN, operatorToken);
   assert.equal(sanitized.REPAIR_COORDINATOR, env.REPAIR_COORDINATOR);
+  assert.ok(sanitized.NYANINJA_EXECUTION);
   assert.equal(Object.hasOwn(sanitized, 'RUNNER_RECEIPT_SIGNING_KEY'), false);
 });
 

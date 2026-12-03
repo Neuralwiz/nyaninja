@@ -12,6 +12,10 @@
       {
         "name": "REPAIR_COORDINATOR",
         "class_name": "RepairCoordinator"
+      },
+      {
+        "name": "NYANINJA_EXECUTION",
+        "class_name": "NyaNinjaExecutionAgent"
       }
     ]
   },
@@ -21,6 +25,12 @@
       "new_sqlite_classes": [
         "RepairCoordinator"
       ]
+    },
+    {
+      "tag": "v2",
+      "new_sqlite_classes": [
+        "NyaNinjaExecutionAgent"
+      ]
     }
   ],
   "observability": {
@@ -29,5 +39,19 @@
   "assets": {
     "directory": "./demo/studio",
     "binding": "ASSETS"
-  }
+  },
+  "browser": {
+    "binding": "BROWSER"
+  },
+  "worker_loaders": [
+    {
+      "binding": "LOADER"
+    }
+  ],
+  "containers": [
+    {
+      "class_name": "NyaNinjaExecutionAgent",
+      "scheduling_policy": "durable_object"
+    }
+  ]
 }

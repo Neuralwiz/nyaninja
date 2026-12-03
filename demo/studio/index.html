@@ -317,6 +317,13 @@ button:focus-visible, input:focus-visible {
 @media(max-width:700px){.studio-rail{left:10px;top:50%;gap:5px;padding:6px;border-radius:15px}.studio-rail button{width:36px;height:36px;border-radius:10px}.studio-rail svg{width:16px;height:16px}.chapter{left:17%;max-width:76vw}.operator{width:calc(100vw - 76px);left:auto;right:10px;transform:none}.operator.docked{right:10px}.chat-log{max-height:30dvh}}
 @media(max-width:420px){.studio-rail{left:7px;padding:5px}.studio-rail button{width:33px;height:33px}.operator{width:calc(100vw - 62px);right:7px}.chapter{left:16%;top:24%}}
 @media(prefers-reduced-motion:reduce){.studio-rail button,.studio-rail button span{transition:none}}
+
+.browser-handoff{margin:12px 0;padding:14px;border:1px solid rgba(213,139,104,.42);border-radius:14px;background:rgba(213,139,104,.08);display:grid;gap:9px}
+.browser-handoff p{margin:0;color:#ddd;font-size:13px;line-height:1.5}
+.browser-handoff .handoff-meta{color:#a9a4a0;font-size:11px;overflow-wrap:anywhere}
+.browser-handoff .handoff-actions{display:flex;gap:8px;flex-wrap:wrap}
+.browser-handoff button{border:1px solid rgba(213,139,104,.5);border-radius:9px;padding:9px 12px;background:#d58b68;color:#171313;font:600 12px inherit;cursor:pointer}
+.browser-handoff button.secondary{background:transparent;color:#e5c4b4}
 </style>
 </head>
 <body>
@@ -423,6 +430,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");},
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
+   onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onDone:meta=>{
     if(typeof meta.answer==="string")body.textContent=meta.answer;
     const ok=meta.status==="completed";
@@ -459,6 +467,22 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
  if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Screenshot attached to this message";item.append(preview);}
  log.append(item);log.classList.add("active");log.scrollTop=log.scrollHeight;return item;
 }
+function renderBrowserHandoff(assistant,payload){
+ const raw=typeof payload?.url==="string"?payload.url:"";
+ let liveUrl;
+ try{liveUrl=new URL(raw);if(liveUrl.origin!=="https://live.browser.run")return;}catch{return;}
+ const panel=document.createElement("section");panel.className="browser-handoff";
+ const title=document.createElement("strong");title.textContent="NyaNinja väntar på dig";
+ const message=document.createElement("p");message.textContent=payload.reason||"Webbplatsen kräver att du loggar in eller bekräftar något.";
+ const meta=document.createElement("div");meta.className="handoff-meta";meta.textContent=[payload.title,payload.pageUrl].filter(Boolean).join(" · ");
+ const actions=document.createElement("div");actions.className="handoff-actions";
+ const take=document.createElement("button");take.type="button";take.textContent="Ta över webbläsaren";
+ take.addEventListener("click",()=>window.open(liveUrl.href,"_blank","noopener,noreferrer"));
+ const resume=document.createElement("button");resume.type="button";resume.className="secondary";resume.textContent="Lämna tillbaka till Ninja";
+ resume.addEventListener("click",()=>{const input=$("#commandInput");input.value="Jag är klar med inloggningen. Fortsätt automatiskt där du pausade i samma webbläsarsession.";$("#commandForm").requestSubmit();});
+ actions.append(take,resume);panel.append(title,message,meta,actions);assistant.append(panel);
+ $( "#chatLog" ).scrollTop=$("#chatLog").scrollHeight;
+}
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44).toUpperCase();$("#chatAttachment").classList.add("active");
 }
@@ -488,7 +512,7 @@ $("#commandForm").addEventListener("drop",async e=>{
  try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
-async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone}){
+async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone,onHandoff}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -504,6 +528,7 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onRe
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="reset")onReset?.(payload);
+  else if(event==="handoff")onHandoff?.(payload);
   else if(event==="done"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
     activeMissionId=payload.missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
@@ -561,6 +586,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
      onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONNECTING";assistant._status.dataset.tone="warning";},
+     onHandoff:payload=>renderBrowserHandoff(assistant,payload),
      onDone:meta=>{
       if(typeof meta.answer==="string")body.textContent=meta.answer;
       const ok=meta.status==="completed";
