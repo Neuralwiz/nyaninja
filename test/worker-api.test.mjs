@@ -22,7 +22,14 @@ const stub = {
   async getJob(id) { calls.push(['getJob', id]); return { jobId: id }; },
   async appendMissionEvent(command) { calls.push(['appendMissionEvent', command]); return { created: true, event: { seq: 1 }, mission: { missionId: command.missionId, state: 'accepted' } }; },
   async getMission(query) { calls.push(['getMission', query]); return { missionId: query.missionId, state: 'accepted' }; },
-  async listMissionEvents(query) { calls.push(['listMissionEvents', query]); return [{ seq: 1 }]; }
+  async listMissionEvents(query) { calls.push(['listMissionEvents', query]); return [{ seq: 1 }]; },
+  async listWorkspaceFiles() { calls.push(['listWorkspaceFiles']); return [{ path: 'index.html', sha256: 'a'.repeat(64), version: 1 }]; },
+  async readWorkspaceFile(input) { calls.push(['readWorkspaceFile', input]); return { path: input.path, sha256: 'a'.repeat(64), content: '<main>game</main>', version: 1 }; },
+  async writeWorkspaceFile(input) { calls.push(['writeWorkspaceFile', input]); return { path: input.path, sha256: 'b'.repeat(64), version: 1, created: true }; },
+  async appendWorkspaceFile(input) { calls.push(['appendWorkspaceFile', input]); return { path: input.path, sha256: 'c'.repeat(64), version: 2 }; },
+  async deleteWorkspaceFile(input) { calls.push(['deleteWorkspaceFile', input]); return { path: input.path, deleted: true }; },
+  async listWorkspaceRevisions(input) { calls.push(['listWorkspaceRevisions', input]); return []; },
+  async getWorkspaceSnapshot() { calls.push(['getWorkspaceSnapshot']); return { revision: 1, fileCount: 1, files: [] }; }
 };
 const env = {
   OPERATOR_API_TOKEN: operatorToken,
@@ -487,4 +494,48 @@ test('public chat automatically recovers a transient provider outage and clears 
   assert.match(stream,/Recovered answer/);
   assert.match(stream,/"status":"completed"/);
  }finally{globalThis.fetch=originalFetch;}
+});
+
+
+test('chat agent can call the persistent project workspace through its normal tool loop', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  globalThis.fetch = async (url, init) => {
+    const payload = JSON.parse(init.body);
+    xaiCalls.push({ url, body: payload });
+    if (xaiCalls.length === 1) {
+      return new Response([
+        'data: ' + JSON.stringify({ type: 'response.completed', response: {
+          model: 'grok-4.7',
+          output: [{ type: 'function_call', call_id: 'workspace-list-1', name: 'workspace_list_files', arguments: '{}' }]
+        } }) + '\\n\\n'
+      ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return new Response([
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'I found the saved project file.' }) + '\\n\\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'I found the saved project file.' }] }]
+      } }) + '\\n\\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  };
+  calls.length = 0; journalRows.clear(); idempotencyRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const projectId = 'c'.repeat(32);
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.94' },
+      body: JSON.stringify({ message: 'Inspect my project files.', projectId, history: [], webSearch: false })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    assert.equal(result.status, 200);
+    assert.equal(xaiCalls.length, 2);
+    assert.ok(xaiCalls[0].body.tools.some(tool => tool.name === 'workspace_list_files'));
+    assert.equal(calls.find(item => item[0] === 'getByName')[1], projectId);
+    assert.ok(calls.some(item => item[0] === 'listWorkspaceFiles'));
+    assert.match(stream, /I found the saved project file/);
+    assert.match(stream, /"status":"completed"/);
+  } finally { globalThis.fetch = originalFetch; }
 });
