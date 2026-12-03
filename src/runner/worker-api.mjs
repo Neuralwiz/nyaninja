@@ -817,8 +817,11 @@ export async function handleRepairControlRequest(request, env) {
       assertRoleCredentialSeparation(env);
       requireSingleCredential(request, env.OPERATOR_API_TOKEN);
       const body = await readJson(request);
-      const result = await coordinator(env, projectId).enqueue({ ...body, projectId });
-      return response(202, { ok: true, ...result });
+      const project = coordinator(env, projectId);
+      const workspaceSnapshot = body.captureWorkspaceSnapshot === true ? await project.createWorkspaceExecutionSnapshot() : null;
+      const { captureWorkspaceSnapshot: _capture, ...jobInput } = body;
+      const result = await project.enqueue({ ...jobInput, workspaceSnapshot, projectId });
+      return response(202, { ok: true, workspaceSnapshot, ...result });
     }
 
     if (parts.length === 5 && parts[3] === 'runner' && parts[4] === 'claim' && request.method === 'POST') {
@@ -931,6 +934,16 @@ export async function handleRepairControlRequest(request, env) {
       if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
       const events = await coordinator(env, projectId).listMissionEvents(query);
       return response(200, { ok: true, mission, events });
+    }
+
+    const workspaceSnapshotAction = /^\\/v1\\/projects\\/[^/]+\\/runner\\/jobs\\/([^/]+)\\/workspace-snapshot$/.exec(url.pathname);
+    if (workspaceSnapshotAction && request.method === 'POST') {
+      const credentialMaps = assertRoleCredentialSeparation(env);
+      const runnerId = requireMappedCredential(request, credentialMaps.runners, 'x-runner-id', 'RUNNER');
+      const jobId = jobFromPath(workspaceSnapshotAction[1]);
+      const body = await readJson(request);
+      const snapshot = await coordinator(env, projectId).readWorkspaceExecutionSnapshotForRunner({ jobId, runnerId, leaseToken: body.leaseToken });
+      return response(200, { ok: true, snapshot });
     }
 
     const runnerAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/(heartbeat|result)$/.exec(url.pathname);

@@ -16,7 +16,7 @@ const base = () => ({
 });
 const result = (job, overrides = {}) => ({
   status: 'completed', executed: true, sourceCommitSha: job.source.commitSha,
-  evaluatorSha256: job.evaluator.sha256, argv: [...job.evaluator.argv], exitCode: 0,
+  evaluatorSha256: job.evaluator.sha256, workspaceSnapshotDigest: job.workspaceSnapshot?.manifestSha256 ?? null, argv: [...job.evaluator.argv], exitCode: 0,
   startedAt: '2026-12-03T10:00:00.000Z', finishedAt: '2026-12-03T10:00:04.000Z',
   artifactDigest: digest('candidate-artifact'), logsDigest: digest('runner-logs'), ...overrides
 });

@@ -6,6 +6,7 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_FILES = 300;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
+const MAX_EXECUTION_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 const MAX_REVISION_EVENTS = 5000;
 const DEFAULT_WRITE_PATHS = Object.freeze(['src', 'public', 'assets', 'index.html', 'game.json', 'package.json', 'README.md']);
 const fail = code => { throw new Error(code); };
@@ -48,6 +49,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
   const historyKey = (path, version) => historyPrefix(path) + String(version).padStart(8, '0');
   const revisionKey = seq => key('revision:' + String(seq).padStart(8, '0'));
   const metaKey = key('meta');
+  const snapshotKey = snapshotId => key('execution-snapshot:' + snapshotId);
   const readBlob = digest => {
     const blob = storage.kv.get(blobKey(digest));
     if (typeof blob !== 'string' || sha256(blob) !== digest) fail('PROJECT_WORKSPACE_BLOB_CORRUPT');
@@ -187,6 +189,40 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) fail('PROJECT_WORKSPACE_REVISION_LIMIT_INVALID');
       const rows = storage.kv.list({ prefix: key('revision:') });
       return [...rows.values()].sort((a, b) => b.seq - a.seq).slice(0, limit).reverse().map(clone);
+    },
+    async createExecutionSnapshot() {
+      const files = await this.listFiles();
+      const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+      const totalBytes = files.reduce((sum, file) => sum + file.size, 0);
+      if (totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_TOO_LARGE');
+      const manifest = { schema: 'nyaninja/project-execution-snapshot/v1', revision: meta.revision,
+        files: files.map(({ path, sha256: digest, size, version }) => ({ path, sha256: digest, size, version })) };
+      const manifestSha256 = sha256(JSON.stringify(manifest));
+      const snapshotId = sha256('nyaninja:project-execution-snapshot:v1:' + manifestSha256).slice(0, 32);
+      const record = { ...manifest, snapshotId, manifestSha256, totalBytes, createdAt: new Date().toISOString() };
+      storage.transactionSync(() => {
+        const storageKey = snapshotKey(snapshotId), existing = storage.kv.get(storageKey);
+        if (existing !== undefined && existing.manifestSha256 !== manifestSha256) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_ID_CONFLICT');
+        if (existing === undefined) storage.kv.put(storageKey, record);
+      });
+      return { schema: record.schema, snapshotId, revision: record.revision, manifestSha256, fileCount: record.files.length, totalBytes };
+    },
+    async readExecutionSnapshot({ snapshotId } = {}) {
+      if (typeof snapshotId !== 'string' || !/^[a-f0-9]{32}$/.test(snapshotId)) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_ID_INVALID');
+      const record = storage.kv.get(snapshotKey(snapshotId));
+      if (!record || record.schema !== 'nyaninja/project-execution-snapshot/v1') return null;
+      const manifest = { schema: record.schema, revision: record.revision, files: record.files };
+      if (sha256(JSON.stringify(manifest)) !== record.manifestSha256 ||
+          sha256('nyaninja:project-execution-snapshot:v1:' + record.manifestSha256).slice(0, 32) !== snapshotId) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_CORRUPT');
+      let totalBytes = 0;
+      const filesWithContent = record.files.map(file => {
+        const content = readBlob(file.sha256), size = new TextEncoder().encode(content).byteLength;
+        if (size !== file.size) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_FILE_CORRUPT');
+        totalBytes += size;
+        return { ...file, content };
+      });
+      if (totalBytes !== record.totalBytes || totalBytes > MAX_EXECUTION_SNAPSHOT_BYTES) fail('PROJECT_WORKSPACE_EXECUTION_SNAPSHOT_SIZE_MISMATCH');
+      return { schema: record.schema, snapshotId, revision: record.revision, manifestSha256: record.manifestSha256, totalBytes, files: filesWithContent };
     },
     async getSnapshot() {
       const files = await this.listFiles();

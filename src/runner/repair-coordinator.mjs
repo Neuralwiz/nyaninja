@@ -57,6 +57,13 @@ export class RepairCoordinator extends DurableObject {
   beginVerification(input) { return this.bridge.beginVerification(input); }
   completeVerification(input) { return this.bridge.completeVerification(input); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
+  createWorkspaceExecutionSnapshot() { return this.projectWorkspaceStore.createExecutionSnapshot(); }
+  async readWorkspaceExecutionSnapshotForRunner(input) {
+    const binding = await this.bridge.authorizeWorkspaceSnapshot(input);
+    const snapshot = await this.projectWorkspaceStore.readExecutionSnapshot({ snapshotId: binding.snapshotId });
+    if (!snapshot || snapshot.revision !== binding.revision || snapshot.manifestSha256 !== binding.manifestSha256) throw new Error('RUNNER_WORKSPACE_SNAPSHOT_BINDING_MISMATCH');
+    return snapshot;
+  }
 
   appendJournalEntry({ key, value } = {}) { return this.journalStore.append(key, value); }
   listJournalEntries({ prefix } = {}) { return this.journalStore.list(prefix); }

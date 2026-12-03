@@ -103,6 +103,10 @@ function validateJobInput(input) {
     fail('RUNNER_EVALUATOR_ARGV_INVALID');
   }
   if (input.missionId != null) assertId(input.missionId, 'RUNNER_MISSION_ID_INVALID');
+  if (input.workspaceSnapshot != null && (!isRecord(input.workspaceSnapshot) ||
+      !/^[a-f0-9]{32}$/.test(input.workspaceSnapshot.snapshotId ?? '') ||
+      !Number.isSafeInteger(input.workspaceSnapshot.revision) || input.workspaceSnapshot.revision < 0 ||
+      !DIGEST.test(input.workspaceSnapshot.manifestSha256 ?? ''))) fail('RUNNER_WORKSPACE_SNAPSHOT_INVALID');
 }
 
 function safeResult(input, job) {
@@ -110,6 +114,7 @@ function safeResult(input, job) {
   if (input.executed !== true) fail('RUNNER_RESULT_NOT_EXECUTED');
   if (input.sourceCommitSha !== job.source.commitSha) fail('RUNNER_RESULT_SOURCE_MISMATCH');
   if (input.evaluatorSha256 !== job.evaluator.sha256) fail('RUNNER_RESULT_EVALUATOR_MISMATCH');
+  if ((input.workspaceSnapshotDigest ?? null) !== (job.workspaceSnapshot?.manifestSha256 ?? null)) fail('RUNNER_RESULT_WORKSPACE_SNAPSHOT_MISMATCH');
   if (input.exitCode != null && !Number.isInteger(input.exitCode)) fail('RUNNER_RESULT_EXIT_CODE_INVALID');
   if (!Array.isArray(input.argv) || !input.argv.length || input.argv.length > 24 ||
       !input.argv.every(arg => typeof arg === 'string' && arg.length <= 500)) fail('RUNNER_RESULT_ARGV_INVALID');
@@ -122,6 +127,7 @@ function safeResult(input, job) {
     executed: true,
     sourceCommitSha: input.sourceCommitSha,
     evaluatorSha256: input.evaluatorSha256,
+    workspaceSnapshotDigest: input.workspaceSnapshotDigest ?? null,
     argv: [...input.argv],
     exitCode: input.exitCode ?? null,
     startedAt: input.startedAt,
@@ -184,6 +190,7 @@ export function createRunnerBridge({
         runId: input.runId,
         projectId: input.projectId,
         missionId: input.missionId ?? null,
+        workspaceSnapshot: input.workspaceSnapshot ? { snapshotId: input.workspaceSnapshot.snapshotId, revision: input.workspaceSnapshot.revision, manifestSha256: input.workspaceSnapshot.manifestSha256 } : null,
         source: { repository: input.source.repository, commitSha: input.source.commitSha.toLowerCase() },
         task: {
           kind: input.task.kind,
@@ -253,7 +260,8 @@ export function createRunnerBridge({
               scope: Object.freeze({
                 sourceCommitSha: claimed.source.commitSha,
                 allowedWritePaths: [...claimed.task.allowedWritePaths],
-                evaluatorSha256: claimed.evaluator.sha256
+                evaluatorSha256: claimed.evaluator.sha256,
+                workspaceSnapshot: claimed.workspaceSnapshot ? clone(claimed.workspaceSnapshot) : null
               })
             })
           });
@@ -290,6 +298,7 @@ export function createRunnerBridge({
         attempt: job.attempt,
         sourceCommitSha: job.source.commitSha,
         evaluatorSha256: job.evaluator.sha256,
+        workspaceSnapshotDigest: job.workspaceSnapshot?.manifestSha256 ?? null,
         resultDigest,
         result: normalized,
         acceptedAt: time()
@@ -334,8 +343,13 @@ export function createRunnerBridge({
       });
     },
 
-    async getJob(jobId) {
-      return read(jobId);
+    async getJob(jobId) { return read(jobId); },
+    async authorizeWorkspaceSnapshot({ jobId, runnerId, leaseToken } = {}) {
+      const job = await read(jobId);
+      if (!job) fail('RUNNER_JOB_NOT_FOUND');
+      verifyLease(job, runnerId, leaseToken);
+      if (!job.workspaceSnapshot) fail('RUNNER_WORKSPACE_SNAPSHOT_NOT_ATTACHED');
+      return clone(job.workspaceSnapshot);
     },
 
     verifyReceipt(receipt) {
