@@ -326,6 +326,37 @@ async function handleXaiChat(request, env) {
           body, images, webSearch: body.webSearch === true, env, ip,
           emit: event => {
             if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Journal · SQLite Durable Object' : 'Session memory · durable journal saknas' });
+            else if (event.type?.startsWith('repair.')) {
+              const labels = {
+                'repair.snapshot_started': 'Läser projektets utgångsläge',
+                'repair.snapshot_ready': 'Projektunderlag klart · ' + event.fileCount + ' filer',
+                'repair.model_started': 'Kodmotorn tar fram reparationsförslag',
+                'repair.model_completed': 'Kodförslag klara · ' + event.candidateCount,
+                'repair.attempt_started': 'Reparationsförsök ' + event.attempt + '/' + event.maxAttempts,
+                'repair.candidate_started': 'Kontrollerar kandidat ' + event.index + '/' + event.total,
+                'repair.candidate_rejected': 'Kandidat stoppad · ' + event.reason,
+                'repair.candidate_skipped': 'Identisk kandidat hoppas över',
+                'repair.evaluation_started': 'Bygger och testar kandidat i isolerad miljö',
+                'repair.evaluation_completed': event.status === 'completed' && event.testsPassed === true && event.evaluatorTrusted === true
+                  ? 'Kandidatens isolerade tester godkända'
+                  : event.status === 'unknown' ? 'Testresultatet är oklart · återhämtning krävs' : 'Kandidatens tester godkändes inte',
+                'repair.candidate_finished': event.eligible ? 'Kandidat klarade verifieringskraven' : 'Kandidat uppfyllde inte verifieringskraven',
+                'repair.baseline_diagnostic_started': 'Kontrollerar originalversionen för jämförelse',
+                'repair.baseline_diagnostic_completed': event.status === 'completed' && event.testsPassed ? 'Originalversionens kontroll klar' : 'Originalversionens kontroll gav inget godkänt resultat',
+                'repair.selection_completed': event.selectedCandidateId ? 'Bästa verifierade kandidat vald' : 'Ingen kandidat klarade urvalet',
+                'repair.capsule_started': 'Binder ändringar och bevis i Change Capsule',
+                'repair.completed': event.status === 'candidate_selected_pending_review' ? 'Kandidat redo för granskning · inte publicerad' : 'Reparationsförsöket avslutades utan godkänd kandidat',
+                'repair.retry_scheduled': 'Nytt reparationsförsök planerat · ' + event.nextAttempt,
+                'repair.retry_stopped': 'Fler försök stoppade · ' + event.reason,
+                'repair.cancelled': 'Körningen avbröts · ' + event.reason,
+                'repair.loop_completed': event.status === 'repair_loop_cancelled' ? 'Reparation avbruten'
+                  : event.status === 'repair_loop_stalled' ? 'Reparation pausad · ingen förbättring'
+                  : event.status === 'repair_loop_exhausted' ? 'Försöken tog slut · ingen godkänd kandidat'
+                  : 'Reparationskedjan avslutad · ' + event.status
+              };
+              send('status', { phase: event.type, label: labels[event.type] || 'Reparationsstatus uppdaterad' });
+            }
+            else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', label: 'Resonerar · steg ' + event.step });
             else if (event.type === 'text_delta') send('delta', { text: event.text });
             else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', label: event.name === 'search_web' ? 'Söker på webben' : 'Kör verktyg: ' + event.name });
