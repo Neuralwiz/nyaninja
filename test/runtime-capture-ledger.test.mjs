@@ -46,6 +46,13 @@ test('runtime capture verifier recomputes frame and canonical evidence digests',
       : frame)
   };
   assert.equal(verifyRuntimeCapture(tampered), false);
+  assert.ok(capture.timeline.every(row => row.engineXray?.tick === row.tick));
+  const mismatchedXray = {
+    ...capture,
+    timeline: capture.timeline.map((row, index) => index === 0
+      ? { ...row, engineXray: { ...row.engineXray, tick: 99 } } : row)
+  };
+  assert.equal(verifyRuntimeCapture(mismatchedXray), false);
 });
 
 test('runtime capture appends to existing Evidence Ledger with gate, frame, input and timeline references', async () => {
