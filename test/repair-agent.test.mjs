@@ -371,10 +371,9 @@ test('failed candidates trigger a bounded same-evaluator baseline diagnostic and
 
     assert.equal(calls.length, 2);
     assert.equal(calls[1].candidateId, 'baseline-diagnostic');
-    assert.deepEqual(calls[1].files, calls[0].files.map(file => ({
-      path: file.path,
-      sha256: file.sha256
-    })).map(file => file));
+    assert.equal(calls[1].files.length, 1);
+    assert.equal(calls[1].files[0].path, 'src/value.mjs');
+    assert.equal(calls[1].files[0].sha256, sha(source));
     assert.equal(result.baselineDiagnostic.status, 'completed');
     assert.equal(result.baselineDiagnostic.evaluatorTrusted, true);
     assert.equal(result.capsule.environment.baselineDiagnostic.testsPassed, true);
