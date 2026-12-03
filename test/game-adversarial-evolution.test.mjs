@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 import { runExperiment001 } from '../src/reality/experiment-001.mjs';
@@ -23,7 +23,7 @@ import {
   verifyExploitRepairLink
 } from '../src/reality/repair-from-exploit.mjs';
 
-const REPO = resolve(dirname(new URL(import.meta.url).pathname), '..');
+const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const BASELINE_COMMIT = '16f529bf5ad3f84d75c4856f9393b34aa807d40a';
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 
@@ -150,11 +150,16 @@ test('Red evolves a deterministic attack and confirms the same exploit twice', (
 test('the frozen evaluator rejects both an unfixed exploit and blanket input suppression', () => {
   const cases = createCases();
   const baseline = cases.map(item => {
-    const { runScenario } = { runScenario: null };
-    return item;
+    try {
+      return { ok: true, value: runScenario(...item.args) };
+    } catch (error) {
+      return { ok: false, error: String(error?.message ?? error) };
+    }
   });
   assert.equal(cases.length, 2);
-  assert.equal(verifyResults(cases, baseline).passed, false);
+  const baselineVerdict = verifyResults(cases, baseline);
+  assert.equal(baselineVerdict.passed, false);
+  assert.ok(baselineVerdict.failures.some(failure => failure.caseId === 'capsule-cooldown-attack'));
 
   const blanketSuppression = [
     { ok: true, value: { finalState: { boss: { health: 12 }, outcome: 'running', events: [] } } },
