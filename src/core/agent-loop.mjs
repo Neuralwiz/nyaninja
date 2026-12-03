@@ -209,7 +209,14 @@ export async function runAgent({
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:String(error?.message||error).slice(0,500),idempotencyKey:key},startedAt:toolStartedAt});
-    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status}); if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+    const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
+    const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+     status,error:failureCode,receipt:receipt.id,
+     recoveryHint:'Inspect the failure and current state. Do not blindly repeat the same action; choose a materially different safe approach or explain the blocker.'
+    })});
+    emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status,reason:failureCode});
+    if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
    }
   }
  }
