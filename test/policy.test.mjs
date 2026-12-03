@@ -29,3 +29,30 @@ test('repair execution and self-repair proof components cannot be overwritten by
   'src/patterns/pattern-engine.mjs', 'src/patterns/subninja-bridge.mjs'
  ]) assert.equal(authorizeWrite(file,{...policy,allowedWritePaths:['src','scripts']}).allowed,false,file);
 });
+
+
+test('secret-bearing project paths cannot be added to an agent write allowlist', () => {
+  const paths = [
+    '.env',
+    '.env.production',
+    'config/credentials.json',
+    'config/secrets.yaml',
+    '.ssh/id_ed25519',
+    '.aws/credentials',
+    '.azure/profile',
+    '.config/gcloud/application_default_credentials.json',
+    'certs/private.pem',
+    'certs/signing.key',
+    'keys/service-account.json'
+  ];
+  for (const file of paths) {
+    const parent = file.includes('/') ? file.slice(0, file.lastIndexOf('/')) : file;
+    const result = authorizeWrite(file, {
+      schema: WRITE_POLICY_SCHEMA,
+      allowedWritePaths: [parent]
+    });
+    assert.equal(result.allowed, false, file);
+    assert.equal(result.reason, 'PROTECTED_PATH', file);
+  }
+  assert.equal(authorizeWrite('src/config-loader.mjs', policy).allowed, true);
+});
