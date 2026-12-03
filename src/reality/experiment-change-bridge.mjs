@@ -70,7 +70,7 @@ export async function bridgeExperiment001ToChangeCapsule({
       sourceSha256: experiment.exploitCapsule.source.sourceSha256,
       actionDigest: experiment.exploitCapsule.attack.actionDigest
     },
-    repair: {
+    repairSummary: {
       status: blue.status,
       selectedCandidateId: blue.repair.selectedCandidateId,
       changeCapsuleSha256: changeCapsule.capsuleSha256,
@@ -101,9 +101,9 @@ export function verifyExperimentChangeBridge(bridge) {
       !isSha(bridge.experiment?.exploitCapsuleSha256) ||
       !isSha(bridge.repair?.changeCapsuleSha256) ||
       !isSha(bridge.repair?.exploitRepairLinkSha256) ||
-      bridge.repair?.stability?.passed !== true ||
-      bridge.repair?.stability?.runs !== 2 ||
-      bridge.repair?.projectTestsPassed !== true) return false;
+      bridge.repairSummary?.stability?.passed !== true ||
+      bridge.repairSummary?.stability?.runs !== 2 ||
+      bridge.repairSummary?.projectTestsPassed !== true) return false;
   const { bridgeSha256, changeCapsule, link, exploitRepairLink, repair, ...body } = bridge;
   if (!isSha(bridgeSha256) || sha(canonicalJson(body)) !== bridgeSha256) return false;
   return verifyChangeCapsule(changeCapsule) &&
