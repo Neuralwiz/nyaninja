@@ -33,6 +33,8 @@ function candidateWrapper(testFiles = []) {
     "const candidatePath = process.argv[1];",
     "const exportName = process.argv[2];",
     "const TEST_FILES = " + testFilesLiteral + ";",
+    "const NODE_EXECUTABLE = process.execPath;",
+    "const TEST_ENV = { ...process.env };",
     "const candidate = await import(pathToFileURL(candidatePath).href);",
     "const operation = candidate[exportName];",
     "if (typeof operation !== 'function') throw new Error('CANDIDATE_EXPORT_INVALID');",
@@ -48,7 +50,7 @@ function candidateWrapper(testFiles = []) {
     "}",
     "let testSuite = null;",
     "if (TEST_FILES.length) {",
-    "  const run = spawnSync(process.execPath, ['--test', ...TEST_FILES], { cwd: '/workspace', env: process.env, encoding: 'utf8', maxBuffer: 131072 });",
+    "  const run = spawnSync(NODE_EXECUTABLE, ['--test', ...TEST_FILES], { cwd: '/workspace', env: TEST_ENV, encoding: 'utf8', maxBuffer: 131072 });",
     "  testSuite = { exitCode: Number.isInteger(run.status) ? run.status : null, errorCode: run.error?.code ?? null, stdout: String(run.stdout ?? '').slice(-32768), stderr: String(run.stderr ?? '').slice(-32768) };",
     "}",
     "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify({ results, testSuite }) + '\\n');"

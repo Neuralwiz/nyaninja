@@ -61,15 +61,21 @@ test('bubblewrap executor loads a digest-pinned evaluator contract instead of ha
     await mkdir(join(workspace, 'src'), { recursive: true });
     const candidateSource = 'export const run = value => value;\n';
     await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
+    await mkdir(join(workspace, 'test'), { recursive: true });
+    const testSource = "import test from 'node:test'; test('candidate suite', () => {});\n";
+    await writeFile(join(workspace, 'test', 'example.test.mjs'), testSource);
     const evaluatorPath = join(root, 'trusted-evaluator.mjs');
     const evaluatorSource = [
-      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run' };",
+      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: ['test/example.test.mjs'] };",
       "export function createCases() { return [{ args: ['ok'] }]; }",
       "export function verifyResults(cases, results) { return { passed: cases.length === 1 && results[0]?.value === 'ok', passedCases: 1, totalCases: 1 }; }"
     ].join('\n') + '\n';
     await writeFile(evaluatorPath, evaluatorSource);
     const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
-    const candidate = { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] };
+    const candidate = { files: [
+      { path: 'src/example.mjs', sha256: sha(candidateSource) },
+      { path: 'test/example.test.mjs', sha256: sha(testSource) }
+    ] };
     await assert.rejects(executor.evaluate({
       workspacePath: workspace,
       evaluator: { id: 'generic-contract', sha256: sha(evaluatorSource) },
@@ -97,6 +103,56 @@ test('bubblewrap executor rejects a digest-pinned evaluator without a valid cand
     await assert.rejects(executor.evaluate({
       workspacePath: workspace,
       evaluator: { id: 'missing-contract', sha256: sha(evaluatorSource) },
+      candidate: { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] }
+    }), /REPAIR_SANDBOX_EVALUATOR_CONTRACT_INVALID/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('bubblewrap evaluator requires every frozen project test file in the candidate workspace manifest', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-project-test-manifest-'));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(join(workspace, 'src'), { recursive: true });
+    const candidateSource = 'export const run = value => value;\\n';
+    await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
+    const evaluatorPath = join(root, 'trusted-evaluator.mjs');
+    const evaluatorSource = [
+      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: ['test/project.test.mjs'] };",
+      "export function createCases() { return [{ args: ['ok'] }]; }",
+      "export function verifyResults(cases, results) { return { passed: results[0]?.value === 'ok', passedCases: 1, totalCases: 1 }; }"
+    ].join('\\n') + '\\n';
+    await writeFile(evaluatorPath, evaluatorSource);
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
+    await assert.rejects(executor.evaluate({
+      workspacePath: workspace,
+      evaluator: { id: 'missing-project-test', sha256: sha(evaluatorSource) },
+      candidate: { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] }
+    }), /REPAIR_SANDBOX_PROJECT_TEST_FILE_MISSING/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('bubblewrap evaluator rejects traversal paths in the frozen project test contract', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-project-test-path-'));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(join(workspace, 'src'), { recursive: true });
+    const candidateSource = 'export const run = value => value;\\n';
+    await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
+    const evaluatorPath = join(root, 'trusted-evaluator.mjs');
+    const evaluatorSource = [
+      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: ['../outside.test.mjs'] };",
+      "export function createCases() { return [{ args: ['ok'] }]; }",
+      "export function verifyResults(cases, results) { return { passed: true, passedCases: 1, totalCases: 1 }; }"
+    ].join('\\n') + '\\n';
+    await writeFile(evaluatorPath, evaluatorSource);
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
+    await assert.rejects(executor.evaluate({
+      workspacePath: workspace,
+      evaluator: { id: 'unsafe-project-test-path', sha256: sha(evaluatorSource) },
       candidate: { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] }
     }), /REPAIR_SANDBOX_EVALUATOR_CONTRACT_INVALID/);
   } finally {

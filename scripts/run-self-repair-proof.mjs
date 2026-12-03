@@ -11,7 +11,7 @@ import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET = 'src/repair/fixtures/route-segment.mjs';
-const TEST_FILE = 'test/repair-fixtures/route-segment.test.mjs';
+const TEST_FILE = 'scripts/repair-proof-tests/route-segment.test.mjs';
 const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-candidate.json');
 

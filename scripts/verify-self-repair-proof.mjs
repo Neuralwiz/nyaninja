@@ -9,7 +9,7 @@ import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET = 'src/repair/fixtures/route-segment.mjs';
-const TEST_FILE = 'test/repair-fixtures/route-segment.test.mjs';
+const TEST_FILE = 'scripts/repair-proof-tests/route-segment.test.mjs';
 const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const INPUT = resolve(process.argv[2] ?? 'artifacts/self-repair-candidate.json');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-verification.json');
@@ -144,6 +144,7 @@ async function main() {
       proof.capsule.decision.status !== 'candidate_selected_pending_review' ||
       proof.capsule.decision.candidateId !== proof.candidate.id ||
       canonicalJson(selected[0].patch) !== canonicalJson(proof.candidate.patch) ||
+      canonicalJson(selected[0].files) !== canonicalJson(proof.candidate.files) ||
       proof.capsule.environment.execution !== 'bubblewrap-linux-userns-v1' ||
       proof.capsule.environment.hostFallback !== false) {
     throw new Error('INDEPENDENT_CANDIDATE_SELECTION_INVALID');
@@ -197,7 +198,10 @@ async function main() {
         sha256: evaluatorSha256,
         command: ['trusted-host-evaluator', ROUTE_SEGMENT_EVALUATOR_ID]
       },
-      baseline: { files: [{ path: TARGET, sha256: proof.baseline.sha256 }] },
+      baseline: { files: [
+        { path: TARGET, sha256: proof.baseline.sha256 },
+        { path: TEST_FILE, sha256: baselineTestSha256 }
+      ] },
       candidate: { files: proof.candidate.files }
     });
     if (evaluation.status !== 'completed' || evaluation.exitCode !== 0 ||

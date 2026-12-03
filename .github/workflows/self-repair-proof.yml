@@ -10,7 +10,7 @@ on:
       - "src/repair/route-segment-evaluator.mjs"
       - "src/repair/ollama-model.mjs"
       - "src/repair/repair-agent.mjs"
-      - "test/repair-fixtures/route-segment.test.mjs"
+      - "scripts/repair-proof-tests/route-segment.test.mjs"
       - "scripts/run-self-repair-proof.mjs"
       - "scripts/verify-self-repair-proof.mjs"
       - "scripts/promote-rollback-self-repair-proof.mjs"
