@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { authorizeWriteSet, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs';
+import { selectRepairCandidate } from './candidate-selector.mjs';
 
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const MAX_FILE_BYTES = 256 * 1024;
@@ -184,8 +185,8 @@ export async function runRepairAgent({
       });
     }
 
-    const eligible = results.filter(candidate => candidate.eligible);
-    const selected = eligible.sort((a, b) => a.id.localeCompare(b.id))[0] ?? null;
+    const selection = selectRepairCandidate(results);
+    const selected = selection.selectedCandidate;
     const capsule = createChangeCapsule({
       runId: randomUUID(),
       repository: null,
@@ -203,7 +204,9 @@ export async function runRepairAgent({
       },
       decision: {
         status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
-        candidateId: selected?.id ?? null
+        candidateId: selected?.id ?? null,
+        selector: selection.selector,
+        ranking: selection.ranking
       },
       promotion: { status: 'not_run' },
       rollback: { status: 'not_run' },
@@ -252,6 +255,7 @@ export async function runRepairAgent({
       status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
       selectedCandidateId: selected?.id ?? null,
       candidates: results,
+      selection,
       capsule,
       patternLearning
     };
