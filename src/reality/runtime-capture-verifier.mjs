@@ -15,6 +15,9 @@ export function verifyRuntimeCapture(capture) {
     if (!capture || capture.schema !== RUNTIME_CAPTURE_SCHEMA ||
         typeof capture.captureId !== 'string' || !capture.captureId.trim() ||
         !capture.trigger || capture.trigger.source !== 'RuntimeStateGate' ||
+        !['RUNTIME_STUCK', 'RUNTIME_DESYNC', 'ANTI_HIT_FAILURE'].includes(capture.trigger.code) ||
+        !Number.isSafeInteger(capture.trigger.tick) || !Number.isFinite(capture.trigger.timestampMs) ||
+        !Number.isSafeInteger(capture.trigger.eventSeq) || capture.trigger.eventSeq < 1 ||
         !digestPattern.test(capture.trigger.stateDigest ?? '') ||
         !Array.isArray(capture.frames) || capture.frames.length < 1 ||
         !Array.isArray(capture.inputEvents) || !Array.isArray(capture.timeline) ||
@@ -33,6 +36,20 @@ export function verifyRuntimeCapture(capture) {
           sha256(frame.data) !== frame.sha256) return false;
       previousTick = frame.tick;
       previousTimestamp = frame.timestampMs;
+    }
+    const triggerFrame = capture.frames.find(frame => frame.tick === capture.trigger.tick &&
+      frame.timestampMs === capture.trigger.timestampMs);
+    const triggerTimeline = capture.timeline.find(row => row.tick === capture.trigger.tick &&
+      row.timestampMs === capture.trigger.timestampMs && row.gateTrigger?.eventSeq === capture.trigger.eventSeq &&
+      row.gateTrigger?.code === capture.trigger.code);
+    if (!triggerFrame || !triggerTimeline) return false;
+    let previousEventSeq = -1;
+    for (const event of capture.inputEvents) {
+      if (!Number.isSafeInteger(event.seq) || event.seq <= previousEventSeq ||
+          !Number.isSafeInteger(event.tick) || !Number.isFinite(event.timestampMs) ||
+          typeof event.type !== 'string') return false;
+      if (event.tick === capture.trigger.tick && event.seq >= capture.trigger.eventSeq) return false;
+      previousEventSeq = event.seq;
     }
     const first = capture.frames[0], last = capture.frames.at(-1);
     if (capture.firstTick !== first.tick || capture.lastTick !== last.tick ||
