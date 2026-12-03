@@ -320,3 +320,22 @@ test('operator execution start carries the committed plan digest to the reducer'
   assert.equal(command.type, 'mission.execution_started');
   assert.deepEqual(command.payload, { planDigest: 'a'.repeat(64) });
 });
+
+test('unconfigured trusted mission profiles return unavailable, never a false plan acceptance', async () => {
+  const failingStub = {
+    ...stub,
+    async appendMissionEvent(command) {
+      if (command.type === 'mission.plan_committed') {
+        throw new Error('MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
+      }
+      return stub.appendMissionEvent(command);
+    }
+  };
+  const failingEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return failingStub; } } };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/plan', {
+    token: operatorToken,
+    body: { plan: { schema: 'nyaninja/mission-plan/v1' }, idempotencyKey: 'plan-no-config' }
+  }), failingEnv));
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, 'MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
+});
