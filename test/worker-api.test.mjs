@@ -372,7 +372,8 @@ test('public chat forwards bounded conversation to xAI and returns only model te
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.71' },
       body: JSON.stringify({
         message: 'Hello',
-        history: [{ role: 'user', content: 'Earlier question' }, { role: 'assistant', content: 'Earlier answer' }]
+        history: [{ role: 'user', content: 'Earlier question' }, { role: 'assistant', content: 'Earlier answer' }],
+        images: ['data:image/jpeg;base64,AAAA'], webSearch: true, stream: false
       })
     });
     const result = await parsed(await handleRepairControlRequest(req, chatEnv));
@@ -381,9 +382,15 @@ test('public chat forwards bounded conversation to xAI and returns only model te
     assert.equal(captured.url, 'https://api.x.ai/v1/responses');
     assert.equal(captured.init.headers.authorization, 'Bearer xai-test-secret');
     assert.equal(captured.body.model, 'grok-4.7');
-    assert.equal(captured.body.max_output_tokens, 300);
+    assert.equal(captured.body.max_output_tokens, 400);
     assert.equal(captured.body.store, false);
-    assert.equal(captured.body.input.at(-1).content, 'Hello');
+    assert.deepEqual(captured.body.tools, [{ type: 'web_search' }]);
+    assert.equal(captured.body.tool_choice, 'auto');
+    assert.deepEqual(captured.body.include, ['web_search_call.action.sources']);
+    assert.deepEqual(captured.body.input.at(-1).content, [
+      { type: 'input_text', text: 'Hello' },
+      { type: 'input_image', image_url: 'data:image/jpeg;base64,AAAA' }
+    ]);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -400,6 +407,61 @@ test('public chat rejects cross-origin requests and invalid messages before mode
     assert.equal((await parsed(await handleRepairControlRequest(crossOrigin, chatEnv))).status, 403);
     const invalid = request('/api/chat', { body: { message: '   ' } });
     assert.equal((await parsed(await handleRepairControlRequest(invalid, chatEnv))).status, 400);
+    assert.equal(called, false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('public chat streams Grok deltas, web-search progress and source citations', async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, body: JSON.parse(init.body) };
+    return new Response([
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'Hello ' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.web_search_call.searching' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'world.' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'web_search_call', action: { sources: [{ title: 'Example source', url: 'https://example.com/article' }] } }],
+        usage: { cost_in_usd_ticks: 123 }
+      } }) + '\n\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.72' },
+      body: JSON.stringify({ message: 'Find current information', webSearch: true, stream: true })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    assert.equal(result.status, 200);
+    assert.match(result.headers.get('content-type'), /text\/event-stream/);
+    const stream = await result.text();
+    assert.match(stream, /event: delta/);
+    assert.match(stream, /Hello /);
+    assert.match(stream, /event: status/);
+    assert.match(stream, /Söker på webben/);
+    assert.match(stream, /event: done/);
+    assert.match(stream, /Example source/);
+    assert.equal(captured.body.stream, true);
+    assert.deepEqual(captured.body.tools, [{ type: 'web_search' }]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('public chat rejects malformed screenshot data before making a paid request', async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error('must not call'); };
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.73' },
+      body: JSON.stringify({ message: 'Inspect this', images: ['https://example.com/not-an-image'], stream: true })
+    });
+    const result = await parsed(await handleRepairControlRequest(req, chatEnv));
+    assert.equal(result.status, 400);
+    assert.equal(result.body.error, 'CHAT_IMAGES_INVALID');
     assert.equal(called, false);
   } finally { globalThis.fetch = originalFetch; }
 });
