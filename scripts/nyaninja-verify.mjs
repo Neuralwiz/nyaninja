@@ -127,7 +127,8 @@ async function runReplay(files, inspected) {
         replayedVerification.replay?.exploit?.reproduced !== true ||
         replayedVerification.replay?.candidateRuns?.length !== 2 ||
         replayedVerification.replay?.candidateRuns?.some(run => run.testsPassed !== true || run.exitCode !== 0) ||
-        replayedVerification.replay?.regressionMutant?.rejected !== true) {
+        replayedVerification.replay?.regressionMutant?.rejected !== true ||
+        canonicalJson(replayedVerification.replay) !== canonicalJson(bundledVerification.replay)) {
       const error = new Error('PROOF_REPLAY_VERIFICATION_RECEIPT_INVALID'); error.verdict = 'FAILED'; throw error;
     }
 
