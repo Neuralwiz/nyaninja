@@ -6,7 +6,13 @@ const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
 const verifierToken = 'verifier-secret-' + 'v'.repeat(40);
 const calls = [];
+const journalRows = new Map(), idempotencyRows = new Map();
 const stub = {
+  async appendJournalEntry({ key, value }) { if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY'); journalRows.set(key, structuredClone(value)); },
+  async listJournalEntries({ prefix }) { return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a],[b]) => a.localeCompare(b)).map(([,value]) => structuredClone(value)); },
+  async getAgentIdempotency({ key }) { return structuredClone(idempotencyRows.get(key) ?? null); },
+  async createAgentIdempotency({ key, value }) { if (idempotencyRows.has(key)) throw new Error('IDEMPOTENCY_ALREADY_EXISTS'); idempotencyRows.set(key, structuredClone(value)); },
+  async updateAgentIdempotency({ key, value }) { if (!idempotencyRows.has(key)) throw new Error('IDEMPOTENCY_NOT_FOUND'); idempotencyRows.set(key, structuredClone(value)); },
   async enqueue(input) { calls.push(['enqueue', input]); return { created: true, job: { jobId: 'a'.repeat(32), state: 'queued' } }; },
   async claimNext(input) { calls.push(['claimNext', input]); return { job: { jobId: 'a'.repeat(32) }, capability: { token: 'lease-secret' } }; },
   async heartbeat(input) { calls.push(['heartbeat', input]); return { state: 'running' }; },
@@ -355,42 +361,69 @@ test('missing Durable Object receipt signing key is surfaced as unavailable', as
 });
 
 
-test('public chat forwards bounded conversation to xAI and returns only model text', async () => {
+test('public chat runs the durable agent, invokes web search and forwards screenshots to vision', async () => {
   const originalFetch = globalThis.fetch;
-  let captured;
+  const callsToXai = [];
   globalThis.fetch = async (url, init) => {
-    captured = { url, init, body: JSON.parse(init.body) };
-    return new Response(JSON.stringify({
-      model: 'grok-4.7',
-      output: [{ type: 'message', content: [{ type: 'output_text', text: 'Hello from Grok.' }] }]
-    }), { status: 200, headers: { 'content-type': 'application/json' } });
+    const body = JSON.parse(init.body);
+    callsToXai.push({ url, body, headers: init.headers });
+    if (callsToXai.length === 1) {
+      return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'function_call', call_id: 'call-search-1', name: 'search_web', arguments: JSON.stringify({ query: 'latest game engine news' }) }]
+      } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (callsToXai.length === 2) {
+      return new Response(JSON.stringify({
+        output: [
+          { type: 'message', content: [{ type: 'output_text', text: 'Found a recent update.' }] },
+          { type: 'web_search_call', action: { sources: [{ title: 'Search source', url: 'https://example.com/news' }] } }
+        ]
+      }), { headers: { 'content-type': 'application/json' } });
+    }
+    return new Response([
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'Here is the current update.' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'Here is the current update.' }] }]
+      } }) + '\n\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   };
+  journalRows.clear(); idempotencyRows.clear();
   try {
     const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.71' },
       body: JSON.stringify({
-        message: 'Hello',
+        message: 'What is the latest game engine news?',
         history: [{ role: 'user', content: 'Earlier question' }, { role: 'assistant', content: 'Earlier answer' }],
-        images: ['data:image/jpeg;base64,AAAA'], webSearch: true, stream: false
+        images: ['data:image/jpeg;base64,AAAA'], webSearch: true, stream: true
       })
     });
-    const result = await parsed(await handleRepairControlRequest(req, chatEnv));
+    const result = await handleRepairControlRequest(req, chatEnv);
     assert.equal(result.status, 200);
-    assert.equal(result.body.answer, 'Hello from Grok.');
-    assert.equal(captured.url, 'https://api.x.ai/v1/responses');
-    assert.equal(captured.init.headers.authorization, 'Bearer xai-test-secret');
-    assert.equal(captured.body.model, 'grok-4.7');
-    assert.equal(captured.body.max_output_tokens, 400);
-    assert.equal(captured.body.store, false);
-    assert.deepEqual(captured.body.tools, [{ type: 'web_search' }]);
-    assert.equal(captured.body.tool_choice, 'auto');
-    assert.deepEqual(captured.body.include, ['web_search_call.action.sources']);
-    assert.deepEqual(captured.body.input.at(-1).content, [
-      { type: 'input_text', text: 'Hello' },
-      { type: 'input_image', image_url: 'data:image/jpeg;base64,AAAA' }
-    ]);
+    assert.match(result.headers.get('content-type'), /text\/event-stream/);
+    const stream = await result.text();
+    assert.match(stream, /event: delta/);
+    assert.match(stream, /Here is the current update/);
+    assert.match(stream, /Söker på webben/);
+    assert.match(stream, /Search source/);
+    assert.match(stream, /"status":"completed"/);
+    assert.equal(callsToXai.length, 3);
+    assert.equal(callsToXai[0].url, 'https://api.x.ai/v1/responses');
+    assert.equal(callsToXai[0].body.model, 'grok-4.7');
+    assert.equal(callsToXai[0].body.stream, true);
+    assert.equal(callsToXai[0].body.tools[0].name, 'search_web');
+    assert.ok(callsToXai[0].body.input.some(item =>
+      Array.isArray(item.content) && item.content.some(part => part.type === 'input_image' && part.image_url === 'data:image/jpeg;base64,AAAA')
+    ));
+    assert.deepEqual(callsToXai[1].body.tools, [{ type: 'web_search' }]);
+    assert.equal(callsToXai[1].body.store, false);
+    assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call' && item.call_id === 'call-search-1'), true);
+    assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call_output' && item.call_id === 'call-search-1'), true);
+    assert.ok(journalRows.size >= 2);
+    assert.ok([...idempotencyRows.values()].some(item => item.status === 'completed'));
   } finally { globalThis.fetch = originalFetch; }
 });
 
