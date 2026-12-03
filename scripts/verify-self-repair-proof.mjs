@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
 import { ROUTE_SEGMENT_EVALUATOR_ID } from '../src/repair/route-segment-evaluator.mjs';
 import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
+import { analyzeRepairFailure } from '../src/repair/failure-intelligence.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET = 'src/repair/fixtures/route-segment.mjs';
@@ -13,23 +14,6 @@ const TEST_FILE = 'scripts/repair-proof-tests/route-segment.test.mjs';
 const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const INPUT = resolve(process.argv[2] ?? 'artifacts/self-repair-candidate.json');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-verification.json');
-
-function expectedBaselineComparison(diagnostic) {
-  if (!diagnostic || diagnostic.status === 'not_run') {
-    return { status: 'not_run', evidence: 'not_run' };
-  }
-  const completed = diagnostic.status === 'completed' && Number.isInteger(diagnostic.exitCode);
-  if (!completed || diagnostic.evaluatorTrusted !== true) {
-    return { status: 'inconclusive', evidence: diagnostic.status ?? 'unknown' };
-  }
-  if (diagnostic.exitCode === 0 && diagnostic.testsPassed === true) {
-    return { status: 'baseline_passes_candidate_failed', evidence: 'baseline_passed_same_pinned_evaluator' };
-  }
-  if (diagnostic.exitCode !== 0 || diagnostic.testsPassed === false) {
-    return { status: 'baseline_also_fails', evidence: 'baseline_failed_same_pinned_evaluator' };
-  }
-  return { status: 'inconclusive', evidence: 'baseline_result_inconsistent' };
-}
 
 function verifyAttemptBaselineDiagnostic(attempt) {
   const capsule = attempt.capsule;
@@ -43,9 +27,13 @@ function verifyAttemptBaselineDiagnostic(attempt) {
       throw new Error('INDEPENDENT_BASELINE_DIAGNOSTIC_BINDING_INVALID');
     }
   }
-  const expected = expectedBaselineComparison(diagnostic);
-  if (canonicalJson(attempt.failureIntelligence?.baselineComparison ?? null) !== canonicalJson(expected)) {
-    throw new Error('INDEPENDENT_BASELINE_DIFFERENTIAL_INVALID');
+  const expected = analyzeRepairFailure({
+    status: attempt.status,
+    candidates: attempt.candidates ?? [],
+    baselineDiagnostic: diagnostic
+  });
+  if (canonicalJson(attempt.failureIntelligence ?? null) !== canonicalJson(expected)) {
+    throw new Error('INDEPENDENT_FAILURE_INTELLIGENCE_RECOMPUTE_MISMATCH');
   }
 }
 
