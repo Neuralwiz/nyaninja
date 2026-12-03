@@ -836,6 +836,8 @@ test('chat persists agent run start and receipt summary into the same durable mi
     while (true) { const { done, value } = await reader.read(); if (done) break; chunks.push(new TextDecoder().decode(value)); }
     const streamText = chunks.join('');
     assert.match(streamText, /missionRunPersisted/);
+    assert.match(streamText, /mission_run_completed/);
+    assert.match(streamText, /build och gameplay ej verifierade/);
     const started = missionEvents.find(event => event.type === 'mission.agent_run_started');
     const completed = missionEvents.find(event => event.type === 'mission.agent_run_completed');
     assert.equal(started.payload.runId, completed.payload.runId);
