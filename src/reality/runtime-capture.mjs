@@ -84,11 +84,16 @@ export function createRuntimeTriggeredCaptureBuffer({
     const inputEvents = capture.samples.flatMap(sample => sample.inputEvents);
     const timeline = capture.samples.map(sample => {
       const currentEvents = sample.inputEvents;
-      const latestEventSeq = currentEvents.length ? currentEvents.at(-1).seq : sample.eventSeq;
+      const latestEventSeq = sample.tick === capture.trigger.tick ? capture.trigger.eventSeq :
+        currentEvents.length ? currentEvents.at(-1).seq : sample.eventSeq;
       return Object.freeze({
         tick: sample.tick,
         timestampMs: sample.timestampMs,
         eventSeq: latestEventSeq,
+        gateTrigger: sample.tick === capture.trigger.tick ? {
+          code: capture.trigger.code, eventSeq: capture.trigger.eventSeq,
+          stateDigest: capture.trigger.stateDigest
+        } : null,
         input: currentEvents.map(event => event.type + (event.code ? ':' + event.code : '')),
         fps: Number.isFinite(sample.telemetry?.renderer?.fps) ? sample.telemetry.renderer.fps : null,
         position: sample.telemetry?.player?.position ?? null,
@@ -140,12 +145,23 @@ export function createRuntimeTriggeredCaptureBuffer({
       const normalizedEvents = normalizeInputEvents(inputEvents, tick, timestampMs, lastEventSeq);
       const nextEventSeq = normalizedEvents.length ? normalizedEvents.at(-1).seq : lastEventSeq;
       const storedFrame = new Uint8ClampedArray(frame.data);
+      let telemetryCopy;
+      try {
+        const serializedTelemetry = JSON.stringify(telemetry);
+        if (typeof serializedTelemetry !== 'string' || Buffer.byteLength(serializedTelemetry, 'utf8') > 16 * 1024) {
+          throw new Error('RUNTIME_CAPTURE_TELEMETRY_TOO_LARGE');
+        }
+        telemetryCopy = JSON.parse(serializedTelemetry);
+      } catch (error) {
+        if (error?.message === 'RUNTIME_CAPTURE_TELEMETRY_TOO_LARGE') throw error;
+        throw new Error('RUNTIME_CAPTURE_TELEMETRY_INVALID');
+      }
       const sample = {
         tick, timestampMs,
         frame: { width: frame.width, height: frame.height, data: storedFrame },
         frameSha256: sha256(storedFrame),
         byteLength: storedFrame.byteLength,
-        telemetry: structuredClone(telemetry),
+        telemetry: telemetryCopy,
         inputEvents: normalizedEvents,
         eventSeq: nextEventSeq
       };
