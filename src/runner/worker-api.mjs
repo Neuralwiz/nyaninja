@@ -244,7 +244,7 @@ export function chatAnswerPolicy() {
   const deleteVerbs = new Set(['deleted', 'raderat']);
   const unsupportedExecution = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(?:ran|executed|tested|deployed|committed|repaired|built|fixed|kört|testat|driftsatt|reparerat|byggt|fixat)\b|\b(?:and|then|also|och|sedan|därefter)\s+(?:ran|executed|tested|deployed|committed|repaired|built|fixed|kört|testat|driftsatt|reparerat|byggt|fixat)\b/i;
   const claimPattern = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(edited|changed|created|deleted|written|saved|ran|executed|tested|deployed|committed|repaired|built|fixed|ändrat|skapat|raderat|skrivit|sparat|kört|testat|driftsatt|reparerat|byggt|fixat)\b((?:\.(?!\s+[A-ZÅÄÖ])|[^.!?\n]){0,180})/gi;
-  const fileReference = /\b(?:files?|fil(?:en|er|erna)?|source|koden?|code|index\.html|[\w.-]+\.(?:html|css|js|mjs|ts|tsx|json))\b/i;
+  const fileReference = /\b(?:files?|fil(?:en|er|erna)?|source|koden?|code)\b/i;
   const workspaceWrites = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' &&
     ['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file'].includes(receipt.name) &&
