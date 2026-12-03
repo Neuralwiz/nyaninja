@@ -41,6 +41,12 @@ export async function appendRuntimeCaptureEvidence({
       { kind: 'engine-xray-overlay', id: String(row.tick), digest: row.engineXray.overlaySha256 }
     );
   }
+  for (const row of capture.timeline) {
+    if (!row.frameArtifact) continue;
+    references.push({
+      kind: 'runtime-frame-png', id: String(row.tick), digest: row.frameArtifact.sha256
+    });
+  }
   return ledger.append({
     runId, projectId, kind: 'observation', status: 'not_run',
     subjectType: 'runtime_capture', subjectId: capture.captureId,
