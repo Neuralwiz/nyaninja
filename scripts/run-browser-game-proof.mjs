@@ -306,7 +306,7 @@ async function main() {
       verifierRatchet: {
         status: ratchet.status,
         acceptedForReview: ratchet.acceptedForReview,
-        capsuleSha256: ratchet.ratchet.capsule.capsuleSha256
+        capsuleSha256: ratchet.ratchet.capsuleSha256
       }
     };
     const changeReceipt = { ...changeBody, receiptSha256: digest(changeBody) };
