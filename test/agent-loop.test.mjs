@@ -271,3 +271,26 @@ test('tool argument validation supports nullable fields, patterns and nested obj
  assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'create',extra:true}}).code,'ADDITIONAL_PROPERTY_NOT_ALLOWED');
  assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'create'},constructor:{polluted:true}}).code,'UNSAFE_PROPERTY_NAME');
 });
+
+
+test('tool failures return a bounded actionable diagnostic so the model can recover',async()=>{
+ const seen=[];let turn=0;
+ const registry=new ToolRegistry().register({
+  name:'browser_execute',description:'Inspect a page in the browser',risk:'write',
+  execute:async()=>{throw new Error('BROWSER_SESSION_EXPIRED');}
+ });
+ const model={complete:async({messages})=>{
+  seen.push(structuredClone(messages));turn++;
+  if(turn===1)return {kind:'tool_calls',calls:[{id:'browser-step-1',name:'browser_execute',arguments:{code:'inspect current page'}}]};
+  return {kind:'final',text:'The browser session expired, so I could not inspect the page.'};
+ }};
+ const result=await runAgent({
+  runId:'run-tool-failure-recovery-context',goal:'Inspect the current page',
+  model,registry,authorizeTool:allow,answerPolicy
+ });
+ const feedback=seen[1].find(message=>message.role==='tool'&&message.toolCallId==='browser-step-1');
+ assert.equal(result.status,'completed');
+ assert.match(JSON.stringify(feedback.content),/BROWSER_SESSION_EXPIRED/);
+ assert.match(JSON.stringify(feedback.content),/Do not blindly repeat/);
+ assert.ok(result.receipts.some(receipt=>receipt.status==='failed'));
+});
