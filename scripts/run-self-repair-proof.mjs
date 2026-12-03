@@ -48,6 +48,7 @@ async function main() {
     maxOutputBytes: 256 * 1024
   });
   const runtime = createNyaNinjaRuntime({ runId });
+  process.stdout.write('SELF_REPAIR_MODEL_START: ' + JSON.stringify({ provider: model.provider, model: model.model, timeoutMs: 300_000, maxAttempts: 3 }) + '\\n');
   const result = await runtime.runRepairAgentLoop({
       goal: [
         'Repair the path-segment validation bug in the supplied JavaScript module.',
