@@ -20,6 +20,25 @@ function fakeStorage() {
     }
   };
 }
+const capabilityProfiles = [
+  { id: 'research', version: '1.0.0', permissions: ['web.read'], maxRisk: 'read' }
+];
+const missionPlan = () => ({
+  schema: 'nyaninja/mission-plan/v1',
+  missionId: 'mission-1',
+  projectId: 'project-1',
+  maxParallelism: 1,
+  tasks: [{
+    id: 'research',
+    goal: 'Inspect the repository',
+    capability: { id: 'research', version: '1.0.0' },
+    risk: 'read',
+    permissions: ['web.read'],
+    dependsOn: [],
+    context: { scope: 'read-only' },
+    resultSchema: 'nyaninja/specialist-result/v1'
+  }]
+});
 const command = (overrides = {}) => ({
   projectId: 'project-1', missionId: 'mission-1', type: 'mission.accepted',
   actor: { kind: 'operator', id: 'commander' }, correlationId: 'correlation-1',
@@ -90,4 +109,84 @@ test('malformed commands and missing idempotency keys fail closed', async () => 
   assert.throws(() => createDurableObjectMissionStore({ storage: {} }), /MISSION_DURABLE_OBJECT_STORAGE_INVALID/);
   await assert.rejects(() => store.append(command({ idempotencyKey: '' })), /MISSION_IDEMPOTENCY_REQUIRED/);
   await assert.rejects(() => store.append(command({ type: 'mission.completed' })), /MISSION_MUST_START_WITH_ACCEPTED/);
+});
+
+test('plan commit is compiled against trusted profiles and execution is digest-bound', async () => {
+  const store = createDurableObjectMissionStore({
+    storage: fakeStorage(),
+    capabilityProfiles
+  });
+  await store.append(command());
+  await store.append(command({
+    type: 'mission.understanding_started',
+    idempotencyKey: 'understanding-1',
+    payload: {}
+  }));
+  const committed = await store.append(command({
+    type: 'mission.plan_committed',
+    idempotencyKey: 'plan-1',
+    payload: { plan: missionPlan() }
+  }));
+  assert.equal(committed.mission.state, 'planned');
+  assert.match(committed.mission.planDigest, /^[a-f0-9]{64}$/);
+  assert.equal(committed.event.payload.compiledPlan.planDigest, committed.mission.planDigest);
+  assert.match(committed.mission.capabilityProfileDigest, /^[a-f0-9]{64}$/);
+
+  await assert.rejects(() => store.append(command({
+    type: 'mission.execution_started',
+    idempotencyKey: 'execution-wrong',
+    payload: { planDigest: 'b'.repeat(64) }
+  })), /MISSION_EXECUTION_PLAN_DIGEST_MISMATCH/);
+  assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 3);
+
+  const started = await store.append(command({
+    type: 'mission.execution_started',
+    idempotencyKey: 'execution-correct',
+    payload: { planDigest: committed.mission.planDigest }
+  }));
+  assert.equal(started.mission.state, 'executing');
+  assert.equal(started.event.seq, 4);
+});
+
+test('plan commit fails closed when trusted capability profiles are not configured', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage() });
+  await store.append(command());
+  await store.append(command({
+    type: 'mission.understanding_started',
+    idempotencyKey: 'understanding-1',
+    payload: {}
+  }));
+  await assert.rejects(() => store.append(command({
+    type: 'mission.plan_committed',
+    idempotencyKey: 'plan-1',
+    payload: { plan: missionPlan() }
+  })), /MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED/);
+  assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 2);
+});
+
+test('plan commit rejects caller-supplied identity and capability escalation', async () => {
+  const store = createDurableObjectMissionStore({
+    storage: fakeStorage(),
+    capabilityProfiles
+  });
+  await store.append(command());
+  await store.append(command({
+    type: 'mission.understanding_started',
+    idempotencyKey: 'understanding-1',
+    payload: {}
+  }));
+  const escalated = missionPlan();
+  escalated.tasks[0].permissions = ['workspace.write'];
+  await assert.rejects(() => store.append(command({
+    type: 'mission.plan_committed',
+    idempotencyKey: 'plan-escalated',
+    payload: { plan: escalated }
+  })), /MISSION_TASK_PERMISSION_ESCALATION/);
+  const wrongIdentity = { ...missionPlan(), projectId: 'attacker-project' };
+  await assert.rejects(() => store.append(command({
+    type: 'mission.plan_committed',
+    idempotencyKey: 'plan-identity',
+    payload: { plan: wrongIdentity }
+  })), /MISSION_PLAN_IDENTITY_MISMATCH/);
+  assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 2);
 });
