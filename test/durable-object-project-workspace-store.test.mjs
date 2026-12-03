@@ -68,3 +68,20 @@ test('deleting a file creates a tombstone but retains its immutable history and 
   assert.equal((await store.listFiles()).length, 0);
   assert.equal((await store.listRevisions()).length, 2);
 });
+
+
+test('a deleted or overwritten file can be recovered from immutable prior versions', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const first = await store.writeFile({ path: 'src/game.js', content: 'const version = 1;', mode: 'create', expectedSha256: null });
+  const second = await store.writeFile({ path: 'src/game.js', content: 'const version = 2;', mode: 'replace', expectedSha256: first.sha256 });
+  const historical = await store.readFileVersion({ path: 'src/game.js', version: 1 });
+  assert.equal(historical.content, 'const version = 1;');
+  const restored = await store.restoreFile({ path: 'src/game.js', version: 1, expectedSha256: second.sha256 });
+  assert.equal(restored.version, 3);
+  assert.equal((await store.readFile({ path: 'src/game.js' })).content, 'const version = 1;');
+  const deleted = await store.deleteFile({ path: 'src/game.js', expectedSha256: restored.sha256 });
+  assert.equal(deleted.deleted, true);
+  const restoredAfterDelete = await store.restoreFile({ path: 'src/game.js', version: 2, expectedSha256: null });
+  assert.equal(restoredAfterDelete.version, 5);
+  assert.equal((await store.readFile({ path: 'src/game.js' })).content, 'const version = 2;');
+});
