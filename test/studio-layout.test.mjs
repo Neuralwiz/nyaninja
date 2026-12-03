@@ -14,6 +14,7 @@ test("Studio has one explicit responsive layout normalization contract", () => {
   assert.match(html, /@media \(max-width: 760px\)/);
   assert.match(html, /@media \(max-width: 420px\)/);
   assert.match(html, /@media \(max-height: 560px\) and \(orientation: landscape\)/);
+  assert.match(html, /@media \(max-height: 620px\)/);
   assert.match(html, /button:focus-visible, input:focus-visible/);
   assert.match(html, /@media \(prefers-reduced-motion: reduce\)/);
 });
