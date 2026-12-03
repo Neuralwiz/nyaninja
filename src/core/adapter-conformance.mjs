@@ -50,16 +50,24 @@ function validPin(value, field) {
  * Run Core-owned conformance probes against an adapter.
  *
  * The adapter supplies operations and self-declared capabilities. It never
- * supplies the probes, evaluator, environment pin, or final capability state.
- * Callers must provide probes and pins from a trusted Core configuration.
+ * supplies the runner/evaluator/environment pins, run identity, probes or final
+ * capability state. Callers must provide these from trusted Core configuration.
+ * The runner pin identifies the expected runner; actual isolation evidence must
+ * still be independently measured and included by the execution proof.
  */
 export async function evaluateAdapterConformance({
-  adapter, probes, evaluator, probeSuite, environment, now = () => new Date()
+  adapter, adapterSource, probes, runner, evaluator, probeSuite, environment, runBinding, now = () => new Date()
 } = {}) {
   const declaration = validateAdapterDeclaration(adapter);
+  const adapterSourcePin = validPin(adapterSource, 'ADAPTER_SOURCE');
+  const runnerPin = validPin(runner, 'RUNNER');
   const evaluatorPin = validPin(evaluator, 'EVALUATOR');
   const suitePin = validPin(probeSuite, 'PROBE_SUITE');
   const environmentPin = validPin(environment, 'ENVIRONMENT');
+  if (!runBinding || typeof runBinding.runId !== 'string' || !ID.test(runBinding.runId) ||
+      typeof runBinding.sourceCommitSha !== 'string' || !/^[a-f0-9]{40}$/.test(runBinding.sourceCommitSha)) {
+    fail('ADAPTER_CONFORMANCE_RUN_BINDING_INVALID');
+  }
   if (!Array.isArray(probes) || probes.length > 128) fail('ADAPTER_CONFORMANCE_PROBES_INVALID');
 
   const probeIds = new Set();
@@ -137,16 +145,19 @@ export async function evaluateAdapterConformance({
   const timestamp = now();
   if (!(timestamp instanceof Date) || !Number.isFinite(timestamp.getTime())) fail('ADAPTER_CONFORMANCE_CLOCK_INVALID');
   const body = {
-    schema: 'nyaninja/adapter-conformance-receipt/v1',
+    schema: 'nyaninja/adapter-conformance-receipt/v2',
     adapter: { id: declaration.adapterId, version: declaration.version },
+    adapterSource: adapterSourcePin,
     declarationSha256: sha256(canonicalJson({
       adapterId: declaration.adapterId, version: declaration.version,
       operations: declaration.operations, capabilities: declaration.capabilities,
       limitations: declaration.limitations
     })),
+    runner: runnerPin,
     evaluator: evaluatorPin,
     probeSuite: suitePin,
     environment: environmentPin,
+    runBinding: Object.freeze({ runId: runBinding.runId, sourceCommitSha: runBinding.sourceCommitSha }),
     observedAt: timestamp.toISOString(),
     capabilities,
     probes: probeReceipts
@@ -156,13 +167,29 @@ export async function evaluateAdapterConformance({
 
 /** Verify receipt integrity and expected trust pins; does not verify a signature. */
 export function verifyAdapterConformanceReceipt(receipt, expected = {}) {
-  if (!receipt || typeof receipt !== 'object' || receipt.schema !== 'nyaninja/adapter-conformance-receipt/v1' ||
-      typeof receipt.receiptSha256 !== 'string' || !SHA256.test(receipt.receiptSha256)) return false;
+  if (!receipt || typeof receipt !== 'object' || receipt.schema !== 'nyaninja/adapter-conformance-receipt/v2' ||
+      !receipt.adapter || typeof receipt.adapter.id !== 'string' || !ID.test(receipt.adapter.id) ||
+      !receipt.adapterSource || typeof receipt.adapterSource.id !== 'string' || !ID.test(receipt.adapterSource.id) || typeof receipt.adapterSource.sha256 !== 'string' || !SHA256.test(receipt.adapterSource.sha256) ||
+      typeof receipt.adapter.version !== 'string' || !receipt.runner || !receipt.evaluator || !receipt.probeSuite || !receipt.environment ||
+      ![receipt.runner, receipt.evaluator, receipt.probeSuite, receipt.environment].every(pin => typeof pin.id === 'string' && ID.test(pin.id) && typeof pin.sha256 === 'string' && SHA256.test(pin.sha256)) ||
+      !Array.isArray(receipt.capabilities) || !Array.isArray(receipt.probes) ||
+      typeof receipt.receiptSha256 !== 'string' || !SHA256.test(receipt.receiptSha256) ||
+      !receipt.runBinding || typeof receipt.runBinding.runId !== 'string' || !ID.test(receipt.runBinding.runId) ||
+      typeof receipt.runBinding.sourceCommitSha !== 'string' || !/^[a-f0-9]{40}$/.test(receipt.runBinding.sourceCommitSha)) return false;
   const { receiptSha256, ...body } = receipt;
   if (sha256(canonicalJson(body)) !== receiptSha256) return false;
   for (const [field, expectedValue] of [
     ['adapterId', expected.adapterId],
     ['adapterVersion', expected.adapterVersion],
+    ['adapterSourceId', expected.adapterSourceId],
+    ['adapterSourceSha256', expected.adapterSourceSha256],
+    ['runnerId', expected.runnerId],
+    ['runnerSha256', expected.runnerSha256],
+    ['probeSuiteId', expected.probeSuiteId],
+    ['environmentId', expected.environmentId],
+    ['runId', expected.runId],
+    ['sourceCommitSha', expected.sourceCommitSha],
+    ['evaluatorId', expected.evaluatorId],
     ['evaluatorSha256', expected.evaluatorSha256],
     ['probeSuiteSha256', expected.probeSuiteSha256],
     ['environmentDigest', expected.environmentDigest]
@@ -170,7 +197,16 @@ export function verifyAdapterConformanceReceipt(receipt, expected = {}) {
     if (expectedValue == null) continue;
     const actual = field === 'adapterId' ? receipt.adapter?.id
       : field === 'adapterVersion' ? receipt.adapter?.version
-        : field === 'evaluatorSha256' ? receipt.evaluator?.sha256
+        : field === 'adapterSourceId' ? receipt.adapterSource?.id
+          : field === 'adapterSourceSha256' ? receipt.adapterSource?.sha256
+        : field === 'runnerId' ? receipt.runner?.id
+      : field === 'runnerSha256' ? receipt.runner?.sha256
+        : field === 'probeSuiteId' ? receipt.probeSuite?.id
+          : field === 'environmentId' ? receipt.environment?.id
+            : field === 'runId' ? receipt.runBinding?.runId
+              : field === 'sourceCommitSha' ? receipt.runBinding?.sourceCommitSha
+        : field === 'evaluatorId' ? receipt.evaluator?.id
+          : field === 'evaluatorSha256' ? receipt.evaluator?.sha256
           : field === 'probeSuiteSha256' ? receipt.probeSuite?.sha256
             : receipt.environment?.sha256;
     if (actual !== expectedValue) return false;

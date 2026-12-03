@@ -14,6 +14,8 @@ import { inspectProofBundle, PROOF_BUNDLE_SCHEMA } from '../src/proof/inspect-bu
 import { canonicalJson } from '../src/core/journal.mjs';
 import { createChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { createRepairEpisode } from '../src/repair/repair-episode.mjs';
+import { createArenaAdapter } from '../src/reality/arena-adapter.mjs';
+import { evaluateAdapterConformance } from '../src/core/adapter-conformance.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -222,6 +224,79 @@ test('proof inspector verifies external signature, evaluator pin and capsule/epi
   assert.equal(result.linkage, 'verified');
   assert.equal(result.baseCapsuleSha256.length, 64);
   assert.equal(result.finalCapsuleSha256.length, 64);
+});
+
+
+test('portable proof manifest binds adapter receipt, runner, evaluator, environment and exact source run', async () => {
+  const bundle = makeBundle();
+  const files = readSafeZip(bundle.archive);
+  const manifest = JSON.parse(files.get('bundle.manifest.json').toString('utf8'));
+  const pins = {
+    runner: { id: 'proof-test-runner-v1', sha256: 'd'.repeat(64) },
+    evaluator: { id: 'core-adapter-evaluator-v1', sha256: 'a'.repeat(64) },
+    probeSuite: { id: 'adapter-probe-suite-v1', sha256: 'e'.repeat(64) },
+    environment: { id: 'linux-bwrap-ci-v1', sha256: 'f'.repeat(64) },
+    runBinding: { runId: 'proof-test-run', sourceCommitSha: 'b'.repeat(40) },
+    adapterSource: { id: 'arena-adapter-source-v1', sha256: '9'.repeat(64) }
+  };
+  const adapter = createArenaAdapter();
+  const receipt = await evaluateAdapterConformance({
+    adapter, ...pins,
+    probes: [{
+      id: 'arena/snapshot-proof-v1',
+      capabilityId: 'runtime.snapshot_restore',
+      run: candidate => {
+        const world = candidate.createWorld({ seed: 17 });
+        return { restored: JSON.stringify(candidate.restore(candidate.snapshot(world))) === JSON.stringify(world) };
+      },
+      assert: evidence => evidence.restored === true
+    }]
+  });
+  files.set('adapter-conformance-receipt.json', Buffer.from(JSON.stringify(receipt)));
+  const payloadEntries = [...files]
+    .filter(([name]) => name !== 'bundle.manifest.json' && name !== 'bundle.signature')
+    .map(([path, bytes]) => ({ path, size: bytes.length, sha256: sha256(bytes) }))
+    .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  manifest.adapterConformance = {
+    status: 'attached', path: 'adapter-conformance-receipt.json',
+    receiptSha256: receipt.receiptSha256, runId: receipt.runBinding.runId,
+    sourceCommitSha: receipt.runBinding.sourceCommitSha,
+    adapterId: receipt.adapter.id, adapterVersion: receipt.adapter.version,
+    adapterSourceId: receipt.adapterSource.id, adapterSourceSha256: receipt.adapterSource.sha256,
+    runnerId: receipt.runner.id, runnerSha256: receipt.runner.sha256,
+    evaluatorId: receipt.evaluator.id, evaluatorSha256: receipt.evaluator.sha256,
+    probeSuiteId: receipt.probeSuite.id, probeSuiteSha256: receipt.probeSuite.sha256,
+    environmentId: receipt.environment.id, environmentSha256: receipt.environment.sha256
+  };
+  manifest.entries = payloadEntries;
+  delete manifest.rootSha256;
+  manifest.rootSha256 = sha256(canonicalJson(manifest));
+  files.set('bundle.manifest.json', Buffer.from(JSON.stringify(manifest)));
+  files.set('bundle.signature', Buffer.from(''));
+  const unsigned = writeProofZip([...files].map(([name, data]) => ({ name, data })));
+  const signed = signProofBundleArchive(unsigned, { keyId: 'test-key', privateKey: bundle.privateKey });
+  const trust = {
+    ...bundle.trust,
+    adapterConformance: {
+      [receipt.adapter.id]: {
+        adapterId: receipt.adapter.id, adapterVersion: receipt.adapter.version,
+        adapterSourceId: pins.adapterSource.id, adapterSourceSha256: pins.adapterSource.sha256,
+        runnerId: pins.runner.id, runnerSha256: pins.runner.sha256,
+        evaluatorId: pins.evaluator.id, evaluatorSha256: pins.evaluator.sha256,
+        probeSuiteId: pins.probeSuite.id, probeSuiteSha256: pins.probeSuite.sha256,
+        environmentId: pins.environment.id, environmentDigest: pins.environment.sha256,
+        runId: pins.runBinding.runId, sourceCommitSha: pins.runBinding.sourceCommitSha
+      }
+    }
+  };
+  assert.equal(inspectProofBundle(signed.archive, trust).adapterConformance, 'verified');
+  assert.throws(() => inspectProofBundle(signed.archive, {
+    ...trust,
+    adapterConformance: {
+      ...trust.adapterConformance,
+      [receipt.adapter.id]: { ...trust.adapterConformance[receipt.adapter.id], runnerSha256: '9'.repeat(64) }
+    }
+  }), /PROOF_ADAPTER_CONFORMANCE_TRUST_PIN_MISMATCH/);
 });
 
 test('proof inspector distinguishes an untrusted evaluator from invalid bytes', () => {

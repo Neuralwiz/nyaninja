@@ -7,6 +7,9 @@ import {
 
 const pin = (id, char) => ({ id, sha256: char.repeat(64) });
 const trusted = {
+  runBinding: { runId: 'conformance-test-run', sourceCommitSha: 'e'.repeat(40) },
+  adapterSource: pin('arena-adapter-source-v1', '9'),
+  runner: pin('core-test-runner-v1', 'd'),
   evaluator: pin('core-capability-evaluator-v1', 'a'),
   probeSuite: pin('core-adapter-probes-v1', 'b'),
   environment: pin('node22-linux-ci', 'c')
@@ -70,7 +73,7 @@ test('Core-owned conformance probes verify arena capabilities and preserve unsup
     ]
   });
 
-  assert.equal(receipt.schema, 'nyaninja/adapter-conformance-receipt/v1');
+  assert.equal(receipt.schema, 'nyaninja/adapter-conformance-receipt/v2');
   assert.equal(receipt.capabilities.find(x => x.id === 'runtime.snapshot_restore').status, 'conformance_verified');
   assert.equal(receipt.capabilities.find(x => x.id === 'runtime.deterministic_replay').status, 'conformance_verified');
   assert.equal(receipt.capabilities.find(x => x.id === 'runtime.seeded_randomness').status, 'declared');
@@ -79,7 +82,14 @@ test('Core-owned conformance probes verify arena capabilities and preserve unsup
   assert.equal(verifyAdapterConformanceReceipt(receipt, {
     adapterId: 'nyaninja/discrete-oil-arena',
     adapterVersion: '1.0.0',
+    runnerId: trusted.runner.id,
+    runnerSha256: trusted.runner.sha256,
+    probeSuiteId: trusted.probeSuite.id,
+    environmentId: trusted.environment.id,
+    evaluatorId: trusted.evaluator.id,
     evaluatorSha256: trusted.evaluator.sha256,
+    runId: trusted.runBinding.runId,
+    sourceCommitSha: trusted.runBinding.sourceCommitSha,
     probeSuiteSha256: trusted.probeSuite.sha256,
     environmentDigest: trusted.environment.sha256
   }), true);
@@ -166,7 +176,7 @@ test('probe errors and unsafe evidence downgrade capabilities to inconclusive', 
   assert.match(unsafeArray.probes[0].reason, /ACCESSOR/);
 });
 
-test('conformance receipts are tamper-evident and bind evaluator, suite and environment pins', async () => {
+test('conformance receipts are tamper-evident and bind runner, evaluator, suite, environment and run identity', async () => {
   const receipt = await evaluateAdapterConformance({
     adapter: httpFixture(), ...trusted,
     probes: [{
@@ -177,6 +187,8 @@ test('conformance receipts are tamper-evident and bind evaluator, suite and envi
   });
   assert.equal(verifyAdapterConformanceReceipt(receipt), true);
   assert.equal(verifyAdapterConformanceReceipt(receipt, { evaluatorSha256: 'd'.repeat(64) }), false);
+  assert.equal(verifyAdapterConformanceReceipt(receipt, { runnerSha256: 'f'.repeat(64) }), false);
+  assert.equal(verifyAdapterConformanceReceipt(receipt, { sourceCommitSha: 'f'.repeat(40) }), false);
   assert.equal(verifyAdapterConformanceReceipt({ ...receipt, environment: { ...receipt.environment, sha256: 'e'.repeat(64) } }), false);
   assert.equal(verifyAdapterConformanceReceipt({ ...receipt, capabilities: [] }), false);
 });

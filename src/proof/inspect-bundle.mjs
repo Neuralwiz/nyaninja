@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { canonicalJson } from '../core/journal.mjs';
 import { verifyChangeCapsule } from '../repair/change-capsule.mjs';
 import { readSafeZip } from './zip-reader.mjs';
+import { verifyAdapterConformanceReceipt } from '../core/adapter-conformance.mjs';
 
 export const PROOF_BUNDLE_SCHEMA = 'nyaninja/proof-bundle/v1';
 export const PROOF_BUNDLE_EXIT = Object.freeze({ VERIFIED: 0, INVALID: 2, UNTRUSTED_EVALUATOR: 3, INCOMPLETE: 4, FAILED: 5, UNTRUSTED_SIGNATURE: 6, UNSUPPORTED: 7, UNTRUSTED_VERIFIER: 8 });
@@ -79,6 +80,31 @@ export function inspectProofBundle(input, trust = {}) {
   const episodesFile = parseJson(files.get('repair-episodes.json') ?? Buffer.alloc(0), 'PROOF_EPISODES_JSON_INVALID');
   const journalFile = parseJson(files.get('run-journal.json') ?? Buffer.alloc(0), 'PROOF_JOURNAL_JSON_INVALID');
   const verifierManifest = parseJson(files.get('verifier-manifest.json') ?? Buffer.alloc(0), 'PROOF_VERIFIER_MANIFEST_INVALID');
+  const adapterDescriptor = manifest.adapterConformance ?? { status: 'not_run' };
+  let adapterConformanceStatus = 'not_run';
+  if (adapterDescriptor.status === 'attached') {
+    const receiptBytes = files.get('adapter-conformance-receipt.json');
+    if (adapterDescriptor.path !== 'adapter-conformance-receipt.json' || !receiptBytes) fail('PROOF_ADAPTER_CONFORMANCE_PAYLOAD_MISSING');
+    const receipt = parseJson(receiptBytes, 'PROOF_ADAPTER_CONFORMANCE_JSON_INVALID');
+    const pins = trust.adapterConformance?.[receipt.adapter?.id];
+    if (!pins || ['adapterId','adapterVersion','adapterSourceId','adapterSourceSha256','runnerId','runnerSha256','evaluatorId','evaluatorSha256','probeSuiteId','probeSuiteSha256','environmentId','environmentDigest'].some(key => typeof pins[key] !== 'string') ||
+        adapterDescriptor.adapterId !== receipt.adapter?.id || adapterDescriptor.adapterVersion !== receipt.adapter?.version ||
+        adapterDescriptor.adapterSourceId !== receipt.adapterSource?.id || adapterDescriptor.adapterSourceSha256 !== receipt.adapterSource?.sha256 ||
+        adapterDescriptor.runnerId !== receipt.runner?.id || adapterDescriptor.runnerSha256 !== receipt.runner?.sha256 ||
+        adapterDescriptor.evaluatorId !== receipt.evaluator?.id || adapterDescriptor.evaluatorSha256 !== receipt.evaluator?.sha256 ||
+        adapterDescriptor.probeSuiteId !== receipt.probeSuite?.id || adapterDescriptor.probeSuiteSha256 !== receipt.probeSuite?.sha256 ||
+        adapterDescriptor.environmentId !== receipt.environment?.id || adapterDescriptor.environmentSha256 !== receipt.environment?.sha256 ||
+        adapterDescriptor.receiptSha256 !== receipt.receiptSha256 ||
+        adapterDescriptor.runId !== candidate.runId || adapterDescriptor.sourceCommitSha !== candidate.sourceCommitSha ||
+        receipt.runBinding?.runId !== candidate.runId || receipt.runBinding?.sourceCommitSha !== candidate.sourceCommitSha) fail('PROOF_ADAPTER_CONFORMANCE_MANIFEST_BINDING_INVALID');
+    if (!verifyAdapterConformanceReceipt(receipt, pins)) fail('PROOF_ADAPTER_CONFORMANCE_TRUST_PIN_MISMATCH', 'UNTRUSTED_VERIFIER');
+    const required = receipt.capabilities.filter(item => item.declaredStatus !== 'unsupported');
+    if (!required.length || required.some(item => item.status !== 'conformance_verified')) {
+      const failed = required.some(item => item.status === 'conformance_failed');
+      fail('PROOF_ADAPTER_CONFORMANCE_' + (failed ? 'FAILED' : 'INCOMPLETE'), failed ? 'FAILED' : 'INCOMPLETE');
+    }
+    adapterConformanceStatus = 'verified';
+  } else if (adapterDescriptor.status !== 'not_run') fail('PROOF_ADAPTER_CONFORMANCE_STATUS_INVALID');
 
   if (candidate.schema !== 'nyaninja/self-repair-proof-candidate/v2' || !digestPattern.test(candidate.proofSha256 ?? '') ||
       candidate.sourceCommitSha !== manifest.sourceCommitSha || !candidate.baseline || !candidate.candidate) fail('PROOF_CANDIDATE_SCHEMA_INVALID');
@@ -212,7 +238,8 @@ export function inspectProofBundle(input, trust = {}) {
     repairEpisodeCount: episodes.size,
     journalEntries: journalFile.entries.length,
     journalTip,
-    payloadCount: entries.length
+    payloadCount: entries.length,
+    adapterConformance: adapterConformanceStatus
   };
 }
 
@@ -223,6 +250,7 @@ export async function readTrustConfig(path) {
   let config;
   try { config = JSON.parse(bytes.toString('utf8')); } catch { fail('PROOF_TRUST_CONFIG_INVALID', 'UNTRUSTED_SIGNATURE'); }
   if (config.schema !== 'nyaninja/trust-config/v1' || !config.signatureKeys || typeof config.signatureKeys !== 'object' ||
-      !config.evaluators || typeof config.evaluators !== 'object' || !config.verifiers || typeof config.verifiers !== 'object') fail('PROOF_TRUST_CONFIG_INVALID', 'UNTRUSTED_SIGNATURE');
+      !config.evaluators || typeof config.evaluators !== 'object' || !config.verifiers || typeof config.verifiers !== 'object' ||
+      (config.adapterConformance != null && (typeof config.adapterConformance !== 'object' || Array.isArray(config.adapterConformance)))) fail('PROOF_TRUST_CONFIG_INVALID', 'UNTRUSTED_SIGNATURE');
   return config;
 }
