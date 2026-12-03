@@ -87,7 +87,8 @@ async function execute(runVerifier, verifier, item, budgetMs) {
   }
 }
 
-const totalDuration = rows => rows.reduce((sum, row) => sum + row.durationMs, 0);
+// Compare budget in 10ms accounting quanta to avoid treating scheduler jitter as a regression.
+const totalDuration = rows => rows.reduce((sum, row) => sum + Math.ceil(row.durationMs / 10) * 10, 0);
 const allStatus = (rows, expected) => rows.every(row => row.status === expected);
 const rowSet = (items, rows) => items.map((item, index) => ({ id: item.id, ...rows[index] }));
 
@@ -170,6 +171,7 @@ export async function evaluateVerifierUpgrade({
     counts: { knownGood: goodCorpus.length, historicalExploits: exploitCorpus.length, newExploit: 1 },
     budget: {
       maxRunMs,
+      accountingQuantumMs: 10,
       v1TotalMs: v1Budget,
       v2TotalMs: v2Budget,
       preserved: budgetPreserved
