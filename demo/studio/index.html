@@ -97,27 +97,79 @@
 @keyframes chatIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
 @keyframes statusPulse{50%{opacity:.35;transform:scale(.8)}}
 @media(max-width:700px){.chat-log{max-height:32vh}.chat-message{font-size:11px}.chat-tools{padding-left:10px}}
+
+/* NyaNinja — minimal ninja identity */
+html,body,.studio{background:#08090c}
+.scene{display:grid;place-items:center;background:radial-gradient(ellipse at 50% 46%,#17151a 0%,#101015 33%,#0a0b0f 68%,#07080b 100%)}
+.scene:before{content:"";position:absolute;inset:0;background:radial-gradient(ellipse at 50% 48%,rgba(198,117,78,.10),transparent 34%),linear-gradient(180deg,rgba(0,0,0,.08),transparent 45%,rgba(0,0,0,.2));pointer-events:none}
+.scene:after{content:"";position:absolute;inset:0;opacity:.35;background:linear-gradient(90deg,transparent 49.95%,rgba(255,255,255,.018) 50%,transparent 50.05%);pointer-events:none}
+.ambient-orbit{position:absolute;left:50%;top:43%;width:min(62vw,650px);aspect-ratio:1;border:1px solid rgba(218,151,115,.07);border-radius:50%;transform:translate(-50%,-50%);pointer-events:none}
+.orbit-two{width:min(48vw,500px);border-color:rgba(255,255,255,.035)}
+.identity{position:absolute;left:50%;top:43%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;text-align:center;width:min(90vw,540px);z-index:2}
+.ninja-emblem{width:clamp(150px,22vw,230px);filter:drop-shadow(0 18px 55px rgba(0,0,0,.55)) drop-shadow(0 0 42px rgba(213,138,98,.12));animation:emblem-arrive .9s cubic-bezier(.2,.8,.2,1) both}
+.ninja-emblem svg{display:block;width:100%;height:auto}
+.identity-name{margin-top:24px;color:#f0ece8;font-size:12px;font-weight:600;letter-spacing:.42em;padding-left:.42em}
+.identity-caption{margin-top:10px;color:#77757b;font-size:11px;letter-spacing:.06em;font-weight:400}
+@keyframes emblem-arrive{from{opacity:0;transform:translateY(12px) scale(.96)}to{opacity:1;transform:translateY(0) scale(1)}}
+.whisper,.demo-tag,.room-nav,.takeover,.room-view{display:none!important}
+.operator{bottom:30px;width:min(650px,calc(100vw - 32px))}
+.prompt-shell{border:1px solid rgba(255,255,255,.10);border-radius:17px;background:rgba(15,15,19,.78);backdrop-filter:blur(30px) saturate(115%);box-shadow:0 20px 70px rgba(0,0,0,.38),inset 0 1px rgba(255,255,255,.035)}
+.prompt-meta{padding:10px 15px 0;font-size:8px;letter-spacing:.17em;color:#89858a}
+.operator-mark{color:#aaa2a0}.pulse{background:#d58a62;box-shadow:0 0 9px rgba(213,138,98,.7)}
+.prompt-row{padding:7px 10px 10px;gap:10px}
+.prompt-row>span{display:none}
+.prompt-row input{font-size:13px;padding:10px 7px}
+.prompt-row input::placeholder{color:#77747a}
+.send{width:36px;height:36px;padding:0;border-radius:11px;font-size:0;position:relative;background:#d58b68}
+.send:after{content:"↗";font-size:17px;color:#17100d}
+.send:hover{background:#e5a181}
+.chat-tools{padding:0 14px 9px}
+.chat-tool{padding:5px 8px;border-color:rgba(255,255,255,.1);background:transparent;color:#888;font-size:8px;letter-spacing:.06em}
+.chat-tool:hover{color:#e5b092;border-color:#d58b6866}
+.chat-log{max-height:34vh;background:rgba(10,10,13,.94);border-color:rgba(255,255,255,.1)}
+.chat-message{font-size:12px}
+#commandForm.busy .send{opacity:.55}
+@media(max-width:700px){
+ .identity{top:39%}.ninja-emblem{width:160px}.identity-name{margin-top:19px}
+ .operator{bottom:14px;width:calc(100vw - 22px)}
+ .prompt-meta{padding-top:9px}
+ .chat-log{max-height:31vh}
+ .ambient-orbit{width:88vw;top:40%}.orbit-two{width:68vw}
+}
+@media(prefers-reduced-motion:reduce){.ninja-emblem{animation:none}}
 </style>
 </head>
 <body>
 <main class="studio" id="studio">
-<section class="scene" id="gameRoom" aria-label="Fullscreen game preview">
-<div class="stars"></div><div class="moon"></div><div class="mountain back"></div><div class="mountain"></div>
-<svg class="castle" viewBox="0 0 800 430" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
-<defs><linearGradient id="stone" x2="1" y2="1"><stop stop-color="#57404a"/><stop offset=".5" stop-color="#241d29"/><stop offset="1" stop-color="#100f17"/></linearGradient><linearGradient id="window" x2="0" y2="1"><stop stop-color="#ffb16d"/><stop offset="1" stop-color="#7a3025"/></linearGradient></defs>
-<g fill="url(#stone)" stroke="#09090d" stroke-width="5"><path d="M95 430V180h90V80l48 35 48-35v350z"/><path d="M520 430V140h85V45l48 42 48-42v385z"/><path d="M210 430V230h380V430z"/><path d="M300 430V170h190v260z"/><path d="M360 430V90h70v340z"/></g>
-<g fill="#0c0b11" stroke="#0a090e" stroke-width="4"><path d="M130 430V205q30-55 60 0v225z"/><path d="M555 430V170q30-55 60 0v260z"/><path d="M350 430V300q50-95 100 0v130z"/></g>
-<g fill="url(#window)"><path d="M150 225v-30q20-35 40 0v30z"/><path d="M575 190v-30q20-35 40 0v30z"/><path d="M380 210v-45q20-40 40 0v45z"/></g>
-<g fill="#17131a" stroke="#09090d" stroke-width="4"><path d="M85 180l55-85 55 85z"/><path d="M510 140l55-85 55 85z"/><path d="M295 170l100-105 100 105z"/></g>
-<g stroke="#d77b4b" stroke-width="3" opacity=".4"><path d="M95 180h190M520 140h200M300 170h190"/></g></svg>
-<div class="ground"></div><div class="path"></div><div class="flame a"></div><div class="flame b"></div>
-<div class="boss" aria-label="Ashen King boss"></div><div class="hero"><div class="blade"></div></div>
-<div class="hud"><div class="topline"><div class="brand"><div class="sigil">N</div> NYANINJA <span style="color:#777">/ STUDIO</span></div><div class="telemetry"><i></i> LIVE PREVIEW <span style="color:#777;margin-left:10px">60 FPS</span></div></div>
-<div class="chapter"><div class="eyebrow">CHAPTER IV · THE HOLLOW CROWN</div><h1>Ashen<br>Kingdom</h1><p>The last light is fading beyond the black citadel. Something ancient is waiting beneath the throne.</p></div>
-<div class="gamehint"><span>W A S D</span> MOVE <span>SPACE</span> DODGE <span>F</span> INTERACT</div></div>
+<section class="scene" id="gameRoom" aria-label="NyaNinja home">
+  <div class="ambient-orbit orbit-one"></div><div class="ambient-orbit orbit-two"></div>
+  <div class="identity">
+    <div class="ninja-emblem" aria-label="NyaNinja emblem">
+      <svg viewBox="0 0 240 240" role="img" aria-label="Ninja mask">
+        <defs>
+          <linearGradient id="maskMetal" x1="35" y1="25" x2="205" y2="215" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#f0c7a8"/><stop offset=".48" stop-color="#d58a62"/><stop offset="1" stop-color="#754537"/>
+          </linearGradient>
+          <linearGradient id="maskShade" x1="120" y1="42" x2="120" y2="206" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#252329"/><stop offset="1" stop-color="#0b0b10"/>
+          </linearGradient>
+        </defs>
+        <path d="M120 18 204 55 194 147Q184 190 120 222 56 190 46 147L36 55Z" fill="url(#maskShade)" stroke="url(#maskMetal)" stroke-width="3"/>
+        <path d="M48 61 120 30 192 61 181 137Q173 175 120 204 67 175 59 137Z" fill="#17171d" stroke="#d58a62" stroke-opacity=".5" stroke-width="1.5"/>
+        <path d="M56 94Q84 73 120 86 156 73 184 94L174 132Q148 119 120 128 92 119 66 132Z" fill="url(#maskMetal)" opacity=".95"/>
+        <path d="M69 105Q91 91 111 105L101 116Q85 111 69 119Z" fill="#090a0e"/>
+        <path d="M171 105Q149 91 129 105L139 116Q155 111 171 119Z" fill="#090a0e"/>
+        <path d="M120 128 105 165 120 177 135 165Z" fill="#0b0b10" stroke="#d58a62" stroke-opacity=".65" stroke-width="1.5"/>
+        <path d="M78 157Q120 181 162 157" fill="none" stroke="#d58a62" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/>
+        <path d="M36 55 20 72M204 55l16 17" stroke="#e4b18f" stroke-opacity=".65" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    </div>
+    <div class="identity-name">NYANINJA</div>
+    <div class="identity-caption">Think clearly. Build relentlessly.</div>
+  </div>
 </section>
-<div class="whisper" id="whisper">ASHEN KINGDOM / GAME ROOM · MISSION #042</div>
-<div class="demo-tag">INTERACTIVE CONCEPT · SIMULATED GAME + EVIDENCE DATA</div>
+
+
 <section class="room-view" id="realityRoom">
 <div class="room-title">ROOM 03 / REALITY INSPECTOR</div><h2>See what actually happened.</h2><p class="room-sub">Mission #042 · Boss collision investigation · Demonstration evidence, not a verified runtime capture.</p>
 <div class="reality-grid"><div class="panel"><div class="panel-label">Spatial X-Ray / Tick 142</div><div class="xray"><div class="hitbox"></div><div class="vector"></div></div><div class="timeline"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div><div class="stat"><span>FRAME POSITION</span><strong>142 / 240</strong></div></div>
@@ -127,9 +179,9 @@
 <div class="codebox"><div class="dim">src/game/combat/boss-attack.ts</div><br><span class="dim">@@ attack collision window @@</span><br><span class="del">- const hitbox = player.position.clone();</span><span class="del">- hitbox.x += facing * 42;</span><span class="add">+ const hitbox = attack.origin.clone();</span><span class="add">+ hitbox.x += facing * attack.reach;</span><span class="add">+ hitbox.y += attack.verticalOffset;</span><br><span class="dim">// candidate intent: bind hitbox to attack origin</span><br><span class="dim">// status: illustrative only · not applied</span></div>
 <div class="room-actions"><button class="ghost" data-command="show reality">Open reality inspector</button><button class="ghost" data-command="show game">Back to game</button></div></section>
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
-<div class="room-nav" id="roomNav"><button class="active" data-room="game">GAME</button><button data-room="reality">REALITY</button><button data-room="code">CODE</button><button data-room="world">WORLD</button></div>
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> OPERATOR <span style="color:#777">· GROK 4.7</span></span><span>PROJECT / ASHEN KINGDOM</span></div><div class="chat-log" id="chatLog" aria-live="polite"></div><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><div class="chat-tools"><button class="chat-tool" type="button" id="attachScreenshot">＋ SCREENSHOT</button><input id="screenshotInput" type="file" accept="image/png,image/jpeg,image/webp" hidden><label class="chat-tool active"><input id="webSearchToggle" type="checkbox" checked> WEB SEARCH · AUTO</label><span style="margin-left:auto;color:#777;font:8px var(--mono)">IMAGE UNDERSTANDING</span></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja anything… or describe a game to build"><button class="send" type="submit">Run ↗</button></form><div class="prompt-foot"><span><b>⌘ K</b> COMMAND · <b>ESC</b> DISMISS · <b>CLICK GAME</b> TAKE OVER</span><span>ONE OPERATOR · ONE CONTEXT</span></div></div></div>
-<button class="takeover" id="takeover">↗ TAKE CONTROL</button><div class="toast" id="toast"></div>
+
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> READY</span></div><div class="chat-log" id="chatLog" aria-live="polite"></div><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><div class="chat-tools"><button class="chat-tool" type="button" id="attachScreenshot" aria-label="Attach screenshot">＋ Screenshot</button><input id="screenshotInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja anything… or describe a game to build"><button class="send" type="submit">Run ↗</button></form></div></div>
+<div class="toast" id="toast"></div>
 </main>
 <script>
 const $=s=>document.querySelector(s), rooms=["game","reality","code","world"];let room="game",docked=false,timer;
