@@ -49,7 +49,7 @@ async function main() {
     response.setHeader('cache-control', 'no-store');
     if (url.pathname === '/') {
       response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      response.end(html);
+      response.end(url.searchParams.get('candidate') === 'fixed' ? html.replace('/game.js', '/game.js?candidate=fixed') : html);
       return;
     }
     if (url.pathname === '/game.js') {
@@ -120,12 +120,15 @@ async function main() {
     }));
     if (!contract.present || !contract.methods) throw new Error('BROWSER_GAME_RUNTIME_CONTRACT_MISSING');
     await page.evaluate(() => window.__NINJA_GAME__.reset(17));
-    await page.evaluate(() => window.addEventListener('ninja:game-state', event => {
-      trace.push(event.detail);
-    }));
+    await page.evaluate(() => {
+      window.__NINJA_TRACE__ = [];
+      window.addEventListener('ninja:game-state', event => window.__NINJA_TRACE__.push(event.detail));
+    });
     await page.keyboard.press('Space');
     await page.keyboard.press('Space');
-    const state = await page.evaluate(() => window.__NINJA_GAME__.getState());
+    const observed = await page.evaluate(() => ({ state: window.__NINJA_GAME__.getState(), trace: window.__NINJA_TRACE__ }));
+    const state = observed.state;
+    const trace = observed.trace;
     const interceptedInputs = await page.evaluate(() => window.__NINJA_MUTANT_INPUTS__ ?? 0);
     const replay = {
       seed: 17,
