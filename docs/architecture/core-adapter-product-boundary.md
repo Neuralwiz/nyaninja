@@ -77,5 +77,7 @@ The current \`createArenaAdapter()\` is a deterministic toy-world adapter. It no
 - [ ] Bind adapter source/version/capability-conformance/environment digests into portable Proof Protocol receipts.
 - [ ] Add a real browser adapter and a real project build/test adapter behind the same contract.
 - [ ] Demonstrate two unrelated product types using the same Core without domain imports in Core.
-- [ ] Add tenant/project isolation and opt-in cross-project learning before external customer use.
+- [x] Pattern Engine records are tenant-scoped; legacy unscoped records hydrate only into the internal Studio scope, and cross-tenant retrieval is blocked.
+- [x] Pattern promotion eligibility defaults to `private_only`; non-private promotion requires an injected Core authorizer, and `global_verified` additionally requires independent proof.
+- [ ] Implement a separately governed, explicitly opted-in cross-tenant pattern export path; `global_verified` is currently promotion metadata, not automatic global distribution.
 - [ ] Package the external verifier only after offline proof verification and independent replay are complete.
