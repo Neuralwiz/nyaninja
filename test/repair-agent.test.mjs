@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, symlink, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -402,6 +402,26 @@ test('repair agent never exposes credential files to the model snapshot', async 
       projectRoot: root,
       inspectPaths: ['config/credentials.json'],
       workspacePaths: ['config/credentials.json'],
+      writablePaths: ['src'],
+      evaluator: { id: 'e', sha256: sha('e') },
+      model: { propose: async () => ({ candidates: [] }) },
+      executor: { evaluate: async () => ({}) }
+    }), /REPAIR_SENSITIVE_PATH_DENIED/);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('repair snapshot rejects an innocuous symlink alias to a secret inside the project', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-secret-symlink-test-'));
+  try {
+    await mkdir(join(root, 'config'), { recursive: true });
+    await writeFile(join(root, '.env'), 'TOKEN=must-not-be-read');
+    await symlink(join(root, '.env'), join(root, 'config', 'public-settings.json'));
+    await assert.rejects(runRepairAgent({
+      goal: 'Inspect project configuration safely',
+      projectRoot: root,
+      inspectPaths: ['config/public-settings.json'],
+      workspacePaths: ['config/public-settings.json'],
       writablePaths: ['src'],
       evaluator: { id: 'e', sha256: sha('e') },
       model: { propose: async () => ({ candidates: [] }) },
