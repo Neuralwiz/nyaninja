@@ -73,7 +73,7 @@ export function inspectPng(bytes, expectedWidth = 1600, expectedHeight = 900) {
   return { format: 'image/png', width, height, byteLength: bytes.length, sha256: sha256(bytes) };
 }
 
-function run(command, args, { cwd, timeoutMs = 30_000, maxOutputBytes = 512 * 1024 } = {}) {
+function run(command, args, { cwd, timeoutMs = 30_000, maxOutputBytes = 512 * 1024, extraEnv = {} } = {}) {
   return new Promise((resolvePromise, reject) => {
     let stdout = '', stderr = '', settled = false, timer;
     const child = spawn(command, args, {
@@ -84,7 +84,8 @@ function run(command, args, { cwd, timeoutMs = 30_000, maxOutputBytes = 512 * 10
         TMPDIR: '/tmp',
         LANG: 'C.UTF-8',
         LC_ALL: 'C.UTF-8',
-        XDG_RUNTIME_DIR: '/tmp'
+        XDG_RUNTIME_DIR: '/tmp',
+        ...(extraEnv.LIBGL_ALWAYS_SOFTWARE === '1' ? { LIBGL_ALWAYS_SOFTWARE: '1' } : {})
       },
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: process.platform !== 'win32'
@@ -160,8 +161,8 @@ export async function runVowrotReferenceProof({
 
   const captures = {};
   for (const name of ['shot', 'boss-shot', 'map']) {
-    const result = await run(xvfbRun, ['-a', godotBin, '--audio-driver', 'Dummy', '--path', godotProject, '--', '--' + name], {
-      cwd: projectDir, timeoutMs: 45_000
+    const result = await run(xvfbRun, ['-a', '-s', '-screen 0 1920x1080x24', godotBin, '--rendering-method', 'gl_compatibility', '--audio-driver', 'Dummy', '--path', godotProject, '--', '--' + name], {
+      cwd: projectDir, timeoutMs: 45_000, extraEnv: { LIBGL_ALWAYS_SOFTWARE: '1' }
     });
     const file = join(projectDir, 'tools/pipeline/out', name === 'shot' ? 'ingame.png' : name === 'boss-shot' ? 'boss.png' : 'zone.png');
     const bytes = await readFile(file);
