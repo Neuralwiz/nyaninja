@@ -271,7 +271,8 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
       if (typeof authorizePromotion !== 'function') throw new Error('PATTERN_PROMOTION_AUTHORIZER_REQUIRED');
       const latestOutcome = (outcomes.get(patternId) ?? []).at(-1) ?? null;
       if (eligibility === 'global_verified' &&
-          (latestOutcome?.outcome !== 'proven_in_scope' || latestOutcome.independentVerifier !== true || !latestOutcome.proofDigest)) {
+          (latestOutcome?.outcome !== 'proven_in_scope' || latestOutcome.scope !== 'global' ||
+           latestOutcome.independentVerifier !== true || !latestOutcome.proofDigest)) {
         throw new Error('PATTERN_GLOBAL_PROMOTION_PROOF_REQUIRED');
       }
       let authorization;
