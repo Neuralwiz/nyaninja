@@ -353,3 +353,53 @@ test('missing Durable Object receipt signing key is surfaced as unavailable', as
   assert.equal(result.status, 503);
   assert.equal(result.body.error, 'RUNNER_RECEIPT_SIGNING_KEY_INVALID');
 });
+
+
+test('public chat forwards bounded conversation to xAI and returns only model text', async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, init) => {
+    captured = { url, init, body: JSON.parse(init.body) };
+    return new Response(JSON.stringify({
+      model: 'grok-4.7',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'Hello from Grok.' }] }]
+    }), { status: 200, headers: { 'content-type': 'application/json' } });
+  };
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.71' },
+      body: JSON.stringify({
+        message: 'Hello',
+        history: [{ role: 'user', content: 'Earlier question' }, { role: 'assistant', content: 'Earlier answer' }]
+      })
+    });
+    const result = await parsed(await handleRepairControlRequest(req, chatEnv));
+    assert.equal(result.status, 200);
+    assert.equal(result.body.answer, 'Hello from Grok.');
+    assert.equal(captured.url, 'https://api.x.ai/v1/responses');
+    assert.equal(captured.init.headers.authorization, 'Bearer xai-test-secret');
+    assert.equal(captured.body.model, 'grok-4.7');
+    assert.equal(captured.body.max_output_tokens, 300);
+    assert.equal(captured.body.store, false);
+    assert.equal(captured.body.input.at(-1).content, 'Hello');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('public chat rejects cross-origin requests and invalid messages before model calls', async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error('must not call'); };
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
+    const crossOrigin = new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { origin: 'https://attacker.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'hello' })
+    });
+    assert.equal((await parsed(await handleRepairControlRequest(crossOrigin, chatEnv))).status, 403);
+    const invalid = request('/api/chat', { body: { message: '   ' } });
+    assert.equal((await parsed(await handleRepairControlRequest(invalid, chatEnv))).status, 400);
+    assert.equal(called, false);
+  } finally { globalThis.fetch = originalFetch; }
+});
