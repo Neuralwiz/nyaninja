@@ -222,3 +222,11 @@ test('terminal stdout and stderr are returned to the owner as safe live chat out
   assert.match(ui, /function renderTerminalOutput/);
   assert.match(ui, /onTerminalOutput:payload=>renderTerminalOutput/);
 });
+
+
+test('production deploy-tag smoke receives full git history to identify the latest deployable commit', async () => {
+  const workflow = await read('../.github/workflows/ci.yml');
+  const smoke = await read('../scripts/smoke-production-worker.mjs');
+  assert.match(workflow, /uses: actions\/checkout@v4\s+with:\s+fetch-depth: 0/);
+  assert.match(smoke, /DEPLOYABLE_COMMIT_NOT_FOUND_IN_CHECKOUT_HISTORY/);
+});

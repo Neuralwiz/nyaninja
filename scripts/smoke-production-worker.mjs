@@ -14,6 +14,9 @@ const deployablePaths = [
 const expectedCommit = execFileSync("git", [
   "log", "-1", "--format=%H", "HEAD", "--", ...deployablePaths
 ], { encoding: "utf8" }).trim();
+if (!/^[a-f0-9]{40}$/.test(expectedCommit)) {
+  throw new Error("DEPLOYABLE_COMMIT_NOT_FOUND_IN_CHECKOUT_HISTORY");
+}
 const commitSeconds = Number(execFileSync("git", [
   "log", "-1", "--format=%ct", "HEAD", "--", ...deployablePaths
 ], { encoding: "utf8" }).trim());
