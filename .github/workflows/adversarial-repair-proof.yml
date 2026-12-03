@@ -25,22 +25,53 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      # Cache only trusted main-branch runs. The cache contains the Ollama runtime and
+      # model weights, never project source, credentials, or generated repair artifacts.
+      - name: Restore Ollama runtime and Qwen model cache
+        id: ollama-cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /usr/local/ollama
+            /usr/local/lib/ollama
+            /usr/local/bin/ollama
+            ~/.ollama/models
+          key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-7b-v1
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: "22.16.0"
 
       - name: Install Bubblewrap
+        timeout-minutes: 8
         run: |
+          started=$(date +%s)
           sudo apt-get update
           sudo apt-get install -y bubblewrap
+          echo "BUBBLEWRAP_SETUP_SECONDS=$(( $(date +%s) - started ))"
 
-      - name: Install and start Ollama
+      - name: Install Ollama only when cache is unavailable
+        timeout-minutes: 10
         run: |
-          curl -fsSL https://ollama.com/install.sh | sh
+          started=$(date +%s)
+          if command -v ollama >/dev/null 2>&1 && ollama --version >/dev/null 2>&1; then
+            echo "Ollama runtime restored from cache: $(ollama --version)"
+          else
+            echo "Ollama runtime cache miss; installing runtime"
+            curl -fsSL https://ollama.com/install.sh | sh
+          fi
+          echo "OLLAMA_RUNTIME_SETUP_SECONDS=$(( $(date +%s) - started ))"
+
+      - name: Start Ollama
+        timeout-minutes: 3
+        run: |
+          started=$(date +%s)
           OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve >/tmp/ollama.log 2>&1 &
           for attempt in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+              echo "OLLAMA_START_SECONDS=$(( $(date +%s) - started ))"
               exit 0
             fi
             sleep 2
@@ -48,16 +79,54 @@ jobs:
           cat /tmp/ollama.log
           exit 1
 
-      - name: Pull coding model
+      - name: Pull coding model only when absent
+        id: qwen-model
+        timeout-minutes: 10
         env:
           OLLAMA_MODEL: qwen2.5-coder:7b
-        run: ollama pull "$OLLAMA_MODEL"
+        run: |
+          started=$(date +%s)
+          if ollama show "$OLLAMA_MODEL" >/dev/null 2>&1; then
+            echo "Qwen model restored from cache: $OLLAMA_MODEL"
+            echo "cache_hit=true" >> "$GITHUB_OUTPUT"
+          else
+            ollama pull "$OLLAMA_MODEL"
+            echo "cache_hit=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "QWEN_MODEL_SETUP_SECONDS=$(( $(date +%s) - started ))"
+
+      - name: Save Ollama runtime and Qwen model cache
+        if: github.ref == 'refs/heads/main' && steps.ollama-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            /usr/local/ollama
+            /usr/local/lib/ollama
+            /usr/local/bin/ollama
+            ~/.ollama/models
+          key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-7b-v1
 
       - name: Generate exploit-driven repair candidate
+        timeout-minutes: 8
         env:
           OLLAMA_MODEL: qwen2.5-coder:7b
           OLLAMA_BASE_URL: http://127.0.0.1:11434
-        run: npm run repair:adversarial-proof
+        run: |
+          started=$(date +%s)
+          set +e
+          npm run repair:adversarial-proof 2>&1 | tee /tmp/nyaninja-qwen-generation.log
+          repair_status=${PIPESTATUS[0]}
+          set -e
+          duration=$(( $(date +%s) - started ))
+          echo "QWEN_GENERATION_SECONDS=$duration"
+          {
+            echo "### Qwen repair generation"
+            echo "- Duration: ${duration}s"
+            echo "- Exit code: ${repair_status}"
+            echo "- Ollama cache hit: ${{ steps.ollama-cache.outputs.cache-hit || 'false' }}"
+            echo "- Model already present: ${{ steps.qwen-model.outputs.cache_hit || 'false' }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$repair_status"
 
       - name: Show Ollama diagnostics
         if: always()
