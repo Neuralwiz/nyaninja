@@ -312,27 +312,37 @@ export class NyaNinjaExecutionAgent extends Agent {
     return { count: new Set(paths).size };
   }
 
-  async executeBrowser({ code } = {}) {
+  async executeBrowser({ code } = {}, signal) {
     if (typeof code !== "string" || !code.trim() || code.length > 24_000) {
-      throw new Error("BROWSER_CODE_INVALID");
+      return { status: "error", error: "BROWSER_CODE_INVALID" };
     }
-    const tool = browserTool({
-      browser: this.browser,
-      loader: this.env.LOADER,
-      scope: "nyaninja-chat",
-      timeoutMs: 120_000
-    });
-    return tool.execute({ code }, { scope: "nyaninja-chat" });
+    try {
+      const tool = browserTool({
+        browser: this.browser,
+        loader: this.env.LOADER,
+        scope: "nyaninja-chat",
+        timeoutMs: 120_000
+      });
+      return await tool.execute({ code }, { scope: "nyaninja-chat", signal });
+    } catch (error) {
+      const message = String(error?.message ?? "Browser execution failed")
+        .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, "[redacted]")
+        .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, "[redacted]")
+        .slice(0, 240);
+      return { status: "error", error: message };
+    }
   }
 
   async getBrowserToolDescription() {
-    const tool = browserTool({
-      browser: this.browser,
-      loader: this.env.LOADER,
-      scope: "nyaninja-chat",
-      timeoutMs: 120_000
-    });
-    return tool.description + "\n\nNyaNinja visual handoff: to capture a screenshot for Grok's visual analysis and display it in chat, return { type: 'browser_screenshot', mediaType: 'image/png', data } where data is the base64 result of Page.captureScreenshot. The image is forwarded to Grok as a real image input and is excluded from durable receipts.";
+    return [
+      "Use the persistent Cloudflare Browser Run Chromium session for real websites, rendered UI, navigation, inspection, screenshots and interaction.",
+      "The browser session is scoped to this project and persists across chat turns. Use browser_execute with top-level await JavaScript statements and the provided browser object.",
+      "Navigate with: await browser.cdp({ method: 'Page.navigate', params: { url: 'https://example.com' } });",
+      "Inspect rendered content with: const { result } = await browser.cdp({ method: 'Runtime.evaluate', params: { expression: 'JSON.stringify({title: document.title, text: document.body.innerText.slice(0, 1200)})', returnByValue: true } });",
+      "Capture a screenshot with: const { result } = await browser.cdp({ method: 'Page.captureScreenshot', params: { format: 'png' } });",
+      "To send the screenshot to Grok vision and display it in chat, return { type: 'browser_screenshot', mediaType: 'image/png', data: result.data } where data is the base64 screenshot. Keep it below 3 MB.",
+      "Use the screenshot as visual evidence, not just DOM text. Do not claim a page was inspected unless browser results confirm it. Never include passwords, cookies, access tokens or other secrets in tool output."
+    ].join("\\n");
   }
 
   async getBrowserLiveView() {
