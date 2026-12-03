@@ -1,6 +1,7 @@
 import { RunJournal } from '../core/journal.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createRemoteDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
+import { createRemoteDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
 
 /**
  * Compose a project runtime over its RepairCoordinator's SQLite journal.
@@ -14,6 +15,7 @@ export async function createProjectNyaNinjaRuntime({
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const store = createRemoteDurableObjectJournalStore({ coordinator });
+  const idempotency = createRemoteDurableObjectAgentIdempotencyStore({ coordinator });
   const journal = new RunJournal({
     runId,
     store,
@@ -23,6 +25,7 @@ export async function createProjectNyaNinjaRuntime({
   return createNyaNinjaRuntime({
     ...runtimeOptions,
     runId,
-    journal
+    journal,
+    idempotency
   });
 }
