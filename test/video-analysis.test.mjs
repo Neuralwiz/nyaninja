@@ -70,7 +70,7 @@ test('frame order, dimensions and malformed RGBA fail closed', () => {
 test('video analysis enforces bounded analysis grids and total work', () => {
   const frames = [frame(0, () => [0,0,0]), frame(100, () => [255,255,255])];
   assert.throws(() => analyzeVideoFrames({ frames, maxAnalysisWidth: 512 }), /VIDEO_ANALYSIS_INPUT_INVALID/);
-  const manyFrames = Array.from({ length: 1400 }, (_, index) => frame(index, () => [index % 255, 0, 0], 48, 36));
+  const manyFrames = Array.from({ length: 2000 }, (_, index) => frame(index, () => [index % 255, 0, 0], 48, 48));
   assert.throws(() => analyzeVideoFrames({ frames: manyFrames }), /VIDEO_ANALYSIS_WORK_BUDGET_EXCEEDED/);
 });
 
