@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { access, lstat, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, chmod, lstat, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
@@ -56,7 +56,7 @@ function probeWrapper(sentinelPath) {
     "let hostHidden = false;",
     "try { readFileSync(sentinel); } catch (error) { hostHidden = error.code === 'ENOENT'; }",
     "let workspaceReadOnly = false;",
-    "try { writeFileSync('/workspace/.nyaninja-write-probe', 'blocked'); } catch (error) { workspaceReadOnly = ['EROFS', 'EACCES'].includes(error.code); }",
+    "try { writeFileSync('/workspace/.nyaninja-write-probe', 'blocked'); } catch (error) { workspaceReadOnly = error.code === 'EROFS'; }",
     "const networkBlocked = await new Promise(resolve => {",
     "  const socket = createConnection({ host: '1.1.1.1', port: 80 });",
     "  const timer = setTimeout(() => { socket.destroy(); resolve(true); }, 1200);",
@@ -275,9 +275,47 @@ export function createBubblewrapRepairExecutor({
     return runProcess(bwrapPath, argv, { timeoutMs: limit, maxOutputBytes });
   }
 
+  async function runBoundaryProbe(workspacePath, sentinelPath) {
+    const workspaceStat = await stat(workspacePath);
+    await chmod(workspacePath, 0o777);
+    try {
+      const probe = await runSandbox(workspacePath, probeWrapper(sentinelPath), [sentinelPath], '', Math.min(timeoutMs, 5000));
+      if (probe.exitCode !== 0 || probe.timedOut || probe.overflow) throw new Error('REPAIR_SANDBOX_PREFLIGHT_FAILED');
+      const boundary = parseMarkedJson(probe.stdout, PROBE_MARKER);
+      if (boundary.hostHidden !== true || boundary.workspaceReadOnly !== true || boundary.networkBlocked !== true) {
+        throw new Error('REPAIR_SANDBOX_BOUNDARY_PROBE_FAILED');
+      }
+      return boundary;
+    } finally {
+      await chmod(workspacePath, workspaceStat.mode & 0o777);
+    }
+  }
+
+  async function probeBoundary() {
+    const workspacePath = await mkdtemp(join(tmpdir(), 'nyaninja-conformance-workspace-'));
+    const sentinelPath = join(tmpdir(), 'nyaninja-conformance-host-sentinel-' + randomUUID());
+    await writeFile(sentinelPath, 'host-only-conformance-sentinel', { flag: 'wx', mode: 0o600 });
+    try {
+      const version = await runProcess(bwrapPath, ['--version'], { timeoutMs: 3000, maxOutputBytes: 4096 });
+      if (version.exitCode !== 0 || version.timedOut || version.overflow) throw new Error('REPAIR_SANDBOX_RUNNER_VERSION_UNAVAILABLE');
+      return {
+        runnerId: 'bubblewrap-linux-userns-v1',
+        runnerVersion: version.stdout.trim().slice(0, 160),
+        hostPlatform: process.platform,
+        hostArchitecture: process.arch,
+        nodeVersion: process.version,
+        boundaryProbe: await runBoundaryProbe(workspacePath, sentinelPath)
+      };
+    } finally {
+      await rm(sentinelPath, { force: true });
+      await rm(workspacePath, { recursive: true, force: true });
+    }
+  }
+
   return Object.freeze({
     id: 'bubblewrap-linux-userns-v1',
     environment,
+    probeBoundary,
     async evaluate({ workspacePath, evaluator, candidate } = {}) {
       if (!evaluator || typeof evaluator.sha256 !== 'string' || !candidate) throw new Error('REPAIR_SANDBOX_EVALUATION_INPUT_INVALID');
       await ensureReadable(evaluatorPath);
@@ -321,23 +359,7 @@ export function createBubblewrapRepairExecutor({
       const sentinelPath = join(tmpdir(), 'nyaninja-host-sentinel-' + randomUUID());
       await writeFile(sentinelPath, 'host-only-secret-marker', { flag: 'wx', mode: 0o600 });
       try {
-        const probe = await runSandbox(
-          workspacePath,
-          probeWrapper(sentinelPath),
-          [sentinelPath],
-          '',
-          Math.min(timeoutMs, 5000)
-        );
-        if (probe.exitCode !== 0 || probe.timedOut || probe.overflow) {
-          throw new Error('REPAIR_SANDBOX_PREFLIGHT_FAILED:' + JSON.stringify({
-            exitCode: probe.exitCode, errorCode: probe.errorCode,
-            stderr: probe.stderr.slice(-1000), timedOut: probe.timedOut
-          }));
-        }
-        const probeResult = parseMarkedJson(probe.stdout, PROBE_MARKER);
-        if (probeResult.hostHidden !== true || probeResult.workspaceReadOnly !== true || probeResult.networkBlocked !== true) {
-          throw new Error('REPAIR_SANDBOX_BOUNDARY_PROBE_FAILED:' + JSON.stringify(probeResult));
-        }
+        const probeResult = await runBoundaryProbe(workspacePath, sentinelPath);
 
         const execution = await runSandbox(
           workspacePath,

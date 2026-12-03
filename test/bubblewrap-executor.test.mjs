@@ -10,7 +10,7 @@ import { buildBubblewrapArgs, buildCandidateRunnerSource, buildProjectTestRunner
 const sha = value => createHash('sha256').update(value).digest('hex');
 
 
-test('candidate runner wrapper is valid executable module source', () => {
+test('bubblewrap runner exposes a measured isolation probe and fails closed if unavailable', async () => {\n  const root = await mkdtemp(join(tmpdir(), 'nyaninja-runner-conformance-'));\n  try {\n    const evaluatorPath = join(root, 'unused-evaluator.mjs');\n    await writeFile(evaluatorPath, 'export const unused = true;\\n');\n    const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });\n    assert.equal(typeof executor.probeBoundary, 'function');\n    await assert.rejects(executor.probeBoundary(), /REPAIR_SANDBOX_RUNNER_VERSION_UNAVAILABLE/);\n  } finally { await rm(root, { recursive: true, force: true }); }\n});\n\ntest('candidate runner wrapper is valid executable module source', () => {
   const source = buildCandidateRunnerSource();
   assert.ok(source.split('\n').some(line => line.startsWith('const parse = JSON.parse')));
   assert.match(source, /closeSync\(0\)/);
@@ -205,6 +205,20 @@ test('bubblewrap evaluator rejects traversal paths in the frozen project test co
 });
 
 const bubblewrapAvailable = spawnSync('bwrap', ['--version'], { encoding: 'utf8' }).status === 0;
+
+test('Core conformance boundary probe measures actual Bubblewrap network, mount and host visibility', { skip: !bubblewrapAvailable }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-live-boundary-probe-'));
+  try {
+    const evaluatorPath = join(root, 'unused-evaluator.mjs');
+    await writeFile(evaluatorPath, 'export const unused = true;\\n');
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath });
+    const evidence = await executor.probeBoundary();
+    assert.equal(evidence.runnerId, 'bubblewrap-linux-userns-v1');
+    assert.match(evidence.runnerVersion, /bubblewrap/i);
+    assert.equal(evidence.hostPlatform, 'linux');
+    assert.deepEqual(evidence.boundaryProbe, { hostHidden: true, workspaceReadOnly: true, networkBlocked: true });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
 
 test('candidate stdout cannot forge a trusted result or turn process.exit(0) into a pass', { skip: !bubblewrapAvailable }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-forged-result-'));

@@ -191,6 +191,8 @@ test('conformance receipts are tamper-evident and bind runner, evaluator, suite,
   assert.equal(verifyAdapterConformanceReceipt(receipt, { sourceCommitSha: 'f'.repeat(40) }), false);
   assert.equal(verifyAdapterConformanceReceipt({ ...receipt, environment: { ...receipt.environment, sha256: 'e'.repeat(64) } }), false);
   assert.equal(verifyAdapterConformanceReceipt({ ...receipt, capabilities: [] }), false);
+  const alteredEvidence = { ...receipt, probes: receipt.probes.map(probe => ({ ...probe, evidence: { forged: true } })) };
+  assert.equal(verifyAdapterConformanceReceipt(alteredEvidence), false);
 });
 
 test('missing conformance probes never upgrade a self-declared capability', async () => {

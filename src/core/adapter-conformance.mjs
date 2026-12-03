@@ -178,6 +178,13 @@ export function verifyAdapterConformanceReceipt(receipt, expected = {}) {
       typeof receipt.runBinding.sourceCommitSha !== 'string' || !/^[a-f0-9]{40}$/.test(receipt.runBinding.sourceCommitSha)) return false;
   const { receiptSha256, ...body } = receipt;
   if (sha256(canonicalJson(body)) !== receiptSha256) return false;
+  if (!receipt.probes.every(probe => {
+    if (!probe || typeof probe.probeId !== 'string' || typeof probe.capabilityId !== 'string') return false;
+    if (probe.status === 'inconclusive') return probe.evidence === null && probe.evidenceSha256 === null;
+    if (!['conformance_verified', 'conformance_failed'].includes(probe.status) || !probe.evidence ||
+        typeof probe.evidenceSha256 !== 'string' || !SHA256.test(probe.evidenceSha256)) return false;
+    try { return sha256(canonicalJson(probe.evidence)) === probe.evidenceSha256; } catch { return false; }
+  })) return false;
   for (const [field, expectedValue] of [
     ['adapterId', expected.adapterId],
     ['adapterVersion', expected.adapterVersion],

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { createOllamaRepairModel } from '../src/repair/ollama-model.mjs';
 import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
+import { evaluateAdapterConformance } from '../src/core/adapter-conformance.mjs';
 import { ROUTE_SEGMENT_EVALUATOR_ID } from '../src/repair/route-segment-evaluator.mjs';
 import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
 
@@ -14,6 +15,7 @@ const TARGET = 'src/repair/fixtures/route-segment.mjs';
 const TEST_FILE = 'scripts/repair-proof-tests/route-segment.test.mjs';
 const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-candidate.json');
+const ADAPTER_RECEIPT_OUTPUT = resolve(ROOT, 'artifacts/self-repair-adapter-conformance.json');
 
 function applyPatch(source, edits) {
   if (!Array.isArray(edits) || edits.length !== 1) throw new Error('SELF_REPAIR_PATCH_SHAPE_INVALID');
@@ -104,6 +106,44 @@ async function main() {
   }
   if (!verifyChangeCapsule(result.capsule)) throw new Error('SELF_REPAIR_CHANGE_CAPSULE_INVALID');
 
+  const adapterSourceBytes = await readFile(fileURLToPath(import.meta.url));
+  const runnerSourceBytes = await readFile(resolve(ROOT, 'src/repair/bubblewrap-executor.mjs'));
+  const conformanceEvaluatorBytes = await readFile(resolve(ROOT, 'src/core/adapter-conformance.mjs'));
+  const probeSuite = [{ id: 'bubblewrap/network-filesystem-host-isolation-v1', capabilityId: 'sandbox.isolation' }];
+  const adapter = Object.freeze({
+    contract: Object.freeze({
+      schema: 'nyaninja/adapter-contract/v1',
+      adapterId: 'nyaninja/bubblewrap-repair-adapter',
+      version: '1.0.0',
+      operations: Object.freeze([Object.freeze({ id: 'sandbox.probe_boundary', method: 'probeBoundary' })]),
+      capabilities: Object.freeze([Object.freeze({ id: 'sandbox.isolation', status: 'supported' })]),
+      limitations: Object.freeze(['Conformance covers measured Linux Bubblewrap boundary probes; it does not certify kernel vulnerabilities or all host properties.'])
+    }),
+    probeBoundary: () => executor.probeBoundary()
+  });
+  const adapterConformance = await evaluateAdapterConformance({
+    adapter,
+    adapterSource: { id: 'nyaninja/bubblewrap-repair-adapter-source-v1', sha256: sha256(adapterSourceBytes) },
+    runner: { id: executor.id, sha256: sha256(runnerSourceBytes) },
+    evaluator: { id: 'nyaninja/core-adapter-conformance-v1', sha256: sha256(conformanceEvaluatorBytes) },
+    probeSuite: { id: 'nyaninja/bubblewrap-isolation-probes-v1', sha256: sha256(canonicalJson({ probes: probeSuite, adapterSourceSha256: sha256(adapterSourceBytes) })) },
+    environment: { id: 'nyaninja/bubblewrap-linux-userns-environment-v1', sha256: sha256(canonicalJson(executor.environment)) },
+    runBinding: { runId, sourceCommitSha },
+    probes: [{
+      ...probeSuite[0],
+      run: candidate => candidate.probeBoundary(),
+      assert: evidence => evidence.runnerId === executor.id && evidence.hostPlatform === 'linux' &&
+        typeof evidence.runnerVersion === 'string' && evidence.runnerVersion.length > 0 &&
+        evidence.boundaryProbe?.hostHidden === true && evidence.boundaryProbe?.workspaceReadOnly === true &&
+        evidence.boundaryProbe?.networkBlocked === true
+    }]
+  });
+  if (adapterConformance.capabilities[0]?.status !== 'conformance_verified') {
+    throw new Error('SELF_REPAIR_RUNNER_CONFORMANCE_NOT_VERIFIED');
+  }
+  await mkdir(dirname(ADAPTER_RECEIPT_OUTPUT), { recursive: true });
+  await writeFile(ADAPTER_RECEIPT_OUTPUT, JSON.stringify(adapterConformance, null, 2) + '\n', 'utf8');
+
   const verifierSha256 = sha256(await readFile(resolve(ROOT, 'scripts/verify-self-repair-proof.mjs')));
   const body = {
     schema: 'nyaninja/self-repair-proof-candidate/v2',
@@ -123,6 +163,7 @@ async function main() {
     },
     evaluator: { id: ROUTE_SEGMENT_EVALUATOR_ID, sha256: evaluatorSha256 },
     sandbox: selected.evaluation.sandbox,
+    adapterConformance: { status: 'verified', receiptSha256: adapterConformance.receiptSha256 },
     patternLearning: result.patternLearning,
     repairLoop: result.repairLoop,
     repairLoopJournal: result.repairLoopJournal,
@@ -169,6 +210,7 @@ async function main() {
     filesystemIsolation: selected.evaluation.sandbox?.boundaryProbe?.workspaceReadOnly === true,
     hostFilesystemHidden: selected.evaluation.sandbox?.boundaryProbe?.hostHidden === true,
     capsuleSha256: result.capsule.capsuleSha256,
+    adapterConformance: { status: 'conformance_verified', receiptSha256: adapterConformance.receiptSha256, runner: executor.id },
     artifact: 'artifacts/self-repair-candidate.json'
   }) + '\n');
 }
