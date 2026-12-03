@@ -91,7 +91,10 @@ test('runner refuses mismatched snapshot identity before execution', async () =>
 
 test('runner reports idle without materializing a workspace when no job is queued', async () => {
   const state = setup();
-  state.fetchImpl = async () => new Response(JSON.stringify({ ok: true, claim: null }), { status: 200 });
+  state.fetchImpl = async (url, init) => {
+    state.calls.push({ path: new URL(url).pathname, headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true, claim: null }), { status: 200 });
+  };
   const outcome = await runRunnerOnce(state);
   assert.equal(outcome.status, 'idle');
   assert.equal(state.calls.length, 1);
