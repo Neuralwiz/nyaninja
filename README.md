@@ -2,7 +2,18 @@
 
 The next-generation foundation for an autonomous creation and engineering system. Built around one Operator, policy-governed capabilities, durable project context, and source-bound evidence.
 
-This repository is intentionally starting with executable trust and execution foundations—not placeholder agent modules. See `ARCHITECTURE.md` and `SECURITY.md` for the initial design.
+The repository now includes a Worker-backed xAI chat path, optional web search and screenshot input, a Durable Object-backed project workspace when configured, and a sandboxed HTML preview. The wider mission, runner, repair, browser-proof and reality modules are at different maturity levels; this README keeps those boundaries explicit rather than presenting the whole roadmap as finished.
+
+
+## Chat, project workspace and preview (implemented at the Worker boundary)
+
+- POST /api/chat streams Grok Responses API output as Server-Sent Events, accepts one bounded screenshot input, and can expose XAI web search when the request enables it.
+- When durable configuration is available, the chat uses the same project-scoped Durable Object for workspace files, file revisions, RunJournal and tool idempotency. File mutations require the exact expected SHA-256 from the latest read/write.
+- The Studio can load the saved index.html in a sandboxed iframe and resolve local text assets from the same project workspace. Canvas screenshots and browser runtime exceptions can trigger a bounded visual review turn.
+- Chat SSE events carry monotonic per-response sequence IDs and timestamps. The client rejects gaps; this is stream-integrity detection, not durable replay or reconnect/resume.
+- Answer claims are checked against successful workspace mutation receipts. A file-write receipt does not prove a build, runtime, gameplay test, repair, verification or deployment.
+
+Important boundaries: browser history is not a durable Mission conversation; Mission Store routes are not yet the lifecycle owner of chat runs; the preview bridge runs inside project content and is diagnostic rather than trusted verification evidence; preview access is not yet a complete authenticated multi-user project boundary; and arbitrary chat projects still have no connected general build runner or Playwright gameplay runner. Do not store secrets in project files or treat a preview screenshot as a proof receipt.
 
 ## Agent-loop foundation (implemented)
 
@@ -12,7 +23,7 @@ This repository is intentionally starting with executable trust and execution fo
 - Per-run step/call/time/input limits, deterministic idempotency keys, and timeout outcomes recorded as `unknown` to prevent blind replay.
 - Append-only, sequence-numbered SHA-256 RunJournal with hydration and chain verification. The in-memory adapter remains the local/test default; `createProjectNyaNinjaRuntime` composes the journal and tool-call idempotency over the same project Durable Object's SQLite-backed storage. Tool calls use atomic create, execution identity and bounded leases: an unexpired lease is `in_progress`, an expired `started` record becomes durable `unknown`, and neither state is blindly replayed. Completed calls remain duplicates across runtime restarts.
 
-This is an executable engineering core with CI-backed repair proofs, not yet a deployed product agent. Ollama/Qwen model-driven repair and the Bubblewrap executor are exercised in the isolated CI proof pipeline; they are not yet a general customer-facing agent service. Production project tools, durable Cloudflare storage, and a general browser/runtime adapter remain unconnected.
+This is a Worker-backed chat agent at the code level, not proof of a deployed production service. When XAI_API_KEY, RECEIPT_SIGNING_KEY_CONFIGURED, the project Durable Object binding and the required signing configuration are present, /api/chat uses Grok through the Responses API and composes the Operator journal, idempotency and project-file tools over the same project Durable Object. Without that durable configuration, the route deliberately falls back to an ephemeral runtime without project-file tools. The model-driven repair and Bubblewrap pipeline remains a separate proof/adapter path; it is not automatically invoked by ordinary chat requests.
 
 ## Mission lifecycle foundation (implemented)
 
