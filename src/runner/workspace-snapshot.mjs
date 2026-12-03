@@ -55,6 +55,13 @@ function validateSnapshot(snapshot) {
     manifestFiles.push({ path, sha256: file.sha256, size: file.size, version: file.version });
   }
 
+  for (const path of seenPaths) {
+    const parts = path.split('/');
+    for (let index = 1; index < parts.length; index++) {
+      if (seenPaths.has(parts.slice(0, index).join('/'))) fail('RUNNER_SNAPSHOT_FILE_DIRECTORY_CONFLICT');
+    }
+  }
+
   if (snapshot.totalBytes !== totalBytes) fail('RUNNER_SNAPSHOT_TOTAL_SIZE_MISMATCH');
   const manifest = { schema: SNAPSHOT_SCHEMA, revision: snapshot.revision, files: manifestFiles };
   const manifestSha256 = sha256(JSON.stringify(manifest));
