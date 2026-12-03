@@ -71,7 +71,7 @@ npx wrangler@4 secret put RUNNER_RECEIPT_SIGNING_KEY
 npx wrangler@4 deploy --config wrangler.jsonc
 ```
 
-Generate each secret outside the repository. The receipt key must be base64 for 32 cryptographically random bytes. The two credential-map secrets must be JSON objects whose values are independent random strings of at least 32 characters.
+Generate each secret outside the repository. The receipt key must be base64 for 32 cryptographically random bytes. The two credential-map secrets must be JSON objects whose values are independent random strings of at least 32 characters. Configure `MISSION_CAPABILITY_PROFILES_JSON` separately as a non-secret Worker variable in the Cloudflare dashboard (or add the reviewed value to the Wrangler `vars` configuration). Its value must be a JSON array of explicitly approved profiles; each profile needs `id`, `version`, `permissions` and `maxRisk`. Do not deploy an empty or permissive placeholder profile list: plan commits must remain unavailable until the real capability contract has been reviewed and configured.
 
 ## Deliberate non-claims
 
