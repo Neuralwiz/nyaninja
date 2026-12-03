@@ -60,7 +60,7 @@ export async function bridgeExperiment001ToChangeCapsule({
   const body = {
     schema: 'nyaninja/exp001-chg001-bridge/v1',
     status: 'passed_pending_human_review',
-    runId: blue.repair.runId,
+    runId: runId ?? blue.repair.capsule?.runId ?? blue.link.linkId,
     sourceCommitSha: expectedCommitSha,
     experiment: {
       schema: experiment.schema,
