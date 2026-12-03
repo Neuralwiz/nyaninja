@@ -30,7 +30,7 @@ async function readProjectFile(root, projectPath) {
   return { path: normalized, content: bytes.toString('utf8'), sha256: sha256(bytes) };
 }
 
-function summarizeBaselineDiagnostic(evaluation, evaluatorSha256) {
+function summarizeBaselineDiagnostic(evaluation, evaluatorSha256, baselineDigest) {
   const sandbox = evaluation?.sandbox ?? null;
   const trusted = evaluation?.evaluatorSha256 === evaluatorSha256;
   const completed = evaluation?.status === 'completed' && Number.isInteger(evaluation?.exitCode);
@@ -40,6 +40,9 @@ function summarizeBaselineDiagnostic(evaluation, evaluatorSha256) {
     testsPassed: evaluation?.testsPassed === true,
     evaluatorSha256: evaluation?.evaluatorSha256 ?? null,
     evaluatorTrusted: trusted,
+    baselineDigest,
+    artifactDigest: evaluation?.artifactDigest ?? null,
+    logsDigest: evaluation?.logsDigest ?? null,
     errorCode: evaluation?.errorCode ?? null,
     sandbox: sandbox ? {
       holdoutPassed: Number.isInteger(sandbox.holdoutPassed) ? sandbox.holdoutPassed : null,
@@ -318,12 +321,12 @@ export async function runRepairAgent({
           candidate: { files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })) },
           signal
         });
-        baselineDiagnostic = summarizeBaselineDiagnostic(evaluation, evaluator.sha256);
+        baselineDiagnostic = summarizeBaselineDiagnostic(evaluation, evaluator.sha256, baselineDigest);
       } catch (error) {
         baselineDiagnostic = summarizeBaselineDiagnostic({
           status: 'unknown',
           errorCode: String(error?.code ?? error?.message ?? error?.name ?? 'BASELINE_DIAGNOSTIC_FAILED').slice(0, 160)
-        }, evaluator.sha256);
+        }, evaluator.sha256, baselineDigest);
       }
     }
     const capsule = createChangeCapsule({
@@ -346,6 +349,9 @@ export async function runRepairAgent({
           testsPassed: baselineDiagnostic.testsPassed,
           evaluatorSha256: baselineDiagnostic.evaluatorSha256,
           evaluatorTrusted: baselineDiagnostic.evaluatorTrusted,
+          baselineDigest: baselineDiagnostic.baselineDigest,
+          artifactDigest: baselineDiagnostic.artifactDigest,
+          logsDigest: baselineDiagnostic.logsDigest,
           errorCode: baselineDiagnostic.errorCode,
           sandbox: baselineDiagnostic.sandbox
         } : { status: 'not_run' }
