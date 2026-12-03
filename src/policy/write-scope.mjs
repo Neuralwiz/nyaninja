@@ -6,6 +6,8 @@ export const PROTECTED_PATHS = Object.freeze([
   String.raw`(^|\/)(?:schemas?|contracts?|security|policy)(?:\/|$)`,
   String.raw`(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$`,
   String.raw`(^|\/)(?:AGENTS\.md|SECURITY\.md)$`,
+  String.raw`(^|\/)(?:\.env(?:\.[^/]*)?|\.npmrc|\.pypirc|\.netrc|\.ssh|\.aws|\.azure|\.config\/gcloud|credentials?(?:\.[^/]*)?|secrets?(?:\.[^/]*)?|id_(?:rsa|ed25519)(?:\.(?:pem|key))?|authorized_keys|known_hosts|service[-_]account(?:\.[^/]*)?)(?:\/|$)`,
+  String.raw`(^|\/)[^/]+\.(?:pem|key|p12|pfx|p8|jks|keystore)$`,
   String.raw`(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api)\.mjs$`,
 ]);
 const PROTECTED = PROTECTED_PATHS.map(pattern => new RegExp(pattern, 'i'));
