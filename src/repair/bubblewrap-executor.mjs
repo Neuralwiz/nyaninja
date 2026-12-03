@@ -217,6 +217,15 @@ async function verifyWorkspaceManifest(workspacePath, candidateFiles) {
   }
 }
 
+/** Keep frozen project tests in one isolated process; the candidate already ran in a separate sandbox process. */
+export function buildProjectTestRunnerArgs(testFiles) {
+  if (!Array.isArray(testFiles) || testFiles.length < 1 || testFiles.length > 100 ||
+      testFiles.some(path => typeof path !== 'string' || !path || path.startsWith('/') || path.includes('..'))) {
+    throw new Error('REPAIR_SANDBOX_PROJECT_TEST_ARGS_INVALID');
+  }
+  return ['--experimental-test-isolation=none', '--test', ...testFiles];
+}
+
 function parseMarkedJson(stdout, marker) {
   const line = stdout.split(/\r?\n/).filter(value => value.startsWith(marker)).at(-1);
   if (!line) throw new Error('REPAIR_SANDBOX_RESULT_MISSING');
@@ -351,7 +360,7 @@ export function createBubblewrapRepairExecutor({
         const results = Array.isArray(payload) ? payload : payload?.results;
         let testSuite = null;
         if (testFiles.length) {
-          const projectTestRun = await runSandboxNode(workspacePath, ['--test', ...testFiles]);
+          const projectTestRun = await runSandboxNode(workspacePath, buildProjectTestRunnerArgs(testFiles));
           testSuite = {
             exitCode: projectTestRun.exitCode,
             errorCode: projectTestRun.errorCode,

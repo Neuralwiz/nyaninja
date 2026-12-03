@@ -5,7 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
-import { buildBubblewrapArgs, buildCandidateRunnerSource, createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
+import { buildBubblewrapArgs, buildCandidateRunnerSource, buildProjectTestRunnerArgs, createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 
@@ -19,6 +19,23 @@ test('candidate runner wrapper is valid executable module source', () => {
     encoding: 'utf8'
   });
   assert.equal(checked.status, 0, checked.stderr || checked.error?.message || 'wrapper syntax check failed');
+});
+
+
+test('frozen project test runner avoids nested worker processes inside the PID namespace', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-project-test-runner-'));
+  try {
+    await writeFile(join(root, 'smoke.test.mjs'),
+      "import test from 'node:test'; import assert from 'node:assert/strict'; test('isolated suite', () => assert.equal(2 + 2, 4));\\n");
+    const args = buildProjectTestRunnerArgs(['smoke.test.mjs']);
+    assert.deepEqual(args, ['--experimental-test-isolation=none', '--test', 'smoke.test.mjs']);
+    const result = spawnSync(process.execPath, ['--frozen-intrinsics', ...args], {
+      cwd: root, encoding: 'utf8'
+    });
+    assert.equal(result.status, 0, (result.stderr || '') + (result.stdout || ''));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('bubblewrap command requests network, PID and mount namespace isolation with a read-only workspace', () => {
