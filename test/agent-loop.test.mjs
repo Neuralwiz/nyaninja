@@ -319,3 +319,28 @@ test('bounded agent loop completes a 50-action mission without exhausting its co
  assert.equal(result.receipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok').length,50);
  assert.equal(modelCalls,51);
 });
+
+
+test('completed idempotent tool output is replayed to the model after interruption without repeating the side effect',async()=>{
+ const runId='run-replay-committed-tool-output',args={path:'src/main.js'};
+ let executions=0;const observed=[];
+ const registry=new ToolRegistry().register({
+  name:'read_project_file',description:'Read a project file',risk:'read',
+  inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path'],additionalProperties:false},
+  execute:async()=>{executions++;return {path:args.path,content:'export const answer = 42;'};}
+ });
+ const model={complete:async({messages})=>{
+  observed.push(structuredClone(messages));
+  return {kind:'tool_calls',calls:[{id:'read-once',name:'read_project_file',arguments:args}]};
+ }};
+ const idempotency=memoryIdempotencyStore();
+ const options={runId,goal:'Read the project file',model,registry,authorizeTool:allow,answerPolicy,idempotency,policy:runPolicy({maxSteps:1})};
+ await runAgent(options);
+ const resumed=await runAgent(options);
+ assert.equal(executions,1,'a committed tool side effect must never run twice');
+ const replay=observed[1].find(message=>message.role==='tool'&&message.toolCallId==='read-once');
+ assert.ok(replay);
+ assert.match(JSON.stringify(replay.content),/export const answer = 42/);
+ assert.match(JSON.stringify(replay.content),/replayed/);
+ assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
+});
