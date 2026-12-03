@@ -148,3 +148,52 @@ test('nested capability events are forwarded through the single Operator stream'
  assert.ok(events.some(event=>event.type==='repair.evaluation_started'&&event.candidateId==='game-candidate-1'));
  assert.ok(events.some(event=>event.type==='repair.evaluation_completed'&&event.testsPassed===true));
 });
+
+
+test('transient model failure is recovered automatically without replaying tools', async () => {
+ const events=[];let calls=0;
+ const model={complete:async()=>{
+  calls++;
+  if(calls===1)throw new Error('XAI_UPSTREAM_FAILED');
+  return {kind:'final',text:'Recovered response.'};
+ }};
+ const result=await runAgent({
+  runId:'run-model-auto-retry',goal:'Continue after a transient provider outage',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:2,retryBaseDelayMs:1}),
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(result.answer,'Recovered response.');
+ assert.equal(calls,2);
+ assert.equal(events.filter(event=>event.type==='agent.model_retry').length,1);
+});
+
+test('model retry budget is bounded and permanent errors are not retried', async () => {
+ let calls=0;const events=[];
+ const model={complete:async()=>{calls++;throw new Error('XAI_API_KEY_INVALID');}};
+ const result=await runAgent({
+  runId:'run-model-no-retry',goal:'Do not retry permanent configuration errors',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:3,retryBaseDelayMs:1}),
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'failed');
+ assert.equal(calls,1);
+ assert.equal(events.some(event=>event.type==='agent.model_retry'),false);
+});
+
+test('cancellation during automatic recovery is terminal and does not make another model call', async () => {
+ const controller=new AbortController();let calls=0;
+ const events=[];
+ const model={complete:async()=>{calls++;throw new Error('XAI_RATE_LIMITED');}};
+ const result=await runAgent({
+  runId:'run-model-retry-cancel',goal:'Cancel retry safely',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,signal:controller.signal,
+  policy:runPolicy({maxModelRetries:3,retryBaseDelayMs:1}),
+  onEvent:event=>{events.push(event);if(event.type==='agent.model_retry')controller.abort();}
+ });
+ assert.equal(result.status,'cancelled');
+ assert.equal(calls,1);
+ assert.ok(events.some(event=>event.type==='agent.cancelled'));
+});
