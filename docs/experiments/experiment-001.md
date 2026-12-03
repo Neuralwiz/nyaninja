@@ -72,3 +72,28 @@ Therefore this is an end-to-end reference loop for a deterministic world configu
 3. Put the holdout evaluator outside candidate write scope and verify its digest independently.
 4. Connect the same observe → diagnose → patch → verify → rollback contract to one small real NyaNinja-owned code repair.
 5. Only then generalize the runner to web apps, games and other project domains.
+
+## Adversarial repair proof
+
+The regression suite now includes a focused vertical-slice test:
+
+```sh
+node --test test/game-adversarial-evolution.test.mjs
+npm test
+```
+
+It exercises the seeded Red attack, immutable Exploit Capsule, frozen repair evaluator, a source-only Blue patch, the positive-control ignition, and denial of writes to the frozen regression test. Its injected executor is deliberately test-only: it executes a known deterministic fixture and is not evidence that hostile model output is sandboxed.
+
+For a model-generated proof on a Linux machine with Bubblewrap and a running Ollama server, use the existing scripts in this order:
+
+```sh
+npm run repair:adversarial-proof
+npm run repair:adversarial-verify
+npm run repair:adversarial-promote-rollback
+```
+
+- `repair:adversarial-proof` captures the current Git commit and source digest, asks the configured Ollama model for a repair, and writes a candidate proof artifact.
+- `repair:adversarial-verify` reconstructs the exact patch and re-runs the attack plus frozen project tests in a fresh Bubblewrap sandbox. It requires the network, workspace-write and host-filesystem probes to pass.
+- `repair:adversarial-promote-rollback` requires a clean checkout and the independent verification receipt. It exercises a temporary local Git ref with compare-and-swap, then restores the original local HEAD. It does not push or change remote `main`.
+
+These model-driven commands are not run by ordinary CI because they require a local model and Linux sandbox runtime. A green unit-test run is not a substitute for their candidate, independent-verification or promotion/rollback receipts.
