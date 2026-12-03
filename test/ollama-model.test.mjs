@@ -2,6 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createOllamaRepairModel } from '../src/repair/ollama-model.mjs';
 
+function ollamaStream(chunks) {
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(JSON.stringify(chunk) + '\\n'));
+      controller.close();
+    }
+  });
+}
+
 test('Ollama repair adapter sends bounded source context and parses structured candidates', async () => {
   let request;
   const model = createOllamaRepairModel({
@@ -10,11 +19,17 @@ test('Ollama repair adapter sends bounded source context and parses structured c
       request = { url, body: JSON.parse(options.body) };
       return {
         ok: true,
-        json: async () => ({ message: { content: JSON.stringify({ candidates: [{
-          id: 'model-fix',
-          hypothesis: 'Reject traversal segments',
-          edits: [{ path: 'src/example.mjs', expectedSha256: 'a'.repeat(64), find: 'return value;', replace: 'throw new Error("INVALID");' }]
-        }] }) } })
+        body: ollamaStream([
+          { message: { content: '{"candidates":[' } },
+          { message: { content: JSON.stringify({
+            id: 'model-fix',
+            hypothesis: 'Reject traversal segments',
+            edits: [{ path: 'src/example.mjs', expectedSha256: 'a'.repeat(64), find: 'return value;', replace: 'throw new Error("INVALID");' }]
+          }) } },
+          { message: { content: ']}' }, done: true, total_duration: 2_000_000_000,
+            load_duration: 100_000_000, prompt_eval_duration: 400_000_000,
+            prompt_eval_count: 120, eval_duration: 1_000_000_000, eval_count: 35 }
+        ])
       };
     }
   });
@@ -26,6 +41,7 @@ test('Ollama repair adapter sends bounded source context and parses structured c
   assert.equal(request.url, 'http://127.0.0.1:11434/api/chat');
   assert.equal(request.body.model, 'test-coder');
   assert.equal(request.body.format, 'json');
+  assert.equal(request.body.stream, true);
   assert.equal(request.body.options.temperature, 0.1);
   assert.equal(request.body.options.seed, 42);
   assert.equal(request.body.options.num_predict, 800);
