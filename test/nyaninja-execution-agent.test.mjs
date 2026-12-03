@@ -169,3 +169,15 @@ test('Linux workspace import/export uses the same expanded safe path policy as t
   assert.match(policy, /'vite.config.ts'/);
   assert.match(policy, /part.startsWith\('\.'\)/);
 });
+
+
+test('terminal execution is exposed only when the durable project workspace is available', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(api, /if \(executionAgent && projectCoordinator\) \{\s*registry\.register\(\{\s*name: 'terminal_exec'/);
+  assert.match(api, /PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE/);
+  assert.match(api, /workspace\.snapshot_started/);
+  assert.match(api, /workspace\.snapshot_ready/);
+  assert.match(api, /workspace\.sync_started/);
+  assert.match(api, /workspaceSyncComplete: sync\.complete/);
+  assert.match(api, /event\.workspaceSyncComplete && event\.workspacePersistence === 'durable'/);
+});

@@ -431,7 +431,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     execute: async ({ query }, context) => searchWebWithXai(env.XAI_API_KEY, query, context.signal)
   });
 
-  if (executionAgent) {
+  if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'terminal_exec',
       description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer. It has internet access, Node.js 22/npm, Python 3, Git/Git LFS, curl, jq, ripgrep and a writable /workspace. The current content-addressed project workspace is synchronized into /workspace before execution; permitted source changes are synced back with hash/CAS checks. Use it for git, package installation, builds, tests, Python, file operations and real command output. The container cannot read Worker bindings or server secrets.',
@@ -447,12 +447,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         additionalProperties: false
       },
       execute: async (input) => {
+        emit({ type: 'workspace.snapshot_started' });
+        const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
+        if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('PROJECT_WORKSPACE_SNAPSHOT_UNAVAILABLE');
+        emit({
+          type: 'workspace.snapshot_ready',
+          revision: snapshot.revision,
+          fileCount: snapshot.files.length,
+          totalBytes: snapshot.totalBytes
+        });
         emit({ type: 'execution.terminal_started' });
-        const snapshot = projectCoordinator
-          ? await projectCoordinator.getWorkspaceExecutionSnapshot()
-          : null;
         const result = await executionAgent.executeTerminal(input, snapshot);
-        const sync = { saved: [], deleted: [], rejected: [], revision: snapshot?.revision ?? null };
+        emit({ type: 'workspace.sync_started', fileCount: Array.isArray(result.workspaceFiles) ? result.workspaceFiles.length : 0 });
+        const sync = {
+          saved: [], deleted: [], rejected: [], revision: snapshot.revision,
+          exportComplete: result.workspaceExportComplete === true,
+          complete: false
+        };
         if (projectCoordinator && snapshot && Array.isArray(result.workspaceFiles)) {
           const prior = new Map(snapshot.files.map(file => [file.path, file]));
           const current = new Map(result.workspaceFiles.map(file => [file.path, file]));
@@ -481,11 +492,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
           sync.revision = refreshed.revision;
           await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(isProjectWorkspacePath));
+          sync.complete = sync.exportComplete && sync.rejected.length === 0;
           emit({
             type: 'workspace.sync_completed',
             saved: sync.saved.length,
             deleted: sync.deleted.length,
             rejected: sync.rejected.length,
+            complete: sync.complete,
+            exportComplete: sync.exportComplete,
             revision: sync.revision
           });
         }
@@ -493,12 +507,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           type: 'execution.terminal_completed',
           exitCode: result.exitCode,
           success: result.success,
+          workspaceSyncComplete: sync.complete,
           workspacePersistence: result.workspacePersistence
         });
         const { workspaceFiles, ...publicResult } = result;
         return { ...publicResult, workspaceSync: sync };
       }
     });
+  }
+  if (executionAgent) {
     registry.register({
       name: 'browser_execute',
       description: await executionAgent.getBrowserToolDescription(),
@@ -906,17 +923,23 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Arbetar · steg ' + event.step });
             else if (event.type === 'browser.handoff') send('handoff', { url: event.url, pageUrl: event.pageUrl, title: event.title, reason: event.reason });
+            else if (event.type === 'workspace.snapshot_started') send('status', { phase: 'workspace_snapshot', tone: 'working', label: 'Läser projektets gemensamma arbetsyta' });
+            else if (event.type === 'workspace.snapshot_ready') send('status', { phase: 'workspace_snapshot_ready', tone: 'working', label: 'Arbetsyta redo · ' + event.fileCount + ' filer · revision ' + event.revision });
             else if (event.type === 'execution.terminal_started') send('status', { phase: 'terminal_started', tone: 'working', label: 'Startar Linux-terminalen' });
+            else if (event.type === 'workspace.sync_started') send('status', { phase: 'workspace_sync', tone: 'working', label: 'Synkroniserar Linux-ändringar tillbaka till projektet' });
             else if (event.type === 'execution.terminal_completed') send('status', {
               phase: 'terminal_completed',
-              tone: event.success ? 'success' : 'warning',
-              label: event.success ? 'Linux-kommandot klart' : 'Linux-kommandot avslutades med felkod ' + event.exitCode
+              tone: !event.success ? 'error' : event.workspaceSyncComplete && event.workspacePersistence === 'durable' ? 'success' : 'warning',
+              label: !event.success ? 'Linux-kommandot avslutades med felkod ' + event.exitCode
+                : event.workspaceSyncComplete ? event.workspacePersistence === 'durable' ? 'Linux klart · projektfiler synkade · datorns snapshot sparat' : 'Linux klart · projektfiler synkade · datorns snapshot behöver återställas'
+                : 'Linux-kommandot klart · projektets filsynkronisering är ofullständig'
             });
             else if (event.type === 'workspace.sync_completed') send('status', {
               phase: 'workspace_synced',
-              tone: event.rejected ? 'warning' : 'success',
-              label: 'Linux och projektfiler synkade · ' + event.saved + ' sparade · ' + event.deleted + ' borttagna' +
-                (event.rejected ? ' · ' + event.rejected + ' ej tillåtna' : '')
+              tone: event.complete ? 'success' : 'warning',
+              label: 'Projektfilsynkronisering · ' + event.saved + ' sparade · ' + event.deleted + ' borttagna' +
+                (event.rejected ? ' · ' + event.rejected + ' avvisade' : '') +
+                (event.exportComplete ? '' : ' · exporten är ofullständig')
             });
             else if (event.type === 'execution.browser_started') send('status', { phase: 'browser_started', tone: 'working', label: 'Arbetar i Cloudflare-webbläsaren' });
             else if (event.type === 'execution.browser_completed') send('status', {

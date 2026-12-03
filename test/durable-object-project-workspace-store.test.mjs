@@ -97,3 +97,14 @@ test('workspace accepts common app, script, documentation and game-production pa
     await assert.rejects(() => store.writeFile({ path, content: 'blocked', mode: 'create', expectedSha256: null }));
   }
 });
+
+
+test('shared project path policy allows ordinary app code and assets but denies protected test, lock and deployment files', async () => {
+  const { isProjectWorkspacePath } = await import('../src/policy/project-workspace-paths.mjs');
+  for (const path of ['src/main.ts', 'app/page.tsx', 'components/card.tsx', 'scripts/build.mjs', 'docs/overview.md', 'scenes/forest.json', 'shaders/water.glsl', 'vite.config.ts']) {
+    assert.equal(isProjectWorkspacePath(path), true, path);
+  }
+  for (const path of ['tests/app.test.ts', 'src/game.test.js', 'package-lock.json', '.env.local', 'wrangler.jsonc', '../escape', '.git/config']) {
+    assert.equal(isProjectWorkspacePath(path), false, path);
+  }
+});
