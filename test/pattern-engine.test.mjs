@@ -290,3 +290,112 @@ test('Repair Agent retrieves only supported strategies in the matching domain an
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('Pattern Engine isolates observations, patterns and retrieval by immutable tenant scope', async () => {
+  const sharedJournal = journal('pattern-tenant-isolation');
+  const orgA = createPatternEngine({ journal: sharedJournal, tenantScope: 'external:org-a' });
+  const observation = await orgA.recordObservation({
+    domain: 'source-repair',
+    statement: 'Org A private observation',
+    source: { kind: 'change_capsule', id: 'org-a-capsule' },
+    payload: { privateCustomerDetail: 'must not cross tenant boundary' }
+  });
+  const pattern = await orgA.createPattern(cardInput({ sourceObservationIds: [observation.id] }));
+
+  assert.equal(observation.tenantScope, 'external:org-a');
+  assert.equal(observation.promotionEligibility, 'private_only');
+  assert.equal(pattern.tenantScope, 'external:org-a');
+  assert.equal(pattern.promotionEligibility, 'private_only');
+
+  const orgB = createPatternEngine({ journal: sharedJournal, tenantScope: 'external:org-b' });
+  await orgB.hydrate();
+  assert.equal(orgB.listObservations().length, 0);
+  assert.equal(orgB.getPattern(pattern.patternId), null);
+  assert.equal((await orgB.retrieve({ query: 'evidence repair', includeCandidates: true })).length, 0);
+  await assert.rejects(
+    orgB.createPattern(cardInput({ sourceObservationIds: [observation.id] })),
+    /PATTERN_OBSERVATION_NOT_FOUND/
+  );
+  assert.equal(await sharedJournal.verify(), true);
+});
+
+test('legacy unscoped Pattern Engine records migrate to internal scope only', async () => {
+  const sharedJournal = journal('pattern-legacy-scope');
+  await sharedJournal.append({
+    kind: 'pattern',
+    name: 'observation_recorded',
+    status: 'ok',
+    input: {
+      schema: PATTERN_SCHEMA,
+      event: 'observation_recorded',
+      record: {
+        id: 'obs_legacy_internal',
+        domain: 'source-repair',
+        statement: 'Legacy internal observation',
+        source: { kind: 'legacy', id: 'legacy-observation' },
+        payloadDigest: 'a'.repeat(64),
+        trust: 'untrusted_input',
+        createdAt: '2026-12-03T00:00:00.000Z'
+      }
+    },
+    output: { recordId: 'obs_legacy_internal' }
+  });
+
+  const internal = createPatternEngine({ journal: sharedJournal });
+  await internal.hydrate();
+  assert.equal(internal.listObservations().length, 1);
+  assert.equal(internal.listObservations()[0].tenantScope, 'internal:nyaninja-studio');
+  assert.equal(internal.listObservations()[0].promotionEligibility, 'private_only');
+
+  const external = createPatternEngine({ journal: sharedJournal, tenantScope: 'external:org-c' });
+  await external.hydrate();
+  assert.equal(external.listObservations().length, 0);
+  assert.throws(() => createPatternEngine({ journal: sharedJournal, tenantScope: 'external:' }), /PATTERN_TENANT_SCOPE_INVALID/);
+});
+
+test('Pattern Engine promotion requires an explicit Core authorizer and independent proof for global scope', async () => {
+  const unguarded = createPatternEngine({ journal: journal('pattern-promotion-unguarded'), tenantScope: 'external:org-d' });
+  const unguardedPattern = await unguarded.createPattern(cardInput());
+  await assert.rejects(
+    unguarded.setPromotionEligibility({ patternId: unguardedPattern.patternId, eligibility: 'anonymized_pattern' }),
+    /PATTERN_PROMOTION_AUTHORIZER_REQUIRED/
+  );
+
+  const runJournal = journal('pattern-promotion-authorized');
+  const engine = createPatternEngine({
+    journal: runJournal,
+    tenantScope: 'external:org-d',
+    verifyProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'holdout-verifier-v1'
+    }),
+    authorizePromotion: async ({ tenantScope, eligibility }) => ({
+      authorized: true, tenantScope, eligibility,
+      anonymized: eligibility === 'anonymized_pattern'
+    })
+  });
+  const pattern = await engine.createPattern(cardInput());
+  await assert.rejects(
+    engine.setPromotionEligibility({ patternId: pattern.patternId, eligibility: 'global_verified' }),
+    /PATTERN_GLOBAL_PROMOTION_PROOF_REQUIRED/
+  );
+  await engine.recordOutcome({
+    patternId: pattern.patternId,
+    outcome: 'proven_in_scope',
+    evidenceRefs: ['receipt-tenant-d'],
+    scope: 'source-repair',
+    baselineDigest: 'a'.repeat(64),
+    candidateDigest: 'b'.repeat(64),
+    conclusion: 'Independent proof accepted in source-repair scope'
+  });
+  const promoted = await engine.setPromotionEligibility({
+    patternId: pattern.patternId, eligibility: 'global_verified'
+  });
+  assert.equal(promoted.tenantScope, 'external:org-d');
+  assert.equal(promoted.promotionEligibility, 'global_verified');
+  assert.match(promoted.promotionAuthorizationDigest, /^[a-f0-9]{64}$/);
+
+  await engine.hydrate();
+  assert.equal(engine.getPattern(pattern.patternId).promotionEligibility, 'global_verified');
+  assert.equal(await runJournal.verify(), true);
+});
