@@ -15,6 +15,24 @@ const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const INPUT = resolve(process.argv[2] ?? 'artifacts/self-repair-candidate.json');
 const OUTPUT = resolve(ROOT, 'artifacts/self-repair-verification.json');
 
+function verifyExportedJournal(entries, runId) {
+  if (!Array.isArray(entries) || entries.length > 2000) throw new Error('INDEPENDENT_JOURNAL_SHAPE_INVALID');
+  let previousHash = 'GENESIS';
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    if (entry?.seq !== index + 1 || entry?.id !== 'r' + (index + 1) ||
+        entry?.runId !== runId || entry?.previousHash !== previousHash) {
+      throw new Error('INDEPENDENT_JOURNAL_SEQUENCE_INVALID');
+    }
+    const { hash, ...body } = entry;
+    if (typeof hash !== 'string' || sha256(previousHash + ':' + canonicalJson(body)) !== hash) {
+      throw new Error('INDEPENDENT_JOURNAL_HASH_INVALID');
+    }
+    previousHash = hash;
+  }
+  return previousHash;
+}
+
 function verifyAttemptBaselineDiagnostic(attempt) {
   const capsule = attempt.capsule;
   if (!capsule || attempt.status === 'candidate_selected_pending_review') return;
@@ -87,6 +105,55 @@ async function main() {
   if (proof.schema !== 'nyaninja/self-repair-proof-candidate/v2' ||
       proofSha256 !== sha256(canonicalJson(body))) throw new Error('INDEPENDENT_PROOF_DIGEST_INVALID');
   if (!verifyChangeCapsule(proof.capsule)) throw new Error('INDEPENDENT_CAPSULE_INVALID');
+  if (proof.verifierManifest?.schema !== 'nyaninja/verifier-manifest/v1' ||
+      proof.verifierManifest.evaluatorId !== proof.evaluator?.id ||
+      proof.verifierManifest.evaluatorSha256 !== proof.evaluator?.sha256 ||
+      proof.verifierManifest.verifierId !== 'nyaninja-independent-repair-verifier/v1' ||
+      proof.verifierManifest.verifierSha256 !== sha256(await readFile(resolve(ROOT, 'scripts/verify-self-repair-proof.mjs')))) {
+    throw new Error('INDEPENDENT_VERIFIER_MANIFEST_INVALID');
+  }
+  if (proof.baseline?.content == null || sha256(proof.baseline.content) !== proof.baseline.sha256) {
+    throw new Error('INDEPENDENT_BASELINE_CONTENT_INVALID');
+  }
+  if (!Array.isArray(proof.repairEpisodes) || proof.runJournal?.schema !== 'nyaninja/run-journal-export/v1' ||
+      proof.runJournal.runId !== proof.runId) throw new Error('INDEPENDENT_PROOF_JOURNAL_EXPORT_MISSING');
+  verifyExportedJournal(proof.runJournal.entries, proof.runId);
+  const episodeById = new Map();
+  for (const episode of proof.repairEpisodes) {
+    const { episodeSha256, ...episodeBody } = episode ?? {};
+    if (episode?.schema !== 'nyaninja/repair-episode/v1' ||
+        episodeById.has(episode.episodeId) ||
+        episodeSha256 !== sha256(canonicalJson(episodeBody))) {
+      throw new Error('INDEPENDENT_REPAIR_EPISODE_EXPORT_INVALID');
+    }
+    episodeById.set(episode.episodeId, episode);
+    const journalEntry = proof.runJournal.entries.find(entry =>
+      entry.kind === 'repair_episode' && entry.input?.episode?.episodeId === episode.episodeId);
+    if (!journalEntry || journalEntry.input.episode.episodeSha256 !== episodeSha256 ||
+        journalEntry.output?.episodeSha256 !== episodeSha256 ||
+        journalEntry.output?.capsuleSha256 !== episode.capsuleSha256) {
+      throw new Error('INDEPENDENT_REPAIR_EPISODE_JOURNAL_BINDING_INVALID');
+    }
+  }
+  for (const attempt of proof.repairLoop?.attempts ?? []) {
+    if (attempt.repairEpisodeId || attempt.repairEpisodeSha256) {
+      const episode = episodeById.get(attempt.repairEpisodeId);
+      if (!episode || episode.episodeSha256 !== attempt.repairEpisodeSha256 ||
+          episode.capsuleSha256 !== attempt.capsuleSha256 || attempt.episodeJournalStatus !== 'recorded') {
+        throw new Error('INDEPENDENT_REPAIR_EPISODE_ATTEMPT_BINDING_INVALID');
+      }
+    }
+  }
+  const loopEntry = proof.runJournal.entries.find(entry =>
+    entry.kind === 'repair_loop' && entry.name === 'repair_loop_completed');
+  if (!loopEntry || loopEntry.input?.finalCapsuleSha256 !== proof.capsule.capsuleSha256 ||
+      loopEntry.output?.finalCapsuleSha256 !== proof.capsule.capsuleSha256 ||
+      proof.repairLoopJournal?.status !== 'recorded' ||
+      proof.repairLoopJournal.receipt?.id !== loopEntry.id ||
+      proof.repairLoopJournal.receipt?.seq !== loopEntry.seq ||
+      proof.repairLoopJournal.receipt?.hash !== loopEntry.hash) {
+    throw new Error('INDEPENDENT_FINAL_CAPSULE_JOURNAL_BINDING_INVALID');
+  }
   if (!proof.repairLoop || !Number.isInteger(proof.repairLoop.maxAttempts) ||
       proof.repairLoop.maxAttempts < 1 || proof.repairLoop.maxAttempts > 3 ||
       !Array.isArray(proof.repairLoop.attempts) ||
