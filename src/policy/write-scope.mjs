@@ -1,13 +1,15 @@
 export const WRITE_POLICY_SCHEMA = 'nyaninja/write-policy/v1';
-const PROTECTED = [
-  /^\.github\/workflows(?:\/|$)/i,
-  /(^|\/)(?:tests?|__tests__|e2e|playwright)\//i,
-  /(^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$/i,
-  /(^|\/)(?:schemas?|contracts?|security|policy)(?:\/|$)/i,
-  /(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i,
-  /(^|\/)(?:AGENTS\.md|SECURITY\.md)$/i,
-  /(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api)\.mjs$/i
-];
+export const PROTECTED_PATHS = Object.freeze([
+  String.raw`^\.github\/workflows(?:\/|$)`,
+  String.raw`(^|\/)(?:tests?|__tests__|e2e|playwright)\/`,
+  String.raw`(^|\/)[^/]+\.(?:test|spec)\.[cm]?[jt]sx?$`,
+  String.raw`(^|\/)(?:schemas?|contracts?|security|policy)(?:\/|$)`,
+  String.raw`(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$`,
+  String.raw`(^|\/)(?:AGENTS\.md|SECURITY\.md)$`,
+  String.raw`(^|\/)(?:repair-agent|repair-verifier-child|route-segment-evaluator|bubblewrap-executor|ollama-model|change-capsule|closed-loop|runner-bridge|durable-object-store|run-self-repair-proof|verify-self-repair-proof|promote-rollback-self-repair-proof|runtime|agent-loop|journal|pattern-engine|subninja-bridge|mission-state|tool-registry|revision-store|evidence-ledger|worker-api)\.mjs$`,
+]);
+const PROTECTED = PROTECTED_PATHS.map(pattern => new RegExp(pattern, 'i'));
+export function getProtectedPaths() { return [...PROTECTED_PATHS]; }
 
 export function normalizeProjectPath(input) {
   if(typeof input!=='string'||!input||input.includes('\0')) throw new Error('WRITE_PATH_INVALID');
