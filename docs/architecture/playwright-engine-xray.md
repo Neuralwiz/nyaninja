@@ -12,7 +12,7 @@ The browser proof fixture now exposes a read-only `getEngineXrayState()` contrac
 4. Hashes the normalized snapshot and creates a renderer-neutral overlay.
 5. Sends the overlay back to the fixture renderer before the paired canvas pixels are read.
 
-The fixture's known collision case deliberately moves the player collider into a wall. The engine reports the exact penetration and collision normal; the overlay draws both collider wireframes and the collision normal over the game image. This is a deterministic fixture proof, not a production physics-engine adapter.
+The fixture's known collision case deliberately moves the player collider into a wall. The engine reports the exact penetration and collision normal; the overlay draws both collider wireframes and the collision normal over the game image. The Chromium proof samples a pixel on the collision-normal line after capture to establish that the overlay is present in the captured RGBA bytes, not merely returned as metadata. This is a deterministic fixture proof, not a production physics-engine adapter.
 
 ## Evidence binding
 
