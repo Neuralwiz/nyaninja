@@ -80,7 +80,7 @@ test('ratchet requires proof that V1 missed the new exploit and V2 catches it', 
 test('timeout, exceptions, malformed results and budget overruns are inconclusive, never passes', async () => {
   for (const badRunner of [
     async () => { throw new Error('timeout'); },
-    async () => ({ status: 'failed', durationMs: 11 }),
+    async () => { await new Promise(resolve => setTimeout(resolve, 15)); return { status: 'failed', durationMs: 1 }; },
     async () => ({ status: 'error', durationMs: 1 }),
     async () => ({ status: 'failed', durationMs: NaN })
   ]) {
@@ -90,6 +90,20 @@ test('timeout, exceptions, malformed results and budget overruns are inconclusiv
     assert.equal(result.promote, false);
     assert.ok(Object.values(result.capsule.checks).some(value => value === false));
   }
+});
+
+
+test('ratchet enforces wall-clock timeout even when a verifier lies about duration', async () => {
+  const result = await evaluateVerifierUpgrade({
+    runVerifier: async (_verifier, { signal }) => {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      return { status: 'failed', durationMs: 0, aborted: signal.aborted };
+    },
+    v1, v2, goodCorpus, exploitCorpus, newExploit, maxRunMs: 5
+  });
+  assert.equal(result.promote, false);
+  assert.equal(result.capsule.results.v1KnownGood[0].reason, 'VERIFIER_WALL_CLOCK_TIMEOUT');
+  assert.equal(result.capsule.results.v2KnownGood[0].status, 'inconclusive');
 });
 
 test('ratchet rejects malformed identities, duplicate corpus ids and invalid budgets', async () => {
