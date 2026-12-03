@@ -15,9 +15,13 @@ function proofState(candidate, requirements = {}) {
       !/^[a-f0-9]{64}$/.test(evaluation.evaluatorSha256 ?? '')) return 'EVALUATOR_NOT_TRUSTED';
 
   const sandbox = evaluation.sandbox;
+  if (requirements.boundaryProbe && sandbox?.boundaryProbe == null) return 'SANDBOX_BOUNDARY_EVIDENCE_MISSING';
+  if (requirements.testSuite && sandbox?.testSuite == null) return 'PROJECT_TEST_SUITE_EVIDENCE_MISSING';
+  if (requirements.holdout && !Number.isInteger(sandbox?.holdoutPassed) && !Number.isInteger(sandbox?.holdoutTotal)) {
+    return 'HOLDOUT_EVIDENCE_MISSING';
+  }
   if (sandbox && typeof sandbox === 'object') {
     const probe = sandbox.boundaryProbe;
-    if (requirements.boundaryProbe && probe == null) return 'SANDBOX_BOUNDARY_EVIDENCE_MISSING';
     if (probe != null && (
       probe.hostHidden !== true ||
       probe.workspaceReadOnly !== true ||
@@ -28,7 +32,6 @@ function proofState(candidate, requirements = {}) {
 
     const holdoutHasPassed = Object.hasOwn(sandbox, 'holdoutPassed');
     const holdoutHasTotal = Object.hasOwn(sandbox, 'holdoutTotal');
-    if (requirements.holdout && !holdoutHasPassed && !holdoutHasTotal) return 'HOLDOUT_EVIDENCE_MISSING';
     if (holdoutHasPassed !== holdoutHasTotal) return 'HOLDOUT_EVIDENCE_INCOMPLETE';
     if (holdoutHasPassed && (
       !Number.isInteger(sandbox.holdoutPassed) ||
@@ -37,7 +40,6 @@ function proofState(candidate, requirements = {}) {
       sandbox.holdoutPassed !== sandbox.holdoutTotal
     )) return 'HOLDOUT_NOT_FULLY_PASSED';
 
-    if (requirements.testSuite && sandbox.testSuite == null) return 'PROJECT_TEST_SUITE_EVIDENCE_MISSING';
     if (sandbox.testSuite != null && (
       sandbox.testSuite.passed !== true ||
       sandbox.testSuite.exitCode !== 0 ||
