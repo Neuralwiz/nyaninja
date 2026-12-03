@@ -118,7 +118,8 @@ async function main() {
   if (lastAttempt.status !== 'candidate_selected_pending_review' ||
       lastAttempt.selectedCandidateId !== proof.candidate.id ||
       !lastAttempt.capsule ||
-      lastAttempt.capsuleSha256 !== lastAttempt.capsule.capsuleSha256) {
+      lastAttempt.capsuleSha256 !== lastAttempt.capsule.capsuleSha256 ||
+      proof.repairLoop.baseCapsuleSha256 !== lastAttempt.capsuleSha256) {
     throw new Error('INDEPENDENT_REPAIR_LOOP_FINAL_ATTEMPT_MISMATCH');
   }
   const { capsuleSha256: finalCapsuleSha256, ...finalCapsuleBody } = proof.capsule;
@@ -134,6 +135,7 @@ async function main() {
   }
   const expectedLoopEvidence = {
     maxAttempts: proof.repairLoop.maxAttempts,
+    baseCapsuleSha256: proof.repairLoop.baseCapsuleSha256,
     attempts: proof.repairLoop.attempts.map(attempt => ({
       attempt: attempt.attempt,
       status: attempt.status,
@@ -143,6 +145,9 @@ async function main() {
       failureSignature: attempt.failureSignature ?? null,
       progress: attempt.progress ?? 'unknown',
       failureIntelligence: attempt.failureIntelligence ?? null,
+      repairEpisodeId: attempt.repairEpisodeId ?? null,
+      repairEpisodeSha256: attempt.repairEpisodeSha256 ?? null,
+      episodeJournalStatus: attempt.episodeJournalStatus ?? 'not_connected',
       candidateOutcomes: (attempt.candidates ?? []).map(candidate => ({
         patchSha256: candidate.patchSha256 ?? null,
         id: candidate.id,

@@ -566,8 +566,11 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     if (progress === 'no_progress') { stalled = true; break; }
   }
 
+  const sourceResult = finalResult ?? lastResult;
+  const baseCapsuleSha256 = sourceResult?.capsule?.capsuleSha256 ?? null;
   const loopEvidence = {
     maxAttempts,
+    baseCapsuleSha256,
     attempts: attempts.map(item => ({
       attempt: item.attempt,
       status: item.status,
@@ -598,7 +601,6 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     }))
   };
 
-  const sourceResult = finalResult ?? lastResult;
   let capsule = sourceResult?.capsule ?? null;
   if (capsule) {
     capsule = createChangeCapsule({
