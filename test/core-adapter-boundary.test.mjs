@@ -78,6 +78,7 @@ test('Core and Reality dependency graph cannot pull in product adapters or engin
     for (const { specifier } of parsed.matches) {
       const normalizedSpecifier = normalizePath(specifier);
       if (forbiddenPackages.test(specifier) || forbiddenAliases.test(normalizedSpecifier) || forbiddenPaths.test(normalizedSpecifier)) {
+        violations.push(normalizePath(relative(root, file)) + ' -> ' + normalizedSpecifier);
         continue;
       }
       const dependency = await resolveRelativeImport(file, specifier);
