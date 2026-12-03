@@ -1,0 +1,94 @@
+const clone = value => structuredClone(value);
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+function validateStorage(storage) {
+  if (typeof storage?.transactionSync !== 'function' ||
+      typeof storage?.kv?.get !== 'function' ||
+      typeof storage?.kv?.put !== 'function') {
+    throw new Error('AGENT_IDEMPOTENCY_DURABLE_STORAGE_INVALID');
+  }
+}
+
+function validateKey(key) {
+  if (typeof key !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(key)) {
+    throw new Error('AGENT_IDEMPOTENCY_KEY_INVALID');
+  }
+  return key;
+}
+
+function validateValue(value) {
+  if (!isRecord(value) || typeof value.status !== 'string' || value.status.length > 40) {
+    throw new Error('AGENT_IDEMPOTENCY_VALUE_INVALID');
+  }
+  // Reject values that cannot safely survive the SQLite structured-clone boundary.
+  try { structuredClone(value); }
+  catch { throw new Error('AGENT_IDEMPOTENCY_VALUE_INVALID'); }
+  return value;
+}
+
+/**
+ * Crash-safe tool-call idempotency in the existing per-project SQLite DO.
+ * The internal version is advanced inside transactionSync; callers never choose it.
+ */
+export function createDurableObjectAgentIdempotencyStore({
+  storage,
+  prefix = 'nyaninja:agent-idempotency:'
+} = {}) {
+  validateStorage(storage);
+  if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 180) {
+    throw new Error('AGENT_IDEMPOTENCY_PREFIX_INVALID');
+  }
+  const keyOf = key => prefix + validateKey(key);
+
+  return Object.freeze({
+    async get(key) {
+      const row = storage.kv.get(keyOf(key));
+      return row === undefined ? null : clone(row.value);
+    },
+    async create(key, value) {
+      validateValue(value);
+      storage.transactionSync(() => {
+        const storageKey = keyOf(key);
+        if (storage.kv.get(storageKey) !== undefined) {
+          throw new Error('IDEMPOTENCY_ALREADY_EXISTS');
+        }
+        storage.kv.put(storageKey, { version: 1, value: clone(value) });
+      });
+    },
+    async update(key, value) {
+      validateValue(value);
+      storage.transactionSync(() => {
+        const storageKey = keyOf(key);
+        const current = storage.kv.get(storageKey);
+        if (current === undefined) throw new Error('IDEMPOTENCY_NOT_FOUND');
+        if (!Number.isSafeInteger(current.version) || current.version < 1 || !isRecord(current.value)) {
+          throw new Error('AGENT_IDEMPOTENCY_RECORD_CORRUPT');
+        }
+        storage.kv.put(storageKey, {
+          version: current.version + 1,
+          value: clone(value)
+        });
+      });
+    }
+  });
+}
+
+/** Remote adapter to the same project's RepairCoordinator Durable Object. */
+export function createRemoteDurableObjectAgentIdempotencyStore({ coordinator } = {}) {
+  if (typeof coordinator?.getAgentIdempotency !== 'function' ||
+      typeof coordinator?.createAgentIdempotency !== 'function' ||
+      typeof coordinator?.updateAgentIdempotency !== 'function') {
+    throw new Error('AGENT_IDEMPOTENCY_COORDINATOR_INVALID');
+  }
+  return Object.freeze({
+    async get(key) {
+      return coordinator.getAgentIdempotency({ key });
+    },
+    async create(key, value) {
+      return coordinator.createAgentIdempotency({ key, value });
+    },
+    async update(key, value) {
+      return coordinator.updateAgentIdempotency({ key, value });
+    }
+  });
+}
