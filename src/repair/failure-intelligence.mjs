@@ -182,9 +182,11 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     ? { status: 'not_run', evidence: 'not_run' }
     : !baselineCompleted || !baselineTrusted
       ? { status: 'inconclusive', evidence: baselineDiagnostic.status ?? 'unknown' }
-      : baselineDiagnostic.testsPassed === true
+      : baselineDiagnostic.exitCode === 0 && baselineDiagnostic.testsPassed === true
         ? { status: 'baseline_passes_candidate_failed', evidence: 'baseline_passed_same_pinned_evaluator' }
-        : { status: 'baseline_also_fails', evidence: 'baseline_failed_same_pinned_evaluator' };
+        : baselineDiagnostic.exitCode !== 0 || baselineDiagnostic.testsPassed === false
+          ? { status: 'baseline_also_fails', evidence: 'baseline_failed_same_pinned_evaluator' }
+          : { status: 'inconclusive', evidence: 'baseline_result_inconsistent' };
   if (baselineComparison.status === 'baseline_passes_candidate_failed') {
     for (const hypothesis of hypotheses) {
       hypothesis.baselineComparison = baselineComparison;
