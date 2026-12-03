@@ -1,6 +1,7 @@
 import { Buffer } from 'node:buffer';
 import { DurableObject } from 'cloudflare:workers';
 import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
+import { createDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 
 /**
@@ -16,6 +17,7 @@ export class RepairCoordinator extends DurableObject {
     }
     const signingKey = Buffer.from(encodedKey, 'base64');
     if (signingKey.length !== 32) throw new Error('RUNNER_RECEIPT_SIGNING_KEY_INVALID');
+    this.journalStore = createDurableObjectJournalStore({ storage: ctx.storage, prefix: 'nyaninja:journal:' });
     this.bridge = createRunnerBridge({
       store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
       signingKey,
@@ -30,4 +32,7 @@ export class RepairCoordinator extends DurableObject {
   beginVerification(input) { return this.bridge.beginVerification(input); }
   completeVerification(input) { return this.bridge.completeVerification(input); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
+
+  appendJournalEntry({ key, value } = {}) { return this.journalStore.append(key, value); }
+  listJournalEntries({ prefix } = {}) { return this.journalStore.list(prefix); }
 }
