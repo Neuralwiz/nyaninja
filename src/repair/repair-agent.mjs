@@ -44,7 +44,7 @@ function summarizeBaselineDiagnostic(evaluation, evaluatorSha256) {
     sandbox: sandbox ? {
       holdoutPassed: Number.isInteger(sandbox.holdoutPassed) ? sandbox.holdoutPassed : null,
       holdoutTotal: Number.isInteger(sandbox.holdoutTotal) ? sandbox.holdoutTotal : null,
-      holdoutFailures: (sandbox.holdoutFailures ?? []).slice(0, 100).map(item => ({
+      holdoutFailures: (Array.isArray(sandbox.holdoutFailures) ? sandbox.holdoutFailures : []).slice(0, 100).map(item => ({
         caseId: item?.caseId ?? item?.testId ?? item?.id ?? item?.code ?? null,
         reason: item?.reason ?? item?.errorCode ?? null
       })),
