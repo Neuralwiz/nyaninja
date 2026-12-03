@@ -14,7 +14,7 @@ export function createOllamaRepairModel({
   baseUrl = DEFAULT_BASE_URL,
   model = DEFAULT_MODEL,
   fetchImpl = globalThis.fetch,
-  timeoutMs = 240_000,
+  timeoutMs = 300_000,
   maxCandidates = 1,
   seed = 42,
   temperature = 0.1
