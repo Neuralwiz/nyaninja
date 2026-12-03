@@ -12,7 +12,7 @@ This repository is intentionally starting with executable trust and execution fo
 - Per-run step/call/time/input limits, deterministic idempotency keys, and timeout outcomes recorded as `unknown` to prevent blind replay.
 - Append-only, sequence-numbered SHA-256 run journal with hydration and chain verification. The current store is in-memory/test-oriented; a durable Cloudflare storage adapter is not yet wired.
 
-This is an executable orchestration core, not yet a deployed agent: no production model adapter, project tools, Cloudflare Durable Object persistence, browser, or sandbox executor is connected yet.
+This is an executable engineering core with CI-backed repair proofs, not yet a deployed product agent. Ollama/Qwen model-driven repair and the Bubblewrap executor are exercised in the isolated CI proof pipeline; they are not yet a general customer-facing agent service. Production project tools, durable Cloudflare storage, and a general browser/runtime adapter remain unconnected.
 
 ## Mission lifecycle foundation (implemented)
 
@@ -60,6 +60,14 @@ See [Model-driven repair agent](docs/architecture/repair-agent.md).
 - A reference-comparison contract requires a target anchor plus baseline/candidate captures from the same scene, camera, seed and viewport.
 
 This is an evidence contract and pixel-analysis core, not yet a connected Three.js/Rapier renderer, browser capture pipeline, artifact store or VLM provider. Pixel thresholds are diagnostics, not universal aesthetic truth. See [Reality Vision](docs/architecture/reality-vision.md).
+
+## Temporal Video Intelligence (implemented analysis core)
+
+- Bounded deterministic sampling plans, decoded-RGBA frame hashing, temporal change measurements, coarse block-matching motion and heuristic scene-cut candidates.
+- Findings bind to exact frame digests and distinguish observation from model hypothesis; raw video observations enter the existing Evidence Ledger as `not_run`, not as passed tests.
+- Canonical frame manifests bind decoder-reported PTS, frame-byte hashes, byte lengths and explicit runtime-clock synchronization. A deterministic second-stage burst planner selects motion, freeze and near-black windows from verified analysis digests.
+
+This is not yet a media decoder or live capture system: FFmpeg/Bubblewrap video decoding, persistent video artifacts, VLM semantic analysis and RuntimeStateGate/X-Ray fusion remain `not_run`. See [Temporal Video Intelligence](docs/architecture/temporal-video-intelligence.md) and [Video Adapter Boundary](docs/architecture/video-adapter-boundary.md).
 
 ## Evidence ledger foundation (implemented adapter)
 
