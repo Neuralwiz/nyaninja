@@ -3,15 +3,31 @@
   "name": "nyaninja-repair-control",
   "main": "src/runner/worker.mjs",
   "compatibility_date": "2026-12-03",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "workers_dev": true,
   "durable_objects": {
     "bindings": [
-      { "name": "REPAIR_COORDINATOR", "class_name": "RepairCoordinator" }
+      {
+        "name": "REPAIR_COORDINATOR",
+        "class_name": "RepairCoordinator"
+      }
     ]
   },
   "migrations": [
-    { "tag": "v1", "new_sqlite_classes": ["RepairCoordinator"] }
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "RepairCoordinator"
+      ]
+    }
   ],
-  "observability": { "enabled": true }
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "./demo/studio",
+    "binding": "ASSETS"
+  }
 }
