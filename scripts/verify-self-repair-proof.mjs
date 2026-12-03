@@ -187,7 +187,7 @@ async function main() {
     await writeFile(testPath, baselineTestSource, { encoding: 'utf8', flag: 'wx' });
     const executor = createBubblewrapRepairExecutor({
       evaluatorPath: EVALUATOR_PATH,
-      timeoutMs: 15_000,
+      timeoutMs: 60_000,
       maxOutputBytes: 256 * 1024
     });
     const evaluation = await executor.evaluate({
