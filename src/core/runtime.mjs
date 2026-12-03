@@ -36,10 +36,11 @@ export function createNyaNinjaRuntime({
     }),
     runRepairAgent: input => runRepairAgent({
       ...input,
-      patternEngine
+      patternEngine,
+      journal: sharedJournal
     }),
     runRepairAgentLoop: (input, options) => runRepairAgentLoop(
-      repairInput => runRepairAgent({ ...repairInput, patternEngine }),
+      repairInput => runRepairAgent({ ...repairInput, patternEngine, journal: sharedJournal }),
       input,
       options
     )
