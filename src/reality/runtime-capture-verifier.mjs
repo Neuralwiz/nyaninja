@@ -49,6 +49,12 @@ export function verifyRuntimeCapture(capture) {
            row.engineXray.timestampMs !== row.timestampMs ||
            !digestPattern.test(row.engineXray.snapshotSha256 ?? '') ||
            !digestPattern.test(row.engineXray.overlaySha256 ?? ''))) return false;
+      if (row.frameArtifact != null &&
+          (row.frameArtifact.format !== 'image/png' || row.frameArtifact.tick !== row.tick ||
+           row.frameArtifact.timestampMs !== row.timestampMs ||
+           !digestPattern.test(row.frameArtifact.sha256 ?? '') ||
+           !Number.isSafeInteger(row.frameArtifact.byteLength) ||
+           row.frameArtifact.byteLength < 64 || row.frameArtifact.byteLength > 8 * 1024 * 1024)) return false;
     }
     let previousEventSeq = -1;
     for (const event of capture.inputEvents) {
