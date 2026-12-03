@@ -63,10 +63,11 @@ test('bubblewrap command requests network, PID and mount namespace isolation wit
   assert.ok(args.includes('/usr/bin/prlimit'));
   assert.ok(args.includes('--as=8589934592'));
   assert.ok(args.includes('--nproc=64'));
-  assert.ok(args.includes('--preserve-fds'));
-  assert.ok(args.includes('1'));
+  assert.equal(args[args.indexOf('--preserve-fds') + 1], '1');
   assert.ok(args.includes('--ro-bind-try'));
-  assert.ok(!args.includes('/etc'));
+  assert.ok(args.includes('--dir'));
+  assert.equal(args[args.indexOf('--dir') + 1], '/etc');
+  assert.ok(!args.some((value, index) => value === '--ro-bind' && args[index + 1] === '/etc'));
   assert.ok(args.includes('--frozen-intrinsics'));
   const mutableIntrinsics = buildBubblewrapArgs({ workspacePath: '/tmp/nyaninja-candidate', code: '0', frozenIntrinsics: false });
   assert.ok(!mutableIntrinsics.includes('--frozen-intrinsics'));
