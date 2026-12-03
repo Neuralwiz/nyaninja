@@ -141,7 +141,9 @@ test('main CI waits for the deployed production Worker health endpoint after bun
   assert.match(smoke, /"log", "-1", "--format=%H", "HEAD"/);
   assert.match(smoke, /"container"/);
   assert.match(smoke, /"log", "-1", "--format=%ct", "HEAD", "--"/);
-  assert.match(smoke, /"wrangler.jsonc", "package.json", "src", "demo\/studio"/);
+  assert.match(smoke, /const deployablePaths = \[/);
+  assert.match(smoke, /"wrangler.jsonc", "package.json", "package-lock.json"/);
+  assert.match(smoke, /"src", "demo\/studio", "container"/);
   assert.match(workflow, /Smoke test the deployed production Worker/);
 });
 
