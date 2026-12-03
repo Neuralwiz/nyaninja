@@ -30,9 +30,9 @@ Important boundaries: durable chat now creates/continues a Mission, persists use
 - Files are created exclusively in a fresh private temporary directory with restrictive permissions. Symlinks and special files are rejected during the post-write inventory check; partial workspaces are removed on failure.
 - The returned handle exposes the pinned snapshot identity and an explicit cleanup method. The caller must invoke cleanup in a `finally` block.
 
-This is a tested materialization primitive, not yet a running remote runner: no build command is executed by this utility, and the Bubblewrap runner process is not yet connected to the snapshot endpoint. It must not be reported as a successful build or gameplay verification.
+This materialization primitive is now consumed by `src/runner/runner-agent.mjs`: the runner claims a lease, fetches the exact pinned snapshot, verifies and materializes it, invokes the pinned evaluator through the Bubblewrap executor, and submits a receipt-bound execution result. The process is executable and covered by CI, but it is not yet provisioned as a persistent production runner.
 
-This closes the durable project-revision handoff contract, not the full execution loop. A production runner still has to materialize these files into its isolated workspace, execute the declared task/evaluator, produce artifact/log digests, and submit the result. A successful snapshot fetch is not a build, gameplay test, independent verification or deployment.
+The current runner executes the declared evaluator against a read-only snapshot. It records the input snapshot digest and log digest separately; it deliberately reports `artifactDigest: null` because it does not yet produce a candidate build/repair artifact. A successful evaluator run is not an independent verification, gameplay test, promotion or deployment.
 
 ## Agent-loop foundation (implemented)
 
