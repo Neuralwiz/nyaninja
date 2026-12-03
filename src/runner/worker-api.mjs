@@ -229,6 +229,60 @@ export async function handleRepairControlRequest(request, env) {
       return response(result.created ? 201 : 200, { ok: true, ...result });
     }
 
+    if (parts.length === 6 && parts[3] === 'missions' && parts[5] === 'understanding' && request.method === 'POST') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const body = await readJson(request);
+      const missionId = projectFromPath(parts[4]);
+      const result = await coordinator(env, projectId).appendMissionEvent({
+        projectId,
+        missionId,
+        type: 'mission.understanding_started',
+        actor: { kind: 'operator', id: 'commander' },
+        correlationId: body.correlationId ?? missionId,
+        causationId: body.causationId ?? null,
+        idempotencyKey: body.idempotencyKey,
+        payload: {}
+      });
+      return response(result.created ? 201 : 200, { ok: true, ...result });
+    }
+
+    if (parts.length === 6 && parts[3] === 'missions' && parts[5] === 'plan' && request.method === 'POST') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const body = await readJson(request);
+      const missionId = projectFromPath(parts[4]);
+      const result = await coordinator(env, projectId).appendMissionEvent({
+        projectId,
+        missionId,
+        type: 'mission.plan_committed',
+        actor: { kind: 'operator', id: 'commander' },
+        correlationId: body.correlationId ?? missionId,
+        causationId: body.causationId ?? null,
+        idempotencyKey: body.idempotencyKey,
+        payload: { plan: body.plan, planDigest: body.planDigest ?? null }
+      });
+      return response(result.created ? 201 : 200, { ok: true, ...result });
+    }
+
+    if (parts.length === 6 && parts[3] === 'missions' && parts[5] === 'execution' && request.method === 'POST') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const body = await readJson(request);
+      const missionId = projectFromPath(parts[4]);
+      const result = await coordinator(env, projectId).appendMissionEvent({
+        projectId,
+        missionId,
+        type: 'mission.execution_started',
+        actor: { kind: 'operator', id: 'commander' },
+        correlationId: body.correlationId ?? missionId,
+        causationId: body.causationId ?? null,
+        idempotencyKey: body.idempotencyKey,
+        payload: { planDigest: body.planDigest }
+      });
+      return response(result.created ? 201 : 200, { ok: true, ...result });
+    }
+
     if (parts.length === 5 && parts[3] === 'missions' && request.method === 'GET') {
       assertRoleCredentialSeparation(env);
       requireSingleCredential(request, env.OPERATOR_API_TOKEN);
