@@ -55,6 +55,7 @@ test('RuntimeStateGate trigger flushes pre-roll, event tick and post-roll with s
   const capture = completed[0];
   assert.equal(capture.schema, 'nyaninja/runtime-capture/v1');
   assert.equal(capture.trigger.code, 'RUNTIME_STUCK');
+  assert.equal(capture.trigger.trust, 'unverified_gate_declaration');
   assert.deepEqual(capture.frames.map(item => item.tick), [0, 1, 2, 3, 4]);
   assert.deepEqual(capture.inputEvents.map(item => item.seq), [1, 3]);
   assert.equal(capture.timeline[3].input[0], 'keyup:ArrowRight');
