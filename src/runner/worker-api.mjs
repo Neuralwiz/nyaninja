@@ -365,7 +365,16 @@ async function handleXaiChat(request, env) {
                   : event.status === 'repair_loop_exhausted' ? 'Försöken tog slut · ingen godkänd kandidat'
                   : 'Reparationskedjan avslutad · ' + event.status
               };
-              send('status', { phase: event.type, label: labels[event.type] || 'Reparationsstatus uppdaterad' });
+              const tone = event.type === 'repair.evaluation_completed' && event.status === 'completed' && event.testsPassed === true && event.evaluatorTrusted === true
+                ? 'success'
+                : event.type === 'repair.completed' && event.status === 'candidate_selected_pending_review' ? 'warning'
+                : event.type === 'repair.loop_completed' && event.status === 'repair_loop_cancelled' ? 'error'
+                : event.type === 'repair.loop_completed' && event.status === 'repair_loop_stalled' ? 'error'
+                : event.type === 'repair.loop_completed' && event.status === 'repair_loop_exhausted' ? 'error'
+                : event.type === 'repair.cancelled' || event.type === 'repair.retry_stopped' ? 'error'
+                : ['repair.retry_scheduled','repair.candidate_rejected','repair.candidate_skipped'].includes(event.type) ? 'warning'
+                : 'working';
+              send('status', { phase: event.type, tone, label: labels[event.type] || 'Reparationsstatus uppdaterad' });
             }
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Arbetar · steg ' + event.step });
