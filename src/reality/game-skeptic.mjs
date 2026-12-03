@@ -46,7 +46,9 @@ export function evaluateGameSkeptic({
 
   const genuine = DEVICES.map(device => {
     const row = checkByDevice.get(device);
-    if (!isRecord(row)) return { device, status: 'not_run', reason: 'GAME_INPUT_CHECK_NOT_EXECUTED' };
+    if (!isRecord(row) || row.status === 'not_run' || row.status === 'planned_not_run') {
+      return { device, status: 'not_run', reason: 'GAME_INPUT_CHECK_NOT_EXECUTED' };
+    }
     if (row.status !== 'passed' ||
         row.sourceDigest !== sourceDigest || row.artifactSha256 !== artifactSha256 ||
         !SHA256.test(row.replayDigest ?? '') ||
@@ -68,7 +70,7 @@ export function evaluateGameSkeptic({
       SHA256.test(row.mutantReplayDigest ?? '');
     return valid
       ? { device, status: 'passed', mutation: GAME_SKEPTIC_MUTATION, interceptedInputs: row.interceptedInputs, mutantReplayDigest: row.mutantReplayDigest }
-      : { device, status: row ? 'failed' : 'not_run', reason: 'SKEPTIC_MUTATION_NOT_PROVEN', mutation: GAME_SKEPTIC_MUTATION };
+      : { device, status: !row || row.status === 'not_run' || row.status === 'planned_not_run' ? 'not_run' : 'failed', reason: 'SKEPTIC_MUTATION_NOT_PROVEN', mutation: GAME_SKEPTIC_MUTATION };
   });
 
   const genuinePassed = genuine.every(row => row.status === 'passed');
