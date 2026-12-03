@@ -5,7 +5,7 @@ The dependency-free Studio shell is served from demo/studio/index.html. It conta
 ## Connected behavior
 
 - Chat submits to POST /api/chat and streams model output and status events.
-- The browser can attach a compressed screenshot by file picker, paste or drag-and-drop.
+- The browser can attach a compressed screenshot by pasting from the clipboard or dragging and dropping an image onto the chat composer. There is intentionally no dedicated screenshot button.
 - With durable Worker configuration, chat can inspect and mutate the current project workspace through hash-checked file tools.
 - A saved index.html can be loaded in the sandboxed preview iframe; local text assets resolve from the same project workspace.
 - Canvas screenshots and preview runtime exceptions can trigger one bounded visual-review turn.
