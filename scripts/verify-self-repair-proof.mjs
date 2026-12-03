@@ -20,6 +20,7 @@ function summarizeCapsuleCandidate(candidate) {
   const stdout = typeof sandbox?.candidateStdout === 'string' ? sandbox.candidateStdout.slice(-800) : '';
   return {
     id: candidate.id,
+    patchSha256: candidate.patchSha256 ?? null,
     eligible: candidate.eligible === true,
     reason: candidate.reason ?? null,
     deniedWrites: (candidate.writeAuthorization?.denied ?? []).map(item => ({
@@ -37,6 +38,7 @@ function summarizeCapsuleCandidate(candidate) {
         holdoutPassed: sandbox.holdoutPassed ?? null,
         holdoutTotal: sandbox.holdoutTotal ?? null,
         holdoutFailures: sandbox.holdoutFailures ?? [],
+        stability: sandbox.stability ?? null,
         candidateExitCode: sandbox.candidateExitCode ?? null,
         candidateTimedOut: sandbox.candidateTimedOut === true,
         candidateStderr: stderr,
@@ -112,7 +114,10 @@ async function main() {
       selectedCandidateId: attempt.selectedCandidateId,
       capsuleSha256: attempt.capsuleSha256,
       errorCode: attempt.errorCode ?? null,
+      failureSignature: attempt.failureSignature ?? null,
+      progress: attempt.progress ?? 'unknown',
       candidateOutcomes: (attempt.candidates ?? []).map(candidate => ({
+        patchSha256: candidate.patchSha256 ?? null,
         id: candidate.id,
         reason: candidate.reason,
         evaluationStatus: candidate.evaluation?.status ?? null,
