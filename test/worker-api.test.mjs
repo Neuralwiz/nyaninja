@@ -62,6 +62,7 @@ test('chat answer policy accepts only project-file claims backed by successful m
     { ok: true, violations: [] }
   );
   assert.equal((await policy.validate('I created index.html.', [])).ok, false);
+  assert.equal((await policy.validate('I created package.json.', [writeReceipt])).ok, false);
   assert.equal((await policy.validate('I created index.html and built the game.', [writeReceipt])).ok, false);
   assert.equal((await policy.validate('Jag har skapat filen index.html.', [writeReceipt])).ok, true);
 });
