@@ -459,9 +459,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         emit({ type: 'execution.terminal_started' });
         const result = await executionAgent.executeTerminal(input, snapshot);
         emit({ type: 'workspace.sync_started', fileCount: Array.isArray(result.workspaceFiles) ? result.workspaceFiles.length : 0 });
+        const rejectedPaths = Array.isArray(result.workspaceRejectedPaths) ? result.workspaceRejectedPaths : [];
         const sync = {
-          saved: [], deleted: [], rejected: [], revision: snapshot.revision,
-          exportComplete: result.workspaceExportComplete === true,
+          saved: [], deleted: [],
+          rejected: rejectedPaths.map(path => ({ path, reason: 'WRITE_POLICY_DENIED' })),
+          revision: snapshot.revision,
+          exportComplete: result.workspaceExportComplete === true && rejectedPaths.length === 0,
           complete: false
         };
         if (projectCoordinator && snapshot && Array.isArray(result.workspaceFiles)) {
@@ -510,7 +513,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           workspaceSyncComplete: sync.complete,
           workspacePersistence: result.workspacePersistence
         });
-        const { workspaceFiles, ...publicResult } = result;
+        const { workspaceFiles, workspaceRejectedPaths, ...publicResult } = result;
         return { ...publicResult, workspaceSync: sync };
       }
     });

@@ -193,3 +193,15 @@ test('one-time live smoke exercises the real chat, Linux workspace, Browser Run 
   assert.match(smoke, /workspaceSynced/);
   assert.match(smoke, /screenshotsForwardedToVisionAndChat/);
 });
+
+
+test('terminal export rejects paths blocked by the shared write policy before syncing them into the durable project', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(agent, /const rejectedPaths = \[\]/);
+  assert.match(agent, /if \(!safeWorkspacePath\(file\.path\)\)/);
+  assert.match(agent, /result\.rejectedPaths = rejectedPaths/);
+  assert.match(agent, /workspaceRejectedPaths: collected\.rejectedPaths/);
+  assert.match(api, /rejectedPaths\.map\(path => \(\{ path, reason: 'WRITE_POLICY_DENIED' \}\)\)/);
+  assert.match(api, /exportComplete: result\.workspaceExportComplete === true && rejectedPaths\.length === 0/);
+});

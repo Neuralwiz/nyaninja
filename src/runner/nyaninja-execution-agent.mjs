@@ -236,13 +236,23 @@ export class NyaNinjaExecutionAgent extends Agent {
         !Number.isSafeInteger(result.totalBytes) || result.totalBytes > MAX_WORKSPACE_BYTES) {
       throw new Error("WORKSPACE_EXPORT_INVALID");
     }
+    const rejectedPaths = [];
+    const safeFiles = [];
     for (const file of result.files) {
-      if (!safeWorkspacePath(file.path) || typeof file.content !== "string" ||
+      if (typeof file.path !== "string" || typeof file.content !== "string" ||
           encoder.encode(file.content).byteLength > MAX_WORKSPACE_FILE_BYTES ||
           createHash("sha256").update(file.content).digest("hex") !== file.sha256) {
         throw new Error("WORKSPACE_EXPORT_FILE_INVALID");
       }
+      if (!safeWorkspacePath(file.path)) {
+        rejectedPaths.push(file.path);
+        continue;
+      }
+      safeFiles.push(file);
     }
+    result.files = safeFiles;
+    result.rejectedPaths = rejectedPaths;
+    if (rejectedPaths.length) result.complete = false;
     return result;
   }
 
@@ -284,6 +294,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       cwd,
       workspaceImport,
       workspaceFiles,
+      workspaceRejectedPaths: collected.rejectedPaths,
       workspaceExportComplete,
       workspaceExportError,
       workspacePersistence,
