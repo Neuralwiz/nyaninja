@@ -4,7 +4,7 @@
 
 NyaNinja owns the job contract, authorization, idempotency, durable state, evidence binding and independent verification. Execution providers are replaceable adapters. GitHub Actions is optional CI, not the repair execution control plane.
 
-The first implementation is a provider-neutral Runner Bridge contract with a reference in-memory store. It is an executable state-machine slice, not a deployed runner service.
+The first implementation is a provider-neutral Runner Bridge contract with a SQLite-backed Durable Object store. A standalone Linux runner process now claims jobs, retrieves the lease-bound immutable snapshot, materializes it, executes the pinned Node evaluator command inside Bubblewrap, and submits a receipt-bound result. The process is executable but is not yet provisioned or deployed.
 
 ## Lifecycle
 
@@ -40,7 +40,7 @@ The in-memory adapter exists only for tests/local development. `src/runner/durab
 - Candidate code, runner output and artifact metadata are untrusted.
 - The runner receipt is a provenance/integrity record, not an independent execution attestation.
 - The independent verifier must run outside the candidate's control and should use a separate ephemeral environment and frozen evaluator.
-- No network-egress restriction, filesystem/process sandbox or hostile-code isolation is implemented by this module.
+- The runner process uses the existing Bubblewrap executor: network namespace isolation, read-only snapshot, empty allowlisted environment, resource limits and a hard timeout. A runner deployment still needs host provisioning and secret configuration.
 
 ## Cost and deployment reality
 

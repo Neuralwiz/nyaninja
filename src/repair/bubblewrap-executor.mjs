@@ -316,6 +316,25 @@ export function createBubblewrapRepairExecutor({
     id: 'bubblewrap-linux-userns-v1',
     environment,
     probeBoundary,
+    async executeCommand({ workspacePath, argv } = {}) {
+      if (typeof workspacePath !== 'string' || !workspacePath ||
+          !Array.isArray(argv) || argv.length < 2 || argv.length > 24 ||
+          !['node', process.execPath].includes(argv[0]) ||
+          !argv.every(arg => typeof arg === 'string' && arg.length <= 500) ||
+          argv.slice(1).some(arg => ['-e', '--eval', '-p', '--print', '-r', '--require', '--import', '--loader', '--experimental-loader'].includes(arg) ||
+            arg.startsWith('--inspect') || arg.startsWith('--debug'))) {
+        throw new Error('REPAIR_SANDBOX_COMMAND_INVALID');
+      }
+      const startedAt = new Date().toISOString();
+      const execution = await runSandboxNode(workspacePath, argv.slice(1), timeoutMs, true);
+      return {
+        ...execution,
+        argv: [...argv],
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        executed: Number.isInteger(execution.exitCode)
+      };
+    },
     async evaluate({ workspacePath, evaluator, candidate } = {}) {
       if (!evaluator || typeof evaluator.sha256 !== 'string' || !candidate) throw new Error('REPAIR_SANDBOX_EVALUATION_INPUT_INVALID');
       await ensureReadable(evaluatorPath);
