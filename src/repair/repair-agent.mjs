@@ -23,6 +23,9 @@ async function readProjectFile(root, projectPath) {
   const absolute = resolve(root, normalized);
   const actual = await realpath(absolute);
   if (!inside(root, actual)) throw new Error('REPAIR_READ_SYMLINK_ESCAPE');
+  const resolvedPath = relative(root, actual).split(sep).join('/');
+  if (isSensitiveProjectPath(resolvedPath)) throw new Error('REPAIR_SENSITIVE_PATH_DENIED');
+  if (GENERATED_PATH.test(resolvedPath)) throw new Error('REPAIR_GENERATED_PATH_DENIED');
   const bytes = await readFile(actual);
   if (bytes.length > MAX_FILE_BYTES) throw new Error('REPAIR_FILE_TOO_LARGE');
   if (bytes.includes(0)) throw new Error('REPAIR_BINARY_FILE_DENIED');
