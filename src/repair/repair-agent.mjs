@@ -44,10 +44,14 @@ function summarizeBaselineDiagnostic(evaluation, evaluatorSha256) {
     sandbox: sandbox ? {
       holdoutPassed: Number.isInteger(sandbox.holdoutPassed) ? sandbox.holdoutPassed : null,
       holdoutTotal: Number.isInteger(sandbox.holdoutTotal) ? sandbox.holdoutTotal : null,
-      holdoutFailures: (Array.isArray(sandbox.holdoutFailures) ? sandbox.holdoutFailures : []).slice(0, 100).map(item => ({
-        caseId: item?.caseId ?? item?.testId ?? item?.id ?? item?.code ?? null,
-        reason: item?.reason ?? item?.errorCode ?? null
-      })),
+      holdoutFailures: (Array.isArray(sandbox.holdoutFailures) ? sandbox.holdoutFailures : []).slice(0, 100).map(item => {
+        const caseId = item?.caseId ?? item?.testId ?? item?.id ?? item?.code ?? null;
+        const reason = item?.reason ?? item?.errorCode ?? null;
+        return {
+          caseId: typeof caseId === 'string' ? caseId.slice(0, 160) : null,
+          reason: typeof reason === 'string' ? reason.slice(0, 160) : null
+        };
+      }),
       boundaryProbe: sandbox.boundaryProbe ? {
         hostHidden: sandbox.boundaryProbe.hostHidden === true,
         workspaceReadOnly: sandbox.boundaryProbe.workspaceReadOnly === true,
