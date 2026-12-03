@@ -75,6 +75,8 @@ The current loop contract and Sovereign-derived engineering patterns are documen
 
 The implementation sequence, acceptance gates, current-state inventory and production-readiness criteria are documented in [Implementation roadmap](docs/architecture/implementation-roadmap.md).
 
+The next repair-engine milestone—candidate ranking, Repair Episodes, failure fingerprints, scoped strategy memory and the Repair Gauntlet—is specified in [Repair Intelligence v1](docs/architecture/repair-intelligence.md).
+
 
 ## Model-generated self-repair proof
 
