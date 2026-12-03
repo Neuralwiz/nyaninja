@@ -64,8 +64,8 @@ test('terminal and project workspace share a content-addressed sync bridge', asy
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   const coordinator = await read('../src/runner/repair-coordinator.mjs');
   const api = await read('../src/runner/worker-api.mjs');
-  assert.match(agent, /importWorkspace\(container, snapshot, signal\)/);
-  assert.match(agent, /collectWorkspace\(container, signal\)/);
+  assert.match(agent, /importWorkspace\(container, snapshot\)/);
+  assert.match(agent, /collectWorkspace\(container\)/);
   assert.match(agent, /WORKSPACE_SYNC_PATHS_KEY/);
   assert.match(agent, /WORKSPACE_SNAPSHOT_HASH_OR_SIZE_INVALID/);
   assert.match(coordinator, /getWorkspaceExecutionSnapshot\(\)/);
@@ -84,7 +84,7 @@ test('powerful execution sessions are scoped by a client-held project capability
   assert.match(html, /x-nyaninja-project-key":projectAccessKey/);
 });
 
-test('terminal execution forwards the tool cancellation signal and syncs files before reporting success', async () => {
+test('terminal execution uses serializable RPC payloads and syncs files before reporting success', async () => {
   const api = await read('../src/runner/worker-api.mjs');
   assert.match(api, /execute: async \(input\)/);
   assert.match(api, /executeTerminal\(input, snapshot\)/);
