@@ -539,3 +539,53 @@ test('chat agent can call the persistent project workspace through its normal to
     assert.match(stream, /"status":"completed"/);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test('chat writes generated source into the durable workspace with a live saved status', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  globalThis.fetch = async (url, init) => {
+    const payload = JSON.parse(init.body);
+    xaiCalls.push(payload);
+    if (xaiCalls.length === 1) {
+      return new Response([
+        'data: ' + JSON.stringify({ type: 'response.completed', response: {
+          model: 'grok-4.7',
+          output: [{
+            type: 'function_call', call_id: 'workspace-write-1', name: 'workspace_write_file',
+            arguments: JSON.stringify({
+              path: 'index.html', content: '<canvas id="game"></canvas>', mode: 'create', expectedSha256: null
+            })
+          }]
+        } }) + '\\n\\n'
+      ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return new Response([
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'The game source is saved in your project.' }) + '\\n\\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'The game source is saved in your project.' }] }]
+      } }) + '\\n\\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  };
+  calls.length = 0; journalRows.clear(); idempotencyRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const projectId = 'd'.repeat(32);
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.95' },
+      body: JSON.stringify({ message: 'Create a small playable game.', projectId, history: [], webSearch: false })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    assert.equal(result.status, 200);
+    assert.equal(xaiCalls.length, 2);
+    const write = calls.find(item => item[0] === 'writeWorkspaceFile');
+    assert.deepEqual(write[1], {
+      path: 'index.html', content: '<canvas id="game"></canvas>', mode: 'create', expectedSha256: null
+    });
+    assert.match(stream, /Källkod sparad/);
+    assert.match(stream, /"status":"completed"/);
+  } finally { globalThis.fetch = originalFetch; }
+});
