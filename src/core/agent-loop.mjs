@@ -122,7 +122,7 @@ export async function runAgent({
      kind:'tool',name:tool.name,status:priorReceiptStatus,input:call.arguments,
      output:{idempotencyKey:key,priorStatus:prior.status,recoveryReason:prior.recoveryReason??null}
     });
-    messages.push({role:'tool',name:tool.name,content:bounded({status:receipt.status,receipt:receipt.id})}); continue;
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:receipt.status,receipt:receipt.id})}); emit({type:'agent.tool_reused',name:tool.name,status:receipt.status}); continue;
    }
    let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,risk:tool.risk},arguments:call.arguments});}
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
