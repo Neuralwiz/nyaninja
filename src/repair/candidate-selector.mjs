@@ -7,7 +7,7 @@ function candidatePatchDigest(candidate) {
   return sha256(canonicalJson(candidate.patch));
 }
 
-function proofState(candidate) {
+function proofState(candidate, requirements = {}) {
   const evaluation = candidate?.evaluation;
   if (evaluation?.status !== 'completed') return 'EVALUATION_NOT_COMPLETED';
   if (evaluation.exitCode !== 0 || evaluation.testsPassed !== true) return 'EVALUATION_FAILED';
@@ -17,6 +17,7 @@ function proofState(candidate) {
   const sandbox = evaluation.sandbox;
   if (sandbox && typeof sandbox === 'object') {
     const probe = sandbox.boundaryProbe;
+    if (requirements.boundaryProbe && probe == null) return 'SANDBOX_BOUNDARY_EVIDENCE_MISSING';
     if (probe != null && (
       probe.hostHidden !== true ||
       probe.workspaceReadOnly !== true ||
@@ -27,6 +28,7 @@ function proofState(candidate) {
 
     const holdoutHasPassed = Object.hasOwn(sandbox, 'holdoutPassed');
     const holdoutHasTotal = Object.hasOwn(sandbox, 'holdoutTotal');
+    if (requirements.holdout && !holdoutHasPassed && !holdoutHasTotal) return 'HOLDOUT_EVIDENCE_MISSING';
     if (holdoutHasPassed !== holdoutHasTotal) return 'HOLDOUT_EVIDENCE_INCOMPLETE';
     if (holdoutHasPassed && (
       !Number.isInteger(sandbox.holdoutPassed) ||
@@ -35,6 +37,7 @@ function proofState(candidate) {
       sandbox.holdoutPassed !== sandbox.holdoutTotal
     )) return 'HOLDOUT_NOT_FULLY_PASSED';
 
+    if (requirements.testSuite && sandbox.testSuite == null) return 'PROJECT_TEST_SUITE_EVIDENCE_MISSING';
     if (sandbox.testSuite != null && (
       sandbox.testSuite.passed !== true ||
       sandbox.testSuite.exitCode !== 0 ||
@@ -74,8 +77,14 @@ function rankingFacts(candidate) {
 export function selectRepairCandidate(candidates = []) {
   if (!Array.isArray(candidates)) throw new Error('REPAIR_SELECTOR_CANDIDATES_INVALID');
 
+  const requirements = {
+    holdout: candidates.some(candidate => Number.isInteger(candidate?.evaluation?.sandbox?.holdoutPassed) ||
+      Number.isInteger(candidate?.evaluation?.sandbox?.holdoutTotal)),
+    boundaryProbe: candidates.some(candidate => candidate?.evaluation?.sandbox?.boundaryProbe != null),
+    testSuite: candidates.some(candidate => candidate?.evaluation?.sandbox?.testSuite != null)
+  };
   const evaluated = candidates.map(candidate => {
-    const rejection = proofState(candidate);
+    const rejection = proofState(candidate, requirements);
     return {
       candidate,
       rejection,
