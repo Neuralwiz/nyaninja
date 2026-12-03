@@ -400,6 +400,54 @@ test('missing Durable Object receipt signing key is surfaced as unavailable', as
 });
 
 
+test('first durable chat turn creates and starts a Mission in the existing project store', async () => {
+  const originalFetch = globalThis.fetch;
+  const missionEvents = [];
+  const missionStub = {
+    ...stub,
+    async getMission(query) { missionEvents.push({ kind: 'read', query }); return null; },
+    async appendMissionEvent(command) {
+      missionEvents.push({ kind: 'append', command });
+      return { created: true, event: { seq: missionEvents.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => new Response([
+    'data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'I can outline the first playable slice.' }] }]
+    } }) + '\\n\\n'
+  ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  try {
+    const missionId = 'studio-mission-first';
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.96' },
+      body: JSON.stringify({
+        message: 'Create an original dark fantasy game prototype.',
+        projectId: 'f'.repeat(32),
+        missionId,
+        history: [],
+        webSearch: false
+      })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    const events = missionEvents.filter(item => item.kind === 'append').map(item => item.command);
+    assert.deepEqual(events.map(item => item.type), ['mission.accepted', 'mission.understanding_started']);
+    assert.ok(events.every(item => item.missionId === missionId));
+    assert.equal(events[0].payload.goal, 'Create an original dark fantasy game prototype.');
+    assert.equal(events[0].actor.id, 'studio-chat');
+    assert.match(stream, new RegExp('"missionId":"' + missionId + '"'));
+    assert.match(stream, /"status":"completed"/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('public chat runs the durable agent, invokes web search and forwards screenshots to vision', async () => {
   const originalFetch = globalThis.fetch;
   const callsToXai = [];
