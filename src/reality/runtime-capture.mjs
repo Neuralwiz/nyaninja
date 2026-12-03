@@ -22,7 +22,7 @@ function canonical(value) {
 }
 
 function normalizeInputEvents(events, tick, timestampMs, lastEventSeq) {
-  if (!Array.isArray(events) || events.length > 256) throw new Error('RUNTIME_CAPTURE_INPUT_EVENTS_INVALID');
+  if (!Array.isArray(events) || events.length > 64) throw new Error('RUNTIME_CAPTURE_INPUT_EVENTS_INVALID');
   let sequence = lastEventSeq;
   return events.map(event => {
     if (!event || !Number.isSafeInteger(event.seq) || event.seq <= sequence ||
