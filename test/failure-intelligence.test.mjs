@@ -122,3 +122,43 @@ test('different normalized holdout case identities produce different fingerprint
   });
   assert.notEqual(analyze('route-empty-input').fingerprint, analyze('route-encoded-segment').fingerprint);
 });
+
+
+test('baseline differential distinguishes candidate-specific regressions from pre-existing baseline failures', () => {
+  const candidate = [{
+    id: 'candidate',
+    patchSha256: patchA,
+    eligible: false,
+    evaluation: {
+      status: 'failed',
+      exitCode: 1,
+      testsPassed: false,
+      evaluatorTrusted: true,
+      evaluatorSha256: patchB,
+      errorCode: 'HIDDEN_HOLDOUT_FAILED',
+      sandbox: { holdoutPassed: 8, holdoutTotal: 10, holdoutFailures: [{ caseId: 'empty-input', reason: 'ASSERTION_FAILED' }] }
+    }
+  }];
+  const baseline = {
+    status: 'completed', exitCode: 0, testsPassed: true,
+    evaluatorTrusted: true, evaluatorSha256: patchB
+  };
+  const differential = analyzeRepairFailure({ status: 'no_candidate', candidates: candidate, baselineDiagnostic: baseline });
+  assert.equal(differential.baselineComparison.status, 'baseline_passes_candidate_failed');
+  assert.ok(differential.hypotheses[0].supportingSignals.includes('BASELINE_PASSES_CANDIDATE_FAILS'));
+
+  const preExisting = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: candidate,
+    baselineDiagnostic: { ...baseline, testsPassed: false, exitCode: 1 }
+  });
+  assert.equal(preExisting.baselineComparison.status, 'baseline_also_fails');
+  assert.equal(preExisting.hypotheses[0].baselineComparison.status, 'baseline_also_fails');
+
+  const unknown = analyzeRepairFailure({
+    status: 'no_candidate', candidates: candidate,
+    baselineDiagnostic: { status: 'unknown', evaluatorTrusted: false }
+  });
+  assert.equal(unknown.baselineComparison.status, 'inconclusive');
+  assert.equal(unknown.rootCause, 'unknown');
+});
