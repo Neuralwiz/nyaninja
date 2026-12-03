@@ -1,49 +1,69 @@
-# Current-state audit
+# NyaNinja current-state audit
 
-Snapshot: main at `ee4f0fda826f996fd8b17ff6d388548fee56c4b1` (2026-12-03), including the Core–Adapter–Product boundary slice. Earlier baseline references are historical; see CI and Self-repair proof runs linked from the repository Actions page.
+Audit base: main at 36a950bb499a47abd7cc578f2e18ea32296a54fb (2026-12-03). This document separates code-level integration, CI evidence and production deployment; none of those states should be conflated.
 
-## Implemented and exercised
+## What is connected in the Worker-backed product path
 
-| Capability | Current evidence | Boundary |
+| Capability | Code path | Actual boundary |
 |---|---|---|
-| Provider-neutral Operator loop | `src/core/agent-loop.mjs`, unit tests | No production model provider or durable Operator journal adapter |
-| Mission lifecycle projection | `src/core/mission-state.mjs`, tests | Pure reducer, not durable event store |
-| Run journal and Evidence Ledger | `src/core/journal.mjs`, `src/core/evidence-ledger.mjs` | In-memory store; hashes/MACs do not prove semantic truth |
-| Experiment 001 | deterministic world, attack evolution, minimized counterexample | Toy discrete model; no real game physics |
-| Closed repair acceptance | `npm run repair:acceptance` | Controlled fixture, deterministic candidates, temporary promotion/rollback |
-| Model-generated self-repair proof | Ollama model, Bubblewrap, fresh-VM verification, temporary Git CAS/rollback | Narrow route-segment acceptance scenario; not general production autonomy |
-| Runner Bridge | `src/runner/runner-bridge.mjs`, lifecycle/security tests | Durable store adapter and control-plane transport now exist in source; no runner process or production sandbox is deployed |
-| Cloudflare repair control plane | `wrangler.jsonc`, Worker API, per-project SQLite DO, role-separated credentials | Requires secret provisioning and first deployment; no live endpoint claimed |
-| Model-driven repair orchestration | `src/repair/repair-agent.mjs`, digest-pinned evaluator contract in `src/repair/bubblewrap-executor.mjs` | Candidate invocation is contract-driven and the trusted evaluator is loaded from the exact bytes matching its SHA-256; only the route-segment evaluator exists today, so there is still no general project test/build/runtime evaluator |
-| Change Capsule | baseline/evaluator/patch/candidate evidence digests | Candidate selection only; no real-project Git promotion/deploy |
-| Reality Vision core | `src/reality/visual-evidence.mjs` | Evidence contracts and pixel heuristics; no live renderer/browser capture or VLM adapter |
-| CI | Node tests, repair acceptance, genome JSON, source syntax | Does not prove deployed Worker, runner, browser or production repair behavior |
+| xAI chat | POST /api/chat → XAI Responses API → core runAgent | Live model adapter at the Worker boundary; production deployment is not established by repository tests |
+| Web search | Optional search_web tool → xAI web_search | Enabled per chat request; source URLs are returned to Studio |
+| Screenshot input | Bounded data URL → Responses API image input | One image per request; image analysis is not an independent gameplay verifier |
+| Operator journal and idempotency | createProjectNyaNinjaRuntime → project Durable Object | Durable only when signing/configuration and DO bindings are present; otherwise chat deliberately uses ephemeral runtime |
+| Project workspace | workspace_* tools → project-scoped Durable Object | Hash-checked writes, immutable file versions, revisions and snapshot; no binary asset pipeline |
+| Live preview | /v1/projects/{id}/preview and preview-file routes | Sandboxed HTML/JS preview with restrictive CSP and local text-file serving; no package install or general build |
+| Visual feedback | Canvas bridge → screenshot → bounded chat review | Bridge runs inside project iframe; useful diagnostics, not trusted evidence or full-page capture |
+| Runtime error feedback | iframe error/rejection messages → bounded review | Client-observed diagnostics; project content can spoof its own postMessage signals |
+| Stream integrity | SSE id, monotonic seq and occurredAt | Per-response ordering and gap detection; no durable event replay, resume cursor or mission event log |
+| Answer truth policy | Agent receipts → receipt-aware chat answer policy | Successful workspace mutation receipts can support file-change claims; they cannot support build, gameplay, repair, verification or deployment claims |
 
-## Repair control-plane security boundary
+The durable project path is conditional. The Worker must have the expected xAI key, receipt-signing configuration and project Durable Object binding. Without durable configuration, the chat can answer but does not expose project mutation tools.
 
-- Operator, runner and verifier use separate credentials; runner/verifier credentials map identities to unique bearer secrets.
-- The Worker bounds JSON bodies, validates project/job identifiers, uses no-store responses and routes each project to one SQLite-backed Durable Object.
-- The Durable Object is the only holder of the receipt-signing key and persists job transitions using the existing Runner Bridge and atomic store adapter.
-- Job-scoped runner capabilities remain distinct from runner enrollment credentials.
-- The HTTP API is transport/control-plane code. It does not execute candidate code or claim a sandbox boundary.
+## Reusable engineering foundations
 
-## Remaining production gates
+| Capability | Reusable implementation | Current proof/boundary |
+|---|---|---|
+| Agent loop | src/core/agent-loop.mjs, ToolRegistry, policy adapters | Tested think/tool/receipt/continue loop with time, step, tool and idempotency limits |
+| Durable journal | Durable Object journal and idempotency stores | Project runtime can bind both to the same DO when configured |
+| Mission lifecycle | mission-state reducer, mission-task-graph and durable mission store | Authenticated mission API and SQLite event/projection storage exist; chat runs do not yet create/advance these missions |
+| Runner control plane | Runner Bridge, durable store and authenticated Worker routes | Queue, leases, role separation, heartbeat, result and verifier endpoints; no always-on/ephemeral project runner process is connected |
+| Model-driven repair | Repair Agent, candidate selector, failure intelligence, Change Capsule | Candidate generation/evaluation seam exists; ordinary chat does not dispatch it automatically |
+| Sandbox executor | Bubblewrap executor | Real Linux isolation is exercised in CI; not a Worker-side arbitrary project build service |
+| Browser verification | Playwright adapters and Browser Game Proof workflow | Real browser execution for a deterministic fixture; not for arbitrary chat-generated projects |
+| Game Skeptic | Skeptic and ratchet modules | Evidence assessment and fixture proof integration; not fed authoritative runtime evidence from chat previews |
+| Reality Vision | Visual evidence, runtime capture and X-Ray modules | Reusable contracts/analysis modules; no complete connected game renderer and live capture product pipeline |
+| Video intelligence | Frame manifest, sampling and analysis modules | Analysis core and adapter boundary; full persistent live media pipeline remains incomplete |
+| Proof Protocol | Signed proof bundle, verification and evidence schemas | Portable proof machinery exists; not yet the mandatory gate for every generated-project promotion |
 
-1. Configure and deploy the Worker with secrets; verify the live Worker and SQLite DO migration.
-2. Provision an ephemeral Linux runner that authenticates with its own identity, checks out the pinned source commit, materializes only the authorized workspace, and never receives provider/GitHub/Cloudflare secrets.
-3. Connect the runner to the existing Bubblewrap executor (or a Cloudflare Sandbox adapter) with network deny-by-default and enforced CPU/memory/process/time/output limits. The executor now accepts a digest-pinned host-side evaluator contract (`candidateContract`, `createCases`, `verifyResults`) and invokes the declared candidate export generically; evaluator modules are imported from the exact verified bytes and cannot use relative imports.
-4. Store candidate artifacts outside the runner, verify their SHA-256 on upload/download, and bind immutable object references into receipts.
-5. Run the independent verifier in a separate ephemeral environment, not in the candidate runner.
-6. Demonstrate a repair against a real project source/test tree; require frozen tests, build/runtime checks and explicit evidence statuses.
-7. Only then add Git CAS promotion, post-promotion verification and exact rollback to the production path.
+## Critical missing connections
 
-Every unexercised stage remains `not_run`; Worker health is not evidence of runner readiness or repair success.
+1. **Project ownership and private access.** Studio project IDs are browser-generated identifiers, not authentication. Current preview routes do not establish an authenticated multi-user ownership boundary. This must be solved before treating projects as private or handling confidential source.
+2. **Mission-owned chat lifecycle.** Chat history remains in browser memory. Mission Store is a separate authenticated API, not the authoritative lifecycle for chat runs. Connect project, conversation, mission, run, checkpoint and evidence identities without creating another queue or registry.
+3. **Actual runner process.** Runner Bridge has a control-plane API and durable queue, but no connected runner that securely exports the exact project revision, materializes it in isolation, executes build/test commands and returns artifacts.
+4. **General build and runtime contract.** Define an allowlisted project manifest/build profile, dependency policy, network policy, resource/time/output limits, artifact store and deterministic launch contract. Do not execute arbitrary model-selected shell commands in the Worker.
+5. **Authoritative Browser Run.** A separate Playwright runner must capture screenshots, console/network failures, viewport, input trace, runtime telemetry and replay digest against the exact built artifact and workspace revision.
+6. **Same-Operator repair loop.** Feed real runner diagnostics into the existing Repair Agent, apply candidate edits to an isolated revision, rerun frozen tests in a fresh environment, and promote only with independent verification. Preserve unknown, not_run, failed and cancelled as distinct outcomes.
+7. **Binary asset production.** The workspace currently handles text project files. A cohesive artifact store and ingestion/build binding are required for images, spritesheets, animation frames, audio and 3D assets.
+8. **Publication and rollback.** There is no verified end-to-end project publication path with Git/object CAS, post-promotion verification and exact rollback.
 
+## Security and truth constraints
 
-## Core–Adapter–Product boundary status
+- Keep Operator, runner and verifier credentials separate. The receipt-signing key stays in the Durable Object trust boundary.
+- Do not let a candidate modify its evaluator, proof policy or verifier.
+- Preview CSP and sandboxing reduce browser capabilities but do not make iframe-originated messages trustworthy.
+- Do not expose private project files solely by knowing a project identifier.
+- A successful file-write receipt proves a file mutation, not that the generated game works.
+- A successful fixture proof proves the fixture scenario, not arbitrary generated projects.
+- A successful Worker dry-run or health response is not a production deployment or runner-readiness proof.
 
-- `schemas/adapter-contract.schema.json` and `src/core/adapter-contract.mjs` define and validate a domain-neutral adapter declaration.
-- The existing toy `createArenaAdapter()` declares the contract and is exercised by unit tests.
-- This is declaration validation only. There is no general adapter registry, process-isolated plugin loader, production browser adapter or independent conformance attestation yet.
-- The validator lives in the existing Core owner and has no product/domain imports. The repair write policy protects it from candidate edits.
-- Internal Studio and external Reality Verification Engine are intended to use the same Core contracts; neither external packaging nor tenant-isolated shared learning is implemented.
+## Recommended implementation order
+
+1. Establish authenticated project ownership and private project/preview access.
+2. Make chat history and execution lifecycle durable through the existing Mission Store and RunJournal, with sequence/replay and checkpoint reconciliation.
+3. Connect one real runner to the existing Runner Bridge and project snapshot contract.
+4. Add exact-revision build artifacts and an independent Playwright Browser Run.
+5. Feed those receipts into the existing Game Skeptic and Repair Agent; require clean independent reruns before promotion.
+6. Add binary asset storage and a unified asset-to-build binding.
+7. Finish Studio polish only against real mission/runner/evidence events.
+
+Every unexercised stage remains not_run. Never promote a status from planned to running or verified merely because a model emitted text or a queue accepted a job.
