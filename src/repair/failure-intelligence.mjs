@@ -151,7 +151,7 @@ function hypothesesFor(signals, candidates) {
  * Deterministic failure fingerprint and falsifiable diagnostic suggestions.
  * All hypotheses remain unconfirmed; this module never asserts root cause.
  */
-export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null } = {}) {
+export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null, baselineDiagnostic = null } = {}) {
   if (!Array.isArray(candidates) || candidates.length > 6) throw new Error('FAILURE_INTELLIGENCE_CANDIDATES_INVALID');
   const normalizedError = cleanCode(errorCode);
   const normalizedCandidates = candidates.map(normalizeFailure)
@@ -175,6 +175,25 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   const fingerprint = sha256(canonicalJson(fingerprintInput));
   const families = unique(signals.map(signal => signal.family));
   const hypotheses = hypothesesFor(signals, normalizedCandidates);
+  const baselineTrusted = baselineDiagnostic?.evaluatorTrusted === true &&
+    baselineDiagnostic?.evaluatorSha256 != null;
+  const baselineCompleted = baselineDiagnostic?.status === 'completed' &&
+    Number.isInteger(baselineDiagnostic?.exitCode);
+  const baselineComparison = !baselineDiagnostic || baselineDiagnostic.status === 'not_run'
+    ? { status: 'not_run', evidence: 'not_run' }
+    : !baselineCompleted || !baselineTrusted
+      ? { status: 'inconclusive', evidence: baselineDiagnostic.status ?? 'unknown' }
+      : baselineDiagnostic.testsPassed === true
+        ? { status: 'baseline_passes_candidate_failed', evidence: 'baseline_passed_same_pinned_evaluator' }
+        : { status: 'baseline_also_fails', evidence: 'baseline_failed_same_pinned_evaluator' };
+  if (baselineComparison.status === 'baseline_passes_candidate_failed') {
+    for (const hypothesis of hypotheses) {
+      hypothesis.baselineComparison = baselineComparison;
+      hypothesis.supportingSignals = unique([...hypothesis.supportingSignals, 'BASELINE_PASSES_CANDIDATE_FAILS']);
+    }
+  } else if (baselineComparison.status === 'baseline_also_fails' || baselineComparison.status === 'inconclusive') {
+    for (const hypothesis of hypotheses) hypothesis.baselineComparison = baselineComparison;
+  }
   const experiment = hypotheses.map(item => item.discriminatingExperiment)
     .sort((a, b) => a.risk.localeCompare(b.risk) || a.kind.localeCompare(b.kind))[0];
 
@@ -185,6 +204,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     signals,
     hypotheses,
     nextExperiment: experiment ?? null,
+    baselineComparison,
     confidence: 'not_estimated',
     rootCause: 'unknown',
     evidenceCompleteness: normalizedCandidates.length
