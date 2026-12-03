@@ -37,10 +37,21 @@ The existing per-project SQLite Durable Object now provides atomic mission event
 
 Durable task leases, task-state transitions, worker spawning, pause/resume/cancel propagation, restart recovery, cost reservation, specialist model invocation and browser/GitHub/Cloudflare task adapters are not implemented. `deriveTaskReadiness()` and `selectReadyTasks()` remain pure decision functions, not a dispatcher.
 
-The current `mission.plan_committed` reducer transition is not yet a security gate: it changes the projection to `planned` without requiring a compiled plan, immutable plan digest or trusted capability-profile validation. No task may be dispatched on the strength of this transition until that gap is closed.
+## Plan-commit security gate
+
+The mission plan boundary is now enforced in the existing SQLite Durable Object path:
+
+- The Worker exposes authenticated `understanding`, `plan` and `execution` mission routes. Every mutation requires its own idempotency key.
+- The caller submits only an untrusted plan proposal. The Durable Object recompiles it against `MISSION_CAPABILITY_PROFILES_JSON`, a trusted environment configuration that is never accepted from the request body.
+- The compiler enforces mission/project identity, registered capability IDs and exact versions, permission subsets, risk ceilings, dependency integrity, bounded task counts and deterministic topological ordering.
+- The event stores the normalized compiled plan, its SHA-256 digest and a digest of the trusted capability-profile snapshot. The mission projection retains the same values.
+- The reducer independently checks compiled-plan digest integrity and mission/project binding. `mission.execution_started` requires the exact committed plan digest; missing or changed digests fail closed.
+- If trusted capability profiles are absent, plan commit is rejected with `MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED`. Do not add permissive defaults merely to make the route green.
+
+The configuration value must be provisioned as a Cloudflare Worker environment variable containing a JSON array of trusted profiles. Each profile has an `id`, `version`, `permissions`, and `maxRisk` (`read`, `write` or `external`); `approvalRequired` may additionally force owner approval. Profile changes intentionally change the profile digest on subsequent plan commits.
+
+This closes the plan-commit integrity gap. It does **not** implement task dispatch, durable leases, specialist execution, or restart recovery. Those remain separate gates. The Worker/DO deployment and a live mission round-trip still need operational verification.
 
 ## Next integration gate
 
-Make `mission.plan_committed` an authoritative commit boundary. It must require the exact mission/project identity, a canonical compiled task graph, a recomputable immutable plan digest, exact capability IDs and versions, and a validation receipt derived from trusted runtime capability profiles. The reducer/store must persist that digest in the mission projection and reject `mission.execution_started` if it is absent or mismatched.
-
-Only after that gate is covered by positive and adversarial tests should a bounded dispatcher be added. Persist every task transition in the existing mission event stream with mission sequence, plan digest, capability version, idempotency key and run identity. Restart recovery must reconcile every task left running/unknown; it must not replay side effects merely because a lease expired.
+Bind the agent loop's tool idempotency store to the existing per-project Durable Object, with atomic create/update and explicit recovery of `started` records to `unknown`/reconciliation after process loss. Then add bounded dispatch only after every task transition can be tied to the committed plan digest, capability version, mission sequence, idempotency key and run identity. Restart recovery must reconcile every task left running/unknown; it must not replay side effects merely because a lease expired.
