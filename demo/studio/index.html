@@ -159,7 +159,7 @@ async function compressScreenshot(file){
  const context=canvas.getContext("2d");context.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.76));
  if(!blob)throw new Error("Could not process screenshot.");
- if(blob.size>1_200_000)throw new Error("Screenshot is too large after compression. Crop it and try again.");
+ if(blob.size>800_000)throw new Error("Screenshot is too large after compression. Crop it and try again.");
  return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("Screenshot read failed."));reader.readAsDataURL(blob);});
 }
 $("#attachScreenshot").addEventListener("click",()=>$("#screenshotInput").click());
@@ -212,7 +212,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  try{
   await streamChat({
    message:message||"Please inspect this screenshot and explain what you see.",
-   history:chatHistory.slice(-4,-1),image,webSearch:$("#webSearchToggle").checked,
+   history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:label=>{assistant._status.textContent=label.toUpperCase();},
    onDone:meta=>{
