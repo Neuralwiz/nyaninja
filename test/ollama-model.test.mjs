@@ -5,7 +5,12 @@ import { createOllamaRepairModel } from '../src/repair/ollama-model.mjs';
 function ollamaStream(chunks) {
   return new ReadableStream({
     start(controller) {
-      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(JSON.stringify(chunk) + String.fromCharCode(10)));
+      for (const chunk of chunks) {
+        const bytes = new TextEncoder().encode(JSON.stringify(chunk) + String.fromCharCode(10));
+        for (let offset = 0; offset < bytes.length; offset += 7) {
+          controller.enqueue(bytes.slice(offset, offset + 7));
+        }
+      }
       controller.close();
     }
   });
