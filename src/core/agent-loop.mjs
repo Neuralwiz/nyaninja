@@ -168,10 +168,12 @@ export async function runAgent({
    });
    const controller=new AbortController(); let timer,abortListener;
    if(signal?.aborted){await idempotency.update(key,{status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
-   if(signal){abortListener=()=>controller.abort();signal.addEventListener('abort',abortListener,{once:true});}
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('TOOL_TIMEOUT_UNKNOWN'));},policy.toolTimeoutMs);});
-   const aborted=signal?new Promise((_,reject)=>signal.addEventListener('abort',()=>{controller.abort();reject(new Error('AGENT_ABORTED'));},{once:true})):new Promise(()=>{});
+   const aborted=signal?new Promise((_,reject)=>{
+    abortListener=()=>{controller.abort();reject(new Error('AGENT_ABORTED'));};
+    signal.addEventListener('abort',abortListener,{once:true});
+   }):new Promise(()=>{});
    try {
     const output=await Promise.race([execution,timed,aborted]); clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener);
     await idempotency.update(key,{status:'completed',executionId,tool:tool.name,arguments:call.arguments,output});
