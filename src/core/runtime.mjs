@@ -9,7 +9,7 @@ import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
  * Providers, proof verification and specialist workers remain explicit adapters.
  */
 export function createNyaNinjaRuntime({
-  runId, journal = null, store = memoryJournalStore(), verifyPatternProof = null,
+  runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], now = () => new Date()
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
@@ -32,6 +32,7 @@ export function createNyaNinjaRuntime({
       ...input,
       runId: input?.runId ?? runId,
       journal: sharedJournal,
+      idempotency: input?.idempotency ?? idempotency ?? undefined,
       patternEngine
     }),
     runRepairAgent: input => runRepairAgent({
