@@ -33,11 +33,8 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            /usr/local/ollama
-            /usr/local/lib/ollama
-            /usr/local/bin/ollama
             ~/.ollama/models
-          key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-7b-v1
+          key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-models-v2
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -94,17 +91,6 @@ jobs:
             echo "cache_hit=false" >> "$GITHUB_OUTPUT"
           fi
           echo "QWEN_MODEL_SETUP_SECONDS=$(( $(date +%s) - started ))"
-
-      - name: Save Ollama runtime and Qwen model cache
-        if: github.ref == 'refs/heads/main' && steps.ollama-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: |
-            /usr/local/ollama
-            /usr/local/lib/ollama
-            /usr/local/bin/ollama
-            ~/.ollama/models
-          key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-7b-v1
 
       - name: Generate exploit-driven repair candidate
         timeout-minutes: 8
