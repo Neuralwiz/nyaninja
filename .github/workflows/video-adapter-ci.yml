@@ -1,0 +1,44 @@
+name: Video adapter integration
+on:
+  pull_request:
+    paths:
+      - 'src/adapters/video/**'
+      - 'src/reality/video-*.mjs'
+      - 'test/ffmpeg-bubblewrap-adapter.test.mjs'
+      - '.github/workflows/video-adapter-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'src/adapters/video/**'
+      - 'src/reality/video-*.mjs'
+      - 'test/ffmpeg-bubblewrap-adapter.test.mjs'
+      - '.github/workflows/video-adapter-ci.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  ffmpeg-bubblewrap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16'
+      - name: Install isolated decoder runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap ffmpeg
+      - name: Run video adapter contract and real sandbox integration tests
+        env:
+          NYANINJA_REQUIRE_BWRAP: '1'
+          NYANINJA_REQUIRE_FFMPEG_BWRAP: '1'
+        run: node --test test/ffmpeg-bubblewrap-adapter.test.mjs
+      - name: Verify Worker bundle does not import host adapters
+        run: |
+          if grep -R "adapters/video/ffmpeg-bubblewrap" src/core src/reality; then
+            echo "Host-only FFmpeg adapter leaked into Worker-facing modules"
+            exit 1
+          fi
+          npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-video-adapter-bundle
