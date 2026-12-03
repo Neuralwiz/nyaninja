@@ -34,14 +34,21 @@ The runner launches Chromium and serves the actual target through a local HTTP s
 4. An effective input-capture mutant must stop all attacks.
 5. A deliberately late/ineffective negative control demonstrates the V1 verifier blind spot; V2 must reject it.
 6. Source and built-page digests, replay digests, console errors and screenshot digests are recorded.
-7. The resulting source-bound evidence is passed through Game Skeptic and the verifier ratchet.
+7. The resulting source-bound evidence is passed through Game Skeptic and the verifier ratchet. The ratchet itself runs in a fresh Node child process; the parent enforces a wall-clock deadline and sends `SIGKILL` if it does not exit.
 
-The workflow is `.github/workflows/browser-game-proof.yml`. It uploads `artifacts/browser-game-proof.json` and screenshots even on failure when those artifacts exist.
+The workflow is `.github/workflows/browser-game-proof.yml`. It uploads `artifacts/browser-game-proof.json` and screenshots even on failure when those artifacts exist. The process-isolation contract is implemented by `src/reality/game-skeptic-ratchet-process.mjs` and `scripts/game-skeptic-ratchet-child.mjs`; `test/game-skeptic-ratchet-process.test.mjs` proves both normal child completion and timeout termination with `SIGKILL`.
+
+## Verified CI execution (2026-12-03)
+
+- Browser workflow run: [47018858665](https://github.com/Neuralwiz/nyaninja/actions/runs/47018858665) — success.
+- Repository CI run: [47018858700](https://github.com/Neuralwiz/nyaninja/actions/runs/47018858700) — success, including unit tests, real Bubblewrap integration, `exp-001 → chg-001`, closed repair acceptance, source syntax and Cloudflare Worker dry-run bundle validation.
+- Browser execution used Chromium 159.0.8154.6: four Red exploit runs, four Blue candidate runs, four stable replay pairs, two negative-control runs; ratchet result `eligible_for_tcb_review`.
+- Proof artifact: [nyaninja-browser-game-proof](https://github.com/Neuralwiz/nyaninja/actions/runs/47018858665/artifacts/15678545931).
 
 ## Trust and claim boundaries
 
 - This is a real Chromium/Playwright execution of a browser game target, not a screenshot mock or a direct unit-test call.
-- The repair in this first proof is a deterministic exact-match fixture adapter. It is **not** a Qwen-generated patch and does not claim that `runRepairAgent` has repaired a browser game yet.
+- The repair in this first proof is a deterministic exact-match fixture adapter. It is **not** a Qwen-generated patch and does not claim that `runRepairAgent` has repaired a browser game yet. The separate-process ratchet is now killable and covered by CI, but that does not make the browser repair itself model-generated.
 - The Browser Run proof workflow is separate from the existing live-Qwen discrete-arena workflow.
 - The proof's Change Receipt is a browser-game-specific receipt, not a claim that the standard repository Change Capsule promotion path has accepted it.
 - A successful verifier ratchet is only `eligible_for_tcb_review`; it does not automatically promote a verifier.
