@@ -15,6 +15,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUTPUT = resolve(ROOT, 'artifacts/adversarial-repair-candidate.json');
 const EXP_OUTPUT = resolve(ROOT, 'artifacts/exp-001.json');
 const CHG_OUTPUT = resolve(ROOT, 'artifacts/chg-001.json');
+const BRIDGE_OUTPUT = resolve(ROOT, 'artifacts/exp001-chg001-bridge.json');
 const FAILURE = resolve(ROOT, 'artifacts/adversarial-repair-failure-diagnostics.json');
 const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
@@ -88,7 +89,7 @@ async function main() {
     throw new Error('ADVERSARIAL_CANDIDATE_DIGEST_MISMATCH');
   }
   const body = {
-    schema: 'nyaninja/adversarial-repair-proof-candidate/v1',
+    schema: 'nyaninja/adversarial-repair-proof-candidate/v2',
     runId,
     sourceCommitSha,
     createdAt: new Date().toISOString(),
