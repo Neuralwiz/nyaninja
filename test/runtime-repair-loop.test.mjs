@@ -55,6 +55,10 @@ test('runtime exposes the bounded repair loop through the same Pattern Engine an
     assert.equal(runtime.journal.entries.filter(entry => entry.kind === 'repair_episode').length, 1);
     assert.equal(runtime.journal.entries.find(entry => entry.kind === 'repair_episode').input.episode.episodeId.startsWith('repair_'), true);
     assert.equal(await runtime.journal.verify(), true);
+    assert.equal(result.repairLoopJournal.status, 'recorded');
+    const loopReceipt = runtime.journal.entries.find(entry => entry.kind === 'repair_loop');
+    assert.equal(loopReceipt.input.finalCapsuleSha256, result.capsule.capsuleSha256);
+    assert.equal(loopReceipt.input.attempts[0].repairEpisodeSha256.length, 64);
     assert.equal(result.capsule.environment.execution, 'runtime-test-sandbox');
     assert.equal(result.capsule.environment.repairLoop.attempts.length, 1);
     assert.equal(verifyChangeCapsule(result.capsule), true);
