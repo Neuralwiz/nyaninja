@@ -5,6 +5,7 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { authorizeWriteSet, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs';
 import { selectRepairCandidate } from './candidate-selector.mjs';
+import { appendRepairEpisode, createRepairEpisode } from './repair-episode.mjs';
 
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const MAX_FILE_BYTES = 256 * 1024;
@@ -64,7 +65,7 @@ function applyExactEdits(files, edits, policy) {
  */
 export async function runRepairAgent({
   goal, projectRoot, inspectPaths, workspacePaths = inspectPaths, writablePaths,
-  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null
+  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null
 } = {}) {
   if (typeof goal !== 'string' || !goal.trim() || !projectRoot || !Array.isArray(inspectPaths) ||
       !Array.isArray(workspacePaths) || !Array.isArray(writablePaths) ||
@@ -251,13 +252,23 @@ export async function runRepairAgent({
         };
       }
     }
+    const repairEpisode = createRepairEpisode({
+      capsule, candidates: results, selection, patternLearning,
+      createdAt: capsule.createdAt
+    });
+    const episodeJournal = journal == null
+      ? { status: 'not_connected' }
+      : await appendRepairEpisode(journal, repairEpisode);
+
     return {
       status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
       selectedCandidateId: selected?.id ?? null,
       candidates: results,
       selection,
       capsule,
-      patternLearning
+      patternLearning,
+      repairEpisode,
+      episodeJournal
     };
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
