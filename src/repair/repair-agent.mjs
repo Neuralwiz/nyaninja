@@ -287,7 +287,15 @@ function summarizeRepairCandidate(candidate) {
         candidateExitCode: sandbox.candidateExitCode ?? null,
         candidateTimedOut: sandbox.candidateTimedOut === true,
         candidateStderr: stderr,
-        candidateStdout: stdout
+        candidateStdout: stdout,
+        projectTestSuite: sandbox.testSuite ? {
+          passed: sandbox.testSuite.passed === true,
+          exitCode: Number.isInteger(sandbox.testSuite.exitCode) ? sandbox.testSuite.exitCode : null,
+          errorCode: sandbox.testSuite.errorCode ?? null,
+          files: sandbox.testSuite.files ?? [],
+          stdout: typeof sandbox.testSuite.stdout === 'string' ? sandbox.testSuite.stdout.slice(-3000) : '',
+          stderr: typeof sandbox.testSuite.stderr === 'string' ? sandbox.testSuite.stderr.slice(-3000) : ''
+        } : null
       } : null
     } : null
   };
@@ -393,7 +401,11 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
         holdoutPassed: candidate.evaluation?.sandbox?.holdoutPassed ?? null,
         holdoutTotal: candidate.evaluation?.sandbox?.holdoutTotal ?? null,
         holdoutFailureCount: candidate.evaluation?.sandbox?.holdoutFailures?.length ?? 0,
-        holdoutFailuresSha256: sha256(JSON.stringify(candidate.evaluation?.sandbox?.holdoutFailures ?? []))
+        holdoutFailuresSha256: sha256(JSON.stringify(candidate.evaluation?.sandbox?.holdoutFailures ?? [])),
+        projectTestSuitePassed: candidate.evaluation?.sandbox?.testSuite?.passed ?? null,
+        projectTestSuiteExitCode: candidate.evaluation?.sandbox?.testSuite?.exitCode ?? null,
+        projectTestSuiteErrorCode: candidate.evaluation?.sandbox?.testSuite?.errorCode ?? null,
+        projectTestSuiteStderrSha256: sha256(candidate.evaluation?.sandbox?.testSuite?.stderr ?? '')
       }))
     }))
   };

@@ -5,7 +5,7 @@ import { runExperiment001 } from './experiment-001.mjs';
 const hash = value => createHash('sha256').update(value).digest('hex');
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: 'nyaninja/experiment-001-evaluator/v2',
-  checks: ['exploit_blocked', 'holdout_beatable', 'adversarial_suite', 'deterministic_replay', 'counterexample_one_minimal', 'promotion_verified', 'rollback_verified'],
+  checks: ['exploit_blocked', 'holdout_beatable', 'adversarial_suite', 'deterministic_replay', 'counterexample_one_minimal', 'exploit_capsule_verified', 'promotion_verified', 'rollback_verified'],
   attackRoundsMax: 3,
   promotionRequires: 'all_hard_checks_pass',
   rollbackMustBeExecutedAndVerified: true

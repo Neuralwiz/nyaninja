@@ -373,7 +373,8 @@ export function createBubblewrapRepairExecutor({
           evaluatorSha256: evaluator.sha256,
           artifactDigest: sha256(JSON.stringify(candidate.files)),
           logsDigest: sha256(execution.stdout + '\n' + execution.stderr + '\n' + (testSuite?.stdout ?? '') + '\n' + (testSuite?.stderr ?? '')),
-          errorCode: verification.reason,
+          errorCode: !verification.passed ? (verification.reason ?? 'HIDDEN_HOLDOUT_FAILED') :
+            !projectTestsPassed ? 'PROJECT_TEST_SUITE_FAILED' : null,
           sandbox: {
             ...environment,
             boundaryProbe: probeResult,

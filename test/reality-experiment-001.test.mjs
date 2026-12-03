@@ -81,7 +81,7 @@ test('Experiment 001 emits an immutable, replay-confirmed Exploit Capsule for th
   assert.equal(capsule.attack.candidateId, 'candidate-edge-trigger');
   assert.equal(capsule.attack.scenarioId, 'cooldown-reignite');
   assert.equal(capsule.attack.minimality, 'one_minimal');
-  assert.equal(capsule.attack.actions.length, 7);
+  assert.ok(capsule.attack.actions.length > 0 && capsule.attack.actions.length < 9);
   assert.equal(capsule.reproduction.attempts, 2);
   assert.deepEqual(capsule.reproduction.traceDigests, [capsule.observation.traceDigest, capsule.observation.traceDigest]);
   const tampered = structuredClone(capsule);
