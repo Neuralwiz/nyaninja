@@ -73,6 +73,8 @@ This is currently an in-memory integration. Durable Cloudflare storage, managed 
 
 The current loop contract and Sovereign-derived engineering patterns are documented in [Closed-loop engineering](docs/architecture/closed-loop.md).
 
+The implementation sequence, acceptance gates, current-state inventory and production-readiness criteria are documented in [Implementation roadmap](docs/architecture/implementation-roadmap.md).
+
 
 ## Model-generated self-repair proof
 
