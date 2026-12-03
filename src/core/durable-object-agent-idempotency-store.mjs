@@ -21,6 +21,15 @@ function validateValue(value) {
   if (!isRecord(value) || typeof value.status !== 'string' || value.status.length > 40) {
     throw new Error('AGENT_IDEMPOTENCY_VALUE_INVALID');
   }
+  if (value.status === 'started' &&
+      (typeof value.executionId !== 'string' || !value.executionId.trim() || value.executionId.length > 160 ||
+       typeof value.leaseExpiresAt !== 'string' || !Number.isFinite(Date.parse(value.leaseExpiresAt)))) {
+    throw new Error('AGENT_IDEMPOTENCY_EXECUTION_LEASE_INVALID');
+  }
+  if (value.executionId !== undefined &&
+      (typeof value.executionId !== 'string' || !value.executionId.trim() || value.executionId.length > 160)) {
+    throw new Error('AGENT_IDEMPOTENCY_EXECUTION_INVALID');
+  }
   // Keep DO records bounded and JSON-portable across runtime restarts.
   let serialized;
   try {
