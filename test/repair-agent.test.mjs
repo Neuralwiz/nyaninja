@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { runRepairAgent } from '../src/repair/repair-agent.mjs';
 import { verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
+import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 
@@ -270,5 +271,57 @@ test('repair agent fails closed against frozen-test tampering and cross-file reg
     assert.equal(result.status, 'no_candidate');
     assert.equal(result.capsule.decision.status, 'no_candidate');
     assert.equal(result.capsule.promotion.status, 'not_run');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('repair agent appends a compact, verifiable episode to the existing RunJournal', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-episode-test-'));
+  const store = memoryJournalStore();
+  const runId = 'repair-episode-test';
+  const journal = new RunJournal({ runId, store });
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const source = 'export const value = 1;\\n';
+    await writeFile(join(root, 'src/value.mjs'), source);
+    const evaluatorSha = sha('episode-evaluator');
+    const result = await runRepairAgent({
+      goal: 'Change a value safely',
+      projectRoot: root,
+      inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'],
+      evaluator: { id: 'episode-contract', sha256: evaluatorSha },
+      journal,
+      model: { propose: async ({ files }) => ({ candidates: [{
+        id: 'episode-candidate',
+        hypothesis: 'Change value from one to two',
+        edits: [{
+          path: 'src/value.mjs',
+          expectedSha256: files[0].sha256,
+          find: 'value = 1',
+          replace: 'value = 2'
+        }]
+      }] }) },
+      executor: { evaluate: async ({ evaluator }) => ({
+        status: 'completed',
+        exitCode: 0,
+        testsPassed: true,
+        evaluatorSha256: evaluator.sha256,
+        sandbox: { holdoutPassed: 12, holdoutTotal: 12 }
+      }) }
+    });
+
+    assert.equal(result.episodeJournal.status, 'recorded');
+    assert.equal(result.repairEpisode.schema, 'nyaninja/repair-episode/v1');
+    assert.equal(result.repairEpisode.candidates[0].eligible, true);
+    assert.equal(result.repairEpisode.candidates[0].evaluation.holdout.passed, 12);
+    assert.equal(journal.entries.length, 1);
+    assert.equal(journal.entries[0].kind, 'repair_episode');
+    assert.equal(await journal.verify(), true);
+
+    const restored = await new RunJournal({ runId, store }).hydrate();
+    assert.equal(await restored.verify(), true);
+    assert.equal(restored.entries[0].input.episode.episodeSha256, result.repairEpisode.episodeSha256);
+    assert.equal(restored.entries[0].input.episode.candidates[0].candidateId, 'episode-candidate');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
