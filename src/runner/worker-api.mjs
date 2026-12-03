@@ -289,6 +289,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
       execute: async ({ path, offset = 0, maxChars = 12000 }) => projectCoordinator.readWorkspaceFile({ path, offset, maxChars })
     });
     registry.register({
+      name: 'workspace_read_file_version',
+      description: 'Read an immutable prior version of a project file. Use this to inspect and recover earlier generated code instead of recreating it.',
+      risk: 'read',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', minLength: 1, maxLength: 240 },
+          version: { type: 'integer', minimum: 1 },
+          offset: { type: 'integer', minimum: 0 },
+          maxChars: { type: 'integer', minimum: 1, maximum: 24000 }
+        },
+        required: ['path', 'version'], additionalProperties: false
+      },
+      execute: async ({ path, version, offset = 0, maxChars = 12000 }) =>
+        projectCoordinator.readWorkspaceFileVersion({ path, version, offset, maxChars })
+    });
+    registry.register({
       name: 'workspace_write_file',
       description: 'Create or replace a text file in the persistent project workspace. Creating requires expectedSha256:null; replacing requires the exact current sha256 from a prior read. Never overwrite blindly.',
       risk: 'write',
@@ -330,6 +347,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
       }
     });
     registry.register({
+      name: 'workspace_restore_file',
+      description: 'Restore a previous immutable file version as a new version. Requires expectedSha256:null if currently deleted, or the exact current sha256 if replacing an existing version.',
+      risk: 'write',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', minLength: 1, maxLength: 240 },
+          version: { type: 'integer', minimum: 1 },
+          expectedSha256: { type: ['string', 'null'] }
+        },
+        required: ['path', 'version', 'expectedSha256'], additionalProperties: false
+      },
+      execute: async ({ path, version, expectedSha256 }) => {
+        emit({ type: 'workspace.restore_started', path, version });
+        const result = await projectCoordinator.restoreWorkspaceFile({ path, version, expectedSha256 });
+        emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
+        return result;
+      }
+    });
+    registry.register({
       name: 'workspace_delete_file',
       description: 'Delete a project file only when the exact current sha256 is known. Deletion retains immutable prior content and history.',
       risk: 'write',
@@ -349,7 +386,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
-      'This chat has a persistent, content-addressed project workspace when durable persistence is available. Use workspace_list_files and workspace_read_file before modifying an existing project. Use workspace_write_file for new files and workspace_append_file for code chunks; every write must use the exact expected sha256 from the latest read or write receipt. Never overwrite project code blindly.',
+      'This chat has a persistent, content-addressed project workspace when durable persistence is available. Use workspace_list_files and workspace_read_file before modifying an existing project. Use workspace_write_file for new files, workspace_append_file for code chunks, workspace_read_file_version to inspect history and workspace_restore_file to recover earlier code. Every mutation must use the exact expected sha256 from the latest read or write receipt. Never overwrite project code blindly.',
       'For game creation requests, infer the intended genre, camera, core loop, combat, progression, atmosphere and visual direction from the request and your general knowledge. Named games are high-level creative references, not permission to copy protected characters, maps, names, art, music, story text or assets. Produce an original game with the requested broad feel.',
       'For a Diablo-like request, understand the reference as dark-fantasy action RPG: isometric/top-down perspective, readable real-time combat, enemies, abilities, loot, equipment, progression, dangerous dungeons and a cohesive gothic atmosphere. Convert that into a short internal design brief, then create a playable vertical slice with a coherent art direction and responsive controls. Do not stop at a plan when workspace write tools are available.',
       'Create files incrementally so completed work is durable even if a later model call or network request fails. Prefer a small cohesive implementation over scaffolding many empty files. Inspect existing files first and preserve unrelated user work.',
@@ -468,7 +505,7 @@ async function handleXaiChat(request, env) {
                 : 'working';
               send('status', { phase: event.type, tone, label: labels[event.type] || 'Reparationsstatus uppdaterad' });
             }
-            else if (event.type === 'workspace.write_started' || event.type === 'workspace.append_started') send('status', { phase: 'workspace_write', tone: 'working', label: 'Sparar kod · ' + event.path });
+            else if (event.type === 'workspace.write_started' || event.type === 'workspace.append_started' || event.type === 'workspace.restore_started') send('status', { phase: 'workspace_write', tone: 'working', label: 'Sparar kod · ' + event.path });
             else if (event.type === 'workspace.write_completed') send('status', { phase: 'workspace_saved', tone: 'success', label: 'Källkod sparad · ' + event.path + ' · v' + event.version });
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Arbetar · steg ' + event.step });
