@@ -71,7 +71,7 @@ This is an evidence contract and pixel-analysis core, not yet a connected Three.
 
 This is currently an in-memory integration. Durable Cloudflare storage, managed key custody/rotation, independent signer identity and release authorization are not implemented. See [Evidence Ledger](docs/security/evidence-ledger.md).
 
-The current loop contract and Sovereign-derived engineering patterns are documented in [Closed-loop engineering](docs/architecture/closed-loop.md).
+The current loop contract and Sovereign-derived engineering patterns are documented in [Closed-loop engineering](docs/architecture/closed-loop.md). The broader cross-repository research and proposed Reality-Closed-Loop Intelligence architecture are preserved in [Reality-Closed-Loop Intelligence](docs/architecture/reality-closed-loop-intelligence.md).
 
 The implementation sequence, acceptance gates, current-state inventory and production-readiness criteria are documented in [Implementation roadmap](docs/architecture/implementation-roadmap.md).
 

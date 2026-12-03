@@ -44,3 +44,8 @@ Experiment 001 now demonstrates adversarial gap evolution and a real promotion/r
 ## Acceptance rule
 
 A loop is complete only when one real task can be run from baseline to verified result, and when injected failures prove that it refuses promotion, preserves the baseline, records uncertainty, and recovers safely.
+
+
+## Reality-Closed-Loop Intelligence
+
+The expanded research synthesis, proposed Runtime State Gate, layered Critic, shadow policy, critic calibration, counterfactual replay, causal repair learning and phased acceptance gates are documented in [Reality-Closed-Loop Intelligence](./reality-closed-loop-intelligence.md). That document is a proposal, not a claim that the capabilities are implemented.
