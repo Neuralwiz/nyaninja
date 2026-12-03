@@ -37,6 +37,22 @@ function normalizeEngineXrayReference(value, tick, timestampMs) {
   });
 }
 
+function normalizeFrameArtifactReference(value, tick, timestampMs) {
+  if (value == null) return null;
+  if (!value || typeof value !== 'object' || Array.isArray(value) ||
+      value.format !== 'image/png' || value.tick !== tick ||
+      value.timestampMs !== timestampMs ||
+      !digestPattern.test(value.sha256 ?? '') ||
+      !Number.isSafeInteger(value.byteLength) || value.byteLength < 64 ||
+      value.byteLength > 8 * 1024 * 1024) {
+    throw new Error('RUNTIME_CAPTURE_FRAME_ARTIFACT_REFERENCE_INVALID');
+  }
+  return Object.freeze({
+    format: 'image/png', tick, timestampMs,
+    sha256: value.sha256, byteLength: value.byteLength
+  });
+}
+
 function normalizeInputEvents(events, tick, timestampMs, lastEventSeq) {
   if (!Array.isArray(events) || events.length > 64) throw new Error('RUNTIME_CAPTURE_INPUT_EVENTS_INVALID');
   let sequence = lastEventSeq;
@@ -116,7 +132,8 @@ export function createRuntimeTriggeredCaptureBuffer({
         velocity: sample.telemetry?.player?.velocity ?? null,
         collisionEvents: Array.isArray(sample.telemetry?.collisionEvents)
           ? sample.telemetry.collisionEvents.slice(0, 32) : [],
-        engineXray: sample.telemetry?.engineXray ?? null
+        engineXray: sample.telemetry?.engineXray ?? null,
+        frameArtifact: sample.telemetry?.frameArtifact ?? null
       });
     });
     const body = {
@@ -175,6 +192,9 @@ export function createRuntimeTriggeredCaptureBuffer({
       }
       telemetryCopy.engineXray = normalizeEngineXrayReference(
         telemetryCopy.engineXray, tick, timestampMs
+      );
+      telemetryCopy.frameArtifact = normalizeFrameArtifactReference(
+        telemetryCopy.frameArtifact, tick, timestampMs
       );
       const sample = {
         tick, timestampMs,
