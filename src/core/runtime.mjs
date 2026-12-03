@@ -41,7 +41,7 @@ export function createNyaNinjaRuntime({
     }),
     runRepairAgentLoop: (input, options) => runRepairAgentLoop(
       repairInput => runRepairAgent({ ...repairInput, patternEngine, journal: sharedJournal }),
-      input,
+      { ...input, journal: sharedJournal },
       options
     )
   });
