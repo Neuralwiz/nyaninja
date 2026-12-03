@@ -403,6 +403,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       capsuleSha256: result.capsule?.capsuleSha256 ?? null,
       capsule: result.capsule ?? null,
       patternLearning: result.patternLearning ?? null,
+      repairEpisodeId: result.repairEpisode?.episodeId ?? null,
+      repairEpisodeSha256: result.repairEpisode?.episodeSha256 ?? null,
+      episodeJournalStatus: result.episodeJournal?.status ?? 'not_connected',
       candidates: candidateSummaries
     });
     process.stdout.write('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
@@ -434,6 +437,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       errorCode: item.errorCode ?? null,
       failureSignature: item.failureSignature ?? null,
       progress: item.progress ?? 'unknown',
+      repairEpisodeId: item.repairEpisodeId ?? null,
+      repairEpisodeSha256: item.repairEpisodeSha256 ?? null,
+      episodeJournalStatus: item.episodeJournalStatus ?? 'not_connected',
       candidateOutcomes: item.candidates.map(candidate => ({
         patchSha256: candidate.patchSha256 ?? null,
         id: candidate.id,
@@ -461,11 +467,45 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     });
   }
 
+  const loopStatus = finalResult ? finalResult.status : stalled ? 'repair_loop_stalled' : 'repair_loop_exhausted';
+  let repairLoopJournal = { status: 'not_connected' };
+  if (input.journal != null) {
+    if (typeof input.journal.append !== 'function') {
+      repairLoopJournal = { status: 'unavailable', reason: 'REPAIR_LOOP_JOURNAL_INVALID' };
+    } else {
+      try {
+        const receipt = await input.journal.append({
+          kind: 'repair_loop',
+          name: 'repair_loop_completed',
+          status: loopStatus,
+          input: {
+            maxAttempts,
+            attempts: loopEvidence.attempts,
+            finalCapsuleSha256: capsule?.capsuleSha256 ?? null,
+            selectedCandidateId: finalResult?.selectedCandidateId ?? null
+          },
+          output: {
+            status: loopStatus,
+            finalCapsuleSha256: capsule?.capsuleSha256 ?? null,
+            episodeCount: loopEvidence.attempts.filter(item => item.repairEpisodeSha256).length
+          }
+        });
+        repairLoopJournal = { status: 'recorded', receipt: { id: receipt.id, seq: receipt.seq, hash: receipt.hash } };
+      } catch (error) {
+        repairLoopJournal = {
+          status: 'unknown',
+          reason: String(error?.code ?? error?.message ?? error?.name ?? 'REPAIR_LOOP_JOURNAL_APPEND_FAILED').slice(0, 160)
+        };
+      }
+    }
+  }
+
   return {
     ...(sourceResult ?? {}),
-    status: finalResult ? finalResult.status : stalled ? 'repair_loop_stalled' : 'repair_loop_exhausted',
+    status: loopStatus,
     selectedCandidateId: finalResult?.selectedCandidateId ?? null,
     capsule,
-    repairLoop: { ...loopEvidence, attempts }
+    repairLoop: { ...loopEvidence, attempts },
+    repairLoopJournal
   };
 }
