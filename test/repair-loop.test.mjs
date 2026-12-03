@@ -121,6 +121,41 @@ test('repair agent loop stops at its configured bound when all candidates fail',
     evaluator: { id: 'loop-test-evaluator', sha256: sha256('evaluator') }
   }, { maxAttempts: 2 });
   assert.equal(calls, 2);
-  assert.equal(result.status, 'repair_loop_exhausted');
+  assert.equal(result.status, 'repair_loop_stalled');
   assert.equal(result.repairLoop.attempts.length, 2);
+  assert.equal(result.repairLoop.attempts[1].progress, 'no_progress');
+});
+
+test('repair loop stops after the same patch reproduces the same normalized failure', async () => {
+  let calls = 0;
+  const repeatedCandidate = {
+    id: 'same-fix',
+    eligible: false,
+    reason: null,
+    patch: [{ path: 'src/example.mjs', expectedSha256: sha256('before'), find: 'bug()', replace: 'fixed()' }],
+    evaluation: {
+      status: 'failed', exitCode: 1, testsPassed: false, evaluatorTrusted: true,
+      errorCode: 'HIDDEN_HOLDOUT_FAILED',
+      sandbox: {
+        holdoutFailures: [{ caseId: 'regression-1', reason: 'INVARIANT_BROKEN' }],
+        holdoutPassed: 1, holdoutTotal: 2,
+        testSuite: { passed: false, exitCode: 1, errorCode: 'TEST_FAILED', files: ['test/example.test.mjs'], stderr: 'same stable failure' }
+      }
+    }
+  };
+  const result = await runRepairAgentLoop(async () => {
+    calls++;
+    return { status: 'no_candidate', selectedCandidateId: null, candidates: [repeatedCandidate], capsule: null };
+  }, {
+    goal: 'Repair',
+    model: { propose: async () => ({ candidates: [] }) },
+    evaluator: { id: 'loop-test-evaluator', sha256: sha256('evaluator') }
+  }, { maxAttempts: 5 });
+
+  assert.equal(calls, 2);
+  assert.equal(result.status, 'repair_loop_stalled');
+  assert.equal(result.repairLoop.attempts.length, 2);
+  assert.equal(result.repairLoop.attempts[0].progress, 'initial');
+  assert.equal(result.repairLoop.attempts[1].progress, 'no_progress');
+  assert.equal(result.repairLoop.attempts[0].failureSignature, result.repairLoop.attempts[1].failureSignature);
 });
