@@ -224,7 +224,7 @@ test('candidate stdout cannot forge a trusted result or turn process.exit(0) int
       "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: [] };",
       "export function createCases() { return [{ args: [] }]; }",
       "export function verifyResults() { return { passed: true, passedCases: 1, totalCases: 1 }; }"
-    ].join('\\n') + '\\n';
+    ].join('\n') + '\n';
     await writeFile(evaluatorPath, evaluatorSource);
     const executor = createBubblewrapRepairExecutor({ evaluatorPath });
     const result = await executor.evaluate({
