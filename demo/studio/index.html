@@ -537,7 +537,10 @@ function chatErrorCopy(code){
   AGENT_TEMPORARILY_UNAVAILABLE:"Jag tappade tillfälligt kontakten med AI-motorn. Inget obekräftat arbete markeras som klart. Försök igen om en liten stund.",
   AGENT_COORDINATOR_NOT_READY:"Projektets säkra arbetsmiljö är inte tillgänglig just nu. Dina sparade projektfiler påverkas inte.",
   AGENT_RECEIPT_KEY_NOT_CONFIGURED:"Projektets verifieringsnyckel är inte korrekt konfigurerad. Jag kan inte starta en säker agentkörning just nu.",
-  AGENT_RUN_FAILED:"Något oväntat avbröt körningen. Inget obekräftat arbete markeras som klart. Försök igen om en liten stund."
+  AGENT_RUN_FAILED:"Något oväntat avbröt körningen. Inget obekräftat arbete markeras som klart. Försök igen om en liten stund.",
+  XAI_STREAM_INCOMPLETE:"Svaret bröts innan det blev färdigt. Försök igen om en liten stund.",
+  XAI_STREAM_FAILED:"Anslutningen till chatten bröts. Försök igen om en liten stund.",
+  STREAM_UNAVAILABLE:"Chatten kunde inte öppna en stabil anslutning. Försök igen om en liten stund."
  };
  return messages[code]||"Jag kunde inte slutföra förfrågan just nu. Inget obekräftat resultat rapporteras som klart. Försök igen om en liten stund.";
 }
@@ -606,7 +609,8 @@ $("#commandForm").addEventListener("submit",async e=>{
    }
   });
  }catch(error){
-  const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR");
+  const rawReason=String(error?.message||error||"UNKNOWN_STREAM_ERROR");
+  const reason=/^(CHAT_|XAI_|AGENT_|STREAM_)[A-Z0-9_:-]+$/.test(rawReason)||/Failed to fetch|NetworkError|fetch failed/i.test(rawReason)?chatErrorCopy(rawReason):rawReason;
   const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason);
   if(recoverable){
    body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING SAVED PROJECT";assistant._status.dataset.tone="warning";
@@ -632,7 +636,7 @@ $("#commandForm").addEventListener("submit",async e=>{
     });
    }catch(recoveryError){
     assistant._status.dataset.tone="error";assistant._status.textContent="RECOVERY FAILED";
-    body.textContent="The stream was interrupted and automatic reconciliation also failed. Saved project files remain in the durable workspace; no successful recovery is being claimed. ("+String(recoveryError.message||recoveryError)+")";
+    body.textContent="Anslutningen bröts och automatisk återhämtning lyckades inte. Sparade projektfiler ligger kvar; inget obekräftat resultat markeras som klart. "+chatErrorCopy(String(recoveryError.message||recoveryError));
    }
   }else{
    assistant._status.dataset.tone="warning";assistant._status.textContent="TILLFÄLLIGT AVBROTT";
