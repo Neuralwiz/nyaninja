@@ -199,6 +199,7 @@ export function inspectProofBundle(input, trust = {}) {
     integrity: 'verified',
     signatureTrust: 'verified',
     evaluatorTrust: 'verified',
+    verifierTrust: 'verified',
     linkage: 'verified',
     rootSha256,
     sourceCommitSha: candidate.sourceCommitSha,
