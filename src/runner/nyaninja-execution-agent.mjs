@@ -41,7 +41,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
   }
 
-  async executeTerminal(input = {}) {
+  async executeTerminal(input = {}, signal) {
     const { command, cwd, timeoutSeconds } = validateTerminalInput(input);
     const container = this.ctx.container;
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
@@ -58,7 +58,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     const process = await container.exec([
       "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
       "bash", "-lc", command
-    ], { cwd });
+    ], { cwd, signal });
     const output = await process.output();
     return {
       success: output.exitCode === 0,
@@ -69,7 +69,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     };
   }
 
-  async executeBrowser({ code } = {}) {
+  async executeBrowser({ code } = {}, signal) {
     if (typeof code !== "string" || !code.trim() || code.length > 24_000) {
       throw new Error("BROWSER_CODE_INVALID");
     }
@@ -78,7 +78,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       loader: this.env.LOADER,
       scope: "nyaninja-chat"
     });
-    return tool.execute({ code }, { scope: "nyaninja-chat" });
+    return tool.execute({ code }, { scope: "nyaninja-chat", signal });
   }
 
   async getBrowserLiveView() {

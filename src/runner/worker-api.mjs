@@ -282,7 +282,8 @@ export function chatAnswerPolicy() {
       const referencedWrite = writes.find(receipt => {
         const path = receipt.output.path;
         const mentionsPath = tail.toLowerCase().includes(path.toLowerCase());
-        const mentionsFile = fileReference.test(tail) && writes.length === 1;
+        const mentionsAnotherPath = /\b[a-z0-9_./-]+\.(?:html?|mjs?|cjs|tsx?|jsx?|json|css|scss|md|ya?ml|toml|py|rs|go|java|sql|sh)\b/i.test(tail) && !mentionsPath;
+        const mentionsFile = fileReference.test(tail) && writes.length === 1 && !mentionsAnotherPath;
         if (!mentionsPath && !mentionsFile) return false;
         return deleteVerbs.has(verb)
           ? receipt.name === 'workspace_delete_file'
@@ -306,7 +307,7 @@ export function chatAnswerPolicy() {
       if (writes.length) {
         const paths = [...new Set(writes.map(receipt => receipt.output.path))].slice(0, 6);
         return 'Projektfiler ändrades: ' + paths.join(', ') + (summary.length ? '. Linux-kommandon kördes: ' + summary.join('; ') : '') +
-          '. Jag skiljer fortfarande mellan sparade filer, lyckade kommandon, tester och faktisk driftsättning.';
+          '. Jag kan däremot inte styrka att bygget eller testerna kördes eller att appen driftsattes utan separata verifieringskvitton.';
       }
       if (summary.length) return 'Verifierade Linux-kommandon: ' + summary.join('; ') + '. Jag kan däremot inte styrka andra åtgärder än dessa.';
       return 'Jag kan inte styrka att projektfiler ändrades eller att några Linux-kommandon kördes i den här körningen.';
@@ -431,7 +432,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
       },
       execute: async (input) => {
         emit({ type: 'execution.terminal_started' });
-        const result = await executionAgent.executeTerminal(input);
+        const result = await executionAgent.executeTerminal(input, context.signal);
         emit({ type: 'execution.terminal_completed', exitCode: result.exitCode, success: result.success });
         return result;
       }
@@ -446,10 +447,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
         required: ['code'],
         additionalProperties: false
       },
-      execute: async ({ code }) => {
+      execute: async ({ code }, context) => {
         emit({ type: 'execution.browser_started' });
-        const result = await executionAgent.executeBrowser({ code });
-        emit({ type: 'execution.browser_completed', status: result?.status ?? 'unknown' });
+        const result = await executionAgent.executeBrowser({ code }, context.signal);
+        emit({
+          type: 'execution.browser_completed',
+          status: result?.status ?? 'unknown',
+          success: result?.status === 'completed'
+        });
         return result;
       }
     });
