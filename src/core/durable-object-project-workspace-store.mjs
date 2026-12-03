@@ -6,8 +6,6 @@ const sha256 = value => createHash('sha256').update(value).digest('hex');
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_FILES = 300;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
-const MAX_HISTORY_PER_FILE = 40;
-const MAX_REVISION_EVENTS = 5000;
 const DEFAULT_WRITE_PATHS = Object.freeze(['src', 'public', 'assets', 'index.html', 'game.json', 'package.json', 'README.md']);
 const fail = code => { throw new Error(code); };
 
@@ -128,6 +126,36 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       const size = validateContent(combined);
       return this.writeFile({ path: normalized, content: combined, mode: 'replace', expectedSha256, allowedWritePaths });
     },
+    async readFileVersion({ path, version, offset = 0, maxChars = 12000 } = {}) {
+      const normalized = validatePath(path);
+      if (!Number.isSafeInteger(version) || version < 1 ||
+          !Number.isSafeInteger(offset) || offset < 0 ||
+          !Number.isSafeInteger(maxChars) || maxChars < 1 || maxChars > 24000) fail('PROJECT_WORKSPACE_READ_RANGE_INVALID');
+      const history = storage.kv.get(historyKey(normalized, version));
+      if (!history || history.deleted) return null;
+      const content = readBlob(history.sha256);
+      return {
+        path: normalized, sha256: history.sha256, size: history.size, version: history.version,
+        content: content.slice(offset, offset + maxChars),
+        offset, nextOffset: offset + maxChars < content.length ? offset + maxChars : null,
+        totalChars: content.length
+      };
+    },
+    async restoreFile({ path, version, expectedSha256 = null, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+      const normalized = validatePath(path);
+      writeAuthorization(normalized, allowedWritePaths);
+      validateExpected(expectedSha256);
+      const history = storage.kv.get(historyKey(normalized, version));
+      if (!history || history.deleted) fail('PROJECT_WORKSPACE_VERSION_NOT_RESTORABLE');
+      const content = readBlob(history.sha256);
+      const current = storage.kv.get(fileKey(normalized));
+      const exists = Boolean(current && !current.deleted);
+      if ((exists ? current.sha256 : null) !== expectedSha256) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
+      return this.writeFile({
+        path: normalized, content, mode: exists ? 'replace' : 'create',
+        expectedSha256, allowedWritePaths
+      });
+    },
     async deleteFile({ path, expectedSha256, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
       const normalized = validatePath(path);
       writeAuthorization(normalized, allowedWritePaths);
@@ -167,14 +195,16 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
 
 /** Remote adapter to the same project's RepairCoordinator Durable Object. */
 export function createRemoteDurableObjectProjectWorkspaceStore({ coordinator } = {}) {
-  for (const method of ['listWorkspaceFiles', 'readWorkspaceFile', 'writeWorkspaceFile', 'appendWorkspaceFile', 'deleteWorkspaceFile', 'listWorkspaceRevisions', 'getWorkspaceSnapshot']) {
+  for (const method of ['listWorkspaceFiles', 'readWorkspaceFile', 'readWorkspaceFileVersion', 'writeWorkspaceFile', 'appendWorkspaceFile', 'restoreWorkspaceFile', 'deleteWorkspaceFile', 'listWorkspaceRevisions', 'getWorkspaceSnapshot']) {
     if (typeof coordinator?.[method] !== 'function') fail('PROJECT_WORKSPACE_COORDINATOR_INVALID');
   }
   return Object.freeze({
     listFiles: () => coordinator.listWorkspaceFiles(),
     readFile: input => coordinator.readWorkspaceFile(input),
+    readFileVersion: input => coordinator.readWorkspaceFileVersion(input),
     writeFile: input => coordinator.writeWorkspaceFile(input),
     appendFile: input => coordinator.appendWorkspaceFile(input),
+    restoreFile: input => coordinator.restoreWorkspaceFile(input),
     deleteFile: input => coordinator.deleteWorkspaceFile(input),
     listRevisions: input => coordinator.listWorkspaceRevisions(input),
     getSnapshot: () => coordinator.getWorkspaceSnapshot()
