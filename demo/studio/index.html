@@ -352,7 +352,36 @@ $("#commandForm").addEventListener("submit",async e=>{
    }
   });
  }catch(error){
-  assistant._status.remove();body.textContent=body.textContent?body.textContent+"\n\n[Connection interrupted: "+String(error.message||error)+"]":"I couldn't complete that request ("+String(error.message||error)+"). Try again.";
+  const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR");
+  const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason);
+  if(recoverable){
+   body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING SAVED PROJECT";assistant._status.dataset.tone="warning";
+   try{
+    await new Promise(resolve=>setTimeout(resolve,650));
+    await streamChat({
+     message:"The previous response stream was interrupted. This is an automatic recovery turn, not a new user request. First inspect the current persistent project workspace and its file hashes. Determine which parts of the original request were already saved, preserve all existing code, and continue only the missing work. Do not repeat completed writes, do not claim a build or test ran, and report the exact current state. Original user request: "+message,
+     history:chatHistory.slice(-4),image:null,webSearch:false,
+     onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
+     onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
+     onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONNECTING";assistant._status.dataset.tone="warning";},
+     onDone:meta=>{
+      if(typeof meta.answer==="string")body.textContent=meta.answer;
+      const ok=meta.status==="completed";
+      assistant._status.dataset.tone=ok?"success":"error";
+      assistant._status.textContent=ok?"RECOVERED · CURRENT STATE RECONCILED":"RECOVERY INCOMPLETE";
+      if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
+      if(meta.persistence){const receipt=document.createElement("span");receipt.className="chat-receipt";receipt.textContent=meta.persistence==="durable"?"PROJECT FILES + JOURNAL · DURABLE":"SESSION MEMORY · NOT DURABLE";assistant.append(receipt);}
+      chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
+     }
+    });
+   }catch(recoveryError){
+    assistant._status.dataset.tone="error";assistant._status.textContent="RECOVERY FAILED";
+    body.textContent="The stream was interrupted and automatic reconciliation also failed. Saved project files remain in the durable workspace; no successful recovery is being claimed. ("+String(recoveryError.message||recoveryError)+")";
+   }
+  }else{
+   assistant._status.dataset.tone="error";assistant._status.textContent="REQUEST FAILED";
+   body.textContent="The request could not complete: "+reason;
+  }
  }
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";input.focus();}
 });
