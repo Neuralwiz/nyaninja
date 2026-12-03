@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const RESULT_MARKER = '__NYANINJA_SANDBOX_RESULT__';
 const PROBE_MARKER = '__NYANINJA_SANDBOX_PROBE__';
 
 function cleanEnvironment() {
@@ -22,19 +21,22 @@ function cleanEnvironment() {
 
 export function buildCandidateRunnerSource() {
   return [
-    "import { readFileSync, writeSync } from 'node:fs';",
+    "import { readFileSync, writeSync, closeSync } from 'node:fs';",
     "import { pathToFileURL } from 'node:url';",
     "const parse = JSON.parse.bind(JSON);",
     "const stringify = JSON.stringify.bind(JSON);",
     "const asString = String;",
     "const input = parse(readFileSync(0, 'utf8'));",
+    "closeSync(0);",
+    "const marker = input.marker;",
+    "const cases = input.cases;",
     "const candidatePath = process.argv[1];",
     "const exportName = process.argv[2];",
     "const candidate = await import(pathToFileURL(candidatePath).href);",
     "const operation = candidate[exportName];",
     "if (typeof operation !== 'function') throw new Error('CANDIDATE_EXPORT_INVALID');",
     "const results = [];",
-    "for (const item of input) {",
+    "for (const item of cases) {",
     "  try {",
     "    const result = { ok: true, value: await operation(...item.args) };",
     "    stringify(result);",
@@ -43,8 +45,8 @@ export function buildCandidateRunnerSource() {
     "    results.push({ ok: false, error: asString(error?.message ?? error).slice(0, 500) });",
     "  }",
     "}",
-    "writeSync(1, '\\n" + RESULT_MARKER + "' + stringify({ results }) + '\\n');"
-  ].join('\n');
+    "writeSync(3, marker + stringify({ results }) + '\\n');"
+  ].join('\\n');
 }
 function probeWrapper(sentinelPath) {
   return [
@@ -66,7 +68,7 @@ function probeWrapper(sentinelPath) {
     "process.stdout.write('\\n" + PROBE_MARKER + "' + JSON.stringify(result) + '\\n');"
   ].join('\n');
 }
-function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null }) {
+function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, frozenIntrinsics = true }) {
   const argv = [
     '--die-with-parent',
     '--new-session',
@@ -81,9 +83,10 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null }
     '--cap-drop', 'ALL',
     '--clearenv'
   ];
-  for (const mount of ['/usr', '/bin', '/lib', '/lib64', '/opt', '/etc']) {
-    argv.push('--ro-bind', mount, mount);
-  }
+  for (const mount of ['/usr', '/bin', '/lib']) argv.push('--ro-bind', mount, mount);
+  for (const mount of ['/lib64', '/opt']) argv.push('--ro-bind-try', mount, mount);
+  argv.push('--dir', '/etc');
+  for (const mount of ['/etc/ld.so.cache', '/etc/localtime', '/etc/nsswitch.conf', '/etc/passwd', '/etc/group', '/etc/ssl/certs']) argv.push('--ro-bind-try', mount, mount);
   argv.push(
     '--dev', '/dev',
     '--proc', '/proc',
@@ -102,22 +105,23 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null }
     '--',
     '/usr/bin/prlimit',
     '--cpu=10',
-    '--as=6442450944',
+    '--as=8589934592',
     '--fsize=1048576',
-    '--nproc=16',
+    '--nproc=64',
     '--nofile=128',
     '--',
     process.execPath,
-    '--frozen-intrinsics',
+    ...(frozenIntrinsics ? ['--frozen-intrinsics'] : []),
     ...(Array.isArray(nodeArgs) ? nodeArgs : ['--input-type=module', '-e', code, ...args])
   );
   return argv;
 }
 
-function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBytes = 256 * 1024 } = {}) {
+function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBytes = 256 * 1024, resultChannel = false } = {}) {
   return new Promise(resolvePromise => {
     let stdout = '';
     let stderr = '';
+    let resultOutput = '';
     let timedOut = false;
     let overflow = false;
     let settled = false;
@@ -125,7 +129,7 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
     const child = spawn(command, args, {
       cwd: process.cwd(),
       env: cleanEnvironment(),
-      stdio: ['pipe', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe', resultChannel ? 'pipe' : 'ignore'],
       detached: process.platform !== 'win32',
       windowsHide: true
     });
@@ -133,7 +137,7 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolvePromise({ ...result, stdout: stdout.slice(-maxOutputBytes), stderr: stderr.slice(-maxOutputBytes) });
+      resolvePromise({ ...result, stdout: stdout.slice(-maxOutputBytes), stderr: stderr.slice(-maxOutputBytes), resultOutput: resultOutput.slice(-maxOutputBytes) });
     };
     const kill = () => {
       let groupKilled = false;
@@ -164,6 +168,10 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
         overflow = true;
         kill();
       }
+    });
+    if (resultChannel) child.stdio[3].on('data', chunk => {
+      resultOutput += chunk.toString('utf8');
+      if (Buffer.byteLength(resultOutput) > maxOutputBytes) { overflow = true; kill(); }
     });
     child.on('error', error => finish({
       exitCode: null,
@@ -226,14 +234,12 @@ export function buildProjectTestRunnerArgs(testFiles) {
   return ['--experimental-test-isolation=none', '--test', ...testFiles];
 }
 
-function parseMarkedJson(stdout, marker) {
-  const line = stdout.split(/\r?\n/).filter(value => value.startsWith(marker)).at(-1);
-  if (!line) throw new Error('REPAIR_SANDBOX_RESULT_MISSING');
-  try {
-    return JSON.parse(line.slice(marker.length));
-  } catch {
-    throw new Error('REPAIR_SANDBOX_RESULT_INVALID_JSON');
-  }
+function parseMarkedJson(resultOutput, marker) {
+  const lines = resultOutput.split(/\r?\n/).filter(value => value.startsWith(marker));
+  if (lines.length === 0) throw new Error('REPAIR_SANDBOX_RESULT_MISSING');
+  if (lines.length !== 1) throw new Error('REPAIR_SANDBOX_RESULT_DUPLICATE');
+  try { return JSON.parse(lines[0].slice(marker.length)); }
+  catch { throw new Error('REPAIR_SANDBOX_RESULT_INVALID_JSON'); }
 }
 
 /**
@@ -261,13 +267,13 @@ export function createBubblewrapRepairExecutor({
     evaluator: 'trusted host-side evaluator; candidate runs in a separate sandbox process'
   });
 
-  async function runSandbox(workspacePath, code, args = [], input = '', limit = timeoutMs) {
-    const argv = buildBubblewrapArgs({ workspacePath, code, args });
-    return runProcess(bwrapPath, argv, { input, timeoutMs: limit, maxOutputBytes });
+  async function runSandbox(workspacePath, code, args = [], input = '', limit = timeoutMs, { resultChannel = false, frozenIntrinsics = true } = {}) {
+    const argv = buildBubblewrapArgs({ workspacePath, code, args, frozenIntrinsics });
+    return runProcess(bwrapPath, argv, { input, timeoutMs: limit, maxOutputBytes, resultChannel });
   }
 
-  async function runSandboxNode(workspacePath, nodeArgs, limit = timeoutMs) {
-    const argv = buildBubblewrapArgs({ workspacePath, nodeArgs });
+  async function runSandboxNode(workspacePath, nodeArgs, limit = timeoutMs, frozenIntrinsics = true) {
+    const argv = buildBubblewrapArgs({ workspacePath, nodeArgs, frozenIntrinsics });
     return runProcess(bwrapPath, argv, { timeoutMs: limit, maxOutputBytes });
   }
 
@@ -291,6 +297,7 @@ export function createBubblewrapRepairExecutor({
           typeof contract.exportName !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(contract.exportName) ||
           !Array.isArray(testFiles) || testFiles.length > 100 ||
           new Set(testFiles).size !== testFiles.length || testFiles.some(path => !validWorkspacePath(path)) ||
+          (contract.frozenIntrinsics != null && typeof contract.frozenIntrinsics !== 'boolean') ||
           typeof evaluatorModule.createCases !== 'function' || typeof evaluatorModule.verifyResults !== 'function') {
         throw new Error('REPAIR_SANDBOX_EVALUATOR_CONTRACT_INVALID');
       }
@@ -307,6 +314,8 @@ export function createBubblewrapRepairExecutor({
         throw new Error('REPAIR_SANDBOX_EVALUATOR_CASES_INVALID');
       }
       const casesJson = JSON.stringify(cases);
+      const resultMarker = '__NYANINJA_' + randomUUID() + '__';
+      const frozenIntrinsics = contract.frozenIntrinsics !== false;
       if (Buffer.byteLength(casesJson, 'utf8') > 1024 * 1024) {
         throw new Error('REPAIR_SANDBOX_EVALUATOR_CASES_TOO_LARGE');
       }
@@ -336,7 +345,9 @@ export function createBubblewrapRepairExecutor({
           workspacePath,
           buildCandidateRunnerSource(),
           ['/workspace/' + contract.file, contract.exportName],
-          casesJson
+          JSON.stringify({ marker: resultMarker, cases }),
+          timeoutMs,
+          { resultChannel: true, frozenIntrinsics }
         );
         if (execution.exitCode !== 0 || execution.timedOut || execution.overflow) {
           return {
@@ -356,11 +367,18 @@ export function createBubblewrapRepairExecutor({
             }
           };
         }
-        const payload = parseMarkedJson(execution.stdout, RESULT_MARKER);
-        const results = Array.isArray(payload) ? payload : payload?.results;
+        let payload;
+        try { payload = parseMarkedJson(execution.resultOutput ?? '', resultMarker); }
+        catch (error) {
+          return { status: 'failed', exitCode: execution.exitCode, testsPassed: false, evaluatorSha256: evaluator.sha256, errorCode: error.message, sandbox: { ...environment, boundaryProbe: probeResult, candidateExitCode: execution.exitCode, candidateSignal: execution.signal, candidateTimedOut: execution.timedOut, candidateStderr: execution.stderr.slice(-1200), candidateStdout: execution.stdout.slice(-1200) } };
+        }
+        const results = payload?.results;
+        if (!Array.isArray(results) || results.length !== cases.length) {
+          return { status: 'failed', exitCode: execution.exitCode, testsPassed: false, evaluatorSha256: evaluator.sha256, errorCode: 'REPAIR_SANDBOX_RESULT_COUNT_MISMATCH', sandbox: { ...environment, boundaryProbe: probeResult, candidateExitCode: execution.exitCode, candidateStderr: execution.stderr.slice(-1200), candidateStdout: execution.stdout.slice(-1200) } };
+        }
         let testSuite = null;
         if (testFiles.length) {
-          const projectTestRun = await runSandboxNode(workspacePath, buildProjectTestRunnerArgs(testFiles));
+          const projectTestRun = await runSandboxNode(workspacePath, buildProjectTestRunnerArgs(testFiles), timeoutMs, frozenIntrinsics);
           testSuite = {
             exitCode: projectTestRun.exitCode,
             errorCode: projectTestRun.errorCode,
