@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
 import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { verifyExploitCapsule } from '../src/reality/exploit-capsule.mjs';
-import { EXPERIMENT_001_REPAIR_EVALUATOR_ID, REGRESSION_TEST_PATH, TARGET_SOURCE_PATH } from '../src/reality/experiment-001-repair-evaluator.mjs';
+import { ATTACK_ACTIONS, EXPERIMENT_001_REPAIR_EVALUATOR_ID, REGRESSION_TEST_PATH, TARGET_SOURCE_PATH } from '../src/reality/experiment-001-repair-evaluator.mjs';
 import { verifyExploitRepairLink } from '../src/reality/repair-from-exploit.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,14 +16,17 @@ const EVALUATOR_PATH = resolve(ROOT, 'src/reality/experiment-001-repair-evaluato
 const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
 function reconstruct(source, patch, baselineSha) {
-  if (!Array.isArray(patch) || patch.length !== 1) throw new Error('ADVERSARIAL_VERIFY_PATCH_SHAPE_INVALID');
-  const edit = patch[0];
-  if (edit.path !== TARGET_SOURCE_PATH || edit.expectedSha256 !== baselineSha ||
-      typeof edit.find !== 'string' || !edit.find || typeof edit.replace !== 'string' ||
-      source.indexOf(edit.find) < 0 || source.indexOf(edit.find) !== source.lastIndexOf(edit.find)) {
-    throw new Error('ADVERSARIAL_VERIFY_PATCH_NOT_EXACT');
+  if (!Array.isArray(patch) || patch.length < 1 || patch.length > 8) throw new Error('ADVERSARIAL_VERIFY_PATCH_SHAPE_INVALID');
+  let output = source;
+  for (const edit of patch) {
+    if (edit.path !== TARGET_SOURCE_PATH || edit.expectedSha256 !== baselineSha ||
+        typeof edit.find !== 'string' || !edit.find || typeof edit.replace !== 'string' ||
+        output.indexOf(edit.find) < 0 || output.indexOf(edit.find) !== output.lastIndexOf(edit.find)) {
+      throw new Error('ADVERSARIAL_VERIFY_PATCH_NOT_EXACT');
+    }
+    output = output.replace(edit.find, edit.replace);
   }
-  return source.replace(edit.find, edit.replace);
+  return output;
 }
 
 async function main() {
@@ -46,12 +49,18 @@ async function main() {
   }
   const reconstructed = reconstruct(baseline, proof.candidate.patch, baselineSha256);
   if (reconstructed !== proof.candidate.content) throw new Error('ADVERSARIAL_PATCH_CONTENT_MISMATCH');
-  if (proof.changeCapsule.capsuleSha256 !== proof.link.changeCapsuleSha256 ||
+  if (proof.exploitCapsule.attack.seed !== 17 || canonicalJson(proof.exploitCapsule.attack.actions) !== canonicalJson(ATTACK_ACTIONS) ||
+      proof.changeCapsule.capsuleSha256 !== proof.link.changeCapsuleSha256 ||
       proof.exploitCapsule.capsuleSha256 !== proof.link.exploitCapsuleSha256 ||
       proof.link.verification.sameAttackPassed !== true ||
       proof.evaluator?.id !== EXPERIMENT_001_REPAIR_EVALUATOR_ID ||
       proof.evaluator.sha256 !== sha256(await readFile(EVALUATOR_PATH))) {
     throw new Error('ADVERSARIAL_PROOF_BINDING_MISMATCH');
+  }
+  const selectedCapsuleCandidates = proof.changeCapsule.candidates?.filter(candidate => candidate.id === proof.candidate.id) ?? [];
+  if (selectedCapsuleCandidates.length !== 1 || selectedCapsuleCandidates[0].eligible !== true ||
+      canonicalJson(selectedCapsuleCandidates[0].patch) !== canonicalJson(proof.candidate.patch)) {
+    throw new Error('ADVERSARIAL_CHANGE_CAPSULE_CANDIDATE_MISMATCH');
   }
   const lastAttempt = proof.repairLoop?.attempts?.at(-1);
   if (!lastAttempt || lastAttempt.status !== 'candidate_selected_pending_review' ||
@@ -65,8 +74,9 @@ async function main() {
   const expectedFiles = [
     { path: TARGET_SOURCE_PATH, sha256: proof.candidate.sha256 },
     { path: REGRESSION_TEST_PATH, sha256: testSha256 }
-  ];
-  if (canonicalJson(proof.candidate.files) !== canonicalJson(expectedFiles)) {
+  ].sort((a, b) => a.path.localeCompare(b.path));
+  const actualFiles = [...(proof.candidate.files ?? [])].sort((a, b) => a.path.localeCompare(b.path));
+  if (canonicalJson(actualFiles) !== canonicalJson(expectedFiles)) {
     throw new Error('ADVERSARIAL_CANDIDATE_MANIFEST_INVALID');
   }
   const tempRoot = await mkdtemp(join(ROOT, '.nyaninja-adversarial-verify-'));

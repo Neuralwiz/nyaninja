@@ -16,14 +16,17 @@ const FAILURE = resolve(ROOT, 'artifacts/adversarial-repair-failure-diagnostics.
 const git = args => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8' }).trim();
 
 function applyPatch(source, patch, baselineSha) {
-  if (!Array.isArray(patch) || patch.length !== 1) throw new Error('ADVERSARIAL_PROOF_PATCH_SHAPE_INVALID');
-  const edit = patch[0];
-  if (edit.path !== TARGET_SOURCE_PATH || edit.expectedSha256 !== baselineSha ||
-      typeof edit.find !== 'string' || !edit.find || typeof edit.replace !== 'string' ||
-      source.indexOf(edit.find) < 0 || source.indexOf(edit.find) !== source.lastIndexOf(edit.find)) {
-    throw new Error('ADVERSARIAL_PROOF_PATCH_NOT_EXACT');
+  if (!Array.isArray(patch) || patch.length < 1 || patch.length > 8) throw new Error('ADVERSARIAL_PROOF_PATCH_SHAPE_INVALID');
+  let output = source;
+  for (const edit of patch) {
+    if (edit.path !== TARGET_SOURCE_PATH || edit.expectedSha256 !== baselineSha ||
+        typeof edit.find !== 'string' || !edit.find || typeof edit.replace !== 'string' ||
+        output.indexOf(edit.find) < 0 || output.indexOf(edit.find) !== output.lastIndexOf(edit.find)) {
+      throw new Error('ADVERSARIAL_PROOF_PATCH_NOT_EXACT');
+    }
+    output = output.replace(edit.find, edit.replace);
   }
-  return source.replace(edit.find, edit.replace);
+  return output;
 }
 
 async function main() {
