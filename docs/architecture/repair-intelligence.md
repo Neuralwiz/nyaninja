@@ -2,7 +2,7 @@
 
 Status: active implementation specification; candidate selector, repair episodes, shared-journal integration and Failure Intelligence v1 are implemented  
 Repository: `Neuralwiz/nyaninja`  
-Original source baseline: `548fe57c9a907b11d6df697f8d2fae28341e0f0c`; Failure Intelligence implementation through `a399122a429fb700a84ed8fecebe7bef31281d67`  
+Original source baseline: `548fe57c9a907b11d6df697f8d2fae28341e0f0c`; Repair Intelligence implementation through `df0848c8c4416c8401d4b43248096b1461f7d068`  
 Depends on: the existing Repair Agent, Change Capsule, Pattern Engine, Evidence Ledger, sandbox evaluator and self-repair proof workflow.
 
 ## 1. Product decision
