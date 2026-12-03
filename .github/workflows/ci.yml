@@ -29,6 +29,22 @@ jobs:
         env:
           NYANINJA_REQUIRE_BWRAP: '1'
         run: npm test
+
+      - name: Execute exp-001 to chg-001 through production Bubblewrap
+        env:
+          NYANINJA_MODEL_MODE: fixture
+        run: npm run repair:exp001-to-chg001
+
+      - name: Upload exp-001, chg-001 and bridge receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-exp001-chg001-proof
+          path: |
+            artifacts/exp-001.json
+            artifacts/chg-001.json
+            artifacts/exp001-chg001-bridge.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Run closed repair acceptance and create Change Capsule
         run: npm run repair:acceptance
       - name: Upload Change Capsule
