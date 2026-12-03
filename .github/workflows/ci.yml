@@ -70,3 +70,8 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: node scripts/smoke-production-worker.mjs
 
+      - name: One-time production chat, Linux, Browser Run and vision integration
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[live-e2e]')
+        run: node scripts/smoke-live-execution.mjs
+
+
