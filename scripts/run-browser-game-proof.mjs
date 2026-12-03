@@ -114,6 +114,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     if (post.completed.length !== 1) throw new Error('RUNTIME_CAPTURE_POST_ROLL_NOT_FLUSHED');
     const capture = post.completed[0];
     const collisionFrame = capture.frames.find(frame => frame.tick === 2);
+    if (!collisionFrame) throw new Error('ENGINE_XRAY_COLLISION_FRAME_MISSING');
     const overlayPixelOffset = (180 * collisionFrame.width + 350) * 4;
     const overlayPixel = collisionFrame.data.subarray(overlayPixelOffset, overlayPixelOffset + 3);
     if (!(overlayPixel[0] > 200 && overlayPixel[1] < 150 && overlayPixel[2] > 100)) {
