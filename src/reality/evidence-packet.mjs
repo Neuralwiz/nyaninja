@@ -21,6 +21,10 @@ function relativePngPath(value) {
     !value.split('/').some(part => part === '.' || part === '..');
 }
 
+function validVector3(value) {
+  return value == null || (value && [value.x, value.y, value.z].every(Number.isFinite));
+}
+
 function positionDelta(current, previous) {
   if (!current || !previous) return null;
   return {
@@ -87,6 +91,9 @@ export function createEvidencePacket({
       throw new Error('EVIDENCE_PACKET_FRAME_BINDING_INVALID');
     }
 
+    if (!validVector3(row.position) || !validVector3(row.velocity)) {
+      throw new Error('EVIDENCE_PACKET_RUNTIME_VECTOR_INVALID');
+    }
     const role = frame.tick < triggerTick ? 'before' :
       frame.tick === triggerTick ? 'trigger' : 'after';
     filmstrip.push({
@@ -165,6 +172,10 @@ export function verifyEvidencePacket(packet) {
         !digestPattern.test(packet.packetSha256 ?? '') ||
         !Array.isArray(packet.filmstrip) || packet.filmstrip.length < 4 || packet.filmstrip.length > 8 ||
         !Array.isArray(packet.timeline) || packet.timeline.length !== packet.filmstrip.length ||
+        !packet.trigger || typeof packet.trigger.code !== 'string' || !packet.trigger.code.trim() ||
+        !Number.isSafeInteger(packet.trigger.tick) || !Number.isFinite(packet.trigger.timestampMs) ||
+        !Number.isSafeInteger(packet.trigger.eventSeq) || packet.trigger.eventSeq < 1 ||
+        !digestPattern.test(packet.trigger.stateDigest ?? '') ||
         !Array.isArray(packet.criticFindings) || !packet.criticFindings.length ||
         packet.epistemic?.deterministicObservations !== true ||
         packet.epistemic?.modelHypotheses !== 0 || packet.epistemic?.modelCalls !== 0) return false;
@@ -182,6 +193,7 @@ export function verifyEvidencePacket(packet) {
           !frame.image || !relativePngPath(frame.image.file) ||
           !digestPattern.test(frame.image.sha256 ?? '') ||
           !Number.isSafeInteger(frame.image.byteLength) || frame.image.byteLength < 64 ||
+          frame.image.byteLength > 8 * 1024 * 1024 ||
           !frame.engineXray ||
           !digestPattern.test(frame.engineXray.snapshotSha256 ?? '') ||
           !digestPattern.test(frame.engineXray.overlaySha256 ?? '')) return false;
@@ -191,8 +203,12 @@ export function verifyEvidencePacket(packet) {
       }
       if (frame.role === 'before') before++;
       if (frame.role === 'after') after++;
-      if (row.engineXray?.snapshotSha256 !== frame.engineXray.snapshotSha256 ||
-          row.engineXray?.overlaySha256 !== frame.engineXray.overlaySha256) return false;
+      if (row.engineXray?.mode !== 'engine_truth' || row.engineXray?.tick !== row.tick ||
+          row.engineXray?.timestampMs !== row.timestampMs ||
+          row.engineXray?.snapshotSha256 !== frame.engineXray.snapshotSha256 ||
+          row.engineXray?.overlaySha256 !== frame.engineXray.overlaySha256 ||
+          !validVector3(row.position) || !validVector3(row.velocity) ||
+          (index === 0 ? row.positionDelta !== null : !validVector3(row.positionDelta))) return false;
       previousTick = frame.tick;
       previousTimestamp = frame.timestampMs;
     }
