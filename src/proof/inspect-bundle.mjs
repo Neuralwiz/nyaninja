@@ -115,7 +115,13 @@ export function inspectProofBundle(input, trust = {}) {
       !files.get('source/baseline.txt')?.equals(Buffer.from(candidate.baseline.content)) ||
       !files.get('source/candidate.txt')?.equals(Buffer.from(candidate.candidate.content))) fail('PROOF_CANDIDATE_DIGEST_INVALID');
   const attempts = candidate.repairLoop?.attempts;
-  const lastAttempt = Array.isArray(attempts) ? attempts.at(-1) : null;
+  if (!Array.isArray(attempts) || attempts.length === 0 || attempts.some(attempt =>
+      typeof attempt?.repairEpisodeId !== 'string' ||
+      !digestPattern.test(attempt.repairEpisodeSha256 ?? '') ||
+      attempt.episodeJournalStatus !== 'recorded')) {
+    fail('PROOF_REPAIR_EPISODE_BINDING_REQUIRED');
+  }
+  const lastAttempt = attempts.at(-1);
   const baseCapsuleSha256 = candidate.repairLoop?.baseCapsuleSha256;
   const finalCapsuleSha256 = candidate.capsule?.capsuleSha256;
   const embeddedLoop = candidate.capsule.environment?.repairLoop;

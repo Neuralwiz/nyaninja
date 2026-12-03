@@ -302,6 +302,34 @@ test('portable proof manifest binds adapter receipt, runner, evaluator, environm
   }), /PROOF_ADAPTER_CONFORMANCE_TRUST_PIN_MISMATCH/);
 });
 
+
+
+test('proof inspector rejects a missing repairEpisodeSha256 even when bundle hashes are recomputed', () => {
+  const bundle = makeBundle();
+  const files = readSafeZip(bundle.archive);
+  const candidate = JSON.parse(files.get('self-repair-candidate.json').toString('utf8'));
+  candidate.repairLoop.attempts[0].repairEpisodeId = null;
+  candidate.repairLoop.attempts[0].repairEpisodeSha256 = null;
+  candidate.repairLoop.attempts[0].episodeJournalStatus = 'not_connected';
+  const { proofSha256, ...candidateBody } = candidate;
+  candidate.proofSha256 = sha256(canonicalJson(candidateBody));
+  const candidateBytes = Buffer.from(JSON.stringify(candidate));
+  files.set('self-repair-candidate.json', candidateBytes);
+
+  const manifest = JSON.parse(files.get('bundle.manifest.json').toString('utf8'));
+  const candidateEntry = manifest.entries.find(entry => entry.path === 'self-repair-candidate.json');
+  candidateEntry.size = candidateBytes.length;
+  candidateEntry.sha256 = sha256(candidateBytes);
+  delete manifest.rootSha256;
+  manifest.rootSha256 = sha256(canonicalJson(manifest));
+  files.set('bundle.manifest.json', Buffer.from(JSON.stringify(manifest)));
+  files.set('bundle.signature', Buffer.from(''));
+
+  const unsigned = writeProofZip([...files].map(([name, data]) => ({ name, data })));
+  const signed = signProofBundleArchive(unsigned, { keyId: 'test-key', privateKey: bundle.privateKey });
+  assert.throws(() => inspectProofBundle(signed.archive, bundle.trust), /PROOF_REPAIR_EPISODE_BINDING_REQUIRED/);
+});
+
 test('proof inspector distinguishes an untrusted evaluator from invalid bytes', () => {
   const bundle = makeBundle({ trustedEvaluator: false });
   assert.throws(() => inspectProofBundle(bundle.archive, bundle.trust), error => error.verdict === 'UNTRUSTED_EVALUATOR');
@@ -342,25 +370,24 @@ test('CLI inspection never reports VERIFIED and returns INCOMPLETE (4)', () => {
 });
 
 
-test('unsigned proof export tolerates empty GitHub Actions key variables', () => {
+test('explicit unsigned export ignores incomplete signing configuration', () => {
+  const bundle = makeBundle();
+  const files = readSafeZip(bundle.archive);
+  const proof = JSON.parse(files.get('self-repair-candidate.json').toString('utf8'));
+  proof.repairEpisodes = JSON.parse(files.get('repair-episodes.json').toString('utf8')).episodes;
+  proof.runJournal = JSON.parse(files.get('run-journal.json').toString('utf8'));
+  proof.verifierManifest = JSON.parse(files.get('verifier-manifest.json').toString('utf8'));
+  const { proofSha256, ...proofBody } = proof;
+  proof.proofSha256 = sha256(canonicalJson(proofBody));
   const directory = mkdtempSync(join(tmpdir(), 'nyaninja-proof-unsigned-env-'));
   try {
     const proofPath = join(directory, 'candidate.json');
     const verificationPath = join(directory, 'verification.json');
     const rollbackPath = join(directory, 'rollback.json');
     const bundlePath = join(directory, 'proof.unsigned.zip');
-    writeFileSync(proofPath, JSON.stringify({
-      runId: 'unsigned-empty-key-id',
-      repairEpisodes: [],
-      runJournal: { entries: [] },
-      verifierManifest: { schema: 'nyaninja/verifier-manifest/v1' },
-      baseline: { content: 'baseline' },
-      candidate: { content: 'candidate' },
-      repairLoop: { baseCapsuleSha256: 'a'.repeat(64), attempts: [] },
-      capsule: { capsuleSha256: 'b'.repeat(64) }
-    }));
-    writeFileSync(verificationPath, JSON.stringify({ status: 'passed' }));
-    writeFileSync(rollbackPath, JSON.stringify({ status: 'rolled_back' }));
+    writeFileSync(proofPath, JSON.stringify(proof));
+    writeFileSync(verificationPath, files.get('self-repair-verification.json'));
+    writeFileSync(rollbackPath, files.get('self-repair-promotion-rollback.json'));
 
     const script = resolve(dirname(fileURLToPath(import.meta.url)), '../scripts/create-proof-bundle.mjs');
     const result = spawnSync(process.execPath, [
@@ -374,7 +401,8 @@ test('unsigned proof export tolerates empty GitHub Actions key variables', () =>
       encoding: 'utf8',
       env: {
         ...process.env,
-        NYANINJA_PROOF_SIGNING_PRIVATE_KEY: '',
+        // A partially configured secret must not override explicit --unsigned.
+        NYANINJA_PROOF_SIGNING_PRIVATE_KEY: 'configured-but-key-id-missing',
         NYANINJA_PROOF_SIGNING_KEY_ID: ''
       }
     });
@@ -384,6 +412,8 @@ test('unsigned proof export tolerates empty GitHub Actions key variables', () =>
     const manifest = JSON.parse(archive.get('bundle.manifest.json').toString('utf8'));
     assert.equal(manifest.signature.keyId, 'unsigned-pending-key');
     assert.equal(archive.get('bundle.signature').length, 0);
+    assert.throws(() => inspectProofBundle(readFileSync(bundlePath), bundle.trust),
+      error => error.verdict === 'UNTRUSTED_SIGNATURE');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

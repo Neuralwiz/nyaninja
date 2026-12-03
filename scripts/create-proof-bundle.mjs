@@ -18,10 +18,12 @@ async function main() {
   const rollbackPath = resolve(option('--rollback', 'artifacts/self-repair-promotion-rollback.json'));
   const adapterConformancePath = option('--adapter-conformance', null);
   const privateKeyPem = process.env.NYANINJA_PROOF_SIGNING_PRIVATE_KEY;
-  const unsigned = process.argv.includes('--unsigned') && !privateKeyPem;
+  // --unsigned is an explicit fail-closed override, even when only one signing
+  // variable is configured. This keeps workflow fallback behavior predictable.
+  const unsigned = process.argv.includes('--unsigned');
   const outputPath = resolve(option('--out', unsigned ? 'artifacts/self-repair-proof-bundle.unsigned.zip' : 'artifacts/self-repair-proof-bundle.zip'));
   const configuredKeyId = process.env.NYANINJA_PROOF_SIGNING_KEY_ID?.trim();
-  const keyId = configuredKeyId || (privateKeyPem ? 'nyaninja-proof-key-v1' : (unsigned ? 'unsigned-pending-key' : null));
+  const keyId = unsigned ? 'unsigned-pending-key' : (configuredKeyId || (privateKeyPem ? 'nyaninja-proof-key-v1' : null));
   if (!keyId || (!privateKeyPem && !unsigned)) throw new Error('PROOF_SIGNING_KEY_REQUIRED');
 
   const proof = JSON.parse(await readFile(proofPath, 'utf8'));
@@ -34,11 +36,47 @@ async function main() {
       adapterConformance.runBinding?.sourceCommitSha !== proof.sourceCommitSha)) {
     throw new Error('PROOF_ADAPTER_CONFORMANCE_RECEIPT_INVALID');
   }
-  if (!Array.isArray(proof.repairEpisodes) || !proof.runJournal || !proof.verifierManifest ||
+  const attempts = proof.repairLoop?.attempts;
+  const episodes = proof.repairEpisodes;
+  const episodeById = new Map(Array.isArray(episodes) ? episodes.map(episode => [episode?.episodeId, episode]) : []);
+  const episodeLineageComplete = Array.isArray(attempts) && attempts.length > 0 &&
+    Array.isArray(episodes) && episodes.length === attempts.length &&
+    episodeById.size === episodes.length &&
+    proof.repairLoopJournal?.status === 'recorded' &&
+    attempts.every(attempt => {
+      const episode = episodeById.get(attempt?.repairEpisodeId);
+      if (!episode || typeof attempt.repairEpisodeId !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(attempt.repairEpisodeSha256 ?? '') ||
+          attempt.episodeJournalStatus !== 'recorded' ||
+          episode.episodeSha256 !== attempt.repairEpisodeSha256 ||
+          episode.capsuleSha256 !== attempt.capsuleSha256) return false;
+      const { episodeSha256, ...episodeBody } = episode;
+      if (sha256(canonicalJson(episodeBody)) !== episodeSha256) return false;
+      return proof.runJournal?.entries?.some(entry =>
+        entry.kind === 'repair_episode' &&
+        entry.input?.episode?.episodeId === episode.episodeId &&
+        entry.input?.episode?.episodeSha256 === episodeSha256 &&
+        entry.output?.episodeSha256 === episodeSha256 &&
+        entry.output?.capsuleSha256 === episode.capsuleSha256
+      ) === true;
+    });
+  const loopReceipt = proof.runJournal?.entries?.find(entry =>
+    entry.kind === 'repair_loop' && entry.name === 'repair_loop_completed');
+  const lastAttempt = Array.isArray(attempts) ? attempts.at(-1) : null;
+  if (!Array.isArray(episodes) || !proof.runJournal || !proof.verifierManifest ||
       typeof proof.baseline?.content !== 'string' || typeof proof.candidate?.content !== 'string' ||
       !/^[a-f0-9]{64}$/.test(proof.repairLoop?.baseCapsuleSha256 ?? '') ||
-      !/^[a-f0-9]{64}$/.test(proof.capsule?.capsuleSha256 ?? '') || !Array.isArray(proof.repairLoop?.attempts)) {
-    throw new Error('PROOF_EXPORT_MATERIAL_MISSING');
+      !/^[a-f0-9]{64}$/.test(proof.capsule?.capsuleSha256 ?? '') ||
+      !episodeLineageComplete ||
+      !loopReceipt ||
+      loopReceipt.input?.finalCapsuleSha256 !== proof.capsule.capsuleSha256 ||
+      loopReceipt.input?.attempts?.at(-1)?.capsuleSha256 !== lastAttempt?.capsuleSha256 ||
+      loopReceipt.input?.attempts?.at(-1)?.repairEpisodeSha256 !== lastAttempt?.repairEpisodeSha256 ||
+      loopReceipt.output?.finalCapsuleSha256 !== proof.capsule.capsuleSha256 ||
+      proof.repairLoopJournal?.receipt?.id !== loopReceipt.id ||
+      proof.repairLoopJournal?.receipt?.seq !== loopReceipt.seq ||
+      proof.repairLoopJournal?.receipt?.hash !== loopReceipt.hash) {
+    throw new Error('PROOF_REPAIR_EPISODE_LINEAGE_REQUIRED');
   }
   const payloads = new Map([
     ['self-repair-candidate.json', Buffer.from(JSON.stringify(proof))],
@@ -77,7 +115,7 @@ async function main() {
     entries
   };
   const rootSha256 = sha256(canonicalJson(manifestBody));
-  const signature = privateKeyPem
+  const signature = !unsigned && privateKeyPem
     ? sign(null, Buffer.from(rootSha256, 'hex'), privateKeyPem).toString('base64') + '\n'
     : '';
   const manifest = { ...manifestBody, rootSha256 };
@@ -87,7 +125,7 @@ async function main() {
     ...[...payloads].map(([name, data]) => ({ name, data }))
   ]);
   await writeFile(outputPath, archive, { flag: 'wx' });
-  process.stdout.write(JSON.stringify({ status: privateKeyPem ? 'signed_bundle_created' : 'unsigned_bundle_created', output: outputPath, rootSha256, payloadCount: entries.length, signatureKeyId: keyId }) + '\n');
+  process.stdout.write(JSON.stringify({ status: unsigned ? 'unsigned_bundle_created' : 'signed_bundle_created', output: outputPath, rootSha256, payloadCount: entries.length, signatureKeyId: keyId }) + '\n');
 }
 
 main().catch(error => {
