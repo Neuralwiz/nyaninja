@@ -41,6 +41,7 @@ async function main() {
   const episodeById = new Map(Array.isArray(episodes) ? episodes.map(episode => [episode?.episodeId, episode]) : []);
   const episodeLineageComplete = Array.isArray(attempts) && attempts.length > 0 &&
     Array.isArray(episodes) && episodes.length === attempts.length &&
+    episodeById.size === episodes.length &&
     proof.repairLoopJournal?.status === 'recorded' &&
     attempts.every(attempt => {
       const episode = episodeById.get(attempt?.repairEpisodeId);
