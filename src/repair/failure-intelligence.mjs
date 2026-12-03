@@ -17,8 +17,13 @@ function normalizeFailure(candidate) {
   const sandbox = evaluation.sandbox ?? {};
   const holdoutFailures = Array.isArray(sandbox.holdoutFailures)
     ? sandbox.holdoutFailures.map(item => typeof item === 'string'
-      ? cleanCode(item)
-      : cleanCode(item?.code ?? item?.name ?? item?.testId)).filter(Boolean).sort()
+      ? { caseId: cleanCode(item), reason: null }
+      : {
+          caseId: cleanCode(item?.caseId ?? item?.testId ?? item?.id ?? item?.code ?? item?.name),
+          reason: cleanCode(item?.reason ?? item?.errorCode)
+        })
+      .filter(item => item.caseId || item.reason)
+      .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)))
     : [];
   const paths = unique((candidate?.files ?? []).map(file => cleanPath(file?.path)));
   const testSuite = sandbox.projectTestSuite ?? sandbox.testSuite ?? null;
