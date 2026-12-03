@@ -4,6 +4,7 @@ import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
 import { createDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
 import { createDurableObjectMissionStore } from '../core/durable-object-mission-store.mjs';
 import { createDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
+import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
@@ -36,6 +37,7 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage,
       prefix: 'nyaninja:agent-idempotency:'
     });
+    this.projectWorkspaceStore = createDurableObjectProjectWorkspaceStore({ storage: ctx.storage, prefix: 'nyaninja:workspace:' });
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
       prefix: 'nyaninja:missions:',
@@ -62,6 +64,14 @@ export class RepairCoordinator extends DurableObject {
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMission(query) { return this.missionStore.getMission(query); }
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
+
+  listWorkspaceFiles() { return this.projectWorkspaceStore.listFiles(); }
+  readWorkspaceFile(input) { return this.projectWorkspaceStore.readFile(input); }
+  writeWorkspaceFile(input) { return this.projectWorkspaceStore.writeFile(input); }
+  appendWorkspaceFile(input) { return this.projectWorkspaceStore.appendFile(input); }
+  deleteWorkspaceFile(input) { return this.projectWorkspaceStore.deleteFile(input); }
+  listWorkspaceRevisions(input) { return this.projectWorkspaceStore.listRevisions(input); }
+  getWorkspaceSnapshot() { return this.projectWorkspaceStore.getSnapshot(); }
 
   getAgentIdempotency({ key } = {}) { return this.agentIdempotencyStore.get(key); }
   createAgentIdempotency({ key, value } = {}) { return this.agentIdempotencyStore.create(key, value); }
