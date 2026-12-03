@@ -46,7 +46,7 @@ export function buildCandidateRunnerSource() {
     "  }",
     "}",
     "writeSync(3, marker + stringify({ results }) + '\\n');"
-  ].join('\\n');
+  ].join('\n');
 }
 function probeWrapper(sentinelPath) {
   return [
