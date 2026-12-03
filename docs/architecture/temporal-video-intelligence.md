@@ -22,6 +22,8 @@ The core deliberately accepts decoded RGBA frames instead of spawning FFmpeg or 
 - Heuristic scene-cut candidates.
 - Findings that cite exact frame digests and distinguish measured observations from model hypotheses.
 - An append helper that records the analysis as a typed observation in the existing Evidence Ledger, bound to the media artifact digest and analysis digest. Raw observations use `not_run`, never `passed`.
+- Canonical decoded-frame manifests binding source digest, decoder/version, monotonic decoder PTS, frame byte digests, byte lengths and explicit per-frame runtime-clock synchronization.
+- Deterministic second-stage burst plans ranking measured motion peaks, low-change intervals and near-black frames; each requested window cites its trigger frame digest.
 
 ## Trust and interpretation
 
@@ -31,9 +33,10 @@ The analyzer does not retain source video or frame buffers in its result. Raw fr
 
 ## Not implemented yet
 
-- FFmpeg/browser decoder adapter and sandboxed process boundary.
+- FFmpeg/browser decoder adapter and sandboxed process boundary; the current adapter capability record is self-declaration only, not sandbox proof.
 - Persistent media artifact storage and production Operator/runtime invocation.
 - Runtime capture from a live game.
+- Core-owned conformance probes proving the actual decoder adapter's process, filesystem and network isolation.
 - VLM semantic event classifier.
 - Optical flow, segmentation, depth estimation and object tracking.
 - End-to-end video-to-repair experiment.
