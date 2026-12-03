@@ -186,8 +186,10 @@ function validHistoryContent(content) {
     ((item.type === 'input_text' && typeof item.text === 'string' && item.text.length <= 4000) ||
      (item.type === 'input_image' && validChatImage(item.image_url))));
 }
-function chatEvent(controller, type, data) {
-  controller.enqueue(new TextEncoder().encode('event: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n'));
+function chatEvent(controller, type, data, sequence) {
+  controller.enqueue(new TextEncoder().encode(
+    'id: ' + sequence + '\nevent: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n'
+  ));
 }
 function chatSseResponse(stream) {
   return new Response(stream, { status: 200, headers: {
@@ -234,11 +236,50 @@ async function searchWebWithXai(apiKey, query, signal) {
   const result = await upstream.json();
   return { answer: responseText(result).slice(0, 6000), sources: webSources(result) };
 }
-function chatAnswerPolicy() {
-  const unsupportedAction = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(?:edited|changed|created|deleted|written|ran|executed|tested|deployed|committed|repaired|built|fixed|ändrat|skapat|raderat|skrivit|kört|testat|driftsatt|reparerat|byggt|fixat)\b/i;
+export function chatAnswerPolicy() {
+  const mutationVerbs = new Set([
+    'edited', 'changed', 'created', 'written', 'saved',
+    'ändrat', 'skapat', 'skrivit', 'sparat'
+  ]);
+  const deleteVerbs = new Set(['deleted', 'raderat']);
+  const claimPattern = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(edited|changed|created|deleted|written|saved|ran|executed|tested|deployed|committed|repaired|built|fixed|ändrat|skapat|raderat|skrivit|sparat|kört|testat|driftsatt|reparerat|byggt|fixat)\b([^.!?\n]{0,180})/gi;
+  const fileReference = /\b(?:files?|fil(?:en|er|erna)?|source|koden?|code|index\.html|[\w.-]+\.(?:html|css|js|mjs|ts|tsx|json))\b/i;
+  const workspaceWrites = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
+    receipt?.kind === 'tool' && receipt.status === 'ok' &&
+    ['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file'].includes(receipt.name) &&
+    typeof receipt.output?.path === 'string'
+  );
+  const validate = async (text, receipts = []) => {
+    if (typeof text !== 'string') return { ok: false, violations: ['ANSWER_TEXT_INVALID'] };
+    const writes = workspaceWrites(receipts);
+    const violations = [];
+    for (const match of text.matchAll(claimPattern)) {
+      const verb = match[1].toLowerCase();
+      const tail = match[2] ?? '';
+      const referencedWrite = writes.find(receipt => {
+        const path = receipt.output.path;
+        const mentionsPath = tail.toLowerCase().includes(path.toLowerCase());
+        const mentionsFile = fileReference.test(tail);
+        if (!mentionsPath && !mentionsFile) return false;
+        return deleteVerbs.has(verb)
+          ? receipt.name === 'workspace_delete_file'
+          : mutationVerbs.has(verb) && receipt.name !== 'workspace_delete_file';
+      });
+      if (!referencedWrite) violations.push('UNVERIFIED_ACTION_CLAIM:' + verb);
+    }
+    return { ok: violations.length === 0, violations };
+  };
   return {
-    validate: async text => ({ ok: !unsupportedAction.test(text), violations: unsupportedAction.test(text) ? ['UNVERIFIED_EXECUTION_CLAIM'] : [] }),
-    strip: async () => 'Jag har inte ändrat projektfiler eller kört tester i den här chatten. Jag kan däremot analysera underlaget och hjälpa dig att ta fram nästa verifierbara steg.'
+    validate,
+    strip: async (_text, receipts = []) => {
+      const writes = workspaceWrites(receipts);
+      if (writes.length) {
+        const paths = [...new Set(writes.map(receipt => receipt.output.path))].slice(0, 6);
+        return 'Projektfiler sparades: ' + paths.join(', ') +
+          '. Jag kan däremot inte styrka att projektet byggdes, kördes, gameplay-testades eller publicerades; den generella build- och browser-runnern är ännu inte ansluten till chatten.';
+      }
+      return 'Jag kan inte styrka att någon projektfil ändrades eller att build, gameplay-test eller publicering kördes i den här körningen. Jag kan däremot redovisa vad som faktiskt verifierats och vad som återstår.';
+    }
   };
 }
 async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal }) {
@@ -423,6 +464,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
   }
   return {
     ...result,
+    runId,
     projectId,
     workspaceRevision: workspaceSnapshot?.revision ?? null,
     hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true
@@ -463,7 +505,18 @@ async function handleXaiChat(request, env) {
     async start(controllerStream) {
       const sources = [];
       let closed = false;
-      const send = (type, data) => { if (!closed) try { chatEvent(controllerStream, type, data); } catch { closed = true; } };
+      let eventSequence = 0;
+      const send = (type, data) => {
+        if (closed) return;
+        try {
+          const seq = ++eventSequence;
+          chatEvent(controllerStream, type, {
+            ...data,
+            seq,
+            occurredAt: new Date().toISOString()
+          }, seq);
+        } catch { closed = true; }
+      };
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
@@ -535,7 +588,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, runId: result.runId ?? null, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         send('error', { error: error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
