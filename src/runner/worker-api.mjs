@@ -260,7 +260,7 @@ export function chatAnswerPolicy() {
       const referencedWrite = writes.find(receipt => {
         const path = receipt.output.path;
         const mentionsPath = tail.toLowerCase().includes(path.toLowerCase());
-        const mentionsFile = fileReference.test(tail);
+        const mentionsFile = fileReference.test(tail) && writes.length === 1;
         if (!mentionsPath && !mentionsFile) return false;
         return deleteVerbs.has(verb)
           ? receipt.name === 'workspace_delete_file'
@@ -277,7 +277,7 @@ export function chatAnswerPolicy() {
       const writes = workspaceWrites(receipts);
       if (writes.length) {
         const paths = [...new Set(writes.map(receipt => receipt.output.path))].slice(0, 6);
-        return 'Projektfiler sparades: ' + paths.join(', ') +
+        return 'Projektfiler ändrades: ' + paths.join(', ') +
           '. Jag kan däremot inte styrka att projektet byggdes, kördes, gameplay-testades eller publicerades; den generella build- och browser-runnern är ännu inte ansluten till chatten.';
       }
       return 'Jag kan inte styrka att någon projektfil ändrades eller att build, gameplay-test eller publicering kördes i den här körningen. Jag kan däremot redovisa vad som faktiskt verifierats och vad som återstår.';
