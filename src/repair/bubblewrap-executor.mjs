@@ -248,7 +248,7 @@ function parseMarkedJson(stdout, marker) {
  */
 export function createBubblewrapRepairExecutor({
   evaluatorPath,
-  timeoutMs = 15_000,
+  timeoutMs = 60_000,
   maxOutputBytes = 256 * 1024,
   bwrapPath = 'bwrap'
 } = {}) {
