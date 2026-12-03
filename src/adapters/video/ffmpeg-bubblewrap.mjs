@@ -82,6 +82,7 @@ export function buildBubblewrapFfmpegArgs({
     '-copyts',
     ...(startMs > 0 ? ['-ss', String(startMs / 1000)] : []),
     '-i', '/input/source',
+    '-t', String(durationMs / 1000),
     '-map', '0:v:0', '-an', '-sn', '-dn',
     '-vf', filter,
     '-frames:v', String(limits.maxFrames),
