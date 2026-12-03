@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
-import {isPlainObject} from './tool-registry.mjs';
+import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
  let text; try{text=JSON.stringify(boundedPayload(value,limit));}catch{text='[unserializable output]';}
@@ -112,6 +112,21 @@ export async function runAgent({
    if(!tool||!isPlainObject(call?.arguments)) {
     const receipt=await record({kind:'tool',name:String(call?.name||'unknown'),status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_NOT_AVAILABLE_OR_ARGUMENTS_INVALID'}});
     messages.push({role:'tool',name:String(call?.name||'unknown'),toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:String(call?.name||'unknown')}); continue;
+   }
+   // Model-provided schemas are hints; enforce the same contract again before trusted execution.
+   const validation=validateToolArguments(tool.inputSchema,call.arguments);
+   if(!validation.ok) {
+    const receipt=await record({
+     kind:'tool',name:tool.name,status:'blocked',
+     input:{reason:'TOOL_ARGUMENTS_INVALID'},
+     output:{reason:'TOOL_ARGUMENTS_INVALID',violation:validation}
+    });
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+     status:'blocked',error:'TOOL_ARGUMENTS_INVALID',violation:validation,receipt:receipt.id,
+     recoveryHint:'Correct the arguments to match the tool schema. The tool was not executed.'
+    })});
+    emit({type:'agent.tool_blocked',name:tool.name,reason:'TOOL_ARGUMENTS_INVALID',violation:validation});
+    continue;
    }
    const serializedArguments=canonicalJson(call.arguments);
    if(serializedArguments.length>policy.maxToolInputChars) {
