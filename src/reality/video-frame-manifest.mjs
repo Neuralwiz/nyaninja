@@ -100,14 +100,17 @@ export function createVideoFrameManifest({
   let previousPts = -1;
   let previousTick = -1;
   const normalized = frames.map((frame, index) => {
-    if (!isRecord(frame) || frame.frameIndex !== index || !finite(frame.ptsMs) ||
+    if (!isRecord(frame) || Object.keys(frame).some(key => !['frameIndex', 'ptsMs', 'data', 'runtimeSync'].includes(key)) ||
+        frame.frameIndex !== index || !finite(frame.ptsMs) ||
         frame.ptsMs < 0 || frame.ptsMs <= previousPts ||
-        !digestPattern.test(frame.sha256 ?? '') ||
-        !Number.isSafeInteger(frame.byteLength) || frame.byteLength < 1) {
+        !(frame.data instanceof Uint8Array || frame.data instanceof Uint8ClampedArray) ||
+        frame.data.byteLength < 1) {
       throw new Error('VIDEO_FRAME_MANIFEST_FRAME_INVALID');
     }
+    const byteLength = frame.data.byteLength;
+    const frameSha256 = sha256(frame.data);
     previousPts = frame.ptsMs;
-    totalBytes += frame.byteLength;
+    totalBytes += byteLength;
     if (!Number.isSafeInteger(totalBytes) || totalBytes > maxTotalBytes) {
       throw new Error('VIDEO_FRAME_MANIFEST_BYTE_BUDGET_EXCEEDED');
     }
@@ -123,8 +126,8 @@ export function createVideoFrameManifest({
       previousTick = sync.runtimeTick;
     }
     return Object.freeze({
-      frameIndex: index, ptsMs: frame.ptsMs, sha256: frame.sha256,
-      byteLength: frame.byteLength,
+      frameIndex: index, ptsMs: frame.ptsMs, sha256: frameSha256,
+      byteLength,
       runtimeTick: sync?.runtimeTick ?? null,
       runtimeSync: sync ? Object.freeze({
         method: sync.method, uncertaintyMs: sync.uncertaintyMs,
