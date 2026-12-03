@@ -39,7 +39,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            ~/.ollama/models
+            /home/runner/.ollama/models
           key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-models-v2
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -96,7 +96,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: |
-            ~/.ollama/models
+            /home/runner/.ollama/models
           key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-models-v2
       - name: Run NyaNinja model-driven repair
         timeout-minutes: 18
