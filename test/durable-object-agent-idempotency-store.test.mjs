@@ -112,3 +112,18 @@ test('remote adapter delegates all idempotency operations to the same coordinato
   assert.throws(() => createRemoteDurableObjectAgentIdempotencyStore({ coordinator: {} }),
     /AGENT_IDEMPOTENCY_COORDINATOR_INVALID/);
 });
+
+
+test('cancelled is a valid terminal outcome for a tool whose execution was aborted', async () => {
+  const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
+  await store.create('act_cancelled', {
+    status: 'started', executionId: 'exec-cancelled',
+    leaseExpiresAt: new Date(Date.now()+30_000).toISOString(),
+    tool: 'workspace_write_file', arguments: { path: 'src/game.js' }
+  });
+  await store.update('act_cancelled', {
+    status: 'cancelled', executionId: 'exec-cancelled',
+    tool: 'workspace_write_file', arguments: { path: 'src/game.js' }
+  });
+  assert.equal((await store.get('act_cancelled')).status, 'cancelled');
+});
