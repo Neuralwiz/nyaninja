@@ -4,6 +4,12 @@ import { canonicalJson } from '../core/journal.mjs';
 export const PATTERN_SCHEMA = 'nyaninja/pattern-card/v1';
 export const PATTERN_RELATIONS = Object.freeze(['derived_from', 'supersedes', 'contradicts', 'supports', 'duplicates', 'deprecated_by']);
 const TYPES = new Set(['primitive', 'pattern', 'pattern_system', 'meta_pattern']);
+const LEGACY_INTERNAL_TENANT_SCOPE = 'internal:nyaninja-studio';
+const PROMOTION_ELIGIBILITY = new Set(['private_only', 'anonymized_pattern', 'global_verified']);
+function validateTenantScope(value) {
+  if (value === LEGACY_INTERNAL_TENANT_SCOPE || (typeof value === 'string' && /^external:[a-z0-9][a-z0-9._-]{0,119}$/.test(value))) return value;
+  throw new Error('PATTERN_TENANT_SCOPE_INVALID');
+}
 const OUTCOMES = new Set(['supported', 'proven_in_scope', 'falsified', 'inconclusive', 'superseded', 'deprecated']);
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = value => createHash('sha256').update(value).digest('hex');
@@ -25,8 +31,13 @@ const safePayload = value => {
 };
 const tokens = value => new Set(String(value || '').toLowerCase().split(/[^a-z0-9åäö]+/u).filter(x => x.length > 2));
 
-export function createPatternEngine({ journal, verifyProof = null, now = () => new Date() } = {}) {
+export function createPatternEngine({ journal, verifyProof = null, now = () => new Date(), tenantScope = LEGACY_INTERNAL_TENANT_SCOPE, authorizePromotion = null } = {}) {
   if (!journal || typeof journal.append !== 'function') throw new Error('PATTERN_JOURNAL_REQUIRED');
+  validateTenantScope(tenantScope);
+  if (authorizePromotion != null && typeof authorizePromotion !== 'function') throw new Error('PATTERN_PROMOTION_AUTHORIZER_INVALID');
+  const withScope = (record, eligibility = record.promotionEligibility ?? 'private_only') => Object.freeze({
+    ...record, tenantScope, promotionEligibility: eligibility
+  });
   const observations = new Map();
   const patterns = new Map();
   const links = [];
@@ -34,8 +45,10 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
   const challenges = [];
 
   async function emit(event, record, status = 'ok') {
-    await journal.append({ kind: 'pattern', name: event, status, input: { schema: PATTERN_SCHEMA, event, record },
-      output: { recordId: record.id ?? record.patternId ?? null } });
+    const scopedRecord = record.tenantScope === tenantScope ? record : withScope(record);
+    await journal.append({ kind: 'pattern', name: event, status, input: { schema: PATTERN_SCHEMA, event, record: scopedRecord },
+      output: { recordId: scopedRecord.id ?? scopedRecord.patternId ?? null } });
+    return scopedRecord;
   }
   function getPattern(patternId) {
     const value = patterns.get(patternId);
@@ -46,7 +59,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
     if (!isObject(input.source) || typeof input.source.kind !== 'string' || typeof input.source.id !== 'string') {
       throw new Error('PATTERN_OBSERVATION_SOURCE_REQUIRED');
     }
-    const record = Object.freeze({
+    const record = withScope({
       id: 'obs_' + randomUUID(), schema: PATTERN_SCHEMA,
       domain: cleanText(input.domain, 'observation_domain', 120),
       statement: cleanText(input.statement, 'observation_statement', 2000),
@@ -66,7 +79,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
     const sourceObservationIds = cleanList(input.sourceObservationIds ?? [], 'observations');
     for (const id of parentPatternIds) if (!patterns.has(id)) throw new Error('PATTERN_PARENT_NOT_FOUND');
     for (const id of sourceObservationIds) if (!observations.has(id)) throw new Error('PATTERN_OBSERVATION_NOT_FOUND');
-    const pattern = Object.freeze({
+    const pattern = withScope({
       schema: PATTERN_SCHEMA, patternId: 'pat_' + randomUUID(), type: input.type ?? 'pattern',
       title: cleanText(input.title, 'title', 180), purpose: cleanText(input.purpose, 'purpose', 1200),
       mechanism: cleanText(input.mechanism, 'mechanism', 2400), invariants: cleanList(input.invariants, 'invariants'),
@@ -90,7 +103,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
     if (!PATTERN_RELATIONS.includes(input.relation)) throw new Error('PATTERN_RELATION_INVALID');
     const key = input.from + ':' + input.relation + ':' + input.to;
     if (links.some(link => link.key === key)) return clone(links.find(link => link.key === key));
-    const link = Object.freeze({ id: 'lnk_' + randomUUID(), key, from: input.from, to: input.to,
+    const link = withScope({ id: 'lnk_' + randomUUID(), key, from: input.from, to: input.to,
       relation: input.relation, createdAt: now().toISOString() });
     await emit('lineage_linked', link);
     links.push(link);
@@ -123,7 +136,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
         throw new Error('PATTERN_PROOF_GATE_FAILED');
       }
     }
-    const record = Object.freeze({
+    const record = withScope({
       id: 'out_' + randomUUID(), patternId: pattern.patternId, outcome: input.outcome,
       scope: input.scope ? cleanText(input.scope, 'outcome_scope', 240) : null,
       verificationStatus: proof ? 'passed' : (input.verificationStatus ?? 'not_run'), independentVerifier: proof?.independent === true,
@@ -238,7 +251,7 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
 
   async function recordChallenge(input = {}) {
     if (!patterns.has(input.patternId)) throw new Error('PATTERN_NOT_FOUND');
-    const challenge = Object.freeze({
+    const challenge = withScope({
       id: 'chl_' + randomUUID(), patternId: input.patternId,
       specialist: cleanText(input.specialist, 'specialist', 120),
       status: ['completed', 'failed', 'unknown'].includes(input.status) ? input.status : 'unknown',
@@ -249,6 +262,44 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
     return clone(challenge);
   }
 
+  async function setPromotionEligibility({ patternId, eligibility } = {}) {
+    const pattern = patterns.get(patternId);
+    if (!pattern) throw new Error('PATTERN_NOT_FOUND');
+    if (!PROMOTION_ELIGIBILITY.has(eligibility)) throw new Error('PATTERN_PROMOTION_ELIGIBILITY_INVALID');
+    let authorizationDigest = null;
+    if (eligibility !== 'private_only') {
+      if (typeof authorizePromotion !== 'function') throw new Error('PATTERN_PROMOTION_AUTHORIZER_REQUIRED');
+      const latestOutcome = (outcomes.get(patternId) ?? []).at(-1) ?? null;
+      if (eligibility === 'global_verified' &&
+          (latestOutcome?.outcome !== 'proven_in_scope' || latestOutcome.independentVerifier !== true || !latestOutcome.proofDigest)) {
+        throw new Error('PATTERN_GLOBAL_PROMOTION_PROOF_REQUIRED');
+      }
+      let authorization;
+      try {
+        authorization = await authorizePromotion({
+          tenantScope, pattern: clone(pattern), eligibility,
+          latestOutcome: latestOutcome ? clone(latestOutcome) : null
+        });
+      } catch {
+        throw new Error('PATTERN_PROMOTION_AUTHORIZATION_FAILED');
+      }
+      if (authorization?.authorized !== true || authorization.tenantScope !== tenantScope ||
+          authorization.eligibility !== eligibility ||
+          (eligibility === 'anonymized_pattern' && authorization.anonymized !== true)) {
+        throw new Error('PATTERN_PROMOTION_AUTHORIZATION_FAILED');
+      }
+      authorizationDigest = digest(canonicalJson(authorization));
+    }
+    const updated = withScope({
+      ...pattern,
+      promotionAuthorizationDigest: authorizationDigest,
+      promotionUpdatedAt: now().toISOString()
+    }, eligibility);
+    await emit('promotion_eligibility_changed', updated);
+    patterns.set(patternId, updated);
+    return clone(updated);
+  }
+
   async function hydrate() {
     if (typeof journal.hydrate === 'function') await journal.hydrate();
     observations.clear(); patterns.clear(); links.length = 0; challenges.length = 0; outcomes.clear();
@@ -256,18 +307,24 @@ export function createPatternEngine({ journal, verifyProof = null, now = () => n
       if (entry.kind !== 'pattern' || entry.input?.schema !== PATTERN_SCHEMA) continue;
       const { event, record } = entry.input;
       if (!record) continue;
-      if (event === 'observation_recorded') observations.set(record.id, record);
-      if (event === 'pattern_created') { patterns.set(record.patternId, record); if (!outcomes.has(record.patternId)) outcomes.set(record.patternId, []); }
-      if (event === 'lineage_linked' && !links.some(x => x.id === record.id)) links.push(record);
-      if (event === 'outcome_recorded') { if (!outcomes.has(record.patternId)) outcomes.set(record.patternId, []); outcomes.get(record.patternId).push(record); }
-      if (event === 'challenge_recorded' && !challenges.some(x => x.id === record.id)) challenges.push(record);
+      // Legacy records without tenant metadata are internal-only. External
+      // tenants never inherit historical unscoped memory.
+      const storedScope = record.tenantScope ?? LEGACY_INTERNAL_TENANT_SCOPE;
+      if (storedScope !== tenantScope) continue;
+      const scopedRecord = withScope(record, PROMOTION_ELIGIBILITY.has(record.promotionEligibility) ? record.promotionEligibility : 'private_only');
+      if (event === 'observation_recorded') observations.set(scopedRecord.id, scopedRecord);
+      if (event === 'pattern_created') { patterns.set(scopedRecord.patternId, scopedRecord); if (!outcomes.has(scopedRecord.patternId)) outcomes.set(scopedRecord.patternId, []); }
+      if (event === 'promotion_eligibility_changed' && patterns.has(scopedRecord.patternId)) patterns.set(scopedRecord.patternId, scopedRecord);
+      if (event === 'lineage_linked' && !links.some(x => x.id === scopedRecord.id)) links.push(scopedRecord);
+      if (event === 'outcome_recorded') { if (!outcomes.has(scopedRecord.patternId)) outcomes.set(scopedRecord.patternId, []); outcomes.get(scopedRecord.patternId).push(scopedRecord); }
+      if (event === 'challenge_recorded' && !challenges.some(x => x.id === scopedRecord.id)) challenges.push(scopedRecord);
     }
     return { observations: observations.size, patterns: patterns.size, links: links.length, challenges: challenges.length };
   }
 
   return Object.freeze({
     recordObservation, createPattern, linkPatterns, recordOutcome, proposeEvolution, compose, retrieve, discover,
-    getPattern, recordChallenge, hydrate, listObservations: () => clone([...observations.values()]), listLineage: () => clone(links),
+    getPattern, recordChallenge, setPromotionEligibility, hydrate, listObservations: () => clone([...observations.values()]),
     listOutcomes: patternId => clone(outcomes.get(patternId) ?? []),
     listChallenges: patternId => clone(challenges.filter(x => !patternId || x.patternId === patternId))
   });
