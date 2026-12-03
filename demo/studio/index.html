@@ -322,11 +322,15 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onRe
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
- const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false;
+ const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=0;
  const handle=frame=>{
   let event="message",data="";
   for(const line of frame.split(/\r?\n/)){if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim();}
   if(!data)return;let payload;try{payload=JSON.parse(data)}catch{return}
+  if(Number.isSafeInteger(payload.seq)){
+   if(payload.seq!==lastSequence+1)throw new Error("XAI_STREAM_SEQUENCE_GAP");
+   lastSequence=payload.seq;
+  }
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="reset")onReset?.(payload);
