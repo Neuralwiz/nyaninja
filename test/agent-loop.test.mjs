@@ -124,3 +124,27 @@ test('agent preserves provider call IDs across the tool round trip and emits act
  assert.ok(events.some(event=>event.type==='agent.tool_started'&&event.name==='search_web'));
  assert.ok(events.some(event=>event.type==='agent.tool_completed'&&event.name==='search_web'));
 });
+
+
+test('nested capability events are forwarded through the single Operator stream', async () => {
+ const events=[];
+ const registry=new ToolRegistry().register({
+  name:'build_game',description:'Build a game',risk:'write',
+  execute:async(_args,{onEvent})=>{
+   onEvent({type:'repair.evaluation_started',candidateId:'game-candidate-1'});
+   onEvent({type:'repair.evaluation_completed',candidateId:'game-candidate-1',status:'completed',exitCode:0,testsPassed:true,evaluatorTrusted:true});
+   return {status:'candidate_selected_pending_review'};
+  }
+ });
+ let turn=0;
+ const model={complete:async()=>++turn===1
+  ? {kind:'tool_calls',calls:[{name:'build_game',arguments:{prompt:'small platform game'}}]}
+  : {kind:'final',text:'Candidate prepared for review.'}};
+ const result=await runAgent({
+  runId:'run-nested-progress',goal:'Build a game',model,registry,authorizeTool:allow,answerPolicy,
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.ok(events.some(event=>event.type==='repair.evaluation_started'&&event.candidateId==='game-candidate-1'));
+ assert.ok(events.some(event=>event.type==='repair.evaluation_completed'&&event.testsPassed===true));
+});
