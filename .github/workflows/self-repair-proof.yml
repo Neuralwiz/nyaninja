@@ -30,7 +30,7 @@ concurrency:
 jobs:
   generate-and-sandbox:
     name: Model-generated repair in isolated Linux sandbox
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     permissions:
       contents: read
@@ -58,7 +58,12 @@ jobs:
         timeout-minutes: 8
         run: |
           sudo apt-get update
-          sudo apt-get install -y bubblewrap
+          sudo apt-get install -y bubblewrap=0.11.1-1ubuntu0.3
+          test "$(dpkg-query -W -f='${Version}' bubblewrap)" = '0.11.1-1ubuntu0.3'
+          test "$(bwrap --version)" = 'bubblewrap 0.11.1'
+          test "$(. /etc/os-release && printf '%s' "$VERSION_ID")" = '26.04'
+          test "$(node --version)" = 'v22.16.0'
+          echo "Runner image: ${ImageOS:-unknown} ${ImageVersion:-unknown}"
       - name: Install Ollama runtime if missing
         timeout-minutes: 10
         run: |
@@ -160,7 +165,7 @@ jobs:
   independent-verification:
     name: Independent verification in a fresh VM
     needs: generate-and-sandbox
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 12
     permissions:
       contents: read
@@ -195,7 +200,7 @@ jobs:
   git-promotion-and-rollback:
     name: Git compare-and-swap promotion and rollback
     needs: independent-verification
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 8
     permissions:
       contents: read
@@ -248,7 +253,7 @@ jobs:
   portable-proof-verification:
     name: Verify signed proof bundle on a clean machine
     needs: git-promotion-and-rollback
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     permissions:
       contents: read
@@ -287,29 +292,51 @@ jobs:
           set -euo pipefail
           proof_dir="$RUNNER_TEMP/nyaninja-proof"
           bundle="$proof_dir/self-repair-proof-bundle.zip"
-
-          if [ ! -f "$bundle" ] ||
-             [ -z "${NYANINJA_PROOF_SIGNING_KEY_ID:-}" ] ||
-             [ -z "${NYANINJA_PROOF_TRUSTED_PUBLIC_KEY:-}" ] ||
-             [ -z "${NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256:-}" ] ||
-             [ -z "${NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256:-}" ] ||
-             [ -z "${NYANINJA_PROOF_TRUSTED_ADAPTER_SOURCE_SHA256:-}" ] ||
-             [ -z "${NYANINJA_PROOF_TRUSTED_RUNNER_SHA256:-}" ] ||
-             [ -z "${NYANINJA_PROOF_TRUSTED_CONFORMANCE_EVALUATOR_SHA256:-}" ] ||
-             [ -z "${NYANINJA_PROOF_TRUSTED_PROBE_SUITE_SHA256:-}" ] ||
-             [ -z "${NYANINJA_PROOF_TRUSTED_ENVIRONMENT_SHA256:-}" ]; then
+          if [ ! -f "$bundle" ] && [ -f "$proof_dir/self-repair-proof-bundle.unsigned.zip" ]; then
+            bundle="$proof_dir/self-repair-proof-bundle.unsigned.zip"
+          fi
+          if [ ! -s "$bundle" ]; then
             jq -n '{
               verdict:"INCOMPLETE",
+              phase:"bundle-discovery",
+              replay:"not_run",
+              reason:"Neither a signed nor an unsigned proof bundle was downloaded."
+            }' > "$proof_dir/nyaninja-verify.json"
+            echo "### Portable proof verification: INCOMPLETE" >> "$GITHUB_STEP_SUMMARY"
+            echo "No signed or unsigned proof bundle was found." >> "$GITHUB_STEP_SUMMARY"
+            exit 4
+          fi
+          printf 'bundle=%s\n' "$bundle" >> "$GITHUB_OUTPUT"
+
+          missing_trust=()
+          [ -n "${NYANINJA_PROOF_SIGNING_KEY_ID:-}" ] || missing_trust+=(NYANINJA_PROOF_SIGNING_KEY_ID)
+          [ -n "${NYANINJA_PROOF_TRUSTED_PUBLIC_KEY:-}" ] || missing_trust+=(NYANINJA_PROOF_TRUSTED_PUBLIC_KEY)
+          [ -n "${NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256:-}" ] || missing_trust+=(NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256)
+          [ -n "${NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256:-}" ] || missing_trust+=(NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256)
+          [ -n "${NYANINJA_PROOF_TRUSTED_ADAPTER_SOURCE_SHA256:-}" ] || missing_trust+=(NYANINJA_PROOF_TRUSTED_ADAPTER_SOURCE_SHA256)
+          [ -n "${NYANINJA_PROOF_TRUSTED_RUNNER_SHA256:-}" ] || missing_trust+=(NYANINJA_PROOF_TRUSTED_RUNNER_SHA256)
+          [ -n "${NYANINJA_PROOF_TRUSTED_CONFORMANCE_EVALUATOR_SHA256:-}" ] || missing_trust+=(NYANINJA_PROOF_TRUSTED_CONFORMANCE_EVALUATOR_SHA256)
+          [ -n "${NYANINJA_PROOF_TRUSTED_PROBE_SUITE_SHA256:-}" ] || missing_trust+=(NYANINJA_PROOF_TRUSTED_PROBE_SUITE_SHA256)
+          [ -n "${NYANINJA_PROOF_TRUSTED_ENVIRONMENT_SHA256:-}" ] || missing_trust+=(NYANINJA_PROOF_TRUSTED_ENVIRONMENT_SHA256)
+          if [ "${#missing_trust[@]}" -gt 0 ]; then
+            missing_json="$(printf '%s\n' "${missing_trust[@]}" | jq -R . | jq -s .)"
+            jq -n --arg bundle "$(basename "$bundle")" --argjson missing "$missing_json" '{
+              verdict:"INCOMPLETE",
               phase:"trust-bootstrap",
+              bundle:$bundle,
+              missingTrustVariables:$missing,
               signatureTrust:"unverified",
               evaluatorTrust:"unverified",
               verifierTrust:"unverified",
-              reason:"A producer-signed bundle and independently pinned public key, repair evaluator, verifier, adapter source, Bubblewrap runner, conformance evaluator, probe suite and environment digests are required. The clean verifier never signs its own input."
+              replay:"not_run",
+              reason:"The archive was discovered, but producer signature and independent trust roots are incomplete. No VERIFIED result is possible."
             }' > "$proof_dir/nyaninja-verify.json"
             {
               echo "### Portable proof verification: INCOMPLETE"
-              echo "No VERIFIED result is possible until the producer signs the bundle and independent trust roots are configured."
-              echo "Required: signing secret, key ID, separately pinned public key, repair evaluator and verifier digests, plus adapter source, runner, conformance evaluator, probe suite and environment digests."
+              echo "- Bundle: $(basename "$bundle")"
+              echo "- Missing trust values:"
+              printf '  - %s\n' "${missing_trust[@]}"
+              echo "- Offline bundle verification: not_run; trust bootstrap is incomplete."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 4
           fi
@@ -343,11 +370,15 @@ jobs:
           echo "trusted=true" >> "$GITHUB_OUTPUT"
       - name: Run nyaninja verify on the clean checkout
         if: steps.proof-trust.outputs.trusted == 'true'
+        env:
+          PROOF_BUNDLE_PATH: ${{ steps.proof-trust.outputs.bundle }}
         run: |
           set -euo pipefail
           proof_dir="$RUNNER_TEMP/nyaninja-proof"
+          test -n "$PROOF_BUNDLE_PATH"
+          test -s "$PROOF_BUNDLE_PATH"
           node scripts/nyaninja-verify.mjs \
-            "$proof_dir/self-repair-proof-bundle.zip" \
+            "$PROOF_BUNDLE_PATH" \
             --trust-config "$proof_dir/trust-config.json" \
             --json | tee "$proof_dir/nyaninja-verify.json"
           git diff --exit-code
