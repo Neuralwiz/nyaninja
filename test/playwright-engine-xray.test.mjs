@@ -4,6 +4,7 @@ import {
   createPlaywrightEngineXrayAdapter
 } from '../src/adapters/game/playwright-engine-xray.mjs';
 import { verifyEngineXraySnapshot } from '../src/reality/engine-xray.mjs';
+import { validateAdapterDeclaration } from '../src/core/adapter-contract.mjs';
 
 const vector = (x, y, z) => ({ x, y, z });
 const rawState = {
@@ -117,4 +118,28 @@ test('Playwright Engine-Xray requires explicit engine and version identity', asy
   });
   await assert.rejects(adapter.sample({ tick: 7, timestampMs: 700 }),
     /PLAYWRIGHT_ENGINE_XRAY_ENGINE_MISMATCH/);
+});
+
+
+test('Engine-Xray uses the canonical generic adapter contract as its sole capability declaration', () => {
+  const adapter = createPlaywrightEngineXrayAdapter({
+    page: {},
+    adapterId: 'nyaninja/test-engine-xray',
+    capabilities: { supportsRaycasts: false, supportsDepth: true }
+  });
+  const declaration = validateAdapterDeclaration(adapter);
+  assert.equal(declaration.trust, 'unverified_self_declaration');
+  assert.equal(declaration.adapterId, 'nyaninja/test-engine-xray');
+  assert.deepEqual(declaration.operations, [{ id: 'engine-xray.sample', method: 'sample' }]);
+  assert.equal(declaration.capabilities.find(x => x.id === 'engine-xray.raycasts').status, 'unavailable');
+  assert.match(declaration.capabilities.find(x => x.id === 'engine-xray.raycasts').reason,
+    /does not expose authoritative raycasts/);
+  assert.equal(adapter.capabilities.supportsRaycasts, false);
+  assert.ok(declaration.limitations.some(x => x.includes('not attestation')));
+});
+
+test('Engine-Xray rejects non-boolean capability declarations before creating an adapter', () => {
+  assert.throws(() => createPlaywrightEngineXrayAdapter({
+    page: {}, capabilities: { supportsRaycasts: 'yes' }
+  }), /PLAYWRIGHT_ENGINE_XRAY_CAPABILITIES_INVALID/);
 });
