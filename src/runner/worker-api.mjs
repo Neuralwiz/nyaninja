@@ -242,7 +242,7 @@ export function chatAnswerPolicy() {
     'ändrat', 'skapat', 'skrivit', 'sparat'
   ]);
   const deleteVerbs = new Set(['deleted', 'raderat']);
-  const claimPattern = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(edited|changed|created|deleted|written|saved|ran|executed|tested|deployed|committed|repaired|built|fixed|ändrat|skapat|raderat|skrivit|sparat|kört|testat|driftsatt|reparerat|byggt|fixat)\b([^.!?\n]{0,180})/gi;
+  const claimPattern = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(edited|changed|created|deleted|written|saved|ran|executed|tested|deployed|committed|repaired|built|fixed|ändrat|skapat|raderat|skrivit|sparat|kört|testat|driftsatt|reparerat|byggt|fixat)\b((?:\.(?!\s+[A-ZÅÄÖ])|[^.!?\n]){0,180})/gi;
   const fileReference = /\b(?:files?|fil(?:en|er|erna)?|source|koden?|code|index\.html|[\w.-]+\.(?:html|css|js|mjs|ts|tsx|json))\b/i;
   const workspaceWrites = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' &&
