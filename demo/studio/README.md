@@ -16,8 +16,8 @@ The dependency-free Studio shell is served from demo/studio/index.html. It conta
 - The preview screenshot bridge runs inside the project iframe. Treat its messages as diagnostics, not trusted evidence; an independent Playwright runner must capture authoritative browser evidence.
 - A Canvas screenshot is not a full-page screenshot and does not prove gameplay, accessibility, performance or correctness.
 - The preview is HTML execution with a restrictive CSP, not a general package/build environment. External network access is intentionally disabled.
-- Chat history is currently held in browser memory, not persisted as a durable Mission conversation.
-- The Mission Store and Runner Bridge have authenticated control-plane routes, but chat runs do not yet use Mission Store as their lifecycle owner.
+- User turns create or continue a durable Mission and persist the initial goal and follow-up messages when durable configuration is active. Assistant transcript, run lifecycle, plan/task execution and tool receipts are not yet fully recorded as Mission events; the visible chat history remains in browser memory.
+- The Runner Bridge remains a separate authenticated control-plane API; chat does not yet dispatch project builds to it.
 - Project IDs are browser-generated identifiers, not user authentication. The current preview endpoints do not establish a complete private multi-user ownership boundary. Do not put secrets in project files or use this preview as a confidential workspace.
 - There is no general build executor or automated Playwright/gameplay runner for arbitrary chat projects. The existing Browser Game Proof is a deterministic fixture workflow, not proof of a newly generated chat project.
 - Room navigation, demo game visuals, illustrative diff and Reality/X-Ray values must not be interpreted as live game telemetry or verified evidence.
