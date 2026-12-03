@@ -162,7 +162,7 @@ function candidateRunSummary(evaluation) {
     testSuite: {
       passed: evaluation.sandbox?.testSuite?.passed === true,
       exitCode: evaluation.sandbox?.testSuite?.exitCode ?? null,
-      files: evaluation.sandbox?.testSuite?.files ?? []
+      files: (evaluation.sandbox?.testSuite?.files ?? []).map(file => String(file).split(/[\\/]/).pop())
     },
     boundaryProbe: {
       networkBlocked: evaluation.sandbox?.boundaryProbe?.networkBlocked === true,
@@ -395,7 +395,7 @@ async function main() {
     throw new Error('INDEPENDENT_REGRESSION_MUTANT_CANNOT_BE_CONSTRUCTED');
   }
   const mutantContent = proof.candidate.content.replace(reverseEdit.replace, reverseEdit.find);
-  if (mutantContent === proof.candidate.content) throw new Error('INDEPENDENT_REGRESSION_MUTANT_UNCHANGED');
+  if (mutantContent === proof.candidate.content || mutantContent !== baselineSource) throw new Error('INDEPENDENT_REGRESSION_MUTANT_NOT_EXACT_BASELINE_REVERSION');
   const mutantSha256 = sha256(mutantContent);
   const mutantEvaluation = await evaluateSource(executor, {
     source: mutantContent,
