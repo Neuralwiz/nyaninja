@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { validateAdapterDeclaration } from '../../core/adapter-contract.mjs';
 import {
   createEngineXrayCapabilities, createEngineXraySnapshot,
   createEngineXrayOverlay, verifyEngineXraySnapshot
@@ -35,10 +36,13 @@ const fixtureRenderOverlay = async ({ page, overlay }) => page.evaluate(({ overl
 /**
  * Playwright transport for the Engine-Truth contract.
  *
- * Production game integrations inject readState/renderOverlay functions that
- * read their engine-owned state and draw the supplied overlay. The default
- * bridge remains the deterministic NyaNinja fixture. No engine package is
- * imported here, so Three.js/Rapier/Godot integrations stay host-side adapters.
+ * The generic NyaNinja adapter contract is the single capability declaration.
+ * The X-ray capability object embedded in a snapshot is a domain-specific,
+ * mechanically-derived projection of that declaration, not a second authority.
+ *
+ * Production integrations inject engine-owned readState/renderOverlay
+ * functions. The default bridge remains the deterministic NyaNinja fixture.
+ * No engine package is imported into the deterministic Reality core.
  */
 export function createPlaywrightEngineXrayAdapter({
   page,
@@ -52,18 +56,58 @@ export function createPlaywrightEngineXrayAdapter({
   if (!page || typeof readState !== 'function' || typeof renderOverlay !== 'function') {
     throw new Error('PLAYWRIGHT_ENGINE_XRAY_CONFIG_INVALID');
   }
-  const capabilities = createEngineXrayCapabilities({
+  const flags = {
+    colliders: capabilityFlags.supportsColliders ?? true,
+    collisionEvents: capabilityFlags.supportsCollisionEvents ?? true,
+    raycasts: capabilityFlags.supportsRaycasts ?? false,
+    velocityVectors: capabilityFlags.supportsVelocityVectors ?? true,
+    depth: capabilityFlags.supportsDepth ?? true
+  };
+  if (!Object.values(flags).every(value => typeof value === 'boolean')) {
+    throw new Error('PLAYWRIGHT_ENGINE_XRAY_CAPABILITIES_INVALID');
+  }
+
+  const declaredCapabilities = [
+    { id: 'engine-xray.authoritative-state', status: 'supported' },
+    { id: 'engine-xray.deterministic-snapshot', status: 'supported' },
+    { id: 'engine-xray.read-only', status: 'supported' },
+    ...Object.entries(flags).map(([name, supported]) => ({
+      id: 'engine-xray.' + ({
+        colliders: 'colliders',
+        collisionEvents: 'collision-events',
+        raycasts: 'raycasts',
+        velocityVectors: 'velocity-vectors',
+        depth: 'depth'
+      })[name],
+      status: supported ? 'supported' : 'unsupported',
+      ...(!supported ? { reason: 'This adapter does not expose authoritative ' + name + ' data.' } : {})
+    }))
+  ];
+  const limitations = [
+    'Capability declarations are not attestation; Core-owned runtime conformance probes are required.',
+    ...declaredCapabilities.filter(item => item.status === 'unsupported').map(item => item.reason)
+  ];
+  const contract = Object.freeze({
+    schema: 'nyaninja/adapter-contract/v1',
+    adapterId,
+    version: '1.0.0',
+    operations: [{ id: 'engine-xray.sample', method: 'sample' }],
+    capabilities: declaredCapabilities,
+    limitations
+  });
+  const xrayCapabilities = createEngineXrayCapabilities({
     adapterId, engine, engineVersion,
     authoritativeStateRead: true, deterministic: true, readOnly: true,
-    supportsColliders: capabilityFlags.supportsColliders ?? true,
-    supportsCollisionEvents: capabilityFlags.supportsCollisionEvents ?? true,
-    supportsRaycasts: capabilityFlags.supportsRaycasts ?? false,
-    supportsVelocityVectors: capabilityFlags.supportsVelocityVectors ?? true,
-    supportsDepth: capabilityFlags.supportsDepth ?? true
+    supportsColliders: flags.colliders,
+    supportsCollisionEvents: flags.collisionEvents,
+    supportsRaycasts: flags.raycasts,
+    supportsVelocityVectors: flags.velocityVectors,
+    supportsDepth: flags.depth
   });
 
-  return Object.freeze({
-    capabilities,
+  const adapter = {
+    contract,
+    capabilities: xrayCapabilities,
     async sample({ tick, timestampMs } = {}) {
       if (!Number.isSafeInteger(tick) || tick < 0 ||
           !Number.isFinite(timestampMs) || timestampMs < 0) {
@@ -85,7 +129,7 @@ export function createPlaywrightEngineXrayAdapter({
         entities: raw.entities, collisionEvents: raw.collisionEvents
       }));
       const snapshot = createEngineXraySnapshot({
-        capabilities, tick, timestampMs, worldDigest,
+        capabilities: xrayCapabilities, tick, timestampMs, worldDigest,
         entities: raw.entities, collisionEvents: raw.collisionEvents,
         rays: Array.isArray(raw.rays) ? raw.rays : []
       });
@@ -100,5 +144,7 @@ export function createPlaywrightEngineXrayAdapter({
       }
       return Object.freeze({ snapshot, overlay, renderReceipt: Object.freeze({ ...rendered }) });
     }
-  });
+  };
+  validateAdapterDeclaration(adapter);
+  return Object.freeze(adapter);
 }
