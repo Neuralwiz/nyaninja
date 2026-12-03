@@ -269,10 +269,11 @@ export class NyaNinjaExecutionAgent extends Agent {
       readLimited(process.stderr, MAX_TERMINAL_OUTPUT_BYTES),
       process.exitCode
     ]);
-    let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null;
+    let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = [];
     try {
       const collected = await this.collectWorkspace(container);
       workspaceFiles = collected.files;
+      workspaceRejectedPaths = Array.isArray(collected.rejectedPaths) ? collected.rejectedPaths : [];
       workspaceExportComplete = collected.complete === true;
       await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, workspaceFiles.map(file => file.path));
     } catch (error) {
@@ -294,7 +295,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       cwd,
       workspaceImport,
       workspaceFiles,
-      workspaceRejectedPaths: collected.rejectedPaths,
+      workspaceRejectedPaths,
       workspaceExportComplete,
       workspaceExportError,
       workspacePersistence,
