@@ -4,7 +4,7 @@ Status: **generic host-side Engine-Xray bridge implemented; fixture proof remain
 
 ## Adapter boundary
 
-`createPlaywrightEngineXrayAdapter` is a transport and verification boundary, not a Three.js/Rapier/Godot implementation. It accepts injected `readState` and `renderOverlay` operations, plus an explicit adapter ID, engine/version identity and capability flags. This lets a production-specific adapter read engine-owned state and render the canonical overlay without importing engine packages into NyaNinja's deterministic Reality core.
+`createPlaywrightEngineXrayAdapter` is a transport and verification boundary, not a Three.js/Rapier/Godot implementation. It accepts injected `readState` and `renderOverlay` operations, plus an explicit adapter ID, engine/version identity and capability flags. Its capability declaration is validated by the existing `nyaninja/adapter-contract/v1`; the X-ray capability object embedded in snapshots is a mechanically-derived domain projection, not a second authority. Core-owned conformance probes remain the only path from self-declaration to verified capability. This lets a production-specific adapter read engine-owned state and render the canonical overlay without importing engine packages into NyaNinja's deterministic Reality core.
 
 The default bridge still targets the deterministic `window.__NINJA_GAME__` fixture API. A production integration must supply its own read and render operations and must prove that:
 - state comes from the authoritative physics/scene runtime, not pixels or model inference;
