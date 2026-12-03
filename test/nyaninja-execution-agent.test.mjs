@@ -135,4 +135,17 @@ test('main CI waits for the deployed production Worker health endpoint after bun
   assert.match(workflow, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
   assert.match(smoke, /https:\/\/nyaninja\.cryptchat\.chat\/health/);
   assert.match(smoke, /body\?\.service === "nyaninja-repair-control"/);
+  assert.match(smoke, /body\?\.version\?\.timestamp/);
+  assert.match(smoke, /deployedAt >= expectedCommitTime/);
+  assert.match(workflow, /Smoke test the deployed production Worker/);
+});
+
+
+test('health endpoint exposes non-secret Cloudflare version metadata for exact deployment smoke checks', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  const config = await read('../wrangler.jsonc');
+  assert.match(config, /"version_metadata": \{\s*"binding": "CF_VERSION_METADATA"/);
+  assert.match(api, /CF_VERSION_METADATA: env\.CF_VERSION_METADATA/);
+  assert.match(api, /timestamp: version\.timestamp/);
+  assert.match(api, /id: version\.id/);
 });

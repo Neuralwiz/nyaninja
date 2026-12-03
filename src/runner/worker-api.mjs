@@ -1084,7 +1084,14 @@ export async function handleRepairControlRequest(request, env) {
     const url = new URL(request.url);
     if (url.pathname === '/api/chat') return await handleXaiChat(request, env);
     if (url.pathname === '/health' && request.method === 'GET') {
-      return response(200, { ok: true, service: 'nyaninja-repair-control' });
+      const version = env.CF_VERSION_METADATA;
+      return response(200, {
+        ok: true,
+        service: 'nyaninja-repair-control',
+        version: version && typeof version.id === 'string'
+          ? { id: version.id, tag: version.tag ?? '', timestamp: version.timestamp ?? '' }
+          : null
+      });
     }
     const parts = url.pathname.split('/').filter(Boolean);
     if (parts[0] !== 'v1' || parts[1] !== 'projects' || !parts[2]) {
@@ -1288,6 +1295,7 @@ export function publicRepairControlEnvironment(env) {
     VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
     NYANINJA_EXECUTION: env.NYANINJA_EXECUTION,
+    CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     XAI_API_KEY: env.XAI_API_KEY,
     RECEIPT_SIGNING_KEY_CONFIGURED: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY)
   });
