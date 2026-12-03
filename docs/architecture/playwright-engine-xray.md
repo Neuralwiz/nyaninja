@@ -1,25 +1,31 @@
 # Playwright Engine-Truth X-Ray proof
 
-Status: **fixture-owned 2D engine state, exact collider/collision snapshots, renderer overlay and capture/ledger digest binding implemented; production Three.js/Rapier/Godot adapters remain not_run**.
+Status: **generic host-side Engine-Xray bridge implemented; fixture proof remains the only end-to-end engine integration. Production engine adapters and persistent X-Ray storage remain not_run**.
+
+## Adapter boundary
+
+`createPlaywrightEngineXrayAdapter` is a transport and verification boundary, not a Three.js/Rapier/Godot implementation. It accepts injected `readState` and `renderOverlay` operations, plus an explicit adapter ID, engine/version identity and capability flags. This lets a production-specific adapter read engine-owned state and render the canonical overlay without importing engine packages into NyaNinja's deterministic Reality core.
+
+The default bridge still targets the deterministic `window.__NINJA_GAME__` fixture API. A production integration must supply its own read and render operations and must prove that:
+- state comes from the authoritative physics/scene runtime, not pixels or model inference;
+- tick and timestamp match the paired capture exactly;
+- entity transforms, collider shapes, collision events and supported raycasts are read-only snapshots;
+- the renderer acknowledges the exact overlay digest and tick;
+- the adapter's declared engine identity and capabilities match the runtime under test.
 
 ## Same-tick path
 
-The browser proof fixture now exposes a read-only `getEngineXrayState()` contract. The host-side Playwright adapter:
+The bridge normalizes engine-owned transforms, collider shapes and collision events through `engine-xray.mjs`, hashes the snapshot and creates a renderer-neutral overlay. It rejects clock mismatches, engine identity mismatches, invalid snapshots and overlay acknowledgements for another tick/digest.
 
-1. Reads the engine-owned tick and timestamp.
-2. Rejects a clock mismatch against the capture sample.
-3. Normalizes entity transforms, collider shapes and collision events through `engine-xray.mjs`.
-4. Hashes the normalized snapshot and creates a renderer-neutral overlay.
-5. Sends the overlay back to the fixture renderer before the paired canvas pixels are read.
-
-The fixture's known collision case deliberately moves the player collider into a wall. The engine reports the exact penetration and collision normal; the overlay draws both collider wireframes and the collision normal over the game image. The Chromium proof samples a pixel on the collision-normal line after capture to establish that the overlay is present in the captured RGBA bytes, not merely returned as metadata. This is a deterministic fixture proof, not a production physics-engine adapter.
+The Chromium fixture deliberately moves the player collider into a wall. It proves exact penetration/collision-normal evidence and that the overlay is present in captured pixels. This remains a fixture proof, not a production physics-engine adapter.
 
 ## Evidence binding
 
-Each capture timeline row can carry an `engineXray` reference containing the exact tick, timestamp, snapshot digest and overlay digest, plus a `frameArtifact` reference containing the PNG digest and byte length for that same tick. The capture verifier rejects mismatched clocks or malformed digests. The browser proof persists the actual PNG frames under `artifacts/browser-game/runtime-capture/`, re-reads them and verifies their digests before upload. The existing Evidence Ledger receives typed references for each X-Ray snapshot, overlay and PNG alongside raw frame, input, gate and timeline references.
+Capture timeline rows bind the exact tick, timestamp, snapshot digest and overlay digest. The Evidence Packet and Evidence Ledger retain references to these observations and PNG frame artifacts. Hashes provide content integrity; they do not prove that an arbitrary adapter told the truth.
 
-The timeline digest binds these references into the capture evidence digest. The CI proof artifact retains the PNG bytes and the selected X-Ray snapshot/overlay payload. This is a reproducible CI artifact, not yet a durable production artifact store or retention service.
+## Remaining production work
 
-## Trust boundary
-
-The adapter reads an explicit fixture API and does not infer engine state from pixels. Its capability declaration is not a cryptographic attestation. Production Three.js/Rapier/Godot adapters, renderer integration, runtime boundary probes and persistent X-Ray artifact storage remain `not_run`.
+- Implement and test a concrete adapter for the actual game engine used by the target runtime.
+- Add Core-owned conformance probes against a real engine session and bind their receipt to the build/source/environment pins.
+- Persist capture/X-Ray artifacts in a durable content-addressed store with retention and access controls.
+- Keep VLM interpretation downstream of verified packets; no VLM invocation is implemented by this bridge.
