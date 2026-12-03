@@ -7,7 +7,10 @@ if (target.origin !== expected.origin || target.pathname !== expected.pathname) 
   throw new Error("PRODUCTION_HEALTH_URL_NOT_ALLOWED");
 }
 
-const commitSeconds = Number(execFileSync("git", ["show", "-s", "--format=%ct", "HEAD"], { encoding: "utf8" }).trim());
+const commitSeconds = Number(execFileSync("git", [
+  "log", "-1", "--format=%ct", "HEAD", "--",
+  "wrangler.jsonc", "package.json", "src", "demo/studio"
+], { encoding: "utf8" }).trim());
 if (!Number.isFinite(commitSeconds) || commitSeconds <= 0) throw new Error("EXPECTED_COMMIT_TIME_INVALID");
 const expectedCommitTime = commitSeconds * 1000;
 
