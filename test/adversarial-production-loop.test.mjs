@@ -9,7 +9,8 @@ import { spawnSync } from 'node:child_process';
 
 import { runExperiment001 } from '../src/reality/experiment-001.mjs';
 import { EXPERIMENT_001_REPAIR_EVALUATOR_ID, REGRESSION_TEST_PATH, TARGET_SOURCE_PATH } from '../src/reality/experiment-001-repair-evaluator.mjs';
-import { runRepairFromExploitCapsule, verifyExploitRepairLink } from '../src/reality/repair-from-exploit.mjs';
+import { verifyExploitRepairLink } from '../src/reality/repair-from-exploit.mjs';
+import { bridgeExperiment001ToChangeCapsule } from '../src/reality/experiment-change-bridge.mjs';
 import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -63,8 +64,8 @@ test('real Red → Blue → independent Bubblewrap verification is stable and ki
   assert.equal(red.adversarialLoop.exploitCapsuleVerified, true);
 
   let modelReceivedCapsule = false;
-  const blue = await runRepairFromExploitCapsule({
-    capsule: red.exploitCapsule,
+  const blue = await bridgeExperiment001ToChangeCapsule({
+    experiment: red,
     projectRoot: project.root,
     expectedCommitSha: BASELINE_COMMIT,
     maxAttempts: 1,
@@ -100,8 +101,13 @@ test('real Red → Blue → independent Bubblewrap verification is stable and ki
   });
 
   assert.equal(modelReceivedCapsule, true);
-  assert.equal(blue.status, 'candidate_selected_pending_review');
+  assert.equal(blue.status, 'passed_pending_human_review');
+  assert.equal(blue.decision, 'candidate_selected_pending_review');
+  assert.equal(blue.experiment.exploitCapsuleSha256, red.exploitCapsule.capsuleSha256);
+  assert.equal(blue.repair.changeCapsuleSha256, blue.changeCapsule.capsuleSha256);
   assert.equal(blue.repair.selectedCandidateId, 'real-bubblewrap-safe-fix');
+  assert.equal(blue.changeCapsule.schema, 'nyaninja/change-capsule/v1');
+  assert.equal(blue.link.changeCapsuleSha256, blue.changeCapsule.capsuleSha256);
   const selected = blue.repair.candidates[0];
   const sandbox = selected.evaluation.sandbox;
   assert.equal(selected.eligible, true);
