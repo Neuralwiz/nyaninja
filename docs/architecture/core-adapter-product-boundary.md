@@ -73,7 +73,8 @@ The current \`createArenaAdapter()\` is a deterministic toy-world adapter. It no
 - [x] Deterministic toy-arena smoke fixture executes all seven declared operations.
 - [x] Regression test checks transitive Core/Reality imports against product-adapter and engine-runtime boundaries; the Bubblewrap candidate loader is the only explicit non-literal-import exception.
 - [x] Arena adapter operation outputs are checked to ensure they cannot emit Core verdict, approval or policy fields.
-- [ ] Add independent conformance fixtures and negative controls for each adapter operation.
+- [x] Add a Core-owned capability conformance evaluator with positive, failed-assertion, exception, accessor-evidence and tamper/pin-mismatch controls.
+- [x] Run the same Core conformance evaluator against the deterministic arena and a distinct HTTP-shaped test adapter; neither fixture is represented as a production adapter.
 - [ ] Bind adapter source/version/capability-conformance/environment digests into portable Proof Protocol receipts.
 - [ ] Add a real browser adapter and a real project build/test adapter behind the same contract.
 - [ ] Demonstrate two unrelated product types using the same Core without domain imports in Core.
