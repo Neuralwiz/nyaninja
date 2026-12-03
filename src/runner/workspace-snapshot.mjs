@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, mkdir, open, readdir, rm } from 'node:fs/promises';
+import { lstat, mkdtemp, mkdir, open, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve, sep } from 'node:path';
 import { isSensitiveProjectPath, normalizeProjectPath } from '../policy/write-scope.mjs';
