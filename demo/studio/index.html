@@ -450,6 +450,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
  }finally{autoInspectBusy=false;}
 }
 const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
+const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 let activeMissionId=(()=>{try{const prior=localStorage.getItem(missionStorageKey);if(prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior))return prior;}catch{}const id=crypto.randomUUID?crypto.randomUUID():[...crypto.getRandomValues(new Uint8Array(16))].map(value=>value.toString(16).padStart(2,"0")).join("");try{localStorage.setItem(missionStorageKey,id);}catch{}return id;})();
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
@@ -513,7 +514,7 @@ $("#commandForm").addEventListener("drop",async e=>{
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
 async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone,onHandoff}){
- const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
+ const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=0;

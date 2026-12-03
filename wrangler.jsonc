@@ -51,7 +51,12 @@
   "containers": [
     {
       "class_name": "NyaNinjaExecutionAgent",
-      "scheduling_policy": "durable_object"
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./container/Dockerfile"
+        }
+      }
     }
   ]
 }

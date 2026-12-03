@@ -381,7 +381,7 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal, executionKey }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId ?? ('chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24));
@@ -402,7 +402,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
   const missionId = missionContext?.missionId ?? null;
   emit({ type: 'agent.persistence', mode: durableJournalReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
-  const executionAgent = env.NYANINJA_EXECUTION?.getByName(projectId) ?? null;
+  const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'
+    ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
+    : null;
+  const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
+    ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
+    : null;
   registry.register({
     name: 'search_web',
     description: 'Search the public web for current information and return a concise summary with source URLs. Use only when current facts or external sources materially help.',
@@ -418,7 +423,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
   if (executionAgent) {
     registry.register({
       name: 'terminal_exec',
-      description: 'Run shell commands in NyaNinja’s persistent, isolated Debian Linux computer. It has internet access, Node.js/npm and a writable /workspace. Use it for git, package installation, builds, tests, Python, file operations and real command output. The container cannot read Worker bindings or server secrets.',
+      description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer. It has internet access, Node.js 22/npm, Python 3, Git/Git LFS, curl, jq, ripgrep and a writable /workspace. The current content-addressed project workspace is synchronized into /workspace before execution; permitted source changes are synced back with hash/CAS checks. Use it for git, package installation, builds, tests, Python, file operations and real command output. The container cannot read Worker bindings or server secrets.',
       risk: 'write',
       inputSchema: {
         type: 'object',
@@ -430,11 +435,58 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
         required: ['command'],
         additionalProperties: false
       },
-      execute: async (input) => {
+      execute: async (input, context) => {
         emit({ type: 'execution.terminal_started' });
-        const result = await executionAgent.executeTerminal(input, context.signal);
-        emit({ type: 'execution.terminal_completed', exitCode: result.exitCode, success: result.success });
-        return result;
+        const snapshot = projectCoordinator
+          ? await projectCoordinator.getWorkspaceExecutionSnapshot()
+          : null;
+        const result = await executionAgent.executeTerminal(input, context?.signal, snapshot);
+        const sync = { saved: [], deleted: [], rejected: [], revision: snapshot?.revision ?? null };
+        if (projectCoordinator && snapshot && Array.isArray(result.workspaceFiles)) {
+          const prior = new Map(snapshot.files.map(file => [file.path, file]));
+          const current = new Map(result.workspaceFiles.map(file => [file.path, file]));
+          for (const [path, file] of prior) {
+            if (current.has(path) || !['src', 'public', 'assets'].some(root => path.startsWith(root + '/')) &&
+                !['index.html', 'game.json', 'package.json', 'README.md'].includes(path)) continue;
+            try {
+              await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256 });
+              sync.deleted.push(path);
+            } catch (error) { sync.rejected.push({ path, reason: String(error?.message ?? 'DELETE_REJECTED').slice(0, 100) }); }
+          }
+          for (const [path, file] of current) {
+            const previous = prior.get(path);
+            if (previous?.sha256 === file.sha256) continue;
+            try {
+              const saved = await projectCoordinator.writeWorkspaceFile({
+                path, content: file.content,
+                mode: previous ? 'replace' : 'create',
+                expectedSha256: previous?.sha256 ?? null
+              });
+              sync.saved.push({ path, sha256: saved.sha256, version: saved.version });
+              emit({ type: 'workspace.write_completed', path, sha256: saved.sha256, version: saved.version });
+            } catch (error) {
+              sync.rejected.push({ path, reason: String(error?.message ?? 'WRITE_REJECTED').slice(0, 100) });
+            }
+          }
+          const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
+          sync.revision = refreshed.revision;
+          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path));
+          emit({
+            type: 'workspace.sync_completed',
+            saved: sync.saved.length,
+            deleted: sync.deleted.length,
+            rejected: sync.rejected.length,
+            revision: sync.revision
+          });
+        }
+        emit({
+          type: 'execution.terminal_completed',
+          exitCode: result.exitCode,
+          success: result.success,
+          workspacePersistence: result.workspacePersistence
+        });
+        const { workspaceFiles, ...publicResult } = result;
+        return { ...publicResult, workspaceSync: sync };
       }
     });
     registry.register({
@@ -713,6 +765,8 @@ async function handleXaiChat(request, env) {
   try { body = await readJson(request, CHAT_BODY_LIMIT); }
   catch (error) { return errorResponse(error); }
   if (body.projectId != null && (typeof body.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(body.projectId))) return response(400, { ok: false, error: 'CHAT_PROJECT_ID_INVALID' });
+  const executionKey = request.headers.get('x-nyaninja-project-key');
+  if (executionKey != null && !/^[a-f0-9]{64}$/.test(executionKey)) return response(400, { ok: false, error: 'CHAT_PROJECT_KEY_INVALID' });
   if (body.missionId != null && (typeof body.missionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.missionId))) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
   if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
@@ -753,6 +807,7 @@ async function handleXaiChat(request, env) {
         const result = await runNyaNinjaChat({
           body, images, webSearch: body.webSearch === true, env, ip,
           signal: runController.signal,
+          executionKey,
           emit: event => {
             if (event.type === 'agent.model_retry') {
               send('reset', { reason: event.reason });
@@ -814,7 +869,17 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Arbetar · steg ' + event.step });
             else if (event.type === 'browser.handoff') send('handoff', { url: event.url, pageUrl: event.pageUrl, title: event.title, reason: event.reason });
             else if (event.type === 'execution.terminal_started') send('status', { phase: 'terminal_started', tone: 'working', label: 'Startar Linux-terminalen' });
-            else if (event.type === 'execution.terminal_completed') send('status', { phase: 'terminal_completed', tone: event.success ? 'success' : 'warning', label: event.success ? 'Linux-kommandot klart' : 'Linux-kommandot avslutades med felkod ' + event.exitCode });
+            else if (event.type === 'execution.terminal_completed') send('status', {
+              phase: 'terminal_completed',
+              tone: event.success ? 'success' : 'warning',
+              label: event.success ? 'Linux-kommandot klart' : 'Linux-kommandot avslutades med felkod ' + event.exitCode
+            });
+            else if (event.type === 'workspace.sync_completed') send('status', {
+              phase: 'workspace_synced',
+              tone: event.rejected ? 'warning' : 'success',
+              label: 'Linux och projektfiler synkade · ' + event.saved + ' sparade · ' + event.deleted + ' borttagna' +
+                (event.rejected ? ' · ' + event.rejected + ' ej tillåtna' : '')
+            });
             else if (event.type === 'execution.browser_started') send('status', { phase: 'browser_started', tone: 'working', label: 'Arbetar i Cloudflare-webbläsaren' });
             else if (event.type === 'execution.browser_completed') send('status', {
               phase: 'browser_completed',
@@ -822,9 +887,9 @@ async function handleXaiChat(request, env) {
               label: event.success ? 'Webbläsaråtgärden klar' : 'Webbläsaråtgärden misslyckades'
             });
             else if (event.type === 'text_delta') send('delta', { text: event.text });
-            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
+            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name === 'terminal_exec' ? 'Arbetar i Linux-datorn' : event.name === 'browser_execute' ? 'Arbetar i webbläsaren' : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
             else if (event.type === 'agent.tool_completed') {
-              send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
+              send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name === 'terminal_exec' ? 'Linux-arbetet klart' : event.name === 'browser_execute' ? 'Webbläsaråtgärden klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
             } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', { phase: 'tool_issue', tone: 'error', label: 'Verktyget stoppades eller misslyckades' });

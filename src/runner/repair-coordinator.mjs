@@ -80,6 +80,10 @@ export class RepairCoordinator extends DurableObject {
   restoreWorkspaceFile(input) { return this.projectWorkspaceStore.restoreFile(input); }
   deleteWorkspaceFile(input) { return this.projectWorkspaceStore.deleteFile(input); }
   listWorkspaceRevisions(input) { return this.projectWorkspaceStore.listRevisions(input); }
+  async getWorkspaceExecutionSnapshot() {
+    const manifest = await this.projectWorkspaceStore.createExecutionSnapshot();
+    return this.projectWorkspaceStore.readExecutionSnapshot({ snapshotId: manifest.snapshotId });
+  }
   getWorkspaceSnapshot() { return this.projectWorkspaceStore.getSnapshot(); }
 
   getAgentIdempotency({ key } = {}) { return this.agentIdempotencyStore.get(key); }

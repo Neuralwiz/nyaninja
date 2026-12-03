@@ -1,14 +1,76 @@
+import { createHash } from "node:crypto";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
+const MAX_TERMINAL_OUTPUT_BYTES = MAX_TERMINAL_OUTPUT_CHARS * 4;
+const MAX_TERMINAL_TIMEOUT_SECONDS = 300;
+const DEFAULT_TERMINAL_TIMEOUT_SECONDS = 120;
 const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const BROWSER_KEEP_ALIVE_MS = 20 * 60 * 1000;
 const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
-const DEFAULT_TERMINAL_TIMEOUT_SECONDS = 120;
-const MAX_TERMINAL_TIMEOUT_SECONDS = 300;
+const WORKSPACE_SYNC_PATHS_KEY = "nyaninja:terminal:workspace-paths:v1";
+const MAX_WORKSPACE_BYTES = 4 * 1024 * 1024;
+const MAX_WORKSPACE_FILES = 300;
+const MAX_WORKSPACE_FILE_BYTES = 256 * 1024;
 const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+
+const SYNC_WORKSPACE_SCRIPT = [
+  "import hashlib, json, pathlib, sys",
+  "root = pathlib.Path('/workspace').resolve()",
+  "data = json.load(sys.stdin)",
+  "def safe_path(value):",
+  "    if not isinstance(value, str) or not value or value.startswith('/') or '\\\\' in value: return False",
+  "    parts = value.split('/')",
+  "    return all(part not in ('', '.', '..') and not part.startswith('.') for part in parts)",
+  "for value in data.get('remove', []):",
+  "    if not safe_path(value): raise ValueError('unsafe remove path')",
+  "    target = (root / value).resolve()",
+  "    if root not in target.parents: raise ValueError('remove path escaped workspace')",
+  "    if target.is_file() or target.is_symlink(): target.unlink(missing_ok=True)",
+  "for item in data.get('files', []):",
+  "    value, content = item['path'], item['content']",
+  "    if not safe_path(value): raise ValueError('unsafe write path')",
+  "    raw = content.encode('utf-8')",
+  "    if hashlib.sha256(raw).hexdigest() != item['sha256']: raise ValueError('workspace hash mismatch')",
+  "    if len(raw) > 262144: raise ValueError('workspace file too large')",
+  "    target = (root / value).resolve()",
+  "    if root not in target.parents: raise ValueError('write path escaped workspace')",
+  "    target.parent.mkdir(parents=True, exist_ok=True)",
+  "    target.write_bytes(raw)",
+  "print(json.dumps({'written': len(data.get('files', [])), 'removed': len(data.get('remove', []))}))"
+].join("\n");
+
+const COLLECT_WORKSPACE_SCRIPT = [
+  "import hashlib, json, os, pathlib",
+  "root = pathlib.Path('/workspace').resolve()",
+  "allowed_roots = {'src', 'public', 'assets'}",
+  "allowed_files = {'index.html', 'game.json', 'package.json', 'README.md'}",
+  "excluded = {'.git', 'node_modules', '.cache', '.next', 'dist', 'build', '.venv', 'venv', '__pycache__', '.wrangler', '.turbo'}",
+  "sensitive = {'.env', '.npmrc', '.pypirc', '.netrc', 'credentials', 'secrets', 'id_rsa', 'id_ed25519', 'authorized_keys', 'known_hosts'}",
+  "files, total, complete = [], 0, True",
+  "for base, dirs, names in os.walk(root, followlinks=False):",
+  "    dirs[:] = [d for d in dirs if d not in excluded and not d.startswith('.') and not (pathlib.Path(base) / d).is_symlink()]",
+  "    for name in names:",
+  "        path = pathlib.Path(base) / name",
+  "        if path.is_symlink() or not path.is_file(): continue",
+  "        rel = path.relative_to(root).as_posix()",
+  "        parts = rel.split('/')",
+  "        if parts[0] not in allowed_roots and rel not in allowed_files: continue",
+  "        if any(part.startswith('.') or part in excluded for part in parts): continue",
+  "        lower = name.lower()",
+  "        if lower in sensitive or lower.startswith(('.env', 'credentials.', 'secret.')) or lower.endswith(('.pem', '.key', '.p12', '.pfx', '.p8', '.jks', '.keystore')): continue",
+  "        try: raw = path.read_bytes(); text = raw.decode('utf-8')",
+  "        except Exception: complete = False; continue",
+  "        if b'\\x00' in raw: continue",
+  "        if len(raw) > 262144 or total + len(raw) > 4194304 or len(files) >= 300:",
+  "            complete = False; continue",
+  "        files.append({'path': rel, 'content': text, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)})",
+  "        total += len(raw)",
+  "print(json.dumps({'files': files, 'totalBytes': total, 'complete': complete}, ensure_ascii=False, separators=(',', ':')))"
+].join("\n");
 
 function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = DEFAULT_TERMINAL_TIMEOUT_SECONDS } = {}) {
   if (typeof command !== "string" || !command.trim() || command.length > 20_000) {
@@ -24,10 +86,59 @@ function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = D
   return { command, cwd, timeoutSeconds };
 }
 
+function safeWorkspacePath(value) {
+  if (typeof value !== "string" || !value || value.startsWith("/") || value.includes("\\\\") ||
+      value.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) return false;
+  const parts = value.split("/");
+  return ["src", "public", "assets"].includes(parts[0]) ||
+    ["index.html", "game.json", "package.json", "README.md"].includes(value);
+}
+
+function byteStream(value) {
+  const bytes = encoder.encode(JSON.stringify(value));
+  return new ReadableStream({
+    start(controller) { controller.enqueue(bytes); controller.close(); }
+  });
+}
+
+async function readLimited(stream, maxBytes) {
+  if (!stream) return { text: "", truncated: false };
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0, truncated = false;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const remaining = maxBytes - total;
+      if (remaining <= 0) { truncated = true; await reader.cancel(); break; }
+      const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(chunk); total += chunk.byteLength;
+      if (chunk.byteLength < value.byteLength) { truncated = true; await reader.cancel(); break; }
+    }
+  } finally { try { reader.releaseLock(); } catch {} }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return { text: decoder.decode(bytes), truncated };
+}
+
+async function runPython(container, script, input, signal) {
+  const process = await container.exec(["python3", "-c", script], {
+    cwd: "/workspace",
+    stdin: byteStream(input),
+    ...(signal ? { signal } : {})
+  });
+  const output = await process.output();
+  if (output.exitCode !== 0) {
+    throw new Error("WORKSPACE_SYNC_FAILED:" + decoder.decode(output.stderr).slice(-1000));
+  }
+  return decoder.decode(output.stdout);
+}
+
 /**
- * One execution computer per NyaNinja project.
- * Browser Run and the Linux container are attached to the same Agent identity.
- * The container receives no Worker bindings, API keys, or signing secrets.
+ * One isolated computer and one persistent Browser Run session per browser-held project key.
+ * The Worker sends only project source files; its bindings and signing secrets never enter the VM.
  */
 export class NyaNinjaExecutionAgent extends Agent {
   terminalQueue = Promise.resolve();
@@ -43,55 +154,149 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
   }
 
-  executeTerminal(input = {}, signal) {
-    const execution = this.terminalQueue.then(() => this.executeTerminalSerial(input, signal));
+  executeTerminal(input = {}, signal, workspaceSnapshot = null) {
+    const execution = this.terminalQueue.then(() =>
+      this.executeTerminalSerial(input, signal, workspaceSnapshot));
     this.terminalQueue = execution.catch(() => undefined);
     return execution;
   }
 
-  async executeTerminalSerial(input = {}, signal) {
-    const { command, cwd, timeoutSeconds } = validateTerminalInput(input);
+  async ensureContainer() {
     const container = this.ctx.container;
     if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
-
     if (!container.running) {
       const snapshotId = await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY);
-      const startup = {
+      const common = {
         entrypoint: ["sleep", "infinity"],
-        enableInternet: true
+        enableInternet: true,
+        instance: "standard-2"
       };
       if (typeof snapshotId === "string" && snapshotId) {
-        await container.start({ ...startup, containerSnapshot: { id: snapshotId } });
+        await container.start({ ...common, containerSnapshot: { id: snapshotId } });
       } else {
         await container.start({
-          ...startup,
-          image: "cloudflare/debian-trixie"
+          ...common,
+          image: container.images?.base ?? "cloudflare/debian-trixie"
         });
       }
     }
     await container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS);
+    return container;
+  }
 
+  async importWorkspace(container, snapshot, signal) {
+    if (!snapshot) return { imported: 0, revision: null };
+    if (snapshot.schema !== "nyaninja/project-execution-snapshot/v1" ||
+        !Array.isArray(snapshot.files) || snapshot.files.length > MAX_WORKSPACE_FILES ||
+        !Number.isSafeInteger(snapshot.totalBytes) || snapshot.totalBytes > MAX_WORKSPACE_BYTES) {
+      throw new Error("WORKSPACE_SNAPSHOT_INVALID");
+    }
+    let total = 0;
+    const files = snapshot.files.map(file => {
+      if (!safeWorkspacePath(file.path) || typeof file.content !== "string" ||
+          typeof file.sha256 !== "string" || !/^[a-f0-9]{64}$/.test(file.sha256)) {
+        throw new Error("WORKSPACE_SNAPSHOT_FILE_INVALID");
+      }
+      const size = encoder.encode(file.content).byteLength;
+      total += size;
+      if (size > MAX_WORKSPACE_FILE_BYTES ||
+          createHash("sha256").update(file.content).digest("hex") !== file.sha256) {
+        throw new Error("WORKSPACE_SNAPSHOT_HASH_OR_SIZE_INVALID");
+      }
+      return { path: file.path, content: file.content, sha256: file.sha256 };
+    });
+    if (total !== snapshot.totalBytes || total > MAX_WORKSPACE_BYTES) {
+      throw new Error("WORKSPACE_SNAPSHOT_SIZE_MISMATCH");
+    }
+    const currentPaths = new Set(files.map(file => file.path));
+    const priorPaths = await this.ctx.storage.get(WORKSPACE_SYNC_PATHS_KEY) ?? [];
+    const remove = Array.isArray(priorPaths)
+      ? priorPaths.filter(path => safeWorkspacePath(path) && !currentPaths.has(path))
+      : [];
+    const output = await runPython(container, SYNC_WORKSPACE_SCRIPT, { files, remove }, signal);
+    const result = JSON.parse(output);
+    if (result.written !== files.length || result.removed !== remove.length) {
+      throw new Error("WORKSPACE_IMPORT_INCOMPLETE");
+    }
+    await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, [...currentPaths]);
+    return { imported: files.length, removed: remove.length, revision: snapshot.revision };
+  }
+
+  async collectWorkspace(container, signal) {
+    const process = await container.exec(["python3", "-c", COLLECT_WORKSPACE_SCRIPT], {
+      cwd: "/workspace",
+      ...(signal ? { signal } : {})
+    });
+    const output = await process.output();
+    if (output.exitCode !== 0) throw new Error("WORKSPACE_EXPORT_FAILED");
+    const result = JSON.parse(decoder.decode(output.stdout));
+    if (!Array.isArray(result.files) || result.files.length > MAX_WORKSPACE_FILES ||
+        !Number.isSafeInteger(result.totalBytes) || result.totalBytes > MAX_WORKSPACE_BYTES) {
+      throw new Error("WORKSPACE_EXPORT_INVALID");
+    }
+    for (const file of result.files) {
+      if (!safeWorkspacePath(file.path) || typeof file.content !== "string" ||
+          encoder.encode(file.content).byteLength > MAX_WORKSPACE_FILE_BYTES ||
+          createHash("sha256").update(file.content).digest("hex") !== file.sha256) {
+        throw new Error("WORKSPACE_EXPORT_FILE_INVALID");
+      }
+    }
+    return result;
+  }
+
+  async executeTerminalSerial(input = {}, signal, workspaceSnapshot = null) {
+    const { command, cwd, timeoutSeconds } = validateTerminalInput(input);
+    const container = await this.ensureContainer();
+    const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, signal);
     const process = await container.exec([
       "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
       "bash", "-lc", command
-    ], { cwd, signal });
-    const output = await process.output();
+    ], { cwd, ...(signal ? { signal } : {}) });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      readLimited(process.stdout, MAX_TERMINAL_OUTPUT_BYTES),
+      readLimited(process.stderr, MAX_TERMINAL_OUTPUT_BYTES),
+      process.exitCode
+    ]);
+    let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null;
+    try {
+      const collected = await this.collectWorkspace(container, signal);
+      workspaceFiles = collected.files;
+      workspaceExportComplete = collected.complete === true;
+      await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, workspaceFiles.map(file => file.path));
+    } catch (error) {
+      workspaceExportError = String(error?.message ?? "WORKSPACE_EXPORT_FAILED").slice(0, 160);
+    }
     let workspacePersistence = "unknown";
+    let snapshotSize = null;
     try {
       const snapshot = await container.snapshotContainer({ name: "nyaninja-workspace" });
       await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, snapshot.id);
       workspacePersistence = "durable";
+      snapshotSize = snapshot.size;
     } catch {
       workspacePersistence = "snapshot_failed";
     }
     return {
-      success: output.exitCode === 0,
-      exitCode: output.exitCode,
+      success: exitCode === 0,
+      exitCode,
       cwd,
+      workspaceImport,
+      workspaceFiles,
+      workspaceExportComplete,
+      workspaceExportError,
       workspacePersistence,
-      stdout: decoder.decode(output.stdout).slice(-MAX_TERMINAL_OUTPUT_CHARS),
-      stderr: decoder.decode(output.stderr).slice(-MAX_TERMINAL_OUTPUT_CHARS)
+      snapshotSize,
+      stdout: stdout.text.slice(-MAX_TERMINAL_OUTPUT_CHARS),
+      stderr: stderr.text.slice(-MAX_TERMINAL_OUTPUT_CHARS),
+      outputTruncated: stdout.truncated || stderr.truncated
     };
+  }
+
+  async setWorkspaceManifest(paths = []) {
+    if (!Array.isArray(paths) || paths.length > MAX_WORKSPACE_FILES ||
+        paths.some(path => !safeWorkspacePath(path))) throw new Error("WORKSPACE_MANIFEST_INVALID");
+    await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, [...new Set(paths)]);
+    return { count: new Set(paths).size };
   }
 
   async executeBrowser({ code } = {}, signal) {
@@ -123,4 +328,4 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 }
 
-export { validateTerminalInput };
+export { validateTerminalInput, safeWorkspacePath };

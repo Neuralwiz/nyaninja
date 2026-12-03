@@ -58,3 +58,43 @@ test('Linux workspace snapshots are restored after the container stops and refre
   assert.match(source, /workspacePersistence = "durable"/);
   assert.match(source, /workspacePersistence = "snapshot_failed"/);
 });
+
+
+test('terminal and project workspace share a content-addressed sync bridge', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const coordinator = await read('../src/runner/repair-coordinator.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(agent, /importWorkspace\(container, snapshot, signal\)/);
+  assert.match(agent, /collectWorkspace\(container, signal\)/);
+  assert.match(agent, /WORKSPACE_SYNC_PATHS_KEY/);
+  assert.match(agent, /WORKSPACE_SNAPSHOT_HASH_OR_SIZE_INVALID/);
+  assert.match(coordinator, /getWorkspaceExecutionSnapshot\(\)/);
+  assert.match(api, /projectCoordinator\.getWorkspaceExecutionSnapshot\(\)/);
+  assert.match(api, /projectCoordinator\.writeWorkspaceFile\(/);
+  assert.match(api, /projectCoordinator\.deleteWorkspaceFile\(/);
+});
+
+test('powerful execution sessions are scoped by a client-held project capability', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  const html = await read('../demo/studio/index.html');
+  assert.match(api, /x-nyaninja-project-key/);
+  assert.match(api, /executionNamespaceId/);
+  assert.match(api, /requestedProjectId && typeof executionKey === 'string'/);
+  assert.match(html, /nyaninja\.project-key\.v1:/);
+  assert.match(html, /x-nyaninja-project-key":projectAccessKey/);
+});
+
+test('terminal execution forwards the tool cancellation signal and syncs files before reporting success', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(api, /execute: async \(input, context\)/);
+  assert.match(api, /executeTerminal\(input, context\?\.signal, snapshot\)/);
+  assert.match(api, /workspace\.sync_completed/);
+});
+
+test('Linux computer image includes the runtimes and development utilities NyaNinja advertises', async () => {
+  const dockerfile = await read('../container/Dockerfile');
+  assert.match(dockerfile, /node:22/);
+  for (const binary of ['python3', 'git', 'curl', 'jq', 'ripgrep', 'build-essential']) {
+    assert.ok(dockerfile.includes(binary), 'missing ' + binary);
+  }
+});
