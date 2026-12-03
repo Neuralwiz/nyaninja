@@ -131,7 +131,7 @@ test('Engine-Xray uses the canonical generic adapter contract as its sole capabi
   assert.equal(declaration.trust, 'unverified_self_declaration');
   assert.equal(declaration.adapterId, 'nyaninja/test-engine-xray');
   assert.deepEqual(declaration.operations, [{ id: 'engine-xray.sample', method: 'sample' }]);
-  assert.equal(declaration.capabilities.find(x => x.id === 'engine-xray.raycasts').status, 'unavailable');
+  assert.equal(declaration.capabilities.find(x => x.id === 'engine-xray.raycasts').status, 'unsupported');
   assert.match(declaration.capabilities.find(x => x.id === 'engine-xray.raycasts').reason,
     /does not expose authoritative raycasts/);
   assert.equal(adapter.capabilities.supportsRaycasts, false);
