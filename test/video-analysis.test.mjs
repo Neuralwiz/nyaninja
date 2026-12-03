@@ -87,6 +87,7 @@ test('video analysis appends digest-linked observation to the existing evidence 
     mediaDigest: 'c'.repeat(64), environmentDigest: 'd'.repeat(64), analysis
   });
   assert.equal(appended.evidence.kind, 'observation');
+  assert.equal(appended.evidence.status, 'not_run');
   assert.equal(appended.evidence.subject.id, analysis.evidenceSha256);
   assert.equal(appended.evidence.digests.artifact, 'c'.repeat(64));
   assert.equal(appended.evidence.references[0].digest, analysis.evidenceSha256);
