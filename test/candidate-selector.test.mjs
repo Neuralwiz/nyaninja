@@ -107,3 +107,30 @@ test('selector uses patch digest as the final deterministic tie-breaker', () => 
   const resultB = selectRepairCandidate([second, first]);
   assert.equal(resultA.selectedCandidate.patch[0].find, resultB.selectedCandidate.patch[0].find);
 });
+
+
+test('selector requires consistent proof fields across the candidate portfolio', () => {
+  const withHoldout = candidate('with-holdout', {
+    sandbox: { holdoutPassed: 12, holdoutTotal: 12 }
+  });
+  const missingHoldout = candidate('missing-holdout');
+  const holdoutResult = selectRepairCandidate([withHoldout, missingHoldout]);
+  assert.equal(holdoutResult.ranking.find(item => item.candidateId === 'missing-holdout').rejection,
+    'HOLDOUT_EVIDENCE_MISSING');
+
+  const withBoundary = candidate('with-boundary', {
+    sandbox: { boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } }
+  });
+  const missingBoundary = candidate('missing-boundary');
+  const boundaryResult = selectRepairCandidate([withBoundary, missingBoundary]);
+  assert.equal(boundaryResult.ranking.find(item => item.candidateId === 'missing-boundary').rejection,
+    'SANDBOX_BOUNDARY_EVIDENCE_MISSING');
+
+  const withSuite = candidate('with-suite', {
+    sandbox: { testSuite: { passed: true, exitCode: 0, errorCode: null } }
+  });
+  const missingSuite = candidate('missing-suite');
+  const suiteResult = selectRepairCandidate([withSuite, missingSuite]);
+  assert.equal(suiteResult.ranking.find(item => item.candidateId === 'missing-suite').rejection,
+    'PROJECT_TEST_SUITE_EVIDENCE_MISSING');
+});
