@@ -51,7 +51,7 @@ A v1 self-repair bundle contains:
 - `verifier-manifest.json` — evaluator and independent verifier IDs/digests.
 - `source/baseline.txt` and `source/candidate.txt` — exact source snapshots used by this proof.
 
-The manifest lists every payload except the manifest and detached signature. Unlisted, missing, duplicate, or extra payloads are rejected.
+The manifest lists every payload except the manifest and detached signature. Unlisted, missing, duplicate, or extra payloads are rejected. An unsigned export may be produced for diagnostics when signing material is unavailable, but it has an empty signature and can never pass local signature trust or return `VERIFIED`. The explicit `--unsigned` option always forces this state, even if only part of the signing configuration is present.
 
 ### Explicit capsule lineage
 
@@ -60,6 +60,7 @@ The manifest lists every payload except the manifest and detached signature. Unl
 - `baseCapsuleSha256` must equal the final repair attempt's immutable capsule A digest.
 - `finalCapsuleSha256` must equal the final capsule B digest in the candidate proof.
 - `repairEpisodeSha256s` lists the episode digest for each attempt, in attempt order.
+- Every attempt must have a non-empty `repairEpisodeId`, a valid non-null `repairEpisodeSha256`, and `episodeJournalStatus: "recorded"`. Missing episode bindings are invalid; null placeholders are not accepted in a complete proof bundle.
 
 The verifier independently reconstructs capsule A by removing the `repairLoop` projection from capsule B and recomputing its digest; the reconstructed bytes must equal the attempt's stored base capsule. It checks that each episode payload hashes to its declared `repairEpisodeSha256`, references the correct base capsule, and has a matching `repair_episode` journal receipt. It checks the exported journal's entry count and terminal hash, and verifies that the `repair_loop` receipt binds base capsule A in its final attempt and final capsule B in its output. The receipt pointer in the candidate proof must match the journal entry's sequence and hash. The base capsule is reconstructed from final capsule B with the `repairLoop` projection removed and must hash back to A.
 
