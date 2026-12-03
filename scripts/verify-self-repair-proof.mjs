@@ -13,7 +13,25 @@ const TARGET = 'src/repair/fixtures/route-segment.mjs';
 const TEST_FILE = 'scripts/repair-proof-tests/route-segment.test.mjs';
 const EVALUATOR_PATH = resolve(ROOT, 'src/repair/route-segment-evaluator.mjs');
 const INPUT = resolve(process.argv[2] ?? 'artifacts/self-repair-candidate.json');
-const OUTPUT = resolve(ROOT, 'artifacts/self-repair-verification.json');
+const OUTPUT = resolve(process.env.NYANINJA_VERIFICATION_OUTPUT ?? resolve(ROOT, 'artifacts/self-repair-verification.json'));
+
+function verifyExportedJournal(entries, runId) {
+  if (!Array.isArray(entries) || entries.length > 2000) throw new Error('INDEPENDENT_JOURNAL_SHAPE_INVALID');
+  let previousHash = 'GENESIS';
+  for (let index = 0; index < entries.length; index++) {
+    const entry = entries[index];
+    if (entry?.seq !== index + 1 || entry?.id !== 'r' + (index + 1) ||
+        entry?.runId !== runId || entry?.previousHash !== previousHash) {
+      throw new Error('INDEPENDENT_JOURNAL_SEQUENCE_INVALID');
+    }
+    const { hash, ...body } = entry;
+    if (typeof hash !== 'string' || sha256(previousHash + ':' + canonicalJson(body)) !== hash) {
+      throw new Error('INDEPENDENT_JOURNAL_HASH_INVALID');
+    }
+    previousHash = hash;
+  }
+  return previousHash;
+}
 
 function verifyAttemptBaselineDiagnostic(attempt) {
   const capsule = attempt.capsule;
@@ -81,12 +99,141 @@ function summarizeCapsuleCandidate(candidate) {
   };
 }
 
+async function evaluateSource(executor, { source, sourceSha256, candidateId, evaluatorSha256, baselineSha256, baselineTestSha256, baselineTestSource }) {
+  const tempRoot = await mkdtemp(join(ROOT, '.nyaninja-independent-verify-'));
+  try {
+    const candidatePath = resolve(tempRoot, TARGET);
+    await mkdir(dirname(candidatePath), { recursive: true });
+    await writeFile(candidatePath, source, { encoding: 'utf8', flag: 'wx' });
+    const testPath = resolve(tempRoot, TEST_FILE);
+    await mkdir(dirname(testPath), { recursive: true });
+    await writeFile(testPath, baselineTestSource, { encoding: 'utf8', flag: 'wx' });
+    return await executor.evaluate({
+      workspacePath: tempRoot,
+      candidateId,
+      evaluator: {
+        id: ROUTE_SEGMENT_EVALUATOR_ID,
+        sha256: evaluatorSha256,
+        command: ['trusted-host-evaluator', ROUTE_SEGMENT_EVALUATOR_ID]
+      },
+      baseline: { files: [
+        { path: TARGET, sha256: baselineSha256 },
+        { path: TEST_FILE, sha256: baselineTestSha256 }
+      ] },
+      candidate: { files: [
+        { path: TARGET, sha256: sourceSha256 },
+        { path: TEST_FILE, sha256: baselineTestSha256 }
+      ] }
+    });
+  } finally {
+    await rm(tempRoot, { recursive: true, force: true });
+  }
+}
+function sandboxBoundaryPassed(evaluation) {
+  return evaluation?.sandbox?.boundaryProbe?.networkBlocked === true &&
+    evaluation.sandbox.boundaryProbe.workspaceReadOnly === true &&
+    evaluation.sandbox.boundaryProbe.hostHidden === true;
+}
+function rejectedByPinnedEvaluator(evaluation, evaluatorSha256) {
+  const output = String(evaluation?.sandbox?.testSuite?.stdout ?? '') + '\n' +
+    String(evaluation?.sandbox?.testSuite?.stderr ?? '');
+  return evaluation?.status === 'failed' && evaluation.exitCode === 1 &&
+    evaluation.evaluatorSha256 === evaluatorSha256 && evaluation.testsPassed === false &&
+    !evaluation.sandbox?.testSuite?.errorCode && evaluation.sandbox?.testSuite?.passed === false &&
+    evaluation.sandbox.testSuite.files?.some(file => String(file).endsWith('route-segment.test.mjs')) === true &&
+    Number.isInteger(evaluation.sandbox.testSuite.exitCode) && evaluation.sandbox.testSuite.exitCode !== 0 &&
+    /not ok|AssertionError|ERR_ASSERTION/.test(output) && sandboxBoundaryPassed(evaluation);
+}
+function passedByPinnedEvaluator(evaluation, evaluatorSha256) {
+  return evaluation?.status === 'completed' && evaluation.exitCode === 0 &&
+    evaluation.testsPassed === true && evaluation.evaluatorSha256 === evaluatorSha256 &&
+    Number.isInteger(evaluation.sandbox?.holdoutPassed) && evaluation.sandbox.holdoutPassed > 0 &&
+    evaluation.sandbox.holdoutPassed === evaluation.sandbox.holdoutTotal &&
+    evaluation.sandbox?.testSuite?.files?.some(file => String(file).endsWith('route-segment.test.mjs')) === true &&
+    evaluation.sandbox?.testSuite?.passed === true && evaluation.sandbox.testSuite.exitCode === 0 &&
+    sandboxBoundaryPassed(evaluation);
+}
+function candidateRunSummary(evaluation) {
+  return {
+    status: evaluation.status,
+    exitCode: evaluation.exitCode,
+    testsPassed: evaluation.testsPassed === true,
+    evaluatorSha256: evaluation.evaluatorSha256,
+    holdoutPassed: evaluation.sandbox?.holdoutPassed ?? null,
+    holdoutTotal: evaluation.sandbox?.holdoutTotal ?? null,
+    holdoutFailures: evaluation.sandbox?.holdoutFailures ?? [],
+    testSuite: {
+      passed: evaluation.sandbox?.testSuite?.passed === true,
+      exitCode: evaluation.sandbox?.testSuite?.exitCode ?? null,
+      files: (evaluation.sandbox?.testSuite?.files ?? []).map(file => String(file).split(/[\\/]/).pop())
+    },
+    boundaryProbe: {
+      networkBlocked: evaluation.sandbox?.boundaryProbe?.networkBlocked === true,
+      workspaceReadOnly: evaluation.sandbox?.boundaryProbe?.workspaceReadOnly === true,
+      hostHidden: evaluation.sandbox?.boundaryProbe?.hostHidden === true
+    }
+  };
+}
+
 async function main() {
   const proof = JSON.parse(await readFile(INPUT, 'utf8'));
   const { proofSha256, ...body } = proof;
   if (proof.schema !== 'nyaninja/self-repair-proof-candidate/v2' ||
       proofSha256 !== sha256(canonicalJson(body))) throw new Error('INDEPENDENT_PROOF_DIGEST_INVALID');
   if (!verifyChangeCapsule(proof.capsule)) throw new Error('INDEPENDENT_CAPSULE_INVALID');
+  if (proof.verifierManifest?.schema !== 'nyaninja/verifier-manifest/v1' ||
+      proof.verifierManifest.evaluatorId !== proof.evaluator?.id ||
+      proof.verifierManifest.evaluatorSha256 !== proof.evaluator?.sha256 ||
+      proof.verifierManifest.verifierId !== 'nyaninja-independent-repair-verifier/v1' ||
+      proof.verifierManifest.verifierSha256 !== sha256(await readFile(resolve(ROOT, 'scripts/verify-self-repair-proof.mjs')))) {
+    throw new Error('INDEPENDENT_VERIFIER_MANIFEST_INVALID');
+  }
+  if (typeof proof.baseline?.content !== 'string' || sha256(proof.baseline.content) !== proof.baseline.sha256) {
+    throw new Error('INDEPENDENT_BASELINE_CONTENT_INVALID');
+  }
+  if (!Array.isArray(proof.repairEpisodes) || proof.runJournal?.schema !== 'nyaninja/run-journal-export/v1' ||
+      proof.runJournal.runId !== proof.runId) throw new Error('INDEPENDENT_PROOF_JOURNAL_EXPORT_MISSING');
+  const exportedJournalTip = verifyExportedJournal(proof.runJournal.entries, proof.runId);
+  if (proof.runJournal.tip !== exportedJournalTip || proof.runJournal.entryCount !== proof.runJournal.entries.length) {
+    throw new Error('INDEPENDENT_JOURNAL_TIP_BINDING_INVALID');
+  }
+  const episodeById = new Map();
+  for (const episode of proof.repairEpisodes) {
+    const { episodeSha256, ...episodeBody } = episode ?? {};
+    if (episode?.schema !== 'nyaninja/repair-episode/v1' || episodeById.has(episode.episodeId) ||
+        episodeSha256 !== sha256(canonicalJson(episodeBody))) {
+      throw new Error('INDEPENDENT_REPAIR_EPISODE_EXPORT_INVALID');
+    }
+    episodeById.set(episode.episodeId, episode);
+    const journalEntry = proof.runJournal.entries.find(entry =>
+      entry.kind === 'repair_episode' && entry.input?.episode?.episodeId === episode.episodeId);
+    if (!journalEntry || journalEntry.input.episode.episodeSha256 !== episodeSha256 ||
+        journalEntry.output?.episodeSha256 !== episodeSha256 ||
+        journalEntry.output?.capsuleSha256 !== episode.capsuleSha256) {
+      throw new Error('INDEPENDENT_REPAIR_EPISODE_JOURNAL_BINDING_INVALID');
+    }
+  }
+  for (const attempt of proof.repairLoop?.attempts ?? []) {
+    if (attempt.repairEpisodeId || attempt.repairEpisodeSha256) {
+      const episode = episodeById.get(attempt.repairEpisodeId);
+      if (!episode || episode.episodeSha256 !== attempt.repairEpisodeSha256 ||
+          episode.capsuleSha256 !== attempt.capsuleSha256 || attempt.episodeJournalStatus !== 'recorded') {
+        throw new Error('INDEPENDENT_REPAIR_EPISODE_ATTEMPT_BINDING_INVALID');
+      }
+    }
+  }
+  const loopEntry = proof.runJournal.entries.find(entry =>
+    entry.kind === 'repair_loop' && entry.name === 'repair_loop_completed');
+  if (!loopEntry || loopEntry.input?.finalCapsuleSha256 !== proof.capsule.capsuleSha256 ||
+      loopEntry.input?.attempts?.at(-1)?.capsuleSha256 !== proof.repairLoop?.baseCapsuleSha256 ||
+      loopEntry.input?.attempts?.at(-1)?.repairEpisodeSha256 !== proof.repairLoop?.attempts?.at(-1)?.repairEpisodeSha256 ||
+      loopEntry.output?.finalCapsuleSha256 !== proof.capsule.capsuleSha256 ||
+      proof.repairLoopJournal?.status !== 'recorded' ||
+      proof.repairLoopJournal.receipt?.id !== loopEntry.id ||
+      proof.repairLoopJournal.receipt?.seq !== loopEntry.seq ||
+      proof.repairLoopJournal.receipt?.hash !== loopEntry.hash) {
+    throw new Error('INDEPENDENT_FINAL_CAPSULE_JOURNAL_BINDING_INVALID');
+  }
   if (!proof.repairLoop || !Number.isInteger(proof.repairLoop.maxAttempts) ||
       proof.repairLoop.maxAttempts < 1 || proof.repairLoop.maxAttempts > 3 ||
       !Array.isArray(proof.repairLoop.attempts) ||
@@ -226,83 +373,122 @@ async function main() {
   }
   if (reconstructed !== proof.candidate.content) throw new Error('INDEPENDENT_PATCH_CONTENT_MISMATCH');
 
-  const tempRoot = await mkdtemp(join(ROOT, '.nyaninja-independent-verify-'));
-  try {
-    const candidatePath = resolve(tempRoot, TARGET);
-    await mkdir(dirname(candidatePath), { recursive: true });
-    await writeFile(candidatePath, proof.candidate.content, { encoding: 'utf8', flag: 'wx' });
-    const testPath = resolve(tempRoot, TEST_FILE);
-    await mkdir(dirname(testPath), { recursive: true });
-    await writeFile(testPath, baselineTestSource, { encoding: 'utf8', flag: 'wx' });
-    const executor = createBubblewrapRepairExecutor({
-      evaluatorPath: EVALUATOR_PATH,
-      timeoutMs: 60_000,
-      maxOutputBytes: 256 * 1024
+  const executor = createBubblewrapRepairExecutor({
+    evaluatorPath: EVALUATOR_PATH,
+    timeoutMs: 60_000,
+    maxOutputBytes: 256 * 1024
+  });
+  const exploitEvaluation = await evaluateSource(executor, {
+    source: baselineSource,
+    sourceSha256: proof.baseline.sha256,
+    candidateId: 'baseline-exploit-replay',
+    evaluatorSha256,
+    baselineSha256: proof.baseline.sha256,
+    baselineTestSha256,
+    baselineTestSource
+  });
+  if (!rejectedByPinnedEvaluator(exploitEvaluation, evaluatorSha256)) {
+    throw new Error('INDEPENDENT_EXPLOIT_REPLAY_NOT_REPRODUCED');
+  }
+
+  const reverseEdit = proof.candidate.patch[0];
+  if (typeof reverseEdit.replace !== 'string' || !reverseEdit.replace ||
+      reconstructed.indexOf(reverseEdit.replace) < 0 ||
+      reconstructed.indexOf(reverseEdit.replace) !== reconstructed.lastIndexOf(reverseEdit.replace)) {
+    throw new Error('INDEPENDENT_REGRESSION_MUTANT_CANNOT_BE_CONSTRUCTED');
+  }
+  const mutantContent = proof.candidate.content.replace(reverseEdit.replace, reverseEdit.find);
+  if (mutantContent === proof.candidate.content || mutantContent !== baselineSource) throw new Error('INDEPENDENT_REGRESSION_MUTANT_NOT_EXACT_BASELINE_REVERSION');
+  const mutantSha256 = sha256(mutantContent);
+  const mutantEvaluation = await evaluateSource(executor, {
+    source: mutantContent,
+    sourceSha256: mutantSha256,
+    candidateId: 'reverse-patch-regression-mutant',
+    evaluatorSha256,
+    baselineSha256: proof.baseline.sha256,
+    baselineTestSha256,
+    baselineTestSource
+  });
+  if (!rejectedByPinnedEvaluator(mutantEvaluation, evaluatorSha256)) {
+    throw new Error('INDEPENDENT_REGRESSION_MUTANT_NOT_REJECTED');
+  }
+
+  const candidateEvaluations = [];
+  for (const candidateRun of [1, 2]) {
+    const evaluation = await evaluateSource(executor, {
+      source: proof.candidate.content,
+      sourceSha256: proof.candidate.sha256,
+      candidateId: proof.candidate.id + '-independent-run-' + candidateRun,
+      evaluatorSha256,
+      baselineSha256: proof.baseline.sha256,
+      baselineTestSha256,
+      baselineTestSource
     });
-    const evaluation = await executor.evaluate({
-      workspacePath: tempRoot,
-      candidateId: proof.candidate.id,
-      evaluator: {
-        id: ROUTE_SEGMENT_EVALUATOR_ID,
-        sha256: evaluatorSha256,
-        command: ['trusted-host-evaluator', ROUTE_SEGMENT_EVALUATOR_ID]
-      },
-      baseline: { files: [
-        { path: TARGET, sha256: proof.baseline.sha256 },
-        { path: TEST_FILE, sha256: baselineTestSha256 }
-      ] },
-      candidate: { files: proof.candidate.files }
-    });
-    if (evaluation.status !== 'completed' || evaluation.exitCode !== 0 ||
-        evaluation.testsPassed !== true || evaluation.evaluatorSha256 !== evaluatorSha256 ||
-        evaluation.sandbox?.testSuite?.passed !== true ||
-        evaluation.sandbox?.testSuite?.exitCode !== 0 ||
-        evaluation.sandbox?.boundaryProbe?.networkBlocked !== true ||
-        evaluation.sandbox?.boundaryProbe?.workspaceReadOnly !== true ||
-        evaluation.sandbox?.boundaryProbe?.hostHidden !== true) {
+    if (!passedByPinnedEvaluator(evaluation, evaluatorSha256)) {
       throw new Error('INDEPENDENT_SANDBOX_VERIFICATION_FAILED');
     }
-
-    const receiptBody = {
-      schema: 'nyaninja/self-repair-independent-verification/v1',
-      verificationId: randomUUID(),
-      verifiedAt: new Date().toISOString(),
-      sourceCommitSha: checkoutSha,
-      proofSha256,
-      capsuleSha256: proof.capsule.capsuleSha256,
-      candidateId: proof.candidate.id,
-      baselineSha256: proof.baseline.sha256,
-      candidateSha256: proof.candidate.sha256,
-      evaluatorSha256,
-      projectTestSuite: {
-        passed: evaluation.sandbox.testSuite.passed,
-        exitCode: evaluation.sandbox.testSuite.exitCode,
-        files: evaluation.sandbox.testSuite.files
-      },
-      status: 'passed',
-      environment: executor.environment,
-      sandbox: evaluation.sandbox,
-      verifierJobId: process.env.GITHUB_JOB ?? 'local-independent-verifier',
-      workflowRunId: process.env.GITHUB_RUN_ID ?? null
-    };
-    const receipt = { ...receiptBody, receiptSha256: sha256(canonicalJson(receiptBody)) };
-    await mkdir(dirname(OUTPUT), { recursive: true });
-    await writeFile(OUTPUT, JSON.stringify(receipt, null, 2) + '\n', 'utf8');
-    process.stdout.write(JSON.stringify({
-      status: receipt.status,
-      candidateId: receipt.candidateId,
-      candidateSha256: receipt.candidateSha256,
-      evaluatorSha256,
-      holdout: evaluation.sandbox.holdoutPassed + '/' + evaluation.sandbox.holdoutTotal,
-      projectTestSuite: evaluation.sandbox.testSuite,
-      networkBlocked: evaluation.sandbox.boundaryProbe.networkBlocked,
-      workspaceReadOnly: evaluation.sandbox.boundaryProbe.workspaceReadOnly,
-      hostFilesystemHidden: evaluation.sandbox.boundaryProbe.hostHidden,
-      receiptSha256: receipt.receiptSha256
-    }) + '\n');
-  } finally {
-    await rm(tempRoot, { recursive: true, force: true });
+    candidateEvaluations.push(evaluation);
   }
+  if (canonicalJson(candidateRunSummary(candidateEvaluations[0])) !==
+      canonicalJson(candidateRunSummary(candidateEvaluations[1]))) {
+    throw new Error('INDEPENDENT_REPLAY_UNSTABLE');
+  }
+
+  const firstEvaluation = candidateEvaluations[0];
+  const receiptBody = {
+    schema: 'nyaninja/self-repair-independent-verification/v1',
+    verificationId: randomUUID(),
+    verifiedAt: new Date().toISOString(),
+    sourceCommitSha: checkoutSha,
+    proofSha256,
+    capsuleSha256: proof.capsule.capsuleSha256,
+    candidateId: proof.candidate.id,
+    baselineSha256: proof.baseline.sha256,
+    candidateSha256: proof.candidate.sha256,
+    evaluatorSha256,
+    projectTestSuite: {
+      passed: firstEvaluation.sandbox.testSuite.passed,
+      exitCode: firstEvaluation.sandbox.testSuite.exitCode,
+      files: firstEvaluation.sandbox.testSuite.files
+    },
+    replay: {
+      exploit: {
+        reproduced: true,
+        baselineSha256: proof.baseline.sha256,
+        evaluation: candidateRunSummary(exploitEvaluation)
+      },
+      candidateRuns: candidateEvaluations.map(candidateRunSummary),
+      regressionMutant: {
+        rejected: true,
+        sourceSha256: mutantSha256,
+        evaluation: candidateRunSummary(mutantEvaluation)
+      }
+    },
+    status: 'passed',
+    environment: executor.environment,
+    sandbox: firstEvaluation.sandbox,
+    verifierJobId: process.env.GITHUB_JOB ?? 'local-independent-verifier',
+    workflowRunId: process.env.GITHUB_RUN_ID ?? null
+  };
+  const portableReceiptBody = JSON.parse(JSON.stringify(receiptBody));
+  const receipt = { ...portableReceiptBody, receiptSha256: sha256(canonicalJson(portableReceiptBody)) };
+  await mkdir(dirname(OUTPUT), { recursive: true });
+  await writeFile(OUTPUT, JSON.stringify(receipt, null, 2) + '\n', 'utf8');
+  process.stdout.write(JSON.stringify({
+    status: receipt.status,
+    candidateId: receipt.candidateId,
+    candidateSha256: receipt.candidateSha256,
+    evaluatorSha256,
+    exploitReproduced: receipt.replay.exploit.reproduced,
+    candidateRuns: receipt.replay.candidateRuns.length,
+    regressionMutantRejected: receipt.replay.regressionMutant.rejected,
+    holdout: firstEvaluation.sandbox.holdoutPassed + '/' + firstEvaluation.sandbox.holdoutTotal,
+    projectTestSuite: firstEvaluation.sandbox.testSuite,
+    networkBlocked: firstEvaluation.sandbox.boundaryProbe.networkBlocked,
+    workspaceReadOnly: firstEvaluation.sandbox.boundaryProbe.workspaceReadOnly,
+    hostFilesystemHidden: firstEvaluation.sandbox.boundaryProbe.hostHidden,
+    receiptSha256: receipt.receiptSha256
+  }) + '\n');
 }
 
 main().catch(error => {

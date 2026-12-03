@@ -9,10 +9,18 @@ on:
       - "src/repair/route-segment-evaluator.mjs"
       - "src/repair/ollama-model.mjs"
       - "src/repair/repair-agent.mjs"
+      - "src/repair/repair-episode.mjs"
+      - "src/repair/change-capsule.mjs"
+      - "src/core/journal.mjs"
       - "scripts/repair-proof-tests/route-segment.test.mjs"
       - "scripts/run-self-repair-proof.mjs"
       - "scripts/verify-self-repair-proof.mjs"
       - "scripts/promote-rollback-self-repair-proof.mjs"
+      - "src/proof/**"
+      - "scripts/nyaninja-verify.mjs"
+      - "scripts/create-proof-bundle.mjs"
+      - "scripts/sign-proof-bundle.mjs"
+      - "test/proof-bundle.test.mjs"
 permissions:
   contents: read
 concurrency:
@@ -210,6 +218,11 @@ jobs:
           path: artifacts
       - name: Verify temporary Git promotion and exact rollback with CAS
         run: npm run repair:self-promote-rollback -- artifacts/self-repair-candidate.json artifacts/self-repair-verification.json
+      - name: Create portable proof bundle (signed when key is configured)
+        env:
+          NYANINJA_PROOF_SIGNING_PRIVATE_KEY: ${{ secrets.NYANINJA_PROOF_SIGNING_PRIVATE_KEY }}
+          NYANINJA_PROOF_SIGNING_KEY_ID: ${{ vars.NYANINJA_PROOF_SIGNING_KEY_ID }}
+        run: npm run proof:bundle -- --unsigned
       - name: Upload final proof receipts
         uses: actions/upload-artifact@v4
         with:
@@ -218,5 +231,6 @@ jobs:
             artifacts/self-repair-candidate.json
             artifacts/self-repair-verification.json
             artifacts/self-repair-promotion-rollback.json
+            artifacts/self-repair-proof-bundle*.zip
           if-no-files-found: error
           retention-days: 7
