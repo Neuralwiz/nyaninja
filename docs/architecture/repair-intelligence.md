@@ -1,8 +1,8 @@
 # Repair Intelligence v1 — evidence-bounded learning for NyaNinja
 
-Status: active implementation specification; first selector, episode and journal slices are implemented  
+Status: active implementation specification; candidate selector, repair episodes, shared-journal integration and Failure Intelligence v1 are implemented  
 Repository: `Neuralwiz/nyaninja`  
-Original source baseline: `548fe57c9a907b11d6df697f8d2fae28341e0f0c`; implementation reviewed through `ac54cea4c32cd0df10eee1566bfc60bf9cd42026`  
+Original source baseline: `548fe57c9a907b11d6df697f8d2fae28341e0f0c`; Failure Intelligence implementation through `a2c8aa99f8d7957ff4186bc2332a3f55a4b57f17`  
 Depends on: the existing Repair Agent, Change Capsule, Pattern Engine, Evidence Ledger, sandbox evaluator and self-repair proof workflow.
 
 ## 1. Product decision
@@ -43,6 +43,10 @@ The following are source-level findings, not assumptions:
 - **Shared journal:** `src/core/runtime.mjs` passes its authoritative journal into both direct repair and the bounded repair loop. Each attempt appends a Repair Episode; the loop appends a final summary that links episode digests to the final loop-augmented capsule digest.
 - **Durable Object adapter:** `src/core/durable-object-journal-store.mjs` provides append-only SQLite-backed storage and a remote coordinator-stub adapter. `src/runner/repair-coordinator.mjs` exposes internal DO RPC methods, and `src/runner/runtime-factory.mjs` hydrates the journal before composing a project runtime.
 - **Boundary of proof:** unit tests, real Bubblewrap integration and browser exploit/repair proof have passed on earlier implementation commits in this sequence. The newest Durable Object adapter still needs its own final CI result and a live Cloudflare deployment/runtime proof. The default local runtime still uses memory storage unless a durable store or project runtime factory is supplied.
+- **Failure Intelligence v1:** `src/repair/failure-intelligence.mjs` now builds deterministic, versioned fingerprints from normalized candidate/evaluator/holdout/test-suite/sandbox evidence. It classifies explicit observed families (evaluator trust, sandbox boundary, timeout, holdout regression, project-test regression, unstable result, executor error and insufficient evidence), emits unconfirmed hypotheses with supporting signals, and proposes a falsifiable next diagnostic. It never asserts a root cause or calibrated confidence.
+- **Repair-loop integration:** each unsuccessful attempt stores its Failure Intelligence record in the bounded loop evidence and passes it to the next model proposal as untrusted structured context. Successful candidate selection is not mislabeled as a failure. The fingerprint drives repeated-failure/stall detection; candidate IDs are excluded.
+- **Diagnostic boundary:** proposed experiments are advisory plans at this stage. The loop does not yet execute arbitrary diagnostic plans automatically; actual tests remain under the existing executor/evaluator contract. Unknown evaluator status remains incomplete evidence, not an inferred trust failure.
+- **Latest verification:** CI run `47048442913` passed on `41e145784c6768e40da2c1f66ba1d85f62abd212`, including unit tests, real Bubblewrap integration, `exp-001 → chg-001`, Change Capsule acceptance, Genome Scan, syntax and Cloudflare Worker bundle validation. A further regression test for holdout-case identity was added in `a2c8aa99f8d7957ff4186bc2332a3f55a4b57f17`; its CI is queued at documentation time. Browser and model self-repair proofs are tracked separately and must be reported against their exact SHAs.
 
 ### Critical status nuance from the supplied workflow runs
 
@@ -88,7 +92,7 @@ Rules:
 
 ## 4. Failure fingerprint: describe the problem before choosing a fix
 
-Add a deterministic `FailureFingerprint` builder, initially in `src/repair/failure-fingerprint.mjs`.
+Implemented v1: `src/repair/failure-intelligence.mjs` exports `analyzeRepairFailure`. It emits a deterministic `nyaninja/failure-intelligence/v1` fingerprint, observed failure families, evidence signals, unconfirmed hypotheses and one risk-ordered diagnostic suggestion. The module deliberately does not infer a root cause.
 
 Inputs should be trusted machine observations where available:
 
@@ -100,13 +104,15 @@ Inputs should be trusted machine observations where available:
 - dependency/toolchain fingerprint;
 - baseline commit and evaluator digest.
 
-Output:
+Current output:
 
 - stable fingerprint digest;
-- one or more typed failure labels;
-- implicated component/path references;
-- evidence references;
-- explicit missing dimensions.
+- observed typed failure families and normalized signal codes;
+- patch digests and affected path references in the fingerprint input;
+- explicit `rootCause: unknown` and `confidence: not_estimated`;
+- evidence completeness state (`incomplete` when executor status is unknown).
+
+The first implementation recognizes a deliberately narrow set of machine-verifiable families. Broader categories such as async races, dependency drift and visual behavior remain future work until trusted signals exist.
 
 Do not let the model author the canonical fingerprint. The model may suggest labels, but deterministic normalization and trusted test/runtime observations create the fingerprint.
 
@@ -115,11 +121,16 @@ Initial failure families should remain small and practical: `contract_mismatch`,
 Acceptance:
 
 - Same normalized evidence and fingerprint version produce the same digest.
-- Different failure evidence produces distinguishable fingerprints.
+- Candidate IDs and candidate order do not affect the digest.
+- Distinct normalized holdout case identities produce distinct digests.
 - Missing evidence remains missing; it is not filled by model inference.
 - Fingerprints are versioned so normalization changes do not silently rewrite history.
 
+These properties are covered by `test/failure-intelligence.test.mjs` and the repair-loop integration tests.
+
 ## 5. Hypothesis and experiment selection
+
+The first deterministic diagnostic templates are implemented in `analyzeRepairFailure`. For each observed failure family they emit an unconfirmed hypothesis, supporting signal codes, an experiment with expected-if-true/expected-if-false observations, and a risk label. The repair loop passes this record to the next model attempt as untrusted context. It does not execute the suggested experiment automatically yet.
 
 Do not ask the model to “try again” with an unstructured dump of prior logs. Give it a bounded diagnostic task.
 
