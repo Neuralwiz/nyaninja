@@ -9,6 +9,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const sourceRoot = join(root, 'src');
 const forbiddenPackages = /^(?:playwright|@playwright\/|three|@react-three\/|rapier|@dimforge\/)/i;
 const forbiddenPaths = /(?:^|\/)src\/(?:adapters|products)\//i;
+const forbiddenAliases = /^(?:@\\/|~\\/|#\\/)?(?:src\\/)?(?:adapters|products)(?:\\/|$)/i;
 
 async function sourceFiles(directory) {
   const found = [];
@@ -74,7 +75,7 @@ test('Core and Reality dependency graph cannot pull in product adapters or engin
       }
     }
     for (const { specifier } of parsed.matches) {
-      if (forbiddenPackages.test(specifier) || forbiddenPaths.test(specifier.replaceAll('\\', '/'))) {
+      if (forbiddenPackages.test(specifier) || forbiddenAliases.test(specifier.replaceAll('\\\\', '/')) || forbiddenPaths.test(specifier.replaceAll('\\\\', '/'))) {
         violations.push(relative(root, file) + ' -> ' + specifier);
         continue;
       }
