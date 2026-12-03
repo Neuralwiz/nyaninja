@@ -6,7 +6,15 @@ export class ToolRegistry {
  register(tool) {
   if(!tool||!NAME.test(tool.name||'')||typeof tool.description!=='string'||typeof tool.execute!=='function'||!RISKS.has(tool.risk)) throw new Error('TOOL_DEFINITION_INVALID');
   if(this.#tools.has(tool.name)) throw new Error('TOOL_DUPLICATE:'+tool.name);
-  this.#tools.set(tool.name,Object.freeze({name:tool.name,description:tool.description.slice(0,1000),risk:tool.risk,inputSchema:tool.inputSchema||{type:'object'},execute:tool.execute}));
+  for (const key of ['toModelOutput', 'toReceiptOutput']) {
+   if (tool[key] !== undefined && typeof tool[key] !== 'function') throw new Error('TOOL_TRANSFORM_INVALID:' + key);
+  }
+  this.#tools.set(tool.name,Object.freeze({
+   name:tool.name,description:tool.description.slice(0,1000),risk:tool.risk,
+   inputSchema:tool.inputSchema||{type:'object'},execute:tool.execute,
+   ...(tool.toModelOutput ? {toModelOutput:tool.toModelOutput} : {}),
+   ...(tool.toReceiptOutput ? {toReceiptOutput:tool.toReceiptOutput} : {})
+  }));
   return this;
  }
  get(name) { return this.#tools.get(name)||null; }

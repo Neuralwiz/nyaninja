@@ -100,3 +100,17 @@ test('Linux computer image includes the runtimes and development utilities NyaNi
     assert.ok(dockerfile.includes(binary), 'missing ' + binary);
   }
 });
+
+
+test('browser screenshots are routed to Grok vision and rendered in the chat stream', async () => {
+ const api=await read('../src/runner/worker-api.mjs');
+ const ui=await read('../demo/studio/index.html');
+ const loop=await read('../src/core/agent-loop.mjs');
+ assert.match(api,/toModelOutput: \(\{ output \}\) =>/);
+ assert.match(api,/type: 'input_image'/);
+ assert.match(api,/send\('screenshot'/);
+ assert.match(loop,/tool\.toModelOutput/);
+ assert.match(loop,/tool\.toReceiptOutput/);
+ assert.match(ui,/onScreenshot:payload=>renderAgentScreenshot/);
+ assert.match(ui,/function renderAgentScreenshot/);
+});

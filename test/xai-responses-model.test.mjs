@@ -57,3 +57,31 @@ test('xAI Responses adapter returns streamed final text and serializes tool outp
   assert.deepEqual(captured.input[2], { type: 'function_call_output', call_id: 'call-7', output: '{"found":true}' });
   assert.deepEqual(deltas, [{ type: 'text_delta', text: 'A grounded answer.' }]);
 });
+
+
+test('xAI Responses adapter preserves screenshot images in function call outputs', async () => {
+ let captured;
+ const model=createXaiResponsesModel({
+  apiKey:'xai-test-secret',
+  fetchImpl:async(_url,init)=>{
+   captured=JSON.parse(init.body);
+   return sse({type:'response.completed',response:{output:[{type:'message',content:[{type:'output_text',text:'I see a dashboard.'}]}]}});
+  }
+ });
+ await model.complete({
+  messages:[
+   {role:'assistant',content:'',toolCalls:[{id:'browser-1',name:'browser_execute',arguments:{code:'async()=>{}'}}]},
+   {role:'tool',name:'browser_execute',toolCallId:'browser-1',content:[
+    {type:'input_text',text:'Inspect screenshot'},
+    {type:'input_image',image_url:'data:image/png;base64,AAAA',detail:'high'}
+   ]}
+  ]
+ });
+ assert.deepEqual(captured.input[1],{
+  type:'function_call_output',call_id:'browser-1',
+  output:[
+   {type:'input_text',text:'Inspect screenshot'},
+   {type:'input_image',image_url:'data:image/png;base64,AAAA',detail:'high'}
+  ]
+ });
+});

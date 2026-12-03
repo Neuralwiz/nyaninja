@@ -176,9 +176,20 @@ export async function runAgent({
    }):new Promise(()=>{});
    try {
     const output=await Promise.race([execution,timed,aborted]); clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener);
-    await idempotency.update(key,{status:'completed',executionId,tool:tool.name,arguments:call.arguments,output});
-    const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output,startedAt:toolStartedAt});
-    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({output,receipt:receipt.id})}); emit({type:'agent.tool_completed',name:tool.name,output});
+    let receiptOutput=output;
+    try { if (typeof tool.toReceiptOutput === 'function') receiptOutput=tool.toReceiptOutput({output}); }
+    catch { receiptOutput={status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'}; }
+    await idempotency.update(key,{status:'completed',executionId,tool:tool.name,arguments:call.arguments,output:receiptOutput});
+    const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
+    let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
+    try {
+     if (typeof tool.toModelOutput === 'function') {
+      const transformed=tool.toModelOutput({output,receipt});
+      if (transformed !== undefined) modelContent=transformed;
+     }
+    } catch { modelContent=bounded({output:receiptOutput,receipt:receipt.id,modelOutput:'TRANSFORM_FAILED'}); }
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
+    emit({type:'agent.tool_completed',name:tool.name,output});
    } catch(error) {
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});

@@ -324,6 +324,9 @@ button:focus-visible, input:focus-visible {
 .browser-handoff .handoff-actions{display:flex;gap:8px;flex-wrap:wrap}
 .browser-handoff button{border:1px solid rgba(213,139,104,.5);border-radius:9px;padding:9px 12px;background:#d58b68;color:#171313;font:600 12px inherit;cursor:pointer}
 .browser-handoff button.secondary{background:transparent;color:#e5c4b4}
+.agent-screenshot{margin:12px 0;padding:10px;border:1px solid rgba(213,139,104,.24);border-radius:14px;background:rgba(15,15,17,.72);max-width:100%}
+.agent-screenshot img{display:block;width:100%;height:auto;max-height:520px;object-fit:contain;border-radius:8px}
+.agent-screenshot figcaption{margin-top:7px;color:#a9a4a0;font-size:11px;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -431,6 +434,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");},
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
+   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onDone:meta=>{
     if(typeof meta.answer==="string")body.textContent=meta.answer;
     const ok=meta.status==="completed";
@@ -467,6 +471,18 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
  body.className="message-body";body.textContent=content;item.append(body);
  if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Screenshot attached to this message";item.append(preview);}
  log.append(item);log.classList.add("active");log.scrollTop=log.scrollHeight;return item;
+}
+function renderAgentScreenshot(assistant,payload){
+ const mediaType=payload?.mediaType;
+ const data=payload?.data;
+ if(!["image/png","image/jpeg","image/webp"].includes(mediaType)||typeof data!=="string"||
+    data.length>3_000_000||!/^[A-Za-z0-9+/]*={0,2}$/.test(data))return;
+ const figure=document.createElement("figure");figure.className="agent-screenshot";
+ const image=document.createElement("img");image.alt="Screenshot captured by NyaNinja's browser";
+ image.loading="lazy";image.src="data:"+mediaType+";base64,"+data;
+ const caption=document.createElement("figcaption");caption.textContent=String(payload.title||"Browser Run screenshot").slice(0,180);
+ figure.append(image,caption);assistant.append(figure);
+ $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
 function renderBrowserHandoff(assistant,payload){
  const raw=typeof payload?.url==="string"?payload.url:"";
@@ -513,7 +529,7 @@ $("#commandForm").addEventListener("drop",async e=>{
  try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
-async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone,onHandoff}){
+async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone,onHandoff,onScreenshot}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -530,6 +546,7 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onRe
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="reset")onReset?.(payload);
   else if(event==="handoff")onHandoff?.(payload);
+  else if(event==="screenshot")onScreenshot?.(payload);
   else if(event==="done"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
     activeMissionId=payload.missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
@@ -558,6 +575,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
+   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onDone:meta=>{
     if(typeof meta.answer==="string")body.textContent=meta.answer;
     const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
@@ -589,6 +607,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
      onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONNECTING";assistant._status.dataset.tone="warning";},
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),
+     onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
      onDone:meta=>{
       if(typeof meta.answer==="string")body.textContent=meta.answer;
       const ok=meta.status==="completed";

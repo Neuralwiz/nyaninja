@@ -508,6 +508,34 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           success: result?.status === 'completed'
         });
         return result;
+      },
+      toModelOutput: ({ output }) => {
+        const screenshot = output?.status === 'completed' ? output.result : null;
+        if (screenshot?.type === 'browser_screenshot' &&
+            ['image/png', 'image/jpeg', 'image/webp'].includes(screenshot.mediaType) &&
+            typeof screenshot.data === 'string' && screenshot.data.length <= 3_000_000 &&
+            /^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) {
+          return [
+            { type: 'input_text', text: 'The browser captured the following screenshot. Inspect the actual image, identify visible UI/content details and use it as evidence for the next action.' },
+            { type: 'input_image', image_url: 'data:' + screenshot.mediaType + ';base64,' + screenshot.data, detail: 'high' }
+          ];
+        }
+        return [{ type: 'input_text', text: JSON.stringify(output).slice(0, 12000) }];
+      },
+      toReceiptOutput: ({ output }) => {
+        const screenshot = output?.status === 'completed' ? output.result : null;
+        if (screenshot?.type === 'browser_screenshot' && typeof screenshot.data === 'string') {
+          return {
+            ...output,
+            result: {
+              type: 'browser_screenshot',
+              mediaType: screenshot.mediaType,
+              bytes: Math.floor(screenshot.data.length * 3 / 4),
+              contentStoredInChat: true
+            }
+          };
+        }
+        return output;
       }
     });
     registry.register({
@@ -890,6 +918,15 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name === 'terminal_exec' ? 'Arbetar i Linux-datorn' : event.name === 'browser_execute' ? 'Arbetar i webbläsaren' : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
             else if (event.type === 'agent.tool_completed') {
               send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name === 'terminal_exec' ? 'Linux-arbetet klart' : event.name === 'browser_execute' ? 'Webbläsaråtgärden klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
+              if (event.name === 'browser_execute') {
+                const screenshot = event.output?.status === 'completed' ? event.output.result : null;
+                if (screenshot?.type === 'browser_screenshot' &&
+                    ['image/png', 'image/jpeg', 'image/webp'].includes(screenshot.mediaType) &&
+                    typeof screenshot.data === 'string' && screenshot.data.length <= 3_000_000 &&
+                    /^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) {
+                  send('screenshot', { mediaType: screenshot.mediaType, data: screenshot.data, title: 'Browser Run · ' + String(event.output?.notice || 'Skärmbild') });
+                }
+              }
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
             } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', { phase: 'tool_issue', tone: 'error', label: 'Verktyget stoppades eller misslyckades' });

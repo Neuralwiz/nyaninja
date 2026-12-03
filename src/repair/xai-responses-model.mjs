@@ -54,7 +54,10 @@ function responseInput(messages) {
         type: 'function_call', call_id: call.id, name: call.name, arguments: JSON.stringify(call.arguments ?? {})
       });
     } else if (message.role === 'tool') {
-      input.push({ type: 'function_call_output', call_id: message.toolCallId, output: String(message.content ?? '') });
+      const output = Array.isArray(message.content)
+        ? message.content
+        : String(message.content ?? '');
+      input.push({ type: 'function_call_output', call_id: message.toolCallId, output });
     } else {
       input.push({ role: message.role, content: message.content });
     }

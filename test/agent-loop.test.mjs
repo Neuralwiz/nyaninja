@@ -197,3 +197,34 @@ test('cancellation during automatic recovery is terminal and does not make anoth
  assert.equal(calls,1);
  assert.ok(events.some(event=>event.type==='agent.cancelled'));
 });
+
+
+test('tool adapters can send multimodal content to the model while redacting binary data from receipts', async () => {
+ const imageData='QUJDREVGR0g=';
+ const registry=new ToolRegistry().register({
+  name:'browser_execute',description:'Capture a browser screenshot',risk:'write',
+  execute:async()=>({status:'completed',result:{type:'browser_screenshot',mediaType:'image/png',data:imageData}}),
+  toModelOutput:({output})=>[
+   {type:'input_text',text:'Inspect this screenshot.'},
+   {type:'input_image',image_url:'data:'+output.result.mediaType+';base64,'+output.result.data,detail:'high'}
+  ],
+  toReceiptOutput:({output})=>({status:output.status,result:{type:'browser_screenshot',mediaType:output.result.mediaType,bytes:8}})
+ });
+ let turn=0,secondMessages;
+ const model={complete:async({messages})=>{
+  turn++;
+  if(turn===1)return {kind:'tool_calls',calls:[{id:'shot-1',name:'browser_execute',arguments:{}}]};
+  secondMessages=messages;
+  return {kind:'final',text:'I inspected the screenshot.'};
+ }};
+ const result=await runAgent({
+  runId:'run-multimodal-tool',goal:'Capture and inspect the page',
+  model,registry,authorizeTool:allow,answerPolicy
+ });
+ const toolMessage=secondMessages.find(message=>message.role==='tool');
+ assert.equal(result.status,'completed');
+ assert.equal(toolMessage.content[1].type,'input_image');
+ assert.equal(toolMessage.content[1].image_url,'data:image/png;base64,'+imageData);
+ assert.equal(JSON.stringify(result.receipts).includes(imageData),false);
+ assert.equal(result.receipts.find(receipt=>receipt.kind==='tool').output.result.bytes,8);
+});
