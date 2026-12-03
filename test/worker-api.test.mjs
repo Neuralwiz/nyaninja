@@ -439,11 +439,17 @@ test('first durable chat turn creates and starts a Mission in the existing proje
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
     const events = missionEvents.filter(item => item.kind === 'append').map(item => item.command);
-    assert.deepEqual(events.map(item => item.type), ['mission.accepted', 'mission.understanding_started']);
+    assert.deepEqual(events.map(item => item.type), [
+      'mission.accepted', 'mission.understanding_started', 'mission.assistant_response'
+    ]);
     assert.ok(events.every(item => item.missionId === missionId));
     assert.equal(events[0].payload.goal, 'Create an original dark fantasy game prototype.');
     assert.equal(events[0].actor.id, 'studio-chat');
+    assert.equal(events[2].payload.runId, events[2].causationId);
+    assert.equal(events[2].payload.status, 'completed');
+    assert.match(events[2].payload.message, /first playable slice/);
     assert.match(stream, new RegExp('"missionId":"' + missionId + '"'));
+    assert.match(stream, /"missionResponsePersisted":true/);
     assert.match(stream, /"status":"completed"/);
   } finally { globalThis.fetch = originalFetch; }
 });
