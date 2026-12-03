@@ -206,7 +206,7 @@ test('terminal export rejects paths blocked by the shared write policy before sy
   assert.match(agent, /const rejectedPaths = \[\]/);
   assert.match(agent, /if \(!safeWorkspacePath\(file\.path\)\)/);
   assert.match(agent, /result\.rejectedPaths = rejectedPaths/);
-  assert.match(agent, /workspaceRejectedPaths: collected\.rejectedPaths/);
+  assert.match(agent, /workspaceRejectedPaths,/);
   assert.match(api, /rejectedPaths\.map\(path => \(\{ path, reason: 'WRITE_POLICY_DENIED' \}\)\)/);
   assert.match(api, /exportComplete: result\.workspaceExportComplete === true && rejectedPaths\.length === 0/);
 });
