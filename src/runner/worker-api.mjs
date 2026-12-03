@@ -530,7 +530,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             /^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) {
           return [
             { type: 'input_text', text: 'The browser captured the following screenshot. Inspect the actual image, identify visible UI/content details and use it as evidence for the next action.' },
-            { type: 'input_image', image_url: 'data:' + screenshot.mediaType + ';base64,' + screenshot.data, detail: 'high' }
+            { type: 'input_image', image_url: 'data:' + screenshot.mediaType + ';base64,' + screenshot.data }
           ];
         }
         return [{ type: 'input_text', text: JSON.stringify(output).slice(0, 12000) }];

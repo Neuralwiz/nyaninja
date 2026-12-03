@@ -65,3 +65,8 @@ jobs:
 
       - name: Validate Cloudflare repair Worker bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
+
+      - name: Smoke test the deployed production Worker
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: node scripts/smoke-production-worker.mjs
+

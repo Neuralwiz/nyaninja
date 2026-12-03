@@ -126,3 +126,13 @@ test('browser agent exposes the full Cloudflare CDP reference and screenshot ret
   assert.match(registry, /description:tool\.description\.slice\(0,24000\)/);
   assert.match(agent, /browser_screenshot/);
 });
+
+
+test('main CI waits for the deployed production Worker health endpoint after bundle validation', async () => {
+  const workflow = await read('../.github/workflows/ci.yml');
+  const smoke = await read('../scripts/smoke-production-worker.mjs');
+  assert.match(workflow, /Smoke test the deployed production Worker/);
+  assert.match(workflow, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(smoke, /https:\/\/nyaninja\.cryptchat\.chat\/health/);
+  assert.match(smoke, /body\?\.service === "nyaninja-repair-control"/);
+});
