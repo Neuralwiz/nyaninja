@@ -188,4 +188,14 @@ test('missing conformance probes never upgrade a self-declared capability', asyn
   assert.equal(receipt.capabilities[0].declaredStatus, 'supported');
   assert.equal(receipt.capabilities[0].status, 'declared');
   assert.equal(receipt.capabilities[0].assurance, 'none');
+  await assert.rejects(
+    evaluateAdapterConformance({
+      adapter: httpFixture(), ...trusted,
+      probes: [{
+        id: 'http/undeclared-capability-v1', capabilityId: 'runtime.admin_override',
+        run: () => ({}), assert: () => true
+      }]
+    }),
+    /ADAPTER_CONFORMANCE_UNDECLARED_CAPABILITY/
+  );
 });
