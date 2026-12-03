@@ -104,13 +104,14 @@ async function main() {
   }
   if (!verifyChangeCapsule(result.capsule)) throw new Error('SELF_REPAIR_CHANGE_CAPSULE_INVALID');
 
+  const verifierSha256 = sha256(await readFile(resolve(ROOT, 'scripts/verify-self-repair-proof.mjs')));
   const body = {
     schema: 'nyaninja/self-repair-proof-candidate/v2',
     runId,
     sourceCommitSha,
     createdAt: new Date().toISOString(),
     model: { provider: model.provider, id: model.model },
-    baseline: { path: TARGET, sha256: baselineSha256 },
+    baseline: { path: TARGET, sha256: baselineSha256, content: baselineSource },
     candidate: {
       id: selected.id,
       hypothesis: selected.hypothesis,
@@ -124,6 +125,20 @@ async function main() {
     sandbox: selected.evaluation.sandbox,
     patternLearning: result.patternLearning,
     repairLoop: result.repairLoop,
+    repairLoopJournal: result.repairLoopJournal,
+    repairEpisodes: result.repairLoop.attempts.map(attempt => attempt.repairEpisode).filter(Boolean),
+    runJournal: {
+      schema: 'nyaninja/run-journal-export/v1',
+      runId,
+      entries: runtime.journal.entries
+    },
+    verifierManifest: {
+      schema: 'nyaninja/verifier-manifest/v1',
+      evaluatorId: ROUTE_SEGMENT_EVALUATOR_ID,
+      evaluatorSha256,
+      verifierId: 'nyaninja-independent-repair-verifier/v1',
+      verifierSha256
+    },
     capsule: result.capsule
   };
   const proof = { ...body, proofSha256: sha256(canonicalJson(body)) };
