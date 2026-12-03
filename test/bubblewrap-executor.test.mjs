@@ -300,3 +300,34 @@ test('per-run result nonce is absent from candidate argv, environment, process s
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('runner command executor runs the pinned Node command through Bubblewrap', { skip: !bubblewrapAvailable }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-runner-command-'));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(workspace, { recursive: true });
+    await writeFile(join(workspace, 'smoke.test.mjs'),
+      "import test from 'node:test'; import assert from 'node:assert/strict'; test('runner command', () => assert.equal(6 * 7, 42));");
+    const evaluatorPath = join(root, 'unused-evaluator.mjs');
+    await writeFile(evaluatorPath, 'export const unused = true;');
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath });
+    const result = await executor.executeCommand({
+      workspacePath: workspace,
+      argv: ['node', '--test', 'smoke.test.mjs']
+    });
+    assert.equal(result.executed, true);
+    assert.equal(result.exitCode, 0, (result.stderr || '') + (result.stdout || ''));
+    assert.equal(result.argv[0], 'node');
+    assert.ok(Date.parse(result.finishedAt) >= Date.parse(result.startedAt));
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test('runner command executor rejects shell and eval command shortcuts', async () => {
+  const executor = createBubblewrapRepairExecutor({ evaluatorPath: '/unused' });
+  await assert.rejects(() => executor.executeCommand({
+    workspacePath: '/tmp/workspace', argv: ['node', '-e', 'process.exit(0)']
+  }), /REPAIR_SANDBOX_COMMAND_INVALID/);
+  await assert.rejects(() => executor.executeCommand({
+    workspacePath: '/tmp/workspace', argv: ['bash', '-c', 'echo unsafe']
+  }), /REPAIR_SANDBOX_COMMAND_INVALID/);
+});
