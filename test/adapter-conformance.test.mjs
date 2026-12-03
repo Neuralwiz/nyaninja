@@ -147,6 +147,23 @@ test('probe errors and unsafe evidence downgrade capabilities to inconclusive', 
   });
   assert.equal(unsafe.capabilities[0].status, 'inconclusive');
   assert.match(unsafe.probes[0].reason, /ACCESSOR/);
+
+  const unsafeArray = await evaluateAdapterConformance({
+    adapter, ...trusted,
+    probes: [{
+      id: 'http/accessor-array-v1',
+      capabilityId: 'http.response_observation',
+      run: () => {
+        const evidence = [];
+        Object.defineProperty(evidence, '0', { enumerable: true, get() { throw new Error('array getter must not execute'); } });
+        evidence.length = 1;
+        return evidence;
+      },
+      assert: () => true
+    }]
+  });
+  assert.equal(unsafeArray.capabilities[0].status, 'inconclusive');
+  assert.match(unsafeArray.probes[0].reason, /ACCESSOR/);
 });
 
 test('conformance receipts are tamper-evident and bind evaluator, suite and environment pins', async () => {
