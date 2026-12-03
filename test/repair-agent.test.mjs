@@ -241,16 +241,18 @@ test('repair agent fails closed against frozen-test tampering and cross-file reg
           replace: "return '';"
         }] }
       ] }) },
-      executor: { evaluate: async ({ workspacePath, candidate, evaluator }) => {
+      executor: { evaluate: async ({ workspacePath, candidate, evaluator, candidateId }) => {
         const { readFile: read } = await import('node:fs/promises');
         const [target, sibling, frozenTest] = await Promise.all([
           read(join(workspacePath, 'src/route.mjs'), 'utf8'),
           read(join(workspacePath, 'src/consumer.mjs'), 'utf8'),
           read(join(workspacePath, 'scripts/repair-proof-tests/consumer.test.mjs'), 'utf8')
         ]);
-        observedWorkspace = target.includes("return '';") &&
-          sibling === siblingSource && frozenTest === frozenTestSource &&
-          candidate.files.length === 3;
+        if (candidateId !== 'baseline-diagnostic') {
+          observedWorkspace = target.includes("return '';") &&
+            sibling === siblingSource && frozenTest === frozenTestSource &&
+            candidate.files.length === 3;
+        }
         return {
           status: 'failed',
           exitCode: 1,
