@@ -18,3 +18,21 @@ test("Studio has one explicit responsive layout normalization contract", () => {
   assert.match(html, /button:focus-visible, input:focus-visible/);
   assert.match(html, /@media \(prefers-reduced-motion: reduce\)/);
 });
+
+test("Studio uses a compact accessible icon rail instead of a text sidebar", () => {
+  assert.match(html, /id="studioRail" aria-label="Studio navigation"/);
+  for (const room of ["game", "code", "reality", "world"]) {
+    assert.match(html, new RegExp('data-room="' + room + '"'));
+  }
+  assert.match(html, /aria-current="page"/);
+  assert.match(html, /\.studio-rail button:focus-visible/);
+});
+
+test("Chat stays screenshot-capable without a dedicated screenshot button", () => {
+  assert.doesNotMatch(html, /id="attachScreenshot"/);
+  assert.doesNotMatch(html, /id="screenshotInput"/);
+  assert.doesNotMatch(html, /Think clearly\. Build relentlessly\./);
+  assert.match(html, /clipboardData\?\.items/);
+  assert.match(html, /dataTransfer\?\.files/);
+  assert.match(html, /function compressScreenshot/);
+});
