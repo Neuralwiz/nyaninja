@@ -12,7 +12,7 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 
 test('candidate runner wrapper is valid executable module source', () => {
   const source = buildCandidateRunnerSource();
-  assert.match(source, /\\nconst parse = JSON\\.parse/);
+  assert.ok(source.split('\n').some(line => line.startsWith('const parse = JSON.parse')));
   assert.match(source, /__NYANINJA_SANDBOX_RESULT__/);
   const checked = spawnSync(process.execPath, ['--check', '--input-type=module'], {
     input: source,
