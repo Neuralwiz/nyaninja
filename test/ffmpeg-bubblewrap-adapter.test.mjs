@@ -4,6 +4,8 @@ import { mkdtemp, writeFile, chmod, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
 import {
   buildBubblewrapFfmpegArgs, parseFfmpegShowInfo,
   createBubblewrapFfmpegDecoder
@@ -98,6 +100,38 @@ test('decoder rejects source digest mismatch and symbolic-link input', async () 
       sourcePath: linkPath, sourceDigest: sha('video'), width: 16, height: 16,
       maxFrames: 2, maxOutputBytes: 2048
     }), /VIDEO_DECODER_SOURCE_LIMIT_INVALID/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+const realDecoderRequired = process.env.NYANINJA_REQUIRE_FFMPEG_BWRAP === '1';
+
+test('real FFmpeg decode executes through Bubblewrap with decoder PTS and manifest digests', {
+  skip: !realDecoderRequired
+}, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-real-ffmpeg-'));
+  try {
+    const sourcePath = join(root, 'generated.mp4');
+    const generated = spawnSync('/usr/bin/ffmpeg', [
+      '-hide_banner', '-loglevel', 'error', '-f', 'lavfi',
+      '-i', 'color=c=red:s=64x64:r=10', '-t', '1',
+      '-c:v', 'mpeg4', '-y', sourcePath
+    ], { encoding: 'utf8', timeout: 15000 });
+    assert.equal(generated.status, 0, generated.stderr || generated.error?.message);
+    const bytes = await readFile(sourcePath);
+    const decoder = createBubblewrapFfmpegDecoder({ decoderVersion: 'system-ffmpeg' });
+    const result = await decoder.decode({
+      sourcePath, sourceDigest: sha(bytes), fps: 2, maxFrames: 4,
+      width: 32, height: 32, durationMs: 1000, timeoutMs: 15000,
+      maxOutputBytes: 16384
+    });
+    assert.ok(result.frames.length >= 1);
+    assert.ok(result.frames.every((frame, index) =>
+      index === 0 || frame.ptsMs > result.frames[index - 1].ptsMs));
+    assert.ok(result.frames.every(frame => frame.sha256.length === 64));
+    assert.equal(result.manifest.frames.length, result.frames.length);
+    assert.equal(result.isolation.hostFallback, false);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
