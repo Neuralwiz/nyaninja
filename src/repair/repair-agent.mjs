@@ -531,7 +531,8 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
         constraints: {
           ...(args.constraints ?? {}),
           repairAttempt: attempt,
-          previousFailure
+          previousFailure,
+          diagnosticExperiment: previousFailure?.failureIntelligence?.experimentPlan ?? null
         }
       })
     };
