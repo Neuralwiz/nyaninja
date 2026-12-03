@@ -14,7 +14,6 @@ import { inspectProofBundle, PROOF_BUNDLE_SCHEMA } from '../src/proof/inspect-bu
 import { canonicalJson } from '../src/core/journal.mjs';
 import { createChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { createRepairEpisode } from '../src/repair/repair-episode.mjs';
-import { createArenaAdapter } from '../src/reality/arena-adapter.mjs';
 import { evaluateAdapterConformance } from '../src/core/adapter-conformance.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -239,17 +238,21 @@ test('portable proof manifest binds adapter receipt, runner, evaluator, environm
     runBinding: { runId: 'proof-test-run', sourceCommitSha: 'b'.repeat(40) },
     adapterSource: { id: 'arena-adapter-source-v1', sha256: '9'.repeat(64) }
   };
-  const adapter = createArenaAdapter();
+  const adapter = Object.freeze({
+    contract: Object.freeze({
+      schema: 'nyaninja/adapter-contract/v1', adapterId: 'fixture/proof-adapter', version: '1.0.0',
+      operations: Object.freeze([Object.freeze({ id: 'proof.ping', method: 'ping' })]),
+      capabilities: Object.freeze([Object.freeze({ id: 'proof.ping', status: 'supported' })]),
+      limitations: Object.freeze(['In-memory proof fixture only.'])
+    }),
+    ping: () => Object.freeze({ ok: true })
+  });
   const receipt = await evaluateAdapterConformance({
     adapter, ...pins,
     probes: [{
-      id: 'arena/snapshot-proof-v1',
-      capabilityId: 'runtime.snapshot_restore',
-      run: candidate => {
-        const world = candidate.createWorld({ seed: 17 });
-        return { restored: JSON.stringify(candidate.restore(candidate.snapshot(world))) === JSON.stringify(world) };
-      },
-      assert: evidence => evidence.restored === true
+      id: 'proof/ping-v1', capabilityId: 'proof.ping',
+      run: candidate => candidate.ping(),
+      assert: evidence => evidence.ok === true
     }]
   });
   files.set('adapter-conformance-receipt.json', Buffer.from(JSON.stringify(receipt)));

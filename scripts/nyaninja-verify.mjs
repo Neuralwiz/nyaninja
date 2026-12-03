@@ -54,7 +54,8 @@ function makeInspectReceipt(inspected) {
     signatureTrust: inspected.signatureTrust,
     evaluatorTrust: inspected.evaluatorTrust,
     verifierTrust: inspected.verifierTrust,
-    linkage: inspected.linkage
+    linkage: inspected.linkage,
+    adapterConformance: inspected.adapterConformance
   };
 }
 function verifyInspectReceipt(receipt, rootSha256) {
