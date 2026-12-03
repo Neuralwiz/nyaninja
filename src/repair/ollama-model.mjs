@@ -1,5 +1,5 @@
 const DEFAULT_BASE_URL = 'http://127.0.0.1:11434';
-const DEFAULT_MODEL = 'qwen2.5-coder:7b';
+const DEFAULT_MODEL = 'qwen2.5-coder:3b';
 
 function extractJson(content) {
   if (typeof content !== 'string' || !content.trim()) throw new Error('OLLAMA_REPAIR_RESPONSE_EMPTY');
