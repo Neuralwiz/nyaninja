@@ -74,10 +74,10 @@ export function createPlaywrightEngineXrayAdapter({
           !Array.isArray(raw.entities) || !Array.isArray(raw.collisionEvents)) {
         throw new Error('PLAYWRIGHT_ENGINE_XRAY_CLOCK_MISMATCH');
       }
-      if (raw.engine != null && raw.engine !== engine) {
+      if (raw.engine !== engine) {
         throw new Error('PLAYWRIGHT_ENGINE_XRAY_ENGINE_MISMATCH');
       }
-      if (raw.engineVersion != null && raw.engineVersion !== engineVersion) {
+      if (raw.engineVersion !== engineVersion) {
         throw new Error('PLAYWRIGHT_ENGINE_XRAY_ENGINE_VERSION_MISMATCH');
       }
       const worldDigest = sha256(canonical({
