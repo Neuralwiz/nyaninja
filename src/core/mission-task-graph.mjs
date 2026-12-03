@@ -18,12 +18,13 @@ const deepFreeze = value => {
 };
 
 function boundedJson(value, maxBytes, code) {
-  if (!isRecord(value)) fail(code);
+  if (!isRecord(value) || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) fail(code);
   let serialized;
   try { serialized = JSON.stringify(value); } catch { fail(code); }
   if (typeof serialized !== 'string' || new TextEncoder().encode(serialized).byteLength > maxBytes) fail(code);
   let copy;
   try { copy = JSON.parse(serialized); } catch { fail(code); }
+  if (!isRecord(copy)) fail(code);
   return copy;
 }
 

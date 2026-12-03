@@ -109,3 +109,8 @@ test('compiled task context is deeply immutable', () => {
   const compiled = compile(plan([task('a', { context: { nested: { value: 1 } } })]));
   assert.equal(Object.isFrozen(compiled.tasks[0].context.nested), true);
 });
+
+test('rejects non-plain task context values', () => {
+  const compiledInput = plan([task('a', { context: new Date('2026-01-01T00:00:00.000Z') })]);
+  assert.throws(() => compile(compiledInput), /MISSION_TASK_CONTEXT_INVALID/);
+});

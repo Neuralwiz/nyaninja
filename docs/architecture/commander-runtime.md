@@ -1,12 +1,12 @@
 # Commander Runtime — first execution contract
 
-Status: first pure task-graph kernel implemented in source; Worker/DO integration and durable specialist execution are not yet implemented.
+Status: deterministic task-graph kernel and atomic mission event persistence are implemented and covered by CI. Durable specialist execution, dispatcher integration and user-facing Commander routing remain unimplemented.
 
 ## Ownership
 
 The Commander remains the only user-facing Operator. A mission owns one immutable plan digest, one mission event stream and one authoritative project/policy context. Specialist runs are bounded execution identities, not new Operators and not independent long-term memory or journal owners.
 
-The existing `mission-state.mjs` reducer remains the lifecycle authority. The existing journal and Proof Protocol remain the evidence authority. This task-graph module does not create another mission store, scheduler service, journal or credential vault.
+The existing `mission-state.mjs` reducer remains the lifecycle authority. `durable-object-mission-store.mjs` appends events, allocates sequence/version and updates the projection atomically in the existing per-project `RepairCoordinator` SQLite Durable Object. Idempotency conflicts fail closed. The existing RunJournal and Proof Protocol remain the execution-evidence authority. No second mission engine, scheduler service, journal or credential vault is introduced.
 
 ## Task graph contract
 
