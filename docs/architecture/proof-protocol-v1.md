@@ -49,7 +49,7 @@ The manifest lists every payload except the manifest and detached signature. Unl
 - `finalCapsuleSha256` must equal the final capsule B digest in the candidate proof.
 - `repairEpisodeSha256s` lists the episode digest for each attempt, in attempt order.
 
-The verifier independently checks that each episode payload hashes to its declared `repairEpisodeSha256`, references the correct base capsule, and has a matching `repair_episode` journal receipt. It also checks that the `repair_loop` journal receipt binds the final capsule B digest and that the receipt pointer in the candidate proof matches the journal entry's sequence and hash. The base capsule is reconstructed from final capsule B with the `repairLoop` projection removed and must hash back to A.
+The verifier independently reconstructs capsule A by removing the `repairLoop` projection from capsule B and recomputing its digest; the reconstructed bytes must equal the attempt's stored base capsule. It checks that each episode payload hashes to its declared `repairEpisodeSha256`, references the correct base capsule, and has a matching `repair_episode` journal receipt. It checks the exported journal's entry count and terminal hash, and verifies that the `repair_loop` receipt binds base capsule A in its final attempt and final capsule B in its output. The receipt pointer in the candidate proof must match the journal entry's sequence and hash. The base capsule is reconstructed from final capsule B with the `repairLoop` projection removed and must hash back to A.
 
 The producer exports the full episode payload and journal so a third party can recompute these links. A digest without its payload is insufficient for a complete portable proof.
 
