@@ -35,7 +35,8 @@ export function inspectProofBundle(input, trust = {}) {
   const files = readSafeZip(input);
   const manifestBytes = files.get('bundle.manifest.json');
   const signatureBytes = files.get('bundle.signature');
-  if (!manifestBytes || !signatureBytes) fail('PROOF_BUNDLE_ROOT_FILES_MISSING');
+  if (!manifestBytes) fail('PROOF_BUNDLE_MANIFEST_MISSING');
+  if (!signatureBytes) fail('PROOF_BUNDLE_SIGNATURE_MISSING', 'UNTRUSTED_SIGNATURE');
   const manifest = parseJson(manifestBytes, 'PROOF_BUNDLE_MANIFEST_JSON_INVALID');
   if (manifest.schema !== PROOF_BUNDLE_SCHEMA || typeof manifest.bundleId !== 'string' || !manifest.bundleId ||
       !/^[a-f0-9]{40}$/.test(manifest.sourceCommitSha ?? '') || !Array.isArray(manifest.entries) ||
@@ -180,7 +181,10 @@ export function inspectProofBundle(input, trust = {}) {
 
 export async function readTrustConfig(path) {
   if (!path) fail('PROOF_TRUST_CONFIG_REQUIRED', 'UNTRUSTED_SIGNATURE');
-  const config = parseJson(await readFile(path), 'PROOF_TRUST_CONFIG_INVALID');
+  let bytes;
+  try { bytes = await readFile(path); } catch { fail('PROOF_TRUST_CONFIG_UNAVAILABLE', 'UNTRUSTED_SIGNATURE'); }
+  let config;
+  try { config = JSON.parse(bytes.toString('utf8')); } catch { fail('PROOF_TRUST_CONFIG_INVALID', 'UNTRUSTED_SIGNATURE'); }
   if (config.schema !== 'nyaninja/trust-config/v1' || !config.signatureKeys || typeof config.signatureKeys !== 'object' ||
       !config.evaluators || typeof config.evaluators !== 'object' || !config.verifiers || typeof config.verifiers !== 'object') fail('PROOF_TRUST_CONFIG_INVALID', 'UNTRUSTED_SIGNATURE');
   return config;
