@@ -20,7 +20,8 @@ function summarizeCapsuleCandidate(candidate) {
   const stdout = typeof sandbox?.candidateStdout === 'string' ? sandbox.candidateStdout.slice(-800) : '';
   return {
     id: candidate.id,
-    patchSha256: candidate.patchSha256 ?? null,
+    patchSha256: Array.isArray(candidate.patch) && candidate.patch.length
+      ? sha256(canonicalJson(candidate.patch)) : null,
     eligible: candidate.eligible === true,
     reason: candidate.reason ?? null,
     deniedWrites: (candidate.writeAuthorization?.denied ?? []).map(item => ({
