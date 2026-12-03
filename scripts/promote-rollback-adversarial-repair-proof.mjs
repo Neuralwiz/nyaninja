@@ -36,14 +36,19 @@ async function main() {
       receiptSha256 !== sha256(canonicalJson(receiptBody))) throw new Error('ADVERSARIAL_PROMOTION_PROOF_DIGEST_INVALID');
   if (!verifyExploitCapsule(proof.exploitCapsule) || !verifyChangeCapsule(proof.changeCapsule) ||
       !verifyExploitRepairLink(proof.link) || verification.status !== 'passed' ||
-      verification.sameAttackPassed !== true) throw new Error('ADVERSARIAL_PROMOTION_VERIFICATION_NOT_PASSED');
+      verification.sameAttackPassed !== true || verification.stabilityPassed !== true ||
+      verification.stabilityRuns !== 2 || !/^[a-f0-9]{64}$/.test(verification.stabilitySha256 ?? '')) {
+    throw new Error('ADVERSARIAL_PROMOTION_VERIFICATION_NOT_PASSED');
+  }
   if (verification.proofSha256 !== proofSha256 ||
       verification.sourceCommitSha !== proof.sourceCommitSha ||
       verification.exploitCapsuleSha256 !== proof.exploitCapsule.capsuleSha256 ||
       verification.changeCapsuleSha256 !== proof.changeCapsule.capsuleSha256 ||
       verification.linkSha256 !== proof.link.linkSha256 ||
       verification.candidateSha256 !== proof.candidate.sha256 ||
-      verification.evaluatorSha256 !== proof.evaluator.sha256) {
+      verification.evaluatorSha256 !== proof.evaluator.sha256 ||
+      verification.stabilitySha256 !== proof.link.verification.stabilitySha256 ||
+      proof.link.verification.stabilityPassed !== true || proof.link.verification.stabilityRuns !== 2) {
     throw new Error('ADVERSARIAL_PROMOTION_BINDING_MISMATCH');
   }
   const baselineSha = git(['rev-parse', 'HEAD']);
@@ -105,6 +110,8 @@ async function main() {
     exploitCapsuleSha256: proof.exploitCapsule.capsuleSha256,
     changeCapsuleSha256: proof.changeCapsule.capsuleSha256,
     candidateSha256: proof.candidate.sha256,
+    stabilitySha256: verification.stabilitySha256,
+    stabilityRuns: verification.stabilityRuns,
     candidateCommitSha: promotedSha,
     temporaryRef: ref,
     promotion: 'compare_and_swap_promoted',

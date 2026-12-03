@@ -4,6 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executor.mjs';
+import { createStableRepairExecutor } from '../src/repair/stability-gate.mjs';
 import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { verifyExploitCapsule } from '../src/reality/exploit-capsule.mjs';
 import { ATTACK_ACTIONS, EXPERIMENT_001_REPAIR_EVALUATOR_ID, REGRESSION_TEST_PATH, TARGET_SOURCE_PATH } from '../src/reality/experiment-001-repair-evaluator.mjs';
@@ -53,6 +54,8 @@ async function main() {
       proof.changeCapsule.capsuleSha256 !== proof.link.changeCapsuleSha256 ||
       proof.exploitCapsule.capsuleSha256 !== proof.link.exploitCapsuleSha256 ||
       proof.link.verification.sameAttackPassed !== true ||
+      proof.link.verification.stabilityPassed !== true || proof.link.verification.stabilityRuns !== 2 ||
+      proof.link.verification.stabilitySha256 !== proof.sandbox?.stability?.semanticSha256 ||
       proof.evaluator?.id !== EXPERIMENT_001_REPAIR_EVALUATOR_ID ||
       proof.evaluator.sha256 !== sha256(await readFile(EVALUATOR_PATH))) {
     throw new Error('ADVERSARIAL_PROOF_BINDING_MISMATCH');
@@ -87,7 +90,8 @@ async function main() {
     const testPath = resolve(tempRoot, REGRESSION_TEST_PATH);
     await mkdir(dirname(testPath), { recursive: true });
     await writeFile(testPath, testSource, { encoding: 'utf8', flag: 'wx' });
-    const executor = createBubblewrapRepairExecutor({ evaluatorPath: EVALUATOR_PATH, timeoutMs: 60_000, maxOutputBytes: 256 * 1024 });
+    const baseExecutor = createBubblewrapRepairExecutor({ evaluatorPath: EVALUATOR_PATH, timeoutMs: 60_000, maxOutputBytes: 256 * 1024 });
+    const executor = createStableRepairExecutor(baseExecutor);
     const evaluatorSha256 = proof.evaluator.sha256;
     const evaluation = await executor.evaluate({
       workspacePath: tempRoot,
@@ -105,7 +109,11 @@ async function main() {
         evaluation.sandbox?.testSuite?.passed !== true || evaluation.sandbox?.testSuite?.exitCode !== 0 ||
         evaluation.sandbox?.boundaryProbe?.networkBlocked !== true ||
         evaluation.sandbox?.boundaryProbe?.workspaceReadOnly !== true ||
-        evaluation.sandbox?.boundaryProbe?.hostHidden !== true) {
+        evaluation.sandbox?.boundaryProbe?.hostHidden !== true ||
+        evaluation.sandbox?.stability?.status !== 'passed' ||
+        evaluation.sandbox?.stability?.completedRuns !== 2 ||
+        evaluation.sandbox?.stability?.semanticDigests?.length !== 2 ||
+        evaluation.sandbox?.stability?.semanticDigests?.[0] !== evaluation.sandbox?.stability?.semanticDigests?.[1]) {
       throw new Error('ADVERSARIAL_INDEPENDENT_SANDBOX_VERIFICATION_FAILED');
     }
     const body = {
@@ -124,6 +132,10 @@ async function main() {
       seed: proof.exploitCapsule.attack.seed,
       actionDigest: proof.exploitCapsule.attack.actionDigest,
       sameAttackPassed: true,
+      stabilityPassed: evaluation.sandbox.stability.status === 'passed',
+      stabilityRuns: evaluation.sandbox.stability.completedRuns,
+      stabilitySha256: evaluation.sandbox.stability.semanticSha256,
+      stabilitySemanticDigests: evaluation.sandbox.stability.semanticDigests,
       status: 'passed',
       environment: executor.environment,
       sandbox: evaluation.sandbox,
@@ -139,6 +151,9 @@ async function main() {
       changeCapsuleSha256: receipt.changeCapsuleSha256,
       candidateSha256: receipt.candidateSha256,
       sameAttackPassed: receipt.sameAttackPassed,
+      stabilityPassed: receipt.stabilityPassed,
+      stabilityRuns: receipt.stabilityRuns,
+      stabilitySha256: receipt.stabilitySha256,
       holdout: evaluation.sandbox.holdoutPassed + '/' + evaluation.sandbox.holdoutTotal,
       projectTestSuite: evaluation.sandbox.testSuite,
       networkBlocked: evaluation.sandbox.boundaryProbe.networkBlocked,
