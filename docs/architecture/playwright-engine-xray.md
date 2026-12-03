@@ -16,9 +16,9 @@ The fixture's known collision case deliberately moves the player collider into a
 
 ## Evidence binding
 
-Each capture timeline row can carry an `engineXray` reference containing the exact tick, timestamp, snapshot digest and overlay digest. The capture verifier rejects mismatched clocks or malformed digests. The existing Evidence Ledger receives typed references for each X-Ray snapshot and overlay alongside frame, input, gate and timeline references.
+Each capture timeline row can carry an `engineXray` reference containing the exact tick, timestamp, snapshot digest and overlay digest, plus a `frameArtifact` reference containing the PNG digest and byte length for that same tick. The capture verifier rejects mismatched clocks or malformed digests. The browser proof persists the actual PNG frames under `artifacts/browser-game/runtime-capture/`, re-reads them and verifies their digests before upload. The existing Evidence Ledger receives typed references for each X-Ray snapshot, overlay and PNG alongside raw frame, input, gate and timeline references.
 
-The timeline digest binds these references into the capture evidence digest. Ledger references are content digests; a production artifact store must retain the full snapshot/overlay payloads for later retrieval.
+The timeline digest binds these references into the capture evidence digest. The CI proof artifact retains the PNG bytes and the selected X-Ray snapshot/overlay payload. This is a reproducible CI artifact, not yet a durable production artifact store or retention service.
 
 ## Trust boundary
 
