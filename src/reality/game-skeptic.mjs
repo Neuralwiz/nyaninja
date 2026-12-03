@@ -4,7 +4,9 @@ export const GAME_SKEPTIC_SCHEMA = 'nyaninja/game-skeptic-proof/v1';
 export const GAME_SKEPTIC_MUTATION = 'input_capture_block';
 const SHA256 = /^[a-f0-9]{64}$/;
 const DEVICES = Object.freeze(['desktop', 'mobile']);
-const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const canonical = value => Array.isArray(value) ? '[' + value.map(canonical).join(',') + ']' :
+  value && typeof value === 'object' ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}' : JSON.stringify(value);
+const digest = value => createHash('sha256').update(canonical(value)).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const notRun = (reason, identity = {}) => ({
   schema: GAME_SKEPTIC_SCHEMA,
@@ -82,6 +84,7 @@ export function evaluateGameSkeptic({
     },
     genuine,
     adversarial,
+    evidence: { checks: structuredClone(checks), mutants: structuredClone(mutants) },
     evidenceDigest: digest({ checks, mutants })
   };
   return Object.freeze(body);
@@ -94,11 +97,20 @@ export function verifyGameSkepticProof(proof, expected = {}) {
       proof.sourceDigest !== expected.sourceDigest ||
       proof.artifactSha256 !== expected.artifactSha256 ||
       !SHA256.test(proof.evidenceDigest ?? '') ||
-      !Array.isArray(proof.genuine) || !Array.isArray(proof.adversarial) ||
-      proof.genuine.length !== DEVICES.length || proof.adversarial.length !== DEVICES.length ||
-      proof.genuine.some(row => row.status !== 'passed') ||
-      proof.adversarial.some(row => row.status !== 'passed')) return false;
-  return true;
+      !isRecord(proof.evidence) ||
+      digest(proof.evidence) !== proof.evidenceDigest) return false;
+  const recomputed = evaluateGameSkeptic({
+    runId: proof.runId,
+    sourceDigest: proof.sourceDigest,
+    artifactSha256: proof.artifactSha256,
+    checks: proof.evidence.checks,
+    mutants: proof.evidence.mutants,
+    minInputEffect: proof.contract?.minInputEffect
+  });
+  return recomputed.status === 'passed' &&
+    canonical(recomputed.genuine) === canonical(proof.genuine) &&
+    canonical(recomputed.adversarial) === canonical(proof.adversarial) &&
+    canonical(recomputed.contract) === canonical(proof.contract);
 }
 
 /** Legacy V1 judgement is intentionally weaker and exists only as ratchet baseline. */
