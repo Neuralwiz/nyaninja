@@ -48,3 +48,24 @@ runRepairAgentLoop wraps the existing runRepairAgent callback; it does not creat
 This bridge is an evidence judge, not a browser runner. The trusted Browser Run adapter must produce the raw replay and negative-control measurements; the bridge never fabricates them. Missing evidence, including `planned_not_run`, returns `not_run` and cannot produce a ratchet capsule or an eligible-for-review result. A successful result is only `eligible_for_tcb_review`, not an automatic verifier promotion.
 
 The bridge contract and its fail-closed cases are covered by `test/game-skeptic-ratchet-bridge.test.mjs`. The current deterministic Experiment 001 arena repair remains a separate proof path; it is not misrepresented as a browser-game proof.
+
+## Live execution feedback and cancellation
+
+runRepairAgent and runRepairAgentLoop accept an optional synchronous, best-effort onEvent(event) callback. It is an observation channel, not a second state store or authority. Events carry an ISO timestamp and bounded identifiers/statuses; they do not expose source contents, prompts, credentials or raw logs.
+
+The current event vocabulary includes:
+
+- repair.snapshot_started / repair.snapshot_ready
+- repair.model_started / repair.model_completed
+- repair.attempt_started / repair.attempt_completed / repair.attempt_failed
+- repair.candidate_started / repair.candidate_rejected / repair.candidate_skipped / repair.candidate_finished
+- repair.evaluation_started / repair.evaluation_completed
+- repair.baseline_diagnostic_started / repair.baseline_diagnostic_completed
+- repair.selection_completed / repair.capsule_started / repair.completed
+- repair.retry_scheduled / repair.retry_stopped / repair.cancelled / repair.loop_completed
+
+Callbacks must return quickly; they should enqueue a status update to the caller's existing stream/journal rather than perform blocking work. A callback exception is isolated and cannot change the repair decision. The loop forwards events from the underlying repair attempt and adds the attempt number.
+
+Cancellation is terminal: an already-aborted signal or an abort observed by the repair attempt produces repair_loop_cancelled and is never treated as a failed candidate or automatically retried. Executors must honor the supplied AbortSignal; if a provider or executor cannot confirm that a side effect stopped, the outcome remains unknown and requires reconciliation.
+
+**Integration boundary:** this event hook makes the repair engine observable wherever it is invoked, but it does not itself connect the game generator to the repair engine or create a deployed SSE stream. The current chat tool registry still exposes web search only; a real project/game workspace adapter, sandboxed game build/runtime adapter and Operator dispatch path remain required before this is a customer-facing autonomous game-generation loop.
