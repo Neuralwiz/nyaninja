@@ -1,13 +1,8 @@
 name: Bounded adversarial model repair proof (discrete arena)
 
 on:
-  # One bounded rerun for the improved capsule-to-repair prompt; return to manual-only after proof.
+  # Expensive model/sandbox proof is opt-in; ordinary pushes use the fast CI workflow.
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/adversarial-repair-proof.yml'
-      - 'src/reality/repair-from-exploit.mjs'
 
 permissions:
   contents: read
