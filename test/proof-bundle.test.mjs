@@ -122,7 +122,7 @@ function makeBundle({ trustedEvaluator = true } = {}) {
     replay: {
       exploit: { reproduced: true, baselineSha256: candidate.baseline.sha256, evaluation: rejectedReplay },
       candidateRuns: [passingReplay, passingReplay],
-      regressionMutant: { rejected: true, sourceSha256: sha256('regression mutant'), evaluation: rejectedReplay }
+      regressionMutant: { rejected: true, sourceSha256: candidate.baseline.sha256, evaluation: rejectedReplay }
     }
   };
   const verification = { ...verificationBody, receiptSha256: sha256(canonicalJson(verificationBody)) };
