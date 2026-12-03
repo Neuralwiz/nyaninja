@@ -936,7 +936,7 @@ export async function handleRepairControlRequest(request, env) {
       return response(200, { ok: true, mission, events });
     }
 
-    const workspaceSnapshotAction = /^\\/v1\\/projects\\/[^/]+\\/runner\\/jobs\\/([^/]+)\\/workspace-snapshot$/.exec(url.pathname);
+    const workspaceSnapshotAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/workspace-snapshot$/.exec(url.pathname);
     if (workspaceSnapshotAction && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
       const runnerId = requireMappedCredential(request, credentialMaps.runners, 'x-runner-id', 'RUNNER');
