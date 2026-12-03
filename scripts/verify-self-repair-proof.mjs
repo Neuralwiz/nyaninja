@@ -467,7 +467,8 @@ async function main() {
     verifierJobId: process.env.GITHUB_JOB ?? 'local-independent-verifier',
     workflowRunId: process.env.GITHUB_RUN_ID ?? null
   };
-  const receipt = { ...receiptBody, receiptSha256: sha256(canonicalJson(receiptBody)) };
+  const portableReceiptBody = JSON.parse(JSON.stringify(receiptBody));
+  const receipt = { ...portableReceiptBody, receiptSha256: sha256(canonicalJson(portableReceiptBody)) };
   await mkdir(dirname(OUTPUT), { recursive: true });
   await writeFile(OUTPUT, JSON.stringify(receipt, null, 2) + '\n', 'utf8');
   process.stdout.write(JSON.stringify({
