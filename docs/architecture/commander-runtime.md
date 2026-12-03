@@ -33,9 +33,22 @@ Independent ready tasks can be selected concurrently up to the plan's configured
 
 The existing per-project SQLite Durable Object now provides atomic mission event append, sequence/version allocation, idempotency conflict detection and projection updates through `durable-object-mission-store.mjs`. The authenticated Worker currently exposes mission creation, message append and mission/event reads. This is a code-level integration; deployment and live Commander use are not yet proven.
 
+## Agent-loop idempotency on the same Durable Object
+
+The project runtime now injects a remote idempotency adapter backed by the same per-project SQLite Durable Object as the mission store and RunJournal:
+
+- A tool call is atomically reserved with an execution ID and bounded lease before the side effect starts.
+- A duplicate arriving while the lease is live is recorded as `in_progress`; it cannot steal the lease or execute the tool again.
+- A completed record is reported as `duplicate` on resume; the tool is not executed again.
+- A stale `started` record whose lease expired is atomically changed to `unknown`. The system does not guess whether the side effect happened and does not replay it.
+- Updates are bound to the original execution ID, terminal state cannot be downgraded, and records are size-bounded.
+- The journal remains the evidence chain; the idempotency store is execution coordination state, not a second journal or proof registry.
+
+The local/default `createNyaNinjaRuntime` still uses memory idempotency unless a store is supplied. The project-scoped `createProjectNyaNinjaRuntime` requires the coordinator's durable idempotency methods and fails closed if they are unavailable.
+
 ## Deliberate non-claims
 
-Durable task leases, task-state transitions, worker spawning, pause/resume/cancel propagation, restart recovery, cost reservation, specialist model invocation and browser/GitHub/Cloudflare task adapters are not implemented. `deriveTaskReadiness()` and `selectReadyTasks()` remain pure decision functions, not a dispatcher.
+Durable mission-task leases, task-state transitions, worker spawning, pause/resume/cancel propagation, full mission restart recovery, cost reservation, specialist model invocation and browser/GitHub/Cloudflare task adapters are not implemented. Tool-call idempotency is durable in the project runtime, but this is not yet a Commander dispatcher. `deriveTaskReadiness()` and `selectReadyTasks()` remain pure decision functions, not a dispatcher.
 
 ## Plan-commit security gate
 
@@ -54,4 +67,4 @@ This closes the plan-commit integrity gap. It does **not** implement task dispat
 
 ## Next integration gate
 
-Bind the agent loop's tool idempotency store to the existing per-project Durable Object, with atomic create/update and explicit recovery of `started` records to `unknown`/reconciliation after process loss. Then add bounded dispatch only after every task transition can be tied to the committed plan digest, capability version, mission sequence, idempotency key and run identity. Restart recovery must reconcile every task left running/unknown; it must not replay side effects merely because a lease expired.
+Connect task execution state to the existing mission event stream and add bounded leases/dispatch only after every task transition is tied to the committed plan digest, capability version, mission sequence, idempotency key and run identity. Add crash-recovery reconciliation for mission/task states as well as tool-call state. An expired task lease must enter `needs_reconciliation`; it must never be treated as permission to repeat a side effect. Then validate the full Worker → project DO → agent runtime → Bubblewrap runner → independent verifier path in a deployed environment.
