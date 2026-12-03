@@ -25,7 +25,7 @@ const executor = createBubblewrapRepairExecutor({
 const supportedKinds = (process.env.NYANINJA_RUNNER_SUPPORTED_KINDS || 'source-repair').split(',').map(value => value.trim()).filter(Boolean);
 const once = process.argv.includes('--once') || process.env.NYANINJA_RUNNER_ONCE === '1';
 
-const outcomes = await runRunnerLoop({
+const summary = await runRunnerLoop({
   config: {
     baseUrl: process.env.NYANINJA_RUNNER_API_URL,
     projectId: process.env.NYANINJA_PROJECT_ID,
@@ -41,4 +41,4 @@ const outcomes = await runRunnerLoop({
   once,
   onOutcome: outcome => process.stdout.write(JSON.stringify(outcome) + '\n')
 });
-if (outcomes.some(outcome => outcome.status === 'error')) process.exitCode = 1;
+if (summary.hadError) process.exitCode = 1;

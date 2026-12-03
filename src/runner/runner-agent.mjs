@@ -143,20 +143,23 @@ export async function runRunnerLoop(options = {}) {
     fail('RUNNER_AGENT_POLL_INTERVAL_INVALID');
   }
   const signal = options.signal;
-  const outcomes = [];
+  let processed = 0;
+  let lastOutcome = null;
+  let hadError = false;
   while (!signal?.aborted) {
+    let outcome;
     try {
-      const outcome = await runRunnerOnce(options);
-      outcomes.push(outcome);
-      if (typeof options.onOutcome === 'function') await options.onOutcome(outcome);
+      outcome = await runRunnerOnce(options);
     } catch (error) {
-      const outcome = Object.freeze({ status: 'error', error: String(error?.message ?? error) });
-      outcomes.push(outcome);
-      if (typeof options.onOutcome === 'function') await options.onOutcome(outcome);
+      outcome = Object.freeze({ status: 'error', error: String(error?.message ?? error) });
     }
+    processed++;
+    lastOutcome = outcome;
+    if (outcome.status === 'error') hadError = true;
+    if (typeof options.onOutcome === 'function') await options.onOutcome(outcome);
     if (options.once === true) break;
     try { await delay(pollIntervalMs, undefined, { signal }); }
     catch (error) { if (error?.name !== 'AbortError') throw error; }
   }
-  return outcomes;
+  return Object.freeze({ processed, lastOutcome, hadError });
 }

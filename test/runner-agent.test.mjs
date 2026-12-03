@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { runRunnerOnce } from '../src/runner/runner-agent.mjs';
+import { runRunnerOnce, runRunnerLoop } from '../src/runner/runner-agent.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const snapshot = {
@@ -99,4 +99,23 @@ test('runner reports idle without materializing a workspace when no job is queue
   assert.equal(outcome.status, 'idle');
   assert.equal(state.calls.length, 1);
   assert.deepEqual(state.cleaned, []);
+});
+
+test('long-running poll loop returns bounded summary instead of retaining every outcome', async () => {
+  const state = setup();
+  state.fetchImpl = async (url, init) => {
+    state.calls.push({ path: new URL(url).pathname, headers: init.headers, body: JSON.parse(init.body) });
+    return new Response(JSON.stringify({ ok: true, claim: null }), { status: 200 });
+  };
+  const seen = [];
+  const summary = await runRunnerLoop({
+    config: state.config,
+    fetchImpl: state.fetchImpl,
+    executeCommand: state.executeCommand,
+    materialize: state.materialize,
+    once: true,
+    onOutcome: outcome => seen.push(outcome.status)
+  });
+  assert.deepEqual(summary, { processed: 1, lastOutcome: { status: 'idle' }, hadError: false });
+  assert.deepEqual(seen, ['idle']);
 });
