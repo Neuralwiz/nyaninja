@@ -224,6 +224,7 @@ export async function runRepairAgent({
   const tempRoot = await mkdtemp(join(tmpdir(), 'nyaninja-agent-'));
   const results = [];
   const candidateIds = new Set();
+  const evaluatedPatchDigests = new Map();
   try {
     for (const candidate of candidates) {
       if (signal?.aborted) throw new Error('REPAIR_AGENT_ABORTED');
@@ -240,6 +241,35 @@ export async function runRepairAgent({
         });
         continue;
       }
+
+      // Identical exact-edit patches cannot provide independent evidence.
+      // Keep the duplicate in the capsule, but do not spend another sandbox run.
+      const patch = applied.edits.map(edit => ({
+        path: edit.path, expectedSha256: edit.expectedSha256, find: edit.find, replace: edit.replace
+      }));
+      const patchSha256 = sha256(canonicalJson(patch));
+      const duplicateOf = evaluatedPatchDigests.get(patchSha256);
+      if (duplicateOf) {
+        results.push({
+          id,
+          hypothesis: String(candidate?.hypothesis ?? ''),
+          patch,
+          patchSha256,
+          files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
+          writeAuthorization: applied.authorization,
+          evaluation: {
+            status: 'not_run', exitCode: null, testsPassed: false,
+            evaluatorSha256: null, evaluatorTrusted: false,
+            artifactDigest: null, logsDigest: null, sandbox: null,
+            errorCode: 'DUPLICATE_PATCH'
+          },
+          eligible: false,
+          reason: 'DUPLICATE_PATCH',
+          duplicateOf
+        });
+        continue;
+      }
+      evaluatedPatchDigests.set(patchSha256, id);
 
       const workspace = join(tempRoot, id);
       for (const file of applied.files) {
@@ -272,9 +302,8 @@ export async function runRepairAgent({
       results.push({
         id,
         hypothesis: String(candidate?.hypothesis ?? ''),
-        patch: applied.edits.map(edit => ({
-          path: edit.path, expectedSha256: edit.expectedSha256, find: edit.find, replace: edit.replace
-        })),
+        patch,
+        patchSha256,
         files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
         writeAuthorization: applied.authorization,
         evaluation: {
