@@ -14,7 +14,9 @@ export function signProofBundleArchive(archive, { keyId, privateKey } = {}) {
   if (!manifestBytes) throw new Error('PROOF_BUNDLE_MANIFEST_MISSING');
   let manifest;
   try { manifest = JSON.parse(manifestBytes.toString('utf8')); } catch { throw new Error('PROOF_BUNDLE_MANIFEST_JSON_INVALID'); }
-  if (manifest.schema !== PROOF_BUNDLE_SCHEMA || !Array.isArray(manifest.entries)) throw new Error('PROOF_BUNDLE_MANIFEST_INVALID');
+  if (manifest.schema !== PROOF_BUNDLE_SCHEMA || !Array.isArray(manifest.entries) || !/^[a-f0-9]{64}$/.test(manifest.rootSha256 ?? '')) throw new Error('PROOF_BUNDLE_MANIFEST_INVALID');
+  const { rootSha256: unsignedRootSha256, ...unsignedManifestBody } = manifest;
+  if (sha256(canonicalJson(unsignedManifestBody)) !== unsignedRootSha256) throw new Error('PROOF_BUNDLE_ROOT_DIGEST_INVALID');
   const listed = new Set();
   for (const entry of manifest.entries) {
     if (!entry || typeof entry.path !== 'string' || listed.has(entry.path) || !Number.isSafeInteger(entry.size) || !/^[a-f0-9]{64}$/.test(entry.sha256 ?? '')) throw new Error('PROOF_BUNDLE_ENTRY_INVALID');
