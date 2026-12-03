@@ -127,16 +127,19 @@ function motionBetween(previous, current, width, height, searchRadius = 2) {
  */
 export function analyzeVideoFrames({
   frames, maxAnalysisWidth = 64, maxAnalysisHeight = 48, sceneCutThreshold = 0.35,
-  changedPixelThreshold = 0.6
+  changedPixelThreshold = 0.6, maxTotalBytes = 256 * 1024 * 1024
 } = {}) {
   if (!Array.isArray(frames) || frames.length < 2 || frames.length > 2000 ||
       !Number.isInteger(maxAnalysisWidth) || maxAnalysisWidth < 12 ||
       !Number.isInteger(maxAnalysisHeight) || maxAnalysisHeight < 12 ||
       !finite(sceneCutThreshold) || sceneCutThreshold <= 0 || sceneCutThreshold > 1 ||
-      !finite(changedPixelThreshold) || changedPixelThreshold <= 0 || changedPixelThreshold > 1) {
+      !finite(changedPixelThreshold) || changedPixelThreshold <= 0 || changedPixelThreshold > 1 ||
+      !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 4) {
     throw new Error('VIDEO_ANALYSIS_INPUT_INVALID');
   }
   frames.forEach(validateFrame);
+  const totalBytes = frames.reduce((total, frame) => total + frame.data.byteLength, 0);
+  if (totalBytes > maxTotalBytes) throw new Error('VIDEO_ANALYSIS_BYTE_BUDGET_EXCEEDED');
   const width = frames[0].width, height = frames[0].height;
   if (frames.some(frame => frame.width !== width || frame.height !== height)) throw new Error('VIDEO_FRAME_DIMENSIONS_MISMATCH');
   for (let i = 1; i < frames.length; i++) {
