@@ -283,7 +283,10 @@ $("#commandForm").addEventListener("submit",async e=>{
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onDone:meta=>{
     if(typeof meta.answer==="string")body.textContent=meta.answer;
-    assistant._status.remove();assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
+    const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
+    assistant._status.dataset.tone=terminalTone;
+    assistant._status.textContent=meta.status==="completed"?"SVAR KLART":meta.status==="completed_with_caveat"?"SVAR MED FÖRBEHÅLL":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET":meta.status==="blocked"?"STOPPAT · POLICY": "KÖRNINGEN MISSLYCKADES";
+    assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
     if(Array.isArray(meta.sources)&&meta.sources.length){
      const links=document.createElement("div");links.className="chat-sources";
      for(const source of meta.sources){const url=new URL(source.url);if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
