@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createVideoSamplingPlan, analyzeVideoFrames, createVideoFinding } from '../src/reality/video-analysis.mjs';
+import { createVideoSamplingPlan, analyzeVideoFrames, createVideoFinding, appendVideoAnalysisEvidence } from '../src/reality/video-analysis.mjs';
+import { createEvidenceLedger, verifyEvidenceJournal } from '../src/core/evidence-ledger.mjs';
+import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 
 function frame(timestampMs, pixelFn, width = 48, height = 36) {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -57,4 +59,32 @@ test('findings distinguish measured observation from model interpretation and ci
   const hypothesis = createVideoFinding({ code: 'BOSS_PHASE', observation: 'Visual change detected', interpretation: 'May indicate a phase transition', frameIndices: [1], analysis });
   assert.equal(hypothesis.epistemicStatus, 'model_hypothesis');
   assert.throws(() => createVideoFinding({ code: 'BAD', observation: 'x', frameIndices: [9], analysis }), /VIDEO_FINDING_INPUT_INVALID/);
+});
+
+
+test('video analysis appends digest-linked observation to the existing evidence ledger', async () => {
+  const analysis = analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), frame(100, () => [255,255,255])] });
+  const journal = new RunJournal({ runId: 'video-run-1', store: memoryJournalStore() });
+  const ledger = createEvidenceLedger({ journal });
+  const appended = await appendVideoAnalysisEvidence({
+    ledger, runId: 'video-run-1', projectId: 'game-project-1',
+    mediaDigest: 'c'.repeat(64), environmentDigest: 'd'.repeat(64), analysis
+  });
+  assert.equal(appended.evidence.kind, 'observation');
+  assert.equal(appended.evidence.subject.id, analysis.evidenceSha256);
+  assert.equal(appended.evidence.digests.artifact, 'c'.repeat(64));
+  assert.equal(appended.evidence.references[0].digest, analysis.evidenceSha256);
+  const verified = await verifyEvidenceJournal(journal);
+  assert.equal(verified.integrity, 'verified');
+  assert.equal(verified.entriesChecked, 1);
+});
+
+test('ledger integration rejects unbound or malformed video artifacts', async () => {
+  const journal = new RunJournal({ runId: 'video-run-2', store: memoryJournalStore() });
+  const ledger = createEvidenceLedger({ journal });
+  await assert.rejects(() => appendVideoAnalysisEvidence({
+    ledger, runId: 'video-run-2', projectId: 'game-project-1',
+    mediaDigest: 'not-a-digest', analysis: {}
+  }), /VIDEO_EVIDENCE_LEDGER_INPUT_INVALID/);
+  assert.equal(journal.entries.length, 0);
 });
