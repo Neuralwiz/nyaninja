@@ -94,8 +94,8 @@ export async function materializeWorkspaceSnapshot(snapshot, { parentDirectory =
         fail('RUNNER_SNAPSHOT_PATH_ESCAPE');
       }
       const directory = dirname(absolute);
-      await mkdir(directory, { recursive: true, mode: 0o700 });
-      const handle = await open(absolute, 'wx', 0o600);
+      await mkdir(directory, { recursive: true, mode: 0o755 });
+      const handle = await open(absolute, 'wx', 0o644);
       try {
         await handle.writeFile(file.content, 'utf8');
         await handle.sync();
