@@ -13,7 +13,7 @@ The repository now includes a Worker-backed xAI chat path, optional web search a
 - Chat SSE events carry monotonic per-response sequence IDs and timestamps. The client rejects gaps; this is stream-integrity detection, not durable replay or reconnect/resume.
 - Answer claims are checked against successful workspace mutation receipts. A file-write receipt does not prove a build, runtime, gameplay test, repair, verification or deployment.
 
-Important boundaries: browser history is not a durable Mission conversation; Mission Store routes are not yet the lifecycle owner of chat runs; the preview bridge runs inside project content and is diagnostic rather than trusted verification evidence; preview access is not yet a complete authenticated multi-user project boundary; and arbitrary chat projects still have no connected general build runner or Playwright gameplay runner. Do not store secrets in project files or treat a preview screenshot as a proof receipt.
+Important boundaries: chat turns now create or continue a Mission and persist the initial goal plus user follow-up messages, but assistant transcript, per-run lifecycle, plan/task execution and tool receipts are not yet fully projected into Mission events. Browser chat history remains in memory. The preview bridge runs inside project content and is diagnostic rather than trusted verification evidence; preview access is not yet a complete authenticated multi-user project boundary; and arbitrary chat projects still have no connected general build runner or Playwright gameplay runner. Do not store secrets in project files or treat a preview screenshot as a proof receipt.
 
 ## Agent-loop foundation (implemented)
 
