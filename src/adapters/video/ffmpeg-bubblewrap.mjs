@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { constants as fsConstants } from 'node:fs';
+import { open, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import {
@@ -191,17 +192,27 @@ export function createBubblewrapFfmpegDecoder({
       if (!Number.isFinite(startMs) || startMs < 0 || !Number.isFinite(durationMs) ||
           durationMs <= 0 || durationMs > MAX_DURATION_MS) throw new Error('VIDEO_DECODER_WINDOW_INVALID');
       const absoluteSource = resolve(sourcePath);
-      const sourceStat = await lstat(absoluteSource);
-      if (!sourceStat.isFile() || sourceStat.isSymbolicLink() || sourceStat.size < 1 ||
-          sourceStat.size > limits.maxInputBytes) throw new Error('VIDEO_DECODER_SOURCE_LIMIT_INVALID');
-
-      const directory = await mkdtemp(join(tmpdir(), 'nyaninja-video-'));
+      let sourceHandle;
       try {
-        const inputPath = join(directory, 'source.media');
-        const sourceBytes = await readFile(absoluteSource);
+        // Inspect and read the same opened inode; O_NOFOLLOW prevents a
+        // regular-file-to-symlink swap between validation and content read.
+        sourceHandle = await open(absoluteSource, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+      } catch (error) {
+        if (error?.code === 'ELOOP') throw new Error('VIDEO_DECODER_SOURCE_LIMIT_INVALID');
+        throw error;
+      }
+      try {
+        const sourceStat = await sourceHandle.stat();
+        if (!sourceStat.isFile() || sourceStat.size < 1 ||
+            sourceStat.size > limits.maxInputBytes) throw new Error('VIDEO_DECODER_SOURCE_LIMIT_INVALID');
+        const sourceBytes = await sourceHandle.readFile();
         if (sourceBytes.length !== sourceStat.size || sha256(sourceBytes) !== sourceDigest) {
           throw new Error('VIDEO_DECODER_SOURCE_DIGEST_MISMATCH');
         }
+
+        const directory = await mkdtemp(join(tmpdir(), 'nyaninja-video-'));
+        try {
+          const inputPath = join(directory, 'source.media');
         await writeFile(inputPath, sourceBytes, { flag: 'wx', mode: 0o400 });
         const args = buildBubblewrapFfmpegArgs({
           inputPath, fps, maxFrames, width, height, startMs, durationMs
@@ -246,8 +257,11 @@ export function createBubblewrapFfmpegDecoder({
             hostFallback: false
           })
         });
+        } finally {
+          await rm(directory, { recursive: true, force: true });
+        }
       } finally {
-        await rm(directory, { recursive: true, force: true });
+        await sourceHandle.close();
       }
     }
   });
