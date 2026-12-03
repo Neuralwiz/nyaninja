@@ -87,7 +87,7 @@ test('chat answer policy never claims no files changed after a successful write 
 test('public health is minimal and does not initialize a project coordinator', async () => {
   calls.length = 0;
   const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example/health'), env));
-  assert.deepEqual(result, { status: 200, body: { ok: true, service: 'nyaninja-repair-control' } });
+  assert.deepEqual(result, { status: 200, body: { ok: true, service: 'nyaninja-repair-control', version: null } });
   assert.equal(calls.length, 0);
 });
 
