@@ -244,7 +244,7 @@ function chatAnswerPolicy() {
 async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit }) {
   const projectId = 'chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24);
   const runId = 'chat-' + randomUUID();
-  const durableJournalReady = typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY);
+  const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
   const runtime = durableJournalReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: coordinator(env, projectId) })
     : createNyaNinjaRuntime({ runId });
@@ -342,7 +342,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, persistence: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY) ? 'durable' : 'ephemeral', sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         send('error', { error: error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
@@ -555,6 +555,6 @@ export function publicRepairControlEnvironment(env) {
     VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
     XAI_API_KEY: env.XAI_API_KEY,
-    RUNNER_RECEIPT_SIGNING_KEY: env.RUNNER_RECEIPT_SIGNING_KEY
+    RECEIPT_SIGNING_KEY_CONFIGURED: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY)
   });
 }
