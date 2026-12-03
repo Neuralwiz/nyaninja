@@ -23,6 +23,15 @@ Important boundaries: durable chat now creates/continues a Mission, persists use
 - Runner results must echo the exact workspace manifest digest. The signed runner receipt binds that digest alongside the repository commit and evaluator digest. A different project revision cannot be reported as the input that was executed.
 - Snapshot transfer is bounded to 4 MiB and uses the existing immutable workspace blobs and existing per-project Durable Object; no second project store or job queue was introduced.
 
+## Verified runner workspace materialization (implemented utility)
+
+- `src/runner/workspace-snapshot.mjs` validates the snapshot schema, deterministic manifest digest and snapshot ID before creating any files.
+- Every file is checked against its declared UTF-8 byte length and SHA-256. Paths are normalized; traversal, sensitive paths, duplicate paths and case-folding collisions are rejected.
+- Files are created exclusively in a fresh private temporary directory with restrictive permissions. Symlinks and special files are rejected during the post-write inventory check; partial workspaces are removed on failure.
+- The returned handle exposes the pinned snapshot identity and an explicit cleanup method. The caller must invoke cleanup in a `finally` block.
+
+This is a tested materialization primitive, not yet a running remote runner: no build command is executed by this utility, and the Bubblewrap runner process is not yet connected to the snapshot endpoint. It must not be reported as a successful build or gameplay verification.
+
 This closes the durable project-revision handoff contract, not the full execution loop. A production runner still has to materialize these files into its isolated workspace, execute the declared task/evaluator, produce artifact/log digests, and submit the result. A successful snapshot fetch is not a build, gameplay test, independent verification or deployment.
 
 ## Agent-loop foundation (implemented)
