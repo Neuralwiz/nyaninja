@@ -82,10 +82,51 @@ test('evidence MAC also binds the signing key identifier', async () => {
   assert.equal(verifyEvidenceEntry(changed, { verificationKey: key }).valid, false);
 });
 
-test('evidence references are bounded at 64 entries', async () => {
+test('evidence references are bounded at the journal-safe 40 entries', async () => {
   const log = makeJournal();
   const ledger = createEvidenceLedger({ journal: log, signingKey: key, keyId: 'test-key-v1' });
-  const references = Array.from({ length: 65 }, (_, index) => ({ kind: 'trace', id: 'trace-' + index }));
+  const references = Array.from({ length: 41 }, (_, index) => ({ kind: 'trace', id: 'trace-' + index }));
   await assert.rejects(() => ledger.append({ ...base, references }), /EVIDENCE_REFERENCES_INVALID/);
   assert.equal(log.entries.length, 0);
+});
+
+test('40 signed evidence references survive journal storage and verification', async () => {
+  const log = makeJournal();
+  const ledger = createEvidenceLedger({ journal: log, signingKey: key, keyId: 'test-key-v1' });
+  const references = Array.from({ length: 40 }, (_, index) => ({ kind: 'trace', id: 'trace-' + index }));
+  await ledger.append({ ...base, references });
+  assert.equal(log.entries[0].input.evidence.references.length, 40);
+  assert.equal((await verifyEvidenceJournal(log, { verificationKey: key, expectedKeyId: 'test-key-v1' })).valid, true);
+});
+
+test('unsigned evidence is rejected when a verification key or expected key id is required', async () => {
+  const log = makeJournal();
+  await createEvidenceLedger({ journal: log }).append(base);
+  const entry = log.entries.find(item => item.kind === 'evidence');
+  assert.equal(verifyEvidenceEntry(entry, { verificationKey: key }).reason, 'EVIDENCE_SIGNATURE_REQUIRED');
+  assert.equal(verifyEvidenceEntry(entry, { expectedKeyId: 'test-key-v1' }).reason, 'EVIDENCE_SIGNATURE_REQUIRED');
+  assert.equal(verifyEvidenceEntry(entry).valid, true);
+});
+
+test('journal rejects signed evidence that would be truncated even when appended directly', async () => {
+  const log = makeJournal();
+  const evidence = {
+    schema: 'nyaninja/evidence/v1',
+    evidenceId: 'ev_direct',
+    references: Array.from({ length: 41 }, (_, index) => ({ kind: 'trace', id: 'trace-' + index }))
+  };
+  await assert.rejects(() => log.append({
+    kind: 'evidence',
+    name: 'test',
+    status: 'passed',
+    input: { evidence },
+    output: { signature: { algorithm: 'HMAC-SHA256', keyId: 'test-key-v1', value: 'a'.repeat(64) } }
+  }), /JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE/);
+  assert.equal(log.entries.length, 0);
+});
+
+test('canonical journal JSON omits undefined object keys like JSON serialization', async () => {
+  const { canonicalJson } = await import('../src/core/journal.mjs');
+  assert.equal(canonicalJson({ a: undefined, b: 1 }), '{"b":1}');
+  assert.equal(canonicalJson({ b: 1 }), '{"b":1}');
 });
