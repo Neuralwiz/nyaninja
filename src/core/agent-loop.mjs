@@ -161,7 +161,23 @@ export async function runAgent({
      kind:'tool',name:tool.name,status:priorReceiptStatus,input:call.arguments,
      output:{idempotencyKey:key,priorStatus:prior.status,recoveryReason:prior.recoveryReason??null}
     });
-    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:receipt.status,receipt:receipt.id})}); emit({type:'agent.tool_reused',name:tool.name,status:receipt.status}); continue;
+    // A previous execution may have committed its side effect immediately before
+    // the Worker was evicted. Replay its stored result to the model, never the action.
+    let replayContent=bounded({status:receipt.status,receipt:receipt.id});
+    if(prior.status==='completed'&&prior.output!==undefined) {
+     replayContent=bounded({output:prior.output,receipt:receipt.id,replayed:true});
+     try {
+      if(typeof tool.toModelOutput==='function') {
+       const transformed=tool.toModelOutput({output:prior.output,receipt,replayed:true});
+       if(transformed!==undefined)replayContent=transformed;
+      }
+     } catch {
+      replayContent=bounded({output:prior.output,receipt:receipt.id,replayed:true,modelOutput:'TRANSFORM_FAILED'});
+     }
+    }
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:replayContent});
+    emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
+    continue;
    }
    let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,risk:tool.risk},arguments:call.arguments});}
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
