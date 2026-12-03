@@ -20,6 +20,7 @@ The core deliberately accepts decoded RGBA frames instead of spawning FFmpeg or 
 - Coarse block-matching motion vectors with confidence indicators.
 - Heuristic scene-cut candidates.
 - Findings that cite exact frame digests and distinguish measured observations from model hypotheses.
+- An append helper that records the analysis as a typed observation in the existing Evidence Ledger, bound to the media artifact digest and analysis digest.
 
 ## Trust and interpretation
 
@@ -30,7 +31,7 @@ The analyzer does not retain source video or frame buffers in its result. Raw fr
 ## Not implemented yet
 
 - FFmpeg/browser decoder adapter and sandboxed process boundary.
-- Persistent media artifact storage and evidence-ledger wiring.
+- Persistent media artifact storage and production Operator/runtime invocation.
 - Runtime capture from a live game.
 - VLM semantic event classifier.
 - Optical flow, segmentation, depth estimation and object tracking.
