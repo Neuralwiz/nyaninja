@@ -2,6 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
 export const EVIDENCE_SCHEMA = 'nyaninja/evidence/v1';
+export const MAX_EVIDENCE_REFERENCES = 40;
 const STATUSES = new Set(['passed', 'failed', 'not_run', 'unknown', 'needs_human']);
 const KINDS = new Set(['source', 'patch', 'test', 'build', 'runtime', 'browser', 'experiment', 'approval', 'release', 'observation']);
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -21,9 +22,9 @@ function validateInput(input) {
   for (const field of ['sourceDigest', 'artifactDigest', 'evaluatorDigest', 'environmentDigest']) {
     if (input[field] != null && !isDigest(input[field])) throw new Error('EVIDENCE_' + field.replace(/[A-Z]/g, m => '_' + m).toUpperCase() + '_INVALID');
   }
-  if (!Array.isArray(input.references ?? []) || (input.references ?? []).length > 64) throw new Error('EVIDENCE_REFERENCES_INVALID');
+  if (!Array.isArray(input.references ?? []) || (input.references ?? []).length > MAX_EVIDENCE_REFERENCES) throw new Error('EVIDENCE_REFERENCES_INVALID');
   for (const ref of input.references ?? []) {
-    if (!isObject(ref) || typeof ref.kind !== 'string' || typeof ref.id !== 'string' || !ref.kind.trim() || !ref.id.trim()) throw new Error('EVIDENCE_REFERENCE_INVALID');
+    if (!isObject(ref) || typeof ref.kind !== 'string' || typeof ref.id !== 'string' || !ref.kind.trim() || !ref.id.trim() || ref.kind.length > 80 || ref.id.length > 240) throw new Error('EVIDENCE_REFERENCE_INVALID');
     if (ref.digest != null && !isDigest(ref.digest)) throw new Error('EVIDENCE_REFERENCE_DIGEST_INVALID');
   }
 }
@@ -87,14 +88,17 @@ export function verifyEvidenceEntry(entry, { verificationKey = null, expectedKey
     return { valid: false, integrity: 'not_checked', authenticity: 'invalid', reason: 'EVIDENCE_SCHEMA_INVALID' };
   }
   const signature = entry.output?.signature;
-  if (!signature) return { valid: true, integrity: 'not_checked', authenticity: 'unsigned', reason: 'EVIDENCE_UNSIGNED' };
+  if (!signature) {
+    const signatureRequired = verificationKey != null || expectedKeyId != null;
+    return { valid: !signatureRequired, integrity: 'not_checked', authenticity: 'unsigned', reason: signatureRequired ? 'EVIDENCE_SIGNATURE_REQUIRED' : 'EVIDENCE_UNSIGNED' };
+  }
   if (signature.algorithm !== 'HMAC-SHA256' || typeof signature.keyId !== 'string' || !signature.keyId.trim() || typeof signature.value !== 'string' || !/^[a-f0-9]{64}$/.test(signature.value)) {
     return { valid: false, integrity: 'not_checked', authenticity: 'invalid', reason: 'EVIDENCE_SIGNATURE_FORMAT_INVALID' };
   }
-  if (!verificationKey) return { valid: true, integrity: 'not_checked', authenticity: 'unverified', keyId: signature.keyId };
   if (expectedKeyId && signature.keyId !== expectedKeyId) {
     return { valid: false, integrity: 'not_checked', authenticity: 'invalid', reason: 'EVIDENCE_KEY_ID_MISMATCH' };
   }
+  if (!verificationKey) return { valid: true, integrity: 'not_checked', authenticity: 'unverified', keyId: signature.keyId };
   const expected = Buffer.from(mac(verificationKey, signedBytes(evidence, signature.keyId)), 'hex');
   const actual = Buffer.from(signature.value, 'hex');
   const valid = expected.length === actual.length && timingSafeEqual(expected, actual);
