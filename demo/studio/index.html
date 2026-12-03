@@ -70,6 +70,33 @@
 .chat-message .speaker{display:block;margin-bottom:4px;font:8px var(--mono);letter-spacing:.14em;color:#d99572}
 #commandForm.busy .send{opacity:.55;cursor:wait}
 @media(max-width:700px){.chat-log{max-height:30vh}.chat-message{font-size:11px}}
+
+.chat-log{display:none;max-height:34vh;overflow:auto;margin:0 0 10px;padding:12px 14px;border:1px solid #ffffff16;border-radius:16px;background:rgba(9,10,13,.9);backdrop-filter:blur(28px);box-shadow:0 18px 55px #0009;scrollbar-width:thin}
+.chat-log.active{display:flex;flex-direction:column;gap:12px}
+.chat-message{max-width:min(94%,760px);padding:11px 13px;border-radius:13px;font-size:12px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;animation:chatIn .22s ease-out}
+.chat-message.user{align-self:flex-end;background:linear-gradient(135deg,#d58b6826,#9d593522);border:1px solid #d58b6844;color:#f2e7df}
+.chat-message.assistant{align-self:flex-start;background:linear-gradient(145deg,#ffffff0b,#ffffff04);border:1px solid #ffffff15;color:#e9e3de}
+.chat-message .speaker{display:block;margin-bottom:5px;font:8px var(--mono);letter-spacing:.15em;color:#d99572}
+.chat-message .message-image{display:block;max-width:min(100%,520px);max-height:230px;object-fit:contain;margin-top:8px;border:1px solid #ffffff24;border-radius:9px}
+.chat-message .message-status{display:inline-flex;align-items:center;gap:7px;margin:2px 0 7px;color:#d69b7d;font:9px var(--mono);letter-spacing:.08em}
+.chat-message .message-status:before{content:"";width:6px;height:6px;border-radius:50%;background:#df956e;box-shadow:0 0 10px #df956e;animation:statusPulse 1s infinite}
+.chat-sources{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chat-sources a{color:#dca17f;text-decoration:none;font:10px var(--mono);border:1px solid #dca17f35;border-radius:8px;padding:5px 8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-sources a:hover{background:#dca17f18}
+.chat-tools{display:flex;align-items:center;gap:8px;padding:0 15px 9px}
+.chat-tool{display:inline-flex;align-items:center;gap:6px;border:1px solid #ffffff18;background:#ffffff08;border-radius:9px;padding:6px 9px;color:#aaa;font:9px var(--mono);letter-spacing:.08em;cursor:pointer}
+.chat-tool:hover,.chat-tool.active{border-color:#d58b6866;color:#edb18e;background:#d58b6810}
+.chat-tool input{accent-color:#d58b68}
+.chat-attachment{display:none;align-items:center;gap:9px;margin:0 14px 9px;padding:7px 9px;border:1px solid #d58b6844;background:#d58b6810;border-radius:10px}
+.chat-attachment.active{display:flex}
+.chat-attachment img{width:48px;height:36px;object-fit:cover;border-radius:5px}
+.chat-attachment span{flex:1;color:#d9b8a5;font:9px var(--mono)}
+.chat-attachment button{border:0;background:transparent;color:#aaa;cursor:pointer}
+#commandForm.busy .send{opacity:.6;cursor:wait}
+#commandInput{min-width:0}
+@keyframes chatIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)}}
+@keyframes statusPulse{50%{opacity:.35;transform:scale(.8)}}
+@media(max-width:700px){.chat-log{max-height:32vh}.chat-message{font-size:11px}.chat-tools{padding-left:10px}}
 </style>
 </head>
 <body>
@@ -101,7 +128,7 @@
 <div class="room-actions"><button class="ghost" data-command="show reality">Open reality inspector</button><button class="ghost" data-command="show game">Back to game</button></div></section>
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 <div class="room-nav" id="roomNav"><button class="active" data-room="game">GAME</button><button data-room="reality">REALITY</button><button data-room="code">CODE</button><button data-room="world">WORLD</button></div>
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> OPERATOR <span style="color:#777">· GROK 4.7</span></span><span>PROJECT / ASHEN KINGDOM</span></div><div class="chat-log" id="chatLog" aria-live="polite"></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja anything… or describe a game to build"><button class="send" type="submit">Run ↗</button></form><div class="prompt-foot"><span><b>⌘ K</b> COMMAND · <b>ESC</b> DISMISS · <b>CLICK GAME</b> TAKE OVER</span><span>ONE OPERATOR · ONE CONTEXT</span></div></div></div>
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> OPERATOR <span style="color:#777">· GROK 4.7</span></span><span>PROJECT / ASHEN KINGDOM</span></div><div class="chat-log" id="chatLog" aria-live="polite"></div><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><div class="chat-tools"><button class="chat-tool" type="button" id="attachScreenshot">＋ SCREENSHOT</button><input id="screenshotInput" type="file" accept="image/png,image/jpeg,image/webp" hidden><label class="chat-tool active"><input id="webSearchToggle" type="checkbox" checked> WEB SEARCH · AUTO</label><span style="margin-left:auto;color:#777;font:8px var(--mono)">IMAGE UNDERSTANDING</span></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja anything… or describe a game to build"><button class="send" type="submit">Run ↗</button></form><div class="prompt-foot"><span><b>⌘ K</b> COMMAND · <b>ESC</b> DISMISS · <b>CLICK GAME</b> TAKE OVER</span><span>ONE OPERATOR · ONE CONTEXT</span></div></div></div>
 <button class="takeover" id="takeover">↗ TAKE CONTROL</button><div class="toast" id="toast"></div>
 </main>
 <script>
@@ -111,24 +138,96 @@ function setRoom(next){if(!rooms.includes(next))return;room=next;$("#gameRoom").
 function runCommand(raw){const q=raw.toLowerCase();if(/reality|x.?ray|hitbox|collision|stuck|why.*miss|evidence|tick/.test(q)){setRoom("reality");toast("Reality Inspector focused · demo evidence only");}else if(/diff|code|changed|patch/.test(q)){setRoom("code");toast("Code Inspector opened · illustrative diff");}else if(/world|asset|environment|level/.test(q)){setRoom("world");toast("World Studio opened · concept preview");}else if(/game|play|preview|return|boss/.test(q)){setRoom("game");toast("Fullscreen Game Room restored");}else if(/take over|myself|control/.test(q)){setRoom("game");takeControl();}else if(/mission|continue|resume/.test(q)){setRoom("game");toast("Mission #042 restored · demo session");}else{toast("Operator received: "+raw+" · demo command router");}}
 
 const chatHistory=[];
-function addChatMessage(role,content){
- chatHistory.push({role,content});
- while(chatHistory.length>8)chatHistory.shift();
+let pendingScreenshot=null;
+function addChatMessage(role,content,{image=null,streaming=false}={}){
  const log=$("#chatLog"),item=document.createElement("div"),speaker=document.createElement("span"),body=document.createElement("div");
  item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"YOU":"NYANINJA · GROK 4.7";
- body.textContent=content;item.append(speaker,body);log.append(item);log.classList.add("active");log.scrollTop=log.scrollHeight;
+ if(streaming){const status=document.createElement("div");status.className="message-status";status.textContent="CONNECTING TO GROK";item.append(speaker,status);item._status=status;}
+ else item.append(speaker);
+ body.className="message-body";body.textContent=content;item.append(body);
+ if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Screenshot attached to this message";item.append(preview);}
+ log.append(item);log.classList.add("active");log.scrollTop=log.scrollHeight;return item;
+}
+function setAttachment(dataUrl,name){
+ pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44).toUpperCase();$("#chatAttachment").classList.add("active");
+}
+function clearAttachment(){pendingScreenshot=null;$("#screenshotInput").value="";$("#chatAttachment").classList.remove("active");}
+async function compressScreenshot(file){
+ if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error("Use PNG, JPEG or WebP.");
+ const bitmap=await createImageBitmap(file);const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
+ const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
+ const context=canvas.getContext("2d");context.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
+ const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.76));
+ if(!blob)throw new Error("Could not process screenshot.");
+ if(blob.size>1_200_000)throw new Error("Screenshot is too large after compression. Crop it and try again.");
+ return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("Screenshot read failed."));reader.readAsDataURL(blob);});
+}
+$("#attachScreenshot").addEventListener("click",()=>$("#screenshotInput").click());
+$("#screenshotInput").addEventListener("change",async e=>{
+ const file=e.target.files?.[0];if(!file)return;
+ try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
+ catch(error){toast(error.message||"Screenshot could not be attached");clearAttachment();}
+});
+$("#removeAttachment").addEventListener("click",clearAttachment);
+$("#commandForm").addEventListener("paste",async e=>{
+ const item=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith("image/"));
+ if(!item)return;
+ e.preventDefault();const file=item.getAsFile();if(!file)return;
+ try{setAttachment(await compressScreenshot(file),"Clipboard screenshot");toast("Screenshot pasted into chat");}
+ catch(error){toast(error.message||"Screenshot could not be attached");}
+});
+$("#commandForm").addEventListener("dragover",e=>{e.preventDefault();$("#commandForm").style.borderColor="#d58b68"});
+$("#commandForm").addEventListener("dragleave",()=>$("#commandForm").style.borderColor="");
+$("#commandForm").addEventListener("drop",async e=>{
+ e.preventDefault();$("#commandForm").style.borderColor="";const file=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith("image/"));if(!file)return;
+ try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
+ catch(error){toast(error.message||"Screenshot could not be attached");}
+});
+async function streamChat({message,history,image,webSearch,onDelta,onStatus,onDone}){
+ const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true})});
+ if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
+ if(!response.body)throw new Error("STREAM_UNAVAILABLE");
+ const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false;
+ const handle=frame=>{
+  let event="message",data="";
+  for(const line of frame.split(/\r?\n/)){if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim();}
+  if(!data)return;let payload;try{payload=JSON.parse(data)}catch{return}
+  if(event==="delta")onDelta(payload.text||"");
+  else if(event==="status")onStatus(payload.label||payload.phase||"Working");
+  else if(event==="done"){finished=true;onDone(payload);}
+  else if(event==="error")throw new Error(payload.error||"XAI_STREAM_FAILED");
+ };
+ while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);}
+ buffer+=decoder.decode();if(buffer.trim())handle(buffer);
+ if(!finished)throw new Error("XAI_STREAM_INCOMPLETE");
 }
 $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),message=input.value.trim();
- if(!message||form.classList.contains("busy"))return;
- input.value="";addChatMessage("user",message);form.classList.add("busy");send.disabled=true;send.textContent="Thinking…";
+ if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
+ const image=pendingScreenshot;clearAttachment();input.value="";
+ const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
+ chatHistory.push({role:"user",content:message||"Please inspect this screenshot."});while(chatHistory.length>8)chatHistory.shift();
+ form.classList.add("busy");send.disabled=true;send.textContent="Thinking…";
+ const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
-  const history=chatHistory.slice(0,-1).map(({role,content})=>({role,content}));
-  const result=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({message,history})});
-  const data=await result.json();
-  if(!result.ok||!data.ok)throw new Error(data.error||"CHAT_REQUEST_FAILED");
-  addChatMessage("assistant",data.answer);
- }catch(error){addChatMessage("assistant","Jag kunde inte nå Grok just nu ("+String(error.message||error)+"). Försök igen om en liten stund.");}
+  await streamChat({
+   message:message||"Please inspect this screenshot and explain what you see.",
+   history:chatHistory.slice(0,-1),image,webSearch:$("#webSearchToggle").checked,
+   onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
+   onStatus:label=>{assistant._status.textContent=label.toUpperCase();},
+   onDone:meta=>{
+    assistant._status.remove();assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
+    if(Array.isArray(meta.sources)&&meta.sources.length){
+     const links=document.createElement("div");links.className="chat-sources";
+     for(const source of meta.sources){const url=new URL(source.url);if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
+     assistant.append(links);
+    }
+    chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
+   }
+  });
+ }catch(error){
+  assistant._status.remove();body.textContent=body.textContent?body.textContent+"\n\n[Connection interrupted: "+String(error.message||error)+"]":"I couldn't complete that request ("+String(error.message||error)+"). Try again.";
+ }
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";input.focus();}
 });
 $("#roomNav").addEventListener("click",e=>{const b=e.target.closest("[data-room]");if(b)setRoom(b.dataset.room)});
