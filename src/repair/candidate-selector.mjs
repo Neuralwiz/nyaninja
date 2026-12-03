@@ -83,8 +83,7 @@ export function selectRepairCandidate(candidates = []) {
     };
   });
 
-  const eligible = evaluated.filter(item => item.rejection === null);
-  eligible.sort((left, right) => {
+  const compareFacts = (left, right) => {
     const a = left.facts;
     const b = right.facts;
     // More independently verified holdout cases is stronger evidence.
@@ -96,11 +95,23 @@ export function selectRepairCandidate(candidates = []) {
     if (a.touchedPathCount !== b.touchedPathCount) return a.touchedPathCount - b.touchedPathCount;
     if (a.editCount !== b.editCount) return a.editCount - b.editCount;
     if (a.changedBytes !== b.changedBytes) return a.changedBytes - b.changedBytes;
-    return a.patchSha256.localeCompare(b.patchSha256);
+    if (a.patchSha256 < b.patchSha256) return -1;
+    if (a.patchSha256 > b.patchSha256) return 1;
+    return 0;
+  };
+
+  const eligible = evaluated.filter(item => item.rejection === null).sort(compareFacts);
+  const rejected = evaluated.filter(item => item.rejection !== null).sort((a, b) => {
+    const leftDigest = candidatePatchDigest(a.candidate) ?? '';
+    const rightDigest = candidatePatchDigest(b.candidate) ?? '';
+    if (leftDigest < rightDigest) return -1;
+    if (leftDigest > rightDigest) return 1;
+    return String(a.rejection).localeCompare(String(b.rejection));
   });
 
   const selectedCandidate = eligible[0]?.candidate ?? null;
-  const ranking = evaluated.map(item => ({
+  const ranking = [...eligible, ...rejected].map((item, index) => ({
+    rank: index + 1,
     candidateId: item.candidate?.id ?? null,
     patchSha256: item.facts?.patchSha256 ?? candidatePatchDigest(item.candidate),
     eligible: item.rejection === null,
