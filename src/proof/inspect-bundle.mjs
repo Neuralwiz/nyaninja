@@ -101,6 +101,14 @@ export function inspectProofBundle(input, trust = {}) {
       manifest.lineage?.baseCapsuleSha256 !== baseCapsuleSha256 ||
       manifest.lineage?.finalCapsuleSha256 !== finalCapsuleSha256 ||
       canonicalJson(manifest.lineage?.repairEpisodeSha256s) !== canonicalJson(attempts.map(attempt => attempt.repairEpisodeSha256 ?? null))) fail('PROOF_CAPSULE_LINEAGE_INVALID');
+  const reconstructedBaseBody = structuredClone(candidate.capsule);
+  delete reconstructedBaseBody.capsuleSha256;
+  const reconstructedEnvironment = { ...(reconstructedBaseBody.environment ?? {}) };
+  delete reconstructedEnvironment.repairLoop;
+  reconstructedBaseBody.environment = reconstructedEnvironment;
+  const reconstructedBaseSha256 = sha256(canonicalJson(reconstructedBaseBody));
+  const reconstructedBase = { ...reconstructedBaseBody, capsuleSha256: reconstructedBaseSha256 };
+  if (reconstructedBaseSha256 !== baseCapsuleSha256 || canonicalJson(reconstructedBase) !== canonicalJson(lastAttempt.capsule)) fail('PROOF_BASE_CAPSULE_RECONSTRUCTION_INVALID');
   for (let index = 0; index < attempts.length; index++) {
     const attempt = attempts[index];
     const projected = embeddedLoop.attempts[index];
@@ -128,13 +136,17 @@ export function inspectProofBundle(input, trust = {}) {
 
   if (journalFile.schema !== 'nyaninja/run-journal-export/v1' || journalFile.runId !== candidate.runId) fail('PROOF_JOURNAL_SCHEMA_INVALID');
   const journalTip = verifyJournal(journalFile.entries, candidate.runId);
+  if (journalFile.tip !== journalTip || journalFile.entryCount !== journalFile.entries.length) fail('PROOF_JOURNAL_TIP_BINDING_INVALID');
   const episodeReceipts = journalFile.entries.filter(entry => entry.kind === 'repair_episode');
   for (const episode of episodes.values()) {
     const receipt = episodeReceipts.find(entry => entry.input?.episode?.episodeId === episode.episodeId);
     if (!receipt || receipt.input.episode.episodeSha256 !== episode.episodeSha256 || receipt.output?.episodeSha256 !== episode.episodeSha256) fail('PROOF_EPISODE_JOURNAL_LINK_INVALID');
   }
   const loopReceipt = journalFile.entries.find(entry => entry.kind === 'repair_loop' && entry.name === 'repair_loop_completed');
-  if (!loopReceipt || loopReceipt.input?.finalCapsuleSha256 !== finalCapsuleSha256 || loopReceipt.output?.finalCapsuleSha256 !== finalCapsuleSha256 ||
+  if (!loopReceipt || loopReceipt.input?.finalCapsuleSha256 !== finalCapsuleSha256 ||
+      loopReceipt.input?.attempts?.at(-1)?.capsuleSha256 !== baseCapsuleSha256 ||
+      loopReceipt.input?.attempts?.at(-1)?.repairEpisodeSha256 !== lastAttempt.repairEpisodeSha256 ||
+      loopReceipt.output?.finalCapsuleSha256 !== finalCapsuleSha256 ||
       candidate.repairLoopJournal?.status !== 'recorded' || candidate.repairLoopJournal.receipt?.id !== loopReceipt.id ||
       candidate.repairLoopJournal.receipt?.seq !== loopReceipt.seq || candidate.repairLoopJournal.receipt?.hash !== loopReceipt.hash) fail('PROOF_FINAL_CAPSULE_JOURNAL_LINK_INVALID');
 
