@@ -5,6 +5,18 @@ import { createDurableObjectJournalStore } from '../core/durable-object-journal-
 import { createDurableObjectMissionStore } from '../core/durable-object-mission-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 
+function missionCapabilityProfilesFromEnvironment(env) {
+  const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
+  if (typeof encoded !== 'string' || !encoded.trim()) return null;
+  let profiles;
+  try { profiles = JSON.parse(encoded); }
+  catch { throw new Error('MISSION_CAPABILITY_PROFILES_CONFIG_INVALID'); }
+  if (!Array.isArray(profiles) || profiles.length === 0 || profiles.length > 64) {
+    throw new Error('MISSION_CAPABILITY_PROFILES_CONFIG_INVALID');
+  }
+  return profiles;
+}
+
 /**
  * One strongly consistent coordinator per project.
  * All job transitions and lease CAS operations remain inside this DO's SQLite storage.
@@ -19,7 +31,11 @@ export class RepairCoordinator extends DurableObject {
     const signingKey = Buffer.from(encodedKey, 'base64');
     if (signingKey.length !== 32) throw new Error('RUNNER_RECEIPT_SIGNING_KEY_INVALID');
     this.journalStore = createDurableObjectJournalStore({ storage: ctx.storage, prefix: 'nyaninja:journal:' });
-    this.missionStore = createDurableObjectMissionStore({ storage: ctx.storage, prefix: 'nyaninja:missions:' });
+    this.missionStore = createDurableObjectMissionStore({
+      storage: ctx.storage,
+      prefix: 'nyaninja:missions:',
+      capabilityProfiles: missionCapabilityProfilesFromEnvironment(env)
+    });
     this.bridge = createRunnerBridge({
       store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
       signingKey,
