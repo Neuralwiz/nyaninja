@@ -359,6 +359,8 @@ test('failed candidates trigger a bounded same-evaluator baseline diagnostic and
           return {
             status: 'completed', exitCode: 0, testsPassed: true,
             evaluatorSha256: input.evaluator.sha256,
+            artifactDigest: sha('baseline-artifact'),
+            logsDigest: sha('baseline-logs'),
             sandbox: { holdoutPassed: 10, holdoutTotal: 10 }
           };
         }
@@ -378,6 +380,9 @@ test('failed candidates trigger a bounded same-evaluator baseline diagnostic and
     assert.equal(calls[1].files[0].sha256, sha(source));
     assert.equal(result.baselineDiagnostic.status, 'completed');
     assert.equal(result.baselineDiagnostic.evaluatorTrusted, true);
+    assert.equal(result.baselineDiagnostic.baselineDigest, result.capsule.baseline.sourceSha256);
+    assert.equal(result.baselineDiagnostic.artifactDigest, sha('baseline-artifact'));
+    assert.equal(result.baselineDiagnostic.logsDigest, sha('baseline-logs'));
     assert.equal(result.capsule.environment.baselineDiagnostic.testsPassed, true);
     assert.equal(result.capsule.environment.baselineDiagnostic.evaluatorSha256, evaluatorSha);
     assert.equal(result.repairEpisode.baselineDiagnostic.status, 'completed');
