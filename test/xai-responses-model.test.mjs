@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createXaiResponsesModel } from '../src/repair/xai-responses-model.mjs';
+
+const sse = payload => new Response('data: ' + JSON.stringify(payload) + '\n\n', {
+  headers: { 'content-type': 'text/event-stream' }
+});
+
+test('xAI Responses adapter streams text and converts function calls to runAgent protocol', async () => {
+  let captured, events = [];
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    fetchImpl: async (url, init) => {
+      captured = { url, init, body: JSON.parse(init.body) };
+      return sse({ type: 'response.completed', response: {
+        output: [{ type: 'function_call', call_id: 'call-7', name: 'search_web', arguments: '{"query":"latest"}' }]
+      } });
+    }
+  });
+  const result = await model.complete({
+    messages: [{ role: 'user', content: 'Search' }],
+    tools: [{ name: 'search_web', description: 'Search', inputSchema: { type: 'object', properties: { query: { type: 'string' } } } }],
+    onEvent: event => events.push(event)
+  });
+  assert.equal(captured.url, 'https://api.x.ai/v1/responses');
+  assert.equal(captured.body.model, 'grok-4.7');
+  assert.equal(captured.body.stream, true);
+  assert.equal(captured.body.tools[0].name, 'search_web');
+  assert.deepEqual(result, { kind: 'tool_calls', calls: [{ id: 'call-7', name: 'search_web', arguments: { query: 'latest' } }] });
+});
+
+test('xAI Responses adapter returns streamed final text and serializes tool outputs with call IDs', async () => {
+  let captured, deltas = [];
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    fetchImpl: async (url, init) => {
+      captured = JSON.parse(init.body);
+      return new Response([
+        'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'A grounded answer.' }) + '\n\n',
+        'data: ' + JSON.stringify({ type: 'response.completed', response: {
+          output: [{ type: 'message', content: [{ type: 'output_text', text: 'A grounded answer.' }] }]
+        } }) + '\n\n'
+      ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+    }
+  });
+  const result = await model.complete({
+    messages: [
+      { role: 'user', content: [{ type: 'input_text', text: 'Look at this' }, { type: 'input_image', image_url: 'data:image/jpeg;base64,AAAA' }] },
+      { role: 'assistant', content: '', toolCalls: [{ id: 'call-7', name: 'search_web', arguments: { query: 'latest' } }] },
+      { role: 'tool', name: 'search_web', toolCallId: 'call-7', content: '{"found":true}' }
+    ],
+    onEvent: event => deltas.push(event)
+  });
+  assert.deepEqual(result, { kind: 'final', text: 'A grounded answer.', usage: null });
+  assert.equal(captured.input[0].content[1].type, 'input_image');
+  assert.deepEqual(captured.input[1], { type: 'function_call', call_id: 'call-7', name: 'search_web', arguments: '{"query":"latest"}' });
+  assert.deepEqual(captured.input[2], { type: 'function_call_output', call_id: 'call-7', output: '{"found":true}' });
+  assert.deepEqual(deltas, [{ type: 'text_delta', text: 'A grounded answer.' }]);
+});
