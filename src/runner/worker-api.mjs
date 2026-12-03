@@ -604,6 +604,23 @@ async function serveProjectPreview(projectId, env) {
   else html = baseTag + html;
   const bridge = `<script>
 (() => {
+  const reportError = (kind, message, file = null, line = null, column = null) => {
+    parent.postMessage({
+      type: 'nyaninja.preview.runtime_error',
+      kind,
+      message: String(message || 'Unknown runtime error').slice(0, 1000),
+      file: typeof file === 'string' ? file.slice(0, 240) : null,
+      line: Number.isInteger(line) ? line : null,
+      column: Number.isInteger(column) ? column : null
+    }, '*');
+  };
+  addEventListener('error', event => reportError(
+    'uncaught_exception', event.message, event.filename, event.lineno, event.colno
+  ));
+  addEventListener('unhandledrejection', event => {
+    const reason = event.reason;
+    reportError('unhandled_rejection', reason instanceof Error ? reason.message : String(reason));
+  });
   const report = () => {
     try {
       const source = document.querySelector('canvas');
