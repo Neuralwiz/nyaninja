@@ -28,6 +28,22 @@ test('sampling plan is deterministic, bounded and preserves event anchors', () =
   assert.throws(() => createVideoSamplingPlan({ durationMs: 1000, eventTimesMs: [200, 300, 400], maxFrames: 2 }), /VIDEO_EVENT_BUDGET_EXCEEDED/);
 });
 
+test('sampling plan stays bounded for very long videos without materializing every interval', () => {
+  const plan = createVideoSamplingPlan({
+    durationMs: 1_000_000_000,
+    intervalMs: 1,
+    maxFrames: 12,
+    eventTimesMs: [500_000_000]
+  });
+  assert.equal(plan.selection, 'bounded_stratified');
+  assert.equal(plan.requestedFrames.length, 12);
+  assert.equal(plan.requestedFrames[0].timestampMs, 0);
+  assert.equal(plan.requestedFrames.at(-1).timestampMs, 1_000_000_000);
+  assert.ok(plan.requestedFrames.some(frame => frame.timestampMs === 500_000_000 && frame.reasons.includes('event')));
+  assert.ok(plan.omittedFrames > 999_000_000);
+  assert.throws(() => createVideoSamplingPlan({ durationMs: 1000, intervalMs: 0.5 }), /VIDEO_PLAN_INPUT_INVALID/);
+});
+
 test('video analysis emits deterministic frame hashes and temporal transitions', () => {
   const frames = [checker(0), checker(100, 1), checker(200, 2)];
   const a = analyzeVideoFrames({ frames }), b = analyzeVideoFrames({ frames });
