@@ -10,7 +10,7 @@ export class ToolRegistry {
    if (tool[key] !== undefined && typeof tool[key] !== 'function') throw new Error('TOOL_TRANSFORM_INVALID:' + key);
   }
   this.#tools.set(tool.name,Object.freeze({
-   name:tool.name,description:tool.description.slice(0,1000),risk:tool.risk,
+   name:tool.name,description:tool.description.slice(0,24000),risk:tool.risk,
    inputSchema:tool.inputSchema||{type:'object'},execute:tool.execute,
    ...(tool.toModelOutput ? {toModelOutput:tool.toModelOutput} : {}),
    ...(tool.toReceiptOutput ? {toReceiptOutput:tool.toReceiptOutput} : {})

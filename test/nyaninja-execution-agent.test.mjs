@@ -114,3 +114,15 @@ test('browser screenshots are routed to Grok vision and rendered in the chat str
  assert.match(ui,/onScreenshot:payload=>renderAgentScreenshot/);
  assert.match(ui,/function renderAgentScreenshot/);
 });
+
+
+test('browser agent exposes the full Cloudflare CDP reference and screenshot return contract to Grok', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  const registry = await read('../src/core/tool-registry.mjs');
+  assert.match(agent, /async getBrowserToolDescription\(\)/);
+  assert.match(agent, /timeoutMs: 120_000/);
+  assert.match(api, /description: await executionAgent\.getBrowserToolDescription\(\)/);
+  assert.match(registry, /description:tool\.description\.slice\(0,24000\)/);
+  assert.match(agent, /browser_screenshot/);
+});

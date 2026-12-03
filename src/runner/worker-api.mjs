@@ -504,7 +504,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     });
     registry.register({
       name: 'browser_execute',
-      description: 'Control NyaNinja’s persistent Cloudflare Browser Run browser using JavaScript and Chrome DevTools Protocol. Navigate, inspect rendered pages, click, type, submit forms, read DOM, capture screenshots and continue across turns with cookies and login state intact. Use browser_handoff when the user must log in, complete MFA/CAPTCHA or enter sensitive information.',
+      description: await executionAgent.getBrowserToolDescription(),
       risk: 'write',
       inputSchema: {
         type: 'object',

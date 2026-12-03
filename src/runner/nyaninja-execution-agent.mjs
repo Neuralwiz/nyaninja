@@ -308,9 +308,20 @@ export class NyaNinjaExecutionAgent extends Agent {
     const tool = browserTool({
       browser: this.browser,
       loader: this.env.LOADER,
-      scope: "nyaninja-chat"
+      scope: "nyaninja-chat",
+      timeoutMs: 120_000
     });
     return tool.execute({ code }, { scope: "nyaninja-chat" });
+  }
+
+  async getBrowserToolDescription() {
+    const tool = browserTool({
+      browser: this.browser,
+      loader: this.env.LOADER,
+      scope: "nyaninja-chat",
+      timeoutMs: 120_000
+    });
+    return tool.description + "\n\nNyaNinja visual handoff: to capture a screenshot for Grok's visual analysis and display it in chat, return { type: 'browser_screenshot', mediaType: 'image/png', data } where data is the base64 result of Page.captureScreenshot. The image is forwarded to Grok as a real image input and is excluded from durable receipts.";
   }
 
   async getBrowserLiveView() {
