@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, readFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -59,14 +59,14 @@ test('bubblewrap executor loads a digest-pinned evaluator contract instead of ha
   try {
     const workspace = join(root, 'workspace');
     await mkdir(join(workspace, 'src'), { recursive: true });
-    const candidateSource = 'export const run = value => value;\\n';
+    const candidateSource = 'export const run = value => value;\n';
     await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
     const evaluatorPath = join(root, 'trusted-evaluator.mjs');
     const evaluatorSource = [
       "export const candidateContract = { file: 'src/example.mjs', exportName: 'run' };",
       "export function createCases() { return [{ args: ['ok'] }]; }",
       "export function verifyResults(cases, results) { return { passed: cases.length === 1 && results[0]?.value === 'ok', passedCases: 1, totalCases: 1 }; }"
-    ].join('\\n') + '\\n';
+    ].join('\n') + '\n';
     await writeFile(evaluatorPath, evaluatorSource);
     const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
     const candidate = { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] };
@@ -85,13 +85,13 @@ test('bubblewrap executor rejects a digest-pinned evaluator without a valid cand
   try {
     const workspace = join(root, 'workspace');
     await mkdir(join(workspace, 'src'), { recursive: true });
-    const candidateSource = 'export const run = value => value;\\n';
+    const candidateSource = 'export const run = value => value;\n';
     await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
     const evaluatorPath = join(root, 'trusted-evaluator.mjs');
     const evaluatorSource = [
       "export function createCases() { return [{ args: ['ok'] }]; }",
       "export function verifyResults() { return { passed: true }; }"
-    ].join('\\n') + '\\n';
+    ].join('\n') + '\n';
     await writeFile(evaluatorPath, evaluatorSource);
     const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
     await assert.rejects(executor.evaluate({
