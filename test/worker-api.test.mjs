@@ -13,7 +13,10 @@ const stub = {
   async submitResult(input) { calls.push(['submitResult', input]); return { state: 'result_submitted' }; },
   async beginVerification(input) { calls.push(['beginVerification', input]); return { state: 'verifying' }; },
   async completeVerification(input) { calls.push(['completeVerification', input]); return { state: 'completed' }; },
-  async getJob(id) { calls.push(['getJob', id]); return { jobId: id }; }
+  async getJob(id) { calls.push(['getJob', id]); return { jobId: id }; },
+  async appendMissionEvent(command) { calls.push(['appendMissionEvent', command]); return { created: true, event: { seq: 1 }, mission: { missionId: command.missionId, state: 'accepted' } }; },
+  async getMission(query) { calls.push(['getMission', query]); return { missionId: query.missionId, state: 'accepted' }; },
+  async listMissionEvents(query) { calls.push(['listMissionEvents', query]); return [{ seq: 1 }]; }
 };
 const env = {
   OPERATOR_API_TOKEN: operatorToken,
@@ -231,4 +234,45 @@ test('credential maps reject empty or malformed identity entries before coordina
   assert.equal(result.status, 503);
   assert.equal(result.body.error, 'RUNNER_CREDENTIALS_CONFIG_INVALID');
   assert.equal(calls.length, 0);
+});
+
+test('operator can create a durable mission with URL-bound project identity', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions', {
+    token: operatorToken,
+    body: { missionId: 'mission-1', goal: 'Research then build', idempotencyKey: 'mission-create-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.projectId, 'project-1');
+  assert.equal(command.type, 'mission.accepted');
+  assert.deepEqual(command.payload, { goal: 'Research then build' });
+  assert.equal(command.actor.id, 'commander');
+});
+
+test('mission messages append to the existing mission stream and remain idempotent', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/messages', {
+    token: operatorToken,
+    body: { message: 'Please include accessibility', idempotencyKey: 'message-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.type, 'mission.message_received');
+  assert.equal(command.missionId, 'mission-1');
+  assert.deepEqual(command.payload, { message: 'Please include accessibility' });
+});
+
+test('mission reads require operator authorization and return the event stream', async () => {
+  calls.length = 0;
+  const denied = await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1', {
+    method: 'GET', token: 'wrong'
+  }), env);
+  assert.equal(denied.status, 401);
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1', {
+    method: 'GET', token: operatorToken
+  }), env));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.mission.state, 'accepted');
+  assert.equal(result.body.events.length, 1);
 });
