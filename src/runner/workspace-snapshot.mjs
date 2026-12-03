@@ -58,7 +58,9 @@ function validateSnapshot(snapshot) {
   for (const path of seenPaths) {
     const parts = path.split('/');
     for (let index = 1; index < parts.length; index++) {
-      const ancestor = parts.slice(0, index).join('/');\n      if (seenPaths.has(ancestor)) fail('RUNNER_SNAPSHOT_FILE_DIRECTORY_CONFLICT');\n      if (seenPortablePaths.has(ancestor.toLocaleLowerCase('en-US'))) fail('RUNNER_SNAPSHOT_FILE_DIRECTORY_CONFLICT');
+      const ancestor = parts.slice(0, index).join('/');
+      if (seenPaths.has(ancestor)) fail('RUNNER_SNAPSHOT_FILE_DIRECTORY_CONFLICT');
+      if (seenPortablePaths.has(ancestor.toLocaleLowerCase('en-US'))) fail('RUNNER_SNAPSHOT_FILE_DIRECTORY_CONFLICT');
     }
   }
 

@@ -521,7 +521,7 @@ test('first durable chat turn creates and starts a Mission in the existing proje
     const stream = await result.text();
     const events = missionEvents.filter(item => item.kind === 'append').map(item => item.command);
     assert.deepEqual(events.map(item => item.type), [
-      'mission.accepted', 'mission.understanding_started', 'mission.assistant_response'
+      'mission.accepted', 'mission.understanding_started', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.assistant_response'
     ]);
     assert.ok(events.every(item => item.missionId === missionId));
     assert.equal(events[0].payload.goal, 'Create an original dark fantasy game prototype.');
