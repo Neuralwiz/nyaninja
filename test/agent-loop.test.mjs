@@ -102,3 +102,25 @@ test('an unexpired tool lease is reported in progress and is not stolen by a con
  assert.equal((await store.get(key)).status,'started');
  assert.ok(result.receipts.some(receipt=>receipt.status==='in_progress'));
 });
+
+
+test('agent preserves provider call IDs across the tool round trip and emits activity', async () => {
+ const events=[],seen=[];
+ const registry=new ToolRegistry().register({name:'search_web',description:'Search web',risk:'read',execute:async({query})=>({query,found:true})});
+ let turn=0;
+ const model={complete:async({messages})=>{
+  seen.push(structuredClone(messages));turn++;
+  return turn===1
+   ? {kind:'tool_calls',calls:[{id:'call-provider-42',name:'search_web',arguments:{query:'NyaNinja'}}]}
+   : {kind:'final',text:'Search completed.'};
+ }};
+ const result=await runAgent({
+  runId:'run-tool-call-id',goal:'Search for NyaNinja',model,registry,authorizeTool:allow,answerPolicy,
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(seen[1].some(message=>message.role==='assistant'&&message.toolCalls?.[0]?.id==='call-provider-42'),true);
+ assert.equal(seen[1].some(message=>message.role==='tool'&&message.toolCallId==='call-provider-42'),true);
+ assert.ok(events.some(event=>event.type==='agent.tool_started'&&event.name==='search_web'));
+ assert.ok(events.some(event=>event.type==='agent.tool_completed'&&event.name==='search_web'));
+});
