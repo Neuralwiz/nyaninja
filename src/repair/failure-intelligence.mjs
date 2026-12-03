@@ -1,0 +1,177 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../core/journal.mjs';
+
+export const FAILURE_INTELLIGENCE_SCHEMA = 'nyaninja/failure-intelligence/v1';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const cleanCode = value => typeof value === 'string'
+  ? value.trim().toUpperCase().replace(/[^A-Z0-9_.:-]+/g, '_').slice(0, 160) || null
+  : null;
+const cleanPath = value => typeof value === 'string'
+  ? value.replace(/\\/g, '/').replace(/^\.\//, '').slice(0, 240)
+  : null;
+const unique = values => [...new Set(values.filter(Boolean))].sort();
+
+function normalizeFailure(candidate) {
+  const evaluation = candidate?.evaluation ?? {};
+  const sandbox = evaluation.sandbox ?? {};
+  const holdoutFailures = Array.isArray(sandbox.holdoutFailures)
+    ? sandbox.holdoutFailures.map(item => typeof item === 'string'
+      ? cleanCode(item)
+      : cleanCode(item?.code ?? item?.name ?? item?.testId)).filter(Boolean).sort()
+    : [];
+  const paths = unique((candidate?.files ?? []).map(file => cleanPath(file?.path)));
+  const testSuite = sandbox.projectTestSuite ?? sandbox.testSuite ?? null;
+  const boundary = sandbox.boundaryProbe ?? null;
+  return {
+    patchSha256: /^[a-f0-9]{64}$/.test(candidate?.patchSha256 ?? '') ? candidate.patchSha256 : null,
+    paths,
+    reason: cleanCode(candidate?.reason),
+    evaluationStatus: cleanCode(evaluation.status),
+    errorCode: cleanCode(evaluation.errorCode),
+    exitCode: Number.isInteger(evaluation.exitCode) ? evaluation.exitCode : null,
+    testsPassed: evaluation.testsPassed === true,
+    evaluatorTrusted: evaluation.evaluatorTrusted === true,
+    holdout: Number.isInteger(sandbox.holdoutPassed) && Number.isInteger(sandbox.holdoutTotal)
+      ? { passed: sandbox.holdoutPassed, total: sandbox.holdoutTotal, failures: holdoutFailures }
+      : null,
+    testSuite: testSuite ? {
+      passed: testSuite.passed === true,
+      exitCode: Number.isInteger(testSuite.exitCode) ? testSuite.exitCode : null,
+      errorCode: cleanCode(testSuite.errorCode)
+    } : null,
+    boundary: boundary ? {
+      hostHidden: boundary.hostHidden === true,
+      workspaceReadOnly: boundary.workspaceReadOnly === true,
+      networkBlocked: boundary.networkBlocked === true
+    } : null,
+    stabilityStatus: cleanCode(sandbox.stability?.status),
+    timedOut: sandbox.candidateTimedOut === true
+  };
+}
+
+function classifySignals(status, errorCode, candidates) {
+  const signals = [];
+  if (errorCode) signals.push({ family: 'repair_execution_error', code: errorCode });
+  if (candidates.some(item => item.evaluatorTrusted === false)) {
+    signals.push({ family: 'evaluator_trust', code: 'EVALUATOR_NOT_TRUSTED' });
+  }
+  if (candidates.some(item => item.boundary &&
+    (!item.boundary.hostHidden || !item.boundary.workspaceReadOnly || !item.boundary.networkBlocked))) {
+    signals.push({ family: 'sandbox_boundary', code: 'SANDBOX_BOUNDARY_NOT_PROVEN' });
+  }
+  if (candidates.some(item => item.timedOut || item.evaluationStatus === 'TIMEOUT')) {
+    signals.push({ family: 'execution_timeout', code: 'EXECUTION_TIMEOUT' });
+  }
+  if (candidates.some(item => item.holdout && item.holdout.passed < item.holdout.total)) {
+    signals.push({ family: 'holdout_regression', code: 'HOLDOUT_NOT_FULLY_PASSED' });
+  }
+  if (candidates.some(item => item.testSuite && !item.testSuite.passed)) {
+    signals.push({ family: 'project_test_regression', code: 'PROJECT_TEST_SUITE_NOT_PROVEN' });
+  }
+  if (candidates.some(item => item.stabilityStatus && !['PASS', 'PASSED', 'STABLE', 'OK'].includes(item.stabilityStatus))) {
+    signals.push({ family: 'unstable_result', code: 'STABILITY_NOT_PROVEN' });
+  }
+  if (status === 'no_candidate' && signals.length === 0) {
+    signals.push({ family: 'insufficient_evidence', code: 'NO_ELIGIBLE_CANDIDATE' });
+  }
+  if (!signals.length) signals.push({ family: 'unclassified', code: 'FAILURE_FAMILY_UNKNOWN' });
+  return signals.sort((a, b) => a.family.localeCompare(b.family) || a.code.localeCompare(b.code));
+}
+
+function hypothesesFor(signals, candidates) {
+  const hypotheses = [];
+  const add = (id, statement, supports, contradicts, experiment) => hypotheses.push({
+    id, statement, status: 'unconfirmed',
+    supportingSignals: supports,
+    contradictorySignals: contradicts,
+    discriminatingExperiment: experiment
+  });
+
+  for (const signal of signals) {
+    if (signal.family === 'evaluator_trust') add(
+      'evaluator_identity_mismatch',
+      'The evaluator identity or digest may not match the configured trusted evaluator.',
+      [signal.code], [],
+      { kind: 'verify_evaluator_binding', action: 'Recompute the evaluator digest from the pinned evaluator artifact and compare it with the executor receipt.', expectedIfTrue: 'The independently computed digest differs from the configured digest or receipt.', expectedIfFalse: 'All three digests match exactly.', risk: 'read_only' }
+    );
+    else if (signal.family === 'sandbox_boundary') add(
+      'sandbox_isolation_incomplete',
+      'One or more required sandbox isolation properties were not demonstrated.',
+      [signal.code], [],
+      { kind: 'repeat_boundary_probe', action: 'Run the executor boundary probe without applying a candidate patch.', expectedIfTrue: 'The same isolation property fails again.', expectedIfFalse: 'All required isolation properties are independently observed as true.', risk: 'read_only' }
+    );
+    else if (signal.family === 'execution_timeout') add(
+      'execution_budget_or_hang',
+      'The candidate execution may exceed its budget or become blocked.',
+      [signal.code], [],
+      { kind: 'bounded_reproduction', action: 'Repeat the unchanged baseline and candidate under the same fixed timeout while recording phase timings.', expectedIfTrue: 'The same phase exceeds its budget or stalls.', expectedIfFalse: 'Both runs complete within budget.', risk: 'bounded_execution' }
+    );
+    else if (signal.family === 'holdout_regression') add(
+      'candidate_breaks_hidden_scenario',
+      'The candidate may violate one or more hidden holdout scenarios.',
+      [signal.code], [],
+      { kind: 'holdout_failure_reproduction', action: 'Re-run only the failing holdout cases against baseline and candidate using the same evaluator digest.', expectedIfTrue: 'The candidate fails a case that baseline passes.', expectedIfFalse: 'The failure cannot be reproduced or baseline fails identically.', risk: 'bounded_execution' }
+    );
+    else if (signal.family === 'project_test_regression') add(
+      'candidate_breaks_project_contract',
+      'The candidate may violate an existing project test contract.',
+      [signal.code], [],
+      { kind: 'project_test_reproduction', action: 'Run the exact failing project test suite against baseline and candidate in isolated workspaces.', expectedIfTrue: 'The failure is candidate-specific.', expectedIfFalse: 'The baseline fails the same test or the failure is not reproducible.', risk: 'bounded_execution' }
+    );
+    else if (signal.family === 'unstable_result') add(
+      'nondeterministic_evaluation',
+      'The observed result may be unstable across repeated evaluations.',
+      [signal.code], [],
+      { kind: 'repeatability_check', action: 'Evaluate the identical immutable candidate multiple times with the same evaluator and environment fingerprint.', expectedIfTrue: 'Outcomes or measured outputs differ across repetitions.', expectedIfFalse: 'All repetitions produce the same result and digest.', risk: 'bounded_execution' }
+    );
+  }
+
+  if (!hypotheses.length) add(
+    'unknown_failure_cause',
+    'The available evidence does not identify a sufficiently supported failure family.',
+    signals.map(item => item.code), [],
+    { kind: 'collect_missing_evidence', action: 'Identify the first missing or unknown verifier field and rerun only the smallest diagnostic that can produce it.', expectedIfTrue: 'A missing evidence field is produced and resolves a specific uncertainty.', expectedIfFalse: 'The diagnostic remains inconclusive; stop rather than infer a root cause.', risk: 'read_only' }
+  );
+  return hypotheses;
+}
+
+/**
+ * Deterministic failure fingerprint and falsifiable diagnostic suggestions.
+ * All hypotheses remain unconfirmed; this module never asserts root cause.
+ */
+export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null } = {}) {
+  if (!Array.isArray(candidates) || candidates.length > 6) throw new Error('FAILURE_INTELLIGENCE_CANDIDATES_INVALID');
+  const normalizedError = cleanCode(errorCode);
+  const normalizedCandidates = candidates.map(normalizeFailure)
+    .sort((a, b) => String(a.patchSha256).localeCompare(String(b.patchSha256)) ||
+      canonicalJson(a).localeCompare(canonicalJson(b)));
+  const signals = classifySignals(status, normalizedError, normalizedCandidates);
+  const fingerprintInput = {
+    schema: FAILURE_INTELLIGENCE_SCHEMA,
+    status: cleanCode(status) ?? 'UNKNOWN',
+    errorCode: normalizedError,
+    candidates: normalizedCandidates
+  };
+  const fingerprint = sha256(canonicalJson(fingerprintInput));
+  const families = unique(signals.map(signal => signal.family));
+  const hypotheses = hypothesesFor(signals, normalizedCandidates);
+  const experiment = hypotheses.map(item => item.discriminatingExperiment)
+    .sort((a, b) => a.risk.localeCompare(b.risk) || a.kind.localeCompare(b.kind))[0];
+
+  return Object.freeze({
+    schema: FAILURE_INTELLIGENCE_SCHEMA,
+    fingerprint,
+    families,
+    signals,
+    hypotheses,
+    nextExperiment: experiment ?? null,
+    confidence: 'not_estimated',
+    rootCause: 'unknown',
+    evidenceCompleteness: normalizedCandidates.length
+      ? normalizedCandidates.every(item => item.evaluationStatus && item.evaluationStatus !== 'UNKNOWN')
+        ? 'partial' : 'incomplete'
+      : 'incomplete',
+    candidateCount: normalizedCandidates.length
+  });
+}
