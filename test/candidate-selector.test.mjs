@@ -39,7 +39,7 @@ test('selector ignores candidate IDs and chooses the smaller verified change sur
   const result = selectRepairCandidate([broad, narrow]);
   assert.equal(result.selector, REPAIR_SELECTOR_ID);
   assert.equal(result.selectedCandidate, narrow);
-  assert.equal(result.ranking[0].candidateId, 'a-model-favorite');
+  assert.equal(result.ranking[0].candidateId, 'z-model-unfavorite');
   assert.equal(result.ranking[0].eligible, true);
 });
 
