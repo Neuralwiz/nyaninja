@@ -10,7 +10,7 @@ This repository is intentionally starting with executable trust and execution fo
 - Explicit tool registry; tools are exposed to the model only when registered for the run.
 - Mandatory authorization and answer-truth adapters; external-risk tools are held for owner approval, never executed by this loop.
 - Per-run step/call/time/input limits, deterministic idempotency keys, and timeout outcomes recorded as `unknown` to prevent blind replay.
-- Append-only, sequence-numbered SHA-256 run journal with hydration and chain verification. The current store is in-memory/test-oriented; a durable Cloudflare storage adapter is not yet wired.
+- Append-only, sequence-numbered SHA-256 RunJournal with hydration and chain verification. The in-memory adapter remains the local/test default; `createProjectNyaNinjaRuntime` composes the same journal over the project Durable Object's SQLite-backed store and hydrates it before appends. `runAgent` tool-call idempotency still defaults to memory unless an explicit durable store is supplied, so crash-safe tool-call replay is not yet integrated.
 
 This is an executable engineering core with CI-backed repair proofs, not yet a deployed product agent. Ollama/Qwen model-driven repair and the Bubblewrap executor are exercised in the isolated CI proof pipeline; they are not yet a general customer-facing agent service. Production project tools, durable Cloudflare storage, and a general browser/runtime adapter remain unconnected.
 
@@ -21,8 +21,9 @@ This is an executable engineering core with CI-backed repair proofs, not yet a d
 - User chat messages can be appended without changing or cancelling an active mission.
 - Explicit input-satisfied and approval events; pausing while waiting cannot bypass those gates.
 - Cancellation and ambiguous execution use separate states; ambiguous outcomes require reconciliation.
+- `createDurableObjectMissionStore` atomically persists the event, sequence/version, idempotency record and mission projection in the existing per-project SQLite Durable Object. Authenticated Worker routes currently support mission creation, message append and reads.
 
-The reducer is not a durable event store. Atomic persistence, durable leases, cross-worker idempotency, approval permit enforcement and recovery remain unconnected.
+The durable store is implemented in code, but this does not prove that the Worker/DO is deployed or that a live Commander is using it. The current `mission.plan_committed` reducer transition still does not require a validated compiled task graph or its digest. Durable task leases, dispatch, specialist starts, approval-permit enforcement and crash recovery remain unconnected.
 
 ## Reality experiment foundation (implemented prototype)
 
