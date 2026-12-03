@@ -302,6 +302,21 @@ button:focus-visible, input:focus-visible {
   .chat-tools { padding-bottom: 6px; }
 }
 
+/* Minimal left icon rail — navigation without a conventional sidebar. */
+.studio-rail{position:absolute;z-index:13;left:22px;top:50%;transform:translateY(-50%);display:flex;flex-direction:column;gap:8px;padding:8px;border:1px solid #ffffff14;border-radius:18px;background:rgba(10,11,14,.48);backdrop-filter:blur(24px) saturate(125%);box-shadow:0 12px 40px #0005}
+.studio-rail button{position:relative;width:42px;height:42px;display:grid;place-items:center;border:1px solid transparent;border-radius:12px;background:transparent;color:#aaa19b;cursor:pointer;transition:background .18s,border-color .18s,color .18s,transform .18s}
+.studio-rail button:hover{color:#f0d7c8;background:#ffffff0a;border-color:#ffffff12;transform:translateX(2px)}
+.studio-rail button.active{color:#f0b18f;background:linear-gradient(145deg,#d58b6824,#d58b680b);border-color:#d58b6855;box-shadow:0 0 22px #d58b6810,inset 0 1px #ffffff0b}
+.studio-rail button.active:before{content:"";position:absolute;left:-9px;top:11px;bottom:11px;width:2px;border-radius:2px;background:#d99572;box-shadow:0 0 10px #d99572aa}
+.studio-rail svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.studio-rail button span{position:absolute;left:calc(100% + 12px);top:50%;transform:translate(-4px,-50%);padding:7px 9px;border:1px solid #ffffff16;border-radius:8px;background:#111116ee;color:#e8ddd5;font:9px var(--mono);letter-spacing:.1em;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .16s,transform .16s}
+.studio-rail button:hover span,.studio-rail button:focus-visible span{opacity:1;transform:translate(0,-50%)}
+.studio-rail button:focus-visible{outline:2px solid #d99572;outline-offset:3px}
+.identity-caption{display:none!important}
+.chat-tools{display:none!important}
+@media(max-width:700px){.studio-rail{left:10px;top:50%;gap:5px;padding:6px;border-radius:15px}.studio-rail button{width:36px;height:36px;border-radius:10px}.studio-rail svg{width:16px;height:16px}.chapter{left:17%;max-width:76vw}.operator{width:calc(100vw - 76px);left:auto;right:10px;transform:none}.operator.docked{right:10px}.chat-log{max-height:30dvh}}
+@media(max-width:420px){.studio-rail{left:7px;padding:5px}.studio-rail button{width:33px;height:33px}.operator{width:calc(100vw - 62px);right:7px}.chapter{left:16%;top:24%}}
+@media(prefers-reduced-motion:reduce){.studio-rail button,.studio-rail button span{transition:none}}
 </style>
 </head>
 <body>
@@ -334,10 +349,16 @@ button:focus-visible, input:focus-visible {
       </svg>
     </div>
     <div class="identity-name">NYANINJA</div>
-    <div class="identity-caption">Think clearly. Build relentlessly.</div>
   </div>
 </section>
 
+
+<nav class="studio-rail" id="studioRail" aria-label="Studio navigation">
+  <button type="button" data-room="game" class="active" aria-label="Game room" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a4 4 0 0 1 3.8 5.2l-1 3.1a2 2 0 0 1-3.2.9L14 15H10l-2.6 2.2a2 2 0 0 1-3.2-.9l-1-3.1A4 4 0 0 1 7 8Z"/><path d="M8 10v4M6 12h4M16 11h.01M18 13h.01"/></svg><span>GAME</span></button>
+  <button type="button" data-room="code" aria-label="Code inspector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg><span>CODE</span></button>
+  <button type="button" data-room="reality" aria-label="Reality inspector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/><path d="M12 2v2M12 20v2"/></svg><span>REALITY</span></button>
+  <button type="button" data-room="world" aria-label="World studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3.5 7.5 8.5 5 8.5-5M12 12.5V22M7.5 4.5l9 5"/></svg><span>WORLD</span></button>
+</nav>
 
 <section class="room-view" id="realityRoom">
 <div class="room-title">ROOM 03 / REALITY INSPECTOR</div><h2>See what actually happened.</h2><p class="room-sub">Mission #042 · Boss collision investigation · Demonstration evidence, not a verified runtime capture.</p>
@@ -349,8 +370,8 @@ button:focus-visible, input:focus-visible {
 <div class="room-actions"><button class="ghost" data-command="show reality">Open reality inspector</button><button class="ghost" data-command="show game">Back to game</button></div></section>
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> READY</span></div><div class="chat-log" id="chatLog" aria-live="polite"></div><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><div class="chat-tools"><button class="chat-tool" type="button" id="attachScreenshot" aria-label="Attach screenshot">＋ Screenshot</button><input id="screenshotInput" type="file" accept="image/png,image/jpeg,image/webp" hidden></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja anything… or describe a game to build"><button class="send" type="submit">Run ↗</button></form></div></div>
-<div class="toast" id="toast"></div><div id="whisper" hidden></div><div id="roomNav" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> READY</span></div><div class="chat-log" id="chatLog" aria-live="polite"></div><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja anything… or describe a game to build"><button class="send" type="submit">Run ↗</button></form></div></div>
+<div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
 <script>
 const $=s=>document.querySelector(s), rooms=["game","reality","code","world"];let room="game",docked=false,timer;
@@ -424,7 +445,7 @@ const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStora
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 let activeMissionId=(()=>{try{const prior=localStorage.getItem(missionStorageKey);if(prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior))return prior;}catch{}const id=crypto.randomUUID?crypto.randomUUID():[...crypto.getRandomValues(new Uint8Array(16))].map(value=>value.toString(16).padStart(2,"0")).join("");try{localStorage.setItem(missionStorageKey,id);}catch{}return id;})();
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
-function setRoom(next){if(!rooms.includes(next))return;room=next;$("#gameRoom").style.display=next==="game"?"block":"none";rooms.filter(r=>r!=="game").forEach(r=>$("#"+r+"Room").classList.toggle("active",r===next));$("#roomNav").querySelectorAll("button").forEach(b=>b.classList.toggle("active",b.dataset.room===next));$("#whisper").textContent="ASHEN KINGDOM / "+next.toUpperCase()+" ROOM · MISSION #042";if(next==="game")$("#operator").classList.remove("hidden");else $("#operator").classList.remove("hidden");}
+function setRoom(next){if(!rooms.includes(next))return;room=next;$("#gameRoom").style.display=next==="game"?"block":"none";rooms.filter(r=>r!=="game").forEach(r=>$("#"+r+"Room").classList.toggle("active",r===next));$("#studioRail").querySelectorAll("button").forEach(b=>{const active=b.dataset.room===next;b.classList.toggle("active",active);if(active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});$("#whisper").textContent="ASHEN KINGDOM / "+next.toUpperCase()+" ROOM · MISSION #042";if(next==="game")$("#operator").classList.remove("hidden");else $("#operator").classList.remove("hidden");}
 function runCommand(raw){const q=raw.toLowerCase();if(/reality|x.?ray|hitbox|collision|stuck|why.*miss|evidence|tick/.test(q)){setRoom("reality");toast("Reality Inspector focused · demo evidence only");}else if(/diff|code|changed|patch/.test(q)){setRoom("code");toast("Code Inspector opened · illustrative diff");}else if(/world|asset|environment|level/.test(q)){setRoom("world");toast("World Studio opened · concept preview");}else if(/game|play|preview|return|boss/.test(q)){setRoom("game");toast("Fullscreen Game Room restored");}else if(/take over|myself|control/.test(q)){setRoom("game");takeControl();}else if(/mission|continue|resume/.test(q)){setRoom("game");toast("Mission #042 restored · demo session");}else{toast("Operator received: "+raw+" · demo command router");}}
 
 const chatHistory=[];
@@ -441,7 +462,7 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44).toUpperCase();$("#chatAttachment").classList.add("active");
 }
-function clearAttachment(){pendingScreenshot=null;$("#screenshotInput").value="";$("#chatAttachment").classList.remove("active");}
+function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");}
 async function compressScreenshot(file){
  if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error("Use PNG, JPEG or WebP.");
  const bitmap=await createImageBitmap(file);const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
@@ -452,12 +473,6 @@ async function compressScreenshot(file){
  if(blob.size>800_000)throw new Error("Screenshot is too large after compression. Crop it and try again.");
  return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("Screenshot read failed."));reader.readAsDataURL(blob);});
 }
-$("#attachScreenshot").addEventListener("click",()=>$("#screenshotInput").click());
-$("#screenshotInput").addEventListener("change",async e=>{
- const file=e.target.files?.[0];if(!file)return;
- try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
- catch(error){toast(error.message||"Screenshot could not be attached");clearAttachment();}
-});
 $("#removeAttachment").addEventListener("click",clearAttachment);
 $("#commandForm").addEventListener("paste",async e=>{
  const item=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith("image/"));
@@ -567,7 +582,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  }
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";input.focus();}
 });
-$("#roomNav").addEventListener("click",e=>{const b=e.target.closest("[data-room]");if(b)setRoom(b.dataset.room)});
+$("#studioRail").addEventListener("click",e=>{const b=e.target.closest("button[data-room]");if(b)setRoom(b.dataset.room)});
 document.querySelectorAll("[data-command]").forEach(b=>b.addEventListener("click",()=>runCommand(b.dataset.command)));
 function takeControl(){docked=true;$("#operator").classList.add("docked");$("#operator").classList.remove("hidden");toast("Control handed to you · press Esc to wake Ninja");}
 function wake(){docked=false;$("#operator").classList.remove("docked","hidden");$("#commandInput").focus();}
