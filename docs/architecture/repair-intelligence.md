@@ -38,6 +38,7 @@ The following are source-level findings, not assumptions:
 
 ### Implemented foundation (2026-12-03)
 
+- **Candidate diversity guard:** exact duplicate edit sets are detected by a canonical patch digest before sandbox execution. The first occurrence is evaluated; later identical proposals remain visible in the Change Capsule as `DUPLICATE_PATCH` / `not_run`, linked to the candidate they duplicate. This avoids spending execution budget on repeated evidence while preserving the audit trail. It deliberately does not collapse merely similar patches.
 - **Candidate selection:** `src/repair/candidate-selector.mjs` is integrated into the existing Repair Agent. It rejects missing required holdout, sandbox-boundary or project-suite evidence when those fields are present elsewhere in the same candidate portfolio. It also checks the exact pinned evaluator digest again at the selector boundary; a caller-supplied `evaluatorTrusted: true` cannot override a digest mismatch. The selector decision and ordered ranking are included in the Change Capsule.
 - **Repair Episodes:** `src/repair/repair-episode.mjs` creates a compact projection containing baseline/evaluator/capsule digests, candidate evidence summaries, selection reasons, promotion/rollback states, Pattern Engine observation IDs, retrieved strategy evidence and the baseline differential diagnostic. It omits source contents and raw logs.
 - **Shared journal:** `src/core/runtime.mjs` passes its authoritative journal into both direct repair and the bounded repair loop. Each attempt appends a Repair Episode; the loop appends a final summary that links episode digests to the final loop-augmented capsule digest.
@@ -240,7 +241,9 @@ Keep all component metrics and the policy version in the Change Capsule. A weigh
 
 ### Candidate diversity
 
-Candidates should represent meaningfully different hypotheses, not paraphrases. Add a diversity check over:
+The first conservative diversity guard is implemented: exact duplicate edit sets are canonicalized and only evaluated once. Duplicate proposals remain visible and explicitly marked `DUPLICATE_PATCH` / `not_run` in the capsule. This is exact deduplication, not semantic near-duplicate detection.
+
+Candidates should represent meaningfully different hypotheses, not paraphrases. Further diversity analysis can compare:
 - changed path overlap;
 - edit operation overlap;
 - hypothesis/failure-family distinction;
