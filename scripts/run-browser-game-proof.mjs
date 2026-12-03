@@ -41,6 +41,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     maxRetainedBytes: 8 * 4 * 640 * 360
   });
   const gate = createRuntimeStateGate({ antiHitCooldownMs: 500 });
+  const pngFrames = new Map();
   const captureAdapter = createPlaywrightCanvasCaptureAdapter({
     page, selector: '#arena', captureBuffer: buffer
   });
@@ -51,6 +52,22 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     if (state.tick !== tick) throw new Error('RUNTIME_CAPTURE_GAME_TICK_MISMATCH');
     const timestampMs = state.clockMs;
     const xray = await xrayAdapter.sample({ tick, timestampMs });
+    const dataUrl = await page.evaluate(() => document.querySelector('#arena')?.toDataURL('image/png'));
+    const pngPrefix = 'data:image/png;base64,';
+    if (typeof dataUrl !== 'string' || !dataUrl.startsWith(pngPrefix)) {
+      throw new Error('RUNTIME_CAPTURE_PNG_DATA_URL_INVALID');
+    }
+    const pngBytes = Buffer.from(dataUrl.slice(pngPrefix.length), 'base64');
+    if (pngBytes.length < 64 || pngBytes.length > 8 * 1024 * 1024 ||
+        !pngBytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex')) ||
+        pngBytes.readUInt32BE(16) !== 640 || pngBytes.readUInt32BE(20) !== 360) {
+      throw new Error('RUNTIME_CAPTURE_PNG_PAYLOAD_INVALID');
+    }
+    pngFrames.set(tick, pngBytes);
+    const frameArtifact = {
+      format: 'image/png', tick, timestampMs,
+      sha256: sha(pngBytes), byteLength: pngBytes.length
+    };
     const telemetry = {
       tick, timestampMs,
       input: { buttons: inputEvent ? [inputEvent.code] : [] },
@@ -61,6 +78,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       },
       renderer: { fps: 60, frameTimeMs: 16.67, drawCalls: 1, activeLights: 0 },
       collisionEvents: state.collisionEvents,
+      frameArtifact,
       engineXray: {
         mode: xray.snapshot.mode,
         tick, timestampMs,
@@ -128,6 +146,29 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       throw new Error('RUNTIME_CAPTURE_EVIDENCE_BINDING_INVALID');
     }
 
+    const imageDirectory = resolve(OUTPUT_DIR, 'runtime-capture');
+    await mkdir(imageDirectory, { recursive: true });
+    const imageArtifacts = [];
+    for (const frame of capture.frames) {
+      const pngBytes = pngFrames.get(frame.tick);
+      const artifact = capture.timeline.find(row => row.tick === frame.tick)?.frameArtifact;
+      if (!pngBytes || !artifact || sha(pngBytes) !== artifact.sha256 ||
+          pngBytes.length !== artifact.byteLength) {
+        throw new Error('RUNTIME_CAPTURE_PNG_ARTIFACT_BINDING_INVALID');
+      }
+      const filename = 'frame-' + String(frame.tick).padStart(6, '0') + '.png';
+      const filePath = resolve(imageDirectory, filename);
+      await writeFile(filePath, pngBytes);
+      const persisted = await readFile(filePath);
+      if (sha(persisted) !== artifact.sha256) {
+        throw new Error('RUNTIME_CAPTURE_PNG_PERSISTENCE_DIGEST_MISMATCH');
+      }
+      imageArtifacts.push({
+        tick: frame.tick, file: 'runtime-capture/' + filename,
+        sha256: artifact.sha256, byteLength: artifact.byteLength
+      });
+    }
+
     const captureJournal = new RunJournal({
       runId: runId + '-runtime-capture', store: memoryJournalStore()
     });
@@ -157,6 +198,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       frameDigests: capture.frames.map(frame => ({
         tick: frame.tick, timestampMs: frame.timestampMs, sha256: frame.sha256
       })),
+      imageArtifacts,
       evidenceSha256: capture.evidenceSha256,
       gateEventSeq: antiHit.eventSeq,
       engineXray: {
