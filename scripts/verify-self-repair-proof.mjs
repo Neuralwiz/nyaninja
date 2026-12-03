@@ -137,8 +137,10 @@ function sandboxBoundaryPassed(evaluation) {
 function rejectedByPinnedEvaluator(evaluation, evaluatorSha256) {
   const output = String(evaluation?.sandbox?.testSuite?.stdout ?? '') + '\n' +
     String(evaluation?.sandbox?.testSuite?.stderr ?? '');
-  return evaluation?.status === 'completed' && evaluation.evaluatorSha256 === evaluatorSha256 &&
-    evaluation.testsPassed === false && evaluation.sandbox?.testSuite?.passed === false &&
+  return evaluation?.status === 'failed' && evaluation.exitCode === 1 &&
+    evaluation.evaluatorSha256 === evaluatorSha256 && evaluation.testsPassed === false &&
+    evaluation.sandbox?.candidateExitCode === 0 && evaluation.sandbox?.candidateTimedOut !== true &&
+    !evaluation.sandbox?.testSuite?.errorCode && evaluation.sandbox?.testSuite?.passed === false &&
     Number.isInteger(evaluation.sandbox.testSuite.exitCode) && evaluation.sandbox.testSuite.exitCode !== 0 &&
     /not ok|AssertionError|ERR_ASSERTION/.test(output) && sandboxBoundaryPassed(evaluation);
 }
