@@ -67,6 +67,13 @@ test('frame order, dimensions and malformed RGBA fail closed', () => {
   assert.throws(() => analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), { width: 1, height: 1, timestampMs: 100, data: new Uint8Array(2) }] }), /VIDEO_FRAME_INVALID/);
 });
 
+test('video analysis enforces bounded analysis grids and total work', () => {
+  const frames = [frame(0, () => [0,0,0]), frame(100, () => [255,255,255])];
+  assert.throws(() => analyzeVideoFrames({ frames, maxAnalysisWidth: 512 }), /VIDEO_ANALYSIS_INPUT_INVALID/);
+  const manyFrames = Array.from({ length: 1400 }, (_, index) => frame(index, () => [index % 255, 0, 0], 48, 36));
+  assert.throws(() => analyzeVideoFrames({ frames: manyFrames }), /VIDEO_ANALYSIS_WORK_BUDGET_EXCEEDED/);
+});
+
 test('findings distinguish measured observation from model interpretation and cite frame digests', () => {
   const analysis = analyzeVideoFrames({ frames: [frame(0, () => [0,0,0]), frame(100, () => [255,255,255])] });
   const observed = createVideoFinding({ code: 'SCENE_CHANGE', observation: 'Large pixel transition detected', frameIndices: [0,1], analysis });
@@ -75,6 +82,8 @@ test('findings distinguish measured observation from model interpretation and ci
   const hypothesis = createVideoFinding({ code: 'BOSS_PHASE', observation: 'Visual change detected', interpretation: 'May indicate a phase transition', frameIndices: [1], analysis });
   assert.equal(hypothesis.epistemicStatus, 'model_hypothesis');
   assert.throws(() => createVideoFinding({ code: 'BAD', observation: 'x', frameIndices: [9], analysis }), /VIDEO_FINDING_INPUT_INVALID/);
+  const tampered = { ...analysis, frames: analysis.frames.map((item, index) => index ? item : { ...item, timestampMs: 999 }) };
+  assert.throws(() => createVideoFinding({ code: 'TAMPERED', observation: 'changed digest binding', frameIndices: [0], analysis: tampered }), /VIDEO_FINDING_INPUT_INVALID/);
 });
 
 
@@ -94,6 +103,11 @@ test('video analysis appends digest-linked observation to the existing evidence 
   const verified = await verifyEvidenceJournal(journal);
   assert.equal(verified.integrity, 'verified');
   assert.equal(verified.entriesChecked, 1);
+  const tampered = { ...analysis, frames: analysis.frames.map((item, index) => index ? item : { ...item, sha256: 'e'.repeat(64) }) };
+  await assert.rejects(() => appendVideoAnalysisEvidence({
+    ledger, runId: 'video-run-1', projectId: 'game-project-1',
+    mediaDigest: 'c'.repeat(64), analysis: tampered
+  }), /VIDEO_EVIDENCE_LEDGER_INPUT_INVALID/);
 });
 
 test('ledger integration rejects unbound or malformed video artifacts', async () => {
