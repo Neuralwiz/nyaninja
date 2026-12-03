@@ -20,6 +20,11 @@ function isValidVideoAnalysis(analysis) {
   return sha256(canonical(body)) === evidenceSha256;
 }
 
+/** Verify the analyzer's self-integrity digest; this is not a signature or source-authenticity check. */
+export function verifyVideoAnalysis(analysis) {
+  return isValidVideoAnalysis(analysis);
+}
+
 function validateFrame(frame) {
   if (!frame || !Number.isInteger(frame.width) || !Number.isInteger(frame.height) ||
       frame.width < 1 || frame.height < 1 ||
