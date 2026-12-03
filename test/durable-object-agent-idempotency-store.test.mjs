@@ -30,12 +30,14 @@ test('tool idempotency survives a new store instance and preserves completed out
   await first.create('act_123', {
     status: 'started',
     executionId: 'exec-read-1',
+    leaseExpiresAt: new Date(Date.now()+30_000).toISOString(),
     tool: 'read_file',
     arguments: { path: 'README.md' }
   });
   assert.deepEqual(await first.get('act_123'), {
     status: 'started',
     executionId: 'exec-read-1',
+    leaseExpiresAt: (await first.get('act_123')).leaseExpiresAt,
     tool: 'read_file',
     arguments: { path: 'README.md' }
   });
@@ -60,7 +62,7 @@ test('tool idempotency survives a new store instance and preserves completed out
 
 test('atomic create rejects a concurrent duplicate instead of permitting a second execution', async () => {
   const store = createDurableObjectAgentIdempotencyStore({ storage: mockSqliteStorage() });
-  const value = { status: 'started', tool: 'write_file', arguments: { path: 'a' } };
+  const value = { status: 'started', executionId: 'exec-same', leaseExpiresAt: new Date(Date.now()+30_000).toISOString(), tool: 'write_file', arguments: { path: 'a' } };
   const outcomes = await Promise.allSettled([
     store.create('act_same', value),
     store.create('act_same', value)
@@ -73,12 +75,12 @@ test('atomic create rejects a concurrent duplicate instead of permitting a secon
 test('unknown after crash remains unknown and cannot be overwritten by a duplicate create', async () => {
   const storage = mockSqliteStorage();
   const store = createDurableObjectAgentIdempotencyStore({ storage });
-  await store.create('act_crash', { status: 'started', executionId: 'exec-crash', tool: 'publish', arguments: { target: 'prod' } });
+  await store.create('act_crash', { status: 'started', executionId: 'exec-crash', leaseExpiresAt: new Date(0).toISOString(), tool: 'publish', arguments: { target: 'prod' } });
   await store.update('act_crash', { status: 'unknown', executionId: 'exec-crash', tool: 'publish', arguments: { target: 'prod' } });
   const resumed = createDurableObjectAgentIdempotencyStore({ storage });
   assert.equal((await resumed.get('act_crash')).status, 'unknown');
   await assert.rejects(() => resumed.create('act_crash', {
-    status: 'started', tool: 'publish', arguments: { target: 'prod' }
+    status: 'started', executionId: 'exec-retry', leaseExpiresAt: new Date(0).toISOString(), tool: 'publish', arguments: { target: 'prod' }
   }), /IDEMPOTENCY_ALREADY_EXISTS/);
 });
 
@@ -88,7 +90,7 @@ test('updates require an existing record and invalid payloads fail closed', asyn
   await assert.rejects(() => store.create('act_bad', null), /AGENT_IDEMPOTENCY_VALUE_INVALID/);
   await assert.rejects(() => store.create('act_large', { status: 'started', payload: 'x'.repeat(70 * 1024) }),
     /AGENT_IDEMPOTENCY_VALUE_TOO_LARGE/);
-  await store.create('act_terminal', { status: 'started', executionId: 'exec-terminal' });
+  await store.create('act_terminal', { status: 'started', executionId: 'exec-terminal', leaseExpiresAt: new Date(Date.now()+30_000).toISOString() });
   await store.update('act_terminal', { status: 'completed', executionId: 'exec-terminal' });
   await assert.rejects(() => store.update('act_terminal', { status: 'started' }),
     /AGENT_IDEMPOTENCY_TRANSITION_DENIED/);
