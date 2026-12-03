@@ -415,13 +415,14 @@ test('repair snapshot rejects an innocuous symlink alias to a secret inside the 
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-secret-symlink-test-'));
   try {
     await mkdir(join(root, 'config'), { recursive: true });
-    await writeFile(join(root, '.env'), 'TOKEN=must-not-be-read');
-    await symlink(join(root, '.env'), join(root, 'config', 'public-settings.json'));
+    await mkdir(join(root, 'secrets'), { recursive: true });
+    await writeFile(join(root, 'secrets', 'settings.json'), '{"token":"must-not-be-read"}');
+    await symlink(join(root, 'secrets'), join(root, 'config', 'public-settings'), 'junction');
     await assert.rejects(runRepairAgent({
       goal: 'Inspect project configuration safely',
       projectRoot: root,
-      inspectPaths: ['config/public-settings.json'],
-      workspacePaths: ['config/public-settings.json'],
+      inspectPaths: ['config/public-settings/settings.json'],
+      workspacePaths: ['config/public-settings/settings.json'],
       writablePaths: ['src'],
       evaluator: { id: 'e', sha256: sha('e') },
       model: { propose: async () => ({ candidates: [] }) },
