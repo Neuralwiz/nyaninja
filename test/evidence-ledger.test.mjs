@@ -107,3 +107,26 @@ test('unsigned evidence is rejected when a verification key or expected key id i
   assert.equal(verifyEvidenceEntry(entry, { expectedKeyId: 'test-key-v1' }).reason, 'EVIDENCE_SIGNATURE_REQUIRED');
   assert.equal(verifyEvidenceEntry(entry).valid, true);
 });
+
+test('journal rejects signed evidence that would be truncated even when appended directly', async () => {
+  const log = makeJournal();
+  const evidence = {
+    schema: 'nyaninja/evidence/v1',
+    evidenceId: 'ev_direct',
+    references: Array.from({ length: 41 }, (_, index) => ({ kind: 'trace', id: 'trace-' + index }))
+  };
+  await assert.rejects(() => log.append({
+    kind: 'evidence',
+    name: 'test',
+    status: 'passed',
+    input: { evidence },
+    output: { signature: { algorithm: 'HMAC-SHA256', keyId: 'test-key-v1', value: 'a'.repeat(64) } }
+  }), /JOURNAL_SIGNED_PAYLOAD_WOULD_TRUNCATE/);
+  assert.equal(log.entries.length, 0);
+});
+
+test('canonical journal JSON omits undefined object keys like JSON serialization', async () => {
+  const { canonicalJson } = await import('../src/core/journal.mjs');
+  assert.equal(canonicalJson({ a: undefined, b: 1 }), '{"b":1}');
+  assert.equal(canonicalJson({ b: 1 }), '{"b":1}');
+});
