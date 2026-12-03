@@ -848,3 +848,21 @@ test('chat persists agent run start and receipt summary into the same durable mi
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('chat answer policy accepts terminal execution claims only when matching successful command receipts exist', async () => {
+  const policy = chatAnswerPolicy();
+  const testReceipt = {
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'npm test' },
+    output: { success: true, exitCode: 0, stdout: 'tests passed', stderr: '' }
+  };
+  assert.deepEqual(await policy.validate('I ran npm test and tested the project.', [testReceipt]), { ok: true, violations: [] });
+  assert.equal((await policy.validate('I deployed the project.', [testReceipt])).ok, false);
+  assert.equal((await policy.validate('I ran npm test.', [])).ok, false);
+  const deployReceipt = {
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'npx wrangler deploy' },
+    output: { success: true, exitCode: 0 }
+  };
+  assert.equal((await policy.validate('I deployed the Worker.', [deployReceipt])).ok, true);
+});

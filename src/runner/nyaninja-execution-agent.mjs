@@ -86,7 +86,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     if (!view) return null;
     return {
       targets: view.targets
-        .filter(target => typeof target.pageUrl === "string" && /^https?:\\/\\//i.test(target.pageUrl) &&
+        .filter(target => typeof target.pageUrl === "string" && /^https?:\/\//i.test(target.pageUrl) &&
           typeof target.url === "string" && target.url.startsWith("https://live.browser.run/"))
         .map(target => ({
           title: String(target.title ?? "").slice(0, 180),
