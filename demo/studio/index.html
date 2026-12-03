@@ -290,6 +290,18 @@ button:focus-visible, input:focus-visible {
   .operator, .prompt-shell { transition: none !important; }
 }
 
+@media (max-height: 620px) {
+  .identity { top: 26%; }
+  .ninja-emblem { width: clamp(96px, 17vh, 132px); }
+  .identity-name { margin-top: 10px; }
+  .identity-caption { margin-top: 6px; }
+  .operator { bottom: max(6px, var(--studio-safe-bottom)); }
+  .chat-log { max-height: min(22dvh, 160px); }
+  .prompt-meta { padding-top: 7px; }
+  .prompt-row { min-height: 48px; padding-block: 4px 6px; }
+  .chat-tools { padding-bottom: 6px; }
+}
+
 </style>
 </head>
 <body>
