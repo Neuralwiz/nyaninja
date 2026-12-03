@@ -123,3 +123,22 @@ test('Ollama repair adapter rejects malformed NDJSON stream events', async () =>
     files: [{ path: 'src/a.mjs', sha256: 'd'.repeat(64), content: 'return value;' }]
   }), /OLLAMA_STREAM_INVALID_JSON/);
 });
+
+
+test('Ollama repair adapter aborts a response stream that stops after headers', async () => {
+  const model = createOllamaRepairModel({
+    timeoutMs: 1000,
+    fetchImpl: async (_url, { signal }) => ({
+      ok: true,
+      body: new ReadableStream({
+        start(controller) {
+          signal.addEventListener('abort', () => controller.error(new Error('STREAM_ABORTED')), { once: true });
+        }
+      })
+    })
+  });
+  await assert.rejects(model.propose({
+    goal: 'Repair stalled response stream',
+    files: [{ path: 'src/a.mjs', sha256: 'e'.repeat(64), content: 'return value;' }]
+  }), /OLLAMA_REPAIR_TIMEOUT/);
+});
