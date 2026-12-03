@@ -80,6 +80,17 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Upload Experiment 001 and Change Capsule hand-off
+        uses: actions/upload-artifact@v4
+        with:
+          name: exp001-chg001-capsules
+          path: |
+            artifacts/exp-001.json
+            artifacts/chg-001.json
+            artifacts/exp001-chg001-bridge.json
+          if-no-files-found: error
+          retention-days: 14
+
   independent-verification:
     name: Independent verification in a fresh VM
     needs: generate-and-sandbox
