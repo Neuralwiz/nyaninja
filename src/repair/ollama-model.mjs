@@ -91,6 +91,7 @@ export function createOllamaRepairModel({
       const startedAt = Date.now();
       let firstContentAt = null;
       let streamMetadata = {};
+      let failureStage = 'request_setup';
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(new Error('OLLAMA_REPAIR_TIMEOUT')), timeoutMs);
       const abort = () => controller.abort(signal?.reason ?? new Error('OLLAMA_REPAIR_ABORTED'));
@@ -132,6 +133,7 @@ export function createOllamaRepairModel({
           model,
           status,
           errorCode,
+          failureStage: status === 'failed' ? failureStage : null,
           timeToFirstContentMs: firstContentAt === null ? null : firstContentAt - startedAt,
           requestElapsedMs: now - startedAt,
           ollamaTotalMs: Number.isFinite(streamMetadata.total_duration) ? Math.round(streamMetadata.total_duration / 1e6) : null,
@@ -146,6 +148,8 @@ export function createOllamaRepairModel({
       };
 
       try {
+        failureStage = 'awaiting_response_headers';
+        process.stdout.write('OLLAMA_REPAIR_PROGRESS: ' + JSON.stringify({ model, phase: 'request_started', elapsedMs: Date.now() - startedAt }) + String.fromCharCode(10));
         const response = await fetchImpl(baseUrl.replace(/\/$/, '') + '/api/chat', {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
@@ -166,7 +170,9 @@ export function createOllamaRepairModel({
           }),
           signal: controller.signal
         });
+        process.stdout.write('OLLAMA_REPAIR_PROGRESS: ' + JSON.stringify({ model, phase: 'response_headers', elapsedMs: Date.now() - startedAt, status: response.status }) + String.fromCharCode(10));
         if (!response.ok) throw new Error('OLLAMA_HTTP_' + response.status);
+        failureStage = 'reading_response_stream';
         const streamed = await readOllamaStream(response, progress => {
           if (progress.firstContent) firstContentAt = Date.now();
           process.stdout.write('OLLAMA_REPAIR_PROGRESS: ' + JSON.stringify({
@@ -175,11 +181,13 @@ export function createOllamaRepairModel({
           }) + String.fromCharCode(10));
         });
         streamMetadata = streamed.metadata ?? {};
+        failureStage = 'parsing_model_output';
         const parsed = extractJson(streamed.content);
         if (!Array.isArray(parsed?.candidates) || parsed.candidates.length < 1 ||
             parsed.candidates.length > maxCandidates) {
           throw new Error('OLLAMA_REPAIR_CANDIDATES_INVALID');
         }
+        failureStage = 'completed';
         emitMetrics('completed');
         process.stdout.write('OLLAMA_REPAIR_PROPOSALS: ' + JSON.stringify({
           provider: 'ollama-local',
