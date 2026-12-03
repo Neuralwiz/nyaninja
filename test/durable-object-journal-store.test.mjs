@@ -1,6 +1,8 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createDurableObjectJournalStore } from '../src/core/durable-object-journal-store.mjs';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { createDurableObjectAgentIdempotencyStore } from '../src/core/durable-object-agent-idempotency-store.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { runPolicy } from '../src/core/agent-loop.mjs';
@@ -134,4 +136,59 @@ test('project runtime keeps agent tool idempotency across a full runtime restart
   assert.equal(executions, 1);
   assert.ok(second.receipts.some(receipt => receipt.status === 'duplicate'));
   assert.equal(await restartedRuntime.journal.verify(), true);
+});
+
+test('a process restart reconciles a persisted started action to unknown without replay', async () => {
+  const storage = mockSqliteStorage();
+  const journalStore = createDurableObjectJournalStore({
+    storage,
+    prefix: 'project:crash-recovery:journal:'
+  });
+  const idempotencyStore = createDurableObjectAgentIdempotencyStore({
+    storage,
+    prefix: 'project:crash-recovery:idempotency:'
+  });
+  const coordinator = {
+    appendJournalEntry: ({ key, value }) => journalStore.append(key, value),
+    listJournalEntries: ({ prefix }) => journalStore.list(prefix),
+    getAgentIdempotency: ({ key }) => idempotencyStore.get(key),
+    createAgentIdempotency: ({ key, value }) => idempotencyStore.create(key, value),
+    updateAgentIdempotency: ({ key, value }) => idempotencyStore.update(key, value)
+  };
+  const runId = 'crash-recovery-run';
+  const args = { resourceId: 'resource-9' };
+  const toolName = 'mutate_resource';
+  const key = 'act_' + createHash('sha256')
+    .update(runId + ':' + toolName + ':' + canonicalJson(args))
+    .digest('hex').slice(0, 32);
+  await idempotencyStore.create(key, {
+    status: 'started',
+    tool: toolName,
+    arguments: args
+  });
+
+  let executions = 0;
+  const registry = new ToolRegistry().register({
+    name: toolName,
+    description: 'Mutate one resource',
+    risk: 'write',
+    execute: async () => { executions += 1; return { mutated: true }; }
+  });
+  const runtime = await createProjectNyaNinjaRuntime({ runId, coordinator });
+  const result = await runtime.runAgent({
+    goal: 'Resume interrupted work',
+    model: { complete: async () => ({
+      kind: 'tool_calls',
+      calls: [{ name: toolName, arguments: args }]
+    }) },
+    registry,
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text },
+    policy: runPolicy({ maxSteps: 1 })
+  });
+
+  assert.equal(executions, 0);
+  assert.equal((await idempotencyStore.get(key)).status, 'unknown');
+  assert.ok(result.receipts.some(receipt => receipt.status === 'unknown'));
+  assert.equal(await runtime.journal.verify(), true);
 });
