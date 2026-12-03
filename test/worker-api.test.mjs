@@ -391,7 +391,7 @@ test('public chat runs the durable agent, invokes web search and forwards screen
   };
   journalRows.clear(); idempotencyRows.clear();
   try {
-    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RUNNER_RECEIPT_SIGNING_KEY: 'A'.repeat(43) + '=' };
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.71' },
