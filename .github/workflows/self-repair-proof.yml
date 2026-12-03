@@ -350,7 +350,7 @@ jobs:
           set -euo pipefail
           proof_dir="$RUNNER_TEMP/nyaninja-proof"
           node scripts/nyaninja-verify.mjs \
-            "$proof_dir/self-repair-proof-bundle.zip" \
+            "$bundle" \
             --trust-config "$proof_dir/trust-config.json" \
             --json | tee "$proof_dir/nyaninja-verify.json"
           git diff --exit-code
