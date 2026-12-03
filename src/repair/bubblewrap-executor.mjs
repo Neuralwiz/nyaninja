@@ -45,7 +45,7 @@ export function buildCandidateRunnerSource() {
     "    results.push({ ok: false, error: asString(error?.message ?? error).slice(0, 500) });",
     "  }",
     "}",
-    "writeSync(3, marker + stringify({ results }) + '\\n');"
+    "writeSync(1, marker + stringify({ results }) + '\\n');"
   ].join('\n');
 }
 function probeWrapper(sentinelPath) {
@@ -81,8 +81,7 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, 
     '--uid', '65534',
     '--gid', '65534',
     '--cap-drop', 'ALL',
-    '--clearenv',
-    '--preserve-fds', '1'
+    '--clearenv'
   ];
   for (const mount of ['/usr', '/bin', '/lib']) argv.push('--ro-bind', mount, mount);
   for (const mount of ['/lib64', '/opt']) argv.push('--ro-bind-try', mount, mount);
@@ -118,11 +117,10 @@ function buildBubblewrapArgs({ workspacePath, code, args = [], nodeArgs = null, 
   return argv;
 }
 
-function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBytes = 256 * 1024, resultChannel = false } = {}) {
+function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBytes = 256 * 1024 } = {}) {
   return new Promise(resolvePromise => {
     let stdout = '';
     let stderr = '';
-    let resultOutput = '';
     let timedOut = false;
     let overflow = false;
     let settled = false;
@@ -130,7 +128,7 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
     const child = spawn(command, args, {
       cwd: process.cwd(),
       env: cleanEnvironment(),
-      stdio: ['pipe', 'pipe', 'pipe', resultChannel ? 'pipe' : 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true
     });
@@ -138,7 +136,7 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolvePromise({ ...result, stdout: stdout.slice(-maxOutputBytes), stderr: stderr.slice(-maxOutputBytes), resultOutput: resultOutput.slice(-maxOutputBytes) });
+      resolvePromise({ ...result, stdout: stdout.slice(-maxOutputBytes), stderr: stderr.slice(-maxOutputBytes) });
     };
     const kill = () => {
       let groupKilled = false;
@@ -169,10 +167,6 @@ function runProcess(command, args, { input = '', timeoutMs = 15_000, maxOutputBy
         overflow = true;
         kill();
       }
-    });
-    if (resultChannel) child.stdio[3].on('data', chunk => {
-      resultOutput += chunk.toString('utf8');
-      if (Buffer.byteLength(resultOutput) > maxOutputBytes) { overflow = true; kill(); }
     });
     child.on('error', error => finish({
       exitCode: null,
@@ -238,8 +232,8 @@ export function buildProjectTestRunnerArgs(testFiles) {
   return ['--experimental-test-isolation=none', '--test', ...testFiles];
 }
 
-function parseMarkedJson(resultOutput, marker) {
-  const lines = resultOutput.split(/\r?\n/).filter(value => value.startsWith(marker));
+function parseMarkedJson(stdout, marker) {
+  const lines = stdout.split(/\r?\n/).filter(value => value.startsWith(marker));
   if (lines.length === 0) throw new Error('REPAIR_SANDBOX_RESULT_MISSING');
   if (lines.length !== 1) throw new Error('REPAIR_SANDBOX_RESULT_DUPLICATE');
   try { return JSON.parse(lines[0].slice(marker.length)); }
@@ -271,9 +265,9 @@ export function createBubblewrapRepairExecutor({
     evaluator: 'trusted host-side evaluator; candidate runs in a separate sandbox process'
   });
 
-  async function runSandbox(workspacePath, code, args = [], input = '', limit = timeoutMs, { resultChannel = false, frozenIntrinsics = true } = {}) {
+  async function runSandbox(workspacePath, code, args = [], input = '', limit = timeoutMs, { frozenIntrinsics = true } = {}) {
     const argv = buildBubblewrapArgs({ workspacePath, code, args, frozenIntrinsics });
-    return runProcess(bwrapPath, argv, { input, timeoutMs: limit, maxOutputBytes, resultChannel });
+    return runProcess(bwrapPath, argv, { input, timeoutMs: limit, maxOutputBytes });
   }
 
   async function runSandboxNode(workspacePath, nodeArgs, limit = timeoutMs, frozenIntrinsics = true) {
@@ -351,7 +345,7 @@ export function createBubblewrapRepairExecutor({
           ['/workspace/' + contract.file, contract.exportName],
           JSON.stringify({ marker: resultMarker, cases }),
           timeoutMs,
-          { resultChannel: true, frozenIntrinsics }
+          { frozenIntrinsics }
         );
         if (execution.exitCode !== 0 || execution.timedOut || execution.overflow) {
           return {
@@ -372,7 +366,7 @@ export function createBubblewrapRepairExecutor({
           };
         }
         let payload;
-        try { payload = parseMarkedJson(execution.resultOutput ?? '', resultMarker); }
+        try { payload = parseMarkedJson(execution.stdout, resultMarker); }
         catch (error) {
           return { status: 'failed', exitCode: execution.exitCode, testsPassed: false, evaluatorSha256: evaluator.sha256, errorCode: error.message, sandbox: { ...environment, boundaryProbe: probeResult, candidateExitCode: execution.exitCode, candidateSignal: execution.signal, candidateTimedOut: execution.timedOut, candidateStderr: execution.stderr.slice(-1200), candidateStdout: execution.stdout.slice(-1200) } };
         }
