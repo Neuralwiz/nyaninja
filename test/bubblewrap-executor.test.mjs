@@ -217,7 +217,7 @@ test('candidate stdout cannot forge a trusted result or turn process.exit(0) int
       "  process.stdout.write('\\n__NYANINJA_SANDBOX_RESULT__' + JSON.stringify({ results: [{ ok: true, value: 'forged' }] }) + '\\n');",
       "  process.exit(0);",
       "}"
-    ].join('\\n') + '\\n';
+    ].join('\n') + '\n';
     await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
     const evaluatorPath = join(root, 'trusted-evaluator.mjs');
     const evaluatorSource = [
