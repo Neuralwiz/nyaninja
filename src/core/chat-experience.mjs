@@ -1,4 +1,4 @@
-const SWEDISH_MARKERS = /\\b(kan|hur|vad|varför|jag|du|och|inte|det|är|att|med|för|tack|hej)\\b|[åäö]/i;
+const SWEDISH_MARKERS = /\b(kan|hur|vad|varför|jag|du|och|inte|det|är|att|med|för|tack|hej)\b|[åäö]/i;
 export function chatConversationGuidance({ webSearchEnabled = false } = {}) {
   return [
     'Conversation first: sound like a thoughtful, capable person having a normal conversation, not a command-line tool, status bot or corporate support script.',
