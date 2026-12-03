@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import {
   buildBubblewrapFfmpegArgs, parseFfmpegShowInfo,
   createBubblewrapFfmpegDecoder
-} from '../../src/adapters/video/ffmpeg-bubblewrap.mjs';
+} from '../src/adapters/video/ffmpeg-bubblewrap.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 
