@@ -2,7 +2,7 @@
 
 Status: **proposed execution plan grounded in the repository snapshot below**  
 Repository: `Neuralwiz/nyaninja`  
-Snapshot inspected: `548fe57c9a907b11d6df697f8d2fae28341e0f0c` (2026-12-03)  
+Snapshot inspected for the original roadmap: `548fe57c9a907b11d6df697f8d2fae28341e0f0c` (2026-12-03). The current Core–Adapter–Product boundary implementation is recorded in the later sections and at commit `ee4f0fda826f996fd8b17ff6d388548fee56c4b1`.  
 Purpose: turn the existing trust, repair and experiment foundations into one usable, durable, reality-tested engineering system.
 
 This is an implementation roadmap, not a claim that the target capabilities already exist. The phase gates are acceptance criteria. A phase is not complete because code or documentation was added; it is complete only when its required tests and runtime evidence exist.

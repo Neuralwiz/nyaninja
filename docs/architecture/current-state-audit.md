@@ -1,6 +1,6 @@
 # Current-state audit
 
-Snapshot: main after the Cloudflare repair-control-plane slice. The preceding baseline commit is `1e9deae274ba27d9cc9376d3b70b82945bfc474f`; see CI and Self-repair proof runs linked from the repository Actions page.
+Snapshot: main at `ee4f0fda826f996fd8b17ff6d388548fee56c4b1` (2026-12-03), including the Core–Adapter–Product boundary slice. Earlier baseline references are historical; see CI and Self-repair proof runs linked from the repository Actions page.
 
 ## Implemented and exercised
 

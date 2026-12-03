@@ -28,7 +28,7 @@ The reducer is not a durable event store. Atomic persistence, durable leases, cr
 
 - Seeded discrete arena with snapshot/restore, event traces and deterministic replay.
 - Experiment 001 reproduces an oil-ignition exploit, minimizes it, evolves adversarial attacks from candidate failures, compares four candidates against frozen checks, then executes digest-verified promotion and rollback in a volatile reference store.
-- The concrete arena adapter exposes world creation, actions, observations, scenarios and metrics without prematurely creating six generic adapter frameworks.
+- The concrete arena adapter exposes world creation, actions, observations, scenarios and metrics through a versioned domain-neutral Adapter Contract v1. Core validates declaration shape and own-method presence only; it does not attest capability truth.
 
 Run with `npm run experiment:001`. This is a toy discrete model—not a real physics engine or production game runtime. Promotion and rollback execute against a volatile reference store; durable storage, independent holdout execution, OS sandboxing and real project patching are not yet connected. See [Experiment 001](docs/experiments/experiment-001.md) for scope and limitations.
 
