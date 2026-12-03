@@ -261,39 +261,74 @@ jobs:
         with:
           name: self-repair-final-proof
           path: ${{ runner.temp }}/nyaninja-proof
-      - name: Sign bundle and create local trust roots
+      - name: Resolve independently pinned trust roots
+        id: proof-trust
         env:
           NYANINJA_PROOF_SIGNING_PRIVATE_KEY: ${{ secrets.NYANINJA_PROOF_SIGNING_PRIVATE_KEY }}
           NYANINJA_PROOF_SIGNING_KEY_ID: ${{ vars.NYANINJA_PROOF_SIGNING_KEY_ID }}
+          NYANINJA_PROOF_TRUSTED_PUBLIC_KEY: ${{ vars.NYANINJA_PROOF_TRUSTED_PUBLIC_KEY }}
+          NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256: ${{ vars.NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256 }}
+          NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256: ${{ vars.NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256 }}
         run: |
           set -euo pipefail
           proof_dir="$RUNNER_TEMP/nyaninja-proof"
           bundle="$(find "$proof_dir" -maxdepth 1 -name 'self-repair-proof-bundle*.zip' -print -quit)"
           test -n "$bundle"
-          private_key="$RUNNER_TEMP/nyaninja-proof-private.pem"
-          public_key="$RUNNER_TEMP/nyaninja-proof-public.pem"
-          if [ -n "${NYANINJA_PROOF_SIGNING_PRIVATE_KEY:-}" ]; then
-            printf '%s\n' "$NYANINJA_PROOF_SIGNING_PRIVATE_KEY" > "$private_key"
-            key_id="${NYANINJA_PROOF_SIGNING_KEY_ID:-nyaninja-proof-key-v1}"
-          else
-            openssl genpkey -algorithm ED25519 -out "$private_key"
-            key_id="ci-ephemeral-$GITHUB_RUN_ID"
+
+          if [ -z "${NYANINJA_PROOF_SIGNING_PRIVATE_KEY:-}" ] ||
+             [ -z "${NYANINJA_PROOF_SIGNING_KEY_ID:-}" ] ||
+             [ -z "${NYANINJA_PROOF_TRUSTED_PUBLIC_KEY:-}" ] ||
+             [ -z "${NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256:-}" ] ||
+             [ -z "${NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256:-}" ]; then
+            echo "trusted=false" >> "$GITHUB_OUTPUT"
+            jq -n '{
+              verdict:"INCOMPLETE",
+              phase:"trust-bootstrap",
+              signatureTrust:"unverified",
+              evaluatorTrust:"unverified",
+              verifierTrust:"unverified",
+              reason:"Independent trust roots are not configured. No self-generated key or same-run digest is accepted as an external trust anchor."
+            }' > "$proof_dir/nyaninja-verify.json"
+            {
+              echo "### Portable proof verification: INCOMPLETE"
+              echo "The bundle was produced, but independent verification was not claimed."
+              echo "Configure the signing private key plus separately pinned public key, evaluator digest and verifier digest."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
-          openssl pkey -in "$private_key" -pubout -out "$public_key"
-          signed_bundle="$proof_dir/self-repair-proof-bundle.signed.zip"
-          node scripts/sign-proof-bundle.mjs --in "$bundle" --out "$signed_bundle" --private-key "$private_key" --key-id "$key_id"
+
+          private_key="$RUNNER_TEMP/nyaninja-proof-private.pem"
+          trusted_public_key="$RUNNER_TEMP/nyaninja-proof-trusted-public.pem"
+          derived_public_key="$RUNNER_TEMP/nyaninja-proof-derived-public.pem"
+          printf '%s\n' "$NYANINJA_PROOF_SIGNING_PRIVATE_KEY" > "$private_key"
+          printf '%s\n' "$NYANINJA_PROOF_TRUSTED_PUBLIC_KEY" > "$trusted_public_key"
+          openssl pkey -in "$private_key" -pubout -out "$derived_public_key"
+          diff -u "$trusted_public_key" "$derived_public_key"
+
           evaluator_sha="$(sha256sum src/repair/route-segment-evaluator.mjs | cut -d' ' -f1)"
           verifier_sha="$(sha256sum scripts/verify-self-repair-proof.mjs | cut -d' ' -f1)"
-          public_pem="$(cat "$public_key")"
+          if [ "$evaluator_sha" != "$NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256" ]; then
+            echo "Trusted evaluator digest does not match the pinned digest." >&2
+            exit 1
+          fi
+          if [ "$verifier_sha" != "$NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256" ]; then
+            echo "Trusted verifier digest does not match the pinned digest." >&2
+            exit 1
+          fi
+
+          signed_bundle="$proof_dir/self-repair-proof-bundle.signed.zip"
+          node scripts/sign-proof-bundle.mjs --in "$bundle" --out "$signed_bundle" --private-key "$private_key" --key-id "$NYANINJA_PROOF_SIGNING_KEY_ID"
           jq -n \
-            --arg keyId "$key_id" \
-            --arg publicKey "$public_pem" \
-            --arg evaluatorSha "$evaluator_sha" \
-            --arg verifierSha "$verifier_sha" \
+            --arg keyId "$NYANINJA_PROOF_SIGNING_KEY_ID" \
+            --arg publicKey "$(cat "$trusted_public_key")" \
+            --arg evaluatorSha "$NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256" \
+            --arg verifierSha "$NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256" \
             '{schema:"nyaninja/trust-config/v1",signatureKeys:{($keyId):$publicKey},evaluators:{"route-segment-hidden-holdout-v1":$evaluatorSha},verifiers:{"nyaninja-independent-repair-verifier/v1":$verifierSha}}' \
             > "$proof_dir/trust-config.json"
-          cp "$public_key" "$proof_dir/proof-public-key.pem"
+          cp "$trusted_public_key" "$proof_dir/proof-public-key.pem"
+          echo "trusted=true" >> "$GITHUB_OUTPUT"
       - name: Run nyaninja verify on the clean checkout
+        if: steps.proof-trust.outputs.trusted == 'true'
         run: |
           set -euo pipefail
           proof_dir="$RUNNER_TEMP/nyaninja-proof"
