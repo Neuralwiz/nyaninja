@@ -12,6 +12,14 @@ function canonical(value) {
   return JSON.stringify(value);
 }
 
+function isValidVideoAnalysis(analysis) {
+  if (!analysis || analysis.schema !== VIDEO_EVIDENCE_SCHEMA ||
+      typeof analysis.evidenceSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(analysis.evidenceSha256) ||
+      !Array.isArray(analysis.frames)) return false;
+  const { evidenceSha256, ...body } = analysis;
+  return sha256(canonical(body)) === evidenceSha256;
+}
+
 function validateFrame(frame) {
   if (!frame || !Number.isInteger(frame.width) || !Number.isInteger(frame.height) ||
       frame.width < 1 || frame.height < 1 ||
@@ -56,7 +64,7 @@ export function createVideoSamplingPlan({
   if (priority.size > maxFrames) throw new Error('VIDEO_EVENT_BUDGET_EXCEEDED');
 
   const uniformCount = Math.max(0, Math.ceil(durationMs / intervalMs) - 1);
-  if (!Number.isSafeInteger(uniformCount)) throw new Error('VIDEO_PLAN_RANGE_INVALID');
+  if (!Number.isSafeInteger(uniformCount) || uniformCount > Number.MAX_SAFE_INTEGER - priority.size) throw new Error('VIDEO_PLAN_RANGE_INVALID');
   const uniformTime = index => Math.round((index + 1) * intervalMs);
   const priorityEntries = [...priority.entries()].map(([timestampMs, reasons]) => ({
     timestampMs, reasons: reasons.sort()
@@ -177,8 +185,8 @@ export function analyzeVideoFrames({
   changedPixelThreshold = 0.6, maxTotalBytes = 256 * 1024 * 1024
 } = {}) {
   if (!Array.isArray(frames) || frames.length < 2 || frames.length > 2000 ||
-      !Number.isInteger(maxAnalysisWidth) || maxAnalysisWidth < 12 ||
-      !Number.isInteger(maxAnalysisHeight) || maxAnalysisHeight < 12 ||
+      !Number.isInteger(maxAnalysisWidth) || maxAnalysisWidth < 12 || maxAnalysisWidth > 256 ||
+      !Number.isInteger(maxAnalysisHeight) || maxAnalysisHeight < 12 || maxAnalysisHeight > 256 ||
       !finite(sceneCutThreshold) || sceneCutThreshold <= 0 || sceneCutThreshold > 1 ||
       !finite(changedPixelThreshold) || changedPixelThreshold <= 0 || changedPixelThreshold > 1 ||
       !Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 4) {
@@ -194,6 +202,7 @@ export function analyzeVideoFrames({
   }
   const gridWidth = Math.max(12, Math.min(maxAnalysisWidth, width));
   const gridHeight = Math.max(12, Math.min(maxAnalysisHeight, height));
+  if (gridWidth * gridHeight * frames.length > 4_000_000) throw new Error('VIDEO_ANALYSIS_WORK_BUDGET_EXCEEDED');
   const analyzed = frames.map((frame, index) => {
     const gray = toGray(frame, gridWidth, gridHeight);
     const digest = sha256(Buffer.from(frame.data));
@@ -245,7 +254,7 @@ export function analyzeVideoFrames({
 /** Bind model-facing claims to source frame digests and keep observation distinct from inference. */
 export function createVideoFinding({ code, severity = 'info', observation, interpretation = null,
   frameIndices, analysis } = {}) {
-  if (!analysis || analysis.schema !== VIDEO_EVIDENCE_SCHEMA || !Array.isArray(frameIndices) ||
+  if (!isValidVideoAnalysis(analysis) || !Array.isArray(frameIndices) ||
       !frameIndices.length || frameIndices.some(index => !Number.isInteger(index) || index < 0 || index >= analysis.frames.length) ||
       typeof code !== 'string' || !code.trim() || typeof observation !== 'string' || !observation.trim() ||
       !['info', 'warning', 'error', 'critical'].includes(severity) ||
@@ -272,8 +281,7 @@ export async function appendVideoAnalysisEvidence({
       typeof projectId !== 'string' || !projectId.trim() ||
       !validDigest(mediaDigest) ||
       (environmentDigest != null && !validDigest(environmentDigest)) ||
-      !analysis || analysis.schema !== VIDEO_EVIDENCE_SCHEMA ||
-      !validDigest(analysis.evidenceSha256) || !Array.isArray(analysis.frames)) {
+      !isValidVideoAnalysis(analysis)) {
     throw new Error('VIDEO_EVIDENCE_LEDGER_INPUT_INVALID');
   }
   const references = [{
