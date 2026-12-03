@@ -294,3 +294,28 @@ test('tool failures return a bounded actionable diagnostic so the model can reco
  assert.match(JSON.stringify(feedback.content),/Do not blindly repeat/);
  assert.ok(result.receipts.some(receipt=>receipt.status==='failed'));
 });
+
+
+test('bounded agent loop completes a 50-action mission without exhausting its configured horizon',async()=>{
+ const executions=[];let modelCalls=0;
+ const registry=new ToolRegistry().register({
+  name:'advance_mission',description:'Complete one independently verifiable mission action.',risk:'read',
+  inputSchema:{type:'object',properties:{index:{type:'integer',minimum:1,maximum:50}},required:['index'],additionalProperties:false},
+  execute:async({index})=>{executions.push(index);return {index,verified:true};}
+ });
+ const model={complete:async()=>{
+  modelCalls++;
+  if(modelCalls<=50)return {kind:'tool_calls',calls:[{id:'mission-'+modelCalls,name:'advance_mission',arguments:{index:modelCalls}}]};
+  return {kind:'final',text:'All 50 mission actions completed and verified.'};
+ }};
+ const result=await runAgent({
+  runId:'mission-50-action-horizon',goal:'Execute 50 ordered independently verifiable actions.',
+  model,registry,authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxSteps:60,maxToolCalls:120,maxCallsPerStep:6,maxRunMs:10_000,modelTimeoutMs:1_000,toolTimeoutMs:1_000})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(executions.length,50);
+ assert.deepEqual(executions,Array.from({length:50},(_,index)=>index+1));
+ assert.equal(result.receipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok').length,50);
+ assert.equal(modelCalls,51);
+});
