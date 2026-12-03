@@ -276,3 +276,47 @@ test('mission reads require operator authorization and return the event stream',
   assert.equal(result.body.mission.state, 'accepted');
   assert.equal(result.body.events.length, 1);
 });
+
+test('operator can advance mission understanding through the durable event stream', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/understanding', {
+    token: operatorToken,
+    body: { idempotencyKey: 'understanding-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.type, 'mission.understanding_started');
+  assert.equal(command.missionId, 'mission-1');
+  assert.deepEqual(command.payload, {});
+});
+
+test('operator plan commit forwards only the proposed plan for trusted DO-side compilation', async () => {
+  calls.length = 0;
+  const proposedPlan = {
+    schema: 'nyaninja/mission-plan/v1',
+    missionId: 'mission-1',
+    projectId: 'project-1',
+    maxParallelism: 1,
+    tasks: []
+  };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/plan', {
+    token: operatorToken,
+    body: { plan: proposedPlan, idempotencyKey: 'plan-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.type, 'mission.plan_committed');
+  assert.deepEqual(command.payload, { plan: proposedPlan, planDigest: null });
+});
+
+test('operator execution start carries the committed plan digest to the reducer', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/execution', {
+    token: operatorToken,
+    body: { planDigest: 'a'.repeat(64), idempotencyKey: 'execution-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.type, 'mission.execution_started');
+  assert.deepEqual(command.payload, { planDigest: 'a'.repeat(64) });
+});
