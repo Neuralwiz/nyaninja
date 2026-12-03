@@ -508,15 +508,15 @@ test('chat agent can call the persistent project workspace through its normal to
         'data: ' + JSON.stringify({ type: 'response.completed', response: {
           model: 'grok-4.7',
           output: [{ type: 'function_call', call_id: 'workspace-list-1', name: 'workspace_list_files', arguments: '{}' }]
-        } }) + '\\n\\n'
+        } }) + '\n\n'
       ].join(''), { headers: { 'content-type': 'text/event-stream' } });
     }
     return new Response([
-      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'I found the saved project file.' }) + '\\n\\n',
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'I found the saved project file.' }) + '\n\n',
       'data: ' + JSON.stringify({ type: 'response.completed', response: {
         model: 'grok-4.7',
         output: [{ type: 'message', content: [{ type: 'output_text', text: 'I found the saved project file.' }] }]
-      } }) + '\\n\\n'
+      } }) + '\n\n'
     ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   };
   calls.length = 0; journalRows.clear(); idempotencyRows.clear();
