@@ -68,7 +68,7 @@ export function createEvidencePacket({
     if (!verifyEngineXraySnapshot(snapshot) || !overlay ||
         overlay.sourceSnapshotSha256 !== snapshot.snapshotSha256 ||
         overlay.tick !== snapshot.tick || overlay.timestampMs !== snapshot.timestampMs ||
-        createEngineXrayOverlay(snapshot).overlaySha256 !== overlay.overlaySha256 ||
+        canonical(createEngineXrayOverlay(snapshot)) !== canonical(overlay) ||
         xrayByTick.has(snapshot.tick)) {
       throw new Error('EVIDENCE_PACKET_ENGINE_XRAY_INVALID');
     }
