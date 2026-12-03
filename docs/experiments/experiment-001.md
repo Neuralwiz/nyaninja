@@ -124,3 +124,22 @@ node --test test/verifier-ratchet.test.mjs
 This primitive is not wired to a `game-skeptic.mjs`: no such module exists
 in the current repository tree. It is designed to be called by the existing
 game-probe/evaluator adapter once that integration has an explicit interface.
+
+
+## Scope boundary: current adversarial proof
+
+The `repair:adversarial-proof` workflow is an opt-in, bounded proof of the
+existing deterministic `discrete-oil-arena` repair path. It exercises a real
+Ollama-generated source patch, Bubblewrap candidate evaluation, a second-runner
+independent re-evaluation, and temporary Git ref compare-and-swap rollback.
+
+It does **not** execute a browser game, a production game engine, continuous
+physics, or an arbitrary project. The current repository does not yet contain
+a Playwright/browser game runtime adapter or a concrete browser game target.
+The workflow is therefore manual-dispatch only; normal pushes must not trigger
+a costly model download and inference run.
+
+Do not describe this workflow as proof of browser-game repair. That claim
+requires a separately versioned game target, deterministic browser harness,
+runtime telemetry/invariant contract, and an independently replayed browser
+receipt. Until those exist, browser execution remains `not_run`, not passed.
