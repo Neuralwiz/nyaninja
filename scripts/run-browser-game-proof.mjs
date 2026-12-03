@@ -113,6 +113,12 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     const post = await sample(3);
     if (post.completed.length !== 1) throw new Error('RUNTIME_CAPTURE_POST_ROLL_NOT_FLUSHED');
     const capture = post.completed[0];
+    const collisionFrame = capture.frames.find(frame => frame.tick === 2);
+    const overlayPixelOffset = (180 * collisionFrame.width + 350) * 4;
+    const overlayPixel = collisionFrame.data.subarray(overlayPixelOffset, overlayPixelOffset + 3);
+    if (!(overlayPixel[0] > 200 && overlayPixel[1] < 150 && overlayPixel[2] > 100)) {
+      throw new Error('ENGINE_XRAY_OVERLAY_NOT_PRESENT_IN_CAPTURE_PIXELS');
+    }
     if (capture.frames.length !== 3 || capture.inputEvents.length !== 2 ||
         capture.timeline[1].gateTrigger?.code !== 'ANTI_HIT_FAILURE' ||
         capture.timeline[1].eventSeq !== antiHit.eventSeq ||
