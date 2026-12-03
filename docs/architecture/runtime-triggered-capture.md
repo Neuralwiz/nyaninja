@@ -22,7 +22,7 @@ The browser proof workflow now exercises a real Chromium session: it reproduces 
 
 The in-memory buffer retains a bounded rolling window and flushes only when it receives a typed gate event. It captures exact frame digests, input sequence, telemetry timeline and a digest over canonical metadata plus all frame bytes. Default window: 2 seconds pre-roll and 1 second post-roll.
 
-The capture buffer marks trigger provenance as `unverified_gate_declaration`: a source string and state digest do not authenticate a producer. The browser proof demonstrates the Core gate path, but production integration must still bind the gate receipt to the authoritative run journal.
+The capture buffer marks trigger provenance as `unverified_gate_declaration`: a source string and state digest do not authenticate a producer. `verifyRuntimeCapture` recomputes every frame digest and the canonical metadata-plus-pixels digest, and `appendRuntimeCaptureEvidence` binds the verified capture, gate state digest, input stream, timeline and frame digests into the existing Evidence Ledger. The ledger's journal chain is verified in the browser proof; authenticity remains unsigned unless a configured ledger signing key is supplied.
 
 ## Boundaries
 
