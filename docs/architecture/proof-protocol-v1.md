@@ -1,6 +1,6 @@
 # NyaNinja Proof Protocol v1
 
-Status: staged implementation. Offline inspection and signed bundle construction are implemented; replay is not yet implemented. A bundle inspected offline is **not** `VERIFIED`.
+Status: replay-capable implementation; live clean-machine end-to-end verification is still pending. Offline inspection and signed bundle construction are implemented. The CLI can replay the pinned route-segment proof through the existing Bubblewrap verifier and Git CAS rollback path.
 
 ## Trust model
 
@@ -90,12 +90,13 @@ Replay is a separate required phase and must reuse the existing Bubblewrap execu
 4. Exercise and reject the specified regression mutant.
 5. Verify exact rollback against a complete bounded file manifest.
 
-The replay adapter is not yet exposed by this staged implementation. `--phase replay` and the default full command therefore fail closed as `INCOMPLETE`; no current command path can return `VERIFIED` yet.
+The replay adapter invokes the existing independent verifier, which reproduces the baseline exploit, reverses the exact patch to construct a regression mutant, evaluates that mutant, then evaluates the candidate twice in separate fresh Bubblewrap workspaces and requires deterministic matching summaries. The CLI then reruns the temporary Git CAS promotion and exact rollback, and verifies that the local checkout returns to the bound source commit with a clean worktree. The CLI requires a clean checkout at the exact source commit; it will not reset a dirty or mismatched user checkout.
 
 ## CLI and exit codes
 
 ```sh
-node scripts/nyaninja-verify.mjs proof-bundle.zip --trust-config ./nyaninja.trust.json --phase inspect --json
+node scripts/nyaninja-verify.mjs proof-bundle.zip --trust-config ./nyaninja.trust.json --phase inspect --write-inspect-receipt ./inspect.json --json
+node scripts/nyaninja-verify.mjs proof-bundle.zip --trust-config ./nyaninja.trust.json --phase replay --inspect-receipt ./inspect.json
 node scripts/nyaninja-verify.mjs proof-bundle.zip --trust-config ./nyaninja.trust.json
 node scripts/sign-proof-bundle.mjs --in proof-bundle.unsigned.zip --out proof-bundle.zip --private-key ./proof-private.pem --key-id release-key-2026
 ```
