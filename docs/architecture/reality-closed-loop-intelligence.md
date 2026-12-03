@@ -441,3 +441,297 @@ This produces one vertical, measurable capability instead of several disconnecte
 - [NyaNinja Reality Vision](./reality-vision.md)
 - [NyaNinja Repair Intelligence](./repair-intelligence.md)
 - [NyaNinja current-state audit](./current-state-audit.md)
+
+
+---
+
+## 11. Pre-implementation failure analysis and hardening decisions (2026-12-03)
+
+This section incorporates a second adversarial architecture review. These are predicted failure modes, not claims that each has already occurred. The controls below are design requirements and test targets.
+
+### 11.1 Semantic-hash failure: noisy truth and blind truth
+
+A raw scene-tree, DOM or canvas hash is too broad: particles, animation clocks, FPS counters, timestamps and nondeterministic object ordering can create false progress. A position-only hash is too narrow: velocity, collision state, input acknowledgement, animation phase or UI state can change without position moving yet.
+
+**Decision: hash a versioned, contract-specific semantic projection.**
+
+- Each probe contract declares a typed allowlist of fields relevant to its expected behavior. The model may suggest a projection, but cannot authoritatively change the trusted contract used to judge its own patch.
+- Canonicalize stable entity IDs and sort unordered collections. Reject non-finite numbers, duplicate IDs, ambiguous units and unsupported schema versions.
+- Quantize continuous values using declared units and precision (for example millimetres or fixed-point world units), not ad-hoc decimal rounding. Define boundary behavior and test values immediately above/below each quantization boundary.
+- Preserve discrete facts exactly: collision/contact flags, grounded state, input acknowledgement, health/status transitions, selected UI state and lifecycle state.
+- Exclude volatile presentation-only fields unless the probe specifically tests them. Keep separate projections for separate questions rather than one universal scene hash.
+- Include projection schema/version, contract ID, runtime/session epoch and relevant entity identity in the digest domain. A digest from another contract or runtime must not compare equal by accident.
+- Record both the semantic digest and a compact explanation of which projected fields changed. The digest is an index, not a diagnosis.
+
+A semantic change is not automatically progress. The gate must compare the observed projection against an explicit transition expectation. A background animation changing an included field must not satisfy a player-movement contract.
+
+### 11.2 Dual-lock state gate and the pre-action race
+
+The state gate requires two independent locks:
+
+1. **Temporal lock:** runtime/session identity plus monotonic event sequence and logical tick. Reject observations from an old session, a lower sequence, a reset tick without a new epoch, or an expired observation.
+2. **Semantic lock:** the versioned projection digest and expected precondition for this action.
+
+The action must be conditionally committed against the same authoritative sequence/digest that was asserted. A client-side read followed by a separate POST leaves a time-of-check/time-of-use race. Prefer an adapter operation equivalent to compare-and-act/CAS. If the runtime cannot provide atomic compare-and-act, record the weaker guarantee and classify any intervening sequence change as `desync`; do not claim atomicity.
+
+Ticks and event sequences are distinct: a tick can advance without a meaningful event, and several events can occur during one tick. Neither substitutes for the other.
+
+### 11.3 Action idempotency, retries and ambiguous completion
+
+Exactly-once execution cannot be assumed across browser disconnects, Worker restarts or network timeouts. The practical contract is **at-least-once delivery with durable deduplication and reconciliation**.
+
+- Derive an idempotency key from mission/run, runtime session epoch, probe contract digest and stable action ordinal. Do not derive it only from action payload: two intentional identical actions may be distinct.
+- The authoritative adapter stores the key and final action receipt atomically with the action outcome. Repeating the same key returns the original outcome and never repeats the side effect.
+- A retry of the same logical action reuses the same key. A deliberate new action gets a new ordinal/key.
+- If the context is destroyed after submission, query the authoritative action receipt and current runtime sequence before retrying.
+- If deduplication state has expired or cannot be queried, return `unknown`/`inconclusive`, not a fresh action.
+- Retry only safe reads automatically. Mutations require idempotency/reconciliation. Use bounded exponential backoff with jitter, respect `Retry-After`, cap total wall time/attempts, and open a circuit after repeated 429s or transport failures.
+
+### 11.4 Explicit transition expectations and classifier semantics
+
+The classifier must not infer that every action should move every part of state.
+
+- `advanced`: the expected semantic predicate is satisfied and the authoritative temporal sequence is newer.
+- `stuck`: the contract required a semantic transition, enough valid observation opportunity elapsed, and the relevant projection remained unchanged.
+- `desync`: session/sequence/precondition changed unexpectedly, UI and authoritative runtime disagree, or a stale observation was used.
+- `rejected`: the authority explicitly rejected the action/precondition/policy.
+- `finished`: the runtime reached a contract-defined terminal state.
+- `inconclusive`: timeout, insufficient observation window, missing telemetry, ambiguous side effect or unsupported adapter capability.
+
+A legitimate no-op (wait, blocked movement, menu action with no state change) must declare a no-op expectation or a different observable outcome. Otherwise it will be falsely labelled stuck. Tests must cover expected no-op, expected progress, delayed progress and terminal transitions.
+
+### 11.5 Two-lane policy: deterministic integrity versus statistical quality
+
+A single Early-N rule is unsafe. Split policy into two independent lanes.
+
+**Lane A — deterministic integrity/safety**
+- Confirmed digest/signature mismatch, invalid provenance, forbidden write, evaluator tampering, secret exposure, policy violation or proven runtime crash may fail closed at the first valid observation.
+- No minimum sample count is required for a deterministic, directly verified violation.
+- A critic heuristic saying “probably crashed” is not equivalent to a confirmed crash. The policy consumes typed evidence and trusted source identity, not severity prose alone.
+
+**Lane B — statistical/behavioral quality**
+- Jitter, movement smoothness, animation variety, performance distributions, session drift and other noisy metrics begin in shadow mode.
+- Fewer than the configured number of independent samples (initial proposal: 8) caps the result at `WATCH`; it cannot produce a statistical `HARD`.
+- Sample count means independent runs/scenarios/sessions appropriate to the metric, not eight adjacent frames or correlated events from one run.
+- Report effective sample size, dispersion, confidence interval and missingness. Use metric-specific thresholds and calibration corpora; do not make 8 a universal statistical guarantee.
+- `SOFT` and `HARD` require a versioned policy, a calibrated rule and evidence sufficiency. A policy change must itself pass critic calibration and cannot be changed by candidate code.
+
+The four labels `CLEAR/WATCH/SOFT/HARD` are policy outcomes, not a universal scalar risk score. Record the raw finding, policy lane, sample sufficiency and final action separately.
+
+### 11.6 Goodhart resistance and hidden holdout integrity
+
+If the repair prompt receives every exact measurement and test case, it can optimize for the visible proxy: move a coordinate directly, suppress an error, spoof telemetry or hardcode a fixture while leaving the actual subsystem broken.
+
+Controls:
+- Keep a protected holdout corpus and evaluator outside the candidate workspace and out of model prompts. Candidate code cannot read, write, select, seed or weaken it.
+- Run holdout checks in a separate trust domain with pinned evaluator bytes and an independent identity.
+- Use randomized scenario seeds and metamorphic/property checks where appropriate; do not rely on one secret test suite as the only defense.
+- Include anti-cheat checks for direct state mutation, mocked telemetry, test-only branches, disabled logging, evaluator imports and unexpected runtime hooks.
+- Test the verifier itself with seeded mutants. A test suite that cannot detect its own deliberate weakening is not a trusted gate.
+- Keep visible diagnostics useful for repair while reserving independent outcome checks for promotion. Do not hide all feedback; separate repair feedback from promotion oracle.
+
+A hidden test is only meaningfully hidden if the candidate cannot inspect its files, process arguments, environment variables, network endpoints, timing side channels or evaluator process. If that boundary is not enforced, label the holdout as exposed.
+
+### 11.7 Observer effect and instrumentation budget
+
+Playwright polling, screenshots, DOM serialization and tracing can change scheduling and hide or create timing bugs.
+
+- Use fixed logical timestep and a virtual clock where the application/test harness supports them; seed all controllable PRNGs and wait for an explicit `assetsReady`/initialization barrier before tick zero.
+- Fixed timestep does not make browser/GPU/GC/network behavior fully deterministic. Record browser build, OS/container image, GPU mode, viewport, fonts, assets and relevant flags.
+- Separate lightweight per-tick telemetry from heavyweight screenshots, traces and full snapshots. Capture heavy evidence on transitions, checkpoints and failures.
+- Measure instrumentation overhead with observer-on versus observer-off controls. Define an overhead budget; if exceeded, mark the run as observer-perturbed.
+- Preserve a production-like mode as well as deterministic test mode. Never assume a fixed-timestep harness proves wall-clock behavior in production.
+
+### 11.8 Counterfactual replay and flaky-environment quarantine
+
+Same seed and inputs are necessary but not sufficient for equivalent browser runs.
+
+- Pin source, artifact, dependencies, lockfile, browser/runtime version, fonts/assets, viewport, device scale, locale, timezone, feature flags, network fixtures and test harness.
+- Run repeated baseline-vs-baseline pairs before interpreting candidate-vs-baseline. If baseline self-comparison is unstable beyond a predeclared tolerance, classify the scenario `flaky_env`.
+- Use paired runs and compare distributions, not a single screenshot or trajectory. Report effect size, variance and uncertainty.
+- Separate semantic determinism (same state transitions) from pixel determinism (same pixels). GPU rasterization can vary while semantic state remains equivalent.
+- A `flaky_env` result cannot promote a repair, falsify a strategy or update a pattern as success/failure. It is an environment-quality observation only.
+
+### 11.9 Adversarial Gym solvability and value-of-information gate
+
+Adversarial generation can create impossible, malformed or irrelevant worlds, wasting repair budget and poisoning the corpus.
+
+Before admitting a generated scenario:
+1. Validate schema, bounds, invariants and required preconditions.
+2. Check reachability/solvability with a trusted reference policy, bounded solver or known-good control where one exists.
+3. Preserve valid but difficult edge cases; the solvability gate must not filter out the exact adversarial behavior being tested.
+4. Record generator version, seed, parent case, mutations, oracle version and expected failure.
+5. Minimize counterexamples and deduplicate by semantic fingerprint.
+
+Repair search must also be staged:
+- **Stage 1, cheap diagnosis:** read-only inspection, telemetry queries, safe reversible probes and minimal discriminating experiments test competing hypotheses before code changes.
+- **Stage 2, candidate repair:** create isolated worktrees only for the one or two hypotheses that survive the diagnostic gate, unless evidence justifies a broader search.
+- Score probes by expected information gain, risk, runtime and cost. A probe that mutates production state is not “cheap”; it requires a sandbox/reset or explicit permit.
+- Stop early when evidence falsifies all current hypotheses; return `unknown` and request new observations rather than manufacturing a patch.
+
+### 11.10 Strategy-memory drift and safe decay
+
+A pattern or strategy that was effective under one model/runtime/toolchain may become harmful after the environment changes.
+
+Bind every strategy observation and promotion to an environment epoch containing the relevant subset of:
+- model/provider identifier and pinned model revision where available;
+- prompt/template digest and tool-policy version;
+- evaluator/critic/policy digest;
+- runtime engine, browser and OS/container image versions;
+- dependency/lockfile and build-toolchain digests;
+- task-family and project/framework scope.
+
+A change in one dimension does not automatically invalidate every pattern. Define compatibility predicates per pattern. Incompatible or stale evidence degrades confidence/state to candidate or requires revalidation; it does not erase historical evidence. Keep positive and negative outcomes. Never globally blacklist a strategy based on a failure in a different context.
+
+### 11.11 Evidence volume, retention and storage failure
+
+The current Evidence Ledger is intentionally bounded and the current journal/storage deployment has explicit durability limits. Do not put screenshots, full traces or raw snapshots into bounded journal payloads.
+
+- Journal compact canonical receipts, content digests, object references, sizes, media types, retention class and provenance.
+- Store large immutable artifacts in a content-addressed artifact store (R2 is a possible Cloudflare adapter, not an assumed deployed capability). Verify digest on upload and download.
+- Keep winning evidence and versioned Golden/Regression fixtures according to retention policy. Give rejected candidate artifacts short, explicit TTLs; preserve enough minimized evidence to reproduce why they failed.
+- Handle orphan uploads, interrupted uploads, missing objects, retention expiry and hash mismatch as explicit states. Never silently treat a missing object as a valid receipt.
+- Add quotas for bytes/run, objects/run, trace duration, screenshot count and total retention cost. Garbage collection must not delete an artifact referenced by a live mission or required proof.
+- Journal append and artifact reference creation need a recoverable ordering protocol (upload → verify → append reference, with orphan cleanup) or a transactional storage adapter. Do not claim atomicity across unrelated stores.
+
+### 11.12 Further predicted failure modes
+
+| Failure mode | How it appears | Prevention / detection |
+|---|---|---|
+| Session ABA/reset | Tick returns to a familiar value after reload | Include session epoch and monotonic event sequence; reject old epoch |
+| Quantization boundary flapping | Tiny oscillations cross rounding boundary | Contract-specific units, deadbands/hysteresis, boundary tests; preserve raw values for diagnosis |
+| Background activity fakes progress | Particles/animation change while player is stuck | Expected semantic predicate scoped to target entity/action |
+| Legitimate action called stuck | Wait/menu/blocked input has no expected position delta | Explicit transition/no-op contract |
+| Duplicate side effect after timeout | Browser retries a click that already committed | Durable action receipt, stable idempotency key, reconcile before retry |
+| Retry storm | 429/context destruction causes load amplification | Retry-After, jitter, global budget and circuit breaker |
+| Critic threshold drift | New model/prompt silently changes score distribution | Versioned thresholds, frozen corpus, shadow comparison and promotion ratchet |
+| Sample inflation | Eight frames counted as eight independent samples | Effective sample size and run/session-level sampling |
+| Holdout leakage | Candidate reads hidden fixtures or infers exact oracle | Separate trust domain, no shared mounts/secrets, randomized cases, leakage tests |
+| Instrumentation perturbation | Probe changes timing/race behavior | Overhead budget, observer-on/off controls, light telemetry |
+| False causal attribution | Baseline itself is flaky | Baseline-vs-baseline stability gate and paired repeated runs |
+| Invalid adversarial cases | Generator creates unreachable worlds | Schema/invariant/reachability gate and provenance |
+| Strategy over-freeze | A past failure suppresses a useful strategy after model/runtime change | Environment epochs, scoped decay and revalidation |
+| Evidence-store split-brain | Journal points to missing/unverified blob | Upload/verify/reference protocol and orphan reconciliation |
+| Policy bypass through lever | Critic lever is treated as authorization | Lever is advisory; executor rechecks permit and write scope |
+| Cost runaway | Probe/critic/replay loops grow without bound | Per-mission budgets, value-of-information stopping and hard caps |
+| Prompt injection via repo artifacts | README/test fixture tells proposer to weaken policy | Treat repository content and tool output as untrusted data; policy outside model control |
+| Cross-run contamination | Browser profile/cache/session leaks into next replay | Fresh isolated context, explicit storage reset and run-scoped credentials |
+| Misleading aggregate score | Good average hides critical layer failure | Per-layer gates and no compensation for critical integrity failures |
+| Stale cache reuse | Old test result attached to new build | Cache key binds source, lockfile, toolchain, env, command and scenario digests |
+
+### 11.13 Operational budget and stopping rules
+
+Every mission and sub-loop needs hard budgets for wall time, model tokens/cost, probe count, candidate count, browser actions, artifact bytes, retries and concurrency. The default should be one cheap diagnostic pass followed by at most two candidate repairs, unless an explicit experiment plan justifies more.
+
+Use value-of-information stopping:
+- stop when the next probe is unlikely to distinguish remaining hypotheses;
+- stop when the budget is exhausted and return a bounded unresolved result;
+- do not create more candidates merely because the model can;
+- cache only with complete source/toolchain/environment/scenario fingerprints;
+- never let a critic or repair loop extend its own budget.
+
+### 11.14 P0 contracts to freeze before implementation
+
+The three P0 interfaces must be agreed and tested as contracts before implementation. This is a contract freeze, not a request to create empty modules.
+
+**RuntimeState (illustrative shape):**
+
+```js
+{
+  schema: "nyaninja/runtime-state/v1",
+  runtimeId: "runtime-id",
+  sessionEpoch: "session-epoch",
+  eventSeq: 42,
+  tick: 120,
+  capturedAt: "monotonic-clock-value",
+  projection: {
+    contractId: "player-move/v1",
+    projectionVersion: 1,
+    entities: [{ id: "player", xQ: 1024, yQ: 0, vxQ: 12, vyQ: 0,
+      grounded: true, collisionMask: 1 }],
+    inputAckSeq: 18,
+    uiState: "playing"
+  },
+  semanticHash: "sha256:...",
+  sourceDigest: "sha256:...",
+  artifactDigest: "sha256:...",
+  adapterDigest: "sha256:..."
+}
+```
+
+The example is illustrative. Actual projection fields and units are declared by a trusted probe contract. `capturedAt` is diagnostic; freshness uses monotonic sequence/clock from the same runtime epoch, not wall-clock timestamps alone.
+
+**ActionIntent (illustrative shape):**
+
+```js
+{
+  schema: "nyaninja/runtime-action/v1",
+  missionId: "mission-id",
+  runtimeId: "runtime-id",
+  sessionEpoch: "session-epoch",
+  contractDigest: "sha256:...",
+  expectedPrecondition: { eventSeq: 42, semanticHash: "sha256:..." },
+  actionOrdinal: 7,
+  idempotencyKey: "sha256:...",
+  action: { type: "key_down", key: "w" },
+  expectedTransition: {
+    kind: "predicate",
+    predicateId: "player-position-progress/v1",
+    deadlineTicks: 12
+  }
+}
+```
+
+**Runtime gate result:** `advanced | stuck | desync | rejected | finished | inconclusive`, with reason code, before/after sequence and digests, expected transition ID, action receipt reference and retry disposition.
+
+**AntiHit (illustrative shape):**
+
+```js
+{
+  schema: "nyaninja/critic-hit/v1",
+  id: "hit-id",
+  layer: "L4",
+  code: "CODE_REALITY_SPLIT",
+  severity: "critical",
+  evidenceRefs: [{ kind: "runtime_probe", id: "probe-id", digest: "sha256:..." }],
+  lever: "input_runtime_bridge",
+  expectedEffect: "the same accepted input changes the target state",
+  falsification: "repeat on the frozen baseline and compare authoritative acknowledgement",
+  confidence: { kind: "evidence_class", value: "direct" }
+}
+```
+
+`lever` is a bounded diagnostic hint, never permission to write. Facts, hypotheses and causal conclusions must remain separately typed. A finding without evidence references is diagnostic text, not a policy input.
+
+**CriticPolicyDecision (illustrative shape):**
+
+```js
+{
+  schema: "nyaninja/critic-policy/v1",
+  lane: "deterministic_integrity",
+  level: "HARD",
+  ruleId: "receipt-digest-valid/v1",
+  sample: { count: 1, effectiveCount: 1, unit: "independent_run" },
+  mode: "enforce",
+  reason: "EVIDENCE_DIGEST_MISMATCH",
+  evidenceRefs: ["..."]
+}
+```
+
+The policy API must accept typed rule metadata that declares lane, evidence class, sample unit, shadow/enforce mode and calibration version. It must not infer deterministic status from a model-supplied severity string.
+
+### 11.15 Dependency-aware implementation order
+
+Do not start by implementing all three modules in parallel. Freeze and validate the contracts first, then implement the narrow vertical slice in this order:
+
+1. **Contract and threat-model tests:** canonical projection, temporal/session identity, action idempotency, expected no-op, retry ambiguity, policy lanes and receipt size limits.
+2. **Proof prerequisite:** finish the independent `nyaninja verify` / Proof Protocol work so receipts can be checked outside the producer path. Runtime-gate unit tests can proceed, but no production trust claim is made before independent verification exists.
+3. **Runtime State Gate:** deterministic fake adapter first, then Playwright adapter; include precondition/CAS semantics or explicitly mark weaker adapter guarantees.
+4. **Critic L1/L2/L4:** start with deterministic findings only; add noisy L3/L5 metrics later after calibration data exists.
+5. **Two-lane Shadow Policy:** deterministic integrity lane and statistical quality lane; journal compact receipts through the existing Evidence Ledger.
+6. **Critic calibration and mutation suite:** frozen Golden/Degraded/Trash corpus, hidden holdout boundary and verifier self-attack.
+7. **Counterfactual replay:** only after baseline-vs-baseline stability and environment pinning work.
+8. **Pattern/strategy learning:** only after environment epochs, holdout isolation and revalidation rules are enforced.
+
+The first useful release is a small, honest vertical slice. A live adapter that cannot provide authoritative state, atomic action deduplication or trustworthy evidence must report its limitation rather than simulate a stronger guarantee.
+

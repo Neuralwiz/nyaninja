@@ -49,3 +49,8 @@ A loop is complete only when one real task can be run from baseline to verified 
 ## Reality-Closed-Loop Intelligence
 
 The expanded research synthesis, proposed Runtime State Gate, layered Critic, shadow policy, critic calibration, counterfactual replay, causal repair learning and phased acceptance gates are documented in [Reality-Closed-Loop Intelligence](./reality-closed-loop-intelligence.md). That document is a proposal, not a claim that the capabilities are implemented.
+
+
+## Runtime Reality hardening
+
+The Reality-specific contract, predicted failure register and dependency-aware implementation overlay live in [Reality-Closed-Loop Intelligence](./reality-closed-loop-intelligence.md) and [the implementation roadmap](./implementation-roadmap.md). In particular, action delivery is at-least-once with durable deduplication/reconciliation—not assumed exactly-once; semantic hashes are contract projections, not raw scene dumps; and statistical Early-N must never delay confirmed integrity/security failures.

@@ -842,3 +842,51 @@ Every task must end with:
 If evidence is absent, say so. If an experiment is inconclusive, retain that result. If the runner or verifier is not deployed, do not call the feature production-ready.
 
 **The first implementation target is Phase 1 (Durable Operator spine), followed immediately by Phase 2 (Proof Governor).** This creates the trustworthy foundation required by every later intelligence capability.
+
+
+---
+
+## 13. Reality-Closed-Loop integration overlay (2026-12-03)
+
+This overlay adds the Sovereign/Omega/NinjaBuild-derived Reality work to the existing roadmap without bypassing its foundational dependencies. It does **not** reorder or replace Phases 0–10 above.
+
+### Why the sequence matters
+
+The Reality State Gate and Critic depend on durable mission identity, evidence contracts, policy enforcement, an independent verifier, and a real browser/runtime adapter. Therefore:
+- Complete the durable journal/mission and Proof Governor foundations in Phases 1–2.
+- Complete the runner/control-plane trust boundary in Phase 3 before executing untrusted candidates.
+- Complete verifier calibration in Phase 6 before relying on Critic policy for promotion.
+- Build the browser/runtime evidence adapter in Phase 7 before claiming live Reality State Gate coverage.
+- Use Phase 9 Pattern Engine for scoped strategy learning; do not introduce a second memory store.
+- The independent `nyaninja verify` / Proof Protocol implementation is a prerequisite for treating probe receipts as independently verified proof. Contract/unit work may proceed earlier, but production proof claims may not.
+
+### Reality-specific slices after prerequisite foundations
+
+| Order | Slice | Depends on | Exit condition |
+|---|---|---|---|
+| R0 | Freeze RuntimeState, ActionIntent, TransitionExpectation, AntiHit, PolicyDecision and ProbeReceipt contracts | Phase 0 inventory; current journal/evidence contracts | Schema fixtures, invalid-input matrix, compatibility/version rules and threat model reviewed |
+| R1 | Independent proof verification (`nyaninja verify`) | Proof Protocol / Phase 2; protected evaluator and signer trust roots | Exported bundle verifies offline; tamper/missing/extra/path traversal/untrusted signer cases fail closed |
+| R2 | Runtime State Gate core with fake deterministic adapter | R0 + R1 contracts | Temporal + semantic dual-lock, expected-transition classifier, idempotency/reconciliation and negative tests pass |
+| R3 | Playwright/runtime adapter | Phase 3 runner boundary + Phase 7 Reality Engine | Authoritative state contract, adapter capability declaration, artifact/source binding and observer-overhead measurement |
+| R4 | Critic L1/L2/L4 + lever routing | R2 + R3 + Failure Intelligence | Evidence-linked typed findings; facts/hypotheses separated; levers cannot authorize writes |
+| R5 | Two-lane Shadow Policy + compact evidence receipt | R1 + R4 + Evidence Ledger | Deterministic integrity failures fail closed; statistical findings obey effective-N and shadow policy |
+| R6 | Critic calibration, holdout and mutation harness | Phase 6 + R4/R5 | Golden/Degraded/Trash controls, hidden holdout isolation, seeded critic/verifier mutants and version ratchet |
+| R7 | Paired Counterfactual Replay | R3 + R6 | Baseline-vs-baseline stability passes; paired candidate effect reported with uncertainty |
+| R8 | Solvable adversarial gym + strategy evolution | R6 + R7 + Phase 9 | Scenarios are valid/reachable, patterns are epoch-scoped, holdout gains are reproducible |
+
+### Explicit implementation constraints
+
+- No parallel journal, agent runtime, job engine, GeneBank or pattern database.
+- No new P0 module until its interface and test fixtures are frozen. Merge a proposed module into an existing owner if it avoids a needless abstraction.
+- The three policy states (mode, lane, level) remain distinct: shadow/enforce is not CLEAR/WATCH/SOFT/HARD.
+- No early-N cap on a directly confirmed deterministic integrity/security violation; early-N applies only to statistical quality claims.
+- The initial 8-sample threshold is provisional and metric-specific; correlated observations do not count as independent samples.
+- The first diagnostic pass is read-only or safely reversible. Only surviving hypotheses receive candidate worktrees.
+- Every run has bounded time, model cost, probe count, candidate count, retries and artifact bytes.
+- A flaky baseline, observer-perturbed run, missing artifact, unsupported adapter or ambiguous action outcome cannot update a pattern as a verified success/failure.
+- Keep source, tests, build, browser, runtime, visual, security and deployment verdicts separate.
+
+### Current implementation status
+
+At this roadmap revision, the Reality State Gate, layered Critic, two-lane policy, critic calibration harness, counterfactual browser replay and adversarial solvability gate remain **proposed**. Existing deterministic-world, visual-evidence, Game Skeptic, verifier-ratchet, Failure Intelligence, Repair Episode, Evidence Ledger and Pattern Engine code are foundations to extend, not evidence that the full target loop already exists.
+
