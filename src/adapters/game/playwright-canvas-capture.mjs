@@ -44,7 +44,8 @@ export function createPlaywrightCanvasCaptureAdapter({ page, selector = 'canvas'
   return Object.freeze({
     async sample({ tick, timestampMs, telemetry, inputEvents = [] } = {}) {
       const frame = await readFrame({ tick, timestampMs });
-      return captureBuffer.push({ tick, timestampMs, frame, telemetry, inputEvents });
+      const result = captureBuffer.push({ tick, timestampMs, frame, telemetry, inputEvents });
+      return Object.freeze({ ...result, frame });
     },
     readFrame
   });
