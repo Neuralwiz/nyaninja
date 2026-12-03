@@ -16,6 +16,9 @@
     "repair:acceptance": "node scripts/run-closed-repair-loop.mjs",
     "repair:self-proof": "node scripts/run-self-repair-proof.mjs",
     "repair:self-verify": "node scripts/verify-self-repair-proof.mjs",
-    "repair:self-promote-rollback": "node scripts/promote-rollback-self-repair-proof.mjs"
+    "repair:self-promote-rollback": "node scripts/promote-rollback-self-repair-proof.mjs",
+    "repair:adversarial-proof": "node scripts/run-adversarial-repair-proof.mjs",
+    "repair:adversarial-verify": "node scripts/verify-adversarial-repair-proof.mjs",
+    "repair:adversarial-promote-rollback": "node scripts/promote-rollback-adversarial-repair-proof.mjs"
   }
 }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createWorld, stepWorld, snapshotWorld, restoreWorld, runScenario } from '../src/reality/deterministic-world.mjs';
 import { runExperiment001 } from '../src/reality/experiment-001.mjs';
 import { verifyExploitCapsule } from '../src/reality/exploit-capsule.mjs';
+import { ATTACK_ACTIONS } from '../src/reality/experiment-001-repair-evaluator.mjs';
 import { createArenaAdapter } from '../src/reality/arena-adapter.mjs';
 
 test('world snapshots restore exact state and reject tampering', () => {
