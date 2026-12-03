@@ -325,3 +325,60 @@ test('repair agent appends a compact, verifiable episode to the existing RunJour
     assert.equal(restored.entries[0].input.episode.candidates[0].candidateId, 'episode-candidate');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('failed candidates trigger a bounded same-evaluator baseline diagnostic and bind the differential result', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-baseline-diagnostic-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const source = 'export const value = 1;\\n';
+    await writeFile(join(root, 'src/value.mjs'), source);
+    const evaluatorSha = sha('baseline-differential-evaluator');
+    const calls = [];
+    const result = await runRepairAgent({
+      goal: 'Change the value safely',
+      projectRoot: root,
+      inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'],
+      evaluator: { id: 'baseline-differential', sha256: evaluatorSha },
+      model: { propose: async ({ files }) => ({ candidates: [{
+        id: 'failing-candidate',
+        hypothesis: 'Change the value',
+        edits: [{
+          path: 'src/value.mjs',
+          expectedSha256: files[0].sha256,
+          find: 'value = 1',
+          replace: 'value = 2'
+        }]
+      }] }) },
+      executor: { evaluate: async input => {
+        calls.push({ candidateId: input.candidateId, files: input.candidate.files });
+        if (input.candidateId === 'baseline-diagnostic') {
+          return {
+            status: 'completed', exitCode: 0, testsPassed: true,
+            evaluatorSha256: input.evaluator.sha256,
+            sandbox: { holdoutPassed: 10, holdoutTotal: 10 }
+          };
+        }
+        return {
+          status: 'failed', exitCode: 1, testsPassed: false,
+          evaluatorSha256: input.evaluator.sha256,
+          errorCode: 'HIDDEN_HOLDOUT_FAILED',
+          sandbox: { holdoutPassed: 8, holdoutTotal: 10, holdoutFailures: [{ caseId: 'empty-input' }] }
+        };
+      } }
+    });
+
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].candidateId, 'baseline-diagnostic');
+    assert.deepEqual(calls[1].files, calls[0].files.map(file => ({
+      path: file.path,
+      sha256: file.sha256
+    })).map(file => file));
+    assert.equal(result.baselineDiagnostic.status, 'completed');
+    assert.equal(result.baselineDiagnostic.evaluatorTrusted, true);
+    assert.equal(result.capsule.environment.baselineDiagnostic.testsPassed, true);
+    assert.equal(result.capsule.environment.baselineDiagnostic.evaluatorSha256, evaluatorSha);
+    assert.equal(verifyChangeCapsule(result.capsule), true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
