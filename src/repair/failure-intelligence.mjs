@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
+import { selectRepairExperiment } from './experiment-planner.mjs';
 
 export const FAILURE_INTELLIGENCE_SCHEMA = 'nyaninja/failure-intelligence/v1';
 
@@ -197,8 +198,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   }
   fingerprintInput.baselineComparison = baselineComparison;
   const fingerprint = sha256(canonicalJson(fingerprintInput));
-  const experiment = hypotheses.map(item => item.discriminatingExperiment)
-    .sort((a, b) => a.risk.localeCompare(b.risk) || a.kind.localeCompare(b.kind))[0];
+  const experimentPlan = selectRepairExperiment({ hypotheses });
 
   return Object.freeze({
     schema: FAILURE_INTELLIGENCE_SCHEMA,
@@ -206,7 +206,8 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     families,
     signals,
     hypotheses,
-    nextExperiment: experiment ?? null,
+    experimentPlan,
+    nextExperiment: experimentPlan.selected ?? null,
     baselineComparison,
     confidence: 'not_estimated',
     rootCause: 'unknown',
