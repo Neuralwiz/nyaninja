@@ -170,7 +170,7 @@ test('the frozen evaluator rejects both an unfixed exploit and blanket input sup
   assert.ok(verdict.failures.some(failure => failure.caseId === 'first-ignition-positive-control'));
 });
 
-test('Blue repairs the capsule attack, preserves first ignition, and passes the frozen project regression', async t => {
+test('Blue repair orchestration passes through an explicitly test-only injected executor', async t => {
   const project = await createFixtureProject(t);
   const capsule = createCapsule(project.source);
   const evaluatorSha256 = sha256(project.evaluator);
