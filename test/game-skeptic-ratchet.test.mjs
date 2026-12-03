@@ -66,7 +66,7 @@ test('missing browser execution remains not_run, never a green game proof', () =
     sourceDigest: sha('source'),
     artifactSha256: sha('artifact')
   });
-  assert.equal(proof.status, 'failed');
+  assert.equal(proof.status, 'not_run');
   assert.equal(proof.passed, false);
   assert.equal(proof.reason, 'GAME_SELFPLAY_NOT_VERIFIED');
 });
