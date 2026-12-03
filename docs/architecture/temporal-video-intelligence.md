@@ -12,15 +12,16 @@ The core deliberately accepts decoded RGBA frames instead of spawning FFmpeg or 
 
 ## Implemented
 
-- Deterministic, bounded sampling plans with uniform samples, first/last anchors and event-centered context.
+- Deterministic, bounded sampling plans with uniform samples, first/last anchors and event-centered context; long timelines are sampled by index without materializing every requested timestamp.
 - Explicit budget failure when mandatory event anchors exceed the frame budget.
 - RGBA validation, dimension consistency and strictly increasing presentation timestamps.
+- Hard bounds on decoded bytes, analysis grid dimensions and total frame-grid work; tampered analysis digests are rejected before findings or ledger append.
 - Per-frame SHA-256 digests and a canonical analysis digest.
 - Downsampled luminance sequence and adjacent-frame change measurements.
 - Coarse block-matching motion vectors with confidence indicators.
 - Heuristic scene-cut candidates.
 - Findings that cite exact frame digests and distinguish measured observations from model hypotheses.
-- An append helper that records the analysis as a typed observation in the existing Evidence Ledger, bound to the media artifact digest and analysis digest.
+- An append helper that records the analysis as a typed observation in the existing Evidence Ledger, bound to the media artifact digest and analysis digest. Raw observations use `not_run`, never `passed`.
 
 ## Trust and interpretation
 
