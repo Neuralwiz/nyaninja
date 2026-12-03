@@ -48,6 +48,9 @@ async function resolveRelativeImport(fromFile, specifier) {
 }
 
 test('Core and Reality dependency graph cannot pull in product adapters or engine-specific runtimes', async () => {
+  assert.equal(forbiddenAliases.test(normalizePath('src\\products\\private-adapter.mjs')), true);
+  assert.equal(forbiddenAliases.test(normalizePath('@/adapters/browser.mjs')), true);
+  assert.equal(forbiddenAliases.test(normalizePath('src\\core\\safe.mjs')), false);
   const roots = [
     ...await sourceFiles(join(sourceRoot, 'core')),
     ...await sourceFiles(join(sourceRoot, 'reality'))
