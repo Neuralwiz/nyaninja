@@ -23,6 +23,10 @@ function makeCapture() {
         engineXray: {
           mode: 'engine_truth', tick, timestampMs,
           snapshotSha256: digest('c'), overlaySha256: digest('d')
+        },
+        frameArtifact: {
+          format: 'image/png', tick, timestampMs,
+          sha256: digest('e'), byteLength: 128
         }
       }
     });
@@ -70,6 +74,7 @@ test('runtime capture appends to existing Evidence Ledger with gate, frame, inpu
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'runtime-frame'));
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'engine-xray-snapshot'));
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'engine-xray-overlay'));
+  assert.ok(entry.evidence.references.some(ref => ref.kind === 'runtime-frame-png'));
   const verified = await verifyEvidenceJournal(journal);
   assert.equal(verified.integrity, 'verified');
   assert.equal(verified.entriesChecked, 1);
