@@ -382,7 +382,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
     });
   }
 
-  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 800 });
+  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 2048 });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -413,7 +413,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal 
       return { allowed: false, reason: 'TOOL_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
     },
     answerPolicy: chatAnswerPolicy(),
-    policy: runPolicy({ maxSteps: 12, maxToolCalls: 24, maxCallsPerStep: 4, maxRunMs: 180_000, modelTimeoutMs: 24_000, toolTimeoutMs: 20_000, maxToolInputChars: 56_000 }),
+    policy: runPolicy({ maxSteps: 12, maxToolCalls: 24, maxCallsPerStep: 2, maxRunMs: 240_000, modelTimeoutMs: 45_000, toolTimeoutMs: 20_000, maxToolInputChars: 56_000 }),
     onEvent: emit, signal
   });
 }
