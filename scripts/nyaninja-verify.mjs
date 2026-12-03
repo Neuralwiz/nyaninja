@@ -79,8 +79,14 @@ async function runReplay(files, inspected) {
   const proof = JSON.parse(files.get('self-repair-candidate.json').toString('utf8'));
   const bundledVerification = JSON.parse(files.get('self-repair-verification.json').toString('utf8'));
   const bundledRollback = JSON.parse(files.get('self-repair-promotion-rollback.json').toString('utf8'));
-  const head = await gitValue(root, ['rev-parse', 'HEAD']);
-  const status = await gitValue(root, ['status', '--porcelain']);
+  let head;
+  let status;
+  try {
+    head = await gitValue(root, ['rev-parse', 'HEAD']);
+    status = await gitValue(root, ['status', '--porcelain']);
+  } catch {
+    const error = new Error('PROOF_REPLAY_GIT_UNAVAILABLE'); error.code = 'PROOF_REPLAY_GIT_UNAVAILABLE'; error.verdict = 'INCOMPLETE'; throw error;
+  }
   if (head !== proof.sourceCommitSha) {
     const error = new Error('PROOF_REPLAY_SOURCE_COMMIT_MISMATCH'); error.verdict = 'INCOMPLETE'; throw error;
   }
