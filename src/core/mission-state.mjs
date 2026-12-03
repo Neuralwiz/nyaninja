@@ -18,7 +18,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -70,6 +70,7 @@ export function reduceMission(current, event) {
       createdAt: event.occurredAt,
       updatedAt: event.occurredAt,
       messageCount: 0,
+      responseCount: 0,
       checkpointId: null,
       compiledPlan: null,
       planDigest: null,
@@ -89,6 +90,7 @@ export function reduceMission(current, event) {
   let resumeState = current.resumeState;
   let waitingReason = current.waitingReason;
   let messageCount = current.messageCount;
+  let responseCount = current.responseCount ?? 0;
   let checkpointId = current.checkpointId;
   let compiledPlan = current.compiledPlan ?? null;
   let planDigest = current.planDigest ?? null;
@@ -213,6 +215,15 @@ export function reduceMission(current, event) {
       requirePayloadString(payload, 'message', 8000);
       messageCount += 1;
       break;
+    case 'mission.assistant_response':
+      if (TERMINAL.has(state)) fail('MISSION_TERMINAL');
+      requirePayloadString(payload, 'message', 12000);
+      requirePayloadString(payload, 'runId', 160);
+      if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked'].includes(payload.status)) {
+        fail('MISSION_RESPONSE_STATUS_INVALID');
+      }
+      responseCount += 1;
+      break;
     case 'mission.checkpoint_saved':
       if (!ACTIVE.has(state) && state !== 'paused') fail('MISSION_TRANSITION_DENIED');
       checkpointId = requirePayloadString(payload, 'checkpointId', 256);
@@ -230,6 +241,7 @@ export function reduceMission(current, event) {
     lastSeq: event.seq,
     updatedAt: event.occurredAt,
     messageCount,
+    responseCount,
     checkpointId,
     compiledPlan,
     planDigest,
