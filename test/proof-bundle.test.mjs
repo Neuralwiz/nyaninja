@@ -370,25 +370,18 @@ test('CLI inspection never reports VERIFIED and returns INCOMPLETE (4)', () => {
 });
 
 
-test('unsigned proof export tolerates empty GitHub Actions key variables', () => {
+test('explicit unsigned export ignores incomplete signing configuration', () => {
+  const bundle = makeBundle();
+  const files = readSafeZip(bundle.archive);
   const directory = mkdtempSync(join(tmpdir(), 'nyaninja-proof-unsigned-env-'));
   try {
     const proofPath = join(directory, 'candidate.json');
     const verificationPath = join(directory, 'verification.json');
     const rollbackPath = join(directory, 'rollback.json');
     const bundlePath = join(directory, 'proof.unsigned.zip');
-    writeFileSync(proofPath, JSON.stringify({
-      runId: 'unsigned-empty-key-id',
-      repairEpisodes: [],
-      runJournal: { entries: [] },
-      verifierManifest: { schema: 'nyaninja/verifier-manifest/v1' },
-      baseline: { content: 'baseline' },
-      candidate: { content: 'candidate' },
-      repairLoop: { baseCapsuleSha256: 'a'.repeat(64), attempts: [] },
-      capsule: { capsuleSha256: 'b'.repeat(64) }
-    }));
-    writeFileSync(verificationPath, JSON.stringify({ status: 'passed' }));
-    writeFileSync(rollbackPath, JSON.stringify({ status: 'rolled_back' }));
+    writeFileSync(proofPath, files.get('self-repair-candidate.json'));
+    writeFileSync(verificationPath, files.get('self-repair-verification.json'));
+    writeFileSync(rollbackPath, files.get('self-repair-promotion-rollback.json'));
 
     const script = resolve(dirname(fileURLToPath(import.meta.url)), '../scripts/create-proof-bundle.mjs');
     const result = spawnSync(process.execPath, [
@@ -402,6 +395,7 @@ test('unsigned proof export tolerates empty GitHub Actions key variables', () =>
       encoding: 'utf8',
       env: {
         ...process.env,
+        // A partially configured secret must not override explicit --unsigned.
         NYANINJA_PROOF_SIGNING_PRIVATE_KEY: 'configured-but-key-id-missing',
         NYANINJA_PROOF_SIGNING_KEY_ID: ''
       }
@@ -412,6 +406,8 @@ test('unsigned proof export tolerates empty GitHub Actions key variables', () =>
     const manifest = JSON.parse(archive.get('bundle.manifest.json').toString('utf8'));
     assert.equal(manifest.signature.keyId, 'unsigned-pending-key');
     assert.equal(archive.get('bundle.signature').length, 0);
+    assert.throws(() => inspectProofBundle(readFileSync(bundlePath), bundle.trust),
+      error => error.verdict === 'UNTRUSTED_SIGNATURE');
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
