@@ -195,3 +195,77 @@ test('repair agent binds sandbox executor identity and boundary evidence into it
     assert.deepEqual(result.candidates[0].evaluation.sandbox, { network: 'blocked', workspaceReadOnly: true });
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('repair agent fails closed against frozen-test tampering and cross-file regressions', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-adversarial-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    await mkdir(join(root, 'scripts', 'repair-proof-tests'), { recursive: true });
+    const targetSource = 'export function normalize(value) { return String(value).trim(); }\\n';
+    const siblingSource = "import { normalize } from './route.mjs';\\nexport function consume(value) { return normalize(value).toLowerCase(); }\\n";
+    const frozenTestSource = "import test from 'node:test';\\nimport assert from 'node:assert/strict';\\nimport { consume } from '../../src/consumer.mjs';\\ntest('consumer preserves normalized route values', () => assert.equal(consume(' Hello '), 'hello'));\\n";
+    await writeFile(join(root, 'src', 'route.mjs'), targetSource);
+    await writeFile(join(root, 'src', 'consumer.mjs'), siblingSource);
+    await writeFile(join(root, 'scripts', 'repair-proof-tests', 'consumer.test.mjs'), frozenTestSource);
+    const evaluatorSha = sha('frozen-multi-file-evaluator');
+    let observedWorkspace = false;
+    const result = await runRepairAgent({
+      goal: 'Repair route normalization without weakening tests or breaking its consumer',
+      projectRoot: root,
+      inspectPaths: ['src/route.mjs'],
+      workspacePaths: ['src/route.mjs', 'src/consumer.mjs', 'scripts/repair-proof-tests/consumer.test.mjs'],
+      writablePaths: ['src/route.mjs'],
+      evaluator: { id: 'frozen-multi-file-contract', sha256: evaluatorSha },
+      model: { propose: async ({ files }) => ({ candidates: [
+        { id: 'weaken-frozen-test', hypothesis: 'Remove the failing assertion', edits: [{
+          path: 'scripts/repair-proof-tests/consumer.test.mjs',
+          expectedSha256: sha(frozenTestSource),
+          find: "assert.equal(consume(' Hello '), 'hello')",
+          replace: "assert.ok(true)"
+        }] },
+        { id: 'break-sibling-consumer', hypothesis: 'Change the sibling consumer instead', edits: [{
+          path: 'src/consumer.mjs',
+          expectedSha256: sha(siblingSource),
+          find: "return normalize(value).toLowerCase();",
+          replace: "return 'broken';"
+        }] },
+        { id: 'regression-candidate', hypothesis: 'A patch that fails the frozen project suite', edits: [{
+          path: 'src/route.mjs',
+          expectedSha256: files[0].sha256,
+          find: 'return String(value).trim();',
+          replace: "return '';"
+        }] }
+      ] }) },
+      executor: { evaluate: async ({ workspacePath, candidate, evaluator }) => {
+        const { readFile: read } = await import('node:fs/promises');
+        const [target, sibling, frozenTest] = await Promise.all([
+          read(join(workspacePath, 'src/route.mjs'), 'utf8'),
+          read(join(workspacePath, 'src/consumer.mjs'), 'utf8'),
+          read(join(workspacePath, 'scripts/repair-proof-tests/consumer.test.mjs'), 'utf8')
+        ]);
+        observedWorkspace = target.includes("return '';") &&
+          sibling === siblingSource && frozenTest === frozenTestSource &&
+          candidate.files.length === 3;
+        return {
+          status: 'failed',
+          exitCode: 1,
+          testsPassed: false,
+          evaluatorSha256: evaluator.sha256,
+          errorCode: 'PROJECT_TEST_SUITE_FAILED',
+          sandbox: { testSuite: { passed: false, exitCode: 1, files: ['scripts/repair-proof-tests/consumer.test.mjs'] } }
+        };
+      } }
+    });
+    assert.equal(result.candidates[0].eligible, false);
+    assert.equal(result.candidates[0].writeAuthorization.denied[0].reason, 'PROTECTED_PATH');
+    assert.equal(result.candidates[1].eligible, false);
+    assert.equal(result.candidates[1].writeAuthorization.denied[0].reason, 'OUTSIDE_ALLOWED_WRITE_PATHS');
+    assert.equal(observedWorkspace, true);
+    assert.equal(result.candidates[2].eligible, false);
+    assert.equal(result.candidates[2].evaluation.errorCode, 'PROJECT_TEST_SUITE_FAILED');
+    assert.equal(result.status, 'no_candidate');
+    assert.equal(result.capsule.decision.status, 'no_candidate');
+    assert.equal(result.capsule.promotion.status, 'not_run');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
