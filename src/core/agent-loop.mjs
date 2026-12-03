@@ -80,18 +80,25 @@ export async function runAgent({
    const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
    await record({kind:'model',name:'complete',status:cancelled?'cancelled':'failed',input:{step},output:{error:String(modelError?.message||modelError).slice(0,500)},startedAt:modelStartedAt});
    emit({type:cancelled?'agent.cancelled':'agent.model_failed',step,reason:String(modelError?.message||modelError)});
-   return {status:cancelled?'cancelled':'failed',reason:cancelled?'OWNER_CANCELLED':'MODEL_CALL_FAILED',receipts:allReceipts,journal};
+   const rawFailure = String(modelError?.message || 'MODEL_UNAVAILABLE');
+   const failureCode = /^[A-Z0-9_:-]{1,80}$/.test(rawFailure) ? rawFailure : 'MODEL_UNAVAILABLE';
+   return {status:cancelled?'cancelled':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
   await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid'},startedAt:modelStartedAt});
   emit({type:'agent.model_completed',step,responseKind:response?.kind||'invalid'});
   if(response?.kind==='final'&&typeof response.text==='string') {
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
    if(first?.ok){emit({type:'agent.answer_ready'});return {status:'completed',answer:response.text,receipts:allReceipts,journal};}
-   const repair=await withTimeout(innerSignal=>model.complete({
-    runId,step,messages:[...messages,{role:'assistant',content:response.text},
-     {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Violations: '+bounded(first?.violations||[])}],
-    tools:[],signal:innerSignal
-   }),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
+   let repair=null;
+   try {
+    repair=await withTimeout(innerSignal=>model.complete({
+     runId,step,messages:[...messages,{role:'assistant',content:response.text},
+      {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Keep the answer natural and useful; preserve supported explanations. Violations: '+bounded(first?.violations||[])}],
+     tools:[],signal:innerSignal
+    }),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
+   } catch(error) {
+    emit({type:'agent.answer_repair_unavailable',reason:/^[A-Z0-9_:-]{1,80}$/.test(String(error?.message||''))?String(error.message):'MODEL_UNAVAILABLE'});
+   }
    const candidate=repair?.kind==='final'&&typeof repair.text==='string'?repair.text:'';
    let second={ok:false}; if(candidate){try{second=await answerPolicy.validate(candidate,allReceipts);}catch{second={ok:false,violations:['ANSWER_POLICY_FAILED']};}}
    let safeAnswer=candidate||response.text;
@@ -194,7 +201,14 @@ export async function runAgent({
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:String(error?.message||error).slice(0,500),idempotencyKey:key},startedAt:toolStartedAt});
-    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status}); if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+    const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
+    const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
+    messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
+     status, error:failureCode, receipt:receipt.id,
+     recoveryHint:'Inspect the failure and current state. Do not blindly repeat the same action; choose a materially different safe approach or explain the blocker.'
+    })});
+    emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status,reason:failureCode});
+    if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
    }
   }
  }
