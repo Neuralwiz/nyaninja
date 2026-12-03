@@ -858,14 +858,14 @@ The Reality State Gate and Critic depend on durable mission identity, evidence c
 - Complete verifier calibration in Phase 6 before relying on Critic policy for promotion.
 - Build the browser/runtime evidence adapter in Phase 7 before claiming live Reality State Gate coverage.
 - Use Phase 9 Pattern Engine for scoped strategy learning; do not introduce a second memory store.
-- The independent `nyaninja verify` / Proof Protocol implementation is a prerequisite for treating probe receipts as independently verified proof. Contract/unit work may proceed earlier, but production proof claims may not.
+- The independent `nyaninja verify` / Proof Protocol implementation is a prerequisite for treating probe receipts as independently verified proof. The current Evidence Ledger's optional HMAC-SHA256 is shared-key authentication, not a portable public signature; the bundle protocol must define asymmetric signing, trust-root pinning, rotation/revocation and separate integrity/authenticity/validity/sufficiency verdicts. Contract/unit work may proceed earlier, but production proof claims may not.
 
 ### Reality-specific slices after prerequisite foundations
 
 | Order | Slice | Depends on | Exit condition |
 |---|---|---|---|
 | R0 | Freeze RuntimeState, ActionIntent, TransitionExpectation, AntiHit, PolicyDecision and ProbeReceipt contracts | Phase 0 inventory; current journal/evidence contracts | Schema fixtures, invalid-input matrix, compatibility/version rules and threat model reviewed |
-| R1 | Independent proof verification (`nyaninja verify`) | Proof Protocol / Phase 2; protected evaluator and signer trust roots | Exported bundle verifies offline; tamper/missing/extra/path traversal/untrusted signer cases fail closed |
+| R1 | Independent proof verification (`nyaninja verify`) | Proof Protocol / Phase 2; protected evaluator and signer trust roots | Exported bundle verifies offline using pinned asymmetric public-key trust roots (not a shared HMAC secret); tamper/missing/extra/path traversal/untrusted/revoked signer cases fail closed |
 | R2 | Runtime State Gate core with fake deterministic adapter | R0 + R1 contracts | Temporal + semantic dual-lock, expected-transition classifier, idempotency/reconciliation and negative tests pass |
 | R3 | Playwright/runtime adapter | Phase 3 runner boundary + Phase 7 Reality Engine | Authoritative state contract, adapter capability declaration, artifact/source binding and observer-overhead measurement |
 | R4 | Critic L1/L2/L4 + lever routing | R2 + R3 + Failure Intelligence | Evidence-linked typed findings; facts/hypotheses separated; levers cannot authorize writes |

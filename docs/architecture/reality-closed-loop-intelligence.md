@@ -735,3 +735,19 @@ Do not start by implementing all three modules in parallel. Freeze and validate 
 
 The first useful release is a small, honest vertical slice. A live adapter that cannot provide authoritative state, atomic action deduplication or trustworthy evidence must report its limitation rather than simulate a stronger guarantee.
 
+
+
+### 11.16 Portable proof and signing-key trap
+
+The current `src/core/evidence-ledger.mjs` supports optional HMAC-SHA256 receipts. HMAC is a shared-secret MAC, not a public-key signature. An external verifier cannot independently authenticate the producer unless it is given the same secret; distributing that secret would let the verifier forge receipts. Unsigned entries are also explicitly possible. Journal-chain integrity and a valid HMAC still do not establish that the evaluator was trusted or that the observation was semantically true.
+
+**Decision for Proof Protocol / `nyaninja verify`:**
+- Keep local Evidence Ledger MAC verification as one integrity/authenticity signal, not the portable bundle's only trust mechanism.
+- Define an asymmetric signing envelope with algorithm, key ID, signature, canonical payload digest, domain separation, signer role and protocol version.
+- Pin trusted public keys / trust roots in the verifier configuration, with key validity, rotation, revocation and expiry rules.
+- Bind the signature to the complete manifest and all referenced evidence digests, including source, artifact, evaluator, environment, adapter, critic, policy and run/session identity.
+- Verify archive/file membership, path safety, canonicalization, signature and trust policy offline without executing bundle content.
+- Report distinct verdicts for byte integrity, signer authenticity, evaluator trust, semantic validity and evidence sufficiency. A successful signature must never collapse these into one `verified=true`.
+- Treat missing signer trust, unsigned evidence, unknown algorithms, revoked keys, unsupported protocol versions and incomplete manifests as explicit non-pass states.
+
+This is a prerequisite for the user's stated goal of portable, externally verifiable proof. Do not silently relabel the existing HMAC receipt as an external signature.
