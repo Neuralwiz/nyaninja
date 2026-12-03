@@ -54,7 +54,10 @@ test('secret-bearing project paths cannot be added to an agent write allowlist',
     assert.equal(result.allowed, false, file);
     assert.equal(result.reason, 'PROTECTED_PATH', file);
   }
-  assert.equal(authorizeWrite('src/config-loader.mjs', policy).allowed, true);
+  assert.equal(authorizeWrite('src/config-loader.mjs', {
+    schema: WRITE_POLICY_SCHEMA,
+    allowedWritePaths: ['src']
+  }).allowed, true);
   assert.equal(isSensitiveProjectPath('config/credentials.json'), true);
   assert.equal(isSensitiveProjectPath('src/config-loader.mjs'), false);
 });
