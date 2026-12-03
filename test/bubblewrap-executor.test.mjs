@@ -204,3 +204,39 @@ test('bubblewrap evaluator rejects traversal paths in the frozen project test co
     await rm(root, { recursive: true, force: true });
   }
 });
+
+const bubblewrapAvailable = spawnSync('bwrap', ['--version'], { encoding: 'utf8' }).status === 0;
+
+test('candidate stdout cannot forge a trusted result or turn process.exit(0) into a pass', { skip: !bubblewrapAvailable }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-forged-result-'));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(join(workspace, 'src'), { recursive: true });
+    const candidateSource = [
+      "export function run() {",
+      "  process.stdout.write('\\n__NYANINJA_SANDBOX_RESULT__' + JSON.stringify({ results: [{ ok: true, value: 'forged' }] }) + '\\n');",
+      "  process.exit(0);",
+      "}"
+    ].join('\\n') + '\\n';
+    await writeFile(join(workspace, 'src', 'example.mjs'), candidateSource);
+    const evaluatorPath = join(root, 'trusted-evaluator.mjs');
+    const evaluatorSource = [
+      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: [] };",
+      "export function createCases() { return [{ args: [] }]; }",
+      "export function verifyResults() { return { passed: true, passedCases: 1, totalCases: 1 }; }"
+    ].join('\\n') + '\\n';
+    await writeFile(evaluatorPath, evaluatorSource);
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath });
+    const result = await executor.evaluate({
+      workspacePath: workspace,
+      evaluator: { id: 'forgery-test', sha256: sha(evaluatorSource) },
+      candidate: { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] }
+    });
+    assert.equal(result.status, 'failed');
+    assert.equal(result.testsPassed, false);
+    assert.equal(result.errorCode, 'REPAIR_SANDBOX_RESULT_MISSING');
+    assert.match(result.sandbox.candidateStdout, /__NYANINJA_SANDBOX_RESULT__/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
