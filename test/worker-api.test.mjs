@@ -400,6 +400,65 @@ test('missing Durable Object receipt signing key is surfaced as unavailable', as
 });
 
 
+test('durable Mission events, not browser memory, rebuild prior chat context', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelInput = null;
+  const missionEvents = [
+    { type: 'mission.accepted', payload: { goal: 'Create a dark fantasy game.' } },
+    { type: 'mission.understanding_started', payload: {} },
+    { type: 'mission.assistant_response', payload: { message: 'The first slice has a player and a ruined keep.' } },
+    { type: 'mission.message_received', payload: { message: 'Add a ranged enemy.' } }
+  ];
+  const missionId = 'studio-mission-history';
+  const missionStub = {
+    ...stub,
+    async getMission() { return { missionId, projectId: 'e'.repeat(32), state: 'understanding' }; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async appendMissionEvent(command) {
+      missionEvents.push({ type: command.type, payload: command.payload });
+      return { created: true, event: { seq: missionEvents.length }, mission: { missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async (_url, init) => {
+    modelInput = JSON.parse(init.body).input;
+    return new Response(
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'I will improve the ranged enemy behavior.' }] }]
+      } }) + '\\n\\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    );
+  };
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.97' },
+      body: JSON.stringify({
+        message: 'Make the ranged enemy smarter.',
+        projectId: 'e'.repeat(32),
+        missionId,
+        history: [{ role: 'user', content: 'CLIENT-ONLY STALE HISTORY' }],
+        webSearch: false
+      })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    const serialized = JSON.stringify(modelInput);
+    assert.match(serialized, /Create a dark fantasy game/);
+    assert.match(serialized, /first slice has a player/);
+    assert.match(serialized, /Add a ranged enemy/);
+    assert.match(serialized, /Make the ranged enemy smarter/);
+    assert.doesNotMatch(serialized, /CLIENT-ONLY STALE HISTORY/);
+    assert.match(stream, /"missionResponsePersisted":true/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('first durable chat turn creates and starts a Mission in the existing project store', async () => {
   const originalFetch = globalThis.fetch;
   const missionEvents = [];
