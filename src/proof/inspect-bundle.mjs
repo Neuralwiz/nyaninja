@@ -140,7 +140,7 @@ export function inspectProofBundle(input, trust = {}) {
   const episodeReceipts = journalFile.entries.filter(entry => entry.kind === 'repair_episode');
   for (const episode of episodes.values()) {
     const receipt = episodeReceipts.find(entry => entry.input?.episode?.episodeId === episode.episodeId);
-    if (!receipt || receipt.input.episode.episodeSha256 !== episode.episodeSha256 || receipt.output?.episodeSha256 !== episode.episodeSha256) fail('PROOF_EPISODE_JOURNAL_LINK_INVALID');
+    if (!receipt || receipt.input.episode.episodeSha256 !== episode.episodeSha256 || receipt.output?.episodeSha256 !== episode.episodeSha256 || receipt.output?.capsuleSha256 !== episode.capsuleSha256) fail('PROOF_EPISODE_JOURNAL_LINK_INVALID');
   }
   const loopReceipt = journalFile.entries.find(entry => entry.kind === 'repair_loop' && entry.name === 'repair_loop_completed');
   if (!loopReceipt || loopReceipt.input?.finalCapsuleSha256 !== finalCapsuleSha256 ||
