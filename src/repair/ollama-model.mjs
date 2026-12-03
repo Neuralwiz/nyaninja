@@ -10,7 +10,7 @@ function extractJson(content) {
   }
 }
 
-async function readOllamaStream(response, onFirstContent) {
+async function readOllamaStream(response, onProgress) {
   if (!response.body?.getReader) {
     const body = await response.json();
     return { content: body?.message?.content, metadata: body };
@@ -20,6 +20,17 @@ async function readOllamaStream(response, onFirstContent) {
   let buffer = '';
   let content = '';
   let metadata = {};
+  let streamChunks = 0;
+  const appendContent = piece => {
+    if (typeof piece !== 'string' || !piece.length) return;
+    content += piece;
+    streamChunks += 1;
+    if (streamChunks === 1 || streamChunks % 32 === 0) onProgress({
+      firstContent: streamChunks === 1,
+      chunks: streamChunks,
+      characters: content.length
+    });
+  };
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -31,11 +42,7 @@ async function readOllamaStream(response, onFirstContent) {
         if (!line.trim()) continue;
         let item;
         try { item = JSON.parse(line); } catch { throw new Error('OLLAMA_STREAM_INVALID_JSON'); }
-        const piece = item.message?.content;
-        if (typeof piece === 'string' && piece.length) {
-          if (!content) onFirstContent();
-          content += piece;
-        }
+        appendContent(item.message?.content);
         if (item.error) throw new Error('OLLAMA_STREAM_ERROR');
         if (item.done) metadata = item;
       }
@@ -44,11 +51,7 @@ async function readOllamaStream(response, onFirstContent) {
     if (buffer.trim()) {
       let item;
       try { item = JSON.parse(buffer); } catch { throw new Error('OLLAMA_STREAM_INVALID_JSON'); }
-      const piece = item.message?.content;
-      if (typeof piece === 'string' && piece.length) {
-        if (!content) onFirstContent();
-        content += piece;
-      }
+      appendContent(item.message?.content);
       if (item.error) throw new Error('OLLAMA_STREAM_ERROR');
       if (item.done) metadata = item;
     }
@@ -164,7 +167,13 @@ export function createOllamaRepairModel({
           signal: controller.signal
         });
         if (!response.ok) throw new Error('OLLAMA_HTTP_' + response.status);
-        const streamed = await readOllamaStream(response, () => { firstContentAt = Date.now(); });
+        const streamed = await readOllamaStream(response, progress => {
+          if (progress.firstContent) firstContentAt = Date.now();
+          process.stdout.write('OLLAMA_REPAIR_PROGRESS: ' + JSON.stringify({
+            model, phase: progress.firstContent ? 'first_content' : 'streaming',
+            elapsedMs: Date.now() - startedAt, chunks: progress.chunks, characters: progress.characters
+          }) + '\\n');
+        });
         streamMetadata = streamed.metadata ?? {};
         const parsed = extractJson(streamed.content);
         if (!Array.isArray(parsed?.candidates) || parsed.candidates.length < 1 ||
