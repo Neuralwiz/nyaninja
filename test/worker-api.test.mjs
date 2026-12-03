@@ -445,7 +445,7 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     assert.match(result.headers.get('content-type'), /text\/event-stream/);
     const stream = await result.text();
     assert.match(stream, /event: delta/);
-    const eventIds = [...stream.matchAll(/^id: (\\d+)$/gm)].map(([, value]) => Number(value));
+    const eventIds = [...stream.matchAll(/^id: (\d+)$/gm)].map(([, value]) => Number(value));
     const eventPayloads = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value));
     assert.ok(eventIds.length > 0);
     assert.deepEqual(eventIds, eventIds.map((_, index) => index + 1));
