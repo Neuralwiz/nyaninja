@@ -25,6 +25,7 @@
     "verify:proof": "node scripts/nyaninja-verify.mjs",
     "proof:bundle": "node scripts/create-proof-bundle.mjs",
     "proof:sign": "node scripts/sign-proof-bundle.mjs",
-    "test:proof": "node --test test/proof-bundle.test.mjs"
+    "test:proof": "node --test test/proof-bundle.test.mjs",
+    "game:vowrot-reference": "node scripts/run-vowrot-reference-proof.mjs"
   }
 }
