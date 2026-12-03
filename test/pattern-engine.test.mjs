@@ -198,3 +198,78 @@ test('NyaNinja runtime wires Operator, Pattern Engine and SubNinja to one journa
   assert.equal(runtime.journal.entries.some(x => x.kind === 'model'), true);
   assert.equal(await runtime.journal.verify(), true);
 });
+
+
+test('Repair Agent retrieves only supported strategies in the matching domain and journals their evidence', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-strategy-retrieval-'));
+  const runJournal = journal('strategy-retrieval-repair');
+  const engine = createPatternEngine({ journal: runJournal });
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    await writeFile(join(root, 'src/value.mjs'), 'export const value = 1;\\n');
+    const supported = await engine.createPattern(cardInput({
+      title: 'Pinned evaluator and immutable baseline',
+      purpose: 'Use only source-bound executor evidence for candidate evaluation',
+      mechanism: 'Bind baseline and evaluator digests to each candidate receipt',
+      falsificationTest: 'Change evaluator bytes and verify that the candidate is rejected'
+    }));
+    await engine.recordOutcome({
+      patternId: supported.patternId,
+      outcome: 'supported',
+      evidenceRefs: ['receipt:verified-source-repair-1'],
+      scope: 'source-repair',
+      verificationStatus: 'passed',
+      conclusion: 'Observed to work in a bounded source-repair run'
+    });
+    const candidateOnly = await engine.createPattern(cardInput({
+      title: 'Unproven candidate strategy',
+      purpose: 'A proposed strategy without supporting outcome evidence'
+    }));
+    const wrongDomain = await engine.createPattern(cardInput({
+      title: 'Visual-only strategy',
+      purpose: 'A strategy scoped to visual validation',
+      applicability: ['visual-repair']
+    }));
+    await engine.recordOutcome({
+      patternId: wrongDomain.patternId,
+      outcome: 'supported',
+      evidenceRefs: ['receipt:visual-1'],
+      scope: 'visual-repair',
+      verificationStatus: 'passed',
+      conclusion: 'Supported only for visual repair'
+    });
+
+    let proposalConstraints;
+    const evaluatorSha = createHash('sha256').update('strategy-retrieval-evaluator').digest('hex');
+    const result = await runRepairAgent({
+      goal: 'Change a source value safely',
+      projectRoot: root,
+      inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'],
+      evaluator: { id: 'strategy-evaluator', sha256: evaluatorSha },
+      patternEngine: engine,
+      journal: runJournal,
+      model: { propose: async ({ files, constraints }) => {
+        proposalConstraints = constraints;
+        return { candidates: [{ id: 'strategy-context-candidate', hypothesis: 'Change value safely', edits: [{
+          path: 'src/value.mjs', expectedSha256: files[0].sha256, find: 'value = 1', replace: 'value = 2'
+        }]}] };
+      }},
+      executor: { evaluate: async ({ evaluator }) => ({
+        status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluator.sha256
+      }) }
+    });
+
+    assert.equal(proposalConstraints.strategyContextRules.status, 'retrieved');
+    assert.equal(proposalConstraints.strategyContextRules.trust, 'untrusted_reference_data');
+    assert.deepEqual(proposalConstraints.priorStrategies.map(item => item.patternId), [supported.patternId]);
+    assert.equal(proposalConstraints.priorStrategies[0].evidence[0].verificationStatus, 'passed');
+    assert.equal(proposalConstraints.priorStrategies[0].evidence[0].scope, 'source-repair');
+    assert.equal(result.strategyContext.status, 'retrieved');
+    assert.equal(result.repairEpisode.strategyContext.cards[0].patternId, supported.patternId);
+    assert.equal(result.repairEpisode.strategyContext.cards[0].evidence[0].evidenceRefs[0], 'receipt:verified-source-repair-1');
+    assert.equal(await runJournal.verify(), true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
