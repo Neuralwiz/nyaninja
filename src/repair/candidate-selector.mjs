@@ -7,12 +7,15 @@ function candidatePatchDigest(candidate) {
   return sha256(canonicalJson(candidate.patch));
 }
 
-function proofState(candidate, requirements = {}) {
+function proofState(candidate, requirements = {}, expectedEvaluatorSha256 = null) {
   const evaluation = candidate?.evaluation;
   if (evaluation?.status !== 'completed') return 'EVALUATION_NOT_COMPLETED';
   if (evaluation.exitCode !== 0 || evaluation.testsPassed !== true) return 'EVALUATION_FAILED';
   if (evaluation.evaluatorTrusted !== true ||
-      !/^[a-f0-9]{64}$/.test(evaluation.evaluatorSha256 ?? '')) return 'EVALUATOR_NOT_TRUSTED';
+      !/^[a-f0-9]{64}$/.test(evaluation.evaluatorSha256 ?? '') ||
+      (expectedEvaluatorSha256 !== null && evaluation.evaluatorSha256 !== expectedEvaluatorSha256)) {
+    return 'EVALUATOR_NOT_TRUSTED';
+  }
 
   const sandbox = evaluation.sandbox;
   if (requirements.boundaryProbe && sandbox?.boundaryProbe == null) return 'SANDBOX_BOUNDARY_EVIDENCE_MISSING';
@@ -76,8 +79,11 @@ function rankingFacts(candidate) {
  * consistent. Candidate IDs and model-authored scores never participate in
  * ranking. Missing optional metrics remain unknown rather than being guessed.
  */
-export function selectRepairCandidate(candidates = []) {
+export function selectRepairCandidate(candidates = [], { expectedEvaluatorSha256 = null } = {}) {
   if (!Array.isArray(candidates)) throw new Error('REPAIR_SELECTOR_CANDIDATES_INVALID');
+  if (expectedEvaluatorSha256 !== null && !/^[a-f0-9]{64}$/.test(expectedEvaluatorSha256)) {
+    throw new Error('REPAIR_SELECTOR_EXPECTED_EVALUATOR_DIGEST_INVALID');
+  }
 
   const requirements = {
     holdout: candidates.some(candidate => Number.isInteger(candidate?.evaluation?.sandbox?.holdoutPassed) ||
@@ -86,7 +92,7 @@ export function selectRepairCandidate(candidates = []) {
     testSuite: candidates.some(candidate => candidate?.evaluation?.sandbox?.testSuite != null)
   };
   const evaluated = candidates.map(candidate => {
-    const rejection = proofState(candidate, requirements);
+    const rejection = proofState(candidate, requirements, expectedEvaluatorSha256);
     return {
       candidate,
       rejection,
