@@ -174,7 +174,13 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       ledgerIntegrity: ledgerVerification.integrity,
       ledgerAuthenticity: ledgerVerification.authenticity
     };
-    await writeFile(resolve(OUTPUT_DIR, 'runtime-capture-proof.json'), JSON.stringify(summary, null, 2) + '\\n', 'utf8');
+    const proofPath = resolve(OUTPUT_DIR, 'runtime-capture-proof.json');
+    await writeFile(proofPath, JSON.stringify(summary, null, 2) + '\n', 'utf8');
+    const persistedProof = JSON.parse(await readFile(proofPath, 'utf8'));
+    if (persistedProof.evidenceSha256 !== capture.evidenceSha256 ||
+        persistedProof.engineXray?.snapshotSha256 !== second.xray.snapshot.snapshotSha256) {
+      throw new Error('RUNTIME_CAPTURE_PROOF_ARTIFACT_INVALID');
+    }
     return summary;
   } finally {
     await context.close();
