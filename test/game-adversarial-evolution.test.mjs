@@ -61,8 +61,8 @@ function createCapsule(source) {
   return result.exploitCapsule;
 }
 
-function evaluateCandidateInTestExecutor(workspacePath, candidateId, evaluatorSha256) {
-  return async ({ candidate, evaluator }) => {
+function evaluateCandidateInTestExecutor(candidateId, evaluatorSha256) {
+  return async ({ workspacePath, candidate, evaluator }) => {
     assert.equal(evaluator.id, EXPERIMENT_001_REPAIR_EVALUATOR_ID);
     assert.equal(evaluator.sha256, evaluatorSha256);
 
@@ -179,7 +179,7 @@ test('Blue repairs the capsule attack, preserves first ignition, and passes the 
     environment: { network: 'test-process-only', filesystem: 'temporary-fixture' },
     evaluate: null
   };
-  executor.evaluate = evaluateCandidateInTestExecutor(project.root, 'capsule-fix', evaluatorSha256);
+  executor.evaluate = evaluateCandidateInTestExecutor('capsule-fix', evaluatorSha256);
 
   let modelReceivedCapsule = false;
   const result = await runRepairFromExploitCapsule({
@@ -260,7 +260,7 @@ test('Blue cannot write the frozen regression test, even when the model proposes
     }
   });
 
-  assert.equal(result.status, 'no_candidate');
+  assert.equal(result.status, 'repair_loop_exhausted');
   assert.equal(result.repair.selectedCandidateId, null);
   assert.equal(result.repair.candidates[0].eligible, false);
   assert.equal(result.repair.candidates[0].reason, 'WRITE_SCOPE_DENIED');
