@@ -402,10 +402,10 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
         holdoutTotal: candidate.evaluation?.sandbox?.holdoutTotal ?? null,
         holdoutFailureCount: candidate.evaluation?.sandbox?.holdoutFailures?.length ?? 0,
         holdoutFailuresSha256: sha256(JSON.stringify(candidate.evaluation?.sandbox?.holdoutFailures ?? [])),
-        projectTestSuitePassed: candidate.evaluation?.sandbox?.testSuite?.passed ?? null,
-        projectTestSuiteExitCode: candidate.evaluation?.sandbox?.testSuite?.exitCode ?? null,
-        projectTestSuiteErrorCode: candidate.evaluation?.sandbox?.testSuite?.errorCode ?? null,
-        projectTestSuiteStderrSha256: sha256(candidate.evaluation?.sandbox?.testSuite?.stderr ?? '')
+        projectTestSuitePassed: candidate.evaluation?.sandbox?.projectTestSuite?.passed ?? null,
+        projectTestSuiteExitCode: candidate.evaluation?.sandbox?.projectTestSuite?.exitCode ?? null,
+        projectTestSuiteErrorCode: candidate.evaluation?.sandbox?.projectTestSuite?.errorCode ?? null,
+        projectTestSuiteStderrSha256: sha256(candidate.evaluation?.sandbox?.projectTestSuite?.stderr ?? '')
       }))
     }))
   };
