@@ -134,3 +134,19 @@ test('selector requires consistent proof fields across the candidate portfolio',
   assert.equal(suiteResult.ranking.find(item => item.candidateId === 'missing-suite').rejection,
     'PROJECT_TEST_SUITE_EVIDENCE_MISSING');
 });
+
+
+test('selector rejects a candidate whose evaluator digest differs from the expected pinned evaluator', () => {
+  const expected = 'b'.repeat(64);
+  const forged = candidate('digest-mismatch');
+  forged.evaluation.evaluatorSha256 = digest;
+  forged.evaluation.evaluatorTrusted = true;
+  const result = selectRepairCandidate([forged], { expectedEvaluatorSha256: expected });
+  assert.equal(result.selectedCandidate, null);
+  assert.equal(result.ranking[0].rejection, 'EVALUATOR_NOT_TRUSTED');
+});
+
+test('selector validates the expected evaluator digest format', () => {
+  assert.throws(() => selectRepairCandidate([], { expectedEvaluatorSha256: 'not-a-digest' }),
+    /REPAIR_SELECTOR_EXPECTED_EVALUATOR_DIGEST_INVALID/);
+});
