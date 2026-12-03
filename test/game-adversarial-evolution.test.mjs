@@ -227,6 +227,9 @@ test('Blue repairs the capsule attack, preserves first ignition, and passes the 
   assert.equal(result.repair.candidates[0].evaluation.sandbox.holdoutPassed, 2);
   assert.equal(result.repair.candidates[0].evaluation.sandbox.testSuite.passed, true);
   assert.equal(result.link.verification.sameAttackPassed, true);
+  const loopOutcome = result.repair.capsule.environment.repairLoop.attempts[0].candidateOutcomes[0];
+  assert.equal(loopOutcome.projectTestSuitePassed, true);
+  assert.equal(loopOutcome.projectTestSuiteExitCode, 0);
   assert.equal(verifyExploitRepairLink(result.link), true);
 });
 
