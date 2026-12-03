@@ -68,10 +68,10 @@ test('frame manifest binds monotonic PTS, frame hashes and explicit runtime cloc
     },
     frames: [
       {
-        frameIndex: 0, ptsMs: 40, sha256: digest('b'), byteLength: 4096,
+        frameIndex: 0, ptsMs: 40, data: new Uint8Array(4096).fill(1),
         runtimeSync: { runtimeTick: 100, uncertaintyMs: 1.5, method: 'shared_monotonic_clock', clockDigest }
       },
-      { frameIndex: 1, ptsMs: 80, sha256: digest('d'), byteLength: 4096 }
+      { frameIndex: 1, ptsMs: 80, data: new Uint8Array(4096).fill(2) }
     ]
   });
   assert.equal(manifest.frames[0].ptsMs, 40);
@@ -85,14 +85,14 @@ test('frame manifest binds monotonic PTS, frame hashes and explicit runtime cloc
 test('frame manifest rejects guessed, non-monotonic, mismatched-clock and over-budget metadata', () => {
   const base = { sourceDigest: digest('a'), decoder: 'ffmpeg', decoderVersion: '7.1' };
   assert.throws(() => createVideoFrameManifest({ ...base, frames: [
-    { frameIndex: 0, ptsMs: 80, sha256: digest('b'), byteLength: 4 },
-    { frameIndex: 1, ptsMs: 40, sha256: digest('c'), byteLength: 4 }
+    { frameIndex: 0, ptsMs: 80, data: new Uint8Array(4).fill(1) },
+    { frameIndex: 1, ptsMs: 40, data: new Uint8Array(4).fill(2) }
   ] }), /VIDEO_FRAME_MANIFEST_FRAME_INVALID/);
   assert.throws(() => createVideoFrameManifest({ ...base, maxTotalBytes: 4, frames: [
-    { frameIndex: 0, ptsMs: 40, sha256: digest('b'), byteLength: 5 }
+    { frameIndex: 0, ptsMs: 40, data: new Uint8Array(5).fill(1) }
   ] }), /VIDEO_FRAME_MANIFEST_BYTE_BUDGET_EXCEEDED/);
   assert.throws(() => createVideoFrameManifest({ ...base, frames: [
-    { frameIndex: 0, ptsMs: 40, sha256: digest('b'), byteLength: 4,
+    { frameIndex: 0, ptsMs: 40, data: new Uint8Array(4).fill(1),
       runtimeSync: { runtimeTick: 2, uncertaintyMs: 1, method: 'guess', clockDigest: 'bad' } }
   ] }), /VIDEO_FRAME_MANIFEST_SYNC_INVALID/);
 });
