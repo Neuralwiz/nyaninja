@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: nyaninja-self-repair-proof-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   generate-and-sandbox:
@@ -60,12 +60,12 @@ jobs:
 
       - name: Pull CPU coding model
         env:
-          OLLAMA_MODEL: qwen2.5-coder:7b
+          OLLAMA_MODEL: qwen2.5-coder:3b
         run: ollama pull "$OLLAMA_MODEL"
 
       - name: Run NyaNinja model-driven repair
         env:
-          OLLAMA_MODEL: qwen2.5-coder:7b
+          OLLAMA_MODEL: qwen2.5-coder:3b
         run: npm run repair:self-proof
 
       - name: Show local model server diagnostics
