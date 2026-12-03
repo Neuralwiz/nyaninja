@@ -25,6 +25,18 @@ Trust comes only from a local trust configuration supplied separately from the b
 
 Keep private signing keys outside the repository and outside proof archives. Use Ed25519 detached signatures over the 32-byte root digest. HMAC remains suitable for internal journal authentication but is not a portable third-party trust mechanism.
 
+### CI trust-root requirements
+
+The clean-machine workflow must not generate a key and immediately trust that same key. A complete CI verification requires all of these independently configured GitHub values:
+
+- Secret `NYANINJA_PROOF_SIGNING_PRIVATE_KEY`.
+- Variable `NYANINJA_PROOF_SIGNING_KEY_ID`.
+- Variable `NYANINJA_PROOF_TRUSTED_PUBLIC_KEY` containing the out-of-band pinned Ed25519 public key PEM.
+- Variable `NYANINJA_PROOF_TRUSTED_EVALUATOR_SHA256`.
+- Variable `NYANINJA_PROOF_TRUSTED_VERIFIER_SHA256`.
+
+The workflow derives the public key from the private key and compares it byte-for-byte with the separately configured public-key pin. It also recomputes evaluator and verifier source digests and compares them with their separately configured pins before constructing the local trust configuration. A missing trust root produces an explicit `INCOMPLETE` artifact; a mismatch fails the job. A same-run generated key or same-run digest is never promoted into an external trust anchor.
+
 ## Bundle layout
 
 A v1 self-repair bundle contains:
