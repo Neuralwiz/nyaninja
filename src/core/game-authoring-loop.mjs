@@ -87,6 +87,9 @@ export async function runGameAuthoringLoop({
   if (typeof getCandidateDigest !== 'function' || typeof verifyMilestone !== 'function') {
     fail('GAME_AUTHORING_VERIFIER_ADAPTERS_REQUIRED');
   }
+  if (typeof model?.complete !== 'function' || typeof authorizeTool !== 'function') {
+    fail('GAME_AUTHORING_MODEL_OR_POLICY_ADAPTER_REQUIRED');
+  }
   if (!registry || typeof registry.get !== 'function' || typeof registry.listForModel !== 'function') {
     fail('GAME_AUTHORING_TOOL_REGISTRY_REQUIRED');
   }
@@ -106,7 +109,7 @@ export async function runGameAuthoringLoop({
 
   const verificationTool = Object.freeze({
     name: 'verify_milestone',
-    description: 'Run the independent, trusted verifier for one Director-defined milestone against the exact current candidate. Supply only a milestoneId; the verification adapter and evidence rules are not model-controlled.',
+    description: 'Run the independent, trusted verifier for one Director-defined milestone against the exact current candidate. Choose a milestoneId; the runtime supplies the attempt nonce and owns the verifier/evidence rules.',
     risk: 'read',
     inputSchema: {
       type: 'object',
