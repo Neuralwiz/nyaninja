@@ -151,3 +151,21 @@ test('health endpoint exposes non-secret Cloudflare version metadata for exact d
   assert.match(api, /timestamp: version\.timestamp/);
   assert.match(api, /id: version\.id/);
 });
+
+
+test('Linux workspace import/export uses the same expanded safe path policy as the durable project store', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  const store = await read('../src/core/durable-object-project-workspace-store.mjs');
+  const policy = await read('../src/policy/project-workspace-paths.mjs');
+  assert.match(agent, /PROJECT_WORKSPACE_ROOTS/);
+  assert.match(agent, /isProjectWorkspacePath\(value\)/);
+  assert.match(api, /isProjectWorkspacePath\(path\)/);
+  assert.match(api, /filter\(isProjectWorkspacePath\)/);
+  assert.match(store, /\.\.\.PROJECT_WORKSPACE_ROOTS/);
+  assert.match(policy, /'scripts'/);
+  assert.match(policy, /'components'/);
+  assert.match(policy, /'scenes'/);
+  assert.match(policy, /'vite.config.ts'/);
+  assert.match(policy, /part.startsWith\('\.'\)/);
+});

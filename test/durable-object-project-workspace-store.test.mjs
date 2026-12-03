@@ -85,3 +85,15 @@ test('a deleted or overwritten file can be recovered from immutable prior versio
   assert.equal(restoredAfterDelete.version, 5);
   assert.equal((await store.readFile({ path: 'src/game.js' })).content, 'const version = 2;');
 });
+
+
+test('workspace accepts common app, script, documentation and game-production paths but keeps tests and privileged files protected', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  for (const path of ['app/page.tsx', 'components/hero.tsx', 'scripts/build.mjs', 'docs/architecture.md', 'config/game.json', 'scenes/forest.json', 'shaders/water.glsl', 'vite.config.ts']) {
+    const saved = await store.writeFile({ path, content: 'export const ok = true;', mode: 'create', expectedSha256: null });
+    assert.equal(saved.path, path);
+  }
+  for (const path of ['tests/app.test.ts', 'src/game.test.js', 'package-lock.json', '.env.local', 'wrangler.jsonc']) {
+    await assert.rejects(() => store.writeFile({ path, content: 'blocked', mode: 'create', expectedSha256: null }));
+  }
+});

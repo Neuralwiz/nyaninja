@@ -4,6 +4,7 @@ import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
+import { isProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -456,8 +457,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           const prior = new Map(snapshot.files.map(file => [file.path, file]));
           const current = new Map(result.workspaceFiles.map(file => [file.path, file]));
           if (result.workspaceExportComplete === true) for (const [path, file] of prior) {
-            if (current.has(path) || !['src', 'public', 'assets'].some(root => path.startsWith(root + '/')) &&
-                !['index.html', 'game.json', 'package.json', 'README.md'].includes(path)) continue;
+            if (current.has(path) || !isProjectWorkspacePath(path)) continue;
             try {
               await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256 });
               sync.deleted.push(path);
@@ -480,10 +480,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           }
           const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
           sync.revision = refreshed.revision;
-          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(path =>
-            ['src/', 'public/', 'assets/'].some(root => path.startsWith(root)) ||
-            ['index.html', 'game.json', 'package.json', 'README.md'].includes(path)
-          ));
+          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(isProjectWorkspacePath));
           emit({
             type: 'workspace.sync_completed',
             saved: sync.saved.length,

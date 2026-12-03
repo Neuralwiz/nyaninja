@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
+import { PROJECT_WORKSPACE_ROOTS, PROJECT_WORKSPACE_ROOT_FILES, isProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
 const MAX_TERMINAL_OUTPUT_BYTES = MAX_TERMINAL_OUTPUT_CHARS * 4;
@@ -46,8 +47,8 @@ const SYNC_WORKSPACE_SCRIPT = [
 const COLLECT_WORKSPACE_SCRIPT = [
   "import hashlib, json, os, pathlib",
   "root = pathlib.Path('/workspace').resolve()",
-  "allowed_roots = {'src', 'public', 'assets'}",
-  "allowed_files = {'index.html', 'game.json', 'package.json', 'README.md'}",
+  "allowed_roots = set(" + JSON.stringify(PROJECT_WORKSPACE_ROOTS) + ")",
+  "allowed_files = set(" + JSON.stringify(PROJECT_WORKSPACE_ROOT_FILES) + ")",
   "excluded = {'.git', 'node_modules', '.cache', '.next', 'dist', 'build', '.venv', 'venv', '__pycache__', '.wrangler', '.turbo'}",
   "sensitive = {'.env', '.npmrc', '.pypirc', '.netrc', 'credentials', 'secrets', 'id_rsa', 'id_ed25519', 'authorized_keys', 'known_hosts'}",
   "files, total, complete = [], 0, True",
@@ -90,8 +91,7 @@ function safeWorkspacePath(value) {
   if (typeof value !== "string" || !value || value.startsWith("/") || value.includes("\\") ||
       value.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) return false;
   const parts = value.split("/");
-  return ["src", "public", "assets"].includes(parts[0]) ||
-    ["index.html", "game.json", "package.json", "README.md"].includes(value);
+  return isProjectWorkspacePath(value);
 }
 
 function byteStream(value) {
