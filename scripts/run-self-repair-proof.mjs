@@ -130,7 +130,9 @@ async function main() {
     runJournal: {
       schema: 'nyaninja/run-journal-export/v1',
       runId,
-      entries: runtime.journal.entries
+      entries: runtime.journal.entries,
+      tip: runtime.journal.tip,
+      entryCount: runtime.journal.entries.length
     },
     verifierManifest: {
       schema: 'nyaninja/verifier-manifest/v1',
