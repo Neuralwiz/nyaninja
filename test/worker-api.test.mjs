@@ -415,7 +415,7 @@ test('first durable chat turn creates and starts a Mission in the existing proje
     'data: ' + JSON.stringify({ type: 'response.completed', response: {
       model: 'grok-4.7',
       output: [{ type: 'message', content: [{ type: 'output_text', text: 'I can outline the first playable slice.' }] }]
-    } }) + '\\n\\n'
+    } }) + '\n\n'
   ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   try {
     const missionId = 'studio-mission-first';
