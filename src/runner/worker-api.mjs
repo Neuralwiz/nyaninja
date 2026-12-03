@@ -5,6 +5,7 @@ import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
+import { chatConversationGuidance, chatFailureMessage } from '../core/chat-experience.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -714,6 +715,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
+      chatConversationGuidance({ webSearchEnabled: webSearch }),
       'Operate by mission outcomes, not a rigid checklist. Infer the smallest useful plan, keep it internal unless sharing it helps, and adapt it whenever tool results, failures or new evidence change the best route. Skip irrelevant steps; do not mechanically call every available tool.',
       'Use bounded autonomy: independently inspect, reason, experiment, edit project-local files, run commands and operate the project browser when those actions are within the user\'s request and the available tool authorization. Do not ask for permission for every ordinary step. Ask only when a genuinely missing decision changes the outcome, or when an action crosses an external, irreversible, financial, account-security or production-publication boundary that requires approval.',
       'Work in an observe → decide → act → inspect-result → adapt rhythm. Treat tool output as observations, not assumptions. After an error, diagnose its cause, choose a materially different safe approach when useful, and continue; do not repeat the same failed action without a reason. Prefer the shortest reliable route, but spend extra steps when they materially improve correctness.',
@@ -977,9 +979,14 @@ async function handleXaiChat(request, env) {
         const answer = result.status === 'completed' || result.status === 'completed_with_caveat'
           ? result.answer
           : result.status === 'awaiting_approval'
-            ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
-            : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+            ? chatFailureMessage('OWNER_APPROVAL_REQUIRED', body.message)
+            : result.status === 'failed'
+              ? chatFailureMessage(result.reason || 'AGENT_RUN_FAILED', body.message)
+              : result.status === 'cancelled'
+                ? chatFailureMessage('OWNER_CANCELLED', body.message)
+                : 'Jag kunde inte slutföra just den här åtgärden. Inga obekräftade ändringar eller resultat rapporteras som utförda.';
+        const deliveryStatus = result.status === 'failed' ? 'temporarily_unavailable' : result.status;
+        send('done', { status: deliveryStatus, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
@@ -991,9 +998,11 @@ async function handleXaiChat(request, env) {
           .slice(0, 180);
         const publicError = error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
-          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' : 'AGENT_RUN_FAILED';
+          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' :
+          ['XAI_UPSTREAM_FAILED','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE','MODEL_TIMEOUT'].includes(error?.message) ? 'AGENT_TEMPORARILY_UNAVAILABLE' :
+          'AGENT_RUN_FAILED';
         console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic });
-        send('error', { error: publicError, diagnostic: { name: errorName, code: errorCode, message: diagnostic } });
+        send('error', { error: publicError, message: chatFailureMessage(publicError, body?.message), retryable: publicError === 'XAI_RATE_LIMITED' || publicError === 'AGENT_TEMPORARILY_UNAVAILABLE' || publicError === 'AGENT_RUN_FAILED', diagnostic: { name: errorName, code: errorCode, message: diagnostic } });
         if (!closed) controllerStream.close();
       } finally { activeChatRequests--; request.signal.removeEventListener('abort', abortRun); }
     },
