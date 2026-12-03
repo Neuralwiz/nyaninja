@@ -126,12 +126,10 @@ Implemented in this stage:
 - detached Ed25519 signing with externally supplied private key and local public-key trust;
 - local evaluator and verifier digest pinning;
 - explicit A → B capsule lineage and episode/journal linkage checks;
-- CLI inspection with distinct non-zero trust/integrity/incomplete statuses;
-- adversarial unit fixtures for traversal, duplicate paths, symlink entries, payload tampering and trust mismatches.
+- inspect/replay CLI with root-bound inspect receipts and distinct integrity, trust, incomplete, and replay-failure exit statuses;
+- adversarial unit fixtures for traversal, duplicate paths, symlink entries, payload tampering, trust mismatches, replay prerequisites and inspect-receipt binding.
 
 Still required before v1 is complete:
 
-- replay orchestration using the existing Bubblewrap executor;
-- inspect receipt binding that replay must consume for the exact same root digest;
-- adversarial replay tests for exploit mismatch, evaluator substitution, mutant non-execution, skipped tests, and rollback drift;
-- a clean-machine end-to-end `VERIFIED` run against a signed Qwen proof bundle.
+- a clean-machine end-to-end `VERIFIED` run against a signed Qwen proof bundle;
+- configuration of the user's own Ed25519 signing key as a GitHub Actions secret and pinning its public key in the local trust configuration.
