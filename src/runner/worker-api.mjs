@@ -54,7 +54,7 @@ function requireMappedCredential(request, encoded, identityHeader, role) {
 }
 
 async function readJson(request) {
-  if (!(request.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json')) {
+  if (!/^application\\/json(?:\\s*;|$)/i.test(request.headers.get('content-type') ?? '')) {
     throw new Error('REPAIR_CONTROL_JSON_REQUIRED');
   }
   if (!request.body) return {};
@@ -98,6 +98,7 @@ function statusFor(code) {
   if (code === 'REPAIR_CONTROL_CREDENTIAL_NOT_CONFIGURED' ||
       code === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ||
       code.endsWith('_CREDENTIALS_CONFIG_INVALID')) return 503;
+  if (code === 'REPAIR_CONTROL_INTERNAL_ERROR' || code === 'RUNNER_CAS_RETRY_EXHAUSTED') return 500;
   if (code === 'RUNNER_JOB_NOT_FOUND') return 404;
   if (code.startsWith('RUNNER_') || code.startsWith('REPAIR_CONTROL_')) return 400;
   return 500;

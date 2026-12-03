@@ -153,3 +153,15 @@ test('HTTP handler receives an allowlist that excludes the receipt signing secre
   assert.equal(sanitized.REPAIR_COORDINATOR, env.REPAIR_COORDINATOR);
   assert.equal(Object.hasOwn(sanitized, 'RUNNER_RECEIPT_SIGNING_KEY'), false);
 });
+
+
+test('unexpected coordinator errors return a sanitized 500 rather than a client error', async () => {
+  const failingStub = { ...stub, async enqueue() { throw new Error('private storage stack details'); } };
+  const failingEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return failingStub; } } };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken, body: { runId: 'run-2' }
+  }), failingEnv));
+  assert.equal(result.status, 500);
+  assert.equal(result.body.error, 'REPAIR_CONTROL_INTERNAL_ERROR');
+  assert.equal(JSON.stringify(result.body).includes('private storage'), false);
+});
