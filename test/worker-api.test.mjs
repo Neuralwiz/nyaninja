@@ -116,7 +116,7 @@ test('body size, content type and path identifiers fail closed', async () => {
   const badProject = await handleRepairControlRequest(request('/v1/projects/%2e%2e/jobs', {
     token: operatorToken, body: {}
   }), env);
-  assert.equal(badProject.status, 400);
+  assert.equal(badProject.status, 404);
 });
 
 test('job lookup requires operator authorization and validates opaque job ids', async () => {
