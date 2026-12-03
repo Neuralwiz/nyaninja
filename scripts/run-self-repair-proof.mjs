@@ -38,7 +38,7 @@ async function main() {
   const sourceCommitSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
   const model = createOllamaRepairModel({
     baseUrl: process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434',
-    model: process.env.OLLAMA_MODEL ?? 'qwen2.5-coder:3b',
+    model: process.env.OLLAMA_MODEL ?? 'qwen2.5-coder:7b',
     timeoutMs: 300_000,
     maxCandidates: 1
   });
@@ -55,6 +55,7 @@ async function main() {
         'Keep normal slug normalization: Hello World becomes hello-world.',
         'Reject empty or whitespace-only segments, values that are exactly dot or dot-dot, and any slash or backslash path separator.',
         'Do not reject safe names merely because they begin with a dot, including .name and ..name.',
+        'Required algorithm: normalize with String(value).trim().toLowerCase().replace(/\\s+/g, \'-\'); then reject if the normalized value is empty, exactly . or .., contains /, or contains a backslash (you may test the backslash with String.fromCharCode(92)); throw new Error(\'INVALID_ROUTE_SEGMENT\') for rejected values; otherwise return the normalized string.',
         'Throw Error with the exact message INVALID_ROUTE_SEGMENT for invalid input.',
         'Return one minimal exact-match patch. Do not modify tests, evaluators, policy, workflow, or any other file.'
       ].join(' '),

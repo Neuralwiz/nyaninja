@@ -87,8 +87,8 @@ test('repair agent loop feeds isolated failure evidence into a bounded retry and
   assert.equal(result.repairLoop.attempts.length, 2);
   assert.equal(proposals[0].constraints.repairAttempt, 1);
   assert.equal(proposals[1].constraints.repairAttempt, 2);
-  assert.match(proposals[1].goal, /AUTONOMOUS REPAIR RETRY 2/);
-  assert.match(proposals[1].goal, /SyntaxError: Unexpected token if/);
+  assert.equal(proposals[1].goal, 'Repair the bug');
+  assert.equal(proposals[1].constraints.repairAttempt, 2);
   assert.equal(proposals[1].constraints.previousFailure.candidates[0].evaluation.status, 'failed');
   assert.equal(proposals[1].constraints.previousFailure.candidates[0].evaluation.sandbox.holdoutFailures[0].input, '..sample');
   assert.equal(result.capsule.environment.repairLoop.attempts.length, 2);
