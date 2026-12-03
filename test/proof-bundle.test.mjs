@@ -92,7 +92,7 @@ function makeBundle({ trustedEvaluator = true } = {}) {
     } }
   });
   const first = journalEntry(1, runId, 'repair_episode', 'repair_episode_recorded', { episode }, { episodeId: episode.episodeId, episodeSha256: episode.episodeSha256, capsuleSha256: episode.capsuleSha256 }, 'GENESIS');
-  const second = journalEntry(2, runId, 'repair_loop', 'repair_loop_completed', { attempts: [{ capsuleSha256: baseCapsule.capsuleSha256 }], finalCapsuleSha256: finalCapsule.capsuleSha256 }, { finalCapsuleSha256: finalCapsule.capsuleSha256 }, first.hash);
+  const second = journalEntry(2, runId, 'repair_loop', 'repair_loop_completed', { attempts: [{ capsuleSha256: baseCapsule.capsuleSha256, repairEpisodeSha256: episode.episodeSha256 }], finalCapsuleSha256: finalCapsule.capsuleSha256 }, { finalCapsuleSha256: finalCapsule.capsuleSha256 }, first.hash);
   const candidateBody = {
     schema: 'nyaninja/self-repair-proof-candidate/v2', runId, sourceCommitSha,
     baseline: { path: 'src/example.mjs', sha256: sha256('baseline source'), content: 'baseline source' },
@@ -122,7 +122,7 @@ function makeBundle({ trustedEvaluator = true } = {}) {
     ['self-repair-verification.json', Buffer.from(JSON.stringify(verification))],
     ['self-repair-promotion-rollback.json', Buffer.from(JSON.stringify(rollback))],
     ['repair-episodes.json', Buffer.from(JSON.stringify({ schema: 'nyaninja/repair-episodes/v1', episodes: [episode] }))],
-    ['run-journal.json', Buffer.from(JSON.stringify({ schema: 'nyaninja/run-journal-export/v1', runId, entries: [first, second] }))],
+    ['run-journal.json', Buffer.from(JSON.stringify({ schema: 'nyaninja/run-journal-export/v1', runId, entries: [first, second], tip: second.hash, entryCount: 2 }))],
     ['verifier-manifest.json', Buffer.from(JSON.stringify({ schema: 'nyaninja/verifier-manifest/v1', evaluatorId, evaluatorSha256, verifierId: 'nyaninja-independent-repair-verifier/v1', verifierSha256: '9'.repeat(64) }))],
     ['source/baseline.txt', Buffer.from('baseline source')],
     ['source/candidate.txt', Buffer.from('export const ok = true;')]
