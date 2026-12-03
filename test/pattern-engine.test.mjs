@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { memoryJournalStore, RunJournal } from '../src/core/journal.mjs';
-import { createPatternEngine } from '../src/patterns/pattern-engine.mjs';
+import { createPatternEngine, PATTERN_SCHEMA } from '../src/patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../src/patterns/subninja-bridge.mjs';
 import { runAgent } from '../src/core/agent-loop.mjs';
 import { runRepairAgent } from '../src/repair/repair-agent.mjs';
