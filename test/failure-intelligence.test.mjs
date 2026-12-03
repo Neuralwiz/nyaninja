@@ -73,7 +73,7 @@ test('missing evaluator evidence is not misclassified as an explicit trust failu
   });
   assert.equal(result.families.includes('evaluator_trust'), false);
   assert.equal(result.rootCause, 'unknown');
-  assert.equal(result.evidenceCompleteness, 'partial');
+  assert.equal(result.evidenceCompleteness, 'incomplete');
 });
 
 test('unclassified failures recommend evidence collection rather than inventing a root cause', () => {
