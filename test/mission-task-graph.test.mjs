@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compileMissionPlan, deriveTaskReadiness, selectReadyTasks } from '../src/core/mission-task-graph.mjs';
+
+const profiles = [
+  { id: 'research', version: '1.0.0', permissions: ['web.read'], maxRisk: 'read' },
+  { id: 'code', version: '1.0.0', permissions: ['workspace.write', 'tests.run'], maxRisk: 'write' },
+  { id: 'publisher', version: '1.0.0', permissions: ['deploy'], maxRisk: 'external' }
+];
+const task = (id, extra = {}) => ({
+  id, goal: 'Complete ' + id, capability: { id: 'research', version: '1.0.0' },
+  risk: 'read', permissions: ['web.read'], dependsOn: [], context: { scope: 'bounded' },
+  resultSchema: 'nyaninja/specialist-result/v1', ...extra
+});
+const plan = (tasks, extra = {}) => ({
+  schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1',
+  maxParallelism: 3, tasks, ...extra
+});
+const compile = value => compileMissionPlan({ plan: value, capabilityProfiles: profiles });
+
+test('compiles a stable DAG and hashes its normalized meaning', () => {
+  const a = compile(plan([task('writer', { dependsOn: ['researcher'] }), task('researcher')]));
+  const b = compile(plan([task('researcher'), task('writer', { dependsOn: ['researcher'] })]));
+  assert.deepEqual(a.topologicalOrder, ['researcher', 'writer']);
+  assert.equal(a.planDigest, b.planDigest);
+});
+
+test('rejects duplicate, unknown and cyclic dependencies', () => {
+  assert.throws(() => compile(plan([task('same'), task('same')])), /MISSION_TASK_DUPLICATE/);
+  assert.throws(() => compile(plan([task('one', { dependsOn: ['missing'] })])), /MISSION_TASK_DEPENDENCY_UNKNOWN/);
+  assert.throws(() => compile(plan([task('one', { dependsOn: ['two'] }), task('two', { dependsOn: ['one'] })])), /MISSION_TASK_GRAPH_CYCLE/);
+});
+
+test('rejects unregistered capability versions and permission escalation', () => {
+  assert.throws(() => compile(plan([task('one', { capability: { id: 'research', version: '9.0.0' } })])), /MISSION_CAPABILITY_VERSION_NOT_REGISTERED/);
+  assert.throws(() => compile(plan([task('one', { permissions: ['workspace.write'] })])), /MISSION_TASK_PERMISSION_ESCALATION/);
+});
+
+test('risk ceiling comes from the registered profile, not the model plan', () => {
+  assert.throws(() => compile(plan([task('one', { risk: 'external' })])), /MISSION_TASK_RISK_EXCEEDS_PROFILE/);
+});
+
+test('external actions always require approval even when the profile allows them', () => {
+  const compiled = compile(plan([task('publish', {
+    capability: { id: 'publisher', version: '1.0.0' }, risk: 'external', permissions: ['deploy']
+  })]));
+  assert.equal(compiled.tasks[0].requiresApproval, true);
+});
+
+test('independent tasks can be selected in parallel within the configured cap', () => {
+  const compiled = compile(plan([task('a'), task('b'), task('c'), task('d')]));
+  assert.deepEqual(selectReadyTasks(compiled), ['a', 'b', 'c']);
+  assert.deepEqual(selectReadyTasks(compiled, {}, 2), ['a']);
+});
+
+test('dependent work unlocks only after dependency completion and independent verification', () => {
+  const compiled = compile(plan([task('build', { dependsOn: ['research'] }), task('research')]));
+  assert.deepEqual(selectReadyTasks(compiled), ['research']);
+  assert.deepEqual(deriveTaskReadiness(compiled, { research: { status: 'completed' } })[0],
+    { taskId: 'build', status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:research' });
+  assert.deepEqual(selectReadyTasks(compiled, {
+    research: { status: 'completed', verification: { status: 'passed' } }
+  }), ['build']);
+});
+
+test('failed dependency blocks downstream work without disguising it as complete', () => {
+  const compiled = compile(plan([task('deploy', { dependsOn: ['build'] }), task('build')]));
+  const readiness = deriveTaskReadiness(compiled, { build: { status: 'failed', reason: 'BUILD_FAILED' } });
+  assert.deepEqual(readiness.find(item => item.taskId === 'deploy'),
+    { taskId: 'deploy', status: 'blocked', reason: 'DEPENDENCY_FAILED:build' });
+});
+
+test('completed but unverified tasks remain explicitly incomplete', () => {
+  const compiled = compile(plan([task('a')]));
+  assert.equal(deriveTaskReadiness(compiled, { a: { status: 'completed' } })[0].status, 'needs_verification');
+});
+
+test('rejects unknown task state keys and excessive plan bounds', () => {
+  const compiled = compile(plan([task('a')]));
+  assert.throws(() => deriveTaskReadiness(compiled, { rogue: { status: 'completed' } }), /MISSION_TASK_STATE_UNKNOWN/);
+  assert.throws(() => compile(plan([task('a')], { maxParallelism: 5 })), /MISSION_PLAN_PARALLELISM_INVALID/);
+  assert.throws(() => compile(plan(Array.from({ length: 25 }, (_, i) => task('task-' + i)))), /MISSION_PLAN_TASK_COUNT_INVALID/);
+});
+
+test('approval is inherited from the capability profile', () => {
+  const strictProfiles = [...profiles, { id: 'guarded', version: '2', permissions: ['account.write'], maxRisk: 'write', approvalRequired: true }];
+  const compiled = compileMissionPlan({ plan: plan([task('guarded', {
+    capability: { id: 'guarded', version: '2' }, risk: 'write', permissions: ['account.write']
+  })]), capabilityProfiles: strictProfiles });
+  assert.equal(compiled.tasks[0].requiresApproval, true);
+});
