@@ -1,5 +1,6 @@
 const clone = value => structuredClone(value);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const MAX_VALUE_BYTES = 64 * 1024;
 
 function validateStorage(storage) {
   if (typeof storage?.transactionSync !== 'function' ||
@@ -20,9 +21,17 @@ function validateValue(value) {
   if (!isRecord(value) || typeof value.status !== 'string' || value.status.length > 40) {
     throw new Error('AGENT_IDEMPOTENCY_VALUE_INVALID');
   }
-  // Reject values that cannot safely survive the SQLite structured-clone boundary.
-  try { structuredClone(value); }
-  catch { throw new Error('AGENT_IDEMPOTENCY_VALUE_INVALID'); }
+  // Keep DO records bounded and JSON-portable across runtime restarts.
+  let serialized;
+  try {
+    structuredClone(value);
+    serialized = JSON.stringify(value);
+  } catch {
+    throw new Error('AGENT_IDEMPOTENCY_VALUE_INVALID');
+  }
+  if (typeof serialized !== 'string' || new TextEncoder().encode(serialized).byteLength > MAX_VALUE_BYTES) {
+    throw new Error('AGENT_IDEMPOTENCY_VALUE_TOO_LARGE');
+  }
   return value;
 }
 
@@ -63,6 +72,10 @@ export function createDurableObjectAgentIdempotencyStore({
         if (current === undefined) throw new Error('IDEMPOTENCY_NOT_FOUND');
         if (!Number.isSafeInteger(current.version) || current.version < 1 || !isRecord(current.value)) {
           throw new Error('AGENT_IDEMPOTENCY_RECORD_CORRUPT');
+        }
+        if (current.value.status !== 'started' ||
+            !['completed', 'unknown', 'failed'].includes(value.status)) {
+          throw new Error('AGENT_IDEMPOTENCY_TRANSITION_DENIED');
         }
         storage.kv.put(storageKey, {
           version: current.version + 1,
