@@ -9,12 +9,19 @@ const CAPABILITY_ID = /^[a-z][a-z0-9._-]{1,63}$/;
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = value => createHash('sha256').update(value).digest('hex');
+const deepFreeze = value => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+};
 
 function boundedJson(value, maxBytes, code) {
   if (!isRecord(value)) fail(code);
   let serialized;
   try { serialized = JSON.stringify(value); } catch { fail(code); }
-  if (typeof serialized !== 'string' || Buffer.byteLength(serialized, 'utf8') > maxBytes) fail(code);
+  if (typeof serialized !== 'string' || new TextEncoder().encode(serialized).byteLength > maxBytes) fail(code);
   let copy;
   try { copy = JSON.parse(serialized); } catch { fail(code); }
   return copy;
@@ -143,7 +150,7 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
       capability: Object.freeze(task.capability),
       permissions: Object.freeze(task.permissions),
       dependsOn: Object.freeze(task.dependsOn),
-      context: Object.freeze(task.context)
+      context: deepFreeze(task.context)
     }))),
     topologicalOrder: Object.freeze(order),
     planDigest
@@ -157,7 +164,11 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
 export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
   if (!compiledPlan || !Array.isArray(compiledPlan.tasks) || !isRecord(taskStates)) fail('MISSION_TASK_STATE_INPUT_INVALID');
   const known = new Set(compiledPlan.tasks.map(task => task.id));
-  for (const id of Object.keys(taskStates)) if (!known.has(id)) fail('MISSION_TASK_STATE_UNKNOWN');
+  for (const [id, state] of Object.entries(taskStates)) {
+    if (!known.has(id)) fail('MISSION_TASK_STATE_UNKNOWN');
+    if (!isRecord(state) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked'].includes(state.status)) fail('MISSION_TASK_STATE_INVALID');
+    if (state.verification !== undefined && (!isRecord(state.verification) || !['passed', 'failed', 'not_run'].includes(state.verification.status))) fail('MISSION_TASK_VERIFICATION_STATE_INVALID');
+  }
   const terminalFailure = new Set(['failed', 'cancelled', 'blocked']);
   return compiledPlan.tasks.map(task => {
     const observed = taskStates[task.id] ?? { status: 'pending' };
@@ -169,12 +180,12 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
       return { taskId: task.id, status: observed.status, reason: observed.reason ?? null };
     }
     if (observed.status === 'completed') {
-      return observed.verification?.status === 'passed'
-        ? { taskId: task.id, status: 'verified', reason: null }
-        : { taskId: task.id, status: 'needs_verification', reason: 'RESULT_NOT_INDEPENDENTLY_VERIFIED' };
+      if (observed.verification?.status === 'passed') return { taskId: task.id, status: 'verified', reason: null };
+      if (observed.verification?.status === 'failed') return { taskId: task.id, status: 'verification_failed', reason: 'INDEPENDENT_VERIFICATION_FAILED' };
+      return { taskId: task.id, status: 'needs_verification', reason: 'RESULT_NOT_INDEPENDENTLY_VERIFIED' };
     }
     const dependencies = task.dependsOn.map(id => ({ id, state: taskStates[id] ?? { status: 'pending' } }));
-    const failed = dependencies.find(item => terminalFailure.has(item.state.status));
+    const failed = dependencies.find(item => terminalFailure.has(item.state.status) || (item.state.status === 'completed' && item.state.verification?.status === 'failed'));
     if (failed) return { taskId: task.id, status: 'blocked', reason: 'DEPENDENCY_FAILED:' + failed.id };
     const unverified = dependencies.find(item => item.state.status === 'completed' && item.state.verification?.status !== 'passed');
     if (unverified) return { taskId: task.id, status: 'blocked', reason: 'DEPENDENCY_NOT_VERIFIED:' + unverified.id };

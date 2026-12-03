@@ -89,3 +89,23 @@ test('approval is inherited from the capability profile', () => {
   })]), capabilityProfiles: strictProfiles });
   assert.equal(compiled.tasks[0].requiresApproval, true);
 });
+
+test('rejects malformed observed states instead of treating them as pending', () => {
+  const compiled = compile(plan([task('a')]));
+  assert.throws(() => deriveTaskReadiness(compiled, { a: { status: 'green-ish' } }), /MISSION_TASK_STATE_INVALID/);
+  assert.throws(() => deriveTaskReadiness(compiled, { a: { status: 'completed', verification: { status: 'maybe' } } }), /MISSION_TASK_VERIFICATION_STATE_INVALID/);
+});
+
+test('failed independent verification blocks dependent tasks', () => {
+  const compiled = compile(plan([task('next', { dependsOn: ['first'] }), task('first')]));
+  const readiness = deriveTaskReadiness(compiled, {
+    first: { status: 'completed', verification: { status: 'failed' } }
+  });
+  assert.equal(readiness.find(item => item.taskId === 'first').status, 'verification_failed');
+  assert.equal(readiness.find(item => item.taskId === 'next').status, 'blocked');
+});
+
+test('compiled task context is deeply immutable', () => {
+  const compiled = compile(plan([task('a', { context: { nested: { value: 1 } } })]));
+  assert.equal(Object.isFrozen(compiled.tasks[0].context.nested), true);
+});
