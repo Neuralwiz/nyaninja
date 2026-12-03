@@ -60,8 +60,18 @@ test('Core and Reality dependency graph cannot pull in product adapters or engin
     visited.add(file);
     const source = await readFile(file, 'utf8');
     const parsed = importSpecifiers(source, file);
-    for (const call of parsed.nonLiteral) {
-      violations.push(relative(root, file) + ': non-literal dynamic import');
+    if (parsed.nonLiteral.length) {
+      const rel = relative(root, file).replaceAll('\\\\', '/');
+      // The Bubblewrap executor intentionally imports a candidate module and a
+      // data-URL evaluator inside its isolated child process. Keep this narrow,
+      // explicit exception instead of banning the sandbox's execution boundary.
+      const isolatedCandidateLoader = rel === 'src/repair/bubblewrap-executor.mjs' &&
+        parsed.nonLiteral.length === 2 &&
+        source.includes('pathToFileURL(candidatePath).href') &&
+        source.includes('data:text/javascript;base64,');
+      if (!isolatedCandidateLoader) {
+        violations.push(rel + ': non-literal dynamic import');
+      }
     }
     for (const { specifier } of parsed.matches) {
       if (forbiddenPackages.test(specifier) || forbiddenPaths.test(specifier.replaceAll('\\\\', '/'))) {
