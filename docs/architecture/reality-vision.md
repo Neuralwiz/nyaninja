@@ -1,29 +1,30 @@
 # Reality Vision evidence contract v1
 
-NyaNinja uses one engine-neutral evidence format for 2D and 3D game runtimes. Engine adapters may supply render passes and telemetry, but the core contract owns synchronization, bounded event evidence, deterministic pixel measurements and evidence digests.
+NyaNinja uses one engine-neutral evidence format for 2D and 3D game runtimes. The deterministic Reality core owns synchronization, bounded evidence validation, pixel measurements, canonical digests and packet verification. Host-side adapters supply engine-owned state and render buffers without importing engine packages into the Worker-facing core.
 
-## Capture contract
+## Implemented evidence path
 
-A multi-pass frame contains four same-tick RGBA buffers: `rgb`, `physics`, `lighting`, and `ai`. Tick, timestamp and dimensions must match. The adapter owns rendering colliders, hitboxes, raycasts, depth/light buffers and AI labels; the core never assumes Three.js, Rapier or a specific renderer.
+The current main branch contains:
+- RuntimeStateGate-triggered bounded pre/post-roll capture and a same-origin Playwright 2D canvas adapter.
+- Engine-Xray snapshot and overlay contracts for transforms, colliders, collision events, velocity vectors, depth and optional raycasts.
+- A Playwright Engine-Xray bridge with injectable engine-state reader and overlay renderer callbacks. The default end-to-end proof still uses the NyaNinja 2D fixture; production Three.js/Rapier/Godot adapters are not yet implemented.
+- PNG frame artifacts, deterministic Evidence Packets and Evidence Ledger/journal binding.
+- A deterministic temporal video analysis core, sparse overview/burst planner and host-side FFmpeg Bubblewrap adapter.
 
-Event contact sheets are six same-sized source frames arranged 3×2. The standard event window is offsets -200ms through +300ms at 100ms intervals. The source frames remain independently addressable by digest; the contact sheet is a model-facing summary, not the only retained evidence.
+## Capture and synchronization
 
-Telemetry is captured at the exact same tick and timestamp. The v1 bounded contract includes player input, position, velocity, HP, renderer frame time/FPS/draw calls/lights, and at most five nearest enemies with state, HP and hitbox-overlap signal.
+A multi-pass frame may contain same-tick RGBA buffers for `rgb`, `physics`, `lighting` and `ai`. Tick, timestamp and dimensions must match. Engine adapters own the rendering and extraction of colliders, hitboxes, raycasts, depth/light buffers and AI labels; the core never assumes a specific renderer or physics engine.
 
-## Zero-model pixel diagnostics
+Runtime ticks and video presentation timestamps are different clocks. No conversion is inferred. Unsynchronized video frames retain `runtimeTick: null`; partial synchronization must state its clock identity, epoch, method, uncertainty and clock digest.
 
-- Global luminance mean and standard deviation.
-- Optional player-region luminance/saturation and local background luminance separation.
-- Sustained stuck suspicion requires movement input held for the configured interval, position delta below threshold, and pixel delta below threshold.
+## Deterministic diagnostics and Evidence Packets
 
-These are deterministic heuristics, not universal aesthetic truth. Low contrast thresholds must be calibrated per art direction, display transform, scene and accessibility target. A low-contrast flag is evidence for review, not an automatic universal rejection.
+The core can measure luminance, frame changes, coarse motion and temporal anomalies without a model. Evidence Packets bind selected PNG filmstrip frames, same-tick Engine-Xray snapshots/overlays, synchronized timeline rows and deterministic critic findings. Packet verification recomputes digests and rejects clock mismatches or altered references.
 
-## Relative visual review
+These signals are evidence, not universal aesthetic truth. Low-contrast and stuck thresholds require calibration for the game, art direction, display transform and accessibility target. A deterministic flag is not automatically a promotion decision.
 
-A later critic adapter should compare a fixed target/style anchor, baseline capture and candidate capture in the same scene/camera/tick protocol. It must return criterion-level differences (readability, silhouette, contrast, composition, combat feedback), cite the frame digests, and be allowed to answer inconclusive. Absolute 1–10 aesthetic scores are not promotion gates.
+## Trust boundaries and remaining work
 
-## Trust boundaries and status
+A capability declaration is not attestation. Hashes establish content integrity, not the truth of an adapter's source observations. Production adapters must pass Core-owned conformance probes bound to source/build, runner, evaluator, probe-suite and environment pins.
 
-The core validates packet shape and tick alignment. It does not claim that a renderer actually drew the supplied buffers, that telemetry is authentic, or that a model's visual interpretation is correct. Runtime adapters must bind evidence to build/source revision, scene, camera, engine version and event sequence. Hashes provide content integrity, not truth.
-
-This first slice supplies deterministic evidence contracts and pixel analysis. It does not yet include a browser/game runtime adapter, GPU debug-pass renderer, screenshot encoder, persistent artifact store or VLM provider call. Those remain explicit `not_run` until connected and independently tested.
+The fixture-backed browser proof is implemented. Production Three.js/Rapier/Godot integration, a durable production media store/retention service, VLM invocation, model-hypothesis verification and counterfactual baseline/candidate promotion remain `not_run` until connected and independently tested.
