@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 const PROJECT_ID = /^[a-f0-9]{32}$/;
 const PROJECT_KEY = /^[a-f0-9]{64}$/;

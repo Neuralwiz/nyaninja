@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
+import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
 const verifierToken = 'verifier-secret-' + 'v'.repeat(40);
 const calls = [];
+const projectAccessKey = 'b'.repeat(64);
+const previewProjectId = 'c'.repeat(32);
 const journalRows = new Map(), idempotencyRows = new Map();
 const stub = {
+  async authorizeProjectAccess({ projectId, projectKey }) { calls.push(['authorizeProjectAccess', projectId]); return { authorized: projectKey === projectAccessKey }; },
   async appendJournalEntry({ key, value }) { if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY'); journalRows.set(key, structuredClone(value)); },
   async listJournalEntries({ prefix }) { return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a],[b]) => a.localeCompare(b)).map(([,value]) => structuredClone(value)); },
   async getAgentIdempotency({ key }) { return structuredClone(idempotencyRows.get(key) ?? null); },
@@ -477,7 +481,7 @@ test('durable Mission events, not browser memory, rebuild prior chat context', a
     };
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.97' },
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.97', 'x-nyaninja-project-key': projectAccessKey },
       body: JSON.stringify({
         message: 'Make the ranged enemy smarter.',
         projectId: 'e'.repeat(32),
@@ -525,7 +529,7 @@ test('first durable chat turn creates and starts a Mission in the existing proje
     };
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.96' },
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.96', 'x-nyaninja-project-key': projectAccessKey },
       body: JSON.stringify({
         message: 'Create an original dark fantasy game prototype.',
         projectId: 'f'.repeat(32),
@@ -766,7 +770,7 @@ test('chat writes generated source into the durable workspace with a live saved 
     const projectId = 'd'.repeat(32);
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.95' },
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.95', 'x-nyaninja-project-key': projectAccessKey },
       body: JSON.stringify({ message: 'Create a small playable game.', projectId, history: [], webSearch: false })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
@@ -788,8 +792,8 @@ test('chat writes generated source into the durable workspace with a live saved 
 test('project preview serves saved HTML with an isolated screenshot bridge and strict CSP', async () => {
   calls.length = 0;
   const result = await handleRepairControlRequest(new Request(
-    'https://repair.example/v1/projects/project-preview/preview?revision=7',
-    { method: 'GET' }
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview?revision=7',
+    { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
   ), env);
   assert.equal(result.status, 200);
   assert.match(result.headers.get('content-type'), /text\/html/);
@@ -806,8 +810,8 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
 test('project preview resolves relative source files from the same persistent workspace', async () => {
   calls.length = 0;
   const result = await handleRepairControlRequest(new Request(
-    'https://repair.example/v1/projects/project-preview/preview-file/src/game.js',
-    { method: 'GET' }
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/src/game.js',
+    { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
   ), env);
   assert.equal(result.status, 200);
   assert.match(result.headers.get('content-type'), /javascript/);
@@ -846,7 +850,7 @@ test('chat persists agent run start and receipt summary into the same durable mi
       REPAIR_COORDINATOR: { getByName() { return missionStub; } }
     };
     const req = new Request('https://repair.example/api/chat', {
-      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.98' },
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.98', 'x-nyaninja-project-key': projectAccessKey },
       body: JSON.stringify({ message: 'Outline the game.', projectId: 'f'.repeat(32), missionId, webSearch: false })
     });
     const response = await handleRepairControlRequest(req, chatEnv);
@@ -1190,4 +1194,18 @@ test('failed and inconclusive build Browser Run events never receive a green sta
   assert.equal(failed[0].data.tone, 'error');
   assert.equal(inconclusive[0].data.tone, 'warning');
   assert.equal(buildArtifactStreamEvents({ type: 'build.browser_completed', status: 'inconclusive', screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'bad!' } }).length, 1);
+});
+
+
+test('project chat requires its owner key before creating a project session', async()=>{
+ let modelCalls=0;
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async()=>{modelCalls++;throw new Error('must not call model');};
+ try{
+  const req=new Request('https://repair.example/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'Read my project',projectId:previewProjectId})});
+  const result=await handleRepairControlRequest(req,{...env,XAI_API_KEY:'xai-test-secret',RECEIPT_SIGNING_KEY_CONFIGURED:true});
+  assert.equal(result.status,401);
+  assert.equal((await result.json()).error,'PROJECT_ACCESS_KEY_REQUIRED');
+  assert.equal(modelCalls,0);
+ }finally{globalThis.fetch=originalFetch;}
 });

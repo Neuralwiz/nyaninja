@@ -800,8 +800,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   const projectId = requestedProjectId ?? ('chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24));
   let runId = 'chat-' + randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
-  const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
-    ? coordinator(env, projectId) : null;
+  const projectCoordinator = durableJournalReady ? coordinator(env, projectId) : null;
+  const projectOwned = Boolean(requestedProjectId && typeof executionKey === 'string');
   const missionContext = projectCoordinator
     ? await recordChatMission(projectCoordinator, {
       projectId,
@@ -1414,7 +1414,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     });
   }
 
-  if (projectCoordinator) {
+  if (projectCoordinator && projectOwned) {
     registry.register({
       name: 'workspace_list_files',
       description: 'List files in the current persistent project workspace. Use before editing to understand the existing project.',
@@ -1599,7 +1599,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     history, model, registry,
     toolCapabilities: [
       'web.search',
-      ...(projectCoordinator ? WORKSPACE_TOOL_CAPABILITIES : []),
+      ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
       ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES : [])
     ],
     authorizeTool: async ({ tool }) => {
@@ -1611,7 +1611,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         return { allowed: true };
       }
       const workspaceCapabilities = new Set(WORKSPACE_TOOL_CAPABILITIES);
-      if (projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.has(value))) {
+      if (projectCoordinator && projectOwned && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.has(value))) {
         return { allowed: true };
       }
       return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
