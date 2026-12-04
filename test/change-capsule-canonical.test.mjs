@@ -22,6 +22,7 @@ test('capsule digest verifies canonical body and fails closed on tampering or ma
  const capsule=createChangeCapsule(base());
  assert.equal(verifyChangeCapsule(capsule),true);
  assert.equal(verifyChangeCapsule({...capsule,runId:'tampered'}),false);
+ assert.equal(verifyChangeCapsule({...capsule,schema:'nyaninja/change-capsule/v999'}),false);
  assert.equal(verifyChangeCapsule({...capsule,extra:undefined}),false);
  assert.equal(verifyChangeCapsule(null),false);
  assert.throws(()=>createChangeCapsule({...base(),environment:{unsupported:undefined}}),/CHANGE_CAPSULE_CANONICAL_VALUE_INVALID/);

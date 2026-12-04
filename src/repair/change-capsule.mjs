@@ -90,7 +90,7 @@ export function createChangeCapsule(payload = {}) {
 
 export function verifyChangeCapsule(capsule) {
   try {
-    if (!capsule || Object.getPrototypeOf(capsule) !== Object.prototype) return false;
+    if (!capsule || Object.getPrototypeOf(capsule) !== Object.prototype || capsule.schema !== CHANGE_CAPSULE_SCHEMA) return false;
     const digest = Object.getOwnPropertyDescriptor(capsule, 'capsuleSha256');
     if (!digest || !Object.hasOwn(digest, 'value') || !digest.enumerable ||
         typeof digest.value !== 'string' || !SHA256.test(digest.value)) return false;

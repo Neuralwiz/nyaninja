@@ -435,7 +435,8 @@ test('tool authorization receives the immutable declared capability and effect c
   capabilities:['workspace.read'],effects:['workspace.read'],timeoutMs:1000,
   execute:async()=>({ok:true})
  });
- const model={complete:async({tools})=>tools.length
+ let turn=0;
+ const model={complete:async()=>++turn===1
   ? {kind:'tool_calls',calls:[{name:'typed_reader',arguments:{}}]}
   : {kind:'final',text:'Read completed.'}};
  const result=await runAgent({
