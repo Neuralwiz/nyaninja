@@ -80,6 +80,17 @@
 .chat-message .message-image{display:block;max-width:min(100%,520px);max-height:230px;object-fit:contain;margin-top:8px;border:1px solid #ffffff24;border-radius:9px}
 .chat-message .message-status{display:inline-flex;align-items:center;gap:7px;margin:2px 0 7px;color:#d69b7d;font:9px var(--mono);letter-spacing:.08em}
 .chat-message .message-status:before{content:"";width:6px;height:6px;border-radius:50%;background:#df956e;box-shadow:0 0 10px #df956e;animation:statusPulse 1s infinite}
+.agent-activity{margin:0 0 8px;padding:8px 10px;border:1px solid #ffffff12;border-radius:10px;background:rgba(4,5,8,.42);color:#c9c0b9}
+.agent-activity>summary{cursor:pointer;list-style:none;color:#bda08e;font:8px var(--mono);letter-spacing:.13em}
+.agent-activity>summary::-webkit-details-marker{display:none}
+.agent-activity-list{display:flex;flex-direction:column;gap:6px;max-height:168px;overflow:auto;list-style:none;margin:8px 0 0;padding:0 4px 0 0}
+.agent-activity-item{display:grid;grid-template-columns:7px minmax(0,1fr) auto;gap:8px;align-items:start;font-size:10px;line-height:1.4;color:#c9c0b9}
+.agent-activity-dot{width:6px;height:6px;margin-top:4px;border-radius:50%;background:#d69b7d;box-shadow:0 0 8px #d69b7d55}
+.agent-activity-item[data-tone="success"] .agent-activity-dot{background:#9ac9a0;box-shadow:0 0 8px #9ac9a055}
+.agent-activity-item[data-tone="warning"] .agent-activity-dot{background:#d7b477;box-shadow:0 0 8px #d7b47755}
+.agent-activity-item[data-tone="error"] .agent-activity-dot{background:#d77e78;box-shadow:0 0 8px #d77e7855}
+.agent-activity-time{color:#777;font:8px var(--mono);white-space:nowrap}
+.agent-activity-detail{grid-column:2/4;color:#92918d;font-size:9px;white-space:pre-wrap;overflow-wrap:anywhere}
 .chat-receipts{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}.chat-receipt{padding:4px 7px;border-radius:7px;background:#9ad7a510;border:1px solid #9ad7a522;color:#a8c7a6;font:8px var(--mono);letter-spacing:.08em}.chat-sources{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
 .chat-sources a{color:#dca17f;text-decoration:none;font:10px var(--mono);border:1px solid #dca17f35;border-radius:8px;padding:5px 8px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-sources a:hover{background:#dca17f18}
@@ -436,6 +447,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    history:[],image:image||null,webSearch:false,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");},
+   onActivity:payload=>renderAgentActivity(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
@@ -471,11 +483,40 @@ let pendingScreenshot=null;
 function addChatMessage(role,content,{image=null,streaming=false}={}){
  const log=$("#chatLog"),item=document.createElement("div"),speaker=document.createElement("span"),body=document.createElement("div");
  item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"YOU":"NYANINJA · GROK 4.7";
- if(streaming){const status=document.createElement("div");status.className="message-status";status.textContent="CONNECTING TO GROK";item.append(speaker,status);item._status=status;}
- else item.append(speaker);
+ if(streaming){
+  const status=document.createElement("div");status.className="message-status";status.textContent="CONNECTING TO GROK";
+  const feed=document.createElement("details");feed.className="agent-activity";feed.open=true;
+  const summary=document.createElement("summary");summary.textContent="LIVE ENGINEERING · WAITING FOR EVENTS";
+  const list=document.createElement("ol");list.className="agent-activity-list";list.setAttribute("aria-live","polite");
+  feed.append(summary,list);item.append(speaker,status,feed);item._status=status;item._activityFeed=feed;item._activitySummary=summary;item._activityList=list;
+ }else item.append(speaker);
  body.className="message-body";body.textContent=content;item.append(body);
  if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Screenshot attached to this message";item.append(preview);}
  log.append(item);log.classList.add("active");log.scrollTop=log.scrollHeight;return item;
+}
+function renderAgentActivity(assistant,payload){
+ const list=assistant?._activityList;if(!list||!payload||typeof payload.label!=="string")return;
+ const label=payload.label.slice(0,220),kind=String(payload.kind||"activity").slice(0,80);
+ const previous=list.lastElementChild;
+ if(previous&&previous.dataset.kind===kind&&previous.querySelector(".agent-activity-label")?.textContent===label)return;
+ const item=document.createElement("li");item.className="agent-activity-item";item.dataset.kind=kind;
+ item.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
+ const dot=document.createElement("span");dot.className="agent-activity-dot";
+ const text=document.createElement("span");text.className="agent-activity-label";text.textContent=label;
+ const time=document.createElement("time");time.className="agent-activity-time";
+ const date=Date.parse(payload.occurredAt||"");time.textContent=Number.isFinite(date)?new Date(date).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"";
+ item.append(dot,text,time);
+ const details=payload.details||{},detailParts=[];
+ if(typeof details.path==="string")detailParts.push(details.path);
+ if(typeof details.toolName==="string")detailParts.push(details.toolName);
+ if(Number.isSafeInteger(details.exitCode))detailParts.push("exit "+details.exitCode);
+ if(typeof details.diagnostic==="string"&&details.diagnostic)detailParts.push(details.diagnostic.slice(0,240));
+ if(detailParts.length){const detail=document.createElement("small");detail.className="agent-activity-detail";detail.textContent=detailParts.join(" · ");item.append(detail);}
+ list.append(item);
+ while(list.children.length>24)list.removeChild(list.firstElementChild);
+ if(assistant._activitySummary)assistant._activitySummary.textContent="LIVE ENGINEERING · "+list.children.length+" HÄNDELSER";
+ if(assistant._activityFeed)assistant._activityFeed.open=true;
+ $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
 function renderTerminalOutput(assistant,payload){
  const stdout=typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"";
@@ -547,7 +588,7 @@ $("#commandForm").addEventListener("drop",async e=>{
  try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
-async function streamChat({message,history,image,webSearch,onDelta,onStatus,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
+async function streamChat({message,history,image,webSearch,onDelta,onStatus,onActivity,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -562,6 +603,7 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onRe
   }
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
+  else if(event==="activity")onActivity?.(payload);
   else if(event==="reset")onReset?.(payload);
   else if(event==="handoff")onHandoff?.(payload);
   else if(event==="screenshot")onScreenshot?.(payload);
@@ -592,6 +634,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
+   onActivity:payload=>renderAgentActivity(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
@@ -625,6 +668,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      history:chatHistory.slice(-4),image:null,webSearch:false,
      onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
+     onActivity:payload=>renderAgentActivity(assistant,payload),
      onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONNECTING";assistant._status.dataset.tone="warning";},
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),
      onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
