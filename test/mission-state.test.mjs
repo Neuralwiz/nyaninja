@@ -242,7 +242,7 @@ test('durable agent activity is ordered, attempt-bound and does not advance miss
   });
   assert.equal(m.state, stateBeforeActivity);
   assert.equal(m.lastAgentRun.activityCount, 2);
-  assert.equal(m.version, 3);
+  assert.equal(m.version, 4);
 
   m = apply(m, 'mission.agent_run_completed', {
     runId: 'chat-run-44', attemptId: 'attempt-44', status: 'completed',
