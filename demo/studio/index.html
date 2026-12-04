@@ -731,11 +731,17 @@ $("#commandForm").addEventListener("submit",async e=>{
    try{
     await new Promise(resolve=>setTimeout(resolve,250));
     const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
-    let durableState=null;
+    let durableState=null,historyMissing=false;
     try{
      const historyResponse=await fetch(historyPath,{headers:{accept:"application/json"},cache:"no-store"});
-     if(historyResponse.ok)durableState=await historyResponse.json();
+     if(historyResponse.status===404)historyMissing=true;
+     else if(historyResponse.ok)durableState=await historyResponse.json();
     }catch{}
+    if(!historyMissing&&!durableState){
+     assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERHÄMTNING STOPPAD · JOURNALEN KAN INTE LÄSAS";
+     body.textContent="Ninja kunde inte kontrollera projektjournalen. Ingen automatisk kodkörning startades, eftersom det inte går att utesluta att den första körningen redan hann utföra åtgärder.";
+     return;
+    }
     if(durableState?.ok===true&&Array.isArray(durableState.messages)){
      const messages=durableState.messages;
      let latestUserIndex=-1;
@@ -758,6 +764,12 @@ $("#commandForm").addEventListener("submit",async e=>{
      if(durableState.pendingRun?.status==="resume"&&durableState.pendingRun.message!==message){
       assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERHÄMTNING BLOCKERAD · TUR-ID STÄMMER INTE";
       body.textContent="Den sparade körningen hör till ett annat meddelande. Ingen ny åtgärd startades.";
+      return;
+     }
+     const latestUser=messages[latestUserIndex];
+     if(latestUser&&latestUser.content===message&&!durableState.pendingRun){
+      assistant._status.dataset.tone="warning";assistant._status.textContent="ÅTERHÄMTNING VÄNTAR · KÖRNING EJ JOURNALFÖRD";
+      body.textContent="Meddelandet finns sparat, men journalen bekräftar ännu ingen körningsidentitet eller färdigt svar. Ninja startade ingen andra körning automatiskt. Uppdatera chatten och kontrollera den sparade statusen innan du försöker igen.";
       return;
      }
     }
