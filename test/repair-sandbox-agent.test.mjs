@@ -40,8 +40,11 @@ test("container image includes Bubblewrap for the isolated namespace probe", () 
 test("owner-authenticated production probe exercises the real isolated Durable Object", () => {
   assert.match(workerApi, /NYANINJA_REPAIR_SANDBOX: env\.NYANINJA_REPAIR_SANDBOX/);
   assert.match(workerApi, /authorizeProjectPreview\(request, projectId, env\)/);
+  assert.match(workerApi, /sandbox\.probeIsolation\(\)/);
   assert.match(workerApi, /getByName\(projectId\)/);
   assert.match(workerApi, /sandbox\.probeIsolation\(\)/);
+  assert.match(workerApi, /attachRepairSandboxEvidence\(rawRepairContext, env, requestedProjectId\)/);
+  assert.match(workerApi, /sandboxBoundaryStatus: repairContext\.sandboxBoundary\?\.status/);
   assert.match(liveSmoke, /\/repair-sandbox\/probe/);
   assert.match(liveSmoke, /sandboxProbe\?\.sandbox\?\.status !== "verified"/);
 });
