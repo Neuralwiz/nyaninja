@@ -1,6 +1,6 @@
 # NyaNinja current-state audit
 
-Audit base: main at 10830695b0b43bbe6d77bdda9df67ab15095a08f (2026-12-04), before the content-addressed build-artifact follow-up in `feat/content-addressed-build-artifacts`. This audit is being refreshed with that follow-up below. This document separates code-level integration, CI evidence and production deployment; none of those states should be conflated.
+Audit base: main after the 2026-12-04 content-addressed build-artifact, live-stream and execution-reliability updates. This document separates code-level integration, CI evidence and production deployment; none of those states should be conflated.
 
 ## What is connected in the Worker-backed product path
 
@@ -79,3 +79,35 @@ The adapter intentionally does not install dependencies, support pnpm/yarn/bun, 
 7. Finish Studio polish only against real mission/runner/evidence events.
 
 Every unexercised stage remains not_run. Never promote a status from planned to running or verified merely because a model emitted text or a queue accepted a job.
+
+
+## xAI capability inventory (2026-12-04)
+
+### Connected today
+
+- **Grok 4.7 Responses API** through `src/repair/xai-responses-model.mjs`, including streamed text, function calls, screenshot/image input and bounded model retries.
+- **Web Search** through the local `search_web` capability. The tool makes a separate xAI Responses request with `web_search`; it is not currently enabled as a native server-side tool on every main model request.
+- **Image understanding** for screenshots supplied to the chat. This is input analysis, not image generation or a connected game-asset production pipeline.
+
+### Available in the xAI platform but not wired into NyaNinja
+
+- **X Search** (`x_search`) for public posts, profiles and threads.
+- **Code Execution** (`code_execution` / `code_interpreter`). This should remain supplementary: the persistent Cloudflare Linux execution agent is the authoritative computer for project edits, builds and tests.
+- **Image Generation** (`image_generation`) and the separate Grok Imagine image API, including `grok-imagine-image-2.0`.
+- **Video generation/editing** through Grok Imagine video models.
+- **Attachment and collection search** (`attachment_search`, `collections_search` / `file_search`).
+- **Search-result image/video understanding** (`view_image`, `view_x_video`) and optional image search in Web Search.
+- **Remote MCP tools**, which could extend the typed capability registry without hardcoding every integration.
+- **Responses context compaction** and **WebSocket Responses mode**.
+
+The official xAI pricing page lists the broader server-side tool family as usable in Responses API, while the current Responses REST reference describes the supported tool list more narrowly as functions and web search. Treat this as a documentation/availability mismatch: probe each capability against the actual API account and model before enabling it in production. Do not infer availability from a pricing table alone.
+
+### Priority integration order
+
+1. **Imagine → Asset Studio → binary asset store.** This is the highest-value missing xAI capability for NyaNinja's game-creation direction. Generated images must become project-owned binary artifacts with format/dimension checks, content hashes, prompt/model receipts, durable versions and build bindings. Never rely on expiring external image URLs as the project's asset source. Put per-run image count, resolution and spend ceilings in policy.
+2. **Context compaction for long agent runs.** The current loop accumulates messages and bounded tool outputs; it does not yet compact long conversations through xAI's compaction endpoint. Add compaction before the context becomes unsafe, preserving mission state, decisions, file hashes, receipts, pending approvals and unknown tool outcomes. The provider's compacted conversation must never replace NyaNinja's own journal.
+3. **X Search as an opt-in research capability.** Useful for current public sentiment and developer/community research, but it should be source-attributed and budgeted per returned post/profile.
+4. **Remote MCP through the existing ToolRegistry.** Require typed schemas, explicit capability/effect declarations, per-tool timeouts, redacted receipts and the same approval policy as built-in tools.
+5. **WebSocket Responses mode after the current SSE protocol is stable.** Evaluate for lower latency on tool-heavy runs; preserve the same event sequence, cancellation, timeout, receipt and reconnect semantics.
+
+Do not replace the persistent Linux terminal with ephemeral provider code execution. Do not treat generated concept video as deterministic sprite animation or gameplay evidence.
