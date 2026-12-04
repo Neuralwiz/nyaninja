@@ -854,6 +854,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             screenshotCaptured: browserEvidence.screenshotCaptured === true
           });
         }
+        const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
+          file.path === 'dist/index.html' || file.path === 'build/index.html'
+        ) === true;
         return {
           ...result,
           artifactStatus: artifactCapture.status,
@@ -861,7 +864,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           artifactCaptureReason: artifactCapture.reason ?? null,
           artifactPreview: artifactPreview
             ? { status: 'available', kind: 'content_addressed_build_artifact', ...artifactPreview }
-            : { status: 'unavailable', reason: artifactCapture.status === 'captured' ? 'BUILD_HTML_ENTRYPOINT_MISSING' : artifactCapture.reason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE' },
+            : {
+              status: 'unavailable',
+              reason: artifactCapture.status === 'captured'
+                ? hasHtmlEntrypoint ? 'BUILD_ARTIFACT_CAPABILITY_UNAVAILABLE' : 'BUILD_HTML_ENTRYPOINT_MISSING'
+                : artifactCapture.reason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE'
+            },
           browserStatus: browserEvidence.status,
           browserEvidence,
           browserRun,
@@ -883,7 +891,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             bytes: Math.floor((screenshot.data?.length ?? 0) * 3 / 4)
           } : null
         } : null;
-        const modelOutput = { ...output, browserRun: safeBrowser };
+        const modelOutput = {
+          ...output,
+          artifactManifest: output?.artifactManifest ? {
+            schema: output.artifactManifest.schema,
+            workspaceRevision: output.artifactManifest.workspaceRevision,
+            planDigest: output.artifactManifest.planDigest,
+            artifactDigest: output.artifactManifest.artifactDigest,
+            totalBytes: output.artifactManifest.totalBytes,
+            fileCount: output.artifactManifest.files?.length ?? 0,
+            files: output.artifactManifest.files?.slice(0, 20) ?? []
+          } : null,
+          browserRun: safeBrowser
+        };
         const text = JSON.stringify(modelOutput).slice(0, 12_000);
         if (screenshot?.type === 'browser_screenshot' &&
             ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
@@ -901,7 +921,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         return {
           ...output,
           artifactPreview: output?.artifactPreview?.status === 'available'
-            ? { ...output.artifactPreview, url: null, capabilityStoredInChat: true }
+            ? { ...output.artifactPreview, url: null, capabilityOmittedFromReceipt: true }
             : output?.artifactPreview,
           browserRun: output?.browserRun ? {
             status: output.browserRun.status,
