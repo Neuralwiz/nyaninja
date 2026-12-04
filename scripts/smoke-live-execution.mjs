@@ -40,6 +40,10 @@ async function runChat(message, turnId) {
     terminalOutputs: [],
     workspaceSynced: [],
     browserCompleted: false,
+    buildStarted: false,
+    artifactCaptureStatus: null,
+    browserStatus: null,
+    artifactDigest: null,
     screenshots: 0,
     screenshotBytes: 0
   };
@@ -92,41 +96,50 @@ async function runChat(message, turnId) {
 
 const firstMessage = [
   "This is an authorized one-time production integration test. You MUST use the real tools, not simulate them.",
-  "First call terminal_exec with this exact command: mkdir -p src && printf 'NYANINJA_LIVE_E2E_OK' > " + smokePath + " && printf 'NYANINJA_LIVE_E2E_OK\\n' && node --version && python3 --version && pwd",
-  "Wait for that tool result and confirm it was synchronized into the durable project workspace.",
-  "Then, in a separate sequential tool call, use terminal_exec with: rm -f " + smokePath,
-  "Wait for the result and confirm the durable workspace reports that file as deleted.",
-  "Then call browser_execute to navigate the persistent Browser Run browser to https://example.com, inspect document.title and the visible heading, capture a PNG using Page.captureScreenshot, and return a browser_screenshot object with mediaType image/png and the base64 data.",
-  "Inspect the returned screenshot image visually before answering. Do not claim any step passed unless the tool result proves it. Keep the final answer short."
+  "Use terminal_exec exactly once to create a tiny static Canvas project with the command below. It must create package.json with packageManager npm@11.6.2, scripts.build = node scripts/build.mjs and scripts.test = node scripts/test.mjs; create src/index.html with title NyaNinja Artifact E2E, heading Artifact Browser Run OK, a 320x180 canvas with id arena and script src=/app.js; create src/app.js that draws a dark background and one orange square on that canvas; create scripts/build.mjs that copies src/index.html and src/app.js into dist/; create scripts/test.mjs that asserts dist/index.html and dist/app.js exist and contain the expected heading/canvas/draw code.",
+  "Exact shell command:",
+  "mkdir -p src scripts && cat > package.json <<'NYA_PACKAGE'\n{\"name\":\"nyaninja-live-artifact-e2e\",\"version\":\"1.0.0\",\"private\":true,\"packageManager\":\"npm@11.6.2\",\"scripts\":{\"build\":\"node scripts/build.mjs\",\"test\":\"node scripts/test.mjs\"}}\nNYA_PACKAGE\ncat > src/index.html <<'NYA_HTML'\n<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>NyaNinja Artifact E2E</title></head><body style=\"margin:0;background:#111827;color:#fff;font:16px sans-serif\"><main style=\"padding:24px\"><h1>Artifact Browser Run OK</h1><canvas id=\"arena\" width=\"320\" height=\"180\"></canvas><script src=\"/app.js\"></script></main></body></html>\nNYA_HTML\ncat > src/app.js <<'NYA_APP'\nconst canvas = document.getElementById('arena');\nconst context = canvas.getContext('2d');\ncontext.fillStyle = '#111827'; context.fillRect(0, 0, canvas.width, canvas.height);\ncontext.fillStyle = '#f97316'; context.fillRect(132, 62, 56, 56);\nNYA_APP\ncat > scripts/build.mjs <<'NYA_BUILD'\nimport { mkdirSync, copyFileSync } from 'node:fs';\nmkdirSync('dist', { recursive: true });\ncopyFileSync('src/index.html', 'dist/index.html');\ncopyFileSync('src/app.js', 'dist/app.js');\nNYA_BUILD\ncat > scripts/test.mjs <<'NYA_TEST'\nimport assert from 'node:assert/strict';\nimport { readFileSync, existsSync } from 'node:fs';\nassert.ok(existsSync('dist/index.html'));\nassert.ok(existsSync('dist/app.js'));\nassert.match(readFileSync('dist/index.html', 'utf8'), /Artifact Browser Run OK/);\nassert.match(readFileSync('dist/index.html', 'utf8'), /canvas id=\"arena\"/);\nassert.match(readFileSync('dist/app.js', 'utf8'), /fillRect/);\nconsole.log('NYANINJA_LIVE_ARTIFACT_BUILD_OK');\nNYA_TEST\nprintf 'NYANINJA_LIVE_ARTIFACT_SOURCE_READY\\n' && pwd && node --version && npm --version",
+  "Wait for terminal_exec to finish and confirm the source files synchronized into the durable project workspace.",
+  "Then call project_build with includeTests=true. Wait for its result. It must run build and test, capture the dist/ files into the content-addressed artifact store, open the exact signed dist/index.html in Browser Run automatically, and return browserEvidence plus a screenshot. Do not call browser_execute manually; project_build already performs that Browser Run.",
+  "Inspect the returned screenshot and DOM/runtime diagnostics. Confirm the title, heading and canvas are visible. Do not claim gameplay is verified; this test proves only build, artifact capture and rendered browser inspection.",
+  "Keep the final answer short and report the exact artifact digest and Browser Run status."
+].join("\n");
+
+const cleanupMessage = [
+  "This is cleanup for the authorized one-time production integration test.",
+  "Use terminal_exec with exactly: rm -rf src scripts dist package.json package-lock.json",
+  "Wait for the result and confirm the durable workspace reports the temporary files as deleted. Do not perform any other action."
 ].join("\n");
 
 let primary = null;
 let cleanup = null;
 try {
   primary = await runChat(firstMessage, missionId);
-  if (primary.terminalCompleted < 2) throw new Error("LIVE_E2E_TERMINAL_CALLS_MISSING");
-  if (primary.terminalOutputs.length < 2 ||
-      !primary.terminalOutputs[0].stdout?.includes("NYANINJA_LIVE_E2E_OK") ||
+  if (primary.terminalCompleted < 1) throw new Error("LIVE_E2E_TERMINAL_CALL_MISSING");
+  if (primary.terminalOutputs.length < 1 ||
+      !primary.terminalOutputs[0].stdout?.includes("NYANINJA_LIVE_ARTIFACT_SOURCE_READY") ||
       !primary.terminalOutputs[0].stdout?.includes("/workspace")) {
-    throw new Error("LIVE_E2E_TERMINAL_OUTPUT_NOT_CONFIRMED");
+    throw new Error("LIVE_E2E_SOURCE_OUTPUT_NOT_CONFIRMED");
   }
-  if (primary.workspaceSynced.length < 2) throw new Error("LIVE_E2E_WORKSPACE_SYNC_MISSING");
-  if (!primary.workspaceSynced.some(item => /1 sparade/.test(item.label ?? ""))) {
+  if (!primary.workspaceSynced.some(item => /[1-9][0-9]* sparade/.test(item.label ?? ""))) {
     throw new Error("LIVE_E2E_WORKSPACE_WRITE_NOT_CONFIRMED");
   }
-  if (!primary.workspaceSynced.some(item => /1 borttagna/.test(item.label ?? ""))) {
-    throw new Error("LIVE_E2E_WORKSPACE_DELETE_NOT_CONFIRMED");
+  if (!primary.buildStarted) throw new Error("LIVE_E2E_PROJECT_BUILD_NOT_STARTED");
+  if (primary.artifactCaptureStatus !== "captured" || !/^[a-f0-9]{64}$/.test(primary.artifactDigest ?? "")) {
+    throw new Error("LIVE_E2E_ARTIFACT_CAPTURE_NOT_CONFIRMED");
   }
-  if (!primary.browserCompleted || primary.screenshots < 1 || primary.screenshotBytes < 1000) {
-    throw new Error("LIVE_E2E_BROWSER_SCREENSHOT_NOT_CONFIRMED");
+  if (!primary.browserCompleted || primary.browserStatus !== "inspected" ||
+      primary.screenshots < 1 || primary.screenshotBytes < 1000) {
+    throw new Error("LIVE_E2E_COMPILED_ARTIFACT_BROWSER_RUN_NOT_CONFIRMED");
+  }
+  cleanup = await runChat(cleanupMessage, "live-e2e-cleanup-" + projectId.slice(0, 12));
+  if (cleanup.terminalCompleted < 1 ||
+      !cleanup.workspaceSynced.some(item => /[1-9][0-9]* borttagna/.test(item.label ?? ""))) {
+    throw new Error("LIVE_E2E_TEMPORARY_WORKSPACE_CLEANUP_NOT_CONFIRMED");
   }
 } catch (error) {
   try {
-    cleanup = await runChat(
-      "Use terminal_exec to remove the temporary smoke file if it exists: rm -f " + smokePath +
-      ". Confirm the tool result and do not perform any other action.",
-      "live-e2e-cleanup-" + projectId.slice(0, 12)
-    );
+    cleanup = await runChat(cleanupMessage, "live-e2e-fallback-cleanup-" + projectId.slice(0, 12));
   } catch {}
   throw error;
 }
@@ -136,10 +149,13 @@ console.log(JSON.stringify({
   service: "nyaninja-repair-control",
   projectScopedExecution: true,
   terminalCalls: primary.terminalCompleted,
-  terminalOutputs: primary.terminalOutputs.length,
   workspaceSyncs: primary.workspaceSynced.length,
+  buildStarted: primary.buildStarted,
+  artifactCaptureStatus: primary.artifactCaptureStatus,
+  artifactDigest: primary.artifactDigest,
+  browserStatus: primary.browserStatus,
   browserCompleted: primary.browserCompleted,
-  screenshotsForwardedToVisionAndChat: primary.screenshots,
+  screenshotsForwardedToChat: primary.screenshots,
   screenshotBytes: primary.screenshotBytes,
-  cleanupAttempted: Boolean(cleanup)
+  cleanupConfirmed: Boolean(cleanup)
 }));
