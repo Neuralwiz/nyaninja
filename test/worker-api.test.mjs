@@ -1117,6 +1117,27 @@ test('build artifact stream emits ordered build, capture, Browser Run and screen
   });
   assert.equal(captured[0].data.phase, 'artifact_capture_completed');
   assert.equal(captured[0].data.tone, 'success');
+  const preview = buildArtifactStreamEvents({
+    type: 'build.artifact_preview_completed',
+    status: 'available',
+    entrypoint: 'dist/index.html',
+    filePaths: ['dist/index.html', 'dist/app.js']
+  });
+  assert.equal(preview[0].data.phase, 'artifact_preview_completed');
+  assert.equal(preview[0].data.artifactPreviewStatus, 'available');
+  assert.equal(preview[0].data.entrypoint, 'dist/index.html');
+  const complete = buildArtifactStreamEvents({
+    type: 'build.project_build_completed',
+    buildStatus: 'commands_passed',
+    workspaceIntegrityStatus: 'verified',
+    artifactStatus: 'captured',
+    artifactPreviewStatus: 'available',
+    browserStatus: 'inspected',
+    artifactDigest: 'c'.repeat(64)
+  });
+  assert.equal(complete[0].data.phase, 'project_build_completed');
+  assert.equal(complete[0].data.tone, 'success');
+  assert.equal(complete[0].data.browserStatus, 'inspected');
   const browser = buildArtifactStreamEvents({
     type: 'build.browser_completed',
     status: 'inspected',
