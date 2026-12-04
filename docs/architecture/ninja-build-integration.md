@@ -7,7 +7,7 @@ NyaNinja reuses Ninja's build discipline, not Ninja's whole runtime or Operator.
 The first adapter is a deliberately narrow vertical slice:
 
 - Read the exact project execution snapshot from the existing project Durable Object.
-- Compile a deterministic plan from `package.json`.
+- Compile a deterministic plan from `package.json`; the project must explicitly declare `packageManager: npm@...` so the runner never guesses the package manager from a lockfile it cannot safely write.
 - Support only npm scripts exposed through fixed commands: `npm run build`, `npm test`, and `npm run typecheck`.
 - Execute each stage in the existing isolated NyaNinja Linux execution container.
 - Bind the result to the workspace revision and deterministic plan digest.
@@ -28,7 +28,7 @@ NyaNinja does not import these modules directly. They depend on Ninja's Operator
 ## Current limitations
 
 - The adapter does not install dependencies. Missing packages must be handled as an explicit follow-up, not by silently introducing network access.
-- Only npm projects with a `build` script are supported. pnpm, yarn and bun lockfiles are rejected until their package-manager binaries and lockfile behavior are deliberately supported.
+- Only npm projects with a `build` script and an explicit npm `packageManager` declaration are supported. Dependency lockfiles remain protected by the project write policy and are not used as writable workspace inputs. pnpm, yarn and bun are rejected.
 - Project lifecycle scripts are untrusted code and run only inside the isolated execution container. They are not run in the Worker.
 - Build output directories and binary assets are not yet captured into a content-addressed artifact store.
 - A successful command is not proof of a working app or game. Browser Run, gameplay tests, visual review and independent verification remain separate gates.
