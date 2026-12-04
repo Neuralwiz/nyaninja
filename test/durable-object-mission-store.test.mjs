@@ -8,9 +8,13 @@ function fakeStorage() {
     get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
     put(key, value) { rows.set(key, structuredClone(value)); },
     delete(key) { return rows.delete(key); },
-    list({ prefix = '' } = {}) {
-      return [...rows.entries()].filter(([key]) => key.startsWith(prefix))
-        .map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
+    list({ prefix = '', startAfter = null, reverse = false, limit = null } = {}) {
+      let entries = [...rows.entries()]
+        .filter(([key]) => key.startsWith(prefix) && (startAfter === null || key > startAfter))
+        .sort(([a], [b]) => a.localeCompare(b));
+      if (reverse) entries.reverse();
+      if (Number.isSafeInteger(limit)) entries = entries.slice(0, limit);
+      return entries.map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
     }
   };
   return {
@@ -116,22 +120,46 @@ test('project mission index restores recent conversations in recency order and r
   await create('project-2', 'foreign-mission', '2026-12-04T10:00:00.000Z');
 
   const recent = await store.listRecentMissions({ projectId: 'project-1', limit: 5 });
-  assert.deepEqual(recent.map(item => item.missionId), ['mission-new', 'mission-old']);
-  assert.equal(recent[1].goal, 'Initial goal for mission-old');
-  assert.equal(recent[1].messageCount, 1);
-  assert.equal(recent[1].responseCount, 1);
+  assert.deepEqual(recent.missions.map(item => item.missionId), ['mission-new', 'mission-old']);
+  assert.equal(recent.backfillComplete, true);
+  assert.equal(recent.missions[1].goal, 'Initial goal for mission-old');
+  assert.equal(recent.missions[1].messageCount, 1);
+  assert.equal(recent.missions[1].responseCount, 1);
   assert.deepEqual((await store.listRecentMissions({
     projectId: 'project-1', limit: 5, excludeMissionId: 'mission-new'
-  })).map(item => item.missionId), ['mission-old']);
+  })).missions.map(item => item.missionId), ['mission-old']);
   await store.append(command({
     missionId: 'mission-old', type: 'mission.message_received',
     idempotencyKey: 'message-old-3', occurredAt: '2026-12-04T12:00:00.000Z',
     payload: { message: 'Return to the older project and continue.' }
   }));
   const reordered = await store.listRecentMissions({ projectId: 'project-1', limit: 5 });
-  assert.deepEqual(reordered.map(item => item.missionId), ['mission-old', 'mission-new']);
-  assert.deepEqual(await store.listRecentMissions({ projectId: 'project-2' }).then(items => items.map(item => item.missionId)), ['foreign-mission']);
+  assert.deepEqual(reordered.missions.map(item => item.missionId), ['mission-old', 'mission-new']);
+  assert.deepEqual((await store.listRecentMissions({ projectId: 'project-2' })).missions.map(item => item.missionId), ['foreign-mission']);
   await assert.rejects(() => store.listRecentMissions({ projectId: 'project-1', limit: 31 }), /MISSION_LIST_LIMIT_INVALID/);
+});
+
+test('large project history backfill resumes by cursor instead of silently abandoning old missions', async () => {
+  const storage = fakeStorage();
+  const store = createDurableObjectMissionStore({ storage });
+  const statePrefix = 'nyaninja:missions:state:';
+  for (let index = 0; index < 1001; index += 1) {
+    const missionId = 'backfill-' + String(index).padStart(4, '0');
+    storage.kv.put(statePrefix + missionId, {
+      projectId: 'project-1', missionId, goal: 'Mission ' + index,
+      state: 'understanding', version: 2, lastSeq: 2,
+      messageCount: 1, responseCount: 0, agentRunCount: 0,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      updatedAt: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString()
+    });
+  }
+  const first = await store.listRecentMissions({ projectId: 'project-1', limit: 5 });
+  assert.equal(first.backfillComplete, false);
+  assert.equal(first.missions.length, 5);
+  const second = await store.listRecentMissions({ projectId: 'project-1', limit: 5 });
+  assert.equal(second.backfillComplete, true);
+  assert.equal(second.missions.length, 5);
+  assert.equal(second.missions[0].missionId, 'backfill-1000');
 });
 
 test('mission event reads can request a bounded latest window in journal order', async () => {
