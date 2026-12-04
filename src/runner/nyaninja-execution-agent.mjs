@@ -3,6 +3,7 @@ import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
 import { PROJECT_WORKSPACE_ROOTS, PROJECT_WORKSPACE_ROOT_FILES, isProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
+import { validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
 const MAX_TERMINAL_OUTPUT_BYTES = MAX_TERMINAL_OUTPUT_CHARS * 4;
@@ -12,6 +13,9 @@ const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const BROWSER_KEEP_ALIVE_MS = 20 * 60 * 1000;
 const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
 const WORKSPACE_SYNC_PATHS_KEY = "nyaninja:terminal:workspace-paths:v1";
+const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
+const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
+const MAX_BUILD_ARTIFACT_TRANSFER_BYTES = 12 * 1024 * 1024;
 const MAX_WORKSPACE_BYTES = 4 * 1024 * 1024;
 const MAX_WORKSPACE_FILES = 300;
 const MAX_WORKSPACE_FILE_BYTES = 256 * 1024;
@@ -72,6 +76,39 @@ const COLLECT_WORKSPACE_SCRIPT = [
   "        total += len(raw)",
   "print(json.dumps({'files': files, 'totalBytes': total, 'complete': complete}, ensure_ascii=False, separators=(',', ':')))"
 ].join("\n");
+
+
+const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
+  "import base64, hashlib, json, os, pathlib",
+  "workspace = pathlib.Path('/workspace').resolve()",
+  "files, total, complete = [], 0, True",
+  "max_files, max_file, max_total = 100, 2097152, 8388608",
+  "for output_root in ('dist', 'build'):",
+  "    root = workspace / output_root",
+  "    if not root.exists(): continue",
+  "    if root.is_symlink() or not root.is_dir(): complete = False; continue",
+  "    for base, dirs, names in os.walk(root, followlinks=False):",
+  "        current = pathlib.Path(base)",
+  "        kept = []",
+  "        for name in sorted(dirs):",
+  "            child = current / name",
+  "            if name.startswith('.'): complete = False; continue",
+  "            if child.is_symlink(): complete = False; continue",
+  "            kept.append(name)",
+  "        dirs[:] = kept",
+  "        for name in sorted(names):",
+  "            path = current / name",
+  "            if path.is_symlink() or not path.is_file(): complete = False; continue",
+  "            if name.startswith('.') or name.lower().endswith('.map'): complete = False; continue",
+  "            rel = path.relative_to(workspace).as_posix()",
+  "            try: raw = path.read_bytes()",
+  "            except Exception: complete = False; continue",
+  "            if len(raw) > max_file or total + len(raw) > max_total or len(files) >= max_files:",
+  "                complete = False; continue",
+  "            files.append({'path': rel, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw), 'contentBase64': base64.b64encode(raw).decode('ascii')})",
+  "            total += len(raw)",
+  "print(json.dumps({'complete': complete, 'files': files}, separators=(',', ':')))"
+].join("\\n");
 
 function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = DEFAULT_TERMINAL_TIMEOUT_SECONDS } = {}) {
   if (typeof command !== "string" || !command.trim() || command.length > 20_000) {
@@ -304,6 +341,96 @@ export class NyaNinjaExecutionAgent extends Agent {
       stderr: stderr.text.slice(-MAX_TERMINAL_OUTPUT_CHARS),
       outputTruncated: stdout.truncated || stderr.truncated
     };
+  }
+
+
+  captureBuildArtifacts(input = {}) {
+    const execution = this.terminalQueue.then(() => this.captureBuildArtifactsSerial(input));
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async captureBuildArtifactsSerial({ workspaceRevision, planDigest } = {}) {
+    if (typeof planDigest !== "string" || !/^[a-f0-9]{64}$/.test(planDigest) ||
+        (typeof workspaceRevision !== "string" && !Number.isSafeInteger(workspaceRevision))) {
+      throw new Error("BUILD_ARTIFACT_BINDING_INVALID");
+    }
+    const container = await this.ensureContainer();
+    const process = await container.exec(["python3", "-c", CAPTURE_BUILD_ARTIFACTS_SCRIPT], {
+      cwd: "/workspace"
+    });
+    const output = await process.output();
+    if (output.exitCode !== 0) throw new Error("BUILD_ARTIFACT_EXPORT_FAILED");
+    const raw = decoder.decode(output.stdout);
+    if (encoder.encode(raw).byteLength > MAX_BUILD_ARTIFACT_TRANSFER_BYTES) {
+      return { status: "inconclusive", reason: "BUILD_ARTIFACT_TRANSFER_TOO_LARGE" };
+    }
+    let exported;
+    try { exported = JSON.parse(raw); }
+    catch { throw new Error("BUILD_ARTIFACT_EXPORT_INVALID"); }
+    const validated = validateNinjaBuildArtifactBundle(exported);
+    if (validated.status !== "captured") return validated;
+
+    const files = validated.files.map(file => ({
+      path: file.path, sha256: file.sha256, size: file.size, mediaType: file.mediaType
+    }));
+    const artifactInput = {
+      schema: "nyaninja/build-artifact-manifest/v1",
+      workspaceRevision,
+      planDigest,
+      totalBytes: validated.totalBytes,
+      files
+    };
+    const artifactDigest = createHash("sha256").update(JSON.stringify(artifactInput)).digest("hex");
+    const manifest = { ...artifactInput, artifactDigest, capturedAt: Date.now() };
+
+    for (const file of validated.files) {
+      const key = BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256;
+      if (await this.ctx.storage.get(key) === undefined) {
+        const bytes = file.bytes;
+        await this.ctx.storage.put(key, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      }
+    }
+    await this.ctx.storage.put(BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest, manifest);
+
+    const previous = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
+    const priorDigests = Array.isArray(previous) ? previous.filter(value => /^[a-f0-9]{64}$/.test(value)) : [];
+    const retainedDigests = [artifactDigest, ...priorDigests.filter(value => value !== artifactDigest)].slice(0, 3);
+    const retainedBlobHashes = new Set();
+    for (const digest of retainedDigests) {
+      const retained = digest === artifactDigest ? manifest
+        : await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of retained?.files ?? []) retainedBlobHashes.add(file.sha256);
+    }
+    for (const digest of priorDigests) {
+      if (retainedDigests.includes(digest)) continue;
+      const old = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of old?.files ?? []) {
+        if (!retainedBlobHashes.has(file.sha256)) {
+          await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
+        }
+      }
+    }
+    await this.ctx.storage.put(BUILD_ARTIFACT_INDEX_KEY, retainedDigests);
+    return { status: "captured", manifest };
+  }
+
+  async getBuildArtifactManifest({ artifactDigest } = {}) {
+    if (typeof artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(artifactDigest)) {
+      throw new Error("BUILD_ARTIFACT_DIGEST_INVALID");
+    }
+    return await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest) ?? null;
+  }
+
+  async getBuildArtifactFile({ artifactDigest, path } = {}) {
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest });
+    if (!manifest || typeof path !== "string") return null;
+    const entry = manifest.files.find(file => file.path === path);
+    if (!entry) return null;
+    const bytes = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "blob:" + entry.sha256);
+    if (!(bytes instanceof ArrayBuffer) && !ArrayBuffer.isView(bytes)) return null;
+    return { manifest, file: entry, bytes };
   }
 
   async setWorkspaceManifest(paths = []) {
