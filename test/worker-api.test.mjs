@@ -722,7 +722,7 @@ test('chat agent can call the persistent project workspace through its normal to
     const projectId = 'c'.repeat(32);
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.94' },
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.94', 'x-nyaninja-project-key': projectAccessKey },
       body: JSON.stringify({ message: 'Inspect my project files.', projectId, history: [], webSearch: false })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
