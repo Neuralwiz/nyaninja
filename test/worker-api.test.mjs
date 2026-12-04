@@ -883,8 +883,8 @@ test('chat fails closed before model or tools when the durable run-start event c
   const appended = [];
   const missionCoordinator = {
     ...stub,
-    async authorizeProjectAccess({ projectId, projectKey }) {
-      return projectId === previewProjectId && projectKey === projectAccessKey;
+    async authorizeProjectAccess() {
+      return { authorized: true };
     },
     async getMission() { return null; },
     async listMissionEvents() { return []; },
