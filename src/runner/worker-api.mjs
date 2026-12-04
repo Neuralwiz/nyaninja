@@ -648,7 +648,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'project_build',
-      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests), then returns the exact durable-workspace preview URL. The preview is still source workspace, not the captured build output; do not claim Browser Run against compiled artifacts until an artifact-backed preview URL is provided. It does not install dependencies or prove gameplay correctness. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
+      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it also returns a short-lived signed artifact-preview URL; use that URL for Browser Run, not the source-workspace preview. It does not install dependencies or prove gameplay correctness. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
       risk: 'write',
       inputSchema: {
         type: 'object',
@@ -690,16 +690,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           status: artifactCapture.status,
           artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
         });
+        const artifactPreview = artifactCapture.manifest
+          ? buildArtifactPreviewUrl(request.url, {
+            projectId: requestedProjectId,
+            executionNamespaceId,
+            manifest: artifactCapture.manifest,
+            signingKey: env.RUNNER_RECEIPT_SIGNING_KEY
+          })
+          : null;
         return {
           ...result,
           artifactStatus: artifactCapture.status,
           artifactManifest: artifactCapture.manifest ?? null,
           artifactCaptureReason: artifactCapture.reason ?? null,
+          artifactPreview: artifactPreview
+            ? { status: 'available', kind: 'content_addressed_build_artifact', ...artifactPreview }
+            : { status: 'unavailable', reason: artifactCapture.status === 'captured' ? 'BUILD_HTML_ENTRYPOINT_MISSING' : artifactCapture.reason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE' },
           preview: {
             status: 'available',
             kind: 'durable_workspace_preview',
             url: projectPreviewUrl(request.url, requestedProjectId),
-            note: 'This preview serves index.html from the durable source workspace. It is not the captured build output or proof of gameplay.'
+            note: 'This preview serves index.html from the durable source workspace, not the captured build output.'
           }
         };
       }
@@ -1551,6 +1562,12 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    if (parts.length >= 7 && parts[3] === 'artifacts' && request.method === 'GET') {
+      let artifactPath;
+      try { artifactPath = parts.slice(6).map(part => decodeURIComponent(part)).join('/'); }
+      catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
+      return await serveBuildArtifact(projectId, parts[4], parts[5], artifactPath, env);
+    }
     if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, env);
     if (parts.length >= 5 && parts[3] === 'preview-file' && request.method === 'GET') return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), env);
 
