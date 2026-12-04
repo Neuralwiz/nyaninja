@@ -1,9 +1,12 @@
 const NAME=/^[a-z][a-z0-9_]{1,63}$/;
 const RISKS=new Set(['read','write','external']);
+const APPROVAL_POLICIES=new Set(['never','policy','always']);
+const IDEMPOTENCY_MODES=new Set(['required','best_effort','none']);
+const TOKEN=/^[a-z][a-z0-9._:-]{1,95}$/;
 const FORBIDDEN_KEYS=new Set(['__proto__','prototype','constructor']);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
 
-/** Validate the JSON-Schema subset used by NyaNinja tools at the trusted executor boundary. */
+/** Validate the bounded JSON-Schema subset used at the trusted executor boundary. */
 export function validateToolArguments(schema, value) {
  const fail=(code,path='$')=>({ok:false,code,path});
  const visit=(rule,item,path,depth)=>{
@@ -71,8 +74,19 @@ function matchesType(type,value){
 }
 function safeJson(value){try{return JSON.stringify(value);}catch{return String(value);}}
 function sameJson(left,right){return safeJson(left)===safeJson(right);}
+function stringList(value,{field,pattern=TOKEN,max=24}={}){
+ if(value===undefined)return [];
+ if(!Array.isArray(value)||value.length>max)throw new Error('TOOL_METADATA_INVALID:'+field);
+ const seen=new Set();
+ for(const item of value){
+  if(typeof item!=='string'||!pattern.test(item)||seen.has(item))throw new Error('TOOL_METADATA_INVALID:'+field);
+  seen.add(item);
+ }
+ return [...seen].sort();
+}
 
-/** Explicit registry: the model can only call a tool registered for this run. */
+/** Explicit, versioned registry. Metadata describes required capabilities and effects;
+ * the trusted authorizer still decides whether this run may execute the tool. */
 export class ToolRegistry {
  #tools=new Map();
  register(tool) {
@@ -81,16 +95,42 @@ export class ToolRegistry {
   for (const key of ['toModelOutput', 'toReceiptOutput']) {
    if (tool[key] !== undefined && typeof tool[key] !== 'function') throw new Error('TOOL_TRANSFORM_INVALID:' + key);
   }
+  const version=tool.version??'1.0.0';
+  if(typeof version!=='string'||!version.trim()||version.length>64||! /^[A-Za-z0-9][A-Za-z0-9.+-]*$/.test(version))throw new Error('TOOL_VERSION_INVALID');
+  const capabilities=stringList(tool.capabilities,{field:'capabilities'});
+  const effects=stringList(tool.effects,{field:'effects'});
+  const approvalPolicy=tool.approvalPolicy??(tool.risk==='external'?'always':'policy');
+  const idempotency=tool.idempotency??'required';
+  const timeoutMs=tool.timeoutMs??null;
+  const availability=tool.availability??true;
+  if(!APPROVAL_POLICIES.has(approvalPolicy))throw new Error('TOOL_APPROVAL_POLICY_INVALID');
+  if(!IDEMPOTENCY_MODES.has(idempotency))throw new Error('TOOL_IDEMPOTENCY_INVALID');
+  if(timeoutMs!==null&&(!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>300000))throw new Error('TOOL_TIMEOUT_INVALID');
+  if(typeof availability!=='boolean')throw new Error('TOOL_AVAILABILITY_INVALID');
+  for(const key of ['inputSchema','outputSchema'])if(tool[key]!==undefined&&!isPlainObject(tool[key]))throw new Error('TOOL_SCHEMA_INVALID:'+key);
   this.#tools.set(tool.name,Object.freeze({
-   name:tool.name,description:tool.description.slice(0,24000),risk:tool.risk,
-   inputSchema:tool.inputSchema||{type:'object'},execute:tool.execute,
-   ...(tool.toModelOutput ? {toModelOutput:tool.toModelOutput} : {}),
-   ...(tool.toReceiptOutput ? {toReceiptOutput:tool.toReceiptOutput} : {})
+   name:tool.name,version,description:tool.description.slice(0,24000),risk:tool.risk,
+   capabilities:Object.freeze(capabilities),effects:Object.freeze(effects),
+   approvalPolicy,idempotency,timeoutMs,availability,
+   inputSchema:tool.inputSchema||{type:'object'},
+   ...(tool.outputSchema?{outputSchema:tool.outputSchema}:{}),
+   execute:tool.execute,
+   ...(tool.toModelOutput?{toModelOutput:tool.toModelOutput}:{}),
+   ...(tool.toReceiptOutput?{toReceiptOutput:tool.toReceiptOutput}:{})
   }));
   return this;
  }
  get(name) { return this.#tools.get(name)||null; }
- listForModel() { return [...this.#tools.values()].map(({name,description,inputSchema})=>({name,description,inputSchema})); }
+ listForModel({capabilities=null,includeUnavailable=false}={}) {
+  const allowed=capabilities===null?null:new Set(stringList(capabilities,{field:'enabledCapabilities',max:128}));
+  return [...this.#tools.values()]
+   .filter(tool=>includeUnavailable||tool.availability)
+   .filter(tool=>allowed===null||tool.capabilities.every(capability=>allowed.has(capability)))
+   .map(({name,version,description,inputSchema,outputSchema,capabilities,effects,approvalPolicy,idempotency,timeoutMs})=>({
+    name,version,description,inputSchema,...(outputSchema?{outputSchema}:{}),
+    capabilities,effects,approvalPolicy,idempotency,...(timeoutMs?{timeoutMs}:{})
+   }));
+ }
  names() { return [...this.#tools.keys()].sort(); }
 }
 export function isPlainObject(value) {

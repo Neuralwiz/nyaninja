@@ -43,7 +43,7 @@ export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunM
  * Model, authorization and answer-truth adapters are mandatory. External tools are held for approval.
  */
 export async function runAgent({
- runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,
+ runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
@@ -72,7 +72,7 @@ export async function runAgent({
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    try {
-    response=await withTimeout(innerSignal=>model.complete({runId,step,messages,tools:registry.listForModel(),signal:innerSignal,onEvent:emit}),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
+    response=await withTimeout(innerSignal=>model.complete({runId,step,messages,tools:registry.listForModel({capabilities:toolCapabilities}),signal:innerSignal,onEvent:emit}),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
     modelError=null; break;
    } catch(error) {
     modelError=error;
@@ -124,7 +124,8 @@ export async function runAgent({
    toolCalls++; if(toolCalls>policy.maxToolCalls)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
    const tool=registry.get(call?.name);
    emit({type:'agent.tool_started',step,name:String(call?.name||'unknown')});
-   if(!tool||!isPlainObject(call?.arguments)) {
+   const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&tool.capabilities.some(capability=>!toolCapabilities.includes(capability));
+   if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
     const receipt=await record({kind:'tool',name:String(call?.name||'unknown'),status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_NOT_AVAILABLE_OR_ARGUMENTS_INVALID'}});
     messages.push({role:'tool',name:String(call?.name||'unknown'),toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:String(call?.name||'unknown')}); continue;
    }
@@ -194,9 +195,9 @@ export async function runAgent({
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
     continue;
    }
-   let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,risk:tool.risk},arguments:call.arguments});}
+   let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency},arguments:call.arguments});}
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
-   if(!decision?.allowed||tool.risk==='external'||decision?.requiresApproval) {
+   if(!decision?.allowed||tool.risk==='external'||tool.approvalPolicy==='always'||decision?.requiresApproval) {
     const status=decision?.allowed?'awaiting_approval':'blocked';
     await idempotency.create(key,{status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED'),idempotencyKey:key}});
@@ -222,6 +223,10 @@ export async function runAgent({
    }):new Promise(()=>{});
    try {
     const output=await Promise.race([execution,timed,aborted]); clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener);
+    if(tool.outputSchema){
+     const outputValidation=validateToolArguments(tool.outputSchema,output);
+     if(!outputValidation.ok)throw Object.assign(new Error('TOOL_OUTPUT_SCHEMA_INVALID'),{validation:outputValidation});
+    }
     let receiptOutput=output;
     try { if (typeof tool.toReceiptOutput === 'function') receiptOutput=tool.toReceiptOutput({output}); }
     catch { receiptOutput={status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'}; }
@@ -237,10 +242,10 @@ export async function runAgent({
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
     emit({type:'agent.tool_completed',name:tool.name,output});
    } catch(error) {
-    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
+    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID')?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key},startedAt:toolStartedAt});
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({

@@ -373,3 +373,41 @@ test('completed idempotent tool output is replayed to the model after interrupti
  assert.match(JSON.stringify(replay.content),/replayed/);
  assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
 });
+
+
+test('tool registry exposes versioned capability and effect contracts and filters model discovery',()=>{
+ const registry=new ToolRegistry()
+  .register({name:'read_project',description:'Read a project file',risk:'read',capabilities:['workspace.read'],effects:['workspace.read'],version:'2.1.0',outputSchema:{type:'object',required:['content'],properties:{content:{type:'string'}},additionalProperties:false},execute:async()=>({content:'ok'})})
+  .register({name:'search_web',description:'Search public web',risk:'read',capabilities:['web.search'],effects:['network.read'],execute:async()=>({})});
+ const all=registry.listForModel();
+ assert.equal(all.length,2);
+ assert.equal(all.find(tool=>tool.name==='read_project').version,'2.1.0');
+ assert.deepEqual(all.find(tool=>tool.name==='read_project').capabilities,['workspace.read']);
+ assert.equal(all.find(tool=>tool.name==='read_project').outputSchema.required[0],'content');
+ assert.deepEqual(registry.listForModel({capabilities:['workspace.read']}).map(tool=>tool.name),['read_project']);
+ assert.equal(Object.isFrozen(registry.get('read_project').capabilities),true);
+});
+
+test('registry rejects invalid capability, timeout and approval metadata',()=>{
+ assert.throws(()=>new ToolRegistry().register({name:'bad_capability',description:'bad',risk:'read',capabilities:['../admin'],execute:async()=>({})}),/TOOL_METADATA_INVALID/);
+ assert.throws(()=>new ToolRegistry().register({name:'bad_timeout',description:'bad',risk:'read',timeoutMs:1,execute:async()=>({})}),/TOOL_TIMEOUT_INVALID/);
+ assert.throws(()=>new ToolRegistry().register({name:'bad_approval',description:'bad',risk:'read',approvalPolicy:'automatic',execute:async()=>({})}),/TOOL_APPROVAL_POLICY_INVALID/);
+});
+
+test('tool output schema mismatch becomes unknown and is never blindly re-executed',async()=>{
+ let executions=0,turn=0;
+ const registry=new ToolRegistry().register({
+  name:'read_contract',description:'Return a typed result',risk:'read',
+  outputSchema:{type:'object',properties:{value:{type:'string'}},required:['value'],additionalProperties:false},
+  execute:async()=>{executions++;return {value:42};}
+ });
+ const model={complete:async()=>++turn===1
+  ? {kind:'tool_calls',calls:[{name:'read_contract',arguments:{}}]}
+  : {kind:'final',text:'The tool result did not match its declared contract.'}};
+ const idempotency=memoryIdempotencyStore();
+ const result=await runAgent({runId:'output-schema-reconcile',goal:'Read a typed result',model,registry,authorizeTool:allow,answerPolicy,idempotency,policy:runPolicy({maxSteps:2})});
+ assert.equal(executions,1);
+ assert.equal(result.status,'completed');
+ assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'&&receipt.output.error==='TOOL_OUTPUT_SCHEMA_INVALID'));
+ assert.ok(result.receipts.some(receipt=>receipt.output?.validation?.code==='TYPE_MISMATCH'));
+});

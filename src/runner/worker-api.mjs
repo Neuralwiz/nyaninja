@@ -802,6 +802,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     name: 'search_web',
     description: 'Search the public web for current information and return a concise summary with source URLs. Use only when current facts or external sources materially help.',
     risk: 'read',
+      version: '1.0.0',
+      capabilities: ["web.search"],
+      effects: ["network.read"],
     inputSchema: {
       type: 'object',
       properties: { query: { type: 'string', minLength: 2, maxLength: 400 } },
@@ -815,6 +818,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'terminal_exec',
       description: 'Run shell commands in NyaNinja’s persistent, isolated Linux computer. It has internet access, Node.js 22/npm, Python 3, Git/Git LFS, curl, jq, ripgrep and a writable /workspace. The current content-addressed project workspace is synchronized into /workspace before execution; permitted source changes are synced back with hash/CAS checks. Use it for git, package installation, builds, tests, Python, file operations and real command output. The container cannot read Worker bindings or server secrets.',
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["process.execute","workspace.read","workspace.write"],
+      effects: ["process","workspace.read","workspace.write"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -910,6 +916,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'project_build',
       description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before the build, it automatically installs declared project dependencies with a no-save, no-lockfile npm install inside the isolated Linux container; no global packages or Worker secrets are exposed. Projects without declared dependencies skip installation. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary and page/console/resource errors, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification.',
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["project.build","workspace.read","artifact.create"],
+      effects: ["process","workspace.read","artifact.write"],
       inputSchema: {
         type: 'object',
         properties: { includeTests: { type: 'boolean' } },
@@ -1123,6 +1132,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'browser_execute',
       description: await executionAgent.getBrowserToolDescription(),
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["browser.inspect","browser.interact"],
+      effects: ["browser","network"],
       inputSchema: {
         type: 'object',
         properties: { code: { type: 'string', minLength: 1, maxLength: 24000 } },
@@ -1172,6 +1184,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'browser_handoff',
       description: 'When a website requires the human to log in, complete MFA/CAPTCHA or enter sensitive information, mint a fresh Cloudflare Live View link and hand control to the user. The link is sent only to the chat UI and MUST NOT be returned to the model or stored.',
       risk: 'read',
+      version: '1.0.0',
+      capabilities: ["browser.handoff"],
+      effects: ["browser.handoff"],
       inputSchema: {
         type: 'object',
         properties: { reason: { type: 'string', maxLength: 500 } },
@@ -1216,6 +1231,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'sovereign_chess_start_match',
       description: 'Start one real Railway-hosted SovereignChess Browser Agent PvP match. Runs the repository CLI scripts.browser_agent pvp-duel in guest-only API mode on the existing Railway app, then opens the real public match room in this persistent Cloudflare Browser Run session. Practice-only, unranked, two isolated guest seats, no user password or account used by the bot. Requires a signed-in non-guest SovereignChess session in the browser; if the tool returns loginRequired, call browser_handoff so the user can sign in, then retry. One match only, 8–24 plies, Elo capped at 2400.',
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["game.match.create","browser.interact"],
+      effects: ["network.write","browser"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -1318,6 +1336,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'sovereign_chess_match_status',
       description: 'Read the status and recent move events for a SovereignChess Browser Agent job started in this browser session. Requires the same signed-in SovereignChess browser session.',
       risk: 'read',
+      version: '1.0.0',
+      capabilities: ["game.match.read","browser.inspect"],
+      effects: ["network.read","browser"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -1345,6 +1366,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'sovereign_chess_stop_match',
       description: 'Stop a running SovereignChess Browser Agent practice match by its job ID. No rated game or account changes.',
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["game.match.stop","browser.interact"],
+      effects: ["network.write","browser"],
       inputSchema: {
         type: 'object',
         properties: { jobId: { type: 'string', minLength: 16, maxLength: 16 } },
@@ -1368,6 +1392,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'workspace_list_files',
       description: 'List files in the current persistent project workspace. Use before editing to understand the existing project.',
       risk: 'read',
+      version: '1.0.0',
+      capabilities: ["workspace.read"],
+      effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: async () => projectCoordinator.listWorkspaceFiles()
     });
@@ -1375,6 +1402,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'workspace_read_file',
       description: 'Read a text file from the current project workspace. Use its returned sha256 as expectedSha256 for a safe replacement or append.',
       risk: 'read',
+      version: '1.0.0',
+      capabilities: ["workspace.read"],
+      effects: ["workspace.read"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -1390,6 +1420,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'workspace_read_file_version',
       description: 'Read an immutable prior version of a project file. Use this to inspect and recover earlier generated code instead of recreating it.',
       risk: 'read',
+      version: '1.0.0',
+      capabilities: ["workspace.read","workspace.history.read"],
+      effects: ["workspace.read"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -1407,6 +1440,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'workspace_write_file',
       description: 'Create or replace a text file in the persistent project workspace. Creating requires expectedSha256:null; replacing requires the exact current sha256 from a prior read. Never overwrite blindly.',
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["workspace.write"],
+      effects: ["workspace.write"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -1428,6 +1464,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'workspace_append_file',
       description: 'Append a generated code chunk to an existing text file without losing prior content. Requires the exact sha256 returned by the last write/read.',
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["workspace.write"],
+      effects: ["workspace.write"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -1448,6 +1487,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'workspace_restore_file',
       description: 'Restore a previous immutable file version as a new version. Requires expectedSha256:null if currently deleted, or the exact current sha256 if replacing an existing version.',
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["workspace.write","workspace.history.read"],
+      effects: ["workspace.write"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -1468,6 +1510,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       name: 'workspace_delete_file',
       description: 'Delete a project file only when the exact current sha256 is known. Deletion retains immutable prior content and history.',
       risk: 'write',
+      version: '1.0.0',
+      capabilities: ["workspace.write","workspace.delete"],
+      effects: ["workspace.delete"],
       inputSchema: {
         type: 'object',
         properties: {
@@ -1526,14 +1571,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
     authorizeTool: async ({ tool }) => {
-      if (tool.name === 'search_web' && tool.risk === 'read') return { allowed: true };
-      if (executionAgent && [
-        'terminal_exec', 'project_build', 'browser_execute', 'browser_handoff',
-        'sovereign_chess_start_match', 'sovereign_chess_match_status', 'sovereign_chess_stop_match'
-      ].includes(tool.name)) return { allowed: true };
-      if (tool.name.startsWith('workspace_') && projectCoordinator &&
-          (tool.risk === 'read' || tool.risk === 'write')) return { allowed: true };
-      return { allowed: false, reason: 'TOOL_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
+      const capabilities = new Set(tool.capabilities ?? []);
+      const requiresAll = values => values.every(value => capabilities.has(value));
+      if (requiresAll(['web.search']) && tool.risk === 'read') return { allowed: true };
+      const executionCapabilities = [
+        'process.execute','workspace.read','workspace.write','project.build','artifact.create',
+        'browser.inspect','browser.interact','browser.handoff',
+        'game.match.create','game.match.read','game.match.stop'
+      ];
+      if (executionAgent && capabilities.size > 0 && requiresAll([...capabilities].filter(value => executionCapabilities.includes(value)))) {
+        return { allowed: true };
+      }
+      const workspaceCapabilities = ['workspace.read','workspace.write','workspace.history.read','workspace.delete'];
+      if (projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.includes(value))) {
+        return { allowed: true };
+      }
+      return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
     },
     answerPolicy: chatAnswerPolicy(),
     policy: chatAgentPolicy(),
