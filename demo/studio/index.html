@@ -505,6 +505,21 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
  if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Screenshot attached to this message";item.append(preview);}
  log.append(item);log.classList.add("active");log.scrollTop=log.scrollHeight;return item;
 }
+function ensureAgentActivityFeed(item){
+ if(!item)return null;
+ if(item._activityList)return item;
+ const template=$("#agentActivityTemplate");
+ const feed=template?.content?.firstElementChild?.cloneNode(true)||document.createElement("details");
+ feed.classList.add("agent-activity");feed.open=true;
+ const summary=feed.querySelector("summary")||document.createElement("summary");
+ const list=feed.querySelector("ol")||document.createElement("ol");
+ list.classList.add("agent-activity-list");list.setAttribute("aria-live","polite");
+ if(!summary.parentNode)feed.append(summary,list);
+ const body=item.querySelector(".message-body");
+ item.insertBefore(feed,body||null);
+ item._activityFeed=feed;item._activitySummary=summary;item._activityList=list;
+ return item;
+}
 function renderAgentActivity(assistant,payload){
  const list=assistant?._activityList;if(!list||!payload||typeof payload.label!=="string")return;
  const label=payload.label.slice(0,220),kind=String(payload.kind||"activity").slice(0,80);
@@ -650,6 +665,15 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  }
  if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJECT FILES + JOURNAL · DURABLE":"SESSION MEMORY · NOT DURABLE";assistant.append(persistence);}
+ if(Number.isSafeInteger(meta.activityCount)&&meta.activityCount>0){
+  const activityReceipt=document.createElement("span");activityReceipt.className="chat-receipt";
+  activityReceipt.textContent="AGENT ACTIVITY · "+meta.activityCount+" EVENTS SAVED";assistant.append(activityReceipt);
+ }
+ if(meta.activityPersistenceStatus==="partial"||meta.activityPersistenceStatus==="truncated"){
+  const activityWarning=document.createElement("span");activityWarning.className="chat-receipt";
+  activityWarning.textContent=meta.activityPersistenceStatus==="partial"?"ACTIVITY JOURNAL · PARTIALLY SAVED":"ACTIVITY JOURNAL · TIMELINE TRUNCATED";
+  assistant.append(activityWarning);
+ }
  if(Array.isArray(meta.receipts)&&meta.receipts.length){const receipts=document.createElement("div");receipts.className="chat-receipts";for(const receipt of meta.receipts){const chip=document.createElement("span");chip.className="chat-receipt";chip.textContent=(receipt.name||receipt.kind)+" · "+(receipt.status||"unknown");receipts.append(chip);}assistant.append(receipts);}
  if(typeof body.textContent==="string"&&body.textContent.trim()){chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();}
 }
@@ -682,16 +706,26 @@ async function restoreChatSession(){
   const response=await fetch(path,{headers:{accept:"application/json"},cache:"no-store"});
   if(response.status===404||response.status===401||response.status===403||!response.ok)return;
   const payload=await response.json();if(payload?.ok!==true||!Array.isArray(payload.messages))return;
+  let lastAssistant=null;
   for(const message of payload.messages){
    if(!["user","assistant"].includes(message.role)||typeof message.content!=="string")continue;
    const item=addChatMessage(message.role,message.content);
+   if(message.role==="assistant")lastAssistant=item;
    if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent="SCREENSHOT ATTACHED · ORIGINAL IMAGE IS NOT STORED IN CHAT HISTORY";item.append(attachment);}
    chatHistory.push({role:message.role,content:message.content});
   }
   while(chatHistory.length>8)chatHistory.shift();
   const pending=payload.pendingRun;
+  const activityTarget=pending?.status==="resume"
+   ?addChatMessage("assistant","",{streaming:true})
+   :lastAssistant;
+  if(activityTarget&&Array.isArray(payload.activity)&&payload.activity.length){
+   ensureAgentActivityFeed(activityTarget);
+   for(const activity of payload.activity)renderAgentActivity(activityTarget,activity);
+   if(activityTarget._activitySummary)activityTarget._activitySummary.textContent="SAVED ENGINEERING · "+activityTarget._activityList.children.length+" EVENTS";
+  }
   if(pending?.status==="resume"){
-   const assistant=addChatMessage("assistant","",{streaming:true});
+   const assistant=activityTarget||addChatMessage("assistant","",{streaming:true});
    if(pending.imageAttached){assistant._status.textContent="AVBRUTEN BILDANALYS · KRÄVER SKÄRMBILD";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Den tidigare körningen avbröts. Skärmbilden lagras inte i chatthistoriken. Bifoga samma bild igen och skicka samma fråga för att återuppta säkert.";return;}
    assistant._status.textContent="AVBRUTEN KÖRNING · REDO ATT ÅTERUPPTA";assistant._status.dataset.tone="warning";
    const panel=document.createElement("div");panel.className="chat-recovery";
