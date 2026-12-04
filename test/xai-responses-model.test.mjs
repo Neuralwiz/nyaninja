@@ -59,6 +59,30 @@ test('xAI Responses adapter returns streamed final text and serializes tool outp
 });
 
 
+test('xAI Responses adapter classifies provider-incomplete streams as retryable', async () => {
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    fetchImpl: async () => sse({ type: 'response.incomplete', response: { status: 'incomplete' } })
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'Continue' }] }),
+    error => error.code === 'XAI_RESPONSE_INCOMPLETE' && error.retryable === true
+  );
+});
+
+test('xAI Responses adapter normalizes mid-stream transport failures for bounded retry', async () => {
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) { controller.error(new TypeError('socket reset')); }
+    }), { headers: { 'content-type': 'text/event-stream' } })
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'Continue' }] }),
+    error => error.code === 'XAI_NETWORK_ERROR' && error.retryable === true
+  );
+});
+
 test('xAI Responses adapter preserves screenshot images in function call outputs', async () => {
  let captured;
  const model=createXaiResponsesModel({
