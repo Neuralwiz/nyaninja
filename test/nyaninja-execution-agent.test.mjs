@@ -290,3 +290,13 @@ test('SovereignChess Browser Run helpers use the active CDP session and valid jo
   assert.match(agent, /async arrow function: async \(\) =>/);
   assert.match(agent, /Page\.captureScreenshot[\s\S]{0,140}sessionId: 'active'/);
 });
+
+
+test('Sovereign Browser Agent registration leaves worker-api module structurally complete', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(api, /name: 'sovereign_chess_start_match'/);
+  assert.match(api, /name: 'sovereign_chess_match_status'/);
+  assert.match(api, /name: 'sovereign_chess_stop_match'/);
+  assert.match(api, /export function publicRepairControlEnvironment/);
+  assert.doesNotMatch(api.slice(api.indexOf('export function publicRepairControlEnvironment')), /SOVEREIGN_JOB_ID_INVALID/);
+});
