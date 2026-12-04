@@ -189,11 +189,11 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
     async listRevisions({ limit = 100 } = {}) {
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) fail('PROJECT_WORKSPACE_REVISION_LIMIT_INVALID');
       const rows = storage.kv.list({ prefix: key('revision:') });
-      return [...rows.values()].sort((a, b) => b.seq - a.seq).slice(0, limit).reverse().map(clone);
+      return Array.from(rows, ([, row]) => row).sort((a, b) => b.seq - a.seq).slice(0, limit).reverse().map(clone);
     },
     async createExecutionSnapshot() {
       const rows = storage.kv.list({ prefix: key('file:') });
-      const files = [...rows.values()].filter(row => row && row.deleted !== true)
+      const files = Array.from(rows, ([, row]) => row).filter(row => row && row.deleted !== true)
         .map(row => ({ path: row.path, sha256: row.sha256, size: row.size, version: row.version, updatedAt: row.updatedAt }))
         .sort((a, b) => a.path.localeCompare(b.path));
       const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
