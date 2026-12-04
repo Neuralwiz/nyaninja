@@ -155,5 +155,6 @@ The existing Runner Bridge is now exposed through a standalone authenticated Clo
 - An expired lease or ambiguous execution is persisted as `unknown`; the scheduler will not blindly replay a possibly completed side effect.
 - Task outputs are bounded to 64 KiB and bound to a SHA-256 digest. The same per-project SQLite Durable Object can host task state through `createDurableObjectMissionTaskStore`; no second project store or job queue is introduced.
 - `createNyaNinjaRuntime` exposes the scheduler as an optional Operator capability through explicit task-store, authorization, executor and verifier adapters.
+- `RepairCoordinator` now owns the Durable Object task store and exposes scoped get/claim/settle RPCs; `createProjectNyaNinjaRuntime` connects the Operator to that same project store through a remote adapter.
 
 This is an executable orchestration core with a Durable Object storage adapter and deterministic tests. It is **not yet wired to a live Commander/Worker task dispatcher or a provisioned production runner**. The executor, authorization and independent verifier must be supplied by trusted runtime composition; the scheduler does not grant capabilities, execute arbitrary shell commands itself, promote code or deploy projects. See [Verified Mission Task Execution](docs/architecture/mission-task-execution.md).
