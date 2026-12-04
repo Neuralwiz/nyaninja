@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canonicalJson,createChangeCapsule,sha256,verifyChangeCapsule} from '../src/repair/change-capsule.mjs';
+import {CHANGE_CAPSULE_SCHEMA,CHANGE_CAPSULE_SCHEMA_V1,canonicalJson,createChangeCapsule,sha256,verifyChangeCapsule} from '../src/repair/change-capsule.mjs';
 const base=()=>({runId:'capsule-canonical-test',baseline:{sourceSha256:sha256('baseline'),files:[]},evaluator:{id:'frozen-evaluator',sha256:sha256('evaluator')}});
 test('canonical JSON is deterministic, sorted and normalizes negative zero',()=>{
  assert.equal(canonicalJson({z:1,a:{y:2,x:3},negativeZero:-0}), '{"a":{"x":3,"y":2},"negativeZero":0,"z":1}');
@@ -21,9 +21,22 @@ test('canonical JSON rejects values JSON serialization would silently omit or di
 test('capsule digest verifies canonical body and fails closed on tampering or malformed values',()=>{
  const capsule=createChangeCapsule(base());
  assert.equal(verifyChangeCapsule(capsule),true);
+ assert.equal(capsule.schema,CHANGE_CAPSULE_SCHEMA);
+ assert.equal(capsule.integrity.algorithm,'sha256');
+ assert.equal(capsule.verification.independent,false);
+ assert.equal(capsule.verification.status,'not_run');
+ assert.equal(capsule.lineage.attemptCount,0);
  assert.equal(verifyChangeCapsule({...capsule,runId:'tampered'}),false);
  assert.equal(verifyChangeCapsule({...capsule,schema:'nyaninja/change-capsule/v999'}),false);
  assert.equal(verifyChangeCapsule({...capsule,extra:undefined}),false);
  assert.equal(verifyChangeCapsule(null),false);
+ const legacyBody={
+  schema:CHANGE_CAPSULE_SCHEMA_V1,createdAt:'2026-12-04T00:00:00.000Z',runId:'legacy-v1',
+  repository:null,baseline:{sourceSha256:sha256('baseline'),files:[]},hypotheses:[],candidates:[],
+  evaluator:{id:'legacy',sha256:sha256('evaluator')},environment:{},decision:{status:'not_run'},
+  promotion:{status:'not_run'},rollback:{status:'not_run'},verificationLearning:{status:'not_run'}
+ };
+ const legacy={...legacyBody,capsuleSha256:sha256(canonicalJson(legacyBody))};
+ assert.equal(verifyChangeCapsule(legacy),true,'v1 capsules remain verifiable during migration');
  assert.throws(()=>createChangeCapsule({...base(),environment:{unsupported:undefined}}),/CHANGE_CAPSULE_CANONICAL_VALUE_INVALID/);
 });

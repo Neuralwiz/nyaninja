@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 
-export const CHANGE_CAPSULE_SCHEMA = 'nyaninja/change-capsule/v1';
+export const CHANGE_CAPSULE_SCHEMA_V1 = 'nyaninja/change-capsule/v1';
+export const CHANGE_CAPSULE_SCHEMA = 'nyaninja/change-capsule/v2';
 const SHA256 = /^[a-f0-9]{64}$/;
+const SOURCE_COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 /** Strict deterministic JSON for evidence digests; never silently omit or coerce values. */
 export function canonicalJson(value) {
@@ -19,8 +21,7 @@ export function canonicalJson(value) {
     try {
       if (Array.isArray(item)) {
         const keys = Reflect.ownKeys(item).filter(key => key !== 'length');
-        if (keys.some(key => typeof key !== 'string') ||
-            keys.length !== item.length ||
+        if (keys.some(key => typeof key !== 'string') || keys.length !== item.length ||
             keys.some((key, index) => key !== String(index))) {
           throw new Error('CHANGE_CAPSULE_CANONICAL_ARRAY_INVALID:' + path);
         }
@@ -55,7 +56,7 @@ export function canonicalJson(value) {
       seen.delete(item);
     }
   };
-  return encode(value, '$');
+  return encode(value, 'root');
 }
 
 export function sha256(value) {
@@ -63,34 +64,91 @@ export function sha256(value) {
 }
 
 export function createChangeCapsule(payload = {}) {
-  canonicalJson(payload);
   if (!payload.runId || !payload.baseline?.sourceSha256 || !SHA256.test(payload.baseline.sourceSha256)) {
     throw new Error('CHANGE_CAPSULE_BASELINE_INVALID');
   }
   if (!payload.evaluator?.sha256 || !SHA256.test(payload.evaluator.sha256)) {
     throw new Error('CHANGE_CAPSULE_EVALUATOR_INVALID');
   }
+  const sourceCommitSha = payload.sourceCommitSha ?? payload.identity?.sourceCommitSha ?? null;
+  if (sourceCommitSha !== null && (typeof sourceCommitSha !== 'string' || !SOURCE_COMMIT.test(sourceCommitSha))) {
+    throw new Error('CHANGE_CAPSULE_SOURCE_COMMIT_INVALID');
+  }
+  const workspaceRevision = payload.workspaceRevision ?? payload.identity?.workspaceRevision ?? null;
+  if (workspaceRevision !== null && (!Number.isSafeInteger(workspaceRevision) || workspaceRevision < 0)) {
+    throw new Error('CHANGE_CAPSULE_WORKSPACE_REVISION_INVALID');
+  }
   const body = {
     schema: CHANGE_CAPSULE_SCHEMA,
     createdAt: payload.createdAt ?? new Date().toISOString(),
     runId: payload.runId,
+    identity: {
+      projectId: payload.projectId ?? payload.identity?.projectId ?? null,
+      missionId: payload.missionId ?? payload.identity?.missionId ?? null,
+      repository: payload.repository ?? payload.identity?.repository ?? null,
+      sourceCommitSha,
+      workspaceRevision
+    },
     repository: payload.repository ?? null,
     baseline: structuredClone(payload.baseline),
     hypotheses: structuredClone(payload.hypotheses ?? []),
     candidates: structuredClone(payload.candidates ?? []),
     evaluator: structuredClone(payload.evaluator),
+    provenance: structuredClone(payload.provenance ?? {
+      producer: 'nyaninja/repair-agent',
+      version: null,
+      modelProvider: payload.modelProvider ?? null,
+      modelId: payload.modelId ?? null
+    }),
     environment: structuredClone(payload.environment ?? {}),
+    execution: structuredClone(payload.execution ?? {
+      status: (payload.candidates ?? []).some(candidate => candidate?.evaluation?.status === 'completed')
+        ? 'completed' : (payload.candidates?.length ? 'unknown' : 'not_run'),
+      executorId: payload.environment?.execution ?? null,
+      sandbox: payload.environment?.sandbox ?? null,
+      sourceSnapshotSha256: payload.baseline.sourceSha256
+    }),
+    verification: structuredClone(payload.verification ?? {
+      status: payload.decision?.status === 'candidate_selected_pending_review' ? 'candidate_evaluated'
+        : (payload.candidates ?? []).some(candidate => candidate?.evaluation?.status === 'completed') ? 'evaluated_no_candidate' : 'not_run',
+      evaluatorId: payload.evaluator.id,
+      evaluatorSha256: payload.evaluator.sha256,
+      independent: false,
+      verifierId: null,
+      evidence: (payload.candidates ?? []).map(candidate => ({
+        candidateId: candidate?.id ?? null,
+        status: candidate?.evaluation?.status ?? 'not_run',
+        exitCode: Number.isInteger(candidate?.evaluation?.exitCode) ? candidate.evaluation.exitCode : null,
+        testsPassed: candidate?.evaluation?.testsPassed === true,
+        evaluatorSha256: candidate?.evaluation?.evaluatorSha256 ?? null,
+        artifactDigest: candidate?.evaluation?.artifactDigest ?? null,
+        logsDigest: candidate?.evaluation?.logsDigest ?? null
+      }))
+    }),
+    lineage: structuredClone(payload.lineage ?? {
+      parentCapsuleSha256: null,
+      attemptCapsuleSha256: null,
+      repairLoopDigest: null,
+      attemptCount: 0
+    }),
     decision: structuredClone(payload.decision ?? { status: 'not_run' }),
     promotion: structuredClone(payload.promotion ?? { status: 'not_run' }),
     rollback: structuredClone(payload.rollback ?? { status: 'not_run' }),
-    verificationLearning: structuredClone(payload.verificationLearning ?? { status: 'not_run' })
+    verificationLearning: structuredClone(payload.verificationLearning ?? { status: 'not_run' }),
+    integrity: {
+      algorithm: 'sha256',
+      canonicalization: 'nyaninja/canonical-json/v1',
+      scope: 'all-capsule-fields-except-capsuleSha256'
+    }
   };
   return Object.freeze({ ...body, capsuleSha256: sha256(canonicalJson(body)) });
 }
 
+/** Digest integrity is not signer authenticity; signed proof bundles provide the detached signature layer. */
 export function verifyChangeCapsule(capsule) {
   try {
-    if (!capsule || Object.getPrototypeOf(capsule) !== Object.prototype || capsule.schema !== CHANGE_CAPSULE_SCHEMA) return false;
+    if (!capsule || Object.getPrototypeOf(capsule) !== Object.prototype ||
+        ![CHANGE_CAPSULE_SCHEMA_V1, CHANGE_CAPSULE_SCHEMA].includes(capsule.schema)) return false;
     const digest = Object.getOwnPropertyDescriptor(capsule, 'capsuleSha256');
     if (!digest || !Object.hasOwn(digest, 'value') || !digest.enumerable ||
         typeof digest.value !== 'string' || !SHA256.test(digest.value)) return false;
@@ -102,6 +160,11 @@ export function verifyChangeCapsule(capsule) {
       if (!descriptor || !Object.hasOwn(descriptor, 'value') || !descriptor.enumerable) return false;
       body[key] = descriptor.value;
     }
+    if (capsule.schema === CHANGE_CAPSULE_SCHEMA &&
+        (capsule.integrity?.algorithm !== 'sha256' ||
+         capsule.integrity?.canonicalization !== 'nyaninja/canonical-json/v1' ||
+         capsule.integrity?.scope !== 'all-capsule-fields-except-capsuleSha256' ||
+         !capsule.identity || !capsule.execution || !capsule.verification || !capsule.lineage)) return false;
     return sha256(canonicalJson(body)) === digest.value;
   } catch {
     return false;

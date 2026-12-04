@@ -108,7 +108,8 @@ function applyExactEdits(files, edits, policy) {
 export async function runRepairAgent({
   goal, projectRoot, inspectPaths, workspacePaths = inspectPaths, writablePaths,
   model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null,
-  onEvent = null
+  projectId = null, missionId = null, repository = null, sourceCommitSha = null, workspaceRevision = null,
+  agentVersion = null, onEvent = null
 } = {}) {
   if (typeof goal !== 'string' || !goal.trim() || !projectRoot || !Array.isArray(inspectPaths) ||
       !Array.isArray(workspacePaths) || !Array.isArray(writablePaths) ||
@@ -373,7 +374,19 @@ export async function runRepairAgent({
     emit({ type: 'repair.capsule_started' });
     const capsule = createChangeCapsule({
       runId: randomUUID(),
-      repository: null,
+      projectId,
+      missionId,
+      repository,
+      sourceCommitSha,
+      workspaceRevision,
+      modelProvider: model.provider ?? null,
+      modelId: model.model ?? null,
+      provenance: {
+        producer: 'nyaninja/repair-agent',
+        version: agentVersion,
+        modelProvider: model.provider ?? null,
+        modelId: model.model ?? null
+      },
       baseline: {
         sourceSha256: baselineDigest, status: 'captured',
         files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))
@@ -671,7 +684,14 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
   if (capsule) {
     capsule = createChangeCapsule({
       ...capsule,
-      environment: { ...capsule.environment, repairLoop: loopEvidence }
+      environment: { ...capsule.environment, repairLoop: loopEvidence },
+      lineage: {
+        ...(capsule.lineage ?? {}),
+        parentCapsuleSha256: baseCapsuleSha256,
+        attemptCapsuleSha256: baseCapsuleSha256,
+        repairLoopDigest: sha256(canonicalJson(loopEvidence)),
+        attemptCount: attempts.length
+      }
     });
   }
 

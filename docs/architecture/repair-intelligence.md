@@ -453,3 +453,17 @@ Repair Intelligence v1 is complete only when:
 10. A full model-generated repair proof runs against the current main SHA, with separate verifier and CAS/rollback evidence.
 
 **Recommended immediate order from the current main: finish Slice D with compatibility-aware retrieval and memory ablation → implement bounded executable experiments (Slice E) → build the Repair Gauntlet (Slice F).** Candidate selection, episodes, fingerprints and the first retrieval integration are already in source; their newest regression tests still need CI confirmation.
+
+
+## Change Capsule v2 — explicit identity, execution and verification boundaries
+
+The active writer now emits `nyaninja/change-capsule/v2`. It retains the v1 evidence fields and adds:
+
+- `identity`: project, mission, repository, source commit and workspace revision when known.
+- `provenance`: producer and model identity, without treating model-authored claims as proof.
+- `execution`: executor, sandbox reference, source snapshot digest and an explicit `not_run/unknown/completed` state.
+- `verification`: pinned evaluator identity, candidate evidence references and an explicit independent-verifier flag. A candidate passing its evaluator is `candidate_evaluated`, not independently verified.
+- `lineage`: parent/attempt capsule references, repair-loop digest and attempt count.
+- `integrity`: canonicalization and digest-scope declaration.
+
+The v2 digest covers every field except `capsuleSha256`. Canonical serialization rejects non-JSON values, accessors, sparse arrays, custom prototypes, cycles and non-finite numbers. The verifier remains backward-compatible with v1 capsules. SHA-256 provides integrity, not signer identity: detached authenticity is provided by the existing signed proof-bundle format and must not be inferred from a capsule digest alone.
