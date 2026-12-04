@@ -760,6 +760,177 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
   return messages.slice(-boundedLimit);
 }
 
+const CHAT_AGENT_ACTIVITY_TYPES = new Set([
+  'agent.step_started', 'agent.model_started', 'agent.model_completed', 'agent.model_retry',
+  'agent.model_failed', 'agent.answer_repair_started', 'agent.answer_repair_completed',
+  'agent.answer_repair_unavailable', 'agent.answer_ready', 'agent.tool_started',
+  'agent.tool_blocked', 'agent.tool_reused', 'agent.tool_completed', 'agent.tool_failed',
+  'agent.cancelled', 'agent.run_budget_exhausted',
+  'workspace.snapshot_started', 'workspace.snapshot_ready', 'workspace.snapshot_unknown',
+  'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
+  'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
+  'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
+  'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
+  'build.plan_ready', 'build.command_started', 'build.command_completed', 'build.plan_started',
+  'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
+  'build.artifact_preview_completed', 'build.project_build_completed',
+  'build.browser_started', 'build.browser_completed'
+]);
+
+function safeChatActivityText(value, maxLength = 180) {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return text ? text.slice(0, maxLength) : null;
+}
+
+function chatAgentActivityFromEvent(event) {
+  const type = event?.type;
+  if (!CHAT_AGENT_ACTIVITY_TYPES.has(type)) return null;
+  const safeToolNames = (Array.isArray(event.toolNames) ? event.toolNames : [])
+    .map(value => safeChatActivityText(value, 80))
+    .filter(value => value && /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value))
+    .slice(0, 4);
+  const requestedToolName = safeChatActivityText(event.name ?? event.toolName, 80);
+  const toolName = requestedToolName && /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(requestedToolName)
+    ? requestedToolName : safeToolNames[0] ?? null;
+  const toolPurpose = safeChatActivityText(event.toolPurpose, 180);
+  const stageCandidate = safeChatActivityText(event.stage, 48);
+  const stage = stageCandidate && /^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/.test(stageCandidate)
+    ? stageCandidate : null;
+  const details = {};
+  const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
+    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount'];
+  for (const key of numericFields) if (Number.isSafeInteger(event[key])) details[key] = event[key];
+  if (toolName) details.toolName = toolName;
+  if (safeToolNames.length) details.toolNames = safeToolNames;
+  if (toolPurpose) details.toolPurpose = toolPurpose;
+  if (typeof event.path === 'string' && isProjectWorkspacePath(event.path)) details.path = event.path.slice(0, 240);
+  const provider = safeChatActivityText(event.provider, 48);
+  const model = safeChatActivityText(event.model, 80);
+  const status = safeChatActivityText(event.status, 64);
+  const reason = typeof event.reason === 'string' && /^[A-Z0-9_.:-]{1,100}$/.test(event.reason)
+    ? event.reason : null;
+  if (provider) details.provider = provider;
+  if (model) details.model = model;
+  if (status) details.status = status;
+  if (stage) details.stage = stage;
+  if (reason) details.reason = reason;
+  if (typeof event.exitCode === 'number' && Number.isSafeInteger(event.exitCode)) {
+    if (typeof event.stdout === 'string') details.stdoutBytes = event.stdout.length;
+    if (typeof event.stderr === 'string') details.stderrBytes = event.stderr.length;
+    if (event.outputTruncated === true) details.outputTruncated = true;
+  }
+  if (typeof event.artifactDigest === 'string' && /^[a-f0-9]{64}$/.test(event.artifactDigest)) {
+    details.artifactDigest = event.artifactDigest;
+  }
+  if (typeof event.browserStatus === 'string') details.browserStatus = safeChatActivityText(event.browserStatus, 48);
+
+  let label = 'Agentaktivitet';
+  let tone = 'working';
+  switch (type) {
+    case 'agent.step_started': label = 'Agenten planerar nästa steg'; break;
+    case 'agent.model_started': label = 'Grok analyserar nästa steg'; break;
+    case 'agent.model_completed':
+      label = safeToolNames.length
+        ? 'Analys klar · nästa verktyg: ' + safeToolNames.join(', ')
+        : 'Modellsvar mottaget · kontrollerar resultatet';
+      break;
+    case 'agent.model_retry': label = 'Modellanslutningen tillfälligt avbruten · försöker igen'; tone = 'warning'; break;
+    case 'agent.model_failed': label = 'Modellanropet misslyckades'; tone = 'error'; break;
+    case 'agent.answer_repair_started': label = 'Kontrollerar svaret mot utförda åtgärder'; tone = 'warning'; break;
+    case 'agent.answer_repair_completed': label = 'Svarskontrollen är klar'; tone = 'success'; break;
+    case 'agent.answer_repair_unavailable': label = 'Svarskontrollen kunde inte slutföras'; tone = 'warning'; break;
+    case 'agent.answer_ready': label = 'Agenten har ett svar att lämna'; tone = 'success'; break;
+    case 'agent.tool_started': label = 'Startar verktyg' + (toolName ? ': ' + toolName : ''); break;
+    case 'agent.tool_blocked': label = 'Verktyget stoppades' + (toolName ? ': ' + toolName : ''); tone = 'warning'; break;
+    case 'agent.tool_reused': label = 'Återanvänder tidigare kvitterat resultat' + (toolName ? ': ' + toolName : ''); tone = 'success'; break;
+    case 'agent.tool_completed': label = 'Verktyg slutfört' + (toolName ? ': ' + toolName : ''); tone = 'success'; break;
+    case 'agent.tool_failed': label = 'Verktyget misslyckades' + (toolName ? ': ' + toolName : ''); tone = 'error'; break;
+    case 'agent.cancelled': label = 'Agentkörningen avbröts'; tone = 'warning'; break;
+    case 'agent.run_budget_exhausted': label = 'Körningens tidsbudget tog slut'; tone = 'warning'; break;
+    case 'workspace.snapshot_started': label = 'Läser projektets frysta revision'; break;
+    case 'workspace.snapshot_ready': label = 'Projektets arbetsyta är inläst'; tone = 'success'; break;
+    case 'workspace.snapshot_unknown': label = 'Projektets arbetsyterevision kunde inte bekräftas'; tone = 'warning'; break;
+    case 'workspace.sync_started': label = 'Synkar tillåtna ändringar till projektet'; break;
+    case 'workspace.sync_completed': label = 'Ändringar synkade till projektet'; tone = 'success'; break;
+    case 'workspace.write_started': label = 'Skriver projektfil'; break;
+    case 'workspace.write_completed': label = 'Projektfil sparad'; tone = 'success'; break;
+    case 'workspace.append_started': label = 'Uppdaterar projektfil'; break;
+    case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;
+    case 'execution.terminal_started': label = 'Kör kommando i isolerad Linux-miljö'; break;
+    case 'execution.terminal_output':
+    case 'execution.terminal_completed':
+      label = 'Linux-steget avslutat' + (Number.isSafeInteger(event.exitCode) ? ' · exit ' + event.exitCode : '');
+      tone = event.exitCode === 0 ? 'success' : 'error';
+      break;
+    case 'execution.browser_started': label = 'Öppnar projektet i Browser Run'; break;
+    case 'execution.browser_completed': label = 'Browser Run-inspektionen avslutad'; tone = event.status === 'inspected' ? 'success' : 'warning'; break;
+    case 'browser.handoff': label = 'Webbagenten tog över webbläsarsessionen'; break;
+    case 'build.plan_ready': label = 'Byggplan klar'; tone = 'success'; break;
+    case 'build.plan_started': label = 'Bygger projektets frysta arbetsyterevision'; break;
+    case 'build.command_started': label = 'Startar byggsteg' + (stage ? ': ' + stage : ''); break;
+    case 'build.command_completed':
+      label = 'Byggsteg avslutat' + (stage ? ': ' + stage : '');
+      tone = event.status === 'passed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
+      break;
+    case 'build.plan_completed':
+      label = event.status === 'commands_passed' ? 'Build och workspace-kontroll klara' : 'Byggresultatet är inte fullständigt verifierat';
+      tone = event.status === 'commands_passed' && event.workspaceIntegrityStatus === 'verified' ? 'success' : 'warning';
+      break;
+    case 'build.artifact_capture_started': label = 'Sparar kompilerade build-artifacts'; break;
+    case 'build.artifact_capture_completed':
+      label = event.status === 'captured' ? 'Build-artifacts sparade och hashkontrollerade' : 'Build-artifacts kunde inte fångas';
+      tone = event.status === 'captured' ? 'success' : 'warning';
+      break;
+    case 'build.artifact_preview_completed':
+      label = event.status === 'available' ? 'Signerad artifact-preview skapad' : 'Signerad artifact-preview saknas';
+      tone = event.status === 'available' ? 'success' : 'warning';
+      break;
+    case 'build.project_build_completed':
+      label = event.browserStatus === 'inspected' ? 'Build → artifact → Browser Run inspekterad' : 'Projektbyggningen avslutades med ofullständiga verifieringssteg';
+      tone = event.buildStatus === 'failed' || event.browserStatus === 'failed' ? 'error' : event.browserStatus === 'inspected' ? 'success' : 'warning';
+      break;
+    case 'build.browser_started': label = 'Öppnar kompilerad artifact i Browser Run'; break;
+    case 'build.browser_completed': label = 'Browser Run-inspektionen av kompilerad artifact avslutad'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
+  }
+  return { activityType: type, label: label.slice(0, 220), tone, details };
+}
+
+/** A bounded, owner-scoped replay of sanitized run activity; raw events are never returned. */
+export function projectChatActivityFromEvents(events, limit = 120, filter = {}) {
+  const projected = [];
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event?.type !== 'mission.agent_activity') continue;
+    const payload = event.payload ?? {};
+    if (typeof filter.runId === 'string' && payload.runId !== filter.runId) continue;
+    if (typeof filter.attemptId === 'string' && payload.attemptId !== filter.attemptId) continue;
+    for (const item of Array.isArray(payload.items) ? payload.items : []) {
+      if (!Number.isSafeInteger(item?.index) || typeof item?.activityType !== 'string' ||
+          !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
+      const details = {};
+      for (const key of ['step', 'toolName', 'toolNames', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
+        'reason', 'fileCount', 'revision', 'exitCode', 'sourceMutationCount', 'stdoutBytes',
+        'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
+        'canvasCount', 'artifactDigest', 'browserStatus']) {
+        const value = item.details?.[key];
+        if (typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value)) {
+          details[key] = typeof value === 'string' ? value.slice(0, key === 'toolPurpose' ? 180 : 120) : value;
+        }
+      }
+      projected.push({
+        id: String(event.eventId ?? 'activity-' + String(event.seq ?? projected.length)) + ':' + item.index,
+        kind: item.activityType,
+        tone: ['success', 'warning', 'error'].includes(item.tone) ? item.tone : 'working',
+        label: item.label.slice(0, 220),
+        occurredAt: event.occurredAt ?? null,
+        details
+      });
+    }
+  }
+  const boundedLimit = Number.isSafeInteger(limit) ? Math.max(1, Math.min(160, limit)) : 120;
+  return projected.slice(-boundedLimit);
+}
+
 async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, hasImage = false }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
@@ -806,12 +977,12 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     resumed: recovery.status === 'resume'
   };
 }
-async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload }) {
+async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
   return projectCoordinator.appendMissionEvent({
     projectId, missionId, type,
     actor: { kind: 'operator', id: 'studio-chat' },
     correlationId: missionId, causationId: runId,
-    idempotencyKey: type + ':' + runId + ':' + attemptId, payload
+    idempotencyKey: idempotencyKey ?? type + ':' + runId + ':' + attemptId, payload
   });
 }
 
@@ -824,7 +995,7 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal, executionKey, requestUrl }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId;
@@ -853,17 +1024,69 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         payload: { runId, attemptId }
       });
       missionRunStarted = true;
-      emit({ type: 'mission.agent_run_started', missionId, runId });
+      liveEmit({ type: 'mission.agent_run_started', missionId, runId });
     } catch (error) {
-      emit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
+      liveEmit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
     }
   }
   if (projectCoordinator && missionId && !missionRunStarted) {
     // No project tools may run until the logical run identity is durable.
     throw new Error('MISSION_RUN_START_NOT_PERSISTED');
   }
-  if (missionId) emit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
-  if (missionContext?.resumed) emit({ type: 'mission.agent_run_resumed', missionId, runId });
+  if (missionId) liveEmit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
+  if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId });
+  const MAX_CHAT_AGENT_ACTIVITY = 128;
+  const CHAT_AGENT_ACTIVITY_BATCH_SIZE = 4;
+  let activityIndex = 0;
+  let activityPersistedCount = 0;
+  let activityDropped = 0;
+  let activityPersistError = null;
+  let activityCaptureOpen = true;
+  const activityBuffer = [];
+  let activityWriteTail = Promise.resolve();
+  const flushAgentActivity = () => {
+    if (!projectCoordinator || !missionId || !missionRunStarted || !activityBuffer.length) return activityWriteTail;
+    if (activityPersistError) {
+      activityDropped += activityBuffer.length;
+      activityBuffer.length = 0;
+      return activityWriteTail;
+    }
+    const items = activityBuffer.splice(0, CHAT_AGENT_ACTIVITY_BATCH_SIZE);
+    const firstActivityIndex = items[0].index;
+    const lastActivityIndex = items.at(-1).index;
+    activityWriteTail = activityWriteTail.then(async () => {
+      if (activityPersistError) {
+        activityDropped += items.length;
+        return;
+      }
+      try {
+        await appendChatMissionEvent(projectCoordinator, {
+          projectId, missionId, runId, attemptId, type: 'mission.agent_activity',
+          idempotencyKey: 'mission.agent_activity:' + runId + ':' + attemptId + ':' + firstActivityIndex + '-' + lastActivityIndex,
+          payload: { runId, attemptId, firstActivityIndex, lastActivityIndex, items }
+        });
+        activityPersistedCount = lastActivityIndex;
+      } catch (error) {
+        activityPersistError = String(error?.message ?? 'MISSION_ACTIVITY_PERSIST_FAILED').slice(0, 120);
+        activityDropped += items.length;
+      }
+    });
+    return activityWriteTail;
+  };
+  const emit = event => {
+    try { liveEmit(event); } catch {}
+    if (!activityCaptureOpen) return;
+    const activity = chatAgentActivityFromEvent(event);
+    if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
+    if (activityPersistError || activityIndex >= MAX_CHAT_AGENT_ACTIVITY) {
+      activityDropped += 1;
+      return;
+    }
+    activityIndex += 1;
+    activityBuffer.push({ index: activityIndex, ...activity });
+    if (activityBuffer.length >= CHAT_AGENT_ACTIVITY_BATCH_SIZE) void flushAgentActivity();
+  };
+
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
   const runtime = durableProjectReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId })
@@ -1633,7 +1856,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       ]
     }] : [])
   ];
-  const result = await runtime.runAgent({
+  let result;
+  try {
+    result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
     toolCapabilities: [
@@ -1659,6 +1884,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     policy: chatAgentPolicy(),
     onEvent: emit, signal
   });
+  } finally {
+    await flushAgentActivity();
+    await activityWriteTail;
+    if (activityPersistError) {
+      liveEmit({ type: 'mission.activity_persist_failed', reason: activityPersistError });
+    }
+    activityCaptureOpen = false;
+  }
+  if (activityDropped > 0) {
+    liveEmit({ type: 'mission.activity_truncated', dropped: activityDropped });
+  }
   let missionRunPersisted = false;
   if (projectCoordinator && missionId && missionRunStarted) {
     try {
@@ -1706,6 +1942,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     missionId,
     missionResponsePersisted,
     missionRunPersisted,
+    activityPersistenceStatus: !projectCoordinator || !missionRunStarted ? 'ephemeral'
+      : activityPersistError ? 'partial' : activityDropped > 0 ? 'truncated' : 'durable',
+    activityPersistedCount,
+    activityTruncated: activityDropped > 0,
     projectId,
     workspaceRevision: workspaceSnapshot?.revision ?? null,
     hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true
@@ -1980,7 +2220,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
@@ -2246,6 +2486,14 @@ export async function handleRepairControlRequest(request, env) {
         return response(503, { ok: false, error: 'CHAT_HISTORY_UNAVAILABLE' });
       }
       const messages = projectChatMessagesFromEvents(events);
+      const latestRunStart = [...events].reverse().find(item => item?.type === 'mission.agent_run_started') ?? null;
+      const latestRunPayload = latestRunStart?.payload ?? {};
+      const activity = typeof latestRunPayload.runId === 'string'
+        ? projectChatActivityFromEvents(events, 120, {
+          runId: latestRunPayload.runId,
+          attemptId: typeof latestRunPayload.attemptId === 'string' ? latestRunPayload.attemptId : undefined
+        })
+        : [];
       const latestUser = [...messages].reverse().find(item => item.role === 'user') ?? null;
       const recovery = latestUser ? resolveChatMissionRecovery(events, latestUser.content) : { status: 'fresh' };
       const pendingRun = recovery.status === 'resume'
@@ -2255,6 +2503,7 @@ export async function handleRepairControlRequest(request, env) {
         ok: true,
         mission: { missionId: mission.missionId, state: mission.state, updatedAt: mission.updatedAt ?? null },
         messages,
+        activity,
         pendingRun
       });
     }

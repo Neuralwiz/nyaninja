@@ -4,6 +4,12 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
+const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
+  'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
+  'sourceMutationCount', 'errorCount', 'canvasCount', 'toolName', 'toolNames', 'toolPurpose',
+  'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
+  'outputTruncated', 'artifactDigest', 'browserStatus', 'path'
+]);
 
 export const MISSION_STATES = Object.freeze([
   'accepted', 'understanding', 'planned', 'executing', 'verifying',
@@ -18,7 +24,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -230,12 +236,73 @@ export function reduceMission(current, event) {
       break;
     case 'mission.agent_run_started': {
       const runId = requirePayloadString(payload, 'runId', 160);
+      const attemptId = payload.attemptId == null ? null : requirePayloadString(payload, 'attemptId', 160);
       agentRunCount += 1;
-      lastAgentRun = { runId, status: 'running', receiptCount: 0, receiptDigest: null };
+      lastAgentRun = {
+        runId, status: 'running', receiptCount: 0, receiptDigest: null,
+        ...(attemptId ? { attemptId, activityCount: 0 } : {})
+      };
+      break;
+    }
+    case 'mission.agent_activity': {
+      const runId = requirePayloadString(payload, 'runId', 160);
+      const attemptId = requirePayloadString(payload, 'attemptId', 160);
+      if (!lastAgentRun || lastAgentRun.status !== 'running' ||
+          lastAgentRun.runId !== runId || lastAgentRun.attemptId !== attemptId) {
+        fail('MISSION_ACTIVITY_RUN_MISMATCH');
+      }
+      if (!Array.isArray(payload.items) || payload.items.length < 1 || payload.items.length > 4 ||
+          !Number.isSafeInteger(payload.firstActivityIndex) || !Number.isSafeInteger(payload.lastActivityIndex)) {
+        fail('MISSION_ACTIVITY_BATCH_INVALID');
+      }
+      const previousIndex = lastAgentRun.activityCount ?? 0;
+      if (payload.firstActivityIndex !== previousIndex + 1 ||
+          payload.lastActivityIndex !== payload.firstActivityIndex + payload.items.length - 1) {
+        fail('MISSION_ACTIVITY_SEQUENCE_INVALID');
+      }
+      for (let index = 0; index < payload.items.length; index += 1) {
+        const item = payload.items[index];
+        const details = item?.details ?? {};
+        if (!isRecord(item) || item.index !== payload.firstActivityIndex + index ||
+            typeof item.activityType !== 'string' ||
+            !/^(?:agent|workspace|execution|build|browser)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
+            typeof item.label !== 'string' || !item.label.trim() || item.label.length > 220 ||
+            /[\u0000-\u001f\u007f]/.test(item.label) ||
+            !['working', 'success', 'warning', 'error'].includes(item.tone) ||
+            !isRecord(details)) {
+          fail('MISSION_ACTIVITY_ITEM_INVALID');
+        }
+        for (const [key, value] of Object.entries(details)) {
+          if (!MISSION_ACTIVITY_DETAIL_KEYS.has(key)) fail('MISSION_ACTIVITY_DETAIL_UNSUPPORTED');
+          if (key === 'toolNames') {
+            if (!Array.isArray(value) || value.length > 4 ||
+                value.some(name => typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(name))) {
+              fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            }
+          } else if (typeof value === 'string') {
+            if (value.length > (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120) ||
+                /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'artifactDigest' && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'toolName' && !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'path' && (value.startsWith('/') || value.includes('\\') ||
+                value.split('/').some(part => !part || part === '.' || part === '..'))) {
+              fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            }
+          } else if (typeof value === 'number') {
+            if (!Number.isSafeInteger(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          } else if (typeof value !== 'boolean') {
+            fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          }
+        }
+      }
+      lastAgentRun = { ...lastAgentRun, activityCount: payload.lastActivityIndex };
       break;
     }
     case 'mission.agent_run_completed': {
       const runId = requirePayloadString(payload, 'runId', 160);
+      const attemptId = payload.attemptId == null ? lastAgentRun?.attemptId ?? null
+        : requirePayloadString(payload, 'attemptId', 160);
       const status = requirePayloadString(payload, 'status', 64);
       if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked', 'failed', 'cancelled'].includes(status)) {
         fail('MISSION_AGENT_RUN_STATUS_INVALID');
@@ -246,7 +313,15 @@ export function reduceMission(current, event) {
       if (typeof payload.receiptDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.receiptDigest)) {
         fail('MISSION_AGENT_RUN_RECEIPT_DIGEST_INVALID');
       }
-      lastAgentRun = { runId, status, receiptCount: payload.receiptCount, receiptDigest: payload.receiptDigest };
+      if (lastAgentRun && (lastAgentRun.runId !== runId ||
+          (lastAgentRun.attemptId && lastAgentRun.attemptId !== attemptId))) {
+        fail('MISSION_AGENT_RUN_ATTEMPT_MISMATCH');
+      }
+      lastAgentRun = {
+        runId, status, receiptCount: payload.receiptCount, receiptDigest: payload.receiptDigest,
+        ...(attemptId ? { attemptId } : {}),
+        ...(Number.isSafeInteger(lastAgentRun?.activityCount) ? { activityCount: lastAgentRun.activityCount } : {})
+      };
       break;
     }
     case 'mission.checkpoint_saved':

@@ -225,6 +225,58 @@ test('chat agent run lifecycle is recorded without pretending the mission was ex
   });
 });
 
+test('durable agent activity is ordered, attempt-bound and does not advance mission state', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'chat-run-44', attemptId: 'attempt-44' });
+  const stateBeforeActivity = m.state;
+  m = apply(m, 'mission.agent_activity', {
+    runId: 'chat-run-44',
+    attemptId: 'attempt-44',
+    firstActivityIndex: 1,
+    lastActivityIndex: 2,
+    items: [
+      { index: 1, activityType: 'agent.model_started', label: 'Grok analyserar nästa steg', tone: 'working', details: { step: 1 } },
+      { index: 2, activityType: 'agent.tool_started', label: 'Startar verktyg: search_web', tone: 'working', details: { toolName: 'search_web' } }
+    ]
+  });
+  assert.equal(m.state, stateBeforeActivity);
+  assert.equal(m.lastAgentRun.activityCount, 2);
+  assert.equal(m.version, 4);
+
+  m = apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-44', attemptId: 'attempt-44', status: 'completed',
+    receiptCount: 1, receiptDigest: 'a'.repeat(64)
+  });
+  assert.equal(m.lastAgentRun.activityCount, 2);
+  assert.equal(m.lastAgentRun.attemptId, 'attempt-44');
+});
+
+test('agent activity rejects an old attempt, sequence gaps and writes after completion', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'chat-run-45', attemptId: 'attempt-current' });
+  const batch = {
+    runId: 'chat-run-45', firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{ index: 1, activityType: 'agent.step_started', label: 'Nästa steg', tone: 'working', details: {} }]
+  };
+  assert.throws(() => apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-old' }), /MISSION_ACTIVITY_RUN_MISMATCH/);
+  assert.throws(() => apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-current', firstActivityIndex: 2, lastActivityIndex: 2 }), /MISSION_ACTIVITY_SEQUENCE_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    ...batch, attemptId: 'attempt-current',
+    items: [{ index: 1, activityType: 'execution.terminal_output', label: 'Command finished', tone: 'success', details: { stdout: 'secret terminal output' } }]
+  }), /MISSION_ACTIVITY_DETAIL_UNSUPPORTED/);
+  m = apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-current' });
+  m = apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-45', attemptId: 'attempt-current', status: 'completed',
+    receiptCount: 0, receiptDigest: 'b'.repeat(64)
+  });
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    ...batch, attemptId: 'attempt-current', firstActivityIndex: 2, lastActivityIndex: 2,
+    items: [{ index: 2, activityType: 'agent.step_started', label: 'Late event', tone: 'working', details: {} }]
+  }), /MISSION_ACTIVITY_RUN_MISMATCH/);
+});
+
 test('agent run completion rejects invalid receipt evidence and unrecognized status', () => {
   const m = apply(apply(start(), 'mission.understanding_started'), 'mission.agent_run_started', { runId: 'chat-run-43' });
   assert.throws(() => apply(m, 'mission.agent_run_completed', {

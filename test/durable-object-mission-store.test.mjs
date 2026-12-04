@@ -93,6 +93,47 @@ test('unknown missions and cross-project reads never leak mission data', async (
   assert.deepEqual(await store.listEvents({ projectId: 'project-2', missionId: 'mission-1' }), []);
 });
 
+test('mission store journals idempotent agent activity batches without advancing mission state', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage() });
+  await store.append(command());
+  await store.append(command({
+    type: 'mission.understanding_started',
+    idempotencyKey: 'understanding-1',
+    payload: {}
+  }));
+  await store.append(command({
+    type: 'mission.agent_run_started',
+    idempotencyKey: 'run-start-1',
+    payload: { runId: 'chat-run-1', attemptId: 'attempt-1' }
+  }));
+  const activityCommand = command({
+    type: 'mission.agent_activity',
+    idempotencyKey: 'activity:chat-run-1:attempt-1:1-2',
+    payload: {
+      runId: 'chat-run-1',
+      attemptId: 'attempt-1',
+      firstActivityIndex: 1,
+      lastActivityIndex: 2,
+      items: [
+        { index: 1, activityType: 'agent.model_started', label: 'Grok analyserar', tone: 'working', details: { step: 1 } },
+        { index: 2, activityType: 'agent.tool_started', label: 'Startar search_web', tone: 'working', details: { toolName: 'search_web' } }
+      ]
+    }
+  });
+  const first = await store.append(activityCommand);
+  assert.equal(first.created, true);
+  assert.equal(first.event.seq, 4);
+  assert.equal(first.mission.state, 'understanding');
+  assert.equal(first.mission.lastAgentRun.activityCount, 2);
+
+  const replay = await store.append(activityCommand);
+  assert.equal(replay.created, false);
+  assert.equal(replay.event.eventId, first.event.eventId);
+  const events = await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(events.length, 4);
+  assert.equal(events[3].type, 'mission.agent_activity');
+});
+
 test('reducer failure rolls back the event, projection and idempotency write together', async () => {
   const store = createDurableObjectMissionStore({ storage: fakeStorage() });
   await store.append(command());
