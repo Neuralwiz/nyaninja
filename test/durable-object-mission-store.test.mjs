@@ -93,6 +93,54 @@ test('unknown missions and cross-project reads never leak mission data', async (
   assert.deepEqual(await store.listEvents({ projectId: 'project-2', missionId: 'mission-1' }), []);
 });
 
+test('project mission index restores recent conversations in recency order and remains project-scoped', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage() });
+  const create = (projectId, missionId, occurredAt) => store.append(command({
+    projectId, missionId, occurredAt,
+    idempotencyKey: 'accepted-' + missionId,
+    payload: { goal: 'Initial goal for ' + missionId }
+  }));
+  await create('project-1', 'mission-old', '2026-12-01T10:00:00.000Z');
+  await store.append(command({
+    missionId: 'mission-old', type: 'mission.message_received',
+    idempotencyKey: 'message-old-2', occurredAt: '2026-12-01T11:00:00.000Z',
+    payload: { message: 'Continue the old project.' }
+  }));
+  await store.append(command({
+    missionId: 'mission-old', type: 'mission.assistant_response',
+    idempotencyKey: 'response-old-2', occurredAt: '2026-12-01T11:01:00.000Z',
+    payload: { message: 'The old project is saved.', status: 'completed' }
+  }));
+  await create('project-1', 'mission-new', '2026-12-03T10:00:00.000Z');
+  await create('project-2', 'foreign-mission', '2026-12-04T10:00:00.000Z');
+
+  const recent = await store.listRecentMissions({ projectId: 'project-1', limit: 5 });
+  assert.deepEqual(recent.map(item => item.missionId), ['mission-new', 'mission-old']);
+  assert.equal(recent[1].goal, 'Initial goal for mission-old');
+  assert.equal(recent[1].messageCount, 1);
+  assert.equal(recent[1].responseCount, 1);
+  assert.deepEqual((await store.listRecentMissions({
+    projectId: 'project-1', limit: 5, excludeMissionId: 'mission-new'
+  })).map(item => item.missionId), ['mission-old']);
+  assert.deepEqual(await store.listRecentMissions({ projectId: 'project-2' }).then(items => items.map(item => item.missionId)), ['foreign-mission']);
+  await assert.rejects(() => store.listRecentMissions({ projectId: 'project-1', limit: 31 }), /MISSION_LIST_LIMIT_INVALID/);
+});
+
+test('mission event reads can request a bounded latest window in journal order', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage() });
+  await store.append(command());
+  for (let seq = 2; seq <= 6; seq += 1) {
+    await store.append(command({
+      type: 'mission.message_received',
+      idempotencyKey: 'message-' + seq,
+      payload: { message: 'Message ' + seq }
+    }));
+  }
+  const events = await store.listEvents({ projectId: 'project-1', missionId: 'mission-1', limit: 3 });
+  assert.deepEqual(events.map(event => event.seq), [4, 5, 6]);
+  await assert.rejects(() => store.listEvents({ projectId: 'project-1', missionId: 'mission-1', limit: 501 }), /MISSION_EVENT_LIMIT_INVALID/);
+});
+
 test('mission store journals idempotent agent activity batches without advancing mission state', async () => {
   const store = createDurableObjectMissionStore({ storage: fakeStorage() });
   await store.append(command());
