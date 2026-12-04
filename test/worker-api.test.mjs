@@ -652,16 +652,21 @@ test('first durable chat turn creates and starts a Mission in the existing proje
     const stream = await result.text();
     const events = missionEvents.filter(item => item.kind === 'append').map(item => item.command);
     assert.deepEqual(events.map(item => item.type), [
-      'mission.accepted', 'mission.understanding_started', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.assistant_response'
+      'mission.accepted', 'mission.understanding_started', 'mission.agent_run_started',
+      'mission.agent_activity', 'mission.agent_run_completed', 'mission.assistant_response'
     ]);
     assert.ok(events.every(item => item.missionId === missionId));
     assert.equal(events[0].payload.goal, 'Create an original dark fantasy game prototype.');
     assert.equal(events[0].actor.id, 'studio-chat');
     assert.equal(events[2].payload.runId, events[3].payload.runId);
-    assert.equal(events[3].payload.status, 'completed');
-    assert.equal(events[4].payload.runId, events[4].causationId);
+    assert.equal(events[3].payload.attemptId, events[2].payload.attemptId);
+    assert.equal(events[3].payload.firstActivityIndex, 1);
+    assert.equal(events[3].payload.lastActivityIndex, events[3].payload.items.length);
+    assert.equal(events[4].payload.runId, events[2].payload.runId);
     assert.equal(events[4].payload.status, 'completed');
-    assert.match(events[4].payload.message, /first playable slice/);
+    assert.equal(events[5].payload.runId, events[5].causationId);
+    assert.equal(events[5].payload.status, 'completed');
+    assert.match(events[5].payload.message, /first playable slice/);
     assert.match(stream, new RegExp('"missionId":"' + missionId + '"'));
     assert.match(stream, /"missionResponsePersisted":true/);
     assert.match(stream, /"status":"completed"/);
