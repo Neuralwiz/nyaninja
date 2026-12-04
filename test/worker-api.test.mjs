@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -50,6 +50,13 @@ const request = (path, { method = 'POST', token, identityHeader, identity, body,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   });
 const parsed = async response => ({ status: response.status, body: await response.json() });
+test('chat agent allows a bounded model window for long-form project generation', () => {
+  const policy = chatAgentPolicy();
+  assert.equal(policy.modelTimeoutMs, 120_000);
+  assert.equal(policy.maxRunMs, 600_000);
+  assert.equal(policy.maxModelRetries, 2);
+});
+
 test('chat answer policy accepts only project-file claims backed by successful matching receipts', async () => {
   const policy = chatAnswerPolicy();
   const writeReceipt = {
