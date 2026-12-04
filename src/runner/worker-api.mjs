@@ -7,6 +7,7 @@ import { runPolicy } from '../core/agent-loop.mjs';
 import { isProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
+import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -515,12 +516,13 @@ function chatEvent(controller, type, data, sequence) {
     'id: ' + sequence + '\nevent: ' + type + '\ndata: ' + JSON.stringify(data) + '\n\n'
   ));
 }
-function chatSseResponse(stream) {
+function chatSseResponse(stream, extraHeaders = {}) {
   return new Response(stream, { status: 200, headers: {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-cache, no-store, no-transform',
     'connection': 'keep-alive',
-    'x-accel-buffering': 'no'
+    'x-accel-buffering': 'no',
+    ...extraHeaders
   }});
 }
 function responseText(result) {
@@ -798,7 +800,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   const projectId = requestedProjectId ?? ('chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24));
   let runId = 'chat-' + randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
-  const projectCoordinator = durableJournalReady ? coordinator(env, projectId) : null;
+  const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
+    ? coordinator(env, projectId) : null;
   const missionContext = projectCoordinator
     ? await recordChatMission(projectCoordinator, {
       projectId,
@@ -810,10 +813,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   const missionId = missionContext?.missionId ?? null;
   if (missionContext?.runId) runId = missionContext.runId;
   if (missionContext?.resumed) emit({ type: 'mission.agent_run_resumed', missionId, runId });
-  const runtime = durableJournalReady
+  const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
+  const runtime = durableProjectReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId })
     : createNyaNinjaRuntime({ runId, projectId, missionId });
-  emit({ type: 'agent.persistence', mode: durableJournalReady ? 'durable' : 'ephemeral' });
+  emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'
     ? 'exec-' + createHash('sha256').update(requestedProjectId + ':' + executionKey).digest('hex')
@@ -1683,6 +1687,18 @@ async function handleXaiChat(request, env) {
   if (body.projectId != null && (typeof body.projectId !== 'string' || !/^[a-f0-9]{32}$/.test(body.projectId))) return response(400, { ok: false, error: 'CHAT_PROJECT_ID_INVALID' });
   const executionKey = request.headers.get('x-nyaninja-project-key');
   if (executionKey != null && !/^[a-f0-9]{64}$/.test(executionKey)) return response(400, { ok: false, error: 'CHAT_PROJECT_KEY_INVALID' });
+  if (body.projectId != null) {
+    if (!executionKey) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
+    if (env.RECEIPT_SIGNING_KEY_CONFIGURED !== true || typeof env.REPAIR_COORDINATOR?.getByName !== 'function') {
+      return response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' });
+    }
+    try {
+      const access = await coordinator(env, body.projectId).authorizeProjectAccess({ projectId: body.projectId, projectKey: executionKey });
+      if (!access?.authorized) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
+    } catch {
+      return response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' });
+    }
+  }
   if (body.missionId != null && (typeof body.missionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.missionId))) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
   if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
@@ -1947,7 +1963,8 @@ async function handleXaiChat(request, env) {
     },
     cancel() { runController.abort(); request.signal.removeEventListener('abort', abortRun); }
   });
-  return chatSseResponse(stream);
+  return chatSseResponse(stream, body.projectId && executionKey
+    ? { 'set-cookie': projectAccessCookieHeader(body.projectId, executionKey) } : {});
 }
 
 /**
@@ -1974,11 +1991,13 @@ async function readCompleteWorkspaceText(project, path, maxBytes = 256 * 1024) {
     offset = part.nextOffset;
   }
 }
-async function serveProjectPreviewFile(projectId, encodedPath, env) {
+async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
   let filePath;
   try { filePath = decodeURIComponent(encodedPath); }
   catch { return response(400, { ok: false, error: 'PROJECT_PREVIEW_PATH_INVALID' }); }
-  const project = coordinator(env, projectId);
+  const access = await authorizeProjectPreview(request, projectId, env);
+  if (access.response) return access.response;
+  const project = access.project;
   const content = await readCompleteWorkspaceText(project, filePath);
   if (content == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_FILE_NOT_FOUND' });
   const extension = filePath.split('.').pop()?.toLowerCase() ?? 'txt';
@@ -2053,8 +2072,23 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
   return new Response(new Uint8Array(result.bytes), { status: 200, headers });
 }
 
-async function serveProjectPreview(projectId, env) {
-  const project = coordinator(env, projectId);
+async function authorizeProjectPreview(request, projectId, env) {
+  const projectKey = projectAccessKeyFromRequest(request, projectId);
+  if (!projectKey) return { response: response(401, { ok: false, error: 'PROJECT_ACCESS_COOKIE_REQUIRED' }) };
+  let project;
+  try {
+    project = coordinator(env, projectId);
+    const access = await project.authorizeProjectAccess({ projectId, projectKey });
+    if (!access?.authorized) return { response: response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' }) };
+  } catch {
+    return { response: response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' }) };
+  }
+  return { project };
+}
+async function serveProjectPreview(projectId, request, env) {
+  const access = await authorizeProjectPreview(request, projectId, env);
+  if (access.response) return access.response;
+  const project = access.project;
   let html;
   try { html = await readCompleteWorkspaceText(project, 'index.html'); }
   catch (error) { return errorResponse(error); }
@@ -2148,8 +2182,8 @@ export async function handleRepairControlRequest(request, env) {
       catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
       return await serveBuildArtifact(projectId, parts[4], parts[5], artifactPath, env);
     }
-    if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, env);
-    if (parts.length >= 5 && parts[3] === 'preview-file' && request.method === 'GET') return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), env);
+    if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, request, env);
+    if (parts.length >= 5 && parts[3] === 'preview-file' && request.method === 'GET') return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
 
     if (parts.length === 4 && parts[3] === 'jobs' && request.method === 'POST') {
       assertRoleCredentialSeparation(env);

@@ -6,6 +6,7 @@ import { createDurableObjectMissionStore } from '../core/durable-object-mission-
 import { createDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
 import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
+import { createProjectOwnerAccessStore } from './project-access.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -38,6 +39,7 @@ export class RepairCoordinator extends DurableObject {
       prefix: 'nyaninja:agent-idempotency:'
     });
     this.projectWorkspaceStore = createDurableObjectProjectWorkspaceStore({ storage: ctx.storage, prefix: 'nyaninja:workspace:' });
+    this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
       prefix: 'nyaninja:missions:',
@@ -57,6 +59,7 @@ export class RepairCoordinator extends DurableObject {
   beginVerification(input) { return this.bridge.beginVerification(input); }
   completeVerification(input) { return this.bridge.completeVerification(input); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
+  authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
   createWorkspaceExecutionSnapshot() { return this.projectWorkspaceStore.createExecutionSnapshot(); }
   async readWorkspaceExecutionSnapshotForRunner(input) {
     const binding = await this.bridge.authorizeWorkspaceSnapshot(input);
