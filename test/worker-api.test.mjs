@@ -992,7 +992,7 @@ test('compiled artifact route validates its short-lived signature and serves onl
             if (tokenSignature !== expected) throw new Error('BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
             return {
               file: { path, mediaType: 'text/html; charset=utf-8' },
-              bytes: new TextEncoder().encode('<html><head></head><body>built app</body></html>')
+              bytes: new TextEncoder().encode('<html><head></head><body>built app<script src="/assets/app.js"></script></body></html>')
             };
           }
         };
@@ -1002,7 +1002,9 @@ test('compiled artifact route validates its short-lived signature and serves onl
   const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
   assert.equal(served.status, 200);
   assert.match(served.headers.get('content-security-policy'), /base-uri 'self'/);
-  assert.match(await served.text(), /built app/);
+  const servedHtml = await served.text();
+  assert.match(servedHtml, /built app/);
+  assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/.*?/dist/assets/app\\.js'));
   assert.equal(lookedUp, executionNamespaceId);
 
   const tampered = new URL(preview.url);
