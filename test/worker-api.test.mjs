@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -934,4 +934,67 @@ test('chat answer policy accepts build and test claims only from successful stru
       stages: [{ id: 'build', status: 'failed', exitCode: 1 }] }
   };
   assert.equal((await policy.validate('I built the project.', [failedBuild])).ok, false);
+});
+
+
+test('compiled artifact preview URL is signed, project-bound and points to the built HTML entrypoint', () => {
+  const signingKey = Buffer.alloc(32, 7).toString('base64');
+  const preview = buildArtifactPreviewUrl('https://studio.example/api/chat', {
+    projectId: 'a'.repeat(32),
+    executionNamespaceId: 'exec-' + 'b'.repeat(64),
+    manifest: {
+      artifactDigest: 'c'.repeat(64),
+      files: [{ path: 'dist/index.html' }]
+    },
+    signingKey,
+    now: 1_000_000
+  });
+  assert.equal(preview.entrypoint, 'dist/index.html');
+  assert.equal(preview.expiresAt, 1_900_000);
+  const url = new URL(preview.url);
+  assert.match(url.pathname, /^\/v1\/projects\/a{32}\/artifacts\/c{64}\//);
+  assert.match(url.pathname, /\/dist\/index\.html$/);
+  assert.equal(url.search, '');
+});
+
+test('compiled artifact route validates its short-lived signature and serves only manifest files', async () => {
+  const signingKey = Buffer.alloc(32, 9).toString('base64');
+  const projectId = 'd'.repeat(32);
+  const executionNamespaceId = 'exec-' + 'e'.repeat(64);
+  const manifest = { artifactDigest: 'f'.repeat(64), files: [{ path: 'dist/index.html' }] };
+  const preview = buildArtifactPreviewUrl('https://repair.example/api/chat', {
+    projectId, executionNamespaceId, manifest, signingKey
+  });
+  let lookedUp = null;
+  const artifactEnv = {
+    ...env,
+    RUNNER_RECEIPT_SIGNING_KEY: signingKey,
+    NYANINJA_EXECUTION: {
+      getByName(name) {
+        lookedUp = name;
+        return {
+          async getBuildArtifactFile({ artifactDigest, path }) {
+            assert.equal(artifactDigest, manifest.artifactDigest);
+            assert.equal(path, 'dist/index.html');
+            return {
+              file: { path, mediaType: 'text/html; charset=utf-8' },
+              bytes: new TextEncoder().encode('<html><head></head><body>built app</body></html>')
+            };
+          }
+        };
+      }
+    }
+  };
+  const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
+  assert.equal(served.status, 200);
+  assert.match(served.headers.get('content-security-policy'), /base-uri 'self'/);
+  assert.match(await served.text(), /built app/);
+  assert.equal(lookedUp, executionNamespaceId);
+
+  const tampered = new URL(preview.url);
+  const parts = tampered.pathname.split('/');
+  parts[6] = parts[6].slice(0, -1) + (parts[6].endsWith('a') ? 'b' : 'a');
+  tampered.pathname = parts.join('/');
+  const denied = await handleRepairControlRequest(new Request(tampered), artifactEnv);
+  assert.equal(denied.status, 401);
 });
