@@ -435,6 +435,7 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
       firstActivityIndex: 1,
       lastActivityIndex: 2,
       secret: 'must-not-return',
+      command: 'cat /tmp/private-token',
       items: [
         {
           index: 1, activityType: 'agent.tool_started',
@@ -456,7 +457,7 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
   assert.equal(activity[0].details.toolName, 'terminal_exec');
   assert.equal(activity[1].details.exitCode, 0);
   assert.equal(Object.hasOwn(activity[1].details, 'stdout'), false);
-  assert.doesNotMatch(JSON.stringify(activity), /SECRET TERMINAL OUTPUT|must-not-return|hidden/);
+  assert.doesNotMatch(JSON.stringify(activity), /SECRET TERMINAL OUTPUT|must-not-return|hidden|private-token/);
   assert.deepEqual(projectChatActivityFromEvents(events, 120, {
     runId: 'another-run', attemptId: 'attempt-activity'
   }), []);
