@@ -45,6 +45,7 @@ async function runChat(message, turnId) {
     workspaceIntegrityStatus: null,
     artifactCaptureStatus: null,
     browserStatus: null,
+    browserEvidenceEvent: null,
     artifactDigest: null,
     screenshots: 0,
     screenshotBytes: 0
@@ -76,6 +77,7 @@ async function runChat(message, turnId) {
       }
       if (payload.phase === "browser_completed") {
         summary.browserStatus = payload.browserStatus ?? null;
+        summary.browserEvidenceEvent = payload;
         summary.artifactDigest = payload.artifactDigest ?? summary.artifactDigest;
         if (payload.browserStatus === "inspected" && payload.tone === "success") summary.browserCompleted = true;
       }
@@ -148,7 +150,23 @@ try {
   }
   if (!primary.browserCompleted || primary.browserStatus !== "inspected" ||
       primary.screenshots < 1 || primary.screenshotBytes < 1000) {
-    throw new Error("LIVE_E2E_COMPILED_ARTIFACT_BROWSER_RUN_NOT_CONFIRMED");
+    const diagnostic = {
+      buildStatus: primary.buildStatus,
+      workspaceIntegrityStatus: primary.workspaceIntegrityStatus,
+      artifactCaptureStatus: primary.artifactCaptureStatus,
+      artifactDigest: primary.artifactDigest,
+      browserStatus: primary.browserStatus,
+      browserCompleted: primary.browserCompleted,
+      screenshots: primary.screenshots,
+      screenshotBytes: primary.screenshotBytes,
+      browserEvidenceEvent: primary.browserEvidenceEvent,
+      recentBuildStatuses: primary.statuses.filter(item =>
+        ['build_started', 'build_completed', 'artifact_capture_started', 'artifact_capture_completed', 'browser_started', 'browser_completed'].includes(item.phase)
+      ),
+      finalText: primary.text.slice(-1800)
+    };
+    console.error('LIVE_E2E_BROWSER_DIAGNOSTIC ' + JSON.stringify(diagnostic));
+    throw new Error("LIVE_E2E_COMPILED_ARTIFACT_BROWSER_RUN_NOT_CONFIRMED:" + JSON.stringify(diagnostic));
   }
   cleanup = await runChat(cleanupMessage, "live-e2e-cleanup-" + projectId.slice(0, 12));
   if (cleanup.terminalCompleted < 1 ||
