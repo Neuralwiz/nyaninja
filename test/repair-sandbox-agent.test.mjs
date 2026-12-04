@@ -1,0 +1,36 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const [agent, config, dockerfile, worker] = await Promise.all([
+  readFile(new URL("../src/runner/repair-sandbox-agent.mjs", import.meta.url), "utf8"),
+  readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
+  readFile(new URL("../container/Dockerfile", import.meta.url), "utf8"),
+  readFile(new URL("../src/runner/worker.mjs", import.meta.url), "utf8")
+]);
+
+test("repair sandbox is a separate Cloudflare container with public egress disabled", () => {
+  assert.match(config, /"name":\s*"NYANINJA_REPAIR_SANDBOX"[\s\S]*?"class_name":\s*"NyaNinjaRepairSandbox"/);
+  assert.match(config, /"class_name":\s*"NyaNinjaRepairSandbox"[\s\S]*?"dockerfile":\s*"\.\/container\/Dockerfile"/);
+  assert.match(config, /"tag":\s*"v3"[\s\S]*?"NyaNinjaRepairSandbox"/);
+  assert.match(agent, /enableInternet:\s*false/);
+  assert.doesNotMatch(agent, /enableInternet:\s*true/);
+  assert.match(agent, /NETWORK_POLICY_KEY/);
+  assert.match(agent, /RUNNING_POLICY_UNVERIFIED/);
+  assert.match(worker, /export \{ NyaNinjaRepairSandbox \}/);
+});
+
+test("repair sandbox boundary probe requires host isolation, read-only workspace and blocked network", () => {
+  assert.match(agent, /--unshare-user/);
+  assert.match(agent, /--unshare-net/);
+  assert.match(agent, /--ro-bind", "\/workspace", "\/workspace"/);
+  assert.match(agent, /hostHidden === true/);
+  assert.match(agent, /workspaceReadOnly === true/);
+  assert.match(agent, /networkBlocked === true/);
+  assert.match(agent, /probeIsolation\(\)/);
+  assert.doesNotMatch(agent, /async evaluateCandidate\(/);
+});
+
+test("container image includes Bubblewrap for the isolated namespace probe", () => {
+  assert.match(dockerfile, /bubblewrap/);
+});
