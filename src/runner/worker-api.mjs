@@ -771,7 +771,7 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal, executionKey }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal, executionKey, requestUrl }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId ?? ('chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24));
@@ -969,7 +969,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           }
         }
         const artifactPreview = artifactCapability
-          ? buildArtifactPreviewUrl(request.url, {
+          ? buildArtifactPreviewUrl(requestUrl, {
             projectId: requestedProjectId,
             manifest: artifactCapture.manifest,
             capability: artifactCapability
@@ -1055,7 +1055,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           preview: {
             status: 'available',
             kind: 'durable_workspace_preview',
-            url: projectPreviewUrl(request.url, requestedProjectId),
+            url: projectPreviewUrl(requestUrl, requestedProjectId),
             note: 'This preview serves index.html from the durable source workspace, not the captured build output.'
           }
         };
@@ -1647,6 +1647,7 @@ async function handleXaiChat(request, env) {
           body, images, webSearch: body.webSearch === true, env, ip,
           signal: runController.signal,
           executionKey,
+          requestUrl: request.url,
           emit: event => {
             if (event.type === 'agent.model_retry') {
               send('reset', { reason: event.reason });

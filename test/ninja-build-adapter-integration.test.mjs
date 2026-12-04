@@ -14,6 +14,9 @@ test('Ninja build adapter is connected to the existing NyaNinja chat Operator', 
   assert.match(buildSource, /npm install --no-save --package-lock=false --no-audit --no-fund/);
   assert.match(source, /captureBuildArtifacts\(/);
   assert.match(source, /content-addressed store/);
+  assert.match(source, /requestUrl: request\.url/);
+  assert.match(source, /buildArtifactPreviewUrl\(requestUrl,/);
+  assert.match(source, /projectPreviewUrl\(requestUrl, requestedProjectId\)/);
 });
 
 test('build adapter keeps artifact, browser and gameplay evidence separate', async () => {
