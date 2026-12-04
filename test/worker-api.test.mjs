@@ -1032,6 +1032,17 @@ test('chat persists agent run start and receipt summary into the same durable mi
     assert.equal(completed.payload.status, 'completed');
     assert.equal(completed.payload.receiptCount, 1);
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
+    const activityBatches = missionEvents.filter(event => event.type === 'mission.agent_activity');
+    assert.equal(activityBatches.length, 1);
+    assert.equal(activityBatches[0].payload.runId, started.payload.runId);
+    assert.equal(activityBatches[0].payload.attemptId, started.payload.attemptId);
+    assert.equal(activityBatches[0].payload.firstActivityIndex, 1);
+    assert.equal(activityBatches[0].payload.lastActivityIndex, activityBatches[0].payload.items.length);
+    assert.ok(activityBatches[0].payload.items.some(item => item.activityType === 'agent.model_started'));
+    assert.ok(activityBatches[0].payload.items.some(item => item.activityType === 'agent.answer_ready'));
+    assert.doesNotMatch(JSON.stringify(activityBatches), /Outline the game|xai-test-secret/);
+    assert.match(streamText, /"activityPersistenceStatus":"durable"/);
+    assert.match(streamText, /"activityCount":4/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
