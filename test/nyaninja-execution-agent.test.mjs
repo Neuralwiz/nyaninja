@@ -196,9 +196,12 @@ test('one-time live smoke exercises the real chat, Linux workspace, Browser Run 
   assert.match(workflow, /contains\(github\.event\.head_commit\.message, '\[live-e2e\]'\)/);
   assert.match(smoke, /x-nyaninja-project-key/);
   assert.match(smoke, /terminal_exec/);
-  assert.match(smoke, /browser_execute/);
+  assert.match(smoke, /project_build/);
+  assert.match(smoke, /artifactCaptureStatus/);
+  assert.match(smoke, /browserStatus/);
   assert.match(smoke, /workspaceSynced/);
-  assert.match(smoke, /screenshotsForwardedToVisionAndChat/);
+  assert.match(smoke, /screenshotsForwardedToChat/);
+  assert.match(api, /build\.browser_completed/);
 });
 
 
