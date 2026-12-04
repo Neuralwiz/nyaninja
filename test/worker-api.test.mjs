@@ -1122,11 +1122,19 @@ test('build artifact stream emits ordered build, capture, Browser Run and screen
     status: 'inspected',
     artifactDigest: 'b'.repeat(64),
     screenshotCaptured: true,
+    title: 'Canvas E2E',
+    readyState: 'complete',
+    canvasCount: 1,
+    errorCount: 0,
     screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
   });
   assert.equal(browser[0].data.phase, 'browser_completed');
   assert.equal(browser[0].data.browserStatus, 'inspected');
   assert.equal(browser[0].data.tone, 'success');
+  assert.equal(browser[0].data.title, 'Canvas E2E');
+  assert.equal(browser[0].data.readyState, 'complete');
+  assert.equal(browser[0].data.canvasCount, 1);
+  assert.equal(browser[0].data.errorCount, 0);
   assert.equal(browser[1].name, 'screenshot');
   assert.equal(browser[1].data.source, 'compiled_artifact');
   assert.equal(browser[1].data.artifactDigest, 'b'.repeat(64));
