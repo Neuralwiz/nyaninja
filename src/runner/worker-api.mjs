@@ -1674,7 +1674,14 @@ async function handleXaiChat(request, env) {
               }
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
-            } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', { phase: 'tool_issue', tone: 'error', label: 'Verktyget stoppades eller misslyckades' });
+            } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', {
+              phase: 'tool_issue', tone: 'error',
+              label: (event.type === 'agent.tool_blocked' ? 'Verktyget stoppades' : 'Verktyget misslyckades') +
+                (event.name ? ' · ' + String(event.name).slice(0, 60) : '') +
+                (event.reason ? ' · ' + String(event.reason).slice(0, 80) : ''),
+              toolName: event.name ?? null,
+              errorCode: event.reason ?? null
+            });
             else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'success', label: 'Svar klart' });
           }
         });
