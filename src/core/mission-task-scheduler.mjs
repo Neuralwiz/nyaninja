@@ -146,6 +146,8 @@ export async function runMissionTaskGraph({
     if (!outcomes.some(item => item.claimed)) {
       const approval = outcomes.find(item => item.status === 'awaiting_approval');
       if (approval) return { status: 'awaiting_approval', taskId: approval.taskId, reason: approval.reason, taskStates: states };
+      const denied = outcomes.find(item => item.status === 'blocked');
+      if (denied) return { status: 'blocked', taskId: denied.taskId, reason: denied.reason, taskStates: states };
       const currentReadiness = deriveTaskReadiness(compiledPlan, states);
       if (currentReadiness.some(item => item.status === 'running')) return { status: 'in_progress', reason: 'TASKS_OWNED_BY_ACTIVE_WORKER', taskStates: states, readiness: currentReadiness };
       return { status: 'blocked', reason: 'MISSION_TASK_CLAIM_CONTENTION', taskStates: states, readiness: currentReadiness };
