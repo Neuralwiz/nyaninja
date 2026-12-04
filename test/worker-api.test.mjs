@@ -892,3 +892,39 @@ test('chat answer policy recognizes terminal-synchronized project file writes an
   assert.deepEqual(await policy.validate('I deleted src/legacy.js.', [receipt]), { ok: true, violations: [] });
   assert.equal((await policy.validate('I changed src/other.js.', [receipt])).ok, false);
 });
+
+
+test('chat answer policy accepts build and test claims only from successful structured build stages', async () => {
+  const policy = chatAnswerPolicy();
+  const buildReceipt = {
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      status: 'commands_passed',
+      buildCommandStatus: 'passed',
+      stages: [
+        { id: 'build', status: 'passed', exitCode: 0 },
+        { id: 'test', status: 'passed', exitCode: 0 }
+      ],
+      artifactStatus: 'not_captured',
+      browserStatus: 'not_run',
+      gameplayStatus: 'not_run'
+    }
+  };
+  assert.deepEqual(await policy.validate('I built the project and ran its tests.', [buildReceipt]), {
+    ok: true, violations: []
+  });
+  assert.equal((await policy.validate('I deployed the project.', [buildReceipt])).ok, false);
+  const typecheckOnly = {
+    ...buildReceipt,
+    output: { ...buildReceipt.output, buildCommandStatus: 'passed',
+      stages: [{ id: 'build', status: 'passed', exitCode: 0 }, { id: 'typecheck', status: 'passed', exitCode: 0 }] }
+  };
+  assert.equal((await policy.validate('I ran the tests.', [typecheckOnly])).ok, false);
+  const failedBuild = {
+    ...buildReceipt,
+    output: { ...buildReceipt.output, buildCommandStatus: 'failed',
+      stages: [{ id: 'build', status: 'failed', exitCode: 1 }] }
+  };
+  assert.equal((await policy.validate('I built the project.', [failedBuild])).ok, false);
+});

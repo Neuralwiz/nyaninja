@@ -1,0 +1,143 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan } from '../src/build/ninja-build-plan.mjs';
+
+const files = (manifest, extra = []) => [
+  { path: 'package.json', content: JSON.stringify(
+    manifest && typeof manifest === 'object' && !Array.isArray(manifest)
+      ? { packageManager: 'npm@11.6.2', ...manifest } : manifest
+  ) },
+  ...extra
+];
+
+test('Ninja build adapter creates a deterministic npm build, test and typecheck plan', () => {
+  const project = files({
+    name: 'starcraft-inspired-rts',
+    packageManager: 'npm@11.6.2',
+    scripts: { build: 'vite build', test: 'node --test', typecheck: 'tsc --noEmit' }
+  }, [{ path: 'package-lock.json', content: '{}' }]);
+  const first = createNinjaBuildPlan({ files: project });
+  const second = createNinjaBuildPlan({ files: project });
+  assert.equal(first.schema, 'nyaninja/ninja-build-plan/v1');
+  assert.equal(first.digest, second.digest);
+  assert.equal(first.workspaceDigest, createNinjaBuildPlan({
+    files: [...project].reverse()
+  }).workspaceDigest);
+  assert.notEqual(first.digest, createNinjaBuildPlan({
+    files: project.map((file, index) => index === 0
+      ? { ...file, content: file.content + ' ' } : file)
+  }).digest);
+  assert.deepEqual(first.commands.map(item => item.id), ['build', 'test', 'typecheck']);
+  assert.deepEqual(first.commands.map(item => ninjaBuildCommand(item.argv)), [
+    'npm run build', 'npm test', 'npm run typecheck'
+  ]);
+});
+
+test('build adapter omits optional checks when tests are not requested', () => {
+  const plan = createNinjaBuildPlan({
+    files: files({ scripts: { build: 'vite build', test: 'node --test' } }),
+    includeTests: false
+  });
+  assert.deepEqual(plan.commands.map(item => item.id), ['build']);
+});
+
+test('build adapter rejects missing or invalid package manifests', () => {
+  assert.throws(() => createNinjaBuildPlan({ files: [] }), /BUILD_PACKAGE_MANIFEST_MISSING/);
+  assert.throws(() => createNinjaBuildPlan({ files: files('{') }), /BUILD_PACKAGE_MANIFEST_INVALID/);
+  assert.throws(() => createNinjaBuildPlan({ files: files({ scripts: {} }) }), /BUILD_BUILD_SCRIPT_MISSING/);
+  assert.throws(() => createNinjaBuildPlan({
+    files: [{ path: 'package.json', content: JSON.stringify({ scripts: { build: 'vite build' } }) }]
+  }), /BUILD_PACKAGE_MANAGER_UNDECLARED/);
+});
+
+test('build adapter refuses package managers not installed in the NyaNinja runner image', () => {
+  assert.throws(() => createNinjaBuildPlan({
+    files: files({ packageManager: 'pnpm@10.0.0', scripts: { build: 'vite build' } })
+  }), /BUILD_PACKAGE_MANAGER_UNSUPPORTED/);
+  assert.throws(() => createNinjaBuildPlan({
+    files: files({ scripts: { build: 'vite build' } }, [{ path: 'pnpm-lock.yaml', content: 'lockfileVersion: 9' }])
+  }), /BUILD_PACKAGE_MANAGER_UNSUPPORTED/);
+});
+
+test('build adapter rejects malformed script declarations and arbitrary command tuples', () => {
+  assert.throws(() => createNinjaBuildPlan({
+    files: files({ scripts: { build: ['vite', 'build'] } })
+  }), /BUILD_PACKAGE_SCRIPT_INVALID/);
+  assert.throws(() => ninjaBuildCommand(['bash', '-lc', 'rm -rf /']), /BUILD_COMMAND_NOT_ALLOWLISTED/);
+  assert.throws(() => ninjaBuildCommand(['npm', 'run', 'install']), /BUILD_COMMAND_NOT_ALLOWLISTED/);
+});
+
+test('build adapter enforces workspace bounds and duplicate path rejection', () => {
+  assert.throws(() => createNinjaBuildPlan({
+    files: files({ scripts: { build: 'vite build' } }).concat(
+      files({ scripts: { build: 'vite build' } })
+    )
+  }), /BUILD_WORKSPACE_FILE_INVALID/);
+  assert.throws(() => createNinjaBuildPlan({
+    files: Array.from({ length: 301 }, (_, index) => ({ path: 'f' + index, content: '' }))
+  }), /BUILD_WORKSPACE_INVALID/);
+});
+
+test('build execution binds each stage to the same snapshot and never overstates artifact proof', async () => {
+  const project = files({
+    name: 'rts-project',
+    scripts: { build: 'vite build', test: 'node --test' }
+  });
+  const snapshotFiles = project.map((file, index) => ({
+    ...file, sha256: String(index + 1).repeat(64)
+  }));
+  const executed = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    workspaceRevision: 7,
+    executeCommand: async input => {
+      executed.push(input.command);
+      return {
+        success: true, exitCode: 0, stdout: 'ok', stderr: '',
+        workspaceExportComplete: true,
+        workspaceFiles: snapshotFiles
+      };
+    }
+  });
+  assert.deepEqual(executed, ['npm run build', 'npm test']);
+  assert.equal(result.status, 'commands_passed');
+  assert.equal(result.workspaceRevision, 7);
+  assert.equal(result.artifactStatus, 'not_captured');
+  assert.equal(result.browserStatus, 'not_run');
+  assert.equal(result.gameplayStatus, 'not_run');
+});
+
+test('build execution stops on source mutation instead of silently accepting it', async () => {
+  const snapshotFiles = files({ scripts: { build: 'vite build', test: 'node --test' } })
+    .map((file, index) => ({ ...file, sha256: String(index + 1).repeat(64) }));
+  let calls = 0;
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    executeCommand: async () => {
+      calls++;
+      return {
+        success: true, exitCode: 0, workspaceExportComplete: true,
+        workspaceFiles: snapshotFiles.map(file => file.path === 'package.json'
+          ? { ...file, sha256: 'f'.repeat(64) } : file)
+      };
+    }
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.buildCommandStatus, 'inconclusive');
+  assert.deepEqual(result.stages[0].sourceMutations, ['package.json']);
+});
+
+test('build execution preserves unknown when the runner cannot fully export the workspace', async () => {
+  const snapshotFiles = files({ scripts: { build: 'vite build' } })
+    .map((file, index) => ({ ...file, sha256: String(index + 1).repeat(64) }));
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    executeCommand: async () => ({
+      success: true, exitCode: 0, workspaceExportComplete: false,
+      workspaceFiles: snapshotFiles
+    })
+  });
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.buildCommandStatus, 'unknown');
+});

@@ -19,6 +19,17 @@ Audit base: main at 36a950bb499a47abd7cc578f2e18ea32296a54fb (2026-12-03). This 
 
 The durable project path is conditional. The Worker must have the expected xAI key, receipt-signing configuration and project Durable Object binding. Without durable configuration, the chat can answer but does not expose project mutation tools.
 
+## Ninja build-engine integration (new, partial)
+
+| Capability | Code path | Actual boundary |
+|---|---|---|
+| Structured project build | `src/build/ninja-build-plan.mjs` → `project_build` ToolRegistry capability → existing NyaNinjaExecutionAgent container | Reads an immutable project snapshot, compiles a deterministic npm build/test/typecheck plan, executes fixed npm entry points and detects source mutation |
+| Build evidence | Same run's ToolRegistry receipt plus plan digest and workspace revision | Distinguishes build/test/typecheck command results; does not capture binary artifacts or prove browser/gameplay behavior |
+| Ninja engine reuse | Adapted principles from Ninja filewise/coding/build modules | No verbatim import of Ninja's Operator-bound modules; NyaNinja remains the only Operator for this product |
+| NinjaBuild reuse | Local workflow ideas only | Not a cloud runner: its current device bridge has no task polling or task execution |
+
+The first adapter intentionally does not install dependencies, support pnpm/yarn/bun, publish artifacts or replace the separate Runner Bridge. See [Ninja build integration](ninja-build-integration.md).
+
 ## Reusable engineering foundations
 
 | Capability | Reusable implementation | Current proof/boundary |
