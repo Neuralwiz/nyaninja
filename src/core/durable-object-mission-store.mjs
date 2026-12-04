@@ -59,9 +59,17 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     if (typeof value !== 'string' || !value || value.length > 420) fail('MISSION_STORE_KEY_INVALID');
     return prefix + value;
   };
+  const statePrefix = key('state:');
   const stateKey = missionId => key('state:' + missionId);
   const eventPrefix = missionId => key('events:' + missionId + ':');
   const idemKey = (missionId, idempotencyKey) => key('idempotency:' + missionId + ':' + encodeURIComponent(idempotencyKey));
+  const projectTimelinePrefix = projectId => key('project-timeline:' + sha256(projectId) + ':');
+  const projectTimelineMarker = projectId => key('project-timeline-backfill:' + sha256(projectId));
+  const projectTimelineKey = (projectId, occurredAt, seq, missionId) => {
+    const timestamp = new Date(Date.parse(occurredAt)).toISOString();
+    return projectTimelinePrefix(projectId) + timestamp + ':' +
+      String(seq).padStart(8, '0') + ':' + sha256(missionId);
+  };
 
   return Object.freeze({
     async append(input) {
@@ -128,6 +136,13 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         const eventStorageKey = eventPrefix(command.missionId) + String(seq).padStart(8, '0');
         storage.kv.put(eventStorageKey, clone(event));
         storage.kv.put(stateKey(command.missionId), clone(mission));
+        if (['mission.accepted', 'mission.message_received', 'mission.assistant_response'].includes(command.type)) {
+          const indexKey = projectTimelineKey(command.projectId, event.occurredAt, event.seq, command.missionId);
+          storage.kv.put(indexKey, {
+            projectId: command.projectId, missionId: command.missionId,
+            occurredAt: event.occurredAt, seq: event.seq
+          });
+        }
         storage.kv.put(idempotencyStorageKey, { commandIdentity, event: clone(event) });
         result = { created: true, event, mission };
       });
@@ -140,12 +155,80 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       if (mission.projectId !== projectId) return null;
       return clone(mission);
     },
-    async listEvents({ projectId, missionId } = {}) {
+    async listEvents({ projectId, missionId, limit = null } = {}) {
       if (!PROJECT_ID.test(projectId || '') || !MISSION_ID.test(missionId || '')) fail('MISSION_COMMAND_IDENTITY_INVALID');
+      if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)) {
+        fail('MISSION_EVENT_LIMIT_INVALID');
+      }
       const mission = storage.kv.get(stateKey(missionId));
       if (mission === undefined || mission.projectId !== projectId) return [];
-      const rows = storage.kv.list({ prefix: eventPrefix(missionId) });
-      return Array.from(rows).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, value]) => clone(value));
+      const rows = storage.kv.list({
+        prefix: eventPrefix(missionId),
+        ...(limit !== null ? { reverse: true, limit } : {})
+      });
+      const events = Array.from(rows).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+        .map(([, value]) => clone(value));
+      return limit === null ? events : events.slice(-limit);
+    },
+    async listRecentMissions({ projectId, limit = 12, excludeMissionId = null } = {}) {
+      if (!PROJECT_ID.test(projectId || '') ||
+          (excludeMissionId !== null && !MISSION_ID.test(excludeMissionId || ''))) {
+        fail('MISSION_COMMAND_IDENTITY_INVALID');
+      }
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 30) fail('MISSION_LIST_LIMIT_INVALID');
+
+      // One-time, bounded backfill makes older Mission sessions discoverable without a second store.
+      if (storage.kv.get(projectTimelineMarker(projectId)) === undefined) {
+        const states = storage.kv.list({ prefix: statePrefix, limit: 1000 });
+        for (const [, candidate] of states) {
+          if (!candidate || candidate.projectId !== projectId ||
+              typeof candidate.missionId !== 'string' || typeof candidate.updatedAt !== 'string' ||
+              !Number.isSafeInteger(candidate.lastSeq) || candidate.lastSeq < 1) continue;
+          const indexKey = projectTimelineKey(
+            projectId, candidate.updatedAt, candidate.lastSeq, candidate.missionId
+          );
+          if (storage.kv.get(indexKey) === undefined) {
+            storage.kv.put(indexKey, {
+              projectId, missionId: candidate.missionId,
+              occurredAt: candidate.updatedAt, seq: candidate.lastSeq
+            });
+          }
+        }
+        storage.kv.put(projectTimelineMarker(projectId), { completedAt: new Date().toISOString() });
+      }
+
+      const rows = storage.kv.list({
+        prefix: projectTimelinePrefix(projectId), reverse: true, limit: 1000
+      });
+      const indexed = Array.from(rows).sort(([a], [b]) => a < b ? 1 : a > b ? -1 : 0);
+      const seen = new Set();
+      const missions = [];
+      for (const [, entry] of indexed) {
+        const missionId = entry?.missionId;
+        if (entry?.projectId !== projectId || !MISSION_ID.test(missionId || '') ||
+            missionId === excludeMissionId || seen.has(missionId)) continue;
+        seen.add(missionId);
+        const mission = storage.kv.get(stateKey(missionId));
+        if (!mission || mission.projectId !== projectId) continue;
+        missions.push({
+          projectId,
+          missionId: mission.missionId,
+          goal: typeof mission.goal === 'string' ? mission.goal.slice(0, 2000) : '',
+          state: mission.state,
+          createdAt: mission.createdAt ?? null,
+          updatedAt: mission.updatedAt ?? null,
+          lastSeq: mission.lastSeq ?? 0,
+          messageCount: mission.messageCount ?? 0,
+          responseCount: mission.responseCount ?? 0,
+          agentRunCount: mission.agentRunCount ?? 0,
+          lastAgentRun: mission.lastAgentRun ? {
+            status: mission.lastAgentRun.status ?? 'unknown',
+            receiptCount: mission.lastAgentRun.receiptCount ?? 0
+          } : null
+        });
+        if (missions.length >= limit) break;
+      }
+      return clone(missions);
     }
   });
 }
