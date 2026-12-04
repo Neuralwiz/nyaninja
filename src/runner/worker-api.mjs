@@ -1452,19 +1452,31 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer'
   };
-  if (result.file.mediaType === 'text/html; charset=utf-8') {
-    let html;
-    try { html = new TextDecoder().decode(new Uint8Array(result.bytes)); }
-    catch { return response(500, { ok: false, error: 'BUILD_ARTIFACT_HTML_INVALID' }); }
-    const baseTag = '<base href="/v1/projects/' + encodeURIComponent(projectId) +
-      '/artifacts/' + artifactDigest + '/' + token + '/' +
-      artifactPath.slice(0, artifactPath.lastIndexOf('/') + 1) + '">';
-    if (/<base\b/i.test(html)) html = html.replace(/<base\b[^>]*>/i, baseTag);
-    else if (/<head(?:\s[^>]*)?>/i.test(html)) html = html.replace(/<head(?:\s[^>]*)?>/i, match => match + baseTag);
-    else html = baseTag + html;
-    headers['content-type'] = 'text/html; charset=utf-8';
-    headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'";
-    return new Response(html, { status: 200, headers });
+  const artifactBasePath = '/v1/projects/' + encodeURIComponent(projectId) +
+    '/artifacts/' + artifactDigest + '/' + token + '/' +
+    artifactPath.slice(0, artifactPath.lastIndexOf('/') + 1);
+  if (result.file.mediaType === 'text/html; charset=utf-8' ||
+      result.file.mediaType === 'text/css; charset=utf-8') {
+    let textContent;
+    try { textContent = new TextDecoder().decode(new Uint8Array(result.bytes)); }
+    catch { return response(500, { ok: false, error: 'BUILD_ARTIFACT_TEXT_INVALID' }); }
+    if (result.file.mediaType === 'text/html; charset=utf-8') {
+      textContent = textContent.replace(
+        /((?:src|href|poster)\\s*=\\s*["'])\\/(?!\\/)/gi,
+        (_match, prefix) => prefix + artifactBasePath
+      );
+      const baseTag = '<base href="' + artifactBasePath + '">';
+      if (/<base\\b/i.test(textContent)) textContent = textContent.replace(/<base\\b[^>]*>/i, baseTag);
+      else if (/<head(?:\\s[^>]*)?>/i.test(textContent)) textContent = textContent.replace(/<head(?:\\s[^>]*)?>/i, match => match + baseTag);
+      else textContent = baseTag + textContent;
+      headers['content-type'] = 'text/html; charset=utf-8';
+      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'";
+    } else {
+      textContent = textContent
+        .replace(/url\\((\\s*["']?)\\/(?!\\/)/gi, (_match, prefix) => 'url(' + prefix + artifactBasePath)
+        .replace(/(@import\\s+["'])\\/(?!\\/)/gi, (_match, prefix) => prefix + artifactBasePath);
+    }
+    return new Response(textContent, { status: 200, headers });
   }
   return new Response(new Uint8Array(result.bytes), { status: 200, headers });
 }
