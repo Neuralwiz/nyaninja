@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
@@ -939,15 +940,18 @@ test('chat answer policy accepts build and test claims only from successful stru
 
 test('compiled artifact preview URL is signed, project-bound and points to the built HTML entrypoint', () => {
   const signingKey = Buffer.alloc(32, 7).toString('base64');
+  const projectId = 'a'.repeat(32);
+  const executionNamespaceId = 'exec-' + 'b'.repeat(64);
+  const artifactDigest = 'c'.repeat(64);
+  const expiresAt = 1_900_000;
+  const encoded = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId, artifactDigest, expiresAt
+  })).toString('base64url');
+  const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
   const preview = buildArtifactPreviewUrl('https://studio.example/api/chat', {
-    projectId: 'a'.repeat(32),
-    executionNamespaceId: 'exec-' + 'b'.repeat(64),
-    manifest: {
-      artifactDigest: 'c'.repeat(64),
-      files: [{ path: 'dist/index.html' }]
-    },
-    signingKey,
-    now: 1_000_000
+    projectId,
+    manifest: { artifactDigest, files: [{ path: 'dist/index.html' }] },
+    capability: { token: encoded + '.' + signature, expiresAt }
   });
   assert.equal(preview.entrypoint, 'dist/index.html');
   assert.equal(preview.expiresAt, 1_900_000);
@@ -962,8 +966,13 @@ test('compiled artifact route validates its short-lived signature and serves onl
   const projectId = 'd'.repeat(32);
   const executionNamespaceId = 'exec-' + 'e'.repeat(64);
   const manifest = { artifactDigest: 'f'.repeat(64), files: [{ path: 'dist/index.html' }] };
+  const expiresAt = Date.now() + 60_000;
+  const encoded = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId, artifactDigest: manifest.artifactDigest, expiresAt
+  })).toString('base64url');
+  const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
   const preview = buildArtifactPreviewUrl('https://repair.example/api/chat', {
-    projectId, executionNamespaceId, manifest, signingKey
+    projectId, manifest, capability: { token: encoded + '.' + signature, expiresAt }
   });
   let lookedUp = null;
   const artifactEnv = {
@@ -973,9 +982,14 @@ test('compiled artifact route validates its short-lived signature and serves onl
       getByName(name) {
         lookedUp = name;
         return {
-          async getBuildArtifactFile({ artifactDigest, path }) {
+          async getBuildArtifactFile({ artifactDigest, path, projectId: requestedProject, executionNamespaceId: requestedNamespace, token }) {
             assert.equal(artifactDigest, manifest.artifactDigest);
             assert.equal(path, 'dist/index.html');
+            assert.equal(requestedProject, projectId);
+            assert.equal(requestedNamespace, executionNamespaceId);
+            const [tokenPayload, tokenSignature] = token.split('.');
+            const expected = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(tokenPayload).digest('base64url');
+            if (tokenSignature !== expected) throw new Error('BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
             return {
               file: { path, mediaType: 'text/html; charset=utf-8' },
               bytes: new TextEncoder().encode('<html><head></head><body>built app</body></html>')
