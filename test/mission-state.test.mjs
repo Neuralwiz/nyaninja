@@ -234,14 +234,15 @@ test('durable agent activity is ordered, attempt-bound and does not advance miss
     runId: 'chat-run-44',
     attemptId: 'attempt-44',
     firstActivityIndex: 1,
-    lastActivityIndex: 2,
+    lastActivityIndex: 3,
     items: [
       { index: 1, activityType: 'agent.model_started', label: 'Grok analyserar nästa steg', tone: 'working', details: { step: 1 } },
-      { index: 2, activityType: 'agent.tool_started', label: 'Startar verktyg: search_web', tone: 'working', details: { toolName: 'search_web' } }
+      { index: 2, activityType: 'agent.tool_started', label: 'Startar verktyg: search_web', tone: 'working', details: { toolName: 'search_web' } },
+      { index: 3, activityType: 'project.memory_loaded', label: 'Projektminne laddat · 2 tidigare sessioner', tone: 'success', details: { missionCount: 2, messageCount: 5, revision: 17, fileCount: 3 } }
     ]
   });
   assert.equal(m.state, stateBeforeActivity);
-  assert.equal(m.lastAgentRun.activityCount, 2);
+  assert.equal(m.lastAgentRun.activityCount, 3);
   assert.equal(m.version, 4);
 
   m = apply(m, 'mission.agent_run_completed', {
