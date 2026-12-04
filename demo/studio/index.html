@@ -752,7 +752,42 @@ async function resumeInterruptedChat(pendingRun,assistant){
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
    onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
   });
- }catch(error){assistant._status.dataset.tone="error";assistant._status.textContent="RECOVERY FAILED";body.textContent="Körningen kunde inte återupptas: "+String(error?.message||error);}
+ }catch(error){
+  assistant._status.dataset.tone="warning";assistant._status.textContent="ANSLUTNINGEN BRÖTS · KONTROLLERAR JOURNALEN";
+  try{
+   const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
+   const response=await fetch(historyPath,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+   if(!response.ok)throw new Error("CHAT_HISTORY_UNAVAILABLE");
+   const state=await response.json();
+   if(state?.ok!==true||!Array.isArray(state.messages))throw new Error("CHAT_HISTORY_INVALID");
+   let latestUserIndex=-1;
+   for(let i=state.messages.length-1;i>=0;i--){
+    if(state.messages[i]?.role==="user"){latestUserIndex=i;break;}
+   }
+   const latestUser=latestUserIndex>=0?state.messages[latestUserIndex]:null;
+   if(!latestUser||latestUser.content!==pendingRun.message){
+    assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERHÄMTNING STOPPAD · MEDDELANDET MATCHAR INTE";
+    body.textContent="Projektjournalen innehåller inte samma senaste användarmeddelande. Ingen ny verktygsåtgärd startades.";
+   }else{
+    const savedAnswer=state.messages.slice(latestUserIndex+1).find(item=>item?.role==="assistant"&&typeof item.content==="string");
+    if(savedAnswer){
+     finishChatResponse(assistant,body,{status:savedAnswer.status||"completed_with_caveat",answer:savedAnswer.content},{recovered:true});
+    }else if(state.pendingRun?.status==="blocked"){
+     assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERHÄMTNING BLOCKERAD · AVSTÄMNING KRÄVS";
+     body.textContent="Projektjournalen visar flera möjliga avbrutna körningar. Ingen ny kodåtgärd startades för att undvika dubbelkörning.";
+    }else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId){
+     assistant._status.dataset.tone="warning";assistant._status.textContent="KÖRNINGEN SAKNAR ÄNNU SLUTRESULTAT";
+     body.textContent="Strömmen bröts, men projektjournalen bekräftar att samma körning ännu saknar ett sparat slutsvar. Jag startar inte en parallell körning. Uppdatera sessionen om en stund för att kontrollera status igen.";
+    }else{
+     assistant._status.dataset.tone="warning";assistant._status.textContent="INGET SLUTRESULTAT KUNDE BEKRÄFTAS";
+     body.textContent="Anslutningen bröts och journalen innehåller ännu inget slutsvar eller en entydig återupptagningspunkt. Inga nya kodåtgärder startades.";
+    }
+   }
+  }catch(reconcileError){
+   assistant._status.dataset.tone="error";assistant._status.textContent="RECOVERY FAILED · JOURNAL UNAVAILABLE";
+   body.textContent="Återupptagningsströmmen bröts och projektjournalen kunde inte läsas. Jag startar inte om körningen automatiskt, eftersom det inte går att utesluta att verktyg redan har körts. ("+String(reconcileError?.message||error?.message||"UNKNOWN_ERROR")+")";
+  }
+ }
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";}
 }
 
