@@ -786,15 +786,25 @@ function safeChatActivityText(value, maxLength = 180) {
 function chatAgentActivityFromEvent(event) {
   const type = event?.type;
   if (!CHAT_AGENT_ACTIVITY_TYPES.has(type)) return null;
-  const toolName = safeChatActivityText(event.name ?? event.toolName, 80);
+  const safeToolNames = (Array.isArray(event.toolNames) ? event.toolNames : [])
+    .map(value => safeChatActivityText(value, 80))
+    .filter(value => value && /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value))
+    .slice(0, 4);
+  const requestedToolName = safeChatActivityText(event.name ?? event.toolName, 80);
+  const toolName = requestedToolName && /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(requestedToolName)
+    ? requestedToolName : safeToolNames[0] ?? null;
   const toolPurpose = safeChatActivityText(event.toolPurpose, 180);
-  const command = safeChatActivityText(event.command, 48);
+  const commandCandidate = safeChatActivityText(event.command, 48);
+  const command = commandCandidate && /^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/.test(commandCandidate)
+    ? commandCandidate : null;
   const details = {};
   const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
     'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount'];
   for (const key of numericFields) if (Number.isSafeInteger(event[key])) details[key] = event[key];
   if (toolName) details.toolName = toolName;
+  if (safeToolNames.length) details.toolNames = safeToolNames;
   if (toolPurpose) details.toolPurpose = toolPurpose;
+  if (typeof event.path === 'string' && isProjectWorkspacePath(event.path)) details.path = event.path.slice(0, 240);
   const provider = safeChatActivityText(event.provider, 48);
   const model = safeChatActivityText(event.model, 80);
   const status = safeChatActivityText(event.status, 64);
@@ -822,7 +832,9 @@ function chatAgentActivityFromEvent(event) {
     case 'agent.step_started': label = 'Agenten planerar nästa steg'; break;
     case 'agent.model_started': label = 'Grok analyserar nästa steg'; break;
     case 'agent.model_completed':
-      label = toolName ? 'Analys klar · nästa verktyg: ' + toolName : 'Modellsvar mottaget · kontrollerar resultatet';
+      label = safeToolNames.length
+        ? 'Analys klar · nästa verktyg: ' + safeToolNames.join(', ')
+        : 'Modellsvar mottaget · kontrollerar resultatet';
       break;
     case 'agent.model_retry': label = 'Modellanslutningen tillfälligt avbruten · försöker igen'; tone = 'warning'; break;
     case 'agent.model_failed': label = 'Modellanropet misslyckades'; tone = 'error'; break;
@@ -897,7 +909,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       if (!Number.isSafeInteger(item?.index) || typeof item?.activityType !== 'string' ||
           !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
       const details = {};
-      for (const key of ['step', 'toolName', 'toolPurpose', 'provider', 'model', 'status', 'stage',
+      for (const key of ['step', 'toolName', 'toolNames', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
         'reason', 'fileCount', 'revision', 'exitCode', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus']) {
