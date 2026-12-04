@@ -71,23 +71,28 @@ export async function runAgent({
  }
  const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
  const emit=event=>{try{onEvent?.(event);}catch{}};
+ const remainingRunMs=()=>Math.max(0,policy.maxRunMs-(now()-started));
  for(let step=1;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
-  if(now()-started>policy.maxRunMs)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
+  if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
   emit({type:'agent.step_started',step});
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
+   const modelBudget=remainingRunMs();
+   if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
    try {
-    response=await withTimeout(innerSignal=>model.complete({runId,step,messages,tools:registry.listForModel({capabilities:toolCapabilities}),signal:innerSignal,onEvent:emit}),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
+    const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
+    response=await withTimeout(innerSignal=>model.complete({runId,step,messages,tools:registry.listForModel({capabilities:toolCapabilities}),signal:innerSignal,onEvent:emit}),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
     modelError=null; break;
    } catch(error) {
     modelError=error;
-    if(error?.message==='AGENT_ABORTED'||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=policy.maxModelRetries)break;
+    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=policy.maxModelRetries)break;
     const exponentialDelay=Math.min(1600,policy.retryBaseDelayMs*(2**attempt));
     const providerDelay=Number.isFinite(error?.retryAfterMs)?Math.max(0,Math.min(30000,error.retryAfterMs)):0;
-    const delayMs=Math.max(exponentialDelay,providerDelay);
+    const delayMs=Math.min(Math.max(exponentialDelay,providerDelay),remainingRunMs());
+    if(delayMs<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
     emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:policy.maxModelRetries,delayMs,reason:error.message});
     await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
     try { await wait(delayMs,signal); }
@@ -98,13 +103,14 @@ export async function runAgent({
    const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
    const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
    const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
-   await record({kind:'model',name:'complete',status:cancelled?'cancelled':'failed',input:{step},output:{
+   const budgetExhausted=failureCode==='RUN_TIME_BUDGET';
+   await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step},output:{
     error:failureCode,providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
     requestId:typeof modelError?.requestId==='string'?modelError.requestId:null
    },startedAt:modelStartedAt});
-   emit({type:cancelled?'agent.cancelled':'agent.model_failed',step,reason:failureCode});
-   return {status:cancelled?'cancelled':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
+   emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode});
+   return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
   await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid'},startedAt:modelStartedAt});
   emit({type:'agent.model_completed',step,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
@@ -114,11 +120,13 @@ export async function runAgent({
    emit({type:'agent.answer_repair_started',step,violations:(first?.violations||[]).slice(0,8)});
    let repair=null;
    try {
+    const repairBudget=remainingRunMs();
+    if(repairBudget<=0)throw new Error('RUN_TIME_BUDGET');
     repair=await withTimeout(innerSignal=>model.complete({
      runId,step,messages:[...messages,{role:'assistant',content:response.text},
       {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Keep supported explanations useful and natural. Violations: '+bounded(first?.violations||[])}],
      tools:[],signal:innerSignal
-    }),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
+    }),Math.min(policy.modelTimeoutMs,repairBudget),repairBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
     emit({type:'agent.answer_repair_completed',step,responseKind:repair?.kind||'invalid'});
    } catch(error) {
     const cancelled=error?.message==='AGENT_ABORTED'||signal?.aborted;
@@ -229,17 +237,22 @@ export async function runAgent({
     continue;
    }
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
+   const remainingToolBudget=remainingRunMs();
+   if(remainingToolBudget<=0){emit({type:'agent.run_budget_exhausted',step});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
+   const configuredToolTimeout=Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs);
+   const toolTimeoutMs=Math.min(configuredToolTimeout,remainingToolBudget);
+   const toolTimeoutCode=remainingToolBudget<=configuredToolTimeout?'RUN_TIME_BUDGET':'TOOL_TIMEOUT_UNKNOWN';
    const executionId=randomUUID();
    const toolStartedAt=new Date(now()).toISOString();
    await idempotency.create(key,{
     status:'started',executionId,startedAt:toolStartedAt,
-    leaseExpiresAt:new Date(now()+Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs)+5000).toISOString(),
+    leaseExpiresAt:new Date(now()+toolTimeoutMs+5000).toISOString(),
     tool:tool.name,arguments:call.arguments
    });
    const controller=new AbortController(); let timer,abortListener;
    if(signal?.aborted){await idempotency.update(key,{status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
-   const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('TOOL_TIMEOUT_UNKNOWN'));},Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs));});
+   const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(toolTimeoutCode));},toolTimeoutMs);});
    const aborted=signal?new Promise((_,reject)=>{
     abortListener=()=>{controller.abort();reject(new Error('AGENT_ABORTED'));};
     signal.addEventListener('abort',abortListener,{once:true});
@@ -265,7 +278,7 @@ export async function runAgent({
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
     emit({type:'agent.tool_completed',name:tool.name,output});
    } catch(error) {
-    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID')?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
+    clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID')?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
@@ -277,6 +290,7 @@ export async function runAgent({
     })});
     emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status,reason:failureCode,diagnostic});
     if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+    if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    }
   }
  }
