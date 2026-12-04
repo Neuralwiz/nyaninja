@@ -92,7 +92,7 @@ const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
   "        kept = []",
   "        for name in sorted(dirs):",
   "            child = current / name",
-  "            if name.startswith('.'): complete = False; continue",
+  "            if name.startswith('.'): continue",
   "            if child.is_symlink(): complete = False; continue",
   "            kept.append(name)",
   "        dirs[:] = kept",
