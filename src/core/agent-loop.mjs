@@ -42,8 +42,8 @@ export function memoryIdempotencyStore() {
   async update(key,value){if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');rows.set(key,structuredClone(value));}
  };
 }
-export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,retryBaseDelayMs=250}={}) {
- return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,retryBaseDelayMs};
+export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250}={}) {
+ return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs};
 }
 /**
  * Provider-neutral think → tool → verify → continue loop.
@@ -82,13 +82,32 @@ export async function runAgent({
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    const modelBudget=remainingRunMs();
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
+   const modelWaitStartedAt=now();
+   const modelHeartbeat=setInterval(()=>emit({
+    type:'agent.model_waiting',step,elapsedMs:Math.max(0,now()-modelWaitStartedAt)
+   }),15000);
    try {
     const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
-    response=await withTimeout(innerSignal=>model.complete({runId,step,messages,tools:registry.listForModel({capabilities:toolCapabilities}),signal:innerSignal,onEvent:emit}),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
+    response=await withTimeout(innerSignal=>model.complete({
+     runId,step,messages,tools:registry.listForModel({capabilities:toolCapabilities}),signal:innerSignal,
+     onEvent:event=>{
+      if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
+      else if(event?.type==='web_search_progress')emit({type:'agent.model_progress',step,phase:'web_search'});
+      else if(event?.type==='text_delta')emit({type:'agent.model_output_progress',step});
+      else emit(event);
+     }
+    }),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
     modelError=null; break;
    } catch(error) {
     modelError=error;
-    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=policy.maxModelRetries)break;
+    const timeoutRetryLimit=Number.isSafeInteger(policy.maxModelTimeoutRetries)
+     ? Math.max(0,policy.maxModelTimeoutRetries) : 1;
+    const retryLimit=error?.message==='MODEL_TIMEOUT'
+     ? Math.min(policy.maxModelRetries,timeoutRetryLimit) : policy.maxModelRetries;
+    if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=retryLimit)break;
+    if(error?.message==='MODEL_TIMEOUT') {
+     messages.push({role:'system',content:'TIMEOUT RECOVERY: The previous model response timed out before any tool call was accepted. Re-evaluate only the current supplied conversation and completed tool outputs. Continue with one concise, concrete next action. Do not repeat completed actions; use existing tool receipts and outputs. If the task is too broad for one step, make the next safe increment rather than attempting a complete implementation in one response.'});
+    }
     const exponentialDelay=Math.min(1600,policy.retryBaseDelayMs*(2**attempt));
     const providerDelay=Number.isFinite(error?.retryAfterMs)?Math.max(0,Math.min(30000,error.retryAfterMs)):0;
     const retryBudget=remainingRunMs();
@@ -98,7 +117,7 @@ export async function runAgent({
     await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
     try { await wait(delayMs,signal); }
     catch { modelError=new Error('AGENT_ABORTED'); break; }
-   }
+   } finally { clearInterval(modelHeartbeat); }
   }
   if(modelError) {
    const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
