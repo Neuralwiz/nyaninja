@@ -1032,30 +1032,55 @@ test('chat fails closed before model or tools when the durable run-start event c
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test('chat persists agent run start and receipt summary into the same durable mission stream', async () => {
+test('chat injects source-bound prior project memory and journals its retrieval', async () => {
   const originalFetch = globalThis.fetch;
   const missionEvents = [
     { type: 'mission.accepted', payload: { goal: 'Create a small game.' } },
     { type: 'mission.understanding_started', payload: {} }
   ];
   const missionId = 'studio-run-lifecycle';
+  const projectId = 'f'.repeat(32);
+  const priorMissionId = 'previous-session-17';
+  const priorMissionEvents = [
+    { projectId, missionId: priorMissionId, seq: 1, type: 'mission.accepted', payload: { goal: 'Build a dark fantasy game with an isometric camera.' } },
+    { projectId, missionId: priorMissionId, seq: 2, type: 'mission.message_received', payload: { message: 'Keep the existing combat feel and add a ranged enemy.' } },
+    { projectId, missionId: priorMissionId, seq: 3, type: 'mission.assistant_response', payload: { message: 'The first playable slice was saved; the ranged enemy is not yet implemented.', status: 'completed_with_caveat' } }
+  ];
+  let modelRequestBody = null;
   const missionStub = {
     ...stub,
-    async getMission() { return { missionId, projectId: 'f'.repeat(32), state: 'understanding' }; },
-    async listMissionEvents() { return structuredClone(missionEvents); },
+    async getMission() { return { missionId, projectId, state: 'understanding' }; },
+    async listRecentMissions({ projectId: requestedProject, excludeMissionId } = {}) {
+      assert.equal(requestedProject, projectId);
+      assert.equal(excludeMissionId, missionId);
+      return [{
+        projectId, missionId: priorMissionId,
+        goal: 'Build a dark fantasy game with an isometric camera.',
+        state: 'understanding', updatedAt: '2026-12-03T10:00:00.000Z',
+        lastAgentRun: { status: 'completed_with_caveat', receiptCount: 2 }
+      }];
+    },
+    async listMissionEvents(query = {}) {
+      return structuredClone(query.missionId === priorMissionId ? priorMissionEvents : missionEvents);
+    },
     async appendMissionEvent(command) {
       missionEvents.push({ type: command.type, payload: command.payload });
       return { created: true, event: { seq: missionEvents.length }, mission: { missionId, state: 'understanding' } };
     },
-    async getWorkspaceSnapshot() { return { revision: 0, fileCount: 0, files: [] }; }
+    async getWorkspaceSnapshot() {
+      return { revision: 17, fileCount: 1, files: [{ path: 'src/game.mjs', sha256: 'c'.repeat(64), version: 4 }] };
+    }
   };
-  globalThis.fetch = async () => new Response(
-    'data: ' + JSON.stringify({ type: 'response.completed', response: {
-      model: 'grok-4.7',
-      output: [{ type: 'message', content: [{ type: 'output_text', text: 'I can outline the first playable slice.' }] }]
-    } }) + '\n\n',
-    { headers: { 'content-type': 'text/event-stream' } }
-  );
+  globalThis.fetch = async (_url, init) => {
+    modelRequestBody = JSON.parse(init.body);
+    return new Response(
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'I can outline the first playable slice.' }] }]
+      } }) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    );
+  };
   try {
     const chatEnv = {
       ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
@@ -1063,18 +1088,23 @@ test('chat persists agent run start and receipt summary into the same durable mi
     };
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.98', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Outline the game.', projectId: 'f'.repeat(32), missionId, webSearch: false })
+      body: JSON.stringify({ message: 'Outline the game.', projectId, missionId, webSearch: false })
     });
     const response = await handleRepairControlRequest(req, chatEnv);
     const reader = response.body.getReader();
     const chunks = [];
     while (true) { const { done, value } = await reader.read(); if (done) break; chunks.push(new TextDecoder().decode(value)); }
     const streamText = chunks.join('');
-    assert.match(streamText, /event: session/);
-    assert.match(streamText, new RegExp('"missionId":"' + missionId + '"'));
-    assert.match(streamText, /missionRunPersisted/);
-    assert.match(streamText, /mission_run_completed/);
-    assert.match(streamText, /build och gameplay ej verifierade/);
+    assert.ok(modelRequestBody);
+    const modelInput = JSON.stringify(modelRequestBody.input);
+    assert.match(modelInput, /Build a dark fantasy game with an isometric camera/);
+    assert.match(modelInput, /Keep the existing combat feel and add a ranged enemy/);
+    assert.match(modelInput, /previous-session-17/);
+    assert.match(modelInput, /Current workspace reads, hashes, tool receipts/);
+    assert.doesNotMatch(modelInput, /PRIVATE OTHER PROJECT|another-project-secret|data:image/);
+    assert.match(streamText, /Projektminne laddat/);
+    assert.match(streamText, /"missionCount":1/);
+
     const started = missionEvents.find(event => event.type === 'mission.agent_run_started');
     const completed = missionEvents.find(event => event.type === 'mission.agent_run_completed');
     assert.equal(started.payload.runId, completed.payload.runId);
@@ -1083,17 +1113,19 @@ test('chat persists agent run start and receipt summary into the same durable mi
     assert.equal(completed.payload.status, 'completed');
     assert.equal(completed.payload.receiptCount, 1);
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
+
     const activityBatches = missionEvents.filter(event => event.type === 'mission.agent_activity');
     assert.equal(activityBatches.length, 1);
     assert.equal(activityBatches[0].payload.runId, started.payload.runId);
     assert.equal(activityBatches[0].payload.attemptId, started.payload.attemptId);
     assert.equal(activityBatches[0].payload.firstActivityIndex, 1);
     assert.equal(activityBatches[0].payload.lastActivityIndex, activityBatches[0].payload.items.length);
+    assert.ok(activityBatches[0].payload.items.some(item => item.activityType === 'project.memory_loaded'));
     assert.ok(activityBatches[0].payload.items.some(item => item.activityType === 'agent.model_started'));
     assert.ok(activityBatches[0].payload.items.some(item => item.activityType === 'agent.answer_ready'));
-    assert.doesNotMatch(JSON.stringify(activityBatches), /Outline the game|xai-test-secret/);
+    assert.doesNotMatch(JSON.stringify(activityBatches), /Outline the game|xai-test-secret|isometric camera/);
     assert.match(streamText, /"activityPersistenceStatus":"durable"/);
-    assert.match(streamText, /"activityCount":4/);
+    assert.match(streamText, /"activityCount":5/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
