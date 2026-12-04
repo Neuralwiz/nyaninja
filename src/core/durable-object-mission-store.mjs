@@ -14,6 +14,7 @@ function validateStorage(storage) {
   if (typeof storage?.transactionSync !== 'function' ||
       typeof storage?.kv?.get !== 'function' ||
       typeof storage?.kv?.put !== 'function' ||
+      typeof storage?.kv?.delete !== 'function' ||
       typeof storage?.kv?.list !== 'function') fail('MISSION_DURABLE_OBJECT_STORAGE_INVALID');
 }
 
@@ -59,9 +60,19 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     if (typeof value !== 'string' || !value || value.length > 420) fail('MISSION_STORE_KEY_INVALID');
     return prefix + value;
   };
+  const statePrefix = key('state:');
   const stateKey = missionId => key('state:' + missionId);
   const eventPrefix = missionId => key('events:' + missionId + ':');
   const idemKey = (missionId, idempotencyKey) => key('idempotency:' + missionId + ':' + encodeURIComponent(idempotencyKey));
+  const projectTimelinePrefix = projectId => key('project-timeline:' + sha256(projectId) + ':');
+  const projectTimelineMarker = projectId => key('project-timeline-backfill:' + sha256(projectId));
+  const projectTimelinePointer = (projectId, missionId) =>
+    key('project-timeline-pointer:' + sha256(projectId) + ':' + sha256(missionId));
+  const projectTimelineKey = (projectId, occurredAt, seq, missionId) => {
+    const timestamp = new Date(Date.parse(occurredAt)).toISOString();
+    return projectTimelinePrefix(projectId) + timestamp + ':' +
+      String(seq).padStart(8, '0') + ':' + sha256(missionId);
+  };
 
   return Object.freeze({
     async append(input) {
@@ -128,6 +139,22 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         const eventStorageKey = eventPrefix(command.missionId) + String(seq).padStart(8, '0');
         storage.kv.put(eventStorageKey, clone(event));
         storage.kv.put(stateKey(command.missionId), clone(mission));
+        if (['mission.accepted', 'mission.message_received', 'mission.assistant_response'].includes(command.type)) {
+          const pointerKey = projectTimelinePointer(command.projectId, command.missionId);
+          const previousIndexKey = storage.kv.get(pointerKey);
+          const indexKey = projectTimelineKey(command.projectId, event.occurredAt, event.seq, command.missionId);
+          if (typeof previousIndexKey === 'string' &&
+              previousIndexKey.startsWith(projectTimelinePrefix(command.projectId)) &&
+              previousIndexKey.endsWith(sha256(command.missionId)) &&
+              previousIndexKey !== indexKey) {
+            storage.kv.delete(previousIndexKey);
+          }
+          storage.kv.put(indexKey, {
+            projectId: command.projectId, missionId: command.missionId,
+            occurredAt: event.occurredAt, seq: event.seq
+          });
+          storage.kv.put(pointerKey, indexKey);
+        }
         storage.kv.put(idempotencyStorageKey, { commandIdentity, event: clone(event) });
         result = { created: true, event, mission };
       });
@@ -140,12 +167,117 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       if (mission.projectId !== projectId) return null;
       return clone(mission);
     },
-    async listEvents({ projectId, missionId } = {}) {
+    async listEvents({ projectId, missionId, limit = null } = {}) {
       if (!PROJECT_ID.test(projectId || '') || !MISSION_ID.test(missionId || '')) fail('MISSION_COMMAND_IDENTITY_INVALID');
+      if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1 || limit > 500)) {
+        fail('MISSION_EVENT_LIMIT_INVALID');
+      }
       const mission = storage.kv.get(stateKey(missionId));
       if (mission === undefined || mission.projectId !== projectId) return [];
-      const rows = storage.kv.list({ prefix: eventPrefix(missionId) });
-      return Array.from(rows).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, value]) => clone(value));
+      const rows = storage.kv.list({
+        prefix: eventPrefix(missionId),
+        ...(limit !== null ? { reverse: true, limit } : {})
+      });
+      const events = Array.from(rows).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+        .map(([, value]) => clone(value));
+      return limit === null ? events : events.slice(-limit);
+    },
+    async listRecentMissions({ projectId, limit = 12, excludeMissionId = null } = {}) {
+      if (!PROJECT_ID.test(projectId || '') ||
+          (excludeMissionId !== null && !MISSION_ID.test(excludeMissionId || ''))) {
+        fail('MISSION_COMMAND_IDENTITY_INVALID');
+      }
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 30) fail('MISSION_LIST_LIMIT_INVALID');
+
+      // Incremental bounded backfill keeps old Missions discoverable without a second store.
+      const backfillKey = projectTimelineMarker(projectId);
+      const priorBackfill = storage.kv.get(backfillKey) ?? { complete: false, startAfter: null, scanned: 0 };
+      let backfillComplete = priorBackfill.complete === true;
+      if (!backfillComplete) {
+        let startAfter = typeof priorBackfill.startAfter === 'string' ? priorBackfill.startAfter : null;
+        let scannedThisCall = 0;
+        for (let page = 0; page < 2; page += 1) {
+          const states = Array.from(storage.kv.list({
+            prefix: statePrefix, limit: 1000, ...(startAfter ? { startAfter } : {})
+          }));
+          if (!states.length) {
+            backfillComplete = true;
+            startAfter = null;
+            break;
+          }
+          for (const [, candidate] of states) {
+            scannedThisCall += 1;
+            if (!candidate || candidate.projectId !== projectId ||
+                typeof candidate.missionId !== 'string' || !MISSION_ID.test(candidate.missionId) ||
+                typeof candidate.updatedAt !== 'string' ||
+                !Number.isSafeInteger(candidate.lastSeq) || candidate.lastSeq < 1) continue;
+            const pointerKey = projectTimelinePointer(projectId, candidate.missionId);
+            const previousIndexKey = storage.kv.get(pointerKey);
+            const indexKey = projectTimelineKey(
+              projectId, candidate.updatedAt, candidate.lastSeq, candidate.missionId
+            );
+            if (previousIndexKey !== indexKey) {
+              if (typeof previousIndexKey === 'string' &&
+                  previousIndexKey.startsWith(projectTimelinePrefix(projectId)) &&
+                  previousIndexKey.endsWith(sha256(candidate.missionId))) {
+                storage.kv.delete(previousIndexKey);
+              }
+              storage.kv.put(indexKey, {
+                projectId, missionId: candidate.missionId,
+                occurredAt: candidate.updatedAt, seq: candidate.lastSeq
+              });
+              storage.kv.put(pointerKey, indexKey);
+            }
+          }
+          const lastKey = states.at(-1)?.[0];
+          if (states.length < 1000) {
+            backfillComplete = true;
+            startAfter = null;
+            break;
+          }
+          if (typeof lastKey !== 'string' || lastKey === startAfter) break;
+          startAfter = lastKey;
+        }
+        storage.kv.put(backfillKey, {
+          complete: backfillComplete,
+          startAfter,
+          scanned: (Number.isSafeInteger(priorBackfill.scanned) ? priorBackfill.scanned : 0) + scannedThisCall,
+          updatedAt: new Date().toISOString()
+        });
+      }
+
+      const rows = storage.kv.list({
+        prefix: projectTimelinePrefix(projectId), reverse: true, limit: 1000
+      });
+      const indexed = Array.from(rows).sort(([a], [b]) => a < b ? 1 : a > b ? -1 : 0);
+      const seen = new Set();
+      const missions = [];
+      for (const [, entry] of indexed) {
+        const missionId = entry?.missionId;
+        if (entry?.projectId !== projectId || !MISSION_ID.test(missionId || '') ||
+            missionId === excludeMissionId || seen.has(missionId)) continue;
+        seen.add(missionId);
+        const mission = storage.kv.get(stateKey(missionId));
+        if (!mission || mission.projectId !== projectId) continue;
+        missions.push({
+          projectId,
+          missionId: mission.missionId,
+          goal: typeof mission.goal === 'string' ? mission.goal.slice(0, 2000) : '',
+          state: mission.state,
+          createdAt: mission.createdAt ?? null,
+          updatedAt: mission.updatedAt ?? null,
+          lastSeq: mission.lastSeq ?? 0,
+          messageCount: mission.messageCount ?? 0,
+          responseCount: mission.responseCount ?? 0,
+          agentRunCount: mission.agentRunCount ?? 0,
+          lastAgentRun: mission.lastAgentRun ? {
+            status: mission.lastAgentRun.status ?? 'unknown',
+            receiptCount: mission.lastAgentRun.receiptCount ?? 0
+          } : null
+        });
+        if (missions.length >= limit) break;
+      }
+      return clone({ missions, backfillComplete });
     }
   });
 }

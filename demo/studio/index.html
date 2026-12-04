@@ -533,6 +533,11 @@ function renderAgentActivity(assistant,payload){
  const date=Date.parse(payload.occurredAt||"");time.textContent=Number.isFinite(date)?new Date(date).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"";
  item.append(dot,text,time);
  const details=payload.details||{},detailParts=[];
+ if(Number.isSafeInteger(details.missionCount)||Number.isSafeInteger(details.messageCount)){
+  detailParts.push((Number.isSafeInteger(details.missionCount)?details.missionCount:0)+" prior sessions · "+
+   (Number.isSafeInteger(details.messageCount)?details.messageCount:0)+" messages");
+  if(details.memoryBackfillComplete===false)detailParts.push("older mission history still indexing");
+ }
  if(typeof details.model==="string")detailParts.push(details.model);
  if(typeof details.toolName==="string")detailParts.push(details.toolName);
  if(typeof details.toolPurpose==="string")detailParts.push(details.toolPurpose.slice(0,180));
