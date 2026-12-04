@@ -1722,7 +1722,7 @@ async function handleXaiChat(request, env) {
           deliver(type, data);
           if (type === 'status' && typeof data?.label === 'string') {
             const details = {};
-            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','revision','path','version','exitCode','toolName','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
+            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','revision','path','version','exitCode','toolName','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
               const value = data[key];
               if (typeof value === 'string') details[key] = value.slice(0, key === 'diagnostic' ? 320 : 240);
               else if (Number.isSafeInteger(value)) details[key] = value;
@@ -1882,7 +1882,7 @@ async function handleXaiChat(request, env) {
             }
             else if (event.type === 'text_delta') send('delta', { text: event.text });
             else if (event.type === 'agent.tool_started') send('status', {
-              phase: 'tool', tone: 'working', toolName: event.name, step: event.step,
+              phase: 'tool', tone: 'working', toolName: event.name, toolPurpose: event.toolPurpose, step: event.step,
               label: event.name === 'search_web' ? 'Söker på webben · aktuell information'
                 : event.name === 'terminal_exec' ? 'Arbetar i den isolerade Linux-miljön'
                 : event.name === 'project_build' ? 'Bygger och kontrollerar projektet'
