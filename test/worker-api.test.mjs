@@ -1095,6 +1095,21 @@ test('build artifact stream emits ordered build, capture, Browser Run and screen
     name: 'status',
     data: { phase: 'build_started', tone: 'working', label: 'Bygger projektets frysta arbetsyterevision' }
   });
+  const built = buildArtifactStreamEvents({
+    type: 'build.plan_completed',
+    status: 'commands_passed',
+    workspaceIntegrityStatus: 'verified',
+    planDigest: 'a'.repeat(64)
+  });
+  assert.equal(built[0].data.phase, 'build_completed');
+  assert.equal(built[0].data.tone, 'success');
+  assert.equal(built[0].data.buildStatus, 'commands_passed');
+  const notVerified = buildArtifactStreamEvents({
+    type: 'build.plan_completed',
+    status: 'inconclusive',
+    workspaceIntegrityStatus: 'unknown'
+  });
+  assert.equal(notVerified[0].data.tone, 'warning');
   const captured = buildArtifactStreamEvents({
     type: 'build.artifact_capture_completed',
     status: 'captured',
