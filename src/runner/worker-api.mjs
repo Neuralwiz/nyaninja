@@ -1084,7 +1084,7 @@ async function handleXaiChat(request, env) {
               send('reset', { reason: event.reason });
               send('status', { phase: 'model_retry', tone: 'warning', label: 'Tillfälligt avbrott · återhämtar automatiskt · försök ' + event.attempt + '/' + event.maxRetries });
             }
-            else if (event.type === 'agent.model_failed') send('status', { phase: 'model_failed', tone: 'error', label: 'Kodmotorn kunde inte återhämta anslutningen' });
+            else if (event.type === 'agent.model_failed') send('status', { phase: 'model_failed', tone: 'error', label: 'Kodmotorn misslyckades · ' + String(event.reason || 'MODEL_CALL_FAILED').slice(0, 80) });
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
             else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
             else if (event.type === 'mission.agent_run_started') send('status', { phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen' });
