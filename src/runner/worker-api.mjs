@@ -285,6 +285,7 @@ export function buildArtifactStreamEvents(event) {
         diagnosticCount: Number.isSafeInteger(event.diagnosticCount) ? event.diagnosticCount : 0,
         workspaceDigest: event.workspaceDigest ?? null,
         workspaceRevision: event.workspaceRevision ?? null,
+        sandboxBoundaryStatus: event.sandboxBoundaryStatus ?? 'not_run',
         suggestedInspectPaths: Array.isArray(event.suggestedInspectPaths) ? event.suggestedInspectPaths.slice(0, 8) : []
       })];
     case 'repair.action_decided':
