@@ -355,7 +355,6 @@ export function chatAnswerPolicy() {
     if (['inspected', 'inspekterat'].includes(verb)) return browserRuns(receipts).length > 0;
 
     const commands = terminalRuns(receipts).map(receipt => receipt.input.command);
-    const builds = projectBuildRuns(receipts);
     if (['ran', 'executed', 'kört'].includes(verb)) return commands.length > 0 ||
       builds.some(receipt => Array.isArray(receipt.output.stages) && receipt.output.stages.some(stage => stage.status === 'passed'));
     if (['tested', 'testat'].includes(verb)) return commands.some(command =>
