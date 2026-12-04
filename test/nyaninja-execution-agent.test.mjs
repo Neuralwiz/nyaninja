@@ -137,6 +137,8 @@ test('main CI waits for the deployed production Worker health endpoint after bun
   assert.match(smoke, /body\?\.service === "nyaninja-repair-control"/);
   assert.match(smoke, /body\?\.version\?\.timestamp/);
   assert.match(smoke, /deployedAt >= expectedCommitTime/);
+  assert.match(smoke, /attempt <= 90/);
+  assert.match(smoke, /attempt < 90/);
   assert.match(smoke, /body\.version\.tag === expectedCommit/);
   assert.match(smoke, /"log", "-1", "--format=%H", "HEAD"/);
   assert.match(smoke, /"container"/);

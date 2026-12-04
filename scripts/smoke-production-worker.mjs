@@ -24,7 +24,7 @@ if (!Number.isFinite(commitSeconds) || commitSeconds <= 0) throw new Error("EXPE
 const expectedCommitTime = commitSeconds * 1000;
 
 let lastFailure = "no response";
-for (let attempt = 1; attempt <= 30; attempt++) {
+for (let attempt = 1; attempt <= 90; attempt++) {
   try {
     const response = await fetch(target, { signal: AbortSignal.timeout(5_000), cache: "no-store" });
     const body = await response.json().catch(() => null);
@@ -53,6 +53,6 @@ for (let attempt = 1; attempt <= 30; attempt++) {
   } catch (error) {
     lastFailure = String(error?.message ?? error).slice(0, 180);
   }
-  if (attempt < 30) await new Promise(resolve => setTimeout(resolve, 5_000));
+  if (attempt < 90) await new Promise(resolve => setTimeout(resolve, 5_000));
 }
 throw new Error("PRODUCTION_VERSION_SMOKE_FAILED: " + lastFailure);
