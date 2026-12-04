@@ -6,6 +6,7 @@ import { ToolRegistry } from '../core/tool-registry.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
+import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -749,6 +750,9 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
       idempotencyKey,
       payload
     });
+  const recovery = isNewMission ? { status: 'fresh', runId: null }
+    : resolveChatMissionRecovery(priorEvents, message);
+  if (recovery.status === 'blocked') throw new Error(recovery.reason);
   if (isNewMission) {
     await append('mission.accepted', { goal: message }, 'chat-accepted:' + missionId, missionId);
     current = { state: 'accepted' };
@@ -756,10 +760,19 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   if (current.state === 'accepted') {
     await append('mission.understanding_started', {}, 'chat-understanding:' + missionId, missionId);
   }
-  if (!isNewMission) {
+  if (!isNewMission && recovery.status !== 'resume') {
     await append('mission.message_received', { message }, 'chat-message:' + runId);
   }
-  return { missionId, history: missionHistoryFromEvents(priorEvents) };
+  const history = missionHistoryFromEvents(priorEvents);
+  if (recovery.status === 'resume' && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) {
+    history.pop();
+  }
+  return {
+    missionId,
+    history,
+    runId: recovery.runId ?? runId,
+    resumed: recovery.status === 'resume'
+  };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, type, payload }) {
   return projectCoordinator.appendMissionEvent({
@@ -783,7 +796,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId ?? ('chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24));
-  const runId = 'chat-' + randomUUID();
+  let runId = 'chat-' + randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
   const projectCoordinator = durableJournalReady ? coordinator(env, projectId) : null;
   const missionContext = projectCoordinator
@@ -795,6 +808,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     })
     : null;
   const missionId = missionContext?.missionId ?? null;
+  if (missionContext?.runId) runId = missionContext.runId;
+  if (missionContext?.resumed) emit({ type: 'mission.agent_run_resumed', missionId, runId });
   const runtime = durableJournalReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId })
     : createNyaNinjaRuntime({ runId, projectId, missionId });
@@ -1719,6 +1734,7 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
             else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
             else if (event.type === 'mission.agent_run_started') send('status', { phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen' });
+            else if (event.type === 'mission.agent_run_resumed') send('status', { phase: 'mission_run_resumed', tone: 'warning', label: 'Återupptar avbruten körning · tidigare verktygsresultat återanvänds säkert' });
             else if (event.type === 'mission.agent_run_completed') {
               const tone = ['failed', 'cancelled'].includes(event.status) ? 'error'
                 : ['blocked', 'awaiting_approval'].includes(event.status) ? 'warning' : 'working';
