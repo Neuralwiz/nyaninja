@@ -779,7 +779,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
 
 function safeChatActivityText(value, maxLength = 180) {
   if (typeof value !== 'string') return null;
-  const text = value.replace(/[\\u0000-\\u001f\\u007f]/g, ' ').replace(/\\s+/g, ' ').trim();
+  const text = value.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
   return text ? text.slice(0, maxLength) : null;
 }
 
