@@ -536,6 +536,7 @@ function renderAgentActivity(assistant,payload){
  if(Number.isSafeInteger(details.missionCount)||Number.isSafeInteger(details.messageCount)){
   detailParts.push((Number.isSafeInteger(details.missionCount)?details.missionCount:0)+" prior sessions · "+
    (Number.isSafeInteger(details.messageCount)?details.messageCount:0)+" messages");
+  if(details.memoryBackfillComplete===false)detailParts.push("older mission history still indexing");
  }
  if(typeof details.model==="string")detailParts.push(details.model);
  if(typeof details.toolName==="string")detailParts.push(details.toolName);
