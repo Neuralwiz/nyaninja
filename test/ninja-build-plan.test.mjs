@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNinjaBuildPlan, ninjaBuildCommand } from '../src/build/ninja-build-plan.mjs';
+import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan } from '../src/build/ninja-build-plan.mjs';
 
 const files = (manifest, extra = []) => [
   { path: 'package.json', content: JSON.stringify(manifest) },
@@ -63,4 +63,68 @@ test('build adapter enforces workspace bounds and duplicate path rejection', () 
   assert.throws(() => createNinjaBuildPlan({
     files: Array.from({ length: 301 }, (_, index) => ({ path: 'f' + index, content: '' }))
   }), /BUILD_WORKSPACE_INVALID/);
+});
+
+test('build execution binds each stage to the same snapshot and never overstates artifact proof', async () => {
+  const project = files({
+    name: 'rts-project',
+    scripts: { build: 'vite build', test: 'node --test' }
+  });
+  const snapshotFiles = project.map((file, index) => ({
+    ...file, sha256: String(index + 1).repeat(64)
+  }));
+  const executed = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    workspaceRevision: 7,
+    executeCommand: async input => {
+      executed.push(input.command);
+      return {
+        success: true, exitCode: 0, stdout: 'ok', stderr: '',
+        workspaceExportComplete: true,
+        workspaceFiles: snapshotFiles
+      };
+    }
+  });
+  assert.deepEqual(executed, ['npm run build', 'npm test']);
+  assert.equal(result.status, 'commands_passed');
+  assert.equal(result.workspaceRevision, 7);
+  assert.equal(result.artifactStatus, 'not_captured');
+  assert.equal(result.browserStatus, 'not_run');
+  assert.equal(result.gameplayStatus, 'not_run');
+});
+
+test('build execution stops on source mutation instead of silently accepting it', async () => {
+  const snapshotFiles = files({ scripts: { build: 'vite build', test: 'node --test' } })
+    .map((file, index) => ({ ...file, sha256: String(index + 1).repeat(64) }));
+  let calls = 0;
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    executeCommand: async () => {
+      calls++;
+      return {
+        success: true, exitCode: 0, workspaceExportComplete: true,
+        workspaceFiles: snapshotFiles.map(file => file.path === 'package.json'
+          ? { ...file, sha256: 'f'.repeat(64) } : file)
+      };
+    }
+  });
+  assert.equal(calls, 1);
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.buildCommandStatus, 'inconclusive');
+  assert.deepEqual(result.stages[0].sourceMutations, ['package.json']);
+});
+
+test('build execution preserves unknown when the runner cannot fully export the workspace', async () => {
+  const snapshotFiles = files({ scripts: { build: 'vite build' } })
+    .map((file, index) => ({ ...file, sha256: String(index + 1).repeat(64) }));
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    executeCommand: async () => ({
+      success: true, exitCode: 0, workspaceExportComplete: false,
+      workspaceFiles: snapshotFiles
+    })
+  });
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.buildCommandStatus, 'unknown');
 });
