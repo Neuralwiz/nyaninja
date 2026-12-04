@@ -34,6 +34,12 @@ This materialization primitive is now consumed by `src/runner/runner-agent.mjs`:
 
 The current runner executes the declared evaluator against a read-only snapshot. It records the input snapshot digest and log digest separately; it deliberately reports `artifactDigest: null` because it does not yet produce a candidate build/repair artifact. A successful evaluator run is not an independent verification, gameplay test, promotion or deployment.
 
+## Structured Ninja build adapter (implemented first slice)
+
+The chat registers `project_build` when the durable project coordinator and isolated execution computer are available. It compiles a deterministic npm build/test/typecheck plan from the exact project snapshot, executes only fixed npm entry points in the existing NyaNinja execution container, and checks that source files were not mutated by build commands. Its plan digest binds the workspace contents.
+
+The adapter does not install dependencies, capture binary artifacts, or prove browser/gameplay behavior. It does not replace the Runner Bridge or create another Operator/job store. See [Ninja build integration](docs/architecture/ninja-build-integration.md).
+
 ## Agent-loop foundation (implemented)
 
 - Provider-neutral `runAgent`: think → typed tool call → execution → receipt → continue.
