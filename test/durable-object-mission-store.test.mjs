@@ -7,6 +7,7 @@ function fakeStorage() {
   const kv = {
     get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
     put(key, value) { rows.set(key, structuredClone(value)); },
+    delete(key) { return rows.delete(key); },
     list({ prefix = '' } = {}) {
       return [...rows.entries()].filter(([key]) => key.startsWith(prefix))
         .map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
