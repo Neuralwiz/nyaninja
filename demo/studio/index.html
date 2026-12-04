@@ -342,6 +342,12 @@ button:focus-visible, input:focus-visible {
 .terminal-output[data-tone="error"] summary{color:#e49b91}
 .agent-screenshot img{display:block;width:100%;height:auto;max-height:520px;object-fit:contain;border-radius:8px}
 .agent-screenshot figcaption{margin-top:7px;color:#a9a4a0;font-size:11px;overflow-wrap:anywhere}
+.chat-recovery{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:10px;padding:10px 12px;border:1px solid rgba(213,139,104,.24);border-radius:11px;background:rgba(213,139,104,.06)}
+.chat-recovery span{color:#aaa4a0;font-size:11px;line-height:1.45}
+.chat-recovery button{flex:0 0 auto;border:1px solid rgba(213,139,104,.45);border-radius:8px;padding:8px 10px;background:rgba(213,139,104,.13);color:#e8c1aa;font-size:11px;cursor:pointer}
+.chat-recovery button:hover{background:rgba(213,139,104,.22)}
+.chat-recovery button:disabled{opacity:.55;cursor:wait}
+@media(max-width:520px){.chat-recovery{align-items:flex-start;flex-direction:column}.chat-recovery button{width:100%}}
 </style>
 </head>
 <body>
@@ -610,6 +616,11 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onAc
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="activity")onActivity?.(payload);
+  else if(event==="session"){
+   if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
+    activeMissionId=payload.missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+   }
+  }
   else if(event==="reset")onReset?.(payload);
   else if(event==="handoff")onHandoff?.(payload);
   else if(event==="screenshot")onScreenshot?.(payload);
@@ -626,6 +637,71 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onAc
  buffer+=decoder.decode();if(buffer.trim())handle(buffer);
  if(!finished)throw new Error("XAI_STREAM_INCOMPLETE");
 }
+function finishChatResponse(assistant,body,meta,{recovered=false}={}){
+ if(typeof meta.answer==="string")body.textContent=meta.answer;
+ const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
+ assistant._status.dataset.tone=terminalTone;
+ assistant._status.textContent=recovered&&meta.status==="completed"?"ÅTERSTÄLLD · SVAR KLART":meta.status==="completed"?"SVAR KLART":meta.status==="completed_with_caveat"?"SVAR MED FÖRBEHÅLL":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET":meta.status==="blocked"?"STOPPAT · POLICY":"KÖRNINGEN MISSLYCKADES";
+ assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
+ if(Array.isArray(meta.sources)&&meta.sources.length){
+  const links=document.createElement("div");links.className="chat-sources";
+  for(const source of meta.sources){let url;try{url=new URL(source.url);}catch{continue;}if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
+  assistant.append(links);
+ }
+ if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
+ if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJECT FILES + JOURNAL · DURABLE":"SESSION MEMORY · NOT DURABLE";assistant.append(persistence);}
+ if(Array.isArray(meta.receipts)&&meta.receipts.length){const receipts=document.createElement("div");receipts.className="chat-receipts";for(const receipt of meta.receipts){const chip=document.createElement("span");chip.className="chat-receipt";chip.textContent=(receipt.name||receipt.kind)+" · "+(receipt.status||"unknown");receipts.append(chip);}assistant.append(receipts);}
+ if(typeof body.textContent==="string"&&body.textContent.trim()){chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();}
+}
+
+async function resumeInterruptedChat(pendingRun,assistant){
+ if(!pendingRun||pendingRun.status!=="resume"||pendingRun.imageAttached){toast("Återuppta kräver den ursprungliga skärmbilden. Bifoga den igen och skicka samma fråga.");return;}
+ const form=$("#commandForm"),send=form.querySelector(".send");if(form.classList.contains("busy"))return;
+ const body=assistant.querySelector(".message-body");
+ form.classList.add("busy");send.disabled=true;send.textContent="Recovering…";
+ assistant._status.textContent="ÅTERUPPTAR SAMMA KÖRNING";assistant._status.dataset.tone="warning";
+ try{
+  await streamChat({
+   message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,
+   onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
+   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
+   onActivity:payload=>renderAgentActivity(assistant,payload),
+   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING";assistant._status.dataset.tone="warning";},
+   onHandoff:payload=>renderBrowserHandoff(assistant,payload),
+   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
+   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
+   onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
+  });
+ }catch(error){assistant._status.dataset.tone="error";assistant._status.textContent="RECOVERY FAILED";body.textContent="Körningen kunde inte återupptas: "+String(error?.message||error);}
+ finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";}
+}
+
+async function restoreChatSession(){
+ try{
+  const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
+  const response=await fetch(path,{headers:{accept:"application/json"},cache:"no-store"});
+  if(response.status===404||response.status===401||response.status===403||!response.ok)return;
+  const payload=await response.json();if(payload?.ok!==true||!Array.isArray(payload.messages))return;
+  for(const message of payload.messages){
+   if(!["user","assistant"].includes(message.role)||typeof message.content!=="string")continue;
+   const item=addChatMessage(message.role,message.content);
+   if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent="SCREENSHOT ATTACHED · ORIGINAL IMAGE IS NOT STORED IN CHAT HISTORY";item.append(attachment);}
+   chatHistory.push({role:message.role,content:message.content});
+  }
+  while(chatHistory.length>8)chatHistory.shift();
+  const pending=payload.pendingRun;
+  if(pending?.status==="resume"){
+   const assistant=addChatMessage("assistant","",{streaming:true});
+   if(pending.imageAttached){assistant._status.textContent="AVBRUTEN BILDANALYS · KRÄVER SKÄRMBILD";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Den tidigare körningen avbröts. Skärmbilden lagras inte i chatthistoriken. Bifoga samma bild igen och skicka samma fråga för att återuppta säkert.";return;}
+   assistant._status.textContent="AVBRUTEN KÖRNING · REDO ATT ÅTERUPPTA";assistant._status.dataset.tone="warning";
+   const panel=document.createElement("div");panel.className="chat-recovery";
+   const note=document.createElement("span");note.textContent="Samma användarmeddelande och körnings-ID återanvänds. Redan kvitterade verktygsåtgärder körs inte om.";
+   const button=document.createElement("button");button.type="button";button.textContent="Återuppta körning";button.addEventListener("click",()=>resumeInterruptedChat(pending,assistant));
+   panel.append(note,button);assistant.append(panel);
+  }
+ }catch{/* Restoration never blocks a new chat message. */}
+}
+
 $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),message=input.value.trim();
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
@@ -645,33 +721,18 @@ $("#commandForm").addEventListener("submit",async e=>{
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-   onDone:meta=>{
-    if(typeof meta.answer==="string")body.textContent=meta.answer;
-    const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
-    assistant._status.dataset.tone=terminalTone;
-    assistant._status.textContent=meta.status==="completed"?"SVAR KLART":meta.status==="completed_with_caveat"?"SVAR MED FÖRBEHÅLL":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET":meta.status==="blocked"?"STOPPAT · POLICY": "KÖRNINGEN MISSLYCKADES";
-    assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
-    if(Array.isArray(meta.sources)&&meta.sources.length){
-     const links=document.createElement("div");links.className="chat-sources";
-     for(const source of meta.sources){const url=new URL(source.url);if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
-     assistant.append(links);
-    }
-    if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
-    if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJECT FILES + JOURNAL · DURABLE":"SESSION MEMORY · NOT DURABLE";assistant.append(persistence);}
-    if(Array.isArray(meta.receipts)&&meta.receipts.length){const receipts=document.createElement("div");receipts.className="chat-receipts";for(const receipt of meta.receipts){const chip=document.createElement("span");chip.className="chat-receipt";chip.textContent=(receipt.name||receipt.kind)+" · "+(receipt.status||"unknown");receipts.append(chip);}assistant.append(receipts);}
-    chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
-   }
+   onDone:meta=>finishChatResponse(assistant,body,meta)
   });
  }catch(error){
   const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR");
-  const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason);
+  const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|AGENT_RUN_FAILED|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason);
   if(recoverable){
    body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING SAVED PROJECT";assistant._status.dataset.tone="warning";
    try{
     await new Promise(resolve=>setTimeout(resolve,650));
     await streamChat({
-     message:"The previous response stream was interrupted. This is an automatic recovery turn, not a new user request. First inspect the current persistent project workspace and its file hashes. Determine which parts of the original request were already saved, preserve all existing code, and continue only the missing work. Do not repeat completed writes, do not claim a build or test ran, and report the exact current state. Original user request: "+message,
-     history:chatHistory.slice(-4),image:null,webSearch:false,
+     message,
+     history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,
      onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
      onActivity:payload=>renderAgentActivity(assistant,payload),
@@ -707,5 +768,6 @@ function wake(){docked=false;$("#operator").classList.remove("docked","hidden");
 $("#takeover").addEventListener("click",takeControl);$("#gameRoom").addEventListener("click",e=>{if(e.target.closest("button"))return;takeControl()});
 document.addEventListener("keydown",e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();wake()}else if(e.key==="Escape"){wake()}else if(e.key==="Enter"&&docked){wake()}});
 setRoom("game");
+void restoreChatSession();
 </script>
 </body></html>

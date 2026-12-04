@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -363,6 +363,62 @@ test('mission reads require operator authorization and return the event stream',
   assert.equal(result.status, 200);
   assert.equal(result.body.mission.state, 'accepted');
   assert.equal(result.body.events.length, 1);
+});
+
+test('project chat history is restored only through the matching owner cookie', async () => {
+  const missionId = 'studio-history-restore';
+  const events = [
+    { eventId: 'evt-1', type: 'mission.accepted', seq: 1, occurredAt: '2026-12-04T10:00:00.000Z', payload: { goal: 'Create a dark fantasy game.' } },
+    { eventId: 'evt-2', type: 'mission.assistant_response', seq: 2, occurredAt: '2026-12-04T10:01:00.000Z', payload: { message: 'The first playable slice is saved.', runId: 'run-1', status: 'completed' } },
+    { eventId: 'evt-3', type: 'mission.message_received', seq: 3, occurredAt: '2026-12-04T10:02:00.000Z', payload: { message: 'Add a ranged enemy.' } },
+    { eventId: 'evt-4', type: 'mission.agent_run_started', seq: 4, occurredAt: '2026-12-04T10:02:01.000Z', payload: { runId: 'run-interrupted' } }
+  ];
+  const chatCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      calls.push(['authorizeProjectAccess', projectId]);
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(query) {
+      calls.push(['getMission', query]);
+      return { missionId: query.missionId, projectId: query.projectId, state: 'understanding', updatedAt: events.at(-1).occurredAt };
+    },
+    async listMissionEvents(query) {
+      calls.push(['listMissionEvents', query]);
+      return structuredClone(events);
+    }
+  };
+  const chatEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return chatCoordinator; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/missions/' + missionId + '/chat';
+  const denied = await handleRepairControlRequest(new Request('https://repair.example' + path, { method: 'GET' }), chatEnv);
+  assert.equal(denied.status, 401);
+
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'GET',
+    headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] }
+  }), chatEnv));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.messages.map(message => [message.role, message.content]), [
+    ['user', 'Create a dark fantasy game.'],
+    ['assistant', 'The first playable slice is saved.'],
+    ['user', 'Add a ranged enemy.']
+  ]);
+  assert.deepEqual(result.body.pendingRun, {
+    status: 'resume', runId: 'run-interrupted', message: 'Add a ranged enemy.', imageAttached: false
+  });
+  assert.equal(result.body.mission.missionId, missionId);
+});
+
+test('project chat history keeps attachment metadata but never returns raw image data', async () => {
+  const messages = projectChatMessagesFromEvents([
+    { eventId: 'evt-image', type: 'mission.message_received', payload: { message: 'Inspect this frame.', imageAttached: true } }
+  ]);
+  assert.deepEqual(messages, [{ id: 'evt-image', role: 'user', content: 'Inspect this frame.', occurredAt: null, imageAttached: true }]);
+  assert.doesNotMatch(JSON.stringify(messages), /data:image/);
 });
 
 test('operator can advance mission understanding through the durable event stream', async () => {
@@ -859,6 +915,8 @@ test('chat persists agent run start and receipt summary into the same durable mi
     const chunks = [];
     while (true) { const { done, value } = await reader.read(); if (done) break; chunks.push(new TextDecoder().decode(value)); }
     const streamText = chunks.join('');
+    assert.match(streamText, /event: session/);
+    assert.match(streamText, new RegExp('"missionId":"' + missionId + '"'));
     assert.match(streamText, /missionRunPersisted/);
     assert.match(streamText, /mission_run_completed/);
     assert.match(streamText, /build och gameplay ej verifierade/);

@@ -730,7 +730,37 @@ function missionHistoryFromEvents(events) {
   }).slice(-8);
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId }) {
+/** A minimal, owner-scoped conversation projection; never returns raw mission events. */
+export function projectChatMessagesFromEvents(events, limit = 80) {
+  const messages = [];
+  for (const event of Array.isArray(events) ? events : []) {
+    const payload = event?.payload ?? {};
+    if (event?.type === 'mission.accepted' && typeof payload.goal === 'string') {
+      messages.push({
+        id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
+        role: 'user', content: payload.goal.slice(0, 12_000),
+        occurredAt: event.occurredAt ?? null, imageAttached: payload.imageAttached === true
+      });
+    } else if (event?.type === 'mission.message_received' && typeof payload.message === 'string') {
+      messages.push({
+        id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
+        role: 'user', content: payload.message.slice(0, 8_000),
+        occurredAt: event.occurredAt ?? null, imageAttached: payload.imageAttached === true
+      });
+    } else if (event?.type === 'mission.assistant_response' && typeof payload.message === 'string') {
+      messages.push({
+        id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
+        role: 'assistant', content: payload.message.slice(0, 12_000),
+        occurredAt: event.occurredAt ?? null,
+        status: typeof payload.status === 'string' ? payload.status : 'unknown'
+      });
+    }
+  }
+  const boundedLimit = Number.isSafeInteger(limit) ? Math.max(1, Math.min(120, limit)) : 80;
+  return messages.slice(-boundedLimit);
+}
+
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, hasImage = false })
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -756,14 +786,14 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     : resolveChatMissionRecovery(priorEvents, message);
   if (recovery.status === 'blocked') throw new Error(recovery.reason);
   if (isNewMission) {
-    await append('mission.accepted', { goal: message }, 'chat-accepted:' + missionId, missionId);
+    await append('mission.accepted', { goal: message, ...(hasImage ? { imageAttached: true } : {}) }, 'chat-accepted:' + missionId, missionId);
     current = { state: 'accepted' };
   }
   if (current.state === 'accepted') {
     await append('mission.understanding_started', {}, 'chat-understanding:' + missionId, missionId);
   }
   if (!isNewMission && recovery.status !== 'resume') {
-    await append('mission.message_received', { message }, 'chat-message:' + runId);
+    await append('mission.message_received', { message, ...(hasImage ? { imageAttached: true } : {}) }, 'chat-message:' + runId);
   }
   const history = missionHistoryFromEvents(priorEvents);
   if (recovery.status === 'resume' && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) {
@@ -808,11 +838,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       projectId,
       requestedMissionId: body.missionId,
       message: body.message.trim() || 'Inspect the attached screenshot.',
-      runId
+      runId,
+      hasImage: images.length > 0
     })
     : null;
   const missionId = missionContext?.missionId ?? null;
   if (missionContext?.runId) runId = missionContext.runId;
+  if (missionId) emit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
   if (missionContext?.resumed) emit({ type: 'mission.agent_run_resumed', missionId, runId });
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
   const runtime = durableProjectReady
@@ -1810,7 +1842,11 @@ async function handleXaiChat(request, env) {
             });
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
             else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
-            else if (event.type === 'mission.agent_run_started') send('status', { phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen' });
+            else if (event.type === 'mission.session_ready') send('session', { missionId: event.missionId, runId: event.runId, resumed: event.resumed === true });
+            else if (event.type === 'mission.agent_run_started') send('status', {
+              phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen',
+              missionId: event.missionId, runId: event.runId
+            });
             else if (event.type === 'mission.agent_run_resumed') send('status', { phase: 'mission_run_resumed', tone: 'warning', label: 'Återupptar avbruten körning · tidigare verktygsresultat återanvänds säkert' });
             else if (event.type === 'mission.agent_run_completed') {
               const tone = ['failed', 'cancelled'].includes(event.status) ? 'error'
@@ -2185,6 +2221,37 @@ export async function handleRepairControlRequest(request, env) {
     }
     if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, request, env);
     if (parts.length >= 5 && parts[3] === 'preview-file' && request.method === 'GET') return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
+
+    const chatHistoryRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/chat$/.exec(url.pathname);
+    if (chatHistoryRoute && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let missionId;
+      try { missionId = decodeURIComponent(chatHistoryRoute[1]); }
+      catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+      const query = { projectId, missionId };
+      let mission, events;
+      try {
+        mission = await access.project.getMission(query);
+        if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+        events = await access.project.listMissionEvents(query);
+      } catch {
+        return response(503, { ok: false, error: 'CHAT_HISTORY_UNAVAILABLE' });
+      }
+      const messages = projectChatMessagesFromEvents(events);
+      const latestUser = [...messages].reverse().find(item => item.role === 'user') ?? null;
+      const recovery = latestUser ? resolveChatMissionRecovery(events, latestUser.content) : { status: 'fresh' };
+      const pendingRun = recovery.status === 'resume'
+        ? { status: 'resume', runId: recovery.runId, message: latestUser.content, imageAttached: latestUser.imageAttached === true }
+        : recovery.status === 'blocked' ? { status: 'blocked', reason: recovery.reason } : null;
+      return response(200, {
+        ok: true,
+        mission: { missionId: mission.missionId, state: mission.state, updatedAt: mission.updatedAt ?? null },
+        messages,
+        pendingRun
+      });
+    }
 
     if (parts.length === 4 && parts[3] === 'jobs' && request.method === 'POST') {
       assertRoleCredentialSeparation(env);
