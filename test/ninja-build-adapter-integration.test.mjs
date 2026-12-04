@@ -8,7 +8,11 @@ test('Ninja build adapter is connected to the existing NyaNinja chat Operator', 
   assert.match(source, /name: 'project_build'/);
   assert.match(source, /projectCoordinator\.getWorkspaceExecutionSnapshot\(\)/);
   assert.match(source, /executeCommand: async \(\{ command \}\) => executionAgent\.executeTerminal/);
-  assert.match(source, /'terminal_exec', 'project_build', 'browser_execute'/);
+  assert.match(source, /const executionCapabilities = \[/);
+  assert.match(source, /'process.execute'/);
+  assert.match(source, /'project.build'/);
+  assert.match(source, /'browser.inspect'/);
+  assert.match(source, /const capabilities = new Set\(tool.capabilities \?\? \[\]\)/);
   assert.match(source, /automatically installs declared project dependencies/);
   const buildSource = await readFile(new URL('../src/build/ninja-build-plan.mjs', import.meta.url), 'utf8');
   assert.match(buildSource, /npm install --no-save --package-lock=false --no-audit --no-fund/);

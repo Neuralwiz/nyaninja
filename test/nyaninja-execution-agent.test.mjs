@@ -311,7 +311,10 @@ test('Sovereign Browser Agent registration leaves worker-api module structurally
 
 test('SovereignChess tools are authorized only with the persistent execution session and claims require match receipts', async () => {
   const api = await read('../src/runner/worker-api.mjs');
-  assert.match(api, /sovereign_chess_start_match', 'sovereign_chess_match_status', 'sovereign_chess_stop_match'/);
+  assert.match(api, /'game.match.create','game.match.read','game.match.stop'/);
+  assert.match(api, /capabilities: \["game.match.create","browser.interact"\]/);
+  assert.match(api, /capabilities: \["game.match.read","browser.inspect"\]/);
+  assert.match(api, /capabilities: \["game.match.stop","browser.interact"\]/);
   assert.match(api, /When the user explicitly asks to start or watch a SovereignChess test match/);
   assert.match(api, /sovereignMatchEvidence/);
   assert.match(api, /UNVERIFIED_SOVEREIGN_MATCH_CLAIM/);

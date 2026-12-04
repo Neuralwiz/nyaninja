@@ -19,7 +19,8 @@ export function canonicalJson(value) {
     try {
       if (Array.isArray(item)) {
         const keys = Reflect.ownKeys(item).filter(key => key !== 'length');
-        if (keys.some(key => typeof key !== 'string') || keys.length !== item.length ||
+        if (keys.some(key => typeof key !== 'string') ||
+            keys.length !== item.length ||
             keys.some((key, index) => key !== String(index))) {
           throw new Error('CHANGE_CAPSULE_CANONICAL_ARRAY_INVALID:' + path);
         }
@@ -54,7 +55,7 @@ export function canonicalJson(value) {
       seen.delete(item);
     }
   };
-  return encode(value, 'root');
+  return encode(value, '$');
 }
 
 export function sha256(value) {
@@ -88,10 +89,19 @@ export function createChangeCapsule(payload = {}) {
 
 export function verifyChangeCapsule(capsule) {
   try {
-    if (!capsule || Object.getPrototypeOf(capsule) !== Object.prototype ||
-        capsule.schema !== CHANGE_CAPSULE_SCHEMA || !SHA256.test(capsule.capsuleSha256 ?? '')) return false;
-    const { capsuleSha256, ...body } = capsule;
-    return sha256(canonicalJson(body)) === capsuleSha256;
+    if (!capsule || Object.getPrototypeOf(capsule) !== Object.prototype) return false;
+    const digest = Object.getOwnPropertyDescriptor(capsule, 'capsuleSha256');
+    if (!digest || !Object.hasOwn(digest, 'value') || !digest.enumerable ||
+        typeof digest.value !== 'string' || !SHA256.test(digest.value)) return false;
+    const body = Object.create(null);
+    for (const key of Reflect.ownKeys(capsule)) {
+      if (typeof key !== 'string') return false;
+      if (key === 'capsuleSha256') continue;
+      const descriptor = Object.getOwnPropertyDescriptor(capsule, key);
+      if (!descriptor || !Object.hasOwn(descriptor, 'value') || !descriptor.enumerable) return false;
+      body[key] = descriptor.value;
+    }
+    return sha256(canonicalJson(body)) === digest.value;
   } catch {
     return false;
   }
