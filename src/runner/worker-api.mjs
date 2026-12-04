@@ -167,6 +167,9 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     status,
     artifactDigest,
     inspectedAt,
+    readyState: String(inspection.readyState ?? 'unknown'),
+    reason: status === 'inconclusive' ? 'BROWSER_RENDER_OR_SCREENSHOT_INCOMPLETE' : null,
+    errorCount: pageErrors.length + consoleErrors.length + resourceErrors.length + (inspection.failedImages?.length ?? 0),
     title: String(inspection.title ?? '').slice(0, 180),
     bodyText: String(inspection.bodyText ?? '').slice(0, 1400),
     canvasCount: Number.isSafeInteger(inspection.canvasCount) ? inspection.canvasCount : 0,
@@ -223,7 +226,18 @@ export function buildArtifactStreamEvents(event) {
       const events = [status('browser_completed', tone, label, {
         browserStatus: event.status,
         artifactDigest: event.artifactDigest ?? null,
-        screenshotCaptured: event.screenshotCaptured === true
+        screenshotCaptured: event.screenshotCaptured === true,
+        title: event.title ?? null,
+        readyState: event.readyState ?? 'unknown',
+        canvasCount: Number.isSafeInteger(event.canvasCount) ? event.canvasCount : 0,
+        errorCount: Number.isSafeInteger(event.errorCount) ? event.errorCount : 0,
+        reason: event.reason ?? null,
+        diagnostics: {
+          pageErrors: Array.isArray(event.pageErrors) ? event.pageErrors.slice(0, 3) : [],
+          consoleErrors: Array.isArray(event.consoleErrors) ? event.consoleErrors.slice(0, 3) : [],
+          resourceErrors: Array.isArray(event.resourceErrors) ? event.resourceErrors.slice(0, 3) : [],
+          failedImages: Array.isArray(event.failedImages) ? event.failedImages.slice(0, 3) : []
+        }
       })];
       const screenshot = event.screenshot;
       if (screenshot?.type === 'browser_screenshot' &&
@@ -926,6 +940,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             status: browserEvidence.status,
             artifactDigest: artifactCapture.manifest.artifactDigest,
             screenshotCaptured: browserEvidence.screenshotCaptured === true,
+            title: browserEvidence.title ?? null,
+            readyState: browserEvidence.readyState ?? 'unknown',
+            canvasCount: browserEvidence.canvasCount ?? 0,
+            errorCount: browserEvidence.errorCount ?? 0,
+            reason: browserEvidence.reason ?? null,
+            pageErrors: browserEvidence.pageErrors ?? [],
+            consoleErrors: browserEvidence.consoleErrors ?? [],
+            resourceErrors: browserEvidence.resourceErrors ?? [],
+            failedImages: browserEvidence.failedImages ?? [],
             screenshot: browserRun?.result?.screenshot ?? null
           });
         }
