@@ -1219,9 +1219,9 @@ async function handleXaiChat(request, env) {
               label: event.success ? 'Webbläsaråtgärden klar' : 'Webbläsaråtgärden misslyckades'
             });
             else if (event.type === 'text_delta') send('delta', { text: event.text });
-            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name === 'terminal_exec' ? 'Arbetar i Linux-datorn' : event.name === 'browser_execute' ? 'Arbetar i webbläsaren' : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
+            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name === 'terminal_exec' ? 'Arbetar i Linux-datorn' : event.name === 'project_build' ? 'Bygger och testar projektet' : event.name === 'browser_execute' ? 'Arbetar i webbläsaren' : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
             else if (event.type === 'agent.tool_completed') {
-              send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name === 'terminal_exec' ? 'Linux-arbetet klart' : event.name === 'browser_execute' ? 'Webbläsaråtgärden klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
+              send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name === 'terminal_exec' ? 'Linux-arbetet klart' : event.name === 'project_build' ? 'Byggkontrollerna klara' : event.name === 'browser_execute' ? 'Webbläsaråtgärden klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
               if (event.name === 'browser_execute') {
                 const screenshot = event.output?.status === 'completed' ? event.output.result : null;
                 if (screenshot?.type === 'browser_screenshot' &&
