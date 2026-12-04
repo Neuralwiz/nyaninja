@@ -123,6 +123,13 @@ test('project mission index restores recent conversations in recency order and r
   assert.deepEqual((await store.listRecentMissions({
     projectId: 'project-1', limit: 5, excludeMissionId: 'mission-new'
   })).map(item => item.missionId), ['mission-old']);
+  await store.append(command({
+    missionId: 'mission-old', type: 'mission.message_received',
+    idempotencyKey: 'message-old-3', occurredAt: '2026-12-04T12:00:00.000Z',
+    payload: { message: 'Return to the older project and continue.' }
+  }));
+  const reordered = await store.listRecentMissions({ projectId: 'project-1', limit: 5 });
+  assert.deepEqual(reordered.map(item => item.missionId), ['mission-old', 'mission-new']);
   assert.deepEqual(await store.listRecentMissions({ projectId: 'project-2' }).then(items => items.map(item => item.missionId)), ['foreign-mission']);
   await assert.rejects(() => store.listRecentMissions({ projectId: 'project-1', limit: 31 }), /MISSION_LIST_LIMIT_INVALID/);
 });
