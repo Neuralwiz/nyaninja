@@ -806,12 +806,12 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     resumed: recovery.status === 'resume'
   };
 }
-async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, type, payload }) {
+async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload }) {
   return projectCoordinator.appendMissionEvent({
     projectId, missionId, type,
     actor: { kind: 'operator', id: 'studio-chat' },
     correlationId: missionId, causationId: runId,
-    idempotencyKey: type + ':' + runId, payload
+    idempotencyKey: type + ':' + runId + ':' + attemptId, payload
   });
 }
 
@@ -829,6 +829,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     ? body.projectId : null;
   const projectId = requestedProjectId;
   let runId = 'chat-' + randomUUID();
+  const attemptId = randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
   const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
     ? coordinator(env, projectId) : null;
@@ -1619,7 +1620,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   if (projectCoordinator && missionId) {
     try {
       await appendChatMissionEvent(projectCoordinator, {
-        projectId, missionId, runId, type: 'mission.agent_run_started', payload: { runId }
+        projectId, missionId, runId, attemptId, type: 'mission.agent_run_started',
+        payload: { runId, attemptId }
       });
       missionRunStarted = true;
       emit({ type: 'mission.agent_run_started', missionId, runId });
@@ -1657,9 +1659,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   if (projectCoordinator && missionId && missionRunStarted) {
     try {
       await appendChatMissionEvent(projectCoordinator, {
-        projectId, missionId, runId, type: 'mission.agent_run_completed',
+        projectId, missionId, runId, attemptId, type: 'mission.agent_run_completed',
         payload: {
-          runId, status: result.status,
+          runId, attemptId, status: result.status,
           receiptCount: Array.isArray(result.receipts) ? result.receipts.length : 0,
           receiptDigest: chatReceiptDigest(result.receipts)
         }

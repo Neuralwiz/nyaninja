@@ -29,10 +29,32 @@ test('multiple unresolved runs fail closed instead of guessing which execution t
   event('mission.agent_run_started','run-2')
  ],'Build a site'),{status:'blocked',reason:'MISSION_MULTIPLE_INTERRUPTED_RUNS'});
 });
-test('a completed retry does not resume a stale run',()=>{
+test('a cancelled attempt resumes under the same run ID to reconcile ambiguous tool outcomes',()=>{
  assert.deepEqual(resolveChatMissionRecovery([
   event('mission.accepted',null,{goal:'Build a site'}),
-  event('mission.agent_run_started','run-1'),
-  event('mission.agent_run_completed','run-1',{status:'failed'})
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'cancelled',attemptId:'attempt-1'})
+ ],'Build a site'),{status:'resume',runId:'run-stable'});
+});
+test('a failed attempt resumes under the same run ID so completed tool calls are reused',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  event('mission.accepted',null,{goal:'Build a site'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'failed',attemptId:'attempt-1'})
+ ],'Build a site'),{status:'resume',runId:'run-stable'});
+});
+test('a successful run does not resume for the same message',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  event('mission.accepted',null,{goal:'Build a site'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'completed'})
  ],'Build a site'),{status:'fresh',runId:null});
+});
+test('a newer attempt for the same run replaces its prior retryable state',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  event('mission.accepted',null,{goal:'Build a site'}),
+  event('mission.agent_run_started','run-stable'),
+  event('mission.agent_run_completed','run-stable',{status:'cancelled'}),
+  event('mission.agent_run_started','run-stable',{attemptId:'attempt-2'})
+ ],'Build a site'),{status:'resume',runId:'run-stable'});
 });

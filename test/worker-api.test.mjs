@@ -923,6 +923,8 @@ test('chat persists agent run start and receipt summary into the same durable mi
     const started = missionEvents.find(event => event.type === 'mission.agent_run_started');
     const completed = missionEvents.find(event => event.type === 'mission.agent_run_completed');
     assert.equal(started.payload.runId, completed.payload.runId);
+    assert.equal(typeof started.payload.attemptId, 'string');
+    assert.equal(completed.payload.attemptId, started.payload.attemptId);
     assert.equal(completed.payload.status, 'completed');
     assert.equal(completed.payload.receiptCount, 1);
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);

@@ -729,7 +729,38 @@ $("#commandForm").addEventListener("submit",async e=>{
   if(recoverable){
    body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING SAVED PROJECT";assistant._status.dataset.tone="warning";
    try{
-    await new Promise(resolve=>setTimeout(resolve,650));
+    await new Promise(resolve=>setTimeout(resolve,250));
+    const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
+    let durableState=null;
+    try{
+     const historyResponse=await fetch(historyPath,{headers:{accept:"application/json"},cache:"no-store"});
+     if(historyResponse.ok)durableState=await historyResponse.json();
+    }catch{}
+    if(durableState?.ok===true&&Array.isArray(durableState.messages)){
+     const messages=durableState.messages;
+     let latestUserIndex=-1;
+     for(let i=messages.length-1;i>=0;i--)if(messages[i]?.role==="user"){latestUserIndex=i;break;}
+     const savedAnswer=latestUserIndex>=0
+      ? messages.slice(latestUserIndex+1).find(item=>item?.role==="assistant"&&typeof item.content==="string")
+      : null;
+     if(savedAnswer){
+      body.textContent=savedAnswer.content;
+      assistant._status.dataset.tone=savedAnswer.status==="completed"?"success":"warning";
+      assistant._status.textContent="SVAR ÅTERSTÄLLT FRÅN PROJEKTJOURNALEN";
+      chatHistory.push({role:"assistant",content:savedAnswer.content});while(chatHistory.length>8)chatHistory.shift();
+      return;
+     }
+     if(durableState.pendingRun?.status==="blocked"){
+      assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERHÄMTNING BLOCKERAD · MANUELL AVSTÄMNING KRÄVS";
+      body.textContent="Ninja hittade mer än en möjlig avbruten körning eller en annan aktiv tur. Ingen ny kodåtgärd startades för att undvika dubbelkörning.";
+      return;
+     }
+     if(durableState.pendingRun?.status==="resume"&&durableState.pendingRun.message!==message){
+      assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERHÄMTNING BLOCKERAD · TUR-ID STÄMMER INTE";
+      body.textContent="Den sparade körningen hör till ett annat meddelande. Ingen ny åtgärd startades.";
+      return;
+     }
+    }
     await streamChat({
      message,
      history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,
