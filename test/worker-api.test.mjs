@@ -1038,6 +1038,16 @@ test('chat answer policy requires captured artifact and completed Browser Run re
   assert.deepEqual(await policy.validate('I inspected the compiled artifact.', [browserReceipt]), {
     ok: true, violations: []
   });
+  const automaticBrowserReceipt = {
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      browserEvidence: { status: 'inspected', artifactDigest: 'b'.repeat(64), screenshotCaptured: true }
+    }
+  };
+  assert.deepEqual(await policy.validate('I inspected the compiled artifact.', [automaticBrowserReceipt]), {
+    ok: true, violations: []
+  });
   assert.equal((await policy.validate('I inspected the compiled artifact.', [])).ok, false);
 });
 
