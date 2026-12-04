@@ -906,7 +906,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             type: 'build.browser_completed',
             status: browserEvidence.status,
             artifactDigest: artifactCapture.manifest.artifactDigest,
-            screenshotCaptured: browserEvidence.screenshotCaptured === true
+            screenshotCaptured: browserEvidence.screenshotCaptured === true,
+            screenshot: browserRun?.result?.screenshot ?? null
           });
         }
         const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
