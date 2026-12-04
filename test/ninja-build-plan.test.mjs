@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan } from '../src/build/ninja-build-plan.mjs';
 
 const files = (manifest, extra = []) => [
-  { path: 'package.json', content: JSON.stringify(manifest) },
+  { path: 'package.json', content: JSON.stringify(
+    manifest && typeof manifest === 'object' && !Array.isArray(manifest)
+      ? { packageManager: 'npm@11.6.2', ...manifest } : manifest
+  ) },
   ...extra
 ];
 
@@ -42,6 +45,9 @@ test('build adapter rejects missing or invalid package manifests', () => {
   assert.throws(() => createNinjaBuildPlan({ files: [] }), /BUILD_PACKAGE_MANIFEST_MISSING/);
   assert.throws(() => createNinjaBuildPlan({ files: files('{') }), /BUILD_PACKAGE_MANIFEST_INVALID/);
   assert.throws(() => createNinjaBuildPlan({ files: files({ scripts: {} }) }), /BUILD_BUILD_SCRIPT_MISSING/);
+  assert.throws(() => createNinjaBuildPlan({
+    files: [{ path: 'package.json', content: JSON.stringify({ scripts: { build: 'vite build' } }) }]
+  }), /BUILD_PACKAGE_MANAGER_UNDECLARED/);
 });
 
 test('build adapter refuses package managers not installed in the NyaNinja runner image', () => {
