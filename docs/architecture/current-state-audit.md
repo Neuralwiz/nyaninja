@@ -15,7 +15,7 @@ Audit base: main at 10830695b0b43bbe6d77bdda9df67ab15095a08f (2026-12-04), befor
 | Visual feedback | Canvas bridge → screenshot → bounded chat review | Bridge runs inside project iframe; useful diagnostics, not trusted evidence or full-page capture |
 | Runtime error feedback | iframe error/rejection messages → bounded review | Client-observed diagnostics; project content can spoof its own postMessage signals |
 | Stream integrity | SSE id, monotonic seq and occurredAt | Per-response ordering and gap detection; no durable event replay, resume cursor or mission event log |
-| Answer truth policy | Agent receipts → receipt-aware chat answer policy | Workspace receipts support file-change claims; structured build receipts support build/test/artifact claims; completed Browser Run receipts support inspection claims. None alone proves gameplay, independent verification or deployment |
+| Answer truth policy | Agent receipts → receipt-aware chat answer policy | Workspace receipts support file-change claims; structured build receipts support build/test/artifact claims; automatic compiled-artifact Browser Run evidence or completed manual Browser Run receipts support inspection claims. None alone proves gameplay, independent verification or deployment |
 
 The durable project path is conditional. The Worker must have the expected xAI key, receipt-signing configuration and project Durable Object binding. Without durable configuration, the chat can answer but does not expose project mutation tools.
 
