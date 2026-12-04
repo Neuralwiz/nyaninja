@@ -116,3 +116,21 @@ test('agent retries a transient provider failure and then completes normally', a
   assert.equal(result.status, 'completed');
   assert.ok(result.receipts.some(receipt => receipt.name === 'retry' && receipt.status === 'scheduled'));
 });
+
+test('xAI failed stream events preserve permanent provider error classes', async () => {
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    fetchImpl: async () => new Response(
+      'data: ' + JSON.stringify({
+        type: 'response.failed',
+        response: { error: { code: 'invalid_request_error' } }
+      }) + '\\n\\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    )
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'Build a game' }] }),
+    error => error.code === 'XAI_RESPONSE_REJECTED' &&
+      error.providerCode === 'invalid_request_error' && error.retryable === false
+  );
+});
