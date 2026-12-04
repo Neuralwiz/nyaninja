@@ -113,7 +113,7 @@ export async function runAgent({
     const retryBudget=remainingRunMs();
     if(retryBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
     const delayMs=Math.min(Math.max(exponentialDelay,providerDelay),retryBudget);
-    emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:policy.maxModelRetries,delayMs,reason:error.message});
+    emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:retryLimit,delayMs,reason:error.message});
     await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
     try { await wait(delayMs,signal); }
     catch { modelError=new Error('AGENT_ABORTED'); break; }
