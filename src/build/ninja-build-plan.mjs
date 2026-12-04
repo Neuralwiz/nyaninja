@@ -42,6 +42,10 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
       byPath.has('bun.lock') || byPath.has('bun.lockb')) {
     fail('BUILD_PACKAGE_MANAGER_UNSUPPORTED');
   }
+  if (manifest.packageManager == null &&
+      !byPath.has('package-lock.json') && !byPath.has('npm-shrinkwrap.json')) {
+    fail('BUILD_PACKAGE_MANAGER_UNDECLARED');
+  }
 
   const scripts = isRecord(manifest.scripts) ? manifest.scripts : {};
   for (const name of Object.keys(scripts)) {
@@ -67,7 +71,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
   const input = {
     schema: 'nyaninja/ninja-build-plan/v1',
     packageName: typeof manifest.name === 'string' ? manifest.name : null,
-    packageManager: manifest.packageManager ?? 'npm (container default)',
+    packageManager: manifest.packageManager ?? 'npm (lockfile)',
     workspaceFileCount: files.length,
     workspaceDigest,
     commands
