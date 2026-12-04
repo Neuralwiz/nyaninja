@@ -339,6 +339,31 @@ export function buildArtifactStreamEvents(event) {
   }
 }
 
+async function attachRepairSandboxEvidence(context, env, projectId) {
+  if (!context) return null;
+  let sandboxBoundary;
+  try {
+    if (typeof env.NYANINJA_REPAIR_SANDBOX?.getByName !== 'function') {
+      sandboxBoundary = { status: 'unavailable', errorCode: 'REPAIR_SANDBOX_NOT_CONFIGURED' };
+    } else {
+      const sandbox = env.NYANINJA_REPAIR_SANDBOX.getByName(projectId);
+      const result = await sandbox.probeIsolation();
+      sandboxBoundary = {
+        status: result?.status ?? 'unknown',
+        errorCode: result?.errorCode ?? null,
+        boundaryProbe: result?.boundaryProbe ?? null
+      };
+    }
+  } catch (error) {
+    sandboxBoundary = {
+      status: 'unknown',
+      errorCode: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+        ? String(error.message) : 'REPAIR_SANDBOX_PROBE_FAILED'
+    };
+  }
+  return Object.freeze({ ...context, sandboxBoundary });
+}
+
 function response(status, body) {
   return new Response(JSON.stringify(body), {
     status,
@@ -1426,10 +1451,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           planDigest: result.planDigest ?? null
         });
         if (result.status !== 'commands_passed') {
-          const repairContext = createBuildRepairContext({
+          const rawRepairContext = createBuildRepairContext({
             buildResult: result,
             workspaceFiles: snapshot.files
           });
+          const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
           const repairDecision = decideRepairAction(repairContext);
           if (repairContext) {
             emit({
@@ -1438,6 +1464,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               workspaceDigest: repairContext.workspaceDigest,
               workspaceRevision: repairContext.workspaceRevision,
               workspaceIntegrityStatus: repairContext.workspaceIntegrityStatus,
+              sandboxBoundaryStatus: repairContext.sandboxBoundary?.status ?? 'not_run',
               suggestedInspectPaths: repairContext.suggestedInspectPaths
             });
             emit({ type: 'repair.action_decided', action: repairDecision.action, reason: repairDecision.reason });
@@ -1536,11 +1563,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             screenshot: browserRun?.result?.screenshot ?? null
           });
         }
-        const repairContext = createBuildRepairContext({
+        const rawRepairContext = createBuildRepairContext({
           buildResult: result,
           workspaceFiles: snapshot.files,
           browserObservations: browserEvidence
         });
+        const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
         const repairDecision = decideRepairAction(repairContext);
         if (repairContext) {
           emit({
@@ -1549,6 +1577,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             workspaceDigest: repairContext.workspaceDigest,
             workspaceRevision: repairContext.workspaceRevision,
             workspaceIntegrityStatus: repairContext.workspaceIntegrityStatus,
+            sandboxBoundaryStatus: repairContext.sandboxBoundary?.status ?? 'not_run',
             suggestedInspectPaths: repairContext.suggestedInspectPaths
           });
           emit({ type: 'repair.action_decided', action: repairDecision.action, reason: repairDecision.reason });
