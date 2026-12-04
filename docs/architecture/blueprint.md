@@ -317,6 +317,7 @@ Production deployment is never inferred from permission to edit source. Rollback
 - ProductTwin extraction/update workflow.
 - Gap and hypothesis model.
 - Evidence-backed memory with applicability conditions.
+- Project Memory v1: owner-scoped retrieval from the existing Mission journal, with source Mission IDs and current workspace manifest context; see [project-memory.md](project-memory.md).
 - Active experiment selection.
 
 ### P5 — Product verticals
