@@ -1548,6 +1548,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             diagnosticCount: repairContext.diagnostics.length,
             workspaceDigest: repairContext.workspaceDigest,
             workspaceRevision: repairContext.workspaceRevision,
+            workspaceIntegrityStatus: repairContext.workspaceIntegrityStatus,
             suggestedInspectPaths: repairContext.suggestedInspectPaths
           });
           emit({ type: 'repair.action_decided', action: repairDecision.action, reason: repairDecision.reason });
