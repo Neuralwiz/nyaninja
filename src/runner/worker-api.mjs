@@ -1462,19 +1462,19 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
     catch { return response(500, { ok: false, error: 'BUILD_ARTIFACT_TEXT_INVALID' }); }
     if (result.file.mediaType === 'text/html; charset=utf-8') {
       textContent = textContent.replace(
-        /((?:src|href|poster)\\s*=\\s*["'])\\/(?!\\/)/gi,
+        /((?:src|href|poster)\s*=\s*["'])\/(?!\/)/gi,
         (_match, prefix) => prefix + artifactBasePath
       );
       const baseTag = '<base href="' + artifactBasePath + '">';
-      if (/<base\\b/i.test(textContent)) textContent = textContent.replace(/<base\\b[^>]*>/i, baseTag);
-      else if (/<head(?:\\s[^>]*)?>/i.test(textContent)) textContent = textContent.replace(/<head(?:\\s[^>]*)?>/i, match => match + baseTag);
+      if (/<base\b/i.test(textContent)) textContent = textContent.replace(/<base\b[^>]*>/i, baseTag);
+      else if (/<head(?:\s[^>]*)?>/i.test(textContent)) textContent = textContent.replace(/<head(?:\s[^>]*)?>/i, match => match + baseTag);
       else textContent = baseTag + textContent;
       headers['content-type'] = 'text/html; charset=utf-8';
       headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'";
     } else {
       textContent = textContent
-        .replace(/url\\((\\s*["']?)\\/(?!\\/)/gi, (_match, prefix) => 'url(' + prefix + artifactBasePath)
-        .replace(/(@import\\s+["'])\\/(?!\\/)/gi, (_match, prefix) => prefix + artifactBasePath);
+        .replace(/url\((\s*["']?)\/(?!\/)/gi, (_match, prefix) => 'url(' + prefix + artifactBasePath)
+        .replace(/(@import\s+["'])\/(?!\/)/gi, (_match, prefix) => prefix + artifactBasePath);
     }
     return new Response(textContent, { status: 200, headers });
   }
