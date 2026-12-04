@@ -189,6 +189,19 @@ export function buildArtifactStreamEvents(event) {
   switch (event.type) {
     case 'build.plan_started':
       return [status('build_started', 'working', 'Bygger projektets frysta arbetsyterevision')];
+    case 'build.plan_completed': {
+      const passed = event.status === 'commands_passed' && event.workspaceIntegrityStatus === 'verified';
+      const tone = passed ? 'success' : event.status === 'failed' ? 'error' : 'warning';
+      return [status('build_completed', tone,
+        passed ? 'Build, test och workspace-integritet godkända'
+          : event.status === 'failed' ? 'Byggkontrollen misslyckades'
+          : 'Byggresultatet är inte fullständigt verifierat',
+        {
+          buildStatus: event.status ?? 'unknown',
+          workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
+          planDigest: event.planDigest ?? null
+        })];
+    }
     case 'build.artifact_capture_started':
       return [status('artifact_capture_started', 'working', 'Sparar kompilerade filer som innehållsadresserade artifacts')];
     case 'build.artifact_capture_completed':
@@ -840,6 +853,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             cwd: '/workspace',
             timeoutSeconds: 300
           }, snapshot)
+        });
+        emit({
+          type: 'build.plan_completed',
+          status: result.status,
+          workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown',
+          planDigest: result.planDigest ?? null
         });
         if (result.status !== 'commands_passed') return result;
         emit({ type: 'build.artifact_capture_started', revision: snapshot.revision, planDigest: result.planDigest });
