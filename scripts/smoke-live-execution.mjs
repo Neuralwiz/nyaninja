@@ -46,6 +46,7 @@ async function runChat(message, turnId) {
     artifactCaptureStatus: null,
     browserStatus: null,
     browserEvidenceEvent: null,
+    toolIssues: [],
     artifactDigest: null,
     screenshots: 0,
     screenshotBytes: 0
@@ -81,6 +82,7 @@ async function runChat(message, turnId) {
         summary.artifactDigest = payload.artifactDigest ?? summary.artifactDigest;
         if (payload.browserStatus === "inspected" && payload.tone === "success") summary.browserCompleted = true;
       }
+      if (payload.phase === "tool_issue") summary.toolIssues.push(payload);
     }
     if (eventName === "terminal_output") summary.terminalOutputs.push(payload);
     if (eventName === "screenshot") {
@@ -160,6 +162,7 @@ try {
       screenshots: primary.screenshots,
       screenshotBytes: primary.screenshotBytes,
       browserEvidenceEvent: primary.browserEvidenceEvent,
+      toolIssues: primary.toolIssues,
       recentBuildStatuses: primary.statuses.filter(item =>
         ['build_started', 'build_completed', 'artifact_capture_started', 'artifact_capture_completed', 'browser_started', 'browser_completed'].includes(item.phase)
       ),
