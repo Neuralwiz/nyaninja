@@ -2,9 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isProjectWorkspacePath } from '../src/policy/project-workspace-paths.mjs';
 
-test('project snapshots include non-secret package manager lockfiles for reproducible build planning', () => {
+test('project snapshots retain package manifests but keep dependency lockfiles protected', () => {
+  assert.equal(isProjectWorkspacePath('package.json'), true);
   for (const path of [
-    'package.json', 'package-lock.json', 'npm-shrinkwrap.json',
+    'package-lock.json', 'npm-shrinkwrap.json',
     'pnpm-lock.yaml', 'yarn.lock', 'bun.lock'
-  ]) assert.equal(isProjectWorkspacePath(path), true, path);
+  ]) assert.equal(isProjectWorkspacePath(path), false, path);
 });
