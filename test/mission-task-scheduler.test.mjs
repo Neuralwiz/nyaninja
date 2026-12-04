@@ -4,7 +4,7 @@ import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, createRemoteDurableObjectMissionTaskStore, runMissionTaskGraph } from '../src/core/mission-task-scheduler.mjs';
 
 const profiles = [{ id: 'code', version: '1', permissions: ['workspace.write', 'tests.run'], maxRisk: 'write' }];
-const task = (id, dependsOn = []) => ({ id, goal: \`Complete \${id}\`, capability: { id: 'code', version: '1' }, risk: 'write', permissions: ['workspace.write'], dependsOn, context: {}, resultSchema: 'nyaninja/task-result/v1' });
+const task = (id, dependsOn = []) => ({ id, goal: `Complete ${id}`, capability: { id: 'code', version: '1' }, risk: 'write', permissions: ['workspace.write'], dependsOn, context: {}, resultSchema: 'nyaninja/task-result/v1' });
 const plan = tasks => compileMissionPlan({ plan: { schema: 'nyaninja/mission-plan/v1', missionId: 'm1', projectId: 'p1', maxParallelism: 2, tasks }, capabilityProfiles: profiles });
 const allow = async () => ({ allowed: true, approved: true });
 
@@ -17,7 +17,7 @@ test('scheduler executes independent tasks concurrently and releases dependents 
   let maxActive = 0;
   const result = await runMissionTaskGraph({
     compiledPlan: compiled, store, onEvent: event => events.push(event), authorizeTask: allow,
-    executeTask: async ({ task }) => { active++; maxActive = Math.max(maxActive, active); started.push(task.id); await new Promise(resolve => setTimeout(resolve, 5)); active--; return { taskId: task.id, output: \`ok:\${task.id}\` }; },
+    executeTask: async ({ task }) => { active++; maxActive = Math.max(maxActive, active); started.push(task.id); await new Promise(resolve => setTimeout(resolve, 5)); active--; return { taskId: task.id, output: `ok:${task.id}` }; },
     verifyTask: async ({ task, result }) => ({ status: 'passed', verifier: 'independent-fixture', taskId: task.id, digestBound: Boolean(result.output) })
   });
   assert.equal(result.status, 'completed');
