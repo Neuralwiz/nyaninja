@@ -1184,6 +1184,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     return activityWriteTail;
   };
+  const emit = event => {
+    try { liveEmit(event); } catch {}
+    if (!activityCaptureOpen) return;
+    const activity = chatAgentActivityFromEvent(event);
+    if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
+    if (activityPersistError || activityIndex >= MAX_CHAT_AGENT_ACTIVITY) {
+      activityDropped += 1;
+      return;
+    }
+    activityIndex += 1;
+    activityBuffer.push({ index: activityIndex, ...activity });
+    if (activityBuffer.length >= CHAT_AGENT_ACTIVITY_BATCH_SIZE) void flushAgentActivity();
+  };
+
   let projectMemoryContext = null;
   if (projectCoordinator && missionId) {
     try {
@@ -1219,20 +1233,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           ? String(error.message) : 'PROJECT_MEMORY_READ_FAILED'
       });
     }
-  };
-
-  const emit = event => {
-    try { liveEmit(event); } catch {}
-    if (!activityCaptureOpen) return;
-    const activity = chatAgentActivityFromEvent(event);
-    if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
-    if (activityPersistError || activityIndex >= MAX_CHAT_AGENT_ACTIVITY) {
-      activityDropped += 1;
-      return;
-    }
-    activityIndex += 1;
-    activityBuffer.push({ index: activityIndex, ...activity });
-    if (activityBuffer.length >= CHAT_AGENT_ACTIVITY_BATCH_SIZE) void flushAgentActivity();
   };
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
