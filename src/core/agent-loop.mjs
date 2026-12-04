@@ -155,7 +155,7 @@ export async function runAgent({
   for(const call of callsWithIds) {
    toolCalls++; if(toolCalls>policy.maxToolCalls)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
    const tool=registry.get(call?.name);
-   emit({type:'agent.tool_started',step,name:String(call?.name||'unknown')});
+   emit({type:'agent.tool_started',step,name:String(call?.name||'unknown'),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
     const receipt=await record({kind:'tool',name:String(call?.name||'unknown'),status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_NOT_AVAILABLE_OR_ARGUMENTS_INVALID'}});
