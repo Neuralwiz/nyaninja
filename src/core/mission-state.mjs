@@ -18,7 +18,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -230,12 +230,48 @@ export function reduceMission(current, event) {
       break;
     case 'mission.agent_run_started': {
       const runId = requirePayloadString(payload, 'runId', 160);
+      const attemptId = payload.attemptId == null ? null : requirePayloadString(payload, 'attemptId', 160);
       agentRunCount += 1;
-      lastAgentRun = { runId, status: 'running', receiptCount: 0, receiptDigest: null };
+      lastAgentRun = {
+        runId, status: 'running', receiptCount: 0, receiptDigest: null,
+        ...(attemptId ? { attemptId, activityCount: 0 } : {})
+      };
+      break;
+    }
+    case 'mission.agent_activity': {
+      const runId = requirePayloadString(payload, 'runId', 160);
+      const attemptId = requirePayloadString(payload, 'attemptId', 160);
+      if (!lastAgentRun || lastAgentRun.status !== 'running' ||
+          lastAgentRun.runId !== runId || lastAgentRun.attemptId !== attemptId) {
+        fail('MISSION_ACTIVITY_RUN_MISMATCH');
+      }
+      if (!Array.isArray(payload.items) || payload.items.length < 1 || payload.items.length > 4 ||
+          !Number.isSafeInteger(payload.firstActivityIndex) || !Number.isSafeInteger(payload.lastActivityIndex)) {
+        fail('MISSION_ACTIVITY_BATCH_INVALID');
+      }
+      const previousIndex = lastAgentRun.activityCount ?? 0;
+      if (payload.firstActivityIndex !== previousIndex + 1 ||
+          payload.lastActivityIndex !== payload.firstActivityIndex + payload.items.length - 1) {
+        fail('MISSION_ACTIVITY_SEQUENCE_INVALID');
+      }
+      for (let index = 0; index < payload.items.length; index += 1) {
+        const item = payload.items[index];
+        if (!isRecord(item) || item.index !== payload.firstActivityIndex + index ||
+            typeof item.activityType !== 'string' ||
+            !/^(?:agent|workspace|execution|build|browser)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
+            typeof item.label !== 'string' || !item.label.trim() || item.label.length > 220 ||
+            !['working', 'success', 'warning', 'error'].includes(item.tone) ||
+            !isRecord(item.details ?? {})) {
+          fail('MISSION_ACTIVITY_ITEM_INVALID');
+        }
+      }
+      lastAgentRun = { ...lastAgentRun, activityCount: payload.lastActivityIndex };
       break;
     }
     case 'mission.agent_run_completed': {
       const runId = requirePayloadString(payload, 'runId', 160);
+      const attemptId = payload.attemptId == null ? lastAgentRun?.attemptId ?? null
+        : requirePayloadString(payload, 'attemptId', 160);
       const status = requirePayloadString(payload, 'status', 64);
       if (!['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked', 'failed', 'cancelled'].includes(status)) {
         fail('MISSION_AGENT_RUN_STATUS_INVALID');
@@ -246,7 +282,15 @@ export function reduceMission(current, event) {
       if (typeof payload.receiptDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.receiptDigest)) {
         fail('MISSION_AGENT_RUN_RECEIPT_DIGEST_INVALID');
       }
-      lastAgentRun = { runId, status, receiptCount: payload.receiptCount, receiptDigest: payload.receiptDigest };
+      if (lastAgentRun && (lastAgentRun.runId !== runId ||
+          (lastAgentRun.attemptId && lastAgentRun.attemptId !== attemptId))) {
+        fail('MISSION_AGENT_RUN_ATTEMPT_MISMATCH');
+      }
+      lastAgentRun = {
+        runId, status, receiptCount: payload.receiptCount, receiptDigest: payload.receiptDigest,
+        ...(attemptId ? { attemptId } : {}),
+        ...(Number.isSafeInteger(lastAgentRun?.activityCount) ? { activityCount: lastAgentRun.activityCount } : {})
+      };
       break;
     }
     case 'mission.checkpoint_saved':
