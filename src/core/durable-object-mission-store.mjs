@@ -196,7 +196,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       if (!backfillComplete) {
         let startAfter = typeof priorBackfill.startAfter === 'string' ? priorBackfill.startAfter : null;
         let scannedThisCall = 0;
-        for (let page = 0; page < 20; page += 1) {
+        for (let page = 0; page < 2; page += 1) {
           const states = Array.from(storage.kv.list({
             prefix: statePrefix, limit: 1000, ...(startAfter ? { startAfter } : {})
           }));
