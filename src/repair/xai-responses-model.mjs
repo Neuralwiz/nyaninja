@@ -74,6 +74,38 @@ function responseInput(messages) {
   }
   return input;
 }
+function retryAfterMs(response) {
+  const value = response.headers?.get?.('retry-after');
+  if (!value) return null;
+  const seconds = Number(value);
+  const milliseconds = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Date.parse(value) - Date.now();
+  return Number.isFinite(milliseconds) ? Math.max(0, Math.min(30_000, Math.round(milliseconds))) : null;
+}
+function providerError(response, payload) {
+  const status = Number(response.status) || 0;
+  const code = status === 401 || status === 403 ? 'XAI_AUTHENTICATION_FAILED'
+    : status === 404 ? 'XAI_MODEL_UNAVAILABLE'
+    : status === 413 ? 'XAI_REQUEST_TOO_LARGE'
+    : status === 400 || status === 422 || (status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 425 && status !== 429)
+      ? 'XAI_REQUEST_REJECTED'
+      : status === 429 ? 'XAI_RATE_LIMITED'
+      : status === 408 || status === 409 || status === 425 || status >= 500
+        ? 'XAI_UPSTREAM_UNAVAILABLE' : 'XAI_UPSTREAM_FAILED';
+  const error = new Error(code);
+  error.code = code;
+  error.status = status || null;
+  error.retryable = ['XAI_RATE_LIMITED', 'XAI_UPSTREAM_UNAVAILABLE'].includes(code);
+  error.retryAfterMs = retryAfterMs(response);
+  const providerCode = payload?.error?.code ?? payload?.code ?? null;
+  if (typeof providerCode === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(providerCode)) {
+    error.providerCode = providerCode;
+  }
+  const requestId = response.headers?.get?.('x-request-id') ?? response.headers?.get?.('request-id');
+  if (typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(requestId)) error.requestId = requestId;
+  return error;
+}
 export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
