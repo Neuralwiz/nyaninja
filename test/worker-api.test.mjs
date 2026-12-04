@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -1038,5 +1038,53 @@ test('chat answer policy requires captured artifact and completed Browser Run re
   assert.deepEqual(await policy.validate('I inspected the compiled artifact.', [browserReceipt]), {
     ok: true, violations: []
   });
+  const automaticBrowserReceipt = {
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      browserEvidence: { status: 'inspected', artifactDigest: 'b'.repeat(64), screenshotCaptured: true }
+    }
+  };
+  assert.deepEqual(await policy.validate('I inspected the compiled artifact.', [automaticBrowserReceipt]), {
+    ok: true, violations: []
+  });
   assert.equal((await policy.validate('I inspected the compiled artifact.', [])).ok, false);
+});
+
+
+test('artifact Browser Run probe captures rendered DOM, canvas, image and runtime evidence', () => {
+  const code = buildArtifactBrowserRunCode('https://studio.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + 'b'.repeat(64) + '/capability/dist/index.html');
+  assert.match(code, /Page\.addScriptToEvaluateOnNewDocument/);
+  assert.match(code, /Page\.navigate/);
+  assert.match(code, /Runtime\.evaluate/);
+  assert.match(code, /Page\.captureScreenshot/);
+  assert.match(code, /unhandledrejection/);
+  assert.match(code, /canvasCount/);
+  assert.throws(() => buildArtifactBrowserRunCode('javascript:alert(1)'), /BUILD_ARTIFACT_BROWSER_URL_INVALID/);
+});
+
+test('artifact Browser Run evidence distinguishes inspected, failed and inconclusive from gameplay proof', () => {
+  const digest = 'a'.repeat(64);
+  const inspected = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: { readyState: 'complete', title: 'Build', bodyText: 'ready', canvasCount: 1, canvases: [], imageCount: 0, failedImages: [], pageErrors: [], consoleErrors: [], resourceErrors: [] },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+    }
+  }, digest, 123);
+  assert.equal(inspected.status, 'inspected');
+  assert.equal(inspected.artifactDigest, digest);
+  assert.equal(inspected.screenshotCaptured, true);
+  const failed = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: { readyState: 'complete', pageErrors: ['ReferenceError: game is not defined'], consoleErrors: [], resourceErrors: [], failedImages: [] },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+    }
+  }, digest, 124);
+  assert.equal(failed.status, 'failed');
+  const unknown = summarizeBuildArtifactBrowserRun({ status: 'error', error: 'BROWSER_UNAVAILABLE' }, digest, 125);
+  assert.equal(unknown.status, 'inconclusive');
 });
