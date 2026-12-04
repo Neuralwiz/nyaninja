@@ -539,6 +539,7 @@ test('first durable chat turn creates and starts a Mission in the existing proje
       })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
+    assert.match(result.headers.get('set-cookie') || '', /HttpOnly; SameSite=Strict/);
     const stream = await result.text();
     const events = missionEvents.filter(item => item.kind === 'append').map(item => item.command);
     assert.deepEqual(events.map(item => item.type), [
@@ -591,11 +592,11 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.71' },
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.71', 'x-nyaninja-project-key': projectAccessKey },
       body: JSON.stringify({
         message: 'What is the latest game engine news?',
         history: [{ role: 'user', content: 'Earlier question' }, { role: 'assistant', content: 'Earlier answer' }],
-        images: ['data:image/jpeg;base64,AAAA'], webSearch: true, stream: true
+        images: ['data:image/jpeg;base64,AAAA'], webSearch: true, stream: true, projectId: 'a'.repeat(32)
       })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
@@ -803,7 +804,7 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.match(html, /<main>game<\/main>/);
   assert.match(html, /nyaninja\.preview\.screenshot/);
   assert.match(html, /nyaninja\.preview\.capture_failed/);
-  assert.equal(calls.find(call => call[0] === 'getByName')[1], 'project-preview');
+  assert.equal(calls.find(call => call[0] === 'getByName')[1], previewProjectId);
 });
 
 
@@ -1208,4 +1209,13 @@ test('project chat requires its owner key before creating a project session', as
   assert.equal((await result.json()).error,'PROJECT_ACCESS_KEY_REQUIRED');
   assert.equal(modelCalls,0);
  }finally{globalThis.fetch=originalFetch;}
+});
+
+test('project preview rejects missing or mismatched owner cookies before reading project files',async()=>{
+ calls.length=0;
+ const missing=await handleRepairControlRequest(new Request('https://repair.example/v1/projects/'+previewProjectId+'/preview',{method:'GET'}),env);
+ assert.equal(missing.status,401);
+ const wrong=await handleRepairControlRequest(new Request('https://repair.example/v1/projects/'+previewProjectId+'/preview',{method:'GET',headers:{cookie:'nyaninja_project_'+previewProjectId+'='+'d'.repeat(64)}}),env);
+ assert.equal(wrong.status,403);
+ assert.equal(calls.some(call=>call[0]==='getWorkspaceSnapshot'||call[0]==='readWorkspaceFile'),false);
 });

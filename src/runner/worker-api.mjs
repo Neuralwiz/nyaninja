@@ -797,10 +797,11 @@ function chatReceiptDigest(receipts) {
 async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal, executionKey, requestUrl }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
-  const projectId = requestedProjectId ?? ('chat-' + createHash('sha256').update(ip).digest('hex').slice(0, 24));
+  const projectId = requestedProjectId;
   let runId = 'chat-' + randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
-  const projectCoordinator = durableJournalReady ? coordinator(env, projectId) : null;
+  const projectCoordinator = durableJournalReady && requestedProjectId && typeof executionKey === 'string'
+    ? coordinator(env, projectId) : null;
   const projectOwned = Boolean(requestedProjectId && typeof executionKey === 'string');
   const missionContext = projectCoordinator
     ? await recordChatMission(projectCoordinator, {
