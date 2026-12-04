@@ -334,6 +334,9 @@ test('successful build output is captured as a bounded project-scoped content-ad
   assert.match(agent, /nyaninja:build-artifacts:v1:blob:/);
   assert.match(agent, /nyaninja:build-artifacts:v1:manifest:/);
   assert.match(agent, /retainedDigests.*slice\(0, 3\)/);
+  assert.match(agent, /createBuildArtifactPreviewCapability/);
+  assert.match(agent, /artifactCapabilityPayload/);
+  assert.match(agent, /timingSafeEqual/);
   assert.match(agent, /getBuildArtifactFile/);
   assert.match(build, /MAX_BUILD_ARTIFACT_TOTAL_BYTES = 8 \* 1024 \* 1024/);
   assert.match(build, /validateNinjaBuildArtifactBundle/);
