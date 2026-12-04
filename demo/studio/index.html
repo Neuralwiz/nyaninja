@@ -814,63 +814,50 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(typeof body.textContent==="string"&&body.textContent.trim()){chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();}
 }
 
-async function resumeInterruptedChat(pendingRun,assistant){
- if(!pendingRun||pendingRun.status!=="resume"||pendingRun.imageAttached){toast("Återuppta kräver den ursprungliga skärmbilden. Bifoga den igen och skicka samma fråga.");return;}
+let recoveringMissionRunId=null;
+async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
+ if(!pendingRun||pendingRun.status!=="resume"||pendingRun.imageAttached){
+  if(pendingRun?.imageAttached){assistant._status.textContent="BILDANALYS KAN INTE ÅTERSKAPAS AUTOMATISKT";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Originalbilden sparas inte i chattjournalen. Bifoga bilden igen för att fortsätta analysen. Ingen körning har startats om.";}
+  return;
+ }
+ if(recoveringMissionRunId===pendingRun.runId)return;
  const form=$("#commandForm"),send=form.querySelector(".send");if(form.classList.contains("busy"))return;
- const body=assistant.querySelector(".message-body");
- form.classList.add("busy");send.disabled=true;send.textContent="Recovering…";
- assistant._status.textContent="ÅTERUPPTAR SAMMA KÖRNING";assistant._status.dataset.tone="warning";
+ const body=assistant.querySelector(".message-body");recoveringMissionRunId=pendingRun.runId;
+ form.classList.add("busy");send.disabled=true;send.textContent="Återansluter…";
+ assistant._status.textContent=attempt?"ÅTERANSLUTER AUTOMATISKT · FÖRSÖK "+(attempt+1):"ÅTERUPPTAR AUTOMATISKT · SAMMA KÖRNING";
+ assistant._status.dataset.tone="warning";setOperatorState("ÅTERSTÄLLER KÖRNING","warning");
  try{
-  await streamChat({
-   message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,
+  await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING";assistant._status.dataset.tone="warning";setOperatorState("RECONCILING","warning");},
-   onHandoff:payload=>renderBrowserHandoff(assistant,payload),
-   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
-   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-   onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
+   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · SYNKAR KVITTERADE ÅTGÄRDER";assistant._status.dataset.tone="warning";setOperatorState("SYNKRONISERAR","warning");},
+   onHandoff:payload=>renderBrowserHandoff(assistant,payload),onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
+   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
   });
  }catch(error){
-  assistant._status.dataset.tone="warning";assistant._status.textContent="ANSLUTNINGEN BRÖTS · KONTROLLERAR JOURNALEN";
   try{
-   const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
-   const response=await fetch(historyPath,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+   const historyUrl="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
+   const response=await fetch(historyUrl,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
    if(!response.ok)throw new Error("CHAT_HISTORY_UNAVAILABLE");
-   const state=await response.json();
-   if(state?.ok!==true||!Array.isArray(state.messages))throw new Error("CHAT_HISTORY_INVALID");
-   let latestUserIndex=-1;
-   for(let i=state.messages.length-1;i>=0;i--){
-    if(state.messages[i]?.role==="user"){latestUserIndex=i;break;}
+   const state=await response.json();if(state?.ok!==true||!Array.isArray(state.messages))throw new Error("CHAT_HISTORY_INVALID");
+   let index=-1;for(let i=state.messages.length-1;i>=0;i--)if(state.messages[i]?.role==="user"){index=i;break;}
+   const latest=index>=0?state.messages[index]:null;
+   if(!latest||latest.content!==pendingRun.message){assistant._status.textContent="ÅTERHÄMTNING STOPPAD · MEDDELANDET MATCHAR INTE";assistant._status.dataset.tone="error";body.textContent="Projektjournalen innehåller inte samma senaste användarmeddelande. Ingen ny verktygsåtgärd startades.";}
+   else{
+    const answer=state.messages.slice(index+1).find(item=>item?.role==="assistant"&&typeof item.content==="string");
+    if(answer)finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content},{recovered:true});
+    else if(state.pendingRun?.status==="blocked"){assistant._status.textContent="ÅTERHÄMTNING BLOCKERAD · AVSTÄMNING KRÄVS";assistant._status.dataset.tone="error";body.textContent="Projektjournalen visar flera möjliga avbrutna körningar. Ingen ny kodåtgärd startades.";}
+    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
+     assistant._status.textContent="ÅTERANSLUTER AUTOMATISKT · SAMMA RUN-ID";assistant._status.dataset.tone="warning";
+     body.textContent="Samma körning är fortfarande olöst. NyaNinja återansluter automatiskt; redan kvitterade verktygsåtgärder skyddas av den beständiga idempotensjournalen.";
+     setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1),attempt===0?1200:3500);
+    }else{assistant._status.textContent="KÖRNINGEN ÄR FORTFARANDE OLÖST";assistant._status.dataset.tone="warning";body.textContent="Samma körning saknar ännu ett sparat slutsvar efter automatiska återanslutningsförsök. Inga parallella verktygsåtgärder startas. När sessionen öppnas igen kontrolleras journalen automatiskt.";}
    }
-   const latestUser=latestUserIndex>=0?state.messages[latestUserIndex]:null;
-   if(!latestUser||latestUser.content!==pendingRun.message){
-    assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERHÄMTNING STOPPAD · MEDDELANDET MATCHAR INTE";
-    body.textContent="Projektjournalen innehåller inte samma senaste användarmeddelande. Ingen ny verktygsåtgärd startades.";
-   }else{
-    const savedAnswer=state.messages.slice(latestUserIndex+1).find(item=>item?.role==="assistant"&&typeof item.content==="string");
-    if(savedAnswer){
-     finishChatResponse(assistant,body,{status:savedAnswer.status||"completed_with_caveat",answer:savedAnswer.content},{recovered:true});
-    }else if(state.pendingRun?.status==="blocked"){
-     assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERHÄMTNING BLOCKERAD · AVSTÄMNING KRÄVS";
-     body.textContent="Projektjournalen visar flera möjliga avbrutna körningar. Ingen ny kodåtgärd startades för att undvika dubbelkörning.";
-    }else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId){
-     assistant._status.dataset.tone="warning";assistant._status.textContent="KÖRNINGEN SAKNAR ÄNNU SLUTRESULTAT";
-     body.textContent="Strömmen bröts, men projektjournalen bekräftar att samma körning ännu saknar ett sparat slutsvar. Jag startar inte en parallell körning. Uppdatera sessionen om en stund för att kontrollera status igen.";
-    }else{
-     assistant._status.dataset.tone="warning";assistant._status.textContent="INGET SLUTRESULTAT KUNDE BEKRÄFTAS";
-     body.textContent="Anslutningen bröts och journalen innehåller ännu inget slutsvar eller en entydig återupptagningspunkt. Inga nya kodåtgärder startades.";
-    }
-   }
-  }catch(reconcileError){
-   assistant._status.dataset.tone="error";assistant._status.textContent="RECOVERY FAILED · JOURNAL UNAVAILABLE";
-   body.textContent="Återupptagningsströmmen bröts och projektjournalen kunde inte läsas. Jag startar inte om körningen automatiskt, eftersom det inte går att utesluta att verktyg redan har körts. ("+String(reconcileError?.message||error?.message||"UNKNOWN_ERROR")+")";
-  }
+  }catch(reconcileError){assistant._status.textContent="ÅTERHÄMTNING PAUSAD · JOURNALEN OTILLGÄNGLIG";assistant._status.dataset.tone="error";body.textContent="Projektjournalen kunde inte läsas. Ingen parallell körning startas eftersom det inte går att utesluta att verktyg redan har körts. ("+String(reconcileError?.message||error?.message||"UNKNOWN_ERROR")+")";}
  }
- finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";setOperatorState("READY","ready");}
+ finally{form.classList.remove("busy");send.disabled=false;send.textContent="Run ↗";if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;setOperatorState("READY","ready");}
 }
-
 async function restoreChatSession({showError=false}={}){
  try{
   const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
@@ -897,12 +884,10 @@ async function restoreChatSession({showError=false}={}){
   }
   if(pending?.status==="resume"){
    const assistant=activityTarget||addChatMessage("assistant","",{streaming:true});
-   if(pending.imageAttached){assistant._status.textContent="AVBRUTEN BILDANALYS · KRÄVER SKÄRMBILD";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Den tidigare körningen avbröts. Skärmbilden lagras inte i chatthistoriken. Bifoga samma bild igen och skicka samma fråga för att återuppta säkert.";return true;}
-   assistant._status.textContent="AVBRUTEN KÖRNING · REDO ATT ÅTERUPPTA";assistant._status.dataset.tone="warning";
-   const panel=document.createElement("div");panel.className="chat-recovery";
-   const note=document.createElement("span");note.textContent="Samma användarmeddelande och körnings-ID återanvänds. Redan kvitterade verktygsåtgärder körs inte om.";
-   const button=document.createElement("button");button.type="button";button.textContent="Återuppta körning";button.addEventListener("click",()=>resumeInterruptedChat(pending,assistant));
-   panel.append(note,button);assistant.append(panel);
+   if(pending.imageAttached){assistant._status.textContent="BILDANALYS KAN INTE ÅTERSKAPAS AUTOMATISKT";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Originalbilden sparas inte i chattjournalen. Bifoga samma bild igen för att fortsätta analysen. Ingen körning startas om utan bildunderlaget.";return true;}
+   assistant._status.textContent="AVBRUTEN KÖRNING · ÅTERUPPTAR AUTOMATISKT";assistant._status.dataset.tone="warning";
+   assistant.querySelector(".message-body").textContent="NyaNinja återansluter till samma uppdrag och körnings-ID. Redan kvitterade verktygsåtgärder återanvänds från den beständiga idempotensjournalen."; 
+   queueMicrotask(()=>resumeInterruptedChat(pending,assistant));
   }
   return true;
  }catch(error){
