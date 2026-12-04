@@ -114,7 +114,7 @@ test('project mission index restores recent conversations in recency order and r
   await store.append(command({
     missionId: 'mission-old', type: 'mission.assistant_response',
     idempotencyKey: 'response-old-2', occurredAt: '2026-12-01T11:01:00.000Z',
-    payload: { message: 'The old project is saved.', status: 'completed' }
+    payload: { message: 'The old project is saved.', runId: 'old-chat-run', status: 'completed' }
   }));
   await create('project-1', 'mission-new', '2026-12-03T10:00:00.000Z');
   await create('project-2', 'foreign-mission', '2026-12-04T10:00:00.000Z');
