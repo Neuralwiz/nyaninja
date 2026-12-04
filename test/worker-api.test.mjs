@@ -1095,6 +1095,26 @@ test('build artifact stream emits ordered build, capture, Browser Run and screen
     name: 'status',
     data: { phase: 'build_started', tone: 'working', label: 'Bygger projektets frysta arbetsyterevision' }
   });
+  const planReady = buildArtifactStreamEvents({
+    type: 'build.plan_ready',
+    planDigest: 'a'.repeat(64),
+    dependencyInstallMode: 'manifest_only',
+    commands: ['install', 'build', 'test']
+  });
+  assert.equal(planReady[0].data.phase, 'build_plan_ready');
+  assert.equal(planReady[0].data.dependencyInstallMode, 'manifest_only');
+  const installStarted = buildArtifactStreamEvents({ type: 'build.command_started', command: 'install' });
+  assert.equal(installStarted[0].data.phase, 'build_stage_started');
+  assert.equal(installStarted[0].data.tone, 'working');
+  const installCompleted = buildArtifactStreamEvents({
+    type: 'build.command_completed', command: 'install', status: 'passed', exitCode: 0
+  });
+  assert.equal(installCompleted[0].data.phase, 'build_stage_completed');
+  assert.equal(installCompleted[0].data.stageStatus, 'passed');
+  const failedInstall = buildArtifactStreamEvents({
+    type: 'build.command_completed', command: 'install', status: 'failed', exitCode: 1
+  });
+  assert.equal(failedInstall[0].data.tone, 'error');
   const built = buildArtifactStreamEvents({
     type: 'build.plan_completed',
     status: 'commands_passed',

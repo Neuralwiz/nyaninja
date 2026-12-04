@@ -190,6 +190,37 @@ export function buildArtifactStreamEvents(event) {
     name: 'status', data: { phase, tone, label, ...extra }
   });
   switch (event.type) {
+    case 'build.plan_ready':
+      return [status('build_plan_ready', 'success', 'Byggplan klar · ' + (Array.isArray(event.commands) ? event.commands.length : 0) + ' steg', {
+        planDigest: event.planDigest ?? null,
+        dependencyInstallMode: event.dependencyInstallMode ?? 'unknown',
+        stages: Array.isArray(event.commands) ? event.commands.slice(0, 8) : []
+      })];
+    case 'build.command_started': {
+      const labels = {
+        install: 'Installerar projektberoenden i isolerad Linux-miljö',
+        build: 'Kompilerar projektet',
+        test: 'Kör projektets tester',
+        typecheck: 'Kontrollerar typer'
+      };
+      return [status('build_stage_started', 'working',
+        labels[event.command] ?? 'Kör byggsteg: ' + String(event.command ?? 'unknown'),
+        { stage: event.command ?? 'unknown' })];
+    }
+    case 'build.command_completed': {
+      const tone = event.status === 'passed' ? 'success'
+        : event.status === 'failed' ? 'error' : 'warning';
+      return [status('build_stage_completed', tone,
+        event.status === 'passed' ? 'Byggsteg klart: ' + String(event.command ?? 'unknown')
+          : event.status === 'failed' ? 'Byggsteg misslyckades: ' + String(event.command ?? 'unknown')
+          : 'Byggsteg saknar fullständigt verifieringsunderlag: ' + String(event.command ?? 'unknown'),
+        {
+          stage: event.command ?? 'unknown',
+          stageStatus: event.status ?? 'unknown',
+          exitCode: Number.isInteger(event.exitCode) ? event.exitCode : null,
+          sourceMutationCount: Number.isSafeInteger(event.sourceMutationCount) ? event.sourceMutationCount : 0
+        })];
+    }
     case 'build.plan_started':
       return [status('build_started', 'working', 'Bygger projektets frysta arbetsyterevision')];
     case 'build.plan_completed': {
@@ -877,7 +908,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'project_build',
-      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before the build, it automatically installs declared project dependencies with a no-save, no-lockfile npm install inside the isolated Linux container; no global packages or Worker secrets are exposed. Projects without declared dependencies skip installation. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary and page/console/resource errors, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification. It does not install dependencies. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
+      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before the build, it automatically installs declared project dependencies with a no-save, no-lockfile npm install inside the isolated Linux container; no global packages or Worker secrets are exposed. Projects without declared dependencies skip installation. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary and page/console/resource errors, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification.',
       risk: 'write',
       inputSchema: {
         type: 'object',

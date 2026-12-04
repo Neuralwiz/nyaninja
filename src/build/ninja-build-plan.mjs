@@ -198,6 +198,7 @@ export async function runNinjaBuildPlan({
   const stages = [];
   const notify = event => { try { emit?.(event); } catch {} };
   notify({ type: 'build.plan_ready', planDigest: plan.digest, revision: workspaceRevision,
+    dependencyInstallMode: plan.dependencyInstallMode,
     commands: plan.commands.map(command => command.id) });
 
   for (const command of plan.commands) {

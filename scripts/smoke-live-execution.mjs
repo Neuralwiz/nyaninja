@@ -41,6 +41,8 @@ async function runChat(message, turnId) {
     workspaceSynced: [],
     browserCompleted: false,
     buildStarted: false,
+    dependencyInstallMode: null,
+    dependencyInstallStatus: null,
     buildStatus: null,
     workspaceIntegrityStatus: null,
     artifactCaptureStatus: null,
@@ -72,6 +74,8 @@ async function runChat(message, turnId) {
       if (payload.phase === "terminal_completed" && payload.tone === "success") summary.terminalCompleted++;
       if (payload.phase === "workspace_synced") summary.workspaceSynced.push(payload);
       if (payload.phase === "build_started") summary.buildStarted = true;
+      if (payload.phase === "build_plan_ready") summary.dependencyInstallMode = payload.dependencyInstallMode ?? null;
+      if (payload.phase === "build_stage_completed" && payload.stage === "install") summary.dependencyInstallStatus = payload.stageStatus ?? null;
       if (payload.phase === "build_completed") {
         summary.buildStatus = payload.buildStatus ?? null;
         summary.workspaceIntegrityStatus = payload.workspaceIntegrityStatus ?? null;
@@ -127,7 +131,7 @@ const firstMessage = [
   "This is an authorized one-time production integration test. You MUST use the real tools, not simulate them.",
   "Use terminal_exec exactly once to create a tiny static Canvas project with the command below. It must create package.json with packageManager npm@11.6.2, scripts.build = node scripts/build.mjs and scripts.test = node scripts/test.mjs; create src/index.html with title NyaNinja Artifact E2E, heading Artifact Browser Run OK, a 320x180 canvas with id arena and script src=/app.js; create src/app.js that draws a dark background and one orange square on that canvas; create scripts/build.mjs that copies src/index.html and src/app.js into dist/; create scripts/test.mjs that asserts dist/index.html and dist/app.js exist and contain the expected heading/canvas/draw code.",
   "Exact shell command:",
-  "mkdir -p src scripts && cat > package.json <<'NYA_PACKAGE'\n{\"name\":\"nyaninja-live-artifact-e2e\",\"version\":\"1.0.0\",\"private\":true,\"packageManager\":\"npm@11.6.2\",\"scripts\":{\"build\":\"node scripts/build.mjs\",\"test\":\"node scripts/test.mjs\"}}\nNYA_PACKAGE\ncat > src/index.html <<'NYA_HTML'\n<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>NyaNinja Artifact E2E</title></head><body style=\"margin:0;background:#111827;color:#fff;font:16px sans-serif\"><main style=\"padding:24px\"><h1>Artifact Browser Run OK</h1><canvas id=\"arena\" width=\"320\" height=\"180\"></canvas><script src=\"/app.js\"></script></main></body></html>\nNYA_HTML\ncat > src/app.js <<'NYA_APP'\nconst canvas = document.getElementById('arena');\nconst context = canvas.getContext('2d');\ncontext.fillStyle = '#111827'; context.fillRect(0, 0, canvas.width, canvas.height);\ncontext.fillStyle = '#f97316'; context.fillRect(132, 62, 56, 56);\nNYA_APP\ncat > scripts/build.mjs <<'NYA_BUILD'\nimport { mkdirSync, copyFileSync } from 'node:fs';\nmkdirSync('dist', { recursive: true });\ncopyFileSync('src/index.html', 'dist/index.html');\ncopyFileSync('src/app.js', 'dist/app.js');\nNYA_BUILD\ncat > scripts/test.mjs <<'NYA_TEST'\nimport assert from 'node:assert/strict';\nimport { readFileSync, existsSync } from 'node:fs';\nassert.ok(existsSync('dist/index.html'));\nassert.ok(existsSync('dist/app.js'));\nassert.match(readFileSync('dist/index.html', 'utf8'), /Artifact Browser Run OK/);\nassert.match(readFileSync('dist/index.html', 'utf8'), /canvas id=\"arena\"/);\nassert.match(readFileSync('dist/app.js', 'utf8'), /fillRect/);\nconsole.log('NYANINJA_LIVE_ARTIFACT_BUILD_OK');\nNYA_TEST\nprintf 'NYANINJA_LIVE_ARTIFACT_SOURCE_READY\\n' && pwd && node --version && npm --version",
+  "mkdir -p src scripts && cat > package.json <<'NYA_PACKAGE'\n{\"name\":\"nyaninja-live-artifact-e2e\",\"version\":\"1.0.0\",\"private\":true,\"packageManager\":\"npm@11.6.2\",\"dependencies\":{\"kleur\":\"4.1.5\"},\"scripts\":{\"build\":\"node scripts/build.mjs\",\"test\":\"node scripts/test.mjs\"}}\nNYA_PACKAGE\ncat > src/index.html <<'NYA_HTML'\n<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>NyaNinja Artifact E2E</title></head><body style=\"margin:0;background:#111827;color:#fff;font:16px sans-serif\"><main style=\"padding:24px\"><h1>Artifact Browser Run OK</h1><canvas id=\"arena\" width=\"320\" height=\"180\"></canvas><script src=\"/app.js\"></script></main></body></html>\nNYA_HTML\ncat > src/app.js <<'NYA_APP'\nconst canvas = document.getElementById('arena');\nconst context = canvas.getContext('2d');\ncontext.fillStyle = '#111827'; context.fillRect(0, 0, canvas.width, canvas.height);\ncontext.fillStyle = '#f97316'; context.fillRect(132, 62, 56, 56);\nNYA_APP\ncat > scripts/build.mjs <<'NYA_BUILD'\nimport { mkdirSync, copyFileSync } from 'node:fs';\nmkdirSync('dist', { recursive: true });\ncopyFileSync('src/index.html', 'dist/index.html');\ncopyFileSync('src/app.js', 'dist/app.js');\nNYA_BUILD\ncat > scripts/test.mjs <<'NYA_TEST'\nimport assert from 'node:assert/strict';\nimport { readFileSync, existsSync } from 'node:fs';\nassert.ok(existsSync('dist/index.html'));\nassert.ok(existsSync('dist/app.js'));\nassert.match(readFileSync('dist/index.html', 'utf8'), /Artifact Browser Run OK/);\nassert.match(readFileSync('dist/index.html', 'utf8'), /canvas id=\"arena\"/);\nassert.match(readFileSync('dist/app.js', 'utf8'), /fillRect/);\nconsole.log('NYANINJA_LIVE_ARTIFACT_BUILD_OK');\nNYA_TEST\nprintf 'NYANINJA_LIVE_ARTIFACT_SOURCE_READY\\n' && pwd && node --version && npm --version",
   "Wait for terminal_exec to finish and confirm the source files synchronized into the durable project workspace.",
   "Then call project_build with includeTests=true. Wait for its result. It must run build and test, capture the dist/ files into the content-addressed artifact store, open the exact signed dist/index.html in Browser Run automatically, and return browserEvidence plus a screenshot. Do not call browser_execute manually; project_build already performs that Browser Run.",
   "Inspect the returned screenshot and DOM/runtime diagnostics. Confirm the title, heading and canvas are visible. Do not claim gameplay is verified; this test proves only build, artifact capture and rendered browser inspection.",
@@ -136,7 +140,7 @@ const firstMessage = [
 
 const cleanupMessage = [
   "This is cleanup for the authorized one-time production integration test.",
-  "Use terminal_exec with exactly: rm -rf src scripts dist package.json package-lock.json",
+  "Use terminal_exec with exactly: rm -rf src scripts dist node_modules package.json package-lock.json",
   "Wait for the result and confirm the durable workspace reports the temporary files as deleted. Do not perform any other action."
 ].join("\n");
 
@@ -152,6 +156,9 @@ try {
   }
   if (!primary.workspaceSynced.some(item => /[1-9][0-9]* sparade/.test(item.label ?? ""))) {
     throw new Error("LIVE_E2E_WORKSPACE_WRITE_NOT_CONFIRMED");
+  }
+  if (primary.dependencyInstallMode !== 'manifest_only' || primary.dependencyInstallStatus !== 'passed') {
+    throw new Error('LIVE_E2E_DEPENDENCY_INSTALL_NOT_CONFIRMED:' + JSON.stringify({ mode: primary.dependencyInstallMode, status: primary.dependencyInstallStatus }));
   }
   if (!primary.buildStarted || primary.buildStatus !== "commands_passed" ||
       primary.workspaceIntegrityStatus !== "verified") {
@@ -180,7 +187,7 @@ try {
       browserEvidenceEvent: primary.browserEvidenceEvent,
       toolIssues: primary.toolIssues,
       recentBuildStatuses: primary.statuses.filter(item =>
-        ['build_started', 'build_completed', 'artifact_capture_started', 'artifact_capture_completed', 'browser_started', 'browser_completed'].includes(item.phase)
+        ['build_started', 'build_plan_ready', 'build_stage_started', 'build_stage_completed', 'build_completed', 'artifact_capture_started', 'artifact_capture_completed', 'browser_started', 'browser_completed'].includes(item.phase)
       ),
       finalText: primary.text.slice(-1800)
     };
@@ -206,6 +213,8 @@ console.log(JSON.stringify({
   terminalCalls: primary.terminalCompleted,
   workspaceSyncs: primary.workspaceSynced.length,
   buildStarted: primary.buildStarted,
+  dependencyInstallMode: primary.dependencyInstallMode,
+  dependencyInstallStatus: primary.dependencyInstallStatus,
   buildStatus: primary.buildStatus,
   workspaceIntegrityStatus: primary.workspaceIntegrityStatus,
   artifactCaptureStatus: primary.artifactCaptureStatus,
