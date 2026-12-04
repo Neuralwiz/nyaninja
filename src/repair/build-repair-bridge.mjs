@@ -33,6 +33,7 @@ export function createBuildRepairContext({
   buildResult,
   workspaceFiles,
   browserObservations = null,
+  sandboxBoundary = null,
   goal = null
 } = {}) {
   if (!isRecord(buildResult) || !Array.isArray(workspaceFiles)) {
@@ -97,6 +98,15 @@ export function createBuildRepairContext({
     workspaceDigest,
     workspaceFileCount: workspaceFiles.length,
     diagnostics,
+    sandboxBoundary: sandboxBoundary && typeof sandboxBoundary === 'object' ? {
+      status: typeof sandboxBoundary.status === 'string' ? sandboxBoundary.status : 'unknown',
+      errorCode: typeof sandboxBoundary.errorCode === 'string' ? sandboxBoundary.errorCode.slice(0, 160) : null,
+      boundaryProbe: sandboxBoundary.boundaryProbe && typeof sandboxBoundary.boundaryProbe === 'object' ? {
+        hostHidden: sandboxBoundary.boundaryProbe.hostHidden === true,
+        workspaceReadOnly: sandboxBoundary.boundaryProbe.workspaceReadOnly === true,
+        networkBlocked: sandboxBoundary.boundaryProbe.networkBlocked === true
+      } : null
+    } : { status: 'not_run', errorCode: null, boundaryProbe: null },
     // Hint for the Repair Agent: prefer the files that appeared in error messages
     suggestedInspectPaths: extractMentionedPaths(diagnostics, workspaceFiles.map(f => f.path))
   });
@@ -127,6 +137,12 @@ export function decideRepairAction(context) {
   if (context.workspaceIntegrityStatus !== 'verified') {
     return { action: 'none', reason: 'WORKSPACE_INTEGRITY_NOT_VERIFIED' };
   }
+  if (context.sandboxBoundary?.status !== 'verified' ||
+      context.sandboxBoundary?.boundaryProbe?.hostHidden !== true ||
+      context.sandboxBoundary?.boundaryProbe?.workspaceReadOnly !== true ||
+      context.sandboxBoundary?.boundaryProbe?.networkBlocked !== true) {
+    return { action: 'none', reason: 'REPAIR_SANDBOX_BOUNDARY_NOT_VERIFIED' };
+  }
   const hasHardFailure = context.diagnostics.some(
     d => d.source === 'build' && d.status === 'failed'
   );
@@ -137,14 +153,14 @@ export function decideRepairAction(context) {
       action: 'chat_agent_repair',
       reason: 'BUILD_FAILED',
       inspectPaths: context.suggestedInspectPaths,
-      note: 'Return this context to the live chat agent for a bounded fix-and-verify iteration. This decision does not invoke the standalone candidate-evaluation engine or authorize promotion.'
+      note: 'Return this context to the live chat agent for a bounded fix-and-verify iteration. The repair sandbox boundary is verified, but this remains a chat-agent repair iteration; it does not yet execute candidate code in the sandbox or authorize promotion.'
     };
   }
   if (hasBrowserIssue) {
     return {
       action: 'chat_agent_repair',
       reason: 'BROWSER_ISSUES',
-      note: 'Return the browser diagnostics to the live chat agent for a bounded fix-and-verify iteration. This decision does not authorize promotion.'
+      note: 'Return the browser diagnostics to the live chat agent for a bounded fix-and-verify iteration. The repair sandbox boundary is verified, but candidate execution remains a separate integration step and this does not authorize promotion.'
     };
   }
   return { action: 'none', reason: 'INCONCLUSIVE_OR_CLEAN' };
