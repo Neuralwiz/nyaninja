@@ -64,6 +64,11 @@ export function sha256(value) {
 }
 
 export function createChangeCapsule(payload = {}) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
+      (Object.getPrototypeOf(payload) !== Object.prototype && Object.getPrototypeOf(payload) !== null)) {
+    throw new Error('CHANGE_CAPSULE_PAYLOAD_INVALID');
+  }
+  canonicalJson(payload);
   if (!payload.runId || !payload.baseline?.sourceSha256 || !SHA256.test(payload.baseline.sourceSha256)) {
     throw new Error('CHANGE_CAPSULE_BASELINE_INVALID');
   }
@@ -145,27 +150,38 @@ export function createChangeCapsule(payload = {}) {
 }
 
 /** Digest integrity is not signer authenticity; signed proof bundles provide the detached signature layer. */
+/** Digest integrity is not signer authenticity; signed proof bundles provide the detached signature layer. */
 export function verifyChangeCapsule(capsule) {
   try {
-    if (!capsule || Object.getPrototypeOf(capsule) !== Object.prototype ||
-        ![CHANGE_CAPSULE_SCHEMA_V1, CHANGE_CAPSULE_SCHEMA].includes(capsule.schema)) return false;
+    if (!capsule || Object.getPrototypeOf(capsule) !== Object.prototype) return false;
+    const keys = Reflect.ownKeys(capsule);
+    if (keys.some(key => typeof key !== 'string')) return false;
+    const schema = Object.getOwnPropertyDescriptor(capsule, 'schema');
     const digest = Object.getOwnPropertyDescriptor(capsule, 'capsuleSha256');
-    if (!digest || !Object.hasOwn(digest, 'value') || !digest.enumerable ||
+    if (!schema || !Object.hasOwn(schema, 'value') || !schema.enumerable ||
+        ![CHANGE_CAPSULE_SCHEMA_V1, CHANGE_CAPSULE_SCHEMA].includes(schema.value) ||
+        !digest || !Object.hasOwn(digest, 'value') || !digest.enumerable ||
         typeof digest.value !== 'string' || !SHA256.test(digest.value)) return false;
     const body = Object.create(null);
-    for (const key of Reflect.ownKeys(capsule)) {
-      if (typeof key !== 'string') return false;
+    for (const key of keys) {
       if (key === 'capsuleSha256') continue;
       const descriptor = Object.getOwnPropertyDescriptor(capsule, key);
       if (!descriptor || !Object.hasOwn(descriptor, 'value') || !descriptor.enumerable) return false;
       body[key] = descriptor.value;
     }
-    if (capsule.schema === CHANGE_CAPSULE_SCHEMA &&
-        (capsule.integrity?.algorithm !== 'sha256' ||
-         capsule.integrity?.canonicalization !== 'nyaninja/canonical-json/v1' ||
-         capsule.integrity?.scope !== 'all-capsule-fields-except-capsuleSha256' ||
-         !capsule.identity || !capsule.execution || !capsule.verification || !capsule.lineage)) return false;
-    return sha256(canonicalJson(body)) === digest.value;
+    const canonical = canonicalJson(body);
+    if (schema.value === CHANGE_CAPSULE_SCHEMA) {
+      const isRecord = value => value !== null && typeof value === 'object' &&
+        !Array.isArray(value) &&
+        (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
+      if (!isRecord(body.integrity) ||
+          body.integrity.algorithm !== 'sha256' ||
+          body.integrity.canonicalization !== 'nyaninja/canonical-json/v1' ||
+          body.integrity.scope !== 'all-capsule-fields-except-capsuleSha256' ||
+          !isRecord(body.identity) || !isRecord(body.execution) ||
+          !isRecord(body.verification) || !isRecord(body.lineage)) return false;
+    }
+    return sha256(canonical) === digest.value;
   } catch {
     return false;
   }

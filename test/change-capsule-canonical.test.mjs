@@ -30,6 +30,14 @@ test('capsule digest verifies canonical body and fails closed on tampering or ma
  assert.equal(verifyChangeCapsule({...capsule,schema:'nyaninja/change-capsule/v999'}),false);
  assert.equal(verifyChangeCapsule({...capsule,extra:undefined}),false);
  assert.equal(verifyChangeCapsule(null),false);
+ let getterCalled=false;
+ const payload={};Object.defineProperty(payload,'runId',{enumerable:true,get(){getterCalled=true;return 'getter-run';}});
+ assert.throws(()=>createChangeCapsule(payload),/CHANGE_CAPSULE_CANONICAL_ACCESSOR/);
+ assert.equal(getterCalled,false);
+ const accessorCapsule={...capsule};
+ Object.defineProperty(accessorCapsule,'schema',{enumerable:true,get(){getterCalled=true;return CHANGE_CAPSULE_SCHEMA;}});
+ assert.equal(verifyChangeCapsule(accessorCapsule),false);
+ assert.equal(getterCalled,false);
  const legacyBody={
   schema:CHANGE_CAPSULE_SCHEMA_V1,createdAt:'2026-12-04T00:00:00.000Z',runId:'legacy-v1',
   repository:null,baseline:{sourceSha256:sha256('baseline'),files:[]},hypotheses:[],candidates:[],

@@ -107,7 +107,7 @@ test('real Red → Blue → independent Bubblewrap verification is stable and ki
   assert.equal(blue.experiment.exploitCapsuleSha256, red.exploitCapsule.capsuleSha256);
   assert.equal(blue.repair.capsule.capsuleSha256, blue.changeCapsule.capsuleSha256);
   assert.equal(blue.repair.selectedCandidateId, 'real-bubblewrap-safe-fix');
-  assert.equal(blue.changeCapsule.schema, 'nyaninja/change-capsule/v1');
+  assert.equal(blue.changeCapsule.schema, 'nyaninja/change-capsule/v2');
   assert.equal(blue.link.changeCapsuleSha256, blue.changeCapsule.capsuleSha256);
   const selected = blue.repair.candidates[0];
   const sandbox = selected.evaluation.sandbox;
