@@ -779,7 +779,7 @@ test('chat writes generated source into the durable workspace with a live saved 
     });
     assert.match(stream, /Källkod sparad/);
     assert.match(stream, /event: activity/);
-    assert.match(stream, /LIVE ENGINEERING/);
+    assert.match(stream, /"kind":"workspace_saved"/);
     assert.match(stream, /"status":"completed"/);
   } finally { globalThis.fetch = originalFetch; }
 });
