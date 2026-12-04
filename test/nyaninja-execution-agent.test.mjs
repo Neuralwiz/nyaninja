@@ -348,5 +348,5 @@ test('successful build output is captured as a bounded project-scoped content-ad
   assert.match(api, /buildArtifactBrowserRunCode/);
   assert.match(api, /executionAgent\.executeBrowser/);
   assert.match(api, /browserStatus: browserEvidence\.status/);
-  assert.match(api, /capabilityStoredInChat: true/);
+  assert.match(api, /capabilityOmittedFromReceipt: true/);
 });
