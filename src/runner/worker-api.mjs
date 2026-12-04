@@ -786,9 +786,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   const runId = 'chat-' + randomUUID();
   const durableJournalReady = env.RECEIPT_SIGNING_KEY_CONFIGURED === true;
   const projectCoordinator = durableJournalReady ? coordinator(env, projectId) : null;
-  const runtime = durableJournalReady
-    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator })
-    : createNyaNinjaRuntime({ runId });
   const missionContext = projectCoordinator
     ? await recordChatMission(projectCoordinator, {
       projectId,
@@ -798,6 +795,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     })
     : null;
   const missionId = missionContext?.missionId ?? null;
+  const runtime = durableJournalReady
+    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId })
+    : createNyaNinjaRuntime({ runId, projectId, missionId });
   emit({ type: 'agent.persistence', mode: durableJournalReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   const executionNamespaceId = requestedProjectId && typeof executionKey === 'string'

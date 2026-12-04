@@ -13,7 +13,7 @@ test('runtime exposes the bounded repair loop through the same Pattern Engine an
     const source = 'export const value = 1;\n';
     await writeFile(join(root, 'src/value.mjs'), source, 'utf8');
     const evaluatorSha256 = sha256('runtime-frozen-evaluator');
-    const runtime = createNyaNinjaRuntime({ runId: 'runtime-repair-loop-test' });
+    const runtime = createNyaNinjaRuntime({ runId: 'runtime-repair-loop-test', projectId: 'project-runtime-1', missionId: 'mission-runtime-1' });
     const result = await runtime.runRepairAgentLoop({
       goal: 'Change the value safely',
       projectRoot: root,
@@ -59,6 +59,8 @@ test('runtime exposes the bounded repair loop through the same Pattern Engine an
     const loopReceipt = runtime.journal.entries.find(entry => entry.kind === 'repair_loop');
     assert.equal(loopReceipt.input.finalCapsuleSha256, result.capsule.capsuleSha256);
     assert.equal(loopReceipt.input.attempts[0].repairEpisodeSha256.length, 64);
+    assert.equal(result.capsule.identity.projectId, 'project-runtime-1');
+    assert.equal(result.capsule.identity.missionId, 'mission-runtime-1');
     assert.equal(result.capsule.environment.execution, 'runtime-test-sandbox');
     assert.equal(result.capsule.environment.repairLoop.attempts.length, 1);
     assert.equal(verifyChangeCapsule(result.capsule), true);

@@ -20,6 +20,7 @@ export function canonicalJson(value) {
     seen.add(item);
     try {
       if (Array.isArray(item)) {
+        if (Object.getPrototypeOf(item) !== Array.prototype) throw new Error('CHANGE_CAPSULE_CANONICAL_PROTOTYPE_INVALID:' + path);
         const keys = Reflect.ownKeys(item).filter(key => key !== 'length');
         if (keys.some(key => typeof key !== 'string') || keys.length !== item.length ||
             keys.some((key, index) => key !== String(index))) {
@@ -149,7 +150,6 @@ export function createChangeCapsule(payload = {}) {
   return Object.freeze({ ...body, capsuleSha256: sha256(canonicalJson(body)) });
 }
 
-/** Digest integrity is not signer authenticity; signed proof bundles provide the detached signature layer. */
 /** Digest integrity is not signer authenticity; signed proof bundles provide the detached signature layer. */
 export function verifyChangeCapsule(capsule) {
   try {

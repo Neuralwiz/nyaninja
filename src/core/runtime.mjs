@@ -10,7 +10,8 @@ import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
  */
 export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
-  specialists = [], now = () => new Date()
+  specialists = [], projectId = null, missionId = null, repository = null,
+  sourceCommitSha = null, workspaceRevision = null, now = () => new Date()
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const sharedJournal = journal ?? new RunJournal({ runId, store, now });
@@ -37,11 +38,24 @@ export function createNyaNinjaRuntime({
     }),
     runRepairAgent: input => runRepairAgent({
       ...input,
+      projectId: input?.projectId ?? projectId,
+      missionId: input?.missionId ?? missionId,
+      repository: input?.repository ?? repository,
+      sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
+      workspaceRevision: input?.workspaceRevision ?? workspaceRevision,
       patternEngine,
       journal: sharedJournal
     }),
     runRepairAgentLoop: (input, options) => runRepairAgentLoop(
-      repairInput => runRepairAgent({ ...repairInput, patternEngine, journal: sharedJournal }),
+      repairInput => runRepairAgent({
+        ...repairInput,
+        projectId: repairInput?.projectId ?? projectId,
+        missionId: repairInput?.missionId ?? missionId,
+        repository: repairInput?.repository ?? repository,
+        sourceCommitSha: repairInput?.sourceCommitSha ?? sourceCommitSha,
+        workspaceRevision: repairInput?.workspaceRevision ?? workspaceRevision,
+        patternEngine, journal: sharedJournal
+      }),
       { ...input, journal: sharedJournal },
       options
     )
