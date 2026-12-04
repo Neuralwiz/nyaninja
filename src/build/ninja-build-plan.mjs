@@ -96,6 +96,30 @@ export function ninjaBuildCommand(argv) {
 }
 
 
+/** Classify common build failures without guessing at a root cause. */
+export function classifyNinjaBuildFailure({ stdout = '', stderr = '', exitCode = null } = {}) {
+  const output = (String(stderr) + '\n' + String(stdout)).slice(-12000);
+  const rules = [
+    ['dependency_missing', /Cannot find module|ERR_MODULE_NOT_FOUND|Module not found|Could not resolve|command not found/i,
+      'A required package or executable is unavailable. Inspect the declared dependencies and lockfile; do not install packages without approval.'],
+    ['type_error', /TS\\d{4}:|Type error:|typecheck failed|TypeScript error/i,
+      'A type-check or TypeScript diagnostic was reported. Fix the cited source location and rerun the same checks.'],
+    ['syntax_error', /SyntaxError:|Unexpected token|Unexpected end of input|ParseError/i,
+      'The build encountered a syntax or parse error. Inspect the first source location in the diagnostic.'],
+    ['test_failure', /AssertionError|\bnot ok \d+|Tests? failed|FAIL(?:ED)?\s+.*(?:test|spec)/i,
+      'A test failed. Preserve the failing assertion and repair the smallest responsible behavior.'],
+    ['configuration_error', /Invalid config|configuration file|ConfigError|No matching export/i,
+      'A build configuration or module-export contract appears invalid. Verify the referenced config and actual exports.']
+  ];
+  for (const [category, pattern, guidance] of rules) {
+    if (pattern.test(output)) return { category, guidance };
+  }
+  return {
+    category: Number.isInteger(exitCode) && exitCode !== 0 ? 'command_failed' : 'unknown',
+    guidance: 'Inspect the bounded command output and gather more evidence before changing source files.'
+  };
+}
+
 /** Execute a compiled plan through an injected isolated command adapter. */
 export async function runNinjaBuildPlan({
   files, includeTests = true, workspaceRevision = null, executeCommand, emit = null
@@ -121,16 +145,29 @@ export async function runNinjaBuildPlan({
       ...[...baseline.keys()].filter(path => exported.get(path) !== baseline.get(path)),
       ...[...exported.keys()].filter(path => !baseline.has(path))
     ])].sort();
+    const stdout = String(result?.stdout ?? '').slice(-6000);
+    const stderr = String(result?.stderr ?? '').slice(-6000);
+    const exitCode = Number.isInteger(result?.exitCode) ? result.exitCode : null;
+    const workspaceExportComplete = result?.workspaceExportComplete === true;
+    const commandStatus = result?.success === true ? 'passed'
+      : result?.success === false ? 'failed' : 'unknown';
+    const workspaceIntegrityStatus = !workspaceExportComplete ? 'unknown'
+      : sourceMutations.length > 0 ? 'failed' : 'verified';
+    const failure = commandStatus === 'failed'
+      ? classifyNinjaBuildFailure({ stdout, stderr, exitCode }) : null;
     const stage = {
       id: command.id,
-      status: result?.workspaceExportComplete !== true ? 'unknown'
-        : result.success === true && sourceMutations.length === 0 ? 'passed'
-        : result.success === false ? 'failed' : 'inconclusive',
-      exitCode: Number.isInteger(result?.exitCode) ? result.exitCode : null,
-      stdout: String(result?.stdout ?? '').slice(-6000),
-      stderr: String(result?.stderr ?? '').slice(-6000),
+      status: commandStatus === 'failed' ? 'failed'
+        : commandStatus === 'passed' && workspaceIntegrityStatus === 'verified' ? 'passed'
+        : 'inconclusive',
+      commandStatus,
+      workspaceIntegrityStatus,
+      failure,
+      exitCode,
+      stdout,
+      stderr,
       outputTruncated: result?.outputTruncated === true,
-      workspaceExportComplete: result?.workspaceExportComplete === true,
+      workspaceExportComplete,
       sourceMutations
     };
     stages.push(stage);
