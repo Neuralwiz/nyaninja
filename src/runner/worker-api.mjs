@@ -324,7 +324,15 @@ export function chatAnswerPolicy() {
       const verb = match[1].toLowerCase();
       const tail = match[2] ?? '';
       if (['ran', 'executed', 'tested', 'deployed', 'committed', 'repaired', 'built', 'fixed', 'kört', 'testat', 'driftsatt', 'reparerat', 'byggt', 'fixat'].includes(verb)) {
-        if (!terminalEvidence(verb, receipts)) violations.push('UNVERIFIED_EXECUTION_CLAIM:' + verb);
+        const explicitlyClaimsTests = ['ran', 'executed', 'kört'].includes(verb) &&
+          /\b(?:tests?|testerna|tester(?:na)?)\b/i.test(tail);
+        const testEvidence = terminalRuns(receipts).some(receipt =>
+          /\b(test|tests|vitest|jest|pytest)\b/i.test(receipt.input.command)) ||
+          projectBuildRuns(receipts).some(receipt =>
+            receipt.output.stages?.some(stage => stage.id === 'test' && stage.status === 'passed'));
+        if (explicitlyClaimsTests ? !testEvidence : !terminalEvidence(verb, receipts)) {
+          violations.push('UNVERIFIED_EXECUTION_CLAIM:' + verb);
+        }
         continue;
       }
       const referencedWrite = writes.find(receipt => {
