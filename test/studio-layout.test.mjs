@@ -29,7 +29,7 @@ test("Studio uses a compact accessible icon rail instead of a text sidebar", () 
 });
 
 test("Chat exposes a live engineering activity timeline backed by streamed activity events", () => {
-  assert.match(html, /class="agent-activity"/);
+  assert.match(html, /className="agent-activity"/);
   assert.match(html, /event==="activity"/);
   assert.match(html, /function renderAgentActivity/);
   assert.match(html, /LIVE ENGINEERING/);
