@@ -17,6 +17,13 @@ test('Ninja build adapter creates a deterministic npm build, test and typecheck 
   const second = createNinjaBuildPlan({ files: project });
   assert.equal(first.schema, 'nyaninja/ninja-build-plan/v1');
   assert.equal(first.digest, second.digest);
+  assert.equal(first.workspaceDigest, createNinjaBuildPlan({
+    files: [...project].reverse()
+  }).workspaceDigest);
+  assert.notEqual(first.digest, createNinjaBuildPlan({
+    files: project.map((file, index) => index === 0
+      ? { ...file, content: file.content + ' ' } : file)
+  }).digest);
   assert.deepEqual(first.commands.map(item => item.id), ['build', 'test', 'typecheck']);
   assert.deepEqual(first.commands.map(item => ninjaBuildCommand(item.argv)), [
     'npm run build', 'npm test', 'npm run typecheck'
