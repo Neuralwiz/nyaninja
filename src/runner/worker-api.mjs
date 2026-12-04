@@ -760,6 +760,166 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
   return messages.slice(-boundedLimit);
 }
 
+const CHAT_AGENT_ACTIVITY_TYPES = new Set([
+  'agent.step_started', 'agent.model_started', 'agent.model_completed', 'agent.model_retry',
+  'agent.model_failed', 'agent.answer_repair_started', 'agent.answer_repair_completed',
+  'agent.answer_repair_unavailable', 'agent.answer_ready', 'agent.tool_started',
+  'agent.tool_blocked', 'agent.tool_reused', 'agent.tool_completed', 'agent.tool_failed',
+  'agent.cancelled', 'agent.run_budget_exhausted',
+  'workspace.snapshot_started', 'workspace.snapshot_ready', 'workspace.snapshot_unknown',
+  'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
+  'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
+  'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
+  'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
+  'build.plan_ready', 'build.command_started', 'build.command_completed', 'build.plan_started',
+  'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
+  'build.artifact_preview_completed', 'build.project_build_completed',
+  'build.browser_started', 'build.browser_completed'
+]);
+
+function safeChatActivityText(value, maxLength = 180) {
+  if (typeof value !== 'string') return null;
+  const text = value.replace(/[\\u0000-\\u001f\\u007f]/g, ' ').replace(/\\s+/g, ' ').trim();
+  return text ? text.slice(0, maxLength) : null;
+}
+
+function chatAgentActivityFromEvent(event) {
+  const type = event?.type;
+  if (!CHAT_AGENT_ACTIVITY_TYPES.has(type)) return null;
+  const toolName = safeChatActivityText(event.name ?? event.toolName, 80);
+  const toolPurpose = safeChatActivityText(event.toolPurpose, 180);
+  const command = safeChatActivityText(event.command, 48);
+  const details = {};
+  const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
+    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount'];
+  for (const key of numericFields) if (Number.isSafeInteger(event[key])) details[key] = event[key];
+  if (toolName) details.toolName = toolName;
+  if (toolPurpose) details.toolPurpose = toolPurpose;
+  const provider = safeChatActivityText(event.provider, 48);
+  const model = safeChatActivityText(event.model, 80);
+  const status = safeChatActivityText(event.status, 64);
+  const stage = safeChatActivityText(event.stage ?? command, 48);
+  const reason = typeof event.reason === 'string' && /^[A-Z0-9_.:-]{1,100}$/.test(event.reason)
+    ? event.reason : null;
+  if (provider) details.provider = provider;
+  if (model) details.model = model;
+  if (status) details.status = status;
+  if (stage) details.stage = stage;
+  if (reason) details.reason = reason;
+  if (typeof event.exitCode === 'number' && Number.isSafeInteger(event.exitCode)) {
+    if (typeof event.stdout === 'string') details.stdoutBytes = event.stdout.length;
+    if (typeof event.stderr === 'string') details.stderrBytes = event.stderr.length;
+    if (event.outputTruncated === true) details.outputTruncated = true;
+  }
+  if (typeof event.artifactDigest === 'string' && /^[a-f0-9]{64}$/.test(event.artifactDigest)) {
+    details.artifactDigest = event.artifactDigest;
+  }
+  if (typeof event.browserStatus === 'string') details.browserStatus = safeChatActivityText(event.browserStatus, 48);
+
+  let label = 'Agentaktivitet';
+  let tone = 'working';
+  switch (type) {
+    case 'agent.step_started': label = 'Agenten planerar nästa steg'; break;
+    case 'agent.model_started': label = 'Grok analyserar nästa steg'; break;
+    case 'agent.model_completed':
+      label = toolName ? 'Analys klar · nästa verktyg: ' + toolName : 'Modellsvar mottaget · kontrollerar resultatet';
+      break;
+    case 'agent.model_retry': label = 'Modellanslutningen tillfälligt avbruten · försöker igen'; tone = 'warning'; break;
+    case 'agent.model_failed': label = 'Modellanropet misslyckades'; tone = 'error'; break;
+    case 'agent.answer_repair_started': label = 'Kontrollerar svaret mot utförda åtgärder'; tone = 'warning'; break;
+    case 'agent.answer_repair_completed': label = 'Svarskontrollen är klar'; tone = 'success'; break;
+    case 'agent.answer_repair_unavailable': label = 'Svarskontrollen kunde inte slutföras'; tone = 'warning'; break;
+    case 'agent.answer_ready': label = 'Agenten har ett svar att lämna'; tone = 'success'; break;
+    case 'agent.tool_started': label = 'Startar verktyg' + (toolName ? ': ' + toolName : ''); break;
+    case 'agent.tool_blocked': label = 'Verktyget stoppades' + (toolName ? ': ' + toolName : ''); tone = 'warning'; break;
+    case 'agent.tool_reused': label = 'Återanvänder tidigare kvitterat resultat' + (toolName ? ': ' + toolName : ''); tone = 'success'; break;
+    case 'agent.tool_completed': label = 'Verktyg slutfört' + (toolName ? ': ' + toolName : ''); tone = 'success'; break;
+    case 'agent.tool_failed': label = 'Verktyget misslyckades' + (toolName ? ': ' + toolName : ''); tone = 'error'; break;
+    case 'agent.cancelled': label = 'Agentkörningen avbröts'; tone = 'warning'; break;
+    case 'agent.run_budget_exhausted': label = 'Körningens tidsbudget tog slut'; tone = 'warning'; break;
+    case 'workspace.snapshot_started': label = 'Läser projektets frysta revision'; break;
+    case 'workspace.snapshot_ready': label = 'Projektets arbetsyta är inläst'; tone = 'success'; break;
+    case 'workspace.snapshot_unknown': label = 'Projektets arbetsyterevision kunde inte bekräftas'; tone = 'warning'; break;
+    case 'workspace.sync_started': label = 'Synkar tillåtna ändringar till projektet'; break;
+    case 'workspace.sync_completed': label = 'Ändringar synkade till projektet'; tone = 'success'; break;
+    case 'workspace.write_started': label = 'Skriver projektfil'; break;
+    case 'workspace.write_completed': label = 'Projektfil sparad'; tone = 'success'; break;
+    case 'workspace.append_started': label = 'Uppdaterar projektfil'; break;
+    case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;
+    case 'execution.terminal_started': label = 'Kör kommando i isolerad Linux-miljö'; break;
+    case 'execution.terminal_output':
+    case 'execution.terminal_completed':
+      label = 'Linux-steget avslutat' + (Number.isSafeInteger(event.exitCode) ? ' · exit ' + event.exitCode : '');
+      tone = event.exitCode === 0 ? 'success' : 'error';
+      break;
+    case 'execution.browser_started': label = 'Öppnar projektet i Browser Run'; break;
+    case 'execution.browser_completed': label = 'Browser Run-inspektionen avslutad'; tone = event.status === 'inspected' ? 'success' : 'warning'; break;
+    case 'browser.handoff': label = 'Webbagenten tog över webbläsarsessionen'; break;
+    case 'build.plan_ready': label = 'Byggplan klar'; tone = 'success'; break;
+    case 'build.plan_started': label = 'Bygger projektets frysta arbetsyterevision'; break;
+    case 'build.command_started': label = 'Startar byggsteg' + (command ? ': ' + command : ''); break;
+    case 'build.command_completed':
+      label = 'Byggsteg avslutat' + (command ? ': ' + command : '');
+      tone = event.status === 'passed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
+      break;
+    case 'build.plan_completed':
+      label = event.status === 'commands_passed' ? 'Build och workspace-kontroll klara' : 'Byggresultatet är inte fullständigt verifierat';
+      tone = event.status === 'commands_passed' && event.workspaceIntegrityStatus === 'verified' ? 'success' : 'warning';
+      break;
+    case 'build.artifact_capture_started': label = 'Sparar kompilerade build-artifacts'; break;
+    case 'build.artifact_capture_completed':
+      label = event.status === 'captured' ? 'Build-artifacts sparade och hashkontrollerade' : 'Build-artifacts kunde inte fångas';
+      tone = event.status === 'captured' ? 'success' : 'warning';
+      break;
+    case 'build.artifact_preview_completed':
+      label = event.status === 'available' ? 'Signerad artifact-preview skapad' : 'Signerad artifact-preview saknas';
+      tone = event.status === 'available' ? 'success' : 'warning';
+      break;
+    case 'build.project_build_completed':
+      label = event.browserStatus === 'inspected' ? 'Build → artifact → Browser Run inspekterad' : 'Projektbyggningen avslutades med ofullständiga verifieringssteg';
+      tone = event.buildStatus === 'failed' || event.browserStatus === 'failed' ? 'error' : event.browserStatus === 'inspected' ? 'success' : 'warning';
+      break;
+    case 'build.browser_started': label = 'Öppnar kompilerad artifact i Browser Run'; break;
+    case 'build.browser_completed': label = 'Browser Run-inspektionen av kompilerad artifact avslutad'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
+  }
+  return { activityType: type, label: label.slice(0, 220), tone, details };
+}
+
+/** A bounded, owner-scoped replay of sanitized run activity; raw events are never returned. */
+export function projectChatActivityFromEvents(events, limit = 120, filter = {}) {
+  const projected = [];
+  for (const event of Array.isArray(events) ? events : []) {
+    if (event?.type !== 'mission.agent_activity') continue;
+    const payload = event.payload ?? {};
+    if (typeof filter.runId === 'string' && payload.runId !== filter.runId) continue;
+    if (typeof filter.attemptId === 'string' && payload.attemptId !== filter.attemptId) continue;
+    for (const item of Array.isArray(payload.items) ? payload.items : []) {
+      if (!Number.isSafeInteger(item?.index) || typeof item?.activityType !== 'string' ||
+          !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
+      const details = {};
+      for (const key of ['step', 'toolName', 'toolPurpose', 'provider', 'model', 'status', 'stage',
+        'reason', 'fileCount', 'revision', 'exitCode', 'sourceMutationCount', 'stdoutBytes',
+        'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
+        'canvasCount', 'artifactDigest', 'browserStatus']) {
+        const value = item.details?.[key];
+        if (typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value)) {
+          details[key] = typeof value === 'string' ? value.slice(0, key === 'toolPurpose' ? 180 : 120) : value;
+        }
+      }
+      projected.push({
+        id: String(event.eventId ?? 'activity-' + String(event.seq ?? projected.length)) + ':' + item.index,
+        kind: item.activityType,
+        tone: ['success', 'warning', 'error'].includes(item.tone) ? item.tone : 'working',
+        label: item.label.slice(0, 220),
+        occurredAt: event.occurredAt ?? null,
+        details
+      });
+    }
+  }
+  const boundedLimit = Number.isSafeInteger(limit) ? Math.max(1, Math.min(160, limit)) : 120;
+  return projected.slice(-boundedLimit);
+}
+
 async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, hasImage = false }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
