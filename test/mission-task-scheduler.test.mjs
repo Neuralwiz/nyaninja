@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
-import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, runMissionTaskGraph } from '../src/core/mission-task-scheduler.mjs';
+import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, createRemoteDurableObjectMissionTaskStore, runMissionTaskGraph } from '../src/core/mission-task-scheduler.mjs';
 
 const profiles = [{ id: 'code', version: '1', permissions: ['workspace.write', 'tests.run'], maxRisk: 'write' }];
 const task = (id, dependsOn = []) => ({ id, goal: \`Complete \${id}\`, capability: { id: 'code', version: '1' }, risk: 'write', permissions: ['workspace.write'], dependsOn, context: {}, resultSchema: 'nyaninja/task-result/v1' });
@@ -113,5 +113,33 @@ test('approval-required tasks are held before a lease or execution is created', 
   const result = await runMissionTaskGraph({ compiledPlan: compiled, store, authorizeTask: async () => ({ allowed: true, approved: false }), executeTask: async () => { executions++; return {}; }, verifyTask: async () => ({ status: 'passed' }) });
   assert.equal(result.status, 'awaiting_approval');
   assert.equal(executions, 0);
+  assert.deepEqual(result.taskStates, {});
+});
+
+
+test('project coordinator remote adapter forwards durable task operations without creating another store', async () => {
+  const calls = [];
+  const coordinator = {
+    async getMissionTaskStates(input) { calls.push(['get', input]); return { task: { status: 'running' } }; },
+    async claimMissionTask(input) { calls.push(['claim', input]); return { claimed: true }; },
+    async settleMissionTask(input) { calls.push(['settle', input]); return { settled: true }; }
+  };
+  const store = createRemoteDurableObjectMissionTaskStore({ coordinator });
+  const identity = { projectId: 'p', missionId: 'm', planDigest: 'a'.repeat(64) };
+  assert.deepEqual(await store.getTaskStates(identity), { task: { status: 'running' } });
+  assert.deepEqual(await store.claimTask({ ...identity, taskId: 'task', claimId: 'c' }), { claimed: true });
+  assert.deepEqual(await store.settleTask({ ...identity, taskId: 'task', claimId: 'c', state: { status: 'completed' } }), { settled: true });
+  assert.deepEqual(calls.map(call => call[0]), ['get', 'claim', 'settle']);
+});
+
+test('authorization denial is reported as blocked instead of generic claim contention', async () => {
+  const compiled = plan([task('restricted')]);
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(),
+    authorizeTask: async () => ({ allowed: false, reason: 'CAPABILITY_NOT_GRANTED' }),
+    executeTask: async () => ({ ok: true }), verifyTask: async () => ({ status: 'passed' })
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'CAPABILITY_NOT_GRANTED');
   assert.deepEqual(result.taskStates, {});
 });
