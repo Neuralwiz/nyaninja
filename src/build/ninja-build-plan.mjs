@@ -24,7 +24,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
 
   const rawPackage = byPath.get('package.json');
   if (typeof rawPackage !== 'string') fail('BUILD_PACKAGE_MANIFEST_MISSING');
-  if (Buffer.byteLength(rawPackage, 'utf8') > MAX_PACKAGE_JSON_BYTES) fail('BUILD_PACKAGE_MANIFEST_TOO_LARGE');
+  if (new TextEncoder().encode(rawPackage).byteLength > MAX_PACKAGE_JSON_BYTES) fail('BUILD_PACKAGE_MANIFEST_TOO_LARGE');
 
   let manifest;
   try { manifest = JSON.parse(rawPackage); }
