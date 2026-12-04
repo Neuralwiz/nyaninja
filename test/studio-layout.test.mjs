@@ -28,6 +28,14 @@ test("Studio uses a compact accessible icon rail instead of a text sidebar", () 
   assert.match(html, /\.studio-rail button:focus-visible/);
 });
 
+test("Chat exposes a live engineering activity timeline backed by streamed activity events", () => {
+  assert.match(html, /class="agent-activity"/);
+  assert.match(html, /event==="activity"/);
+  assert.match(html, /function renderAgentActivity/);
+  assert.match(html, /LIVE ENGINEERING/);
+  assert.match(html, /while\(list\.children\.length>24\)/);
+});
+
 test("Chat stays screenshot-capable without a dedicated screenshot button", () => {
   assert.doesNotMatch(html, /id="attachScreenshot"/);
   assert.doesNotMatch(html, /id="screenshotInput"/);
