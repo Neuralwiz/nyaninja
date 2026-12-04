@@ -359,3 +359,16 @@ test('successful build output is captured as a bounded project-scoped content-ad
   assert.match(api, /browserStatus: browserEvidence\.status/);
   assert.match(api, /capabilityOmittedFromReceipt: true/);
 });
+
+
+test('project_build attaches structured repair evidence on build failures and Browser Run defects', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  const bridge = await read('../src/repair/build-repair-bridge.mjs');
+  assert.match(api, /createBuildRepairContext\(/);
+  assert.match(api, /decideRepairAction\(repairContext\)/);
+  assert.match(api, /repair\.context_ready/);
+  assert.match(api, /repair\.action_decided/);
+  assert.match(api, /repairGuidance/);
+  assert.match(bridge, /failedImages\?\.length/);
+  assert.match(bridge, /action: 'chat_agent_repair'/);
+});
