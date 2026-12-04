@@ -304,7 +304,7 @@ export function chatAnswerPolicy() {
       builds.some(receipt => Array.isArray(receipt.output.stages) && receipt.output.stages.some(stage => stage.status === 'passed'));
     if (['tested', 'testat'].includes(verb)) return commands.some(command =>
       /\b(test|tests|check|verify|lint|typecheck|playwright|vitest|jest|pytest)\b/i.test(command)) ||
-      builds.some(receipt => receipt.output.stages?.some(stage => ['test', 'typecheck'].includes(stage.id) && stage.status === 'passed'));
+      builds.some(receipt => receipt.output.stages?.some(stage => stage.id === 'test' && stage.status === 'passed'));
     if (['built', 'byggt'].includes(verb)) return commands.some(command =>
       /\b(build|compile|bundle|tsc|vite\s+build|webpack)\b/i.test(command)) ||
       builds.some(receipt => receipt.output.buildCommandStatus === 'passed');
