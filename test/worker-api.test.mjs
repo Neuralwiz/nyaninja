@@ -915,6 +915,12 @@ test('chat answer policy accepts build and test claims only from successful stru
     ok: true, violations: []
   });
   assert.equal((await policy.validate('I deployed the project.', [buildReceipt])).ok, false);
+  const typecheckOnly = {
+    ...buildReceipt,
+    output: { ...buildReceipt.output, buildCommandStatus: 'passed',
+      stages: [{ id: 'build', status: 'passed', exitCode: 0 }, { id: 'typecheck', status: 'passed', exitCode: 0 }] }
+  };
+  assert.equal((await policy.validate('I ran the tests.', [typecheckOnly])).ok, false);
   const failedBuild = {
     ...buildReceipt,
     output: { ...buildReceipt.output, buildCommandStatus: 'failed',
