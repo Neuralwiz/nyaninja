@@ -63,6 +63,7 @@ export function sha256(value) {
 }
 
 export function createChangeCapsule(payload = {}) {
+  canonicalJson(payload);
   if (!payload.runId || !payload.baseline?.sourceSha256 || !SHA256.test(payload.baseline.sourceSha256)) {
     throw new Error('CHANGE_CAPSULE_BASELINE_INVALID');
   }
