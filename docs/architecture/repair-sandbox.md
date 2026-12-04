@@ -31,12 +31,17 @@ The probe reports `verified` only when all three checks are explicitly true. Mis
 
 This probe is not yet a candidate evaluator and must not be presented as one. No model-generated candidate code runs in this container today. The standalone `RepairAgent` still uses its local filesystem/Bubblewrap adapter; the live chat loop still uses the existing build/browser diagnostic bridge.
 
+## Current live connection
+
+The sandbox boundary is now a hard prerequisite for live repair decisions. This is a **preflight safety gate**, not proof that candidate code ran inside the repair sandbox. The existing chat agent may still inspect and propose edits through its normal workspace tools; the current implementation does not route candidate patches into the isolated container.
+
 ## Required next integration
 
 Before candidate evaluation is enabled, the adapter must:
 
-- accept only a complete, hash-verified immutable workspace snapshot and a bounded candidate patch set;
+- accept only a complete, hash-verified immutable workspace snapshot and a bounded candidate patch set from the existing Repair Agent orchestration;
 - stage each candidate in a fresh, disposable path or container instance, never the interactive workspace;
+- expose a Worker-side executor adapter so `runRepairAgent` can use the Cloudflare sandbox without importing its local `fs`, `mkdtemp`, or `child_process` assumptions;
 - invoke only a pinned evaluator whose digest is checked by the Worker;
 - return bounded logs and artifact digests plus the sandbox boundary receipt;
 - fail closed on missing, incomplete, stale, or mismatched workspace/evaluator evidence;
