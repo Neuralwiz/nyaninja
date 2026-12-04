@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure } from '../src/build/ninja-build-plan.mjs';
+import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure, validateNinjaBuildArtifactBundle } from '../src/build/ninja-build-plan.mjs';
 
 const files = (manifest, extra = []) => [
   { path: 'package.json', content: JSON.stringify(
@@ -169,4 +169,38 @@ test('failed command remains failed even when workspace export is incomplete', a
   assert.equal(result.stages[0].commandStatus, 'failed');
   assert.equal(result.stages[0].workspaceIntegrityStatus, 'unknown');
   assert.equal(result.stages[0].failure.category, 'type_error');
+});
+
+
+test('build artifact validator accepts exact bounded dist bytes and derives a deterministic media type', () => {
+  const bundle = validateNinjaBuildArtifactBundle({
+    complete: true,
+    files: [{
+      path: 'dist/index.html',
+      sha256: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824',
+      size: 5,
+      contentBase64: 'aGVsbG8='
+    }]
+  });
+  assert.equal(bundle.status, 'captured');
+  assert.equal(bundle.totalBytes, 5);
+  assert.equal(bundle.files[0].mediaType, 'text/html; charset=utf-8');
+  assert.equal(Buffer.from(bundle.files[0].bytes).toString('utf8'), 'hello');
+});
+
+test('build artifact validator never promotes incomplete, path-traversing or tampered output', () => {
+  assert.deepEqual(validateNinjaBuildArtifactBundle({ complete: false, files: [] }), {
+    status: 'inconclusive', reason: 'BUILD_ARTIFACT_EXPORT_INCOMPLETE'
+  });
+  assert.deepEqual(validateNinjaBuildArtifactBundle({ complete: true, files: [] }), {
+    status: 'not_captured', reason: 'BUILD_OUTPUT_NOT_FOUND'
+  });
+  assert.throws(() => validateNinjaBuildArtifactBundle({
+    complete: true,
+    files: [{ path: 'dist/../secret.txt', sha256: '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824', size: 5, contentBase64: 'aGVsbG8=' }]
+  }), /BUILD_ARTIFACT_FILE_INVALID/);
+  assert.throws(() => validateNinjaBuildArtifactBundle({
+    complete: true,
+    files: [{ path: 'dist/index.html', sha256: '0'.repeat(64), size: 5, contentBase64: 'aGVsbG8=' }]
+  }), /BUILD_ARTIFACT_HASH_MISMATCH/);
 });
