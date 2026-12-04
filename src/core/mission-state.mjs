@@ -285,7 +285,7 @@ export function reduceMission(current, event) {
             if (key === 'artifactDigest' && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'toolName' && !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
-            if (key === 'path' && (value.startsWith('/') || value.includes('\\\\') ||
+            if (key === 'path' && (value.startsWith('/') || value.includes('\\') ||
                 value.split('/').some(part => !part || part === '.' || part === '..'))) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');
             }
