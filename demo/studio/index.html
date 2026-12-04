@@ -520,7 +520,6 @@ function renderAgentActivity(assistant,payload){
  list.append(item);
  while(list.children.length>24)list.removeChild(list.firstElementChild);
  if(assistant._activitySummary)assistant._activitySummary.textContent="LIVE ENGINEERING · "+list.children.length+" HÄNDELSER";
- if(assistant._activityFeed)assistant._activityFeed.open=true;
  $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
 function renderTerminalOutput(assistant,payload){
