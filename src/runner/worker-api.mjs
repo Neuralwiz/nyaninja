@@ -792,6 +792,7 @@ export function buildProjectMemoryContext({
     .filter(file => typeof file?.path === 'string' && isProjectWorkspacePath(file.path) &&
       typeof file.sha256 === 'string' && /^[a-f0-9]{64}$/.test(file.sha256))
     .sort((a, b) => a.path.localeCompare(b.path));
+  if (!candidates.length && !Number.isSafeInteger(workspaceSnapshot?.revision) && workspaceFiles.length === 0) return null;
   const header = [
     'RETRIEVED PROJECT MEMORY — READ-ONLY CONTEXT',
     'This material comes from the same project’s durable Mission journal and workspace manifest.',
@@ -1199,7 +1200,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
 
   let projectMemoryContext = null;
-  if (projectCoordinator && missionId) {
+  if (projectCoordinator && missionId && typeof projectCoordinator.listRecentMissions === 'function') {
     try {
       const priorMissions = await projectCoordinator.listRecentMissions({
         projectId, limit: 6, excludeMissionId: missionId
