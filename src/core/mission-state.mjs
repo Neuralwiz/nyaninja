@@ -6,7 +6,7 @@ const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
-  'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'toolPurpose',
+  'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
   'outputTruncated', 'artifactDigest', 'browserStatus', 'path'
 ]);
