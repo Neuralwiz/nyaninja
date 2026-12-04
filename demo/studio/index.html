@@ -375,7 +375,7 @@ button:focus-visible, input:focus-visible {
 .mission-library-footnote{margin:0}
 .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 @media(max-width:600px){.prompt-actions{gap:5px}.mission-control{padding:7px 8px;font-size:8px}.mission-library{max-height:38dvh;padding:11px}.mission-entry{padding:9px}}
-</style>
+.agent-activity-item[data-kind="agent.model_waiting"] .agent-activity-dot{background:#e8a56f;box-shadow:0 0 0 3px #e8a56f18,0 0 12px #e8a56f88;animation:statusPulse 1.8s ease-in-out infinite}.agent-activity-item[data-kind="agent.model_progress"] .agent-activity-dot,.agent-activity-item[data-kind="agent.model_output_progress"] .agent-activity-dot{background:#e8a56f;box-shadow:0 0 0 3px #e8a56f18,0 0 10px #e8a56f66}.agent-activity-item[data-kind="agent.model_waiting"] .agent-activity-label{color:#e6c1a6}.agent-activity{border-color:#ffffff16;background:linear-gradient(145deg,rgba(18,17,20,.78),rgba(8,9,12,.62));box-shadow:0 8px 26px #0002}.agent-activity>summary{display:flex;align-items:center;gap:8px}.agent-activity>summary:before{content:"";width:5px;height:5px;border-radius:50%;background:#d58b68;box-shadow:0 0 9px #d58b6888}</style>
 </head>
 <body>
 <main class="studio" id="studio">
@@ -551,7 +551,19 @@ function renderAgentActivity(assistant,payload){
  const list=assistant?._activityList;if(!list||!payload||typeof payload.label!=="string")return;
  const label=payload.label.slice(0,220),kind=String(payload.kind||"activity").slice(0,80);
  const previous=list.lastElementChild;
- if(previous&&previous.dataset.kind===kind&&previous.querySelector(".agent-activity-label")?.textContent===label)return;
+ if(previous&&previous.dataset.kind===kind){
+  const previousLabel=previous.querySelector(".agent-activity-label");
+  if(previousLabel?.textContent===label)return;
+  if(kind==="agent.model_waiting"||kind==="agent.model_progress"||kind==="agent.model_output_progress"){
+   if(previousLabel)previousLabel.textContent=label;
+   const previousTime=previous.querySelector(".agent-activity-time");
+   const date=Date.parse(payload.occurredAt||"");
+   if(previousTime&&Number.isFinite(date))previousTime.textContent=new Date(date).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
+   assistant._activitySummary.textContent="LIVE ENGINEERING · "+list.children.length+" HÄNDELSER";
+   $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
+   return;
+  }
+ }
  const item=document.createElement("li");item.className="agent-activity-item";item.dataset.kind=kind;
  item.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
  const dot=document.createElement("span");dot.className="agent-activity-dot";
