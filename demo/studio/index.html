@@ -348,6 +348,33 @@ button:focus-visible, input:focus-visible {
 .chat-recovery button:hover{background:rgba(213,139,104,.22)}
 .chat-recovery button:disabled{opacity:.55;cursor:wait}
 @media(max-width:520px){.chat-recovery{align-items:flex-start;flex-direction:column}.chat-recovery button{width:100%}}
+
+.prompt-actions{display:flex;align-items:center;gap:7px}
+.mission-control,.mission-library-close{border:1px solid #ffffff20;border-radius:9px;background:#ffffff08;color:#cfc5bd;padding:7px 10px;font:9px var(--mono);letter-spacing:.1em;cursor:pointer;transition:background .16s,border-color .16s,color .16s}
+.mission-control:hover,.mission-control[aria-expanded="true"]{border-color:#d58b6870;background:#d58b6818;color:#f2c5aa}
+.mission-control:focus-visible,.mission-library-close:focus-visible,.mission-entry:focus-visible{outline:2px solid #e7a17b;outline-offset:3px}
+.mission-library[hidden]{display:none!important}
+.mission-library{display:flex;flex-direction:column;gap:9px;max-height:min(34dvh,350px);min-height:110px;margin:0 0 10px;padding:13px;border:1px solid #ffffff1b;border-radius:15px;background:rgba(8,9,12,.94);backdrop-filter:blur(28px);box-shadow:0 18px 55px #0009;overflow:hidden}
+.mission-library-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.mission-library-heading>div{display:flex;flex-direction:column;gap:4px;min-width:0}
+.mission-library-heading strong{font:9px var(--mono);letter-spacing:.14em;color:#e5a17e}
+.mission-library-heading span,.mission-library-footnote{font-size:10px;line-height:1.45;color:#969198}
+.mission-library-close{font:18px/1 Arial;padding:3px 8px;flex:0 0 auto}
+.mission-library-search{display:block}
+.mission-library-search input{width:100%;border:1px solid #ffffff18;border-radius:9px;background:#ffffff08;color:#eee7e1;padding:9px 11px;font-size:12px;outline:0}
+.mission-library-search input:focus{border-color:#d58b6880}
+.mission-library-search input::placeholder{color:#77747c}
+.mission-library-status{margin:0;color:#d0a58e;font:9px var(--mono);letter-spacing:.04em}
+.mission-library-list{display:flex;flex-direction:column;gap:6px;min-height:0;overflow:auto;scrollbar-width:thin;padding:2px}
+.mission-entry{display:flex;flex-direction:column;gap:5px;width:100%;min-width:0;text-align:left;border:1px solid #ffffff12;border-radius:10px;background:#ffffff06;color:#ece5df;padding:9px 10px;cursor:pointer}
+.mission-entry:hover,.mission-entry[aria-current="true"]{border-color:#d58b6870;background:#d58b6815}
+.mission-entry-title{font-size:11px;line-height:1.4;font-weight:600;overflow-wrap:anywhere}
+.mission-entry-meta{display:flex;flex-wrap:wrap;gap:5px 10px;color:#99939a;font:8px var(--mono);letter-spacing:.06em}
+.mission-entry-state{color:#d5a184}
+.mission-library-empty{padding:15px;text-align:center;color:#8f8990;font-size:11px}
+.mission-library-footnote{margin:0}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+@media(max-width:600px){.prompt-actions{gap:5px}.mission-control{padding:7px 8px;font-size:8px}.mission-library{max-height:38dvh;padding:11px}.mission-entry{padding:9px}}
 </style>
 </head>
 <body>
@@ -401,8 +428,8 @@ button:focus-visible, input:focus-visible {
 <div class="room-actions"><button class="ghost" data-command="show reality">Open reality inspector</button><button class="ghost" data-command="show game">Back to game</button></div></section>
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> READY</span></div><template id="agentActivityTemplate"><details class="agent-activity" open><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
-<div class="chat-log" id="chatLog" aria-live="polite"></div><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja… or paste/drop a screenshot"><button class="send" type="submit">Run ↗</button></form></div></div>
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> READY</span><div class="prompt-actions"><button type="button" class="mission-control" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary">HISTORIK</button><button type="button" class="mission-control" id="newMissionButton">NYTT UPPDRAG</button></div></div><template id="agentActivityTemplate"><details class="agent-activity" open><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
+<div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja… or paste/drop a screenshot"><button class="send" type="submit">Run ↗</button></form></div></div>
 <div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
 <script>
@@ -620,9 +647,21 @@ $("#commandForm").addEventListener("drop",async e=>{
  try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
+
+function chatHttpFailureCopy(code){
+ const messages={
+  CHAT_RATE_LIMITED:"Du har skickat många meddelanden på kort tid. Vänta en liten stund och försök igen.",
+  CHAT_BUSY:"NyaNinja arbetar redan med andra förfrågningar. Försök igen om en liten stund.",
+  XAI_RATE_LIMITED:"Grok är tillfälligt överbelastad. Försök igen om en liten stund.",
+  PROJECT_ACCESS_DENIED:"Projektets ägarverifiering kunde inte godkänna åtkomsten.",
+  PROJECT_ACCESS_STORE_UNAVAILABLE:"Projektets ägarverifiering är tillfälligt otillgänglig.",
+  XAI_API_KEY_NOT_CONFIGURED:"AI-anslutningen är inte konfigurerad just nu."
+ };
+ return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
+}
 async function streamChat({message,history,image,webSearch,onDelta,onStatus,onActivity,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
- if(!response.ok){let detail={};try{detail=await response.json()}catch{}throw new Error(detail.error||"CHAT_REQUEST_FAILED");}
+ if(!response.ok){let detail={};try{detail=await response.json()}catch{}const code=detail.error||"CHAT_REQUEST_FAILED";throw new Error(detail.message||chatHttpFailureCopy(code));}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=0;
  const handle=frame=>{
@@ -651,7 +690,7 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onAc
    }
    finished=true;onDone(payload);
   }
-  else if(event==="error")throw new Error(payload.error||"XAI_STREAM_FAILED");
+  else if(event==="error"){const failure=new Error(payload.message||payload.error||"XAI_STREAM_FAILED");failure.code=payload.error||"XAI_STREAM_FAILED";throw failure;}
  };
  while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);}
  buffer+=decoder.decode();if(buffer.trim())handle(buffer);
@@ -705,12 +744,12 @@ async function resumeInterruptedChat(pendingRun,assistant){
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";}
 }
 
-async function restoreChatSession(){
+async function restoreChatSession({showError=false}={}){
  try{
   const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
-  const response=await fetch(path,{headers:{accept:"application/json"},cache:"no-store"});
-  if(response.status===404||response.status===401||response.status===403||!response.ok)return;
-  const payload=await response.json();if(payload?.ok!==true||!Array.isArray(payload.messages))return;
+  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+  if(response.status===404||response.status===401||response.status===403||!response.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
+  const payload=await response.json();if(payload?.ok!==true||!Array.isArray(payload.messages)){if(showError)toast("Historiken innehöll inget giltigt chattunderlag.");return false;}
   let lastAssistant=null;
   for(const message of payload.messages){
    if(!["user","assistant"].includes(message.role)||typeof message.content!=="string")continue;
@@ -731,16 +770,101 @@ async function restoreChatSession(){
   }
   if(pending?.status==="resume"){
    const assistant=activityTarget||addChatMessage("assistant","",{streaming:true});
-   if(pending.imageAttached){assistant._status.textContent="AVBRUTEN BILDANALYS · KRÄVER SKÄRMBILD";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Den tidigare körningen avbröts. Skärmbilden lagras inte i chatthistoriken. Bifoga samma bild igen och skicka samma fråga för att återuppta säkert.";return;}
+   if(pending.imageAttached){assistant._status.textContent="AVBRUTEN BILDANALYS · KRÄVER SKÄRMBILD";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Den tidigare körningen avbröts. Skärmbilden lagras inte i chatthistoriken. Bifoga samma bild igen och skicka samma fråga för att återuppta säkert.";return true;}
    assistant._status.textContent="AVBRUTEN KÖRNING · REDO ATT ÅTERUPPTA";assistant._status.dataset.tone="warning";
    const panel=document.createElement("div");panel.className="chat-recovery";
    const note=document.createElement("span");note.textContent="Samma användarmeddelande och körnings-ID återanvänds. Redan kvitterade verktygsåtgärder körs inte om.";
    const button=document.createElement("button");button.type="button";button.textContent="Återuppta körning";button.addEventListener("click",()=>resumeInterruptedChat(pending,assistant));
    panel.append(note,button);assistant.append(panel);
   }
- }catch{/* Restoration never blocks a new chat message. */}
+  return true;
+ }catch(error){
+  if(showError)toast("Den sparade sessionen kunde inte öppnas. Kontrollera projektåtkomsten och försök igen.");
+  return false;
+ }
 }
 
+let missionLibraryMissions=[];
+let missionLibraryBackfillComplete=true;
+let missionLibraryLoading=false;
+function missionStateLabel(state){
+ const labels={accepted:"MOTTAGET",understanding:"FÖRSTÅR",planned:"PLANERAT",executing:"ARBETAR",verifying:"VERIFIERAR",waiting_for_input:"VÄNTAR PÅ SVAR",waiting_for_approval:"VÄNTAR PÅ GODKÄNNANDE",paused:"PAUSAT",needs_reconciliation:"BEHÖVER AVSTÄMNING",completed:"AVSLUTAT",cancelled:"AVBRUTET",failed:"MISSLYCKAT",cancelling:"AVBRYTER"};
+ return labels[state]||"STATUS OKÄND";
+}
+function renderMissionLibrary(){
+ const list=$("#missionLibraryList"),query=$("#missionLibrarySearch").value.trim().toLocaleLowerCase();
+ list.replaceChildren();
+ const filtered=missionLibraryMissions.filter(mission=>(String(mission.goal||"")+" "+String(mission.missionId||"")).toLocaleLowerCase().includes(query));
+ if(!filtered.length){
+  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent=query?"Inga uppdrag matchar sökningen.":"Ingen sparad projekthistorik hittades ännu.";list.append(empty);return;
+ }
+ for(const mission of filtered){
+  const button=document.createElement("button");button.type="button";button.className="mission-entry";button.dataset.missionId=mission.missionId;
+  button.setAttribute("aria-current",mission.missionId===activeMissionId?"true":"false");
+  const title=document.createElement("span");title.className="mission-entry-title";title.textContent=mission.goal||"Uppdrag utan titel";
+  const meta=document.createElement("span");meta.className="mission-entry-meta";
+  const state=document.createElement("span");state.className="mission-entry-state";state.textContent=missionStateLabel(mission.state);
+  const counts=document.createElement("span");counts.textContent=String(mission.messageCount||0)+" MEDDELANDEN";
+  const updated=document.createElement("span");let timestamp="DATUM OKÄNT";if(typeof mission.updatedAt==="string"){const date=new Date(mission.updatedAt);if(Number.isFinite(date.getTime()))timestamp=date.toLocaleString("sv-SE",{dateStyle:"medium",timeStyle:"short"});}updated.textContent=timestamp;
+  meta.append(state,counts,updated);button.append(title,meta);
+  button.addEventListener("click",()=>openSavedMission(mission.missionId));
+  list.append(button);
+ }
+}
+async function loadMissionLibrary(force=false){
+ if(missionLibraryLoading)return;
+ if(!force&&missionLibraryMissions.length){renderMissionLibrary();return;}
+ missionLibraryLoading=true;$("#missionLibraryStatus").textContent="HÄMTAR SPARAD PROJEKTHISTORIK…";
+ try{
+  const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions?limit=30";
+  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+  if(!response.ok)throw new Error("MISSION_LIBRARY_REQUEST_FAILED");
+  const payload=await response.json();
+  if(payload?.ok!==true||!Array.isArray(payload.missions))throw new Error("MISSION_LIBRARY_RESPONSE_INVALID");
+  missionLibraryMissions=payload.missions.filter(m=>m&&typeof m.missionId==="string"&&typeof m.projectId==="string"&&m.projectId===projectId);
+  missionLibraryBackfillComplete=payload.backfillComplete===true;
+  $("#missionLibraryStatus").textContent=missionLibraryBackfillComplete
+   ?missionLibraryMissions.length+" SENASTE UPPDRAG · PROJEKTJOURNAL"
+   :missionLibraryMissions.length+" UPPDRAG · ÄLDRE HISTORIK INDEXERAS FORTFARANDE";
+  renderMissionLibrary();
+ }catch{
+  $("#missionLibraryStatus").textContent="HISTORIKEN KUNDE INTE LÄSAS";
+  $("#missionLibraryList").replaceChildren();
+  const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Projektägarskapet kunde inte verifieras eller historiken är tillfälligt otillgänglig.";$("#missionLibraryList").append(note);
+ }finally{missionLibraryLoading=false;}
+}
+function setMissionLibraryOpen(open){
+ const panel=$("#missionLibrary"),toggle=$("#missionLibraryToggle");
+ panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+ if(open){loadMissionLibrary(true);$("#missionLibrarySearch").focus();}
+}
+async function openSavedMission(missionId){
+ const form=$("#commandForm");if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+ if(typeof missionId!=="string"||!missionLibraryMissions.some(item=>item.missionId===missionId))return;
+ const previousMissionId=activeMissionId;
+ activeMissionId=missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+ chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
+ setMissionLibraryOpen(false);
+ const restored=await restoreChatSession({showError:true});
+ if(restored){renderMissionLibrary();toast("Sparad session öppnad · historiken är skrivskyddad tills du skickar ett nytt meddelande.");}
+ else{
+  activeMissionId=previousMissionId;try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
+  await restoreChatSession();
+ }
+}
+function startNewMission(){
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+ const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
+ activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
+ try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
+ chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
+ setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session redo · projektminnet följer med automatiskt.");
+}
+$("#missionLibraryToggle").addEventListener("click",()=>setMissionLibraryOpen($("#missionLibrary").hidden));
+$("#missionLibraryClose").addEventListener("click",()=>setMissionLibraryOpen(false));
+$("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
+$("#newMissionButton").addEventListener("click",startNewMission);
 $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),message=input.value.trim();
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
@@ -763,8 +887,8 @@ $("#commandForm").addEventListener("submit",async e=>{
    onDone:meta=>finishChatResponse(assistant,body,meta)
   });
  }catch(error){
-  const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR");
-  const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|AGENT_RUN_FAILED|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason);
+  const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR"),failureCode=String(error?.code||"");
+  const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason)||["AGENT_RUN_FAILED","XAI_UPSTREAM_FAILED","XAI_RATE_LIMITED","MODEL_TIMEOUT"].includes(failureCode);
   if(recoverable){
    body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING SAVED PROJECT";assistant._status.dataset.tone="warning";
    try{
@@ -772,7 +896,7 @@ $("#commandForm").addEventListener("submit",async e=>{
     const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
     let durableState=null,historyMissing=false;
     try{
-     const historyResponse=await fetch(historyPath,{headers:{accept:"application/json"},cache:"no-store"});
+     const historyResponse=await fetch(historyPath,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
      if(historyResponse.status===404)historyMissing=true;
      else if(historyResponse.ok)durableState=await historyResponse.json();
     }catch{}

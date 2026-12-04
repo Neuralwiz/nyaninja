@@ -1492,3 +1492,69 @@ test('project preview rejects missing or mismatched owner cookies before reading
  assert.equal(wrong.status,403);
  assert.equal(calls.some(call=>call[0]==='getWorkspaceSnapshot'||call[0]==='readWorkspaceFile'),false);
 });
+
+
+test('Mission Library lists only bounded owner-scoped Mission projections', async () => {
+  calls.length = 0;
+  const missions = [
+    {
+      projectId: previewProjectId, missionId: 'mission-library-new', goal: 'Build the next playable slice.',
+      state: 'completed', createdAt: '2026-12-04T10:00:00.000Z', updatedAt: '2026-12-04T11:00:00.000Z',
+      lastSeq: 9, messageCount: 3, responseCount: 2, agentRunCount: 1,
+      lastAgentRun: { status: 'completed', receiptCount: 4 }, secretPayload: 'must never be exposed'
+    },
+    {
+      projectId: previewProjectId, missionId: 'mission-library-old', goal: 'Inspect the existing workspace.',
+      state: 'paused', createdAt: '2026-12-03T10:00:00.000Z', updatedAt: '2026-12-03T10:30:00.000Z',
+      lastSeq: 4, messageCount: 1, responseCount: 0, agentRunCount: 1, lastAgentRun: { status: 'running', receiptCount: 0 }
+    },
+    { projectId: 'd'.repeat(32), missionId: 'foreign-mission', goal: 'PRIVATE OTHER PROJECT', state: 'completed' }
+  ];
+  const libraryCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      calls.push(['authorizeProjectAccess', projectId]);
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async listRecentMissions(query) {
+      calls.push(['listRecentMissions', query]);
+      return { missions: structuredClone(missions), backfillComplete: false };
+    }
+  };
+  const libraryEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return libraryCoordinator; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/missions';
+  const noAccess = await handleRepairControlRequest(new Request('https://repair.example' + path, { method: 'GET' }), libraryEnv);
+  assert.equal(noAccess.status, 401);
+
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path + '?limit=30', {
+    method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), libraryEnv));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.missions, [
+    {
+      projectId: previewProjectId, missionId: 'mission-library-new', goal: 'Build the next playable slice.',
+      state: 'completed', createdAt: '2026-12-04T10:00:00.000Z', updatedAt: '2026-12-04T11:00:00.000Z',
+      messageCount: 3, responseCount: 2, agentRunCount: 1,
+      lastAgentRun: { status: 'completed', receiptCount: 4 }
+    },
+    {
+      projectId: previewProjectId, missionId: 'mission-library-old', goal: 'Inspect the existing workspace.',
+      state: 'paused', createdAt: '2026-12-03T10:00:00.000Z', updatedAt: '2026-12-03T10:30:00.000Z',
+      messageCount: 1, responseCount: 0, agentRunCount: 1,
+      lastAgentRun: { status: 'running', receiptCount: 0 }
+    }
+  ]);
+  assert.equal('secretPayload' in result.body.missions[0], false);
+  assert.equal(result.body.backfillComplete, false);
+  assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.ok(calls.some(([name, query]) => name === 'listRecentMissions' && query.projectId === previewProjectId && query.limit === 30));
+
+  const invalidLimit = await handleRepairControlRequest(new Request('https://repair.example' + path + '?limit=31', {
+    method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), libraryEnv);
+  assert.equal(invalidLimit.status, 400);
+});

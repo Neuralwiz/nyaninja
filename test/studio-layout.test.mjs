@@ -44,3 +44,16 @@ test("Chat stays screenshot-capable without a dedicated screenshot button", () =
   assert.match(html, /dataTransfer\?\.files/);
   assert.match(html, /function compressScreenshot/);
 });
+
+
+test("Studio exposes an owner-scoped Mission Library and an explicit new-session action", () => {
+  assert.match(html, /id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"/);
+  assert.match(html, /id="missionLibrary" hidden/);
+  assert.match(html, /id="missionLibrarySearch" type="search"/);
+  assert.match(html, /\/missions\?limit=30/);
+  assert.match(html, /x-nyaninja-project-key/);
+  assert.match(html, /function openSavedMission/);
+  assert.match(html, /function startNewMission/);
+  assert.match(html, /Återuppta körning/);
+  assert.match(html, /projectminne följer med automatiskt/);
+});

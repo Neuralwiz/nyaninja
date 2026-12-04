@@ -29,3 +29,16 @@ test('preview cookie is scoped to the exact project and parsed without accepting
  assert.equal(projectAccessKeyFromRequest(duplicate,projectId),null);
  assert.equal(projectAccessKeyFromRequest(request,'f'.repeat(32)),null);
 });
+
+
+test('project access resolver accepts the matching first-party owner header and rejects conflicts', () => {
+ const cookie=projectAccessCookieHeader(projectId,ownerKey).split(';')[0];
+ const headerOnly=new Request('https://ninja.example/',{headers:{'x-nyaninja-project-key':ownerKey}});
+ assert.equal(projectAccessKeyFromRequest(headerOnly,projectId),ownerKey);
+ const both=new Request('https://ninja.example/',{headers:{cookie,'x-nyaninja-project-key':ownerKey}});
+ assert.equal(projectAccessKeyFromRequest(both,projectId),ownerKey);
+ const mismatch=new Request('https://ninja.example/',{headers:{cookie,'x-nyaninja-project-key':'f'.repeat(64)}});
+ assert.equal(projectAccessKeyFromRequest(mismatch,projectId),null);
+ const malformed=new Request('https://ninja.example/',{headers:{'x-nyaninja-project-key':'not-a-key'}});
+ assert.equal(projectAccessKeyFromRequest(malformed,projectId),null);
+});

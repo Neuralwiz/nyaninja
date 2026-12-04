@@ -318,6 +318,7 @@ Production deployment is never inferred from permission to edit source. Rollback
 - Gap and hypothesis model.
 - Evidence-backed memory with applicability conditions.
 - Project Memory v1: owner-scoped retrieval from the existing Mission journal, with source Mission IDs and current workspace manifest context; see [project-memory.md](project-memory.md).
+- Mission Library v1: owner-authenticated history index and read-only conversation restoration on the existing Mission journal; see [mission-library.md](mission-library.md).
 - Active experiment selection.
 
 ### P5 — Product verticals

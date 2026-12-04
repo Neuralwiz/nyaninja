@@ -20,18 +20,27 @@ export function projectAccessCookieHeader(projectId, projectKey) {
 export function projectAccessKeyFromRequest(request, projectId) {
   let name;
   try { name = projectAccessCookieName(projectId); } catch { return null; }
-  const header = request?.headers?.get?.('cookie');
-  if (typeof header !== 'string' || header.length > 8192) return null;
-  let found = null;
-  for (const part of header.split(';')) {
-    const index = part.indexOf('=');
-    if (index < 0 || part.slice(0, index).trim() !== name) continue;
-    if (found !== null) return null;
-    const value = part.slice(index + 1).trim();
-    if (!PROJECT_KEY.test(value)) return null;
-    found = value;
+
+  // First-party clients may send the same owner secret explicitly. This allows
+  // an owner to open the Mission Library before a chat response has set a cookie.
+  const explicitKey = request?.headers?.get?.('x-nyaninja-project-key') ?? null;
+  if (explicitKey !== null && !PROJECT_KEY.test(explicitKey)) return null;
+
+  const cookieHeader = request?.headers?.get?.('cookie');
+  if (cookieHeader != null && (typeof cookieHeader !== 'string' || cookieHeader.length > 8192)) return null;
+  let cookieKey = null;
+  if (typeof cookieHeader === 'string') {
+    for (const part of cookieHeader.split(';')) {
+      const index = part.indexOf('=');
+      if (index < 0 || part.slice(0, index).trim() !== name) continue;
+      if (cookieKey !== null) return null;
+      const value = part.slice(index + 1).trim();
+      if (!PROJECT_KEY.test(value)) return null;
+      cookieKey = value;
+    }
   }
-  return found;
+  if (explicitKey && cookieKey && explicitKey !== cookieKey) return null;
+  return explicitKey ?? cookieKey;
 }
 
 /** First-use project-key binding, stored atomically in the existing project DO. */
