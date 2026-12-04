@@ -279,6 +279,10 @@ export function chatAnswerPolicy() {
     Number.isInteger(receipt.output?.exitCode) && receipt.output.exitCode === 0 &&
     typeof receipt.input?.command === 'string'
   );
+  const projectBuildRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
+    receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'project_build' &&
+    receipt.output?.schema === 'nyaninja/project-build-result/v1'
+  );
   const sovereignMatchEvidence = receipts => (Array.isArray(receipts) ? receipts : []).some(receipt => {
     if (receipt?.kind !== 'tool' || receipt.status !== 'ok') return false;
     if (receipt.name === 'sovereign_chess_start_match') {
@@ -295,11 +299,15 @@ export function chatAnswerPolicy() {
   const sovereignMatchClaim = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|just|successfully)\s+|har\s+)?(?:started|launched|startat|startade|dragit igång)\b.{0,100}\b(?:SovereignChess|schackmatch|match)\b|\b(?:SovereignChess|schackmatch(?:en)?)\s+(?:is live|is running|has started|är live|pågår|är igång|startad)\b/i;
   const terminalEvidence = (verb, receipts) => {
     const commands = terminalRuns(receipts).map(receipt => receipt.input.command);
-    if (['ran', 'executed', 'kört'].includes(verb)) return commands.length > 0;
+    const builds = projectBuildRuns(receipts);
+    if (['ran', 'executed', 'kört'].includes(verb)) return commands.length > 0 ||
+      builds.some(receipt => Array.isArray(receipt.output.stages) && receipt.output.stages.some(stage => stage.status === 'passed'));
     if (['tested', 'testat'].includes(verb)) return commands.some(command =>
-      /\b(test|tests|check|verify|lint|typecheck|playwright|vitest|jest|pytest)\b/i.test(command));
+      /\b(test|tests|check|verify|lint|typecheck|playwright|vitest|jest|pytest)\b/i.test(command)) ||
+      builds.some(receipt => receipt.output.stages?.some(stage => ['test', 'typecheck'].includes(stage.id) && stage.status === 'passed'));
     if (['built', 'byggt'].includes(verb)) return commands.some(command =>
-      /\b(build|compile|bundle|tsc|vite\s+build|webpack)\b/i.test(command));
+      /\b(build|compile|bundle|tsc|vite\s+build|webpack)\b/i.test(command)) ||
+      builds.some(receipt => receipt.output.buildCommandStatus === 'passed');
     if (['deployed', 'driftsatt'].includes(verb)) return commands.some(command =>
       /\bwrangler\s+deploy\b/i.test(command) && !/--dry-run/i.test(command));
     if (verb === 'committed') return commands.some(command => /\bgit\s+commit\b/i.test(command));
