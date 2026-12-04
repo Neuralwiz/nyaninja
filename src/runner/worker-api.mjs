@@ -9,6 +9,7 @@ import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage } from '../core/chat-experience.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
+import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -279,6 +280,17 @@ export function buildArtifactStreamEvents(event) {
           artifactDigest: event.artifactDigest ?? null
         })];
     }
+    case 'repair.context_ready':
+      return [status('repair_context_ready', 'working', 'Felsignaler och berörd arbetsyterevision sammanställda', {
+        diagnosticCount: Number.isSafeInteger(event.diagnosticCount) ? event.diagnosticCount : 0,
+        workspaceDigest: event.workspaceDigest ?? null,
+        workspaceRevision: event.workspaceRevision ?? null,
+        suggestedInspectPaths: Array.isArray(event.suggestedInspectPaths) ? event.suggestedInspectPaths.slice(0, 8) : []
+      })];
+    case 'repair.action_decided':
+      return [status('repair_action_decided', event.action === 'chat_agent_repair' ? 'working' : 'warning',
+        event.action === 'chat_agent_repair' ? 'Agenten har konkreta felbevis att arbeta vidare med' : 'Reparationsunderlaget räcker inte för en säker åtgärd',
+        { action: event.action ?? 'unknown', reason: event.reason ?? null })];
     case 'build.browser_started':
       return [status('browser_started', 'working', 'Öppnar exakt kompilerad version i Browser Run',
         { artifactDigest: event.artifactDigest ?? null })];
@@ -1413,7 +1425,24 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown',
           planDigest: result.planDigest ?? null
         });
-        if (result.status !== 'commands_passed') return result;
+        if (result.status !== 'commands_passed') {
+          const repairContext = createBuildRepairContext({
+            buildResult: result,
+            workspaceFiles: snapshot.files
+          });
+          const repairDecision = decideRepairAction(repairContext);
+          if (repairContext) {
+            emit({
+              type: 'repair.context_ready',
+              diagnosticCount: repairContext.diagnostics.length,
+              workspaceDigest: repairContext.workspaceDigest,
+              workspaceRevision: repairContext.workspaceRevision,
+              suggestedInspectPaths: repairContext.suggestedInspectPaths
+            });
+            emit({ type: 'repair.action_decided', action: repairDecision.action, reason: repairDecision.reason });
+          }
+          return { ...result, repairContext, repairDecision };
+        }
         emit({ type: 'build.artifact_capture_started', revision: snapshot.revision, planDigest: result.planDigest });
         let artifactCapture;
         try {
@@ -1506,6 +1535,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             screenshot: browserRun?.result?.screenshot ?? null
           });
         }
+        const repairContext = createBuildRepairContext({
+          buildResult: result,
+          workspaceFiles: snapshot.files,
+          browserObservations: browserEvidence
+        });
+        const repairDecision = decideRepairAction(repairContext);
+        if (repairContext) {
+          emit({
+            type: 'repair.context_ready',
+            diagnosticCount: repairContext.diagnostics.length,
+            workspaceDigest: repairContext.workspaceDigest,
+            workspaceRevision: repairContext.workspaceRevision,
+            suggestedInspectPaths: repairContext.suggestedInspectPaths
+          });
+          emit({ type: 'repair.action_decided', action: repairDecision.action, reason: repairDecision.reason });
+        }
         emit({
           type: 'build.project_build_completed',
           buildStatus: result.status,
@@ -1517,6 +1562,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         });
         return {
           ...result,
+          repairContext,
+          repairDecision,
           artifactStatus: artifactCapture.status,
           artifactManifest: artifactCapture.manifest ?? null,
           artifactCaptureReason: artifactCapture.reason ?? null,
@@ -1560,7 +1607,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           } : null,
           browserRun: safeBrowser
         };
-        const text = JSON.stringify(modelOutput).slice(0, 12_000);
+        const repairGuidance = output?.repairDecision?.action === 'chat_agent_repair'
+          ? 'Structured repair evidence is attached. Treat it as diagnostics, inspect the exact current source, make the smallest justified fix through the existing workspace tools, then run project_build again. Do not claim repair until the new build and Browser Run evidence support it.\\n'
+          : '';
+        const text = repairGuidance + JSON.stringify(modelOutput).slice(0, 12_000);
         if (screenshot?.type === 'browser_screenshot' &&
             ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
             typeof screenshot.data === 'string' && screenshot.data.length <= 3_000_000 &&
