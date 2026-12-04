@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan } from '../src/build/ninja-build-plan.mjs';
+import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure } from '../src/build/ninja-build-plan.mjs';
 
 const files = (manifest, extra = []) => [
   { path: 'package.json', content: JSON.stringify(
@@ -140,4 +140,30 @@ test('build execution preserves unknown when the runner cannot fully export the 
   });
   assert.equal(result.status, 'inconclusive');
   assert.equal(result.buildCommandStatus, 'unknown');
+});
+
+
+test('build failure classification gives bounded actionable guidance without guessing', () => {
+  assert.equal(classifyNinjaBuildFailure({ stderr: 'TS2322: Type string is not assignable', exitCode: 2 }).category, 'type_error');
+  assert.equal(classifyNinjaBuildFailure({ stderr: 'Cannot find module react', exitCode: 1 }).category, 'dependency_missing');
+  assert.equal(classifyNinjaBuildFailure({ stderr: 'SyntaxError: Unexpected token', exitCode: 1 }).category, 'syntax_error');
+  assert.equal(classifyNinjaBuildFailure({ stdout: 'not ok 3 - combat damage', exitCode: 1 }).category, 'test_failure');
+  assert.equal(classifyNinjaBuildFailure({ stderr: 'opaque failure', exitCode: 1 }).category, 'command_failed');
+});
+
+test('failed command remains failed even when workspace export is incomplete', async () => {
+  const snapshotFiles = files({ scripts: { build: 'vite build' } })
+    .map((file, index) => ({ ...file, sha256: String(index + 1).repeat(64) }));
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    executeCommand: async () => ({
+      success: false, exitCode: 1, stderr: 'TS2322: Type mismatch',
+      workspaceExportComplete: false, workspaceFiles: []
+    })
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.stages[0].status, 'failed');
+  assert.equal(result.stages[0].commandStatus, 'failed');
+  assert.equal(result.stages[0].workspaceIntegrityStatus, 'unknown');
+  assert.equal(result.stages[0].failure.category, 'type_error');
 });
