@@ -1,5 +1,6 @@
 import { memoryJournalStore, RunJournal } from './journal.mjs';
 import { runAgent } from './agent-loop.mjs';
+import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
@@ -11,7 +12,8 @@ import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
 export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], projectId = null, missionId = null, repository = null,
-  sourceCommitSha = null, workspaceRevision = null, now = () => new Date()
+  sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
+  missionTaskStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const sharedJournal = journal ?? new RunJournal({ runId, store, now });
@@ -29,6 +31,13 @@ export function createNyaNinjaRuntime({
     journal: sharedJournal,
     patternEngine,
     subNinja,
+    runMissionTaskGraph: input => executeMissionTaskGraph({
+      ...input,
+      store: input?.store ?? missionTaskStore,
+      executeTask: input?.executeTask ?? executeMissionTask,
+      verifyTask: input?.verifyTask ?? verifyMissionTask,
+      authorizeTask: input?.authorizeTask ?? authorizeMissionTask
+    }),
     runAgent: input => runAgent({
       ...input,
       runId: input?.runId ?? runId,
