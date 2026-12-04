@@ -1,4 +1,4 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
@@ -22,60 +22,39 @@ export function projectPreviewUrl(requestUrl, projectId) {
 
 const BUILD_ARTIFACT_TOKEN_TTL_MS = 15 * 60 * 1000;
 
-function buildArtifactToken(secret, payload) {
-  if (typeof secret !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(secret)) {
-    throw new Error('BUILD_ARTIFACT_SIGNING_KEY_INVALID');
-  }
-  const key = Buffer.from(secret, 'base64');
-  if (key.length !== 32) throw new Error('BUILD_ARTIFACT_SIGNING_KEY_INVALID');
-  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const signature = createHmac('sha256', key).update(encoded).digest('base64url');
-  return encoded + '.' + signature;
-}
 
-function readBuildArtifactToken(token, secret, projectId, artifactDigest, now = Date.now()) {
+function artifactNamespaceFromToken(token, projectId, artifactDigest) {
   if (typeof token !== 'string' || token.length > 1200) return null;
   const [encoded, signature, extra] = token.split('.');
   if (!encoded || !signature || extra !== undefined) return null;
   let payload;
   try { payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')); }
   catch { return null; }
-  let expected;
-  try {
-    const key = Buffer.from(secret, 'base64');
-    if (key.length !== 32) return null;
-    expected = createHmac('sha256', key).update(encoded).digest('base64url');
-  } catch { return null; }
-  if (!constantTimeEqual(signature, expected) || payload?.v !== 1 ||
-      payload.projectId !== projectId || payload.artifactDigest !== artifactDigest ||
+  if (payload?.v !== 1 || payload.projectId !== projectId ||
+      payload.artifactDigest !== artifactDigest ||
       typeof payload.executionNamespaceId !== 'string' ||
       !/^exec-[a-f0-9]{64}$/.test(payload.executionNamespaceId) ||
-      !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= now ||
-      payload.expiresAt > now + BUILD_ARTIFACT_TOKEN_TTL_MS + 30_000) return null;
-  return payload;
+      !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= Date.now() ||
+      payload.expiresAt > Date.now() + BUILD_ARTIFACT_TOKEN_TTL_MS + 30_000) return null;
+  return payload.executionNamespaceId;
 }
 
 export function buildArtifactPreviewUrl(requestUrl, {
-  projectId, executionNamespaceId, manifest, signingKey, now = Date.now()
+  projectId, manifest, capability
 } = {}) {
   const entry = manifest?.files?.find(file =>
     file.path === 'dist/index.html' || file.path === 'build/index.html'
   );
   if (!entry || !/^[a-f0-9]{64}$/.test(manifest?.artifactDigest ?? '') ||
-      typeof executionNamespaceId !== 'string' || !/^exec-[a-f0-9]{64}$/.test(executionNamespaceId)) {
+      typeof capability?.token !== 'string' || !Number.isSafeInteger(capability.expiresAt)) {
     return null;
   }
-  const expiresAt = now + BUILD_ARTIFACT_TOKEN_TTL_MS;
-  const token = buildArtifactToken(signingKey, {
-    v: 1, projectId, executionNamespaceId,
-    artifactDigest: manifest.artifactDigest, expiresAt
-  });
   const url = new URL(requestUrl);
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' +
-    manifest.artifactDigest + '/' + token + '/' + entry.path;
+    manifest.artifactDigest + '/' + capability.token + '/' + entry.path;
   url.search = '';
   url.hash = '';
-  return { url: url.toString(), entrypoint: entry.path, expiresAt };
+  return { url: url.toString(), entrypoint: entry.path, expiresAt: capability.expiresAt };
 }
 
 function response(status, body) {
@@ -690,12 +669,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           status: artifactCapture.status,
           artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
         });
-        const artifactPreview = artifactCapture.manifest
+        let artifactCapability = null;
+        if (artifactCapture.manifest) {
+          try {
+            artifactCapability = await executionAgent.createBuildArtifactPreviewCapability({
+              projectId: requestedProjectId,
+              executionNamespaceId,
+              artifactDigest: artifactCapture.manifest.artifactDigest
+            });
+          } catch {
+            artifactCapability = null;
+          }
+        }
+        const artifactPreview = artifactCapability
           ? buildArtifactPreviewUrl(request.url, {
             projectId: requestedProjectId,
-            executionNamespaceId,
             manifest: artifactCapture.manifest,
-            signingKey: env.RUNNER_RECEIPT_SIGNING_KEY
+            capability: artifactCapability
           })
           : null;
         return {
@@ -1438,17 +1428,23 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
       artifactPath.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.'))) {
     return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' });
   }
-  const capability = readBuildArtifactToken(
-    token, env.RUNNER_RECEIPT_SIGNING_KEY, projectId, artifactDigest
-  );
-  if (!capability) return response(401, { ok: false, error: 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED' });
+  const executionNamespaceId = artifactNamespaceFromToken(token, projectId, artifactDigest);
+  if (!executionNamespaceId) return response(401, { ok: false, error: 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED' });
   if (typeof env.NYANINJA_EXECUTION?.getByName !== 'function') {
     return response(503, { ok: false, error: 'BUILD_ARTIFACT_STORE_UNAVAILABLE' });
   }
-  const agent = env.NYANINJA_EXECUTION.getByName(capability.executionNamespaceId);
+  const agent = env.NYANINJA_EXECUTION.getByName(executionNamespaceId);
   let result;
-  try { result = await agent.getBuildArtifactFile({ artifactDigest, path: artifactPath }); }
-  catch { return response(503, { ok: false, error: 'BUILD_ARTIFACT_READ_FAILED' }); }
+  try {
+    result = await agent.getBuildArtifactFile({
+      artifactDigest, path: artifactPath, projectId, executionNamespaceId, token
+    });
+  } catch (error) {
+    if (String(error?.message ?? '') === 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED') {
+      return response(401, { ok: false, error: 'BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED' });
+    }
+    return response(503, { ok: false, error: 'BUILD_ARTIFACT_READ_FAILED' });
+  }
   if (!result?.file || !result.bytes) return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' });
   const headers = {
     'content-type': result.file.mediaType || 'application/octet-stream',
