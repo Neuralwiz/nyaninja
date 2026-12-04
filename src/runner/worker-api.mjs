@@ -760,7 +760,7 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
   return messages.slice(-boundedLimit);
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, hasImage = false })
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, hasImage = false }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
