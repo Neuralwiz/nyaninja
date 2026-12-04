@@ -323,3 +323,22 @@ test('Sovereign match status and stop tools return owner-safe job projections', 
   assert.doesNotMatch(api, /return \{ jobHttp: jobResponse\.status, eventsHttp: eventResponse\.status, job, events \}/);
   assert.match(api, /SOVEREIGN_ROOM_URL_ORIGIN_INVALID/);
 });
+
+
+test('successful build output is captured as a bounded project-scoped content-addressed artifact', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const build = await read('../src/build/ninja-build-plan.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(agent, /CAPTURE_BUILD_ARTIFACTS_SCRIPT/);
+  assert.match(agent, /captureBuildArtifactsSerial/);
+  assert.match(agent, /nyaninja:build-artifacts:v1:blob:/);
+  assert.match(agent, /nyaninja:build-artifacts:v1:manifest:/);
+  assert.match(agent, /retainedDigests.*slice\(0, 3\)/);
+  assert.match(agent, /getBuildArtifactFile/);
+  assert.match(build, /MAX_BUILD_ARTIFACT_TOTAL_BYTES = 8 \* 1024 \* 1024/);
+  assert.match(build, /validateNinjaBuildArtifactBundle/);
+  assert.match(api, /build\.artifact_capture_started/);
+  assert.match(api, /captureBuildArtifacts\(/);
+  assert.match(api, /artifactStatus: artifactCapture\.status/);
+  assert.match(api, /artifactManifest: artifactCapture\.manifest/);
+});
