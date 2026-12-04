@@ -273,6 +273,13 @@ async function main() {
   const baseEnvironment = { ...finalCapsuleBody.environment };
   delete baseEnvironment.repairLoop;
   const originalFinalCapsuleBody = { ...finalCapsuleBody, environment: baseEnvironment };
+  // The final loop capsule advances lineage as well as environment. Reconstruct
+  // the attempt capsule's lineage before checking that all other fields are identical.
+  if (lastAttempt.capsule.schema === 'nyaninja/change-capsule/v2') {
+    originalFinalCapsuleBody.lineage = lastAttempt.capsule.lineage;
+  } else {
+    delete originalFinalCapsuleBody.lineage;
+  }
   const originalFinalCapsule = {
     ...originalFinalCapsuleBody,
     capsuleSha256: sha256(canonicalJson(originalFinalCapsuleBody))
@@ -314,6 +321,13 @@ async function main() {
   };
   if (canonicalJson(expectedLoopEvidence) !== canonicalJson(proof.capsule.environment.repairLoop)) {
     throw new Error('INDEPENDENT_REPAIR_LOOP_CAPSULE_BINDING_MISMATCH');
+  }
+  if (proof.capsule.schema === 'nyaninja/change-capsule/v2' &&
+      (proof.capsule.lineage?.parentCapsuleSha256 !== proof.repairLoop.baseCapsuleSha256 ||
+       proof.capsule.lineage?.attemptCapsuleSha256 !== proof.repairLoop.baseCapsuleSha256 ||
+       proof.capsule.lineage?.repairLoopDigest !== sha256(canonicalJson(expectedLoopEvidence)) ||
+       proof.capsule.lineage?.attemptCount !== proof.repairLoop.attempts.length)) {
+    throw new Error('INDEPENDENT_REPAIR_LOOP_LINEAGE_BINDING_MISMATCH');
   }
 
   const checkoutSha = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();

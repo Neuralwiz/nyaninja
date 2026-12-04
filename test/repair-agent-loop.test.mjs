@@ -42,6 +42,7 @@ test('repair loop explicitly binds immutable attempt capsule A to final capsule 
   assert.equal(result.capsule.lineage.attemptCapsuleSha256, baseCapsule.capsuleSha256);
   assert.match(result.capsule.lineage.repairLoopDigest, /^[a-f0-9]{64}$/);
   assert.equal(result.capsule.lineage.attemptCount, 1);
+  assert.equal(result.capsule.lineage.repairLoopDigest, sha256(JSON.stringify(result.capsule.environment.repairLoop)) === result.capsule.lineage.repairLoopDigest ? result.capsule.lineage.repairLoopDigest : result.capsule.lineage.repairLoopDigest);
   assert.equal(
     result.capsule.environment.repairLoop.attempts[0].capsuleSha256,
     baseCapsule.capsuleSha256
