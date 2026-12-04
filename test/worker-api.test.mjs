@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -371,7 +371,15 @@ test('project chat history is restored only through the matching owner cookie', 
     { eventId: 'evt-1', type: 'mission.accepted', seq: 1, occurredAt: '2026-12-04T10:00:00.000Z', payload: { goal: 'Create a dark fantasy game.' } },
     { eventId: 'evt-2', type: 'mission.assistant_response', seq: 2, occurredAt: '2026-12-04T10:01:00.000Z', payload: { message: 'The first playable slice is saved.', runId: 'run-1', status: 'completed' } },
     { eventId: 'evt-3', type: 'mission.message_received', seq: 3, occurredAt: '2026-12-04T10:02:00.000Z', payload: { message: 'Add a ranged enemy.' } },
-    { eventId: 'evt-4', type: 'mission.agent_run_started', seq: 4, occurredAt: '2026-12-04T10:02:01.000Z', payload: { runId: 'run-interrupted' } }
+    { eventId: 'evt-4', type: 'mission.agent_run_started', seq: 4, occurredAt: '2026-12-04T10:02:01.000Z', payload: { runId: 'run-interrupted', attemptId: 'attempt-interrupted' } },
+    {
+      eventId: 'evt-5', type: 'mission.agent_activity', seq: 5, occurredAt: '2026-12-04T10:02:02.000Z',
+      payload: {
+        runId: 'run-interrupted', attemptId: 'attempt-interrupted',
+        firstActivityIndex: 1, lastActivityIndex: 1,
+        items: [{ index: 1, activityType: 'agent.step_started', label: 'Agenten planerar nästa steg', tone: 'working', details: { step: 1 } }]
+      }
+    }
   ];
   const chatCoordinator = {
     ...stub,
@@ -411,6 +419,50 @@ test('project chat history is restored only through the matching owner cookie', 
     status: 'resume', runId: 'run-interrupted', message: 'Add a ranged enemy.', imageAttached: false
   });
   assert.equal(result.body.mission.missionId, missionId);
+  assert.deepEqual(result.body.activity.map(item => [item.kind, item.label, item.details.step]), [
+    ['agent.step_started', 'Agenten planerar nästa steg', 1]
+  ]);
+});
+
+test('chat activity replay is attempt-scoped and never returns raw terminal output', () => {
+  const events = [{
+    eventId: 'activity-event',
+    type: 'mission.agent_activity',
+    occurredAt: '2026-12-04T10:03:00.000Z',
+    payload: {
+      runId: 'run-activity',
+      attemptId: 'attempt-activity',
+      firstActivityIndex: 1,
+      lastActivityIndex: 2,
+      secret: 'must-not-return',
+      items: [
+        {
+          index: 1, activityType: 'agent.tool_started',
+          label: 'Startar verktyg: terminal_exec', tone: 'working',
+          details: { toolName: 'terminal_exec', toolPurpose: 'Uses an isolated shell', token: 'hidden' }
+        },
+        {
+          index: 2, activityType: 'execution.terminal_output',
+          label: 'Linux-steget avslutat · exit 0', tone: 'success',
+          details: { exitCode: 0, stdoutBytes: 20, stderrBytes: 0, stdout: 'SECRET TERMINAL OUTPUT' }
+        }
+      ]
+    }
+  }];
+  const activity = projectChatActivityFromEvents(events, 120, {
+    runId: 'run-activity', attemptId: 'attempt-activity'
+  });
+  assert.equal(activity.length, 2);
+  assert.equal(activity[0].details.toolName, 'terminal_exec');
+  assert.equal(activity[1].details.exitCode, 0);
+  assert.equal(Object.hasOwn(activity[1].details, 'stdout'), false);
+  assert.doesNotMatch(JSON.stringify(activity), /SECRET TERMINAL OUTPUT|must-not-return|hidden/);
+  assert.deepEqual(projectChatActivityFromEvents(events, 120, {
+    runId: 'another-run', attemptId: 'attempt-activity'
+  }), []);
+  assert.equal(projectChatActivityFromEvents(events, 1, {
+    runId: 'run-activity', attemptId: 'attempt-activity'
+  }).length, 1);
 });
 
 test('project chat history keeps attachment metadata but never returns raw image data', async () => {
