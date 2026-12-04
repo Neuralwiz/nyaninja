@@ -5,7 +5,7 @@ import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
-import { createNinjaBuildPlan, ninjaBuildCommand } from '../build/ninja-build-plan.mjs';
+import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -577,67 +577,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         emit({ type: 'build.plan_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
-        const plan = createNinjaBuildPlan({ files: snapshot.files, includeTests });
-        emit({
-          type: 'build.plan_ready',
-          planDigest: plan.digest,
-          revision: snapshot.revision,
-          commands: plan.commands.map(command => command.id)
-        });
-        const baseline = new Map(snapshot.files.map(file => [file.path, file.sha256]));
-        const stages = [];
-        for (const command of plan.commands) {
-          emit({ type: 'build.command_started', command: command.id, revision: snapshot.revision });
-          const result = await executionAgent.executeTerminal({
-            command: ninjaBuildCommand(command.argv),
+        return runNinjaBuildPlan({
+          files: snapshot.files,
+          includeTests,
+          workspaceRevision: snapshot.revision,
+          emit,
+          executeCommand: async ({ command }) => executionAgent.executeTerminal({
+            command,
             cwd: '/workspace',
             timeoutSeconds: 300
-          }, snapshot);
-          const exported = new Map((Array.isArray(result.workspaceFiles) ? result.workspaceFiles : [])
-            .map(file => [file.path, file.sha256]));
-          const sourceMutations = [...new Set([
-            ...[...baseline.keys()].filter(path => exported.get(path) !== baseline.get(path)),
-            ...[...exported.keys()].filter(path => !baseline.has(path))
-          ])].sort();
-          const stage = {
-            id: command.id,
-            status: result.workspaceExportComplete !== true ? 'unknown'
-              : result.success === true && sourceMutations.length === 0 ? 'passed'
-              : result.success === false ? 'failed' : 'inconclusive',
-            exitCode: Number.isInteger(result.exitCode) ? result.exitCode : null,
-            stdout: String(result.stdout ?? '').slice(-6000),
-            stderr: String(result.stderr ?? '').slice(-6000),
-            outputTruncated: result.outputTruncated === true,
-            workspaceExportComplete: result.workspaceExportComplete === true,
-            sourceMutations
-          };
-          stages.push(stage);
-          emit({
-            type: 'build.command_completed',
-            command: command.id,
-            status: stage.status,
-            exitCode: stage.exitCode,
-            sourceMutationCount: sourceMutations.length
-          });
-          if (stage.status !== 'passed') break;
-        }
-        const requiredBuild = stages.find(stage => stage.id === 'build');
-        const allChecksPassed = stages.length === plan.commands.length &&
-          stages.every(stage => stage.status === 'passed');
-        return {
-          schema: 'nyaninja/project-build-result/v1',
-          planDigest: plan.digest,
-          workspaceRevision: snapshot.revision,
-          packageName: plan.packageName,
-          status: allChecksPassed ? 'commands_passed'
-            : stages.some(stage => stage.status === 'failed') ? 'failed' : 'inconclusive',
-          buildCommandStatus: requiredBuild?.status ?? 'not_run',
-          stages,
-          artifactStatus: 'not_captured',
-          browserStatus: 'not_run',
-          gameplayStatus: 'not_run',
-          note: 'Command success is not an artifact, browser, gameplay or release proof.'
-        };
+          }, snapshot)
+        });
       }
     });
   }
