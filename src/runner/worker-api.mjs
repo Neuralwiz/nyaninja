@@ -214,6 +214,37 @@ export function buildArtifactStreamEvents(event) {
           : event.status === 'not_captured' ? 'Byggningen saknade fångstbara dist-/build-filer'
           : 'Artifact-fångsten är ofullständig',
         { artifactStatus: event.status, artifactDigest: event.artifactDigest ?? null })];
+    case 'build.artifact_preview_completed':
+      return [status('artifact_preview_completed',
+        event.status === 'available' ? 'success' : 'warning',
+        event.status === 'available' ? 'Signerad preview till kompilerad artifact skapad'
+          : 'Signerad preview kunde inte skapas',
+        {
+          artifactPreviewStatus: event.status,
+          artifactPreviewReason: event.reason ?? null,
+          entrypoint: event.entrypoint ?? null,
+          filePaths: Array.isArray(event.filePaths) ? event.filePaths.slice(0, 10) : []
+        })];
+    case 'build.project_build_completed': {
+      const complete = event.buildStatus === 'commands_passed' &&
+        event.workspaceIntegrityStatus === 'verified' &&
+        event.artifactStatus === 'captured' &&
+        event.artifactPreviewStatus === 'available' &&
+        event.browserStatus === 'inspected';
+      const tone = complete ? 'success'
+        : event.buildStatus === 'failed' || event.browserStatus === 'failed' ? 'error' : 'warning';
+      return [status('project_build_completed', tone,
+        complete ? 'Build → artifact → Browser Run inspekterad'
+          : 'Projektbyggningen avslutades med ofullständiga verifieringssteg',
+        {
+          buildStatus: event.buildStatus ?? 'unknown',
+          workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
+          artifactStatus: event.artifactStatus ?? 'unknown',
+          artifactPreviewStatus: event.artifactPreviewStatus ?? 'unavailable',
+          browserStatus: event.browserStatus ?? 'not_run',
+          artifactDigest: event.artifactDigest ?? null
+        })];
+    }
     case 'build.browser_started':
       return [status('browser_started', 'working', 'Öppnar exakt kompilerad version i Browser Run',
         { artifactDigest: event.artifactDigest ?? null })];
