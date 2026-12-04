@@ -102,7 +102,7 @@ export function classifyNinjaBuildFailure({ stdout = '', stderr = '', exitCode =
   const rules = [
     ['dependency_missing', /Cannot find module|ERR_MODULE_NOT_FOUND|Module not found|Could not resolve|command not found/i,
       'A required package or executable is unavailable. Inspect the declared dependencies and lockfile; do not install packages without approval.'],
-    ['type_error', /TS\\d{4}:|Type error:|typecheck failed|TypeScript error/i,
+    ['type_error', /TS\d{4}:|Type error:|typecheck failed|TypeScript error/i,
       'A type-check or TypeScript diagnostic was reported. Fix the cited source location and rerun the same checks.'],
     ['syntax_error', /SyntaxError:|Unexpected token|Unexpected end of input|ParseError/i,
       'The build encountered a syntax or parse error. Inspect the first source location in the diagnostic.'],
