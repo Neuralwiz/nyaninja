@@ -146,8 +146,25 @@ const cleanupMessage = [
 
 let primary = null;
 let cleanup = null;
+let sandboxProbe = null;
 try {
   primary = await runChat(firstMessage, missionId);
+  const sandboxResponse = await fetch(origin + "/v1/projects/" + projectId + "/repair-sandbox/probe", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "origin",
+      "x-nyaninja-project-key": projectKey
+    },
+    body: "{}",
+    signal: AbortSignal.timeout(90_000)
+  });
+  sandboxProbe = await sandboxResponse.json().catch(() => null);
+  if (!sandboxResponse.ok || sandboxProbe?.ok !== true ||
+      sandboxProbe?.sandbox?.status !== "verified") {
+    throw new Error("LIVE_E2E_REPAIR_SANDBOX_BOUNDARY_NOT_VERIFIED:" +
+      JSON.stringify(sandboxProbe).slice(0, 1200));
+  }
   if (primary.terminalCompleted < 1) throw new Error("LIVE_E2E_TERMINAL_CALL_MISSING");
   if (primary.terminalOutputs.length < 1 ||
       !primary.terminalOutputs[0].stdout?.includes("NYANINJA_LIVE_ARTIFACT_SOURCE_READY") ||
@@ -223,5 +240,7 @@ console.log(JSON.stringify({
   browserCompleted: primary.browserCompleted,
   screenshotsForwardedToChat: primary.screenshots,
   screenshotBytes: primary.screenshotBytes,
-  cleanupConfirmed: Boolean(cleanup)
+  cleanupConfirmed: Boolean(cleanup),
+  repairSandboxStatus: sandboxProbe?.sandbox?.status ?? "not_run",
+  repairSandboxBoundaryProbe: sandboxProbe?.sandbox?.boundaryProbe ?? null
 }));
