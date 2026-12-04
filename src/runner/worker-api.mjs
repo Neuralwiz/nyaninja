@@ -845,6 +845,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     : null;
   const missionId = missionContext?.missionId ?? null;
   if (missionContext?.runId) runId = missionContext.runId;
+  let missionRunStarted = false;
+  if (projectCoordinator && missionId) {
+    try {
+      await appendChatMissionEvent(projectCoordinator, {
+        projectId, missionId, runId, attemptId, type: 'mission.agent_run_started',
+        payload: { runId, attemptId }
+      });
+      missionRunStarted = true;
+      emit({ type: 'mission.agent_run_started', missionId, runId });
+    } catch (error) {
+      emit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
+    }
+  }
   if (missionId) emit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
   if (missionContext?.resumed) emit({ type: 'mission.agent_run_resumed', missionId, runId });
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
@@ -1616,19 +1629,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       ]
     }] : [])
   ];
-  let missionRunStarted = false;
-  if (projectCoordinator && missionId) {
-    try {
-      await appendChatMissionEvent(projectCoordinator, {
-        projectId, missionId, runId, attemptId, type: 'mission.agent_run_started',
-        payload: { runId, attemptId }
-      });
-      missionRunStarted = true;
-      emit({ type: 'mission.agent_run_started', missionId, runId });
-    } catch (error) {
-      emit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
-    }
-  }
   const result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
