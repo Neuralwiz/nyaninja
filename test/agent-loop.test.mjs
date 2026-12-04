@@ -329,14 +329,18 @@ test('completed idempotent tool output is replayed to the model after interrupti
   inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path'],additionalProperties:false},
   execute:async()=>{executions++;return {path:args.path,content:'export const answer = 42;'};}
  });
- const model={complete:async({messages})=>{
+ const firstModel={complete:async()=>({
+  kind:'tool_calls',calls:[{id:'read-once',name:'read_project_file',arguments:args}]
+ })};
+ const resumedModel={complete:async({messages})=>{
   observed.push(structuredClone(messages));
-  return {kind:'tool_calls',calls:[{id:'read-once',name:'read_project_file',arguments:args}]};
+  if(observed.length===1)return {kind:'tool_calls',calls:[{id:'read-once',name:'read_project_file',arguments:args}]};
+  return {kind:'final',text:'The file was read and its committed output was replayed.'};
  }};
  const idempotency=memoryIdempotencyStore();
- const options={runId,goal:'Read the project file',model,registry,authorizeTool:allow,answerPolicy,idempotency,policy:runPolicy({maxSteps:1})};
- await runAgent(options);
- const resumed=await runAgent(options);
+ const base={runId,goal:'Read the project file',registry,authorizeTool:allow,answerPolicy,idempotency};
+ await runAgent({...base,model:firstModel,policy:runPolicy({maxSteps:1})});
+ const resumed=await runAgent({...base,model:resumedModel,policy:runPolicy({maxSteps:2})});
  assert.equal(executions,1,'a committed tool side effect must never run twice');
  const replay=observed[1].find(message=>message.role==='tool'&&message.toolCallId==='read-once');
  assert.ok(replay);
