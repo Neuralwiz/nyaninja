@@ -190,15 +190,19 @@ test('terminal execution is exposed only when the durable project workspace is a
 });
 
 
-test('one-time live smoke exercises the real chat, Linux workspace, Browser Run and screenshot path', async () => {
+test('one-time live smoke exercises the real chat, Linux build, artifact capture and Browser Run path', async () => {
   const workflow = await read('../.github/workflows/ci.yml');
   const smoke = await read('../scripts/smoke-live-execution.mjs');
+  const api = await read('../src/runner/worker-api.mjs');
   assert.match(workflow, /contains\(github\.event\.head_commit\.message, '\[live-e2e\]'\)/);
   assert.match(smoke, /x-nyaninja-project-key/);
   assert.match(smoke, /terminal_exec/);
-  assert.match(smoke, /browser_execute/);
+  assert.match(smoke, /project_build/);
+  assert.match(smoke, /artifactCaptureStatus/);
+  assert.match(smoke, /browserStatus/);
   assert.match(smoke, /workspaceSynced/);
-  assert.match(smoke, /screenshotsForwardedToVisionAndChat/);
+  assert.match(smoke, /screenshotsForwardedToChat/);
+  assert.match(api, /build\.browser_completed/);
 });
 
 

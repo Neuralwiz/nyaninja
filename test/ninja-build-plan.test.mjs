@@ -101,6 +101,7 @@ test('build execution binds each stage to the same snapshot and never overstates
   });
   assert.deepEqual(executed, ['npm run build', 'npm test']);
   assert.equal(result.status, 'commands_passed');
+  assert.equal(result.workspaceIntegrityStatus, 'verified');
   assert.equal(result.workspaceRevision, 7);
   assert.equal(result.artifactStatus, 'not_captured');
   assert.equal(result.browserStatus, 'not_run');
@@ -124,6 +125,7 @@ test('build execution stops on source mutation instead of silently accepting it'
   });
   assert.equal(calls, 1);
   assert.equal(result.status, 'inconclusive');
+  assert.equal(result.workspaceIntegrityStatus, 'failed');
   assert.equal(result.buildCommandStatus, 'inconclusive');
   assert.deepEqual(result.stages[0].sourceMutations, ['package.json']);
 });
@@ -139,6 +141,7 @@ test('build execution preserves unknown when the runner cannot fully export the 
     })
   });
   assert.equal(result.status, 'inconclusive');
+  assert.equal(result.workspaceIntegrityStatus, 'unknown');
   assert.equal(result.buildCommandStatus, 'unknown');
   assert.equal(result.stages[0].commandStatus, 'passed');
   assert.equal(result.stages[0].workspaceIntegrityStatus, 'unknown');

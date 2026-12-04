@@ -180,6 +180,74 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
   };
 }
 
+
+export function buildArtifactStreamEvents(event) {
+  if (!event || typeof event.type !== 'string') return [];
+  const status = (phase, tone, label, extra = {}) => ({
+    name: 'status', data: { phase, tone, label, ...extra }
+  });
+  switch (event.type) {
+    case 'build.plan_started':
+      return [status('build_started', 'working', 'Bygger projektets frysta arbetsyterevision')];
+    case 'build.plan_completed': {
+      const passed = event.status === 'commands_passed' && event.workspaceIntegrityStatus === 'verified';
+      const tone = passed ? 'success' : event.status === 'failed' ? 'error' : 'warning';
+      return [status('build_completed', tone,
+        passed ? 'Build, test och workspace-integritet godkända'
+          : event.status === 'failed' ? 'Byggkontrollen misslyckades'
+          : 'Byggresultatet är inte fullständigt verifierat',
+        {
+          buildStatus: event.status ?? 'unknown',
+          workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
+          planDigest: event.planDigest ?? null
+        })];
+    }
+    case 'build.artifact_capture_started':
+      return [status('artifact_capture_started', 'working', 'Sparar kompilerade filer som innehållsadresserade artifacts')];
+    case 'build.artifact_capture_completed':
+      return [status('artifact_capture_completed',
+        event.status === 'captured' ? 'success' : 'warning',
+        event.status === 'captured' ? 'Build-artifacts sparade och hashkontrollerade'
+          : event.status === 'not_captured' ? 'Byggningen saknade fångstbara dist-/build-filer'
+          : 'Artifact-fångsten är ofullständig',
+        { artifactStatus: event.status, artifactDigest: event.artifactDigest ?? null })];
+    case 'build.browser_started':
+      return [status('browser_started', 'working', 'Öppnar exakt kompilerad version i Browser Run',
+        { artifactDigest: event.artifactDigest ?? null })];
+    case 'build.browser_completed': {
+      const tone = event.status === 'inspected' ? 'success'
+        : event.status === 'failed' ? 'error' : 'warning';
+      const label = event.status === 'inspected' ? 'Kompilerad version renderad · skärmbild och runtime-data insamlade'
+        : event.status === 'failed' ? 'Browser Run hittade renderings- eller runtimefel'
+        : 'Browser Run kunde inte ge ett säkert inspektionsresultat';
+      const events = [status('browser_completed', tone, label, {
+        browserStatus: event.status,
+        artifactDigest: event.artifactDigest ?? null,
+        screenshotCaptured: event.screenshotCaptured === true
+      })];
+      const screenshot = event.screenshot;
+      if (screenshot?.type === 'browser_screenshot' &&
+          ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
+          typeof screenshot.data === 'string' && screenshot.data.length > 0 &&
+          screenshot.data.length <= 3_000_000 &&
+          /^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) {
+        events.push({
+          name: 'screenshot',
+          data: {
+            data: screenshot.data,
+            mediaType: screenshot.mediaType,
+            source: 'compiled_artifact',
+            artifactDigest: event.artifactDigest ?? null
+          }
+        });
+      }
+      return events;
+    }
+    default:
+      return [];
+  }
+}
+
 function response(status, body) {
   return new Response(JSON.stringify(body), {
     status,
@@ -786,6 +854,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             timeoutSeconds: 300
           }, snapshot)
         });
+        emit({
+          type: 'build.plan_completed',
+          status: result.status,
+          workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown',
+          planDigest: result.planDigest ?? null
+        });
         if (result.status !== 'commands_passed') return result;
         emit({ type: 'build.artifact_capture_started', revision: snapshot.revision, planDigest: result.planDigest });
         let artifactCapture;
@@ -851,7 +925,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             type: 'build.browser_completed',
             status: browserEvidence.status,
             artifactDigest: artifactCapture.manifest.artifactDigest,
-            screenshotCaptured: browserEvidence.screenshotCaptured === true
+            screenshotCaptured: browserEvidence.screenshotCaptured === true,
+            screenshot: browserRun?.result?.screenshot ?? null
           });
         }
         const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
@@ -1558,6 +1633,9 @@ async function handleXaiChat(request, env) {
               tone: event.success ? 'success' : 'error',
               label: event.success ? 'Webbläsaråtgärden klar' : 'Webbläsaråtgärden misslyckades'
             });
+            else if (event.type.startsWith('build.')) {
+              for (const streamEvent of buildArtifactStreamEvents(event)) send(streamEvent.name, streamEvent.data);
+            }
             else if (event.type === 'text_delta') send('delta', { text: event.text });
             else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name === 'terminal_exec' ? 'Arbetar i Linux-datorn' : event.name === 'project_build' ? 'Bygger och testar projektet' : event.name === 'browser_execute' ? 'Arbetar i webbläsaren' : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
             else if (event.type === 'agent.tool_completed') {

@@ -237,10 +237,14 @@ export async function runNinjaBuildPlan({
   const requiredBuild = stages.find(stage => stage.id === 'build');
   const allChecksPassed = stages.length === plan.commands.length &&
     stages.every(stage => stage.status === 'passed');
+  const workspaceIntegrityStatus = stages.length > 0 && stages.every(stage =>
+    stage.workspaceIntegrityStatus === 'verified'
+  ) ? 'verified' : stages.some(stage => stage.workspaceIntegrityStatus === 'failed') ? 'failed' : 'unknown';
   return {
     schema: 'nyaninja/project-build-result/v1',
     planDigest: plan.digest,
     workspaceRevision,
+    workspaceIntegrityStatus,
     packageName: plan.packageName,
     status: allChecksPassed ? 'commands_passed'
       : stages.some(stage => stage.status === 'failed') ? 'failed' : 'inconclusive',
