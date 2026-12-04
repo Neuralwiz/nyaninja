@@ -189,19 +189,27 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       }
       if (!Number.isSafeInteger(limit) || limit < 1 || limit > 30) fail('MISSION_LIST_LIMIT_INVALID');
 
-      // One-time paginated backfill makes older Mission sessions discoverable in the same store.
-      if (storage.kv.get(projectTimelineMarker(projectId)) === undefined) {
-        let startAfter = null;
-        let scanned = 0;
+      // Incremental bounded backfill keeps old Missions discoverable without a second store.
+      const backfillKey = projectTimelineMarker(projectId);
+      const priorBackfill = storage.kv.get(backfillKey) ?? { complete: false, startAfter: null, scanned: 0 };
+      let backfillComplete = priorBackfill.complete === true;
+      if (!backfillComplete) {
+        let startAfter = typeof priorBackfill.startAfter === 'string' ? priorBackfill.startAfter : null;
+        let scannedThisCall = 0;
         for (let page = 0; page < 20; page += 1) {
           const states = Array.from(storage.kv.list({
             prefix: statePrefix, limit: 1000, ...(startAfter ? { startAfter } : {})
           }));
-          if (!states.length) break;
-          for (const [stateStorageKey, candidate] of states) {
-            scanned += 1;
+          if (!states.length) {
+            backfillComplete = true;
+            startAfter = null;
+            break;
+          }
+          for (const [, candidate] of states) {
+            scannedThisCall += 1;
             if (!candidate || candidate.projectId !== projectId ||
-                typeof candidate.missionId !== 'string' || typeof candidate.updatedAt !== 'string' ||
+                typeof candidate.missionId !== 'string' || !MISSION_ID.test(candidate.missionId) ||
+                typeof candidate.updatedAt !== 'string' ||
                 !Number.isSafeInteger(candidate.lastSeq) || candidate.lastSeq < 1) continue;
             const pointerKey = projectTimelinePointer(projectId, candidate.missionId);
             const previousIndexKey = storage.kv.get(pointerKey);
@@ -222,11 +230,19 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
             }
           }
           const lastKey = states.at(-1)?.[0];
-          if (states.length < 1000 || typeof lastKey !== 'string' || lastKey === startAfter) break;
+          if (states.length < 1000) {
+            backfillComplete = true;
+            startAfter = null;
+            break;
+          }
+          if (typeof lastKey !== 'string' || lastKey === startAfter) break;
           startAfter = lastKey;
         }
-        storage.kv.put(projectTimelineMarker(projectId), {
-          completedAt: new Date().toISOString(), scanned
+        storage.kv.put(backfillKey, {
+          complete: backfillComplete,
+          startAfter,
+          scanned: (Number.isSafeInteger(priorBackfill.scanned) ? priorBackfill.scanned : 0) + scannedThisCall,
+          updatedAt: new Date().toISOString()
         });
       }
 
@@ -261,7 +277,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         });
         if (missions.length >= limit) break;
       }
-      return clone(missions);
+      return clone({ missions, backfillComplete });
     }
   });
 }
