@@ -11,6 +11,7 @@ test('failed build produces hash-bound repair context and actionable source hint
   const context = createBuildRepairContext({
     buildResult: {
       status: 'failed',
+      workspaceIntegrityStatus: 'verified',
       workspaceRevision: 7,
       planDigest: 'c'.repeat(64),
       stages: [{
@@ -31,7 +32,7 @@ test('failed build produces hash-bound repair context and actionable source hint
 
 test('browser failed images are retained as repair evidence even without console errors', () => {
   const context = createBuildRepairContext({
-    buildResult: { status: 'commands_passed', stages: [] },
+    buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', stages: [] },
     workspaceFiles,
     browserObservations: {
       status: 'failed',
@@ -54,4 +55,33 @@ test('clean build and clean browser observation do not create a repair attempt',
   });
   assert.equal(context, null);
   assert.deepEqual(decideRepairAction(context), { action: 'none', reason: 'BUILD_CLEAN' });
+});
+
+
+test('source mutation or incomplete workspace export fails closed before repair', () => {
+  for (const workspaceIntegrityStatus of ['failed', 'unknown']) {
+    const context = createBuildRepairContext({
+      buildResult: {
+        status: 'failed',
+        workspaceIntegrityStatus,
+        stages: [{ id: 'build', status: 'failed', exitCode: 1, stderr: 'SyntaxError in src/app.js' }]
+      },
+      workspaceFiles
+    });
+    assert.equal(context.workspaceIntegrityStatus, workspaceIntegrityStatus);
+    assert.deepEqual(decideRepairAction(context), {
+      action: 'none',
+      reason: 'WORKSPACE_INTEGRITY_NOT_VERIFIED'
+    });
+  }
+});
+
+test('browser defects only request repair against a verified source snapshot', () => {
+  const context = createBuildRepairContext({
+    buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'unknown', stages: [] },
+    workspaceFiles,
+    browserObservations: { status: 'failed', consoleErrors: ['TypeError'], pageErrors: [], resourceErrors: [], failedImages: [] }
+  });
+  assert.equal(decideRepairAction(context).action, 'none');
+  assert.equal(decideRepairAction(context).reason, 'WORKSPACE_INTEGRITY_NOT_VERIFIED');
 });
