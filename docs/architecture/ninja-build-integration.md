@@ -13,6 +13,7 @@ The first adapter is a deliberately narrow vertical slice:
 - Bind the result to the workspace revision and deterministic plan digest.
 - Compare the exported source workspace with the original snapshot; source mutations make the result inconclusive and stop the plan.
 - Preserve build, test and typecheck outcomes separately.
+- Classify common compiler, dependency, syntax, test and configuration failures while keeping uncertain failures explicitly unknown; separate command outcome from workspace-export integrity.
 - Explicitly report binary artifact capture, browser verification and gameplay verification as `not_run` / `not_captured`.
 
 ## What is reused from Ninja
