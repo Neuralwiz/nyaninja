@@ -1762,7 +1762,8 @@ async function handleXaiChat(request, env) {
                 (event.name ? ' · ' + String(event.name).slice(0, 60) : '') +
                 (event.reason ? ' · ' + String(event.reason).slice(0, 80) : ''),
               toolName: event.name ?? null,
-              errorCode: event.reason ?? null
+              errorCode: event.reason ?? null,
+              diagnostic: typeof event.diagnostic === 'string' ? event.diagnostic.slice(0, 1000) : null
             });
             else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'success', label: 'Svar klart' });
           }

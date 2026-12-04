@@ -296,6 +296,31 @@ test('tool failures return a bounded actionable diagnostic so the model can reco
 });
 
 
+test('tool failure diagnostics reach the model and receipts with secrets redacted',async()=>{
+ const seen=[];const events=[];let turn=0;
+ const registry=new ToolRegistry().register({
+  name:'terminal_exec',description:'Run a shell command',risk:'write',
+  execute:async()=>{throw new Error('container snapshot failed: authorization=Bearer super-secret-token');}
+ });
+ const model={complete:async({messages})=>{
+  seen.push(structuredClone(messages));turn++;
+  if(turn===1)return {kind:'tool_calls',calls:[{id:'terminal-step-1',name:'terminal_exec',arguments:{command:'true'}}]};
+  return {kind:'final',text:'The isolated container snapshot failed; no build was completed.'};
+ }};
+ const result=await runAgent({
+  runId:'run-tool-diagnostic-redaction',goal:'Build the project',
+  model,registry,authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event)
+ });
+ const feedback=seen[1].find(message=>message.role==='tool'&&message.toolCallId==='terminal-step-1');
+ const feedbackText=JSON.stringify(feedback.content);
+ assert.match(feedbackText,/container snapshot failed/);
+ assert.doesNotMatch(feedbackText,/super-secret-token/);
+ assert.ok(events.some(event=>event.type==='agent.tool_failed'&&/container snapshot failed/.test(event.diagnostic)));
+ const failed=result.receipts.find(receipt=>receipt.status==='failed');
+ assert.match(failed.output.error,/container snapshot failed/);
+ assert.doesNotMatch(failed.output.error,/super-secret-token/);
+});
+
 test('bounded agent loop completes a 50-action mission without exhausting its configured horizon',async()=>{
  const executions=[];let modelCalls=0;
  const registry=new ToolRegistry().register({

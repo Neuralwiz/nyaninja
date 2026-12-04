@@ -20,6 +20,13 @@ async function withTimeout(task,timeoutMs,code,parentSignal=null) {
 }
 const RETRYABLE_MODEL_ERRORS=new Set(['MODEL_TIMEOUT','XAI_RATE_LIMITED','XAI_UPSTREAM_FAILED','XAI_UPSTREAM_UNAVAILABLE','XAI_NETWORK_ERROR','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE']);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const safeToolDiagnostic=value=>String(value??'TOOL_EXECUTION_FAILED')
+ .replace(/\\bBearer\\s+[A-Za-z0-9._~+/-]+=*/gi,'Bearer [redacted]')
+ .replace(/\\b(?:sk|xai)-[A-Za-z0-9_-]{12,}\\b/gi,'[redacted]')
+ .replace(/([?&](?:token|key|secret|signature)=)[^&\\s]+/gi,'$1[redacted]')
+ .replace(/(authorization|api[_-]?key|token|secret)(\\s*[:=]\\s*)[^\\s,;]+/gi,'$1$2[redacted]')
+ .replace(/[A-Za-z0-9+/]{64,}={0,2}/g,'[redacted]')
+ .slice(0,1000);
 export function memoryIdempotencyStore() {
  const rows=new Map();
  return {
@@ -232,14 +239,15 @@ export async function runAgent({
    } catch(error) {
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=error?.message==='TOOL_TIMEOUT_UNKNOWN'?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
-    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:String(error?.message||error).slice(0,500),idempotencyKey:key},startedAt:toolStartedAt});
+    const diagnostic=safeToolDiagnostic(error?.message||error);
+    const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key},startedAt:toolStartedAt});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');
     const failureCode=/^[A-Z0-9_:-]{1,100}$/.test(rawFailure)?rawFailure:'TOOL_EXECUTION_FAILED';
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({
-     status,error:failureCode,receipt:receipt.id,
+     status,error:failureCode,diagnostic,receipt:receipt.id,
      recoveryHint:'Inspect the failure and current state. Do not blindly repeat the same action; choose a materially different safe approach or explain the blocker.'
     })});
-    emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status,reason:failureCode});
+    emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status,reason:failureCode,diagnostic});
     if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
    }
   }
