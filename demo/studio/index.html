@@ -552,7 +552,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
+   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
@@ -788,6 +788,7 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onAc
  if(!finished)throw new Error("XAI_STREAM_INCOMPLETE");
 }
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
+ setOperatorState("READY","ready");
  if(typeof meta.answer==="string")body.textContent=meta.answer;
  const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
  assistant._status.dataset.tone=terminalTone;
@@ -825,7 +826,7 @@ async function resumeInterruptedChat(pendingRun,assistant){
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING";assistant._status.dataset.tone="warning";},
+   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING";assistant._status.dataset.tone="warning";setOperatorState("RECONCILING","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
@@ -1006,7 +1007,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
+   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
@@ -1068,7 +1069,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
      onActivity:payload=>renderAgentActivity(assistant,payload),
-     onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONNECTING";assistant._status.dataset.tone="warning";},
+     onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONNECTING";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),
      onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
      onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
