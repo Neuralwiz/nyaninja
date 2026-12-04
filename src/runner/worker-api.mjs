@@ -966,12 +966,12 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     resumed: recovery.status === 'resume'
   };
 }
-async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload }) {
+async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
   return projectCoordinator.appendMissionEvent({
     projectId, missionId, type,
     actor: { kind: 'operator', id: 'studio-chat' },
     correlationId: missionId, causationId: runId,
-    idempotencyKey: type + ':' + runId + ':' + attemptId, payload
+    idempotencyKey: idempotencyKey ?? type + ':' + runId + ':' + attemptId, payload
   });
 }
 
@@ -984,7 +984,7 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal, executionKey, requestUrl }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId;
@@ -1013,17 +1013,67 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         payload: { runId, attemptId }
       });
       missionRunStarted = true;
-      emit({ type: 'mission.agent_run_started', missionId, runId });
+      liveEmit({ type: 'mission.agent_run_started', missionId, runId });
     } catch (error) {
-      emit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
+      liveEmit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
     }
   }
   if (projectCoordinator && missionId && !missionRunStarted) {
     // No project tools may run until the logical run identity is durable.
     throw new Error('MISSION_RUN_START_NOT_PERSISTED');
   }
-  if (missionId) emit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
-  if (missionContext?.resumed) emit({ type: 'mission.agent_run_resumed', missionId, runId });
+  if (missionId) liveEmit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
+  if (missionContext?.resumed) liveEmit({ type: 'mission.agent_run_resumed', missionId, runId });
+  const MAX_CHAT_AGENT_ACTIVITY = 128;
+  const CHAT_AGENT_ACTIVITY_BATCH_SIZE = 4;
+  let activityIndex = 0;
+  let activityPersistedCount = 0;
+  let activityDropped = 0;
+  let activityPersistError = null;
+  const activityBuffer = [];
+  let activityWriteTail = Promise.resolve();
+  const flushAgentActivity = () => {
+    if (!projectCoordinator || !missionId || !missionRunStarted || !activityBuffer.length) return activityWriteTail;
+    if (activityPersistError) {
+      activityDropped += activityBuffer.length;
+      activityBuffer.length = 0;
+      return activityWriteTail;
+    }
+    const items = activityBuffer.splice(0, CHAT_AGENT_ACTIVITY_BATCH_SIZE);
+    const firstActivityIndex = items[0].index;
+    const lastActivityIndex = items.at(-1).index;
+    activityWriteTail = activityWriteTail.then(async () => {
+      if (activityPersistError) {
+        activityDropped += items.length;
+        return;
+      }
+      try {
+        await appendChatMissionEvent(projectCoordinator, {
+          projectId, missionId, runId, attemptId, type: 'mission.agent_activity',
+          idempotencyKey: 'mission.agent_activity:' + runId + ':' + attemptId + ':' + firstActivityIndex + '-' + lastActivityIndex,
+          payload: { runId, attemptId, firstActivityIndex, lastActivityIndex, items }
+        });
+        activityPersistedCount = lastActivityIndex;
+      } catch (error) {
+        activityPersistError = String(error?.message ?? 'MISSION_ACTIVITY_PERSIST_FAILED').slice(0, 120);
+        activityDropped += items.length;
+      }
+    });
+    return activityWriteTail;
+  };
+  const emit = event => {
+    try { liveEmit(event); } catch {}
+    const activity = chatAgentActivityFromEvent(event);
+    if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
+    if (activityPersistError || activityIndex >= MAX_CHAT_AGENT_ACTIVITY) {
+      activityDropped += 1;
+      return;
+    }
+    activityIndex += 1;
+    activityBuffer.push({ index: activityIndex, ...activity });
+    if (activityBuffer.length >= CHAT_AGENT_ACTIVITY_BATCH_SIZE) void flushAgentActivity();
+  };
+
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
   const runtime = durableProjectReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId })
@@ -1819,6 +1869,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     policy: chatAgentPolicy(),
     onEvent: emit, signal
   });
+  await flushAgentActivity();
+  await activityWriteTail;
+  if (activityPersistError) {
+    liveEmit({ type: 'mission.activity_persist_failed', reason: activityPersistError });
+  }
+  if (activityDropped > 0) {
+    liveEmit({ type: 'mission.activity_truncated', dropped: activityDropped });
+  }
   let missionRunPersisted = false;
   if (projectCoordinator && missionId && missionRunStarted) {
     try {
@@ -1866,6 +1924,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
     missionId,
     missionResponsePersisted,
     missionRunPersisted,
+    activityPersistenceStatus: !projectCoordinator || !missionRunStarted ? 'ephemeral'
+      : activityPersistError ? 'partial' : activityDropped > 0 ? 'truncated' : 'durable',
+    activityPersistedCount,
+    activityTruncated: activityDropped > 0,
     projectId,
     workspaceRevision: workspaceSnapshot?.revision ?? null,
     hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true
@@ -2140,7 +2202,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
