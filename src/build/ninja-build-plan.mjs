@@ -60,11 +60,16 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
     commands.push({ id: 'typecheck', argv: ['npm', 'run', 'typecheck'], required: false });
   }
 
+  const workspaceDigest = sha256(JSON.stringify(
+    [...byPath.entries()].sort(([left], [right]) => left.localeCompare(right))
+      .map(([path, content]) => ({ path, sha256: sha256(content) }))
+  ));
   const input = {
     schema: 'nyaninja/ninja-build-plan/v1',
     packageName: typeof manifest.name === 'string' ? manifest.name : null,
     packageManager: manifest.packageManager ?? 'npm (container default)',
     workspaceFileCount: files.length,
+    workspaceDigest,
     commands
   };
   return Object.freeze({
