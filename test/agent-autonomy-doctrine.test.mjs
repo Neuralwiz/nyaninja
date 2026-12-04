@@ -9,7 +9,7 @@ test('chat agent is outcome-driven and adapts when evidence changes the best rou
   assert.match(workerSource, /infer the smallest useful plan, execute it rather than stopping at the plan/);
   assert.match(workerSource, /observe → decide → act → inspect → adapt/);
   assert.match(workerSource, /choose a materially different safe recovery path/);
-  assert.match(workerSource, /without the corresponding tool result or authoritative evidence/);
+  assert.match(workerSource, /never claim an operation without its actual result/);
 });
 
 test('chat agent has broad bounded project autonomy with explicit approval boundaries', () => {
