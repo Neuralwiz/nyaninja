@@ -44,9 +44,11 @@ export function createBuildRepairContext({
     stage => stage.status === 'failed' || stage.status === 'inconclusive'
   );
   const hasBrowserIssues = browserObservations && (
+    browserObservations.status === 'failed' ||
     browserObservations.consoleErrors?.length ||
     browserObservations.pageErrors?.length ||
-    browserObservations.resourceErrors?.length
+    browserObservations.resourceErrors?.length ||
+    browserObservations.failedImages?.length
   );
 
   if (!failedStages.length && !hasBrowserIssues && buildResult.status === 'commands_passed') {
@@ -73,6 +75,8 @@ export function createBuildRepairContext({
       consoleErrors: (browserObservations.consoleErrors ?? []).slice(0, 20),
       pageErrors: (browserObservations.pageErrors ?? []).slice(0, 10),
       resourceErrors: (browserObservations.resourceErrors ?? []).slice(0, 10),
+      failedImages: (browserObservations.failedImages ?? []).slice(0, 10),
+      browserStatus: browserObservations.status ?? 'unknown',
       screenshotDigest: browserObservations.screenshotDigest ?? null
     });
   }
@@ -127,19 +131,19 @@ export function decideRepairAction(context) {
 
   if (hasHardFailure) {
     return {
-      action: 'invoke_repair_agent',
+      action: 'chat_agent_repair',
       reason: 'BUILD_FAILED',
       inspectPaths: context.suggestedInspectPaths.length
         ? context.suggestedInspectPaths
         : context.diagnostics[0]?.command === 'build' ? [] : [],
-      note: 'Feed this context to runRepairAgent. Do not promote until independent verification.'
+      note: 'Return this context to the live chat agent for a bounded fix-and-verify iteration. This decision does not invoke the standalone candidate-evaluation engine or authorize promotion.'
     };
   }
   if (hasBrowserIssue) {
     return {
       action: 'invoke_repair_agent',
       reason: 'BROWSER_ISSUES',
-      note: 'Render inspection found issues. Repair Agent may propose UI or runtime fixes.'
+      note: 'Return the browser diagnostics to the live chat agent for a bounded fix-and-verify iteration. This decision does not authorize promotion.'
     };
   }
   return { action: 'none', reason: 'INCONCLUSIVE_OR_CLEAN' };
