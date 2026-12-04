@@ -2468,6 +2468,14 @@ export async function handleRepairControlRequest(request, env) {
         return response(503, { ok: false, error: 'CHAT_HISTORY_UNAVAILABLE' });
       }
       const messages = projectChatMessagesFromEvents(events);
+      const latestRunStart = [...events].reverse().find(item => item?.type === 'mission.agent_run_started') ?? null;
+      const latestRunPayload = latestRunStart?.payload ?? {};
+      const activity = typeof latestRunPayload.runId === 'string'
+        ? projectChatActivityFromEvents(events, 120, {
+          runId: latestRunPayload.runId,
+          attemptId: typeof latestRunPayload.attemptId === 'string' ? latestRunPayload.attemptId : undefined
+        })
+        : [];
       const latestUser = [...messages].reverse().find(item => item.role === 'user') ?? null;
       const recovery = latestUser ? resolveChatMissionRecovery(events, latestUser.content) : { status: 'fresh' };
       const pendingRun = recovery.status === 'resume'
@@ -2477,6 +2485,7 @@ export async function handleRepairControlRequest(request, env) {
         ok: true,
         mission: { missionId: mission.missionId, state: mission.state, updatedAt: mission.updatedAt ?? null },
         messages,
+        activity,
         pendingRun
       });
     }
