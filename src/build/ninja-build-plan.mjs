@@ -6,6 +6,59 @@ const fail = code => { throw new Error(code); };
 const MAX_FILES = 300;
 const MAX_PACKAGE_JSON_BYTES = 64 * 1024;
 
+const MAX_BUILD_ARTIFACT_FILES = 100;
+const MAX_BUILD_ARTIFACT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_BUILD_ARTIFACT_TOTAL_BYTES = 8 * 1024 * 1024;
+const BUILD_OUTPUT_PATH = /^(?:dist|build)\/[A-Za-z0-9_@+.-][A-Za-z0-9_@+./-]*$/;
+
+const mediaTypeForBuildArtifact = path => ({
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.otf': 'font/otf', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm'
+})[path.slice(path.lastIndexOf('.')).toLowerCase()] ?? 'application/octet-stream';
+
+/** Validate a bounded build-output export before any bytes enter durable storage. */
+export function validateNinjaBuildArtifactBundle(bundle) {
+  if (!isRecord(bundle) || typeof bundle.complete !== 'boolean' ||
+      !Array.isArray(bundle.files) || bundle.files.length > MAX_BUILD_ARTIFACT_FILES) {
+    fail('BUILD_ARTIFACT_BUNDLE_INVALID');
+  }
+  if (!bundle.complete) return { status: 'inconclusive', reason: 'BUILD_ARTIFACT_EXPORT_INCOMPLETE' };
+  if (bundle.files.length === 0) return { status: 'not_captured', reason: 'BUILD_OUTPUT_NOT_FOUND' };
+
+  let totalBytes = 0;
+  const seen = new Set();
+  const files = bundle.files.map(file => {
+    if (!isRecord(file) || typeof file.path !== 'string' || !BUILD_OUTPUT_PATH.test(file.path) ||
+        file.path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
+        seen.has(file.path) || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256) ||
+        typeof file.contentBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.contentBase64) ||
+        !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_BUILD_ARTIFACT_FILE_BYTES) {
+      fail('BUILD_ARTIFACT_FILE_INVALID');
+    }
+    seen.add(file.path);
+    const bytes = Buffer.from(file.contentBase64, 'base64');
+    if (bytes.length !== file.size || bytes.toString('base64') !== file.contentBase64 ||
+        sha256(bytes) !== file.sha256) fail('BUILD_ARTIFACT_HASH_MISMATCH');
+    totalBytes += bytes.length;
+    if (totalBytes > MAX_BUILD_ARTIFACT_TOTAL_BYTES) fail('BUILD_ARTIFACT_BUNDLE_TOO_LARGE');
+    return {
+      path: file.path,
+      sha256: file.sha256,
+      size: bytes.length,
+      mediaType: mediaTypeForBuildArtifact(file.path),
+      bytes: new Uint8Array(bytes)
+    };
+  }).sort((left, right) => left.path.localeCompare(right.path));
+
+  return { status: 'captured', totalBytes, files };
+}
+
 /**
  * Adapt the proven Ninja build discipline to NyaNinja's project snapshot.
  *
