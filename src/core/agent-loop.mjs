@@ -93,7 +93,7 @@ export async function runAgent({
      onEvent:event=>{
       if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
       else if(event?.type==='web_search_progress')emit({type:'agent.model_progress',step,phase:'web_search'});
-      else if(event?.type==='text_delta')emit({type:'agent.model_output_progress',step});
+      else if(event?.type==='text_delta'){emit({type:'agent.model_output_progress',step});emit(event);}
       else emit(event);
      }
     }),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
