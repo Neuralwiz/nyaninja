@@ -2,11 +2,10 @@
  * Build-repair bridge for NyaNinja.
  *
  * Turns a failed or inconclusive `project_build` (or Browser Run observation)
- * into a structured repair context that the existing Repair Agent can consume.
+ * into structured diagnostics that the live chat agent can act on through its existing workspace tools.
  *
  * Does not execute the model or the sandbox itself — it only packages evidence
- * and the exact workspace snapshot so the Operator can call `runRepairAgent`
- * with real diagnostics instead of fixtures.
+ * and the exact workspace revision into the same chat turn that ran the build.
  *
  * Invariants preserved:
  * - unknown / not_run / failed stay distinct
@@ -119,7 +118,7 @@ function extractMentionedPaths(diagnostics, knownPaths) {
 }
 
 /**
- * Decide whether a repair attempt is warranted and what the Operator should do next.
+ * Decide whether the live chat agent has concrete evidence for a bounded repair iteration.
  * Returns a small decision object the agent loop can act on.
  */
 export function decideRepairAction(context) {
@@ -141,7 +140,7 @@ export function decideRepairAction(context) {
   }
   if (hasBrowserIssue) {
     return {
-      action: 'invoke_repair_agent',
+      action: 'chat_agent_repair',
       reason: 'BROWSER_ISSUES',
       note: 'Return the browser diagnostics to the live chat agent for a bounded fix-and-verify iteration. This decision does not authorize promotion.'
     };
