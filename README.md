@@ -143,3 +143,17 @@ The existing Runner Bridge is now exposed through a standalone authenticated Clo
 
 - [Core–Adapter–Product Boundary](docs/architecture/core-adapter-product-boundary.md): one verification core for internal NyaNinja products and future external integrations.
 - [Reality-Closed-Loop Intelligence](docs/architecture/reality-closed-loop-intelligence.md): state, critic, policy, evidence and adversarial-loop design.
+
+
+## Verified mission task execution (implemented core + Durable Object adapter)
+
+- `src/core/mission-task-scheduler.mjs` now executes a previously compiled, digest-verified mission DAG through explicit authorization, execution, verification and atomic task-store adapters.
+- Independent tasks run concurrently only up to the plan's configured parallelism. The Durable Object adapter enforces that limit atomically across competing scheduler instances.
+- A dependent task is unlocked only after its dependency has a completed result and an independent verifier returns `passed`.
+- Missing, failed or unavailable verification never unlocks downstream work. The scheduler returns `needs_verification`, `awaiting_approval`, `in_progress`, `blocked`, `unknown` or `completed` as distinct outcomes.
+- Each task claim is bound to project, mission, compiled plan digest and task ID. Claims use expiring leases and claim-owner compare-and-swap settlement.
+- An expired lease or ambiguous execution is persisted as `unknown`; the scheduler will not blindly replay a possibly completed side effect.
+- Task outputs are bounded to 64 KiB and bound to a SHA-256 digest. The same per-project SQLite Durable Object can host task state through `createDurableObjectMissionTaskStore`; no second project store or job queue is introduced.
+- `createNyaNinjaRuntime` exposes the scheduler as an optional Operator capability through explicit task-store, authorization, executor and verifier adapters.
+
+This is an executable orchestration core with a Durable Object storage adapter and deterministic tests. It is **not yet wired to a live Commander/Worker task dispatcher or a provisioned production runner**. The executor, authorization and independent verifier must be supplied by trusted runtime composition; the scheduler does not grant capabilities, execute arbitrary shell commands itself, promote code or deploy projects. See [Verified Mission Task Execution](docs/architecture/mission-task-execution.md).
