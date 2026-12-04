@@ -759,7 +759,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'project_build',
-      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it also returns a short-lived signed artifact-preview URL; use that URL for Browser Run, not the source-workspace preview. It does not install dependencies or prove gameplay correctness. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
+      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary and page/console/resource errors, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification. It does not install dependencies. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
       risk: 'write',
       inputSchema: {
         type: 'object',
@@ -820,6 +820,35 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             capability: artifactCapability
           })
           : null;
+        let browserRun = null;
+        let browserEvidence = {
+          status: 'not_run',
+          reason: artifactPreview ? 'BROWSER_RUN_NOT_STARTED' : 'COMPILED_ARTIFACT_PREVIEW_UNAVAILABLE'
+        };
+        if (artifactPreview) {
+          emit({ type: 'build.browser_started', artifactDigest: artifactCapture.manifest.artifactDigest });
+          try {
+            browserRun = await executionAgent.executeBrowser({
+              code: buildArtifactBrowserRunCode(artifactPreview.url)
+            });
+            browserEvidence = summarizeBuildArtifactBrowserRun(
+              browserRun, artifactCapture.manifest.artifactDigest
+            );
+          } catch (error) {
+            browserEvidence = {
+              status: 'inconclusive',
+              artifactDigest: artifactCapture.manifest.artifactDigest,
+              reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+                ? String(error.message) : 'BUILD_ARTIFACT_BROWSER_RUN_FAILED'
+            };
+          }
+          emit({
+            type: 'build.browser_completed',
+            status: browserEvidence.status,
+            artifactDigest: artifactCapture.manifest.artifactDigest,
+            screenshotCaptured: browserEvidence.screenshotCaptured === true
+          });
+        }
         return {
           ...result,
           artifactStatus: artifactCapture.status,
@@ -828,12 +857,59 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           artifactPreview: artifactPreview
             ? { status: 'available', kind: 'content_addressed_build_artifact', ...artifactPreview }
             : { status: 'unavailable', reason: artifactCapture.status === 'captured' ? 'BUILD_HTML_ENTRYPOINT_MISSING' : artifactCapture.reason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE' },
+          browserStatus: browserEvidence.status,
+          browserEvidence,
+          browserRun,
           preview: {
             status: 'available',
             kind: 'durable_workspace_preview',
             url: projectPreviewUrl(request.url, requestedProjectId),
             note: 'This preview serves index.html from the durable source workspace, not the captured build output.'
           }
+        };
+      },
+      toModelOutput: ({ output }) => {
+        const screenshot = output?.browserRun?.result?.screenshot;
+        const safeBrowser = output?.browserRun ? {
+          status: output.browserRun.status,
+          inspection: output.browserRun.result?.inspection ?? null,
+          screenshot: screenshot ? {
+            captured: true, mediaType: screenshot.mediaType,
+            bytes: Math.floor((screenshot.data?.length ?? 0) * 3 / 4)
+          } : null
+        } : null;
+        const modelOutput = { ...output, browserRun: safeBrowser };
+        const text = JSON.stringify(modelOutput).slice(0, 12_000);
+        if (screenshot?.type === 'browser_screenshot' &&
+            ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
+            typeof screenshot.data === 'string' && screenshot.data.length <= 3_000_000 &&
+            /^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) {
+          return [
+            { type: 'input_text', text: 'NyaNinja automatically opened the exact compiled build artifact in Browser Run. Inspect this screenshot and the attached DOM/runtime diagnostics, then use concrete failures for the next edit iteration. This is not gameplay proof.\\n' + text },
+            { type: 'input_image', image_url: 'data:' + screenshot.mediaType + ';base64,' + screenshot.data }
+          ];
+        }
+        return [{ type: 'input_text', text }];
+      },
+      toReceiptOutput: ({ output }) => {
+        const screenshot = output?.browserRun?.result?.screenshot;
+        return {
+          ...output,
+          artifactPreview: output?.artifactPreview?.status === 'available'
+            ? { ...output.artifactPreview, url: null, capabilityStoredInChat: true }
+            : output?.artifactPreview,
+          browserRun: output?.browserRun ? {
+            status: output.browserRun.status,
+            result: {
+              type: 'build_artifact_browser_run',
+              inspection: output.browserRun.result?.inspection ?? null,
+              screenshot: screenshot ? {
+                mediaType: screenshot.mediaType,
+                bytes: Math.floor((screenshot.data?.length ?? 0) * 3 / 4),
+                contentStoredInChat: true
+              } : null
+            }
+          } : null
         };
       }
     });
