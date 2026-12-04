@@ -134,3 +134,34 @@ test('xAI failed stream events preserve permanent provider error classes', async
       error.providerCode === 'invalid_request_error' && error.retryable === false
   );
 });
+
+
+test('model timeout gets one concise recovery attempt instead of repeating the same request twice', async () => {
+  const calls = [];
+  const events = [];
+  const model = { complete: async ({ messages, onEvent }) => {
+    calls.push(messages.map(message => message.content).join('\n'));
+    onEvent?.({ type: 'model_progress', phase: 'response.created' });
+    const error = new Error('MODEL_TIMEOUT');
+    error.code = 'MODEL_TIMEOUT';
+    throw error;
+  }};
+  const result = await runAgent({
+    runId: 'model-timeout-adaptive-recovery',
+    goal: 'Build a polished RTS game',
+    model,
+    registry: new ToolRegistry(),
+    authorizeTool: allow,
+    answerPolicy,
+    onEvent: event => events.push(event),
+    policy: runPolicy({ maxModelRetries: 2, retryBaseDelayMs: 0 })
+  });
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /TIMEOUT RECOVERY/);
+  assert.match(calls[1], /Do not repeat completed actions/);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.reason, 'MODEL_TIMEOUT');
+  assert.equal(events.filter(event => event.type === 'agent.model_progress').length, 2);
+  assert.equal(events.filter(event => event.type === 'agent.model_retry').length, 1);
+  assert.equal(events.find(event => event.type === 'agent.model_retry').maxRetries, 1);
+});
