@@ -6,7 +6,7 @@ const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
-  'sourceMutationCount', 'errorCount', 'canvasCount', 'toolName', 'toolNames', 'toolPurpose',
+  'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
   'outputTruncated', 'artifactDigest', 'browserStatus', 'path'
 ]);
@@ -265,7 +265,7 @@ export function reduceMission(current, event) {
         const details = item?.details ?? {};
         if (!isRecord(item) || item.index !== payload.firstActivityIndex + index ||
             typeof item.activityType !== 'string' ||
-            !/^(?:agent|workspace|execution|build|browser)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
+            !/^(?:agent|workspace|execution|build|browser|project)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
             typeof item.label !== 'string' || !item.label.trim() || item.label.length > 220 ||
             /[\u0000-\u001f\u007f]/.test(item.label) ||
             !['working', 'success', 'warning', 'error'].includes(item.tone) ||
