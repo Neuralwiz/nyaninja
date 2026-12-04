@@ -72,6 +72,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
     window.__nyaninjaBuildProbeInstalled = true;
     const state = window.__nyaninjaBuildProbe = { pageErrors: [], consoleErrors: [], resourceErrors: [] };
     const push = (list, value) => { if (list.length < 20) list.push(String(value || 'unknown').slice(0, 400)); };
+    const printable = value => { try { return typeof value === 'string' ? value : JSON.stringify(value); } catch { return String(value); } };
     addEventListener('error', event => {
       if (event.target && event.target !== window) {
         push(state.resourceErrors, event.target.src || event.target.href || event.target.tagName);
@@ -82,7 +83,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
     addEventListener('unhandledrejection', event => push(state.pageErrors, event.reason?.stack || event.reason));
     const originalError = console.error;
     console.error = function(...args) {
-      push(state.consoleErrors, args.map(value => typeof value === 'string' ? value : JSON.stringify(value)).join(' '));
+      push(state.consoleErrors, args.map(printable).join(' '));
       return originalError.apply(this, args);
     };
   })();`;
@@ -100,7 +101,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       canvasCount: document.querySelectorAll('canvas').length,
       canvases,
       imageCount: images.length,
-      failedImages: images.filter(image => !image.complete || image.naturalWidth === 0).slice(0, 12).map(image => image.currentSrc || image.src),
+      failedImages: images.filter(image => image.complete && image.naturalWidth === 0).slice(0, 12).map(image => image.currentSrc || image.src),
       resourceCount: performance.getEntriesByType('resource').length,
       pageErrors: probe.pageErrors || [],
       consoleErrors: probe.consoleErrors || [],
@@ -161,7 +162,7 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     screenshot.data.length <= 3_000_000;
   const status = pageErrors.length || consoleErrors.length || resourceErrors.length || inspection.failedImages?.length
     ? 'failed'
-    : inspection.readyState === 'complete' && screenshotCaptured ? 'passed' : 'inconclusive';
+    : inspection.readyState === 'complete' && screenshotCaptured ? 'inspected' : 'inconclusive';
   return {
     status,
     artifactDigest,
