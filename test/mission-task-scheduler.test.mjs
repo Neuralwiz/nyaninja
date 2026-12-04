@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
+import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, runMissionTaskGraph } from '../src/core/mission-task-scheduler.mjs';
+
+const profiles = [{ id: 'code', version: '1', permissions: ['workspace.write', 'tests.run'], maxRisk: 'write' }];
+const task = (id, dependsOn = []) => ({ id, goal: \`Complete \${id}\`, capability: { id: 'code', version: '1' }, risk: 'write', permissions: ['workspace.write'], dependsOn, context: {}, resultSchema: 'nyaninja/task-result/v1' });
+const plan = tasks => compileMissionPlan({ plan: { schema: 'nyaninja/mission-plan/v1', missionId: 'm1', projectId: 'p1', maxParallelism: 2, tasks }, capabilityProfiles: profiles });
+const allow = async () => ({ allowed: true, approved: true });
+
+test('scheduler executes independent tasks concurrently and releases dependents only after verification', async () => {
+  const compiled = plan([task('publish', ['build']), task('build', ['inspect']), task('inspect'), task('audit')]);
+  const store = createMemoryMissionTaskStore();
+  const started = [];
+  const events = [];
+  let active = 0;
+  let maxActive = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, onEvent: event => events.push(event), authorizeTask: allow,
+    executeTask: async ({ task }) => { active++; maxActive = Math.max(maxActive, active); started.push(task.id); await new Promise(resolve => setTimeout(resolve, 5)); active--; return { taskId: task.id, output: \`ok:\${task.id}\` }; },
+    verifyTask: async ({ task, result }) => ({ status: 'passed', verifier: 'independent-fixture', taskId: task.id, digestBound: Boolean(result.output) })
+  });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(new Set(started), new Set(['inspect', 'audit', 'build', 'publish']));
+  assert.ok(maxActive <= 2);
+  assert.ok(events.some(event => event.type === 'mission.task_completed' && event.verification === 'passed'));
+  assert.equal(Object.values(result.taskStates).filter(state => state.verification?.status === 'passed').length, 4);
+});
+
+test('a verifier failure prevents downstream execution', async () => {
+  const compiled = plan([task('repair'), task('release', ['repair'])]);
+  const store = createMemoryMissionTaskStore();
+  const executed = [];
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async ({ task }) => { executed.push(task.id); return { ok: true }; },
+    verifyTask: async () => ({ status: 'failed', reason: 'REGRESSION' })
+  });
+  assert.equal(result.status, 'blocked');
+  assert.deepEqual(executed, ['repair']);
+  assert.equal(result.taskStates.repair.verification.status, 'failed');
+  assert.equal(result.readiness.find(item => item.taskId === 'release').status, 'blocked');
+});
+
+test('ambiguous execution is persisted as unknown and is never replayed', async () => {
+  const compiled = plan([task('mutate')]);
+  const store = createMemoryMissionTaskStore();
+  let executions = 0;
+  const input = {
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async () => { executions++; throw new Error('connection lost after write'); },
+    verifyTask: async () => ({ status: 'passed' })
+  };
+  const first = await runMissionTaskGraph(input);
+  const second = await runMissionTaskGraph(input);
+  assert.equal(first.status, 'unknown');
+  assert.equal(second.status, 'unknown');
+  assert.equal(executions, 1);
+});
+
+test('completed output without an independent verifier cannot unlock dependencies', async () => {
+  const compiled = plan([task('first'), task('second', ['first'])]);
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    executeTask: async () => ({ ok: true }),
+    verifyTask: async () => ({ status: 'not_run', reason: 'VERIFIER_UNAVAILABLE' })
+  });
+  assert.equal(result.status, 'needs_verification');
+  assert.equal(result.taskStates.first.verification.status, 'not_run');
+  assert.equal(result.taskStates.second, undefined);
+});
+
+test('rejects a mutated compiled plan before claiming or executing work', async () => {
+  const compiled = plan([task('one')]);
+  const tampered = { ...compiled, tasks: compiled.tasks.map(item => ({ ...item, goal: 'tampered' })) };
+  let executions = 0;
+  await assert.rejects(runMissionTaskGraph({
+    compiledPlan: tampered, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    executeTask: async () => { executions++; return {}; }, verifyTask: async () => ({ status: 'passed' })
+  }), /MISSION_COMPILED_PLAN_INVALID/);
+  assert.equal(executions, 0);
+});
+
+function fakeStorage() {
+  const data = new Map();
+  return {
+    transactionSync(fn) { return fn(); },
+    kv: {
+      get(key) { return data.get(key); },
+      put(key, value) { data.set(key, structuredClone(value)); },
+      list({ prefix }) { return [...data.entries()].filter(([key]) => key.startsWith(prefix)); }
+    }
+  };
+}
+
+test('Durable Object task store enforces claim ownership and refuses expired-lease settlement', async () => {
+  const storage = fakeStorage();
+  const store = createDurableObjectMissionTaskStore({ storage });
+  const base = { projectId: 'p1', missionId: 'm1', planDigest: 'a'.repeat(64), taskId: 'build', ownerId: 'operator', maxParallelism: 2, claimId: 'claim-1', leaseExpiresAt: new Date(5000).toISOString(), now: 1000 };
+  assert.deepEqual(await store.claimTask(base), { claimed: true });
+  assert.deepEqual(await store.claimTask({ ...base, claimId: 'claim-2' }), { claimed: false, reason: 'RUNNING' });
+  await assert.rejects(store.settleTask({ ...base, now: 5000, state: { status: 'completed', verification: { status: 'passed' } } }), /MISSION_TASK_LEASE_EXPIRED/);
+  const states = await store.getTaskStates(base);
+  assert.equal(states.build.status, 'unknown');
+  assert.equal(states.build.reason, 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN');
+});
+
+test('approval-required tasks are held before a lease or execution is created', async () => {
+  const approvedProfiles = [{ id: 'code', version: '1', permissions: ['workspace.write'], maxRisk: 'write', approvalRequired: true }];
+  const compiled = compileMissionPlan({ plan: { schema: 'nyaninja/mission-plan/v1', missionId: 'm1', projectId: 'p1', maxParallelism: 1, tasks: [task('protected')] }, capabilityProfiles: approvedProfiles });
+  let executions = 0;
+  const store = createMemoryMissionTaskStore();
+  const result = await runMissionTaskGraph({ compiledPlan: compiled, store, authorizeTask: async () => ({ allowed: true, approved: false }), executeTask: async () => { executions++; return {}; }, verifyTask: async () => ({ status: 'passed' }) });
+  assert.equal(result.status, 'awaiting_approval');
+  assert.equal(executions, 0);
+  assert.deepEqual(result.taskStates, {});
+});
