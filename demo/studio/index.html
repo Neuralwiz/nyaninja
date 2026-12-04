@@ -434,6 +434,11 @@ button:focus-visible, input:focus-visible {
 }
 @media(prefers-reduced-motion:reduce){.agent-activity>summary:after{transition:none}}
 
+
+.operator-mark[data-tone="success"]{color:#a8c7aa}
+.operator-mark[data-tone="warning"]{color:#dfb58c}
+.operator-mark[data-tone="error"]{color:#e0a09a}
+.operator-mark[data-tone="working"] .pulse{animation:statusPulse 1s ease-in-out infinite}
 </style>
 </head>
 <body>
@@ -487,7 +492,7 @@ button:focus-visible, input:focus-visible {
 <div class="room-actions"><button class="ghost" data-command="show reality">Open reality inspector</button><button class="ghost" data-command="show game">Back to game</button></div></section>
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> READY</span><div class="prompt-actions"><button type="button" class="mission-control" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary">HISTORIK</button><button type="button" class="mission-control" id="newMissionButton">NYTT UPPDRAG</button></div></div><template id="agentActivityTemplate"><details class="agent-activity"><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark" id="operatorState" data-tone="ready"><i class="pulse"></i> READY</span><div class="prompt-actions"><button type="button" class="mission-control" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary">HISTORIK</button><button type="button" class="mission-control" id="newMissionButton">NYTT UPPDRAG</button></div></div><template id="agentActivityTemplate"><details class="agent-activity"><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
 <div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja… or paste/drop a screenshot"><button class="send" type="submit">Run ↗</button></form></div></div>
 <div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
@@ -495,6 +500,12 @@ button:focus-visible, input:focus-visible {
 const $=s=>document.querySelector(s), rooms=["game","reality","code","world"];let room="game",docked=false,timer;
 let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false;
 function setPreviewState(label,tone="working"){const state=$("#previewState");state.textContent=label;state.dataset.tone=tone;}
+function setOperatorState(label,tone="working"){
+ const state=$("#operatorState");if(!state)return;
+ state.dataset.tone=["success","warning","error"].includes(tone)?tone:"working";
+ const text=String(label||"READY").replace(/\s+/g," ").slice(0,64).toUpperCase();
+ if(state.lastChild)state.lastChild.textContent=" "+text;
+}
 function showProjectPreview(revision){
  if(!Number.isSafeInteger(revision)||revision<1)return;
  if(previewRevision===revision&&$("#projectPreview").classList.contains("active"))return;
@@ -539,7 +550,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    message:"Inspect the current live game preview. Treat screenshots and runtime diagnostics as evidence, not proof that the game builds or plays correctly. "+(runtimeError?"The preview reported this runtime error: "+JSON.stringify(runtimeError)+". Diagnose and repair the actual source if the cause is clear. ":"Review the visual frame for concrete issues. " )+"Use workspace tools and exact current hashes, preserve existing work, and do not claim tests or gameplay verification. If no clear fix is justified, report the observed state honestly.",
    history:[],image:image||null,webSearch:false,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");},
+   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
@@ -812,7 +823,7 @@ async function resumeInterruptedChat(pendingRun,assistant){
   await streamChat({
    message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
+   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING";assistant._status.dataset.tone="warning";},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
@@ -856,7 +867,7 @@ async function resumeInterruptedChat(pendingRun,assistant){
    body.textContent="Återupptagningsströmmen bröts och projektjournalen kunde inte läsas. Jag startar inte om körningen automatiskt, eftersom det inte går att utesluta att verktyg redan har körts. ("+String(reconcileError?.message||error?.message||"UNKNOWN_ERROR")+")";
   }
  }
- finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";}
+ finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";setOperatorState("READY","ready");}
 }
 
 async function restoreChatSession({showError=false}={}){
@@ -986,14 +997,14 @@ $("#commandForm").addEventListener("submit",async e=>{
  const image=pendingScreenshot;clearAttachment();input.value="";
  const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
- form.classList.add("busy");send.disabled=true;send.textContent="Thinking…";
+ form.classList.add("busy");send.disabled=true;send.textContent="Thinking…";setOperatorState("THINKING","working");
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
    message:message||"Please inspect this screenshot and explain what you see.",
    history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
+   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
@@ -1055,7 +1066,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      message,
      history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,
      onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-     onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";},
+     onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
      onActivity:payload=>renderAgentActivity(assistant,payload),
      onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONNECTING";assistant._status.dataset.tone="warning";},
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),
