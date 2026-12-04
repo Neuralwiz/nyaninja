@@ -143,7 +143,7 @@ test('large project history backfill resumes by cursor instead of silently aband
   const storage = fakeStorage();
   const store = createDurableObjectMissionStore({ storage });
   const statePrefix = 'nyaninja:missions:state:';
-  for (let index = 0; index < 2001; index += 1);
+  for (let index = 0; index < 2001; index += 1) {
     const missionId = 'backfill-' + String(index).padStart(4, '0');
     storage.kv.put(statePrefix + missionId, {
       projectId: 'project-1', missionId, goal: 'Mission ' + index,
