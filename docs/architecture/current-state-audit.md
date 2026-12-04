@@ -1,6 +1,6 @@
 # NyaNinja current-state audit
 
-Audit base: main at 36a950bb499a47abd7cc578f2e18ea32296a54fb (2026-12-03). This document separates code-level integration, CI evidence and production deployment; none of those states should be conflated.
+Audit base: main at 10830695b0b43bbe6d77bdda9df67ab15095a08f (2026-12-04), before the content-addressed build-artifact follow-up in `feat/content-addressed-build-artifacts`. This audit is being refreshed with that follow-up below. This document separates code-level integration, CI evidence and production deployment; none of those states should be conflated.
 
 ## What is connected in the Worker-backed product path
 
@@ -11,7 +11,7 @@ Audit base: main at 36a950bb499a47abd7cc578f2e18ea32296a54fb (2026-12-03). This 
 | Screenshot input | Bounded data URL → Responses API image input | One image per request; image analysis is not an independent gameplay verifier |
 | Operator journal and idempotency | createProjectNyaNinjaRuntime → project Durable Object | Durable only when signing/configuration and DO bindings are present; otherwise chat deliberately uses ephemeral runtime |
 | Project workspace | workspace_* tools → project-scoped Durable Object | Hash-checked writes, immutable file versions, revisions and snapshot; no binary asset pipeline |
-| Live preview | /v1/projects/{id}/preview and preview-file routes | Sandboxed HTML/JS preview with restrictive CSP and local text-file serving; no package install or general build |
+| Source preview | `/v1/projects/{id}/preview` and `preview-file` routes | Sandboxed HTML/JS preview from durable source files; distinct from compiled output |\n| Compiled artifact preview | Signed `/v1/projects/{id}/artifacts/{digest}/{token}/{path}` route | Serves only files in a project-scoped content-addressed build manifest; short-lived HMAC capability is verified again inside the execution Durable Object |
 | Visual feedback | Canvas bridge → screenshot → bounded chat review | Bridge runs inside project iframe; useful diagnostics, not trusted evidence or full-page capture |
 | Runtime error feedback | iframe error/rejection messages → bounded review | Client-observed diagnostics; project content can spoof its own postMessage signals |
 | Stream integrity | SSE id, monotonic seq and occurredAt | Per-response ordering and gap detection; no durable event replay, resume cursor or mission event log |
@@ -28,7 +28,7 @@ The durable project path is conditional. The Worker must have the expected xAI k
 | Ninja engine reuse | Adapted principles from Ninja filewise/coding/build modules | No verbatim import of Ninja's Operator-bound modules; NyaNinja remains the only Operator for this product |
 | NinjaBuild reuse | Local workflow ideas only | Not a cloud runner: its current device bridge has no task polling or task execution |
 
-The first adapter intentionally does not install dependencies, support pnpm/yarn/bun, publish artifacts or replace the separate Runner Bridge. See [Ninja build integration](ninja-build-integration.md).
+The adapter intentionally does not install dependencies, support pnpm/yarn/bun, publish a production release or replace the separate Runner Bridge. The artifact store is a bounded runtime-output store, not a general binary asset vault. See [Ninja build integration](ninja-build-integration.md).
 
 ## Reusable engineering foundations
 
@@ -37,10 +37,10 @@ The first adapter intentionally does not install dependencies, support pnpm/yarn
 | Agent loop | src/core/agent-loop.mjs, ToolRegistry, policy adapters | Tested think/tool/receipt/continue loop with time, step, tool and idempotency limits |
 | Durable journal | Durable Object journal and idempotency stores | Project runtime can bind both to the same DO when configured |
 | Mission lifecycle | mission-state reducer, mission-task-graph and durable mission store | Authenticated mission API and SQLite event/projection storage exist; durable chat creates/continues a mission, persists user turns and final assistant responses, and reconstructs prior text context from the event log; tool receipts, per-run lifecycle, plan/task execution and checkpoints are not yet projected |
-| Runner control plane | Runner Bridge, durable store and authenticated Worker routes | Queue, leases, role separation, heartbeat, result and verifier endpoints; no always-on/ephemeral project runner process is connected |
+| Runner control plane | Runner Bridge, durable store and authenticated Worker routes | Queue, leases, role separation, heartbeat, result and verifier endpoints; no independent Runner Bridge worker is connected to that queue |\n| Chat execution computer | Project-scoped NyaNinjaExecutionAgent + Cloudflare Linux container | Connected to the chat Operator for terminal/build execution and Browser Run; it is not the independent Runner Bridge worker or an independent verifier |
 | Model-driven repair | Repair Agent, candidate selector, failure intelligence, Change Capsule | Candidate generation/evaluation seam exists; ordinary chat does not dispatch it automatically |
 | Sandbox executor | Bubblewrap executor | Real Linux isolation is exercised in CI; not a Worker-side arbitrary project build service |
-| Browser verification | Playwright adapters and Browser Game Proof workflow | Real browser execution for a deterministic fixture; not for arbitrary chat-generated projects |
+| Browser verification | Persistent Cloudflare Browser Run + signed compiled-artifact preview; separate Playwright adapters remain | Chat can be instructed to inspect the exact compiled artifact and return screenshot/DOM/runtime observations; automated authoritative Playwright input/replay/gameplay proof for arbitrary generated projects is still missing |
 | Game Skeptic | Skeptic and ratchet modules | Evidence assessment and fixture proof integration; not fed authoritative runtime evidence from chat previews |
 | Reality Vision | Visual evidence, runtime capture and X-Ray modules | Reusable contracts/analysis modules; no complete connected game renderer and live capture product pipeline |
 | Video intelligence | Frame manifest, sampling and analysis modules | Analysis core and adapter boundary; full persistent live media pipeline remains incomplete |
@@ -50,11 +50,11 @@ The first adapter intentionally does not install dependencies, support pnpm/yarn
 
 1. **Project ownership and private access.** Studio project IDs are browser-generated identifiers, not authentication. Current preview routes do not establish an authenticated multi-user ownership boundary. This must be solved before treating projects as private or handling confidential source.
 2. **Mission-owned chat lifecycle.** Chat now creates or continues a mission in the existing project Durable Object, records initial goals and follow-up messages, persists final assistant responses, and reconstructs prior text context from the event log. Tool receipts, per-run lifecycle, plan/task execution and checkpoint/evidence linkage are not yet fully projected into Mission events. The visible chat history remains in browser memory. Complete this same lifecycle connection without creating another queue or registry.
-3. **Actual runner process.** Runner Bridge has a control-plane API and durable queue, but no connected runner that securely exports the exact project revision, materializes it in isolation, executes build/test commands and returns artifacts.
-4. **General build and runtime contract.** Define an allowlisted project manifest/build profile, dependency policy, network policy, resource/time/output limits, artifact store and deterministic launch contract. Do not execute arbitrary model-selected shell commands in the Worker.
-5. **Authoritative Browser Run.** A separate Playwright runner must capture screenshots, console/network failures, viewport, input trace, runtime telemetry and replay digest against the exact built artifact and workspace revision.
+3. **Independent Runner Bridge worker.** Runner Bridge has a control-plane API and durable queue, but no independent runner that claims its jobs and returns independently signed execution results. The chat's project-scoped Linux container is connected to the Operator and already executes the structured npm build path; do not conflate these two paths.
+4. **General build and runtime contract.** A first npm-only allowlisted plan and bounded artifact store now exist. Still missing are explicit dependency installation/lockfile policy, broader build profiles, resource/network profiles and a deterministic launch contract beyond static HTML output. Do not execute arbitrary model-selected shell commands in the Worker.
+5. **Authoritative Browser Run.** The Operator can now navigate to a signed preview of the exact captured build output. It still needs a structured, machine-collected Browser Run receipt with console/network failures, viewport, input trace and runtime telemetry; screenshots/DOM observations are not gameplay proof or an independent Playwright verification.
 6. **Same-Operator repair loop.** Feed real runner diagnostics into the existing Repair Agent, apply candidate edits to an isolated revision, rerun frozen tests in a fresh environment, and promote only with independent verification. Preserve unknown, not_run, failed and cancelled as distinct outcomes.
-7. **Binary asset production.** The workspace currently handles text project files. A cohesive artifact store and ingestion/build binding are required for images, spritesheets, animation frames, audio and 3D assets.
+7. **Binary asset production.** The bounded build-output store can preserve generated runtime binaries, but the workspace still does not have a dedicated authoring/ingestion pipeline for images, spritesheets, animation frames, audio and 3D assets.
 8. **Publication and rollback.** There is no verified end-to-end project publication path with Git/object CAS, post-promotion verification and exact rollback.
 
 ## Security and truth constraints
@@ -72,7 +72,7 @@ The first adapter intentionally does not install dependencies, support pnpm/yarn
 1. Establish authenticated project ownership and private project/preview access.
 2. Make chat history and execution lifecycle durable through the existing Mission Store and RunJournal, with sequence/replay and checkpoint reconciliation.
 3. Connect one real runner to the existing Runner Bridge and project snapshot contract.
-4. Add exact-revision build artifacts and an independent Playwright Browser Run.
+4. Turn the signed compiled-artifact Browser Run into a structured receipt and automatic failure-feedback loop; then add independent Playwright gameplay/input verification.
 5. Feed those receipts into the existing Game Skeptic and Repair Agent; require clean independent reruns before promotion.
 6. Add binary asset storage and a unified asset-to-build binding.
 7. Finish Studio polish only against real mission/runner/evidence events.
