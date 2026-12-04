@@ -778,6 +778,8 @@ test('chat writes generated source into the durable workspace with a live saved 
       path: 'index.html', content: '<canvas id="game"></canvas>', mode: 'create', expectedSha256: null
     });
     assert.match(stream, /Källkod sparad/);
+    assert.match(stream, /event: activity/);
+    assert.match(stream, /LIVE ENGINEERING/);
     assert.match(stream, /"status":"completed"/);
   } finally { globalThis.fetch = originalFetch; }
 });
