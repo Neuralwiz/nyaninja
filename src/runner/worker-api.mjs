@@ -772,7 +772,7 @@ function projectMemoryText(value, maxLength = 900) {
  */
 export function buildProjectMemoryContext({
   projectId, currentMissionId, missions = [], missionEvents = [], workspaceSnapshot = null,
-  maxMissions = 5, maxChars = 8_000
+  backfillComplete = true, maxMissions = 5, maxChars = 8_000
 } = {}) {
   if (typeof projectId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(projectId)) return null;
   const missionLimit = Number.isSafeInteger(maxMissions) ? Math.max(1, Math.min(8, maxMissions)) : 5;
@@ -807,7 +807,11 @@ export function buildProjectMemoryContext({
     header.push('WORKSPACE FILE ' + file.path + ' · v' + String(file.version ?? '?') +
       ' · sha256 ' + file.sha256);
   }
-  if (!candidates.length) header.push('No previous Mission conversations were found for this project.');
+  if (backfillComplete !== true) {
+    header.push('HISTORICAL MISSION INDEX IS STILL BACKFILLING — retrieved sessions may be incomplete; do not assume the retrieved list is exhaustive.');
+  }
+  if (!candidates.length && backfillComplete === true) header.push('No previous Mission conversations were found for this project.');
+  else if (!candidates.length) header.push('No indexed prior Mission sessions are available yet.');
   const sections = [];
   let messageCount = 0;
   for (const mission of candidates) {
@@ -858,6 +862,7 @@ export function buildProjectMemoryContext({
   const content = [...header, ...sections].join('\n\n').slice(0, charLimit);
   return {
     content, missionCount: sections.length, messageCount,
+    backfillComplete: backfillComplete === true,
     workspaceRevision: Number.isSafeInteger(workspaceSnapshot?.revision) ? workspaceSnapshot.revision : null,
     sources: candidates.slice(0, sections.length).map(mission => ({
       missionId: mission.missionId, updatedAt: mission.updatedAt ?? null,
@@ -922,6 +927,7 @@ function chatAgentActivityFromEvent(event) {
   if (status) details.status = status;
   if (stage) details.stage = stage;
   if (reason) details.reason = reason;
+  if (typeof event.backfillComplete === 'boolean') details.memoryBackfillComplete = event.backfillComplete;
   if (typeof event.exitCode === 'number' && Number.isSafeInteger(event.exitCode)) {
     if (typeof event.stdout === 'string') details.stdoutBytes = event.stdout.length;
     if (typeof event.stderr === 'string') details.stderrBytes = event.stderr.length;
@@ -1022,7 +1028,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
           !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
       const details = {};
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
-        'reason', 'fileCount', 'revision', 'exitCode', 'sourceMutationCount', 'stdoutBytes',
+        'reason', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus']) {
         const value = item.details?.[key];
@@ -1203,9 +1209,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let projectMemoryContext = null;
   if (projectCoordinator && missionId && typeof projectCoordinator.listRecentMissions === 'function') {
     try {
-      const priorMissions = await projectCoordinator.listRecentMissions({
+      const recentMissionResult = await projectCoordinator.listRecentMissions({
         projectId, limit: 6, excludeMissionId: missionId
       });
+      const priorMissions = Array.isArray(recentMissionResult)
+        ? recentMissionResult : Array.isArray(recentMissionResult?.missions) ? recentMissionResult.missions : [];
+      const memoryBackfillComplete = Array.isArray(recentMissionResult)
+        ? true : recentMissionResult?.backfillComplete === true;
       const priorEvents = await Promise.all(priorMissions.map(async mission => ({
         projectId,
         missionId: mission.missionId,
@@ -1217,7 +1227,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       try { workspaceSnapshot = await projectCoordinator.getWorkspaceSnapshot(); } catch {}
       projectMemoryContext = buildProjectMemoryContext({
         projectId, currentMissionId: missionId,
-        missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot
+        missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot,
+        backfillComplete: memoryBackfillComplete
       });
       if (projectMemoryContext) {
         emit({
@@ -1225,7 +1236,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           missionCount: projectMemoryContext.missionCount,
           messageCount: projectMemoryContext.messageCount,
           revision: projectMemoryContext.workspaceRevision,
-          fileCount: Number.isSafeInteger(workspaceSnapshot?.fileCount) ? workspaceSnapshot.fileCount : 0
+          fileCount: Number.isSafeInteger(workspaceSnapshot?.fileCount) ? workspaceSnapshot.fileCount : 0,
+          backfillComplete: memoryBackfillComplete
         });
       }
     } catch (error) {
@@ -2171,7 +2183,7 @@ async function handleXaiChat(request, env) {
           deliver(type, data);
           if (type === 'status' && typeof data?.label === 'string') {
             const details = {};
-            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','missionCount','messageCount','revision','path','version','exitCode','toolName','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
+            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','missionCount','messageCount','memoryBackfill','revision','path','version','exitCode','toolName','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
               const value = data[key];
               if (typeof value === 'string') details[key] = value.slice(0, key === 'diagnostic' ? 320 : 240);
               else if (Number.isSafeInteger(value)) details[key] = value;
@@ -2196,8 +2208,11 @@ async function handleXaiChat(request, env) {
           emit: event => {
             if (event.type === 'project.memory_loaded') send('status', {
               phase: 'project_memory', tone: 'success',
-              label: 'Projektminne laddat · ' + (event.missionCount || 0) + ' tidigare sessioner · ' + (event.messageCount || 0) + ' meddelanden',
+              label: 'Projektminne laddat · ' + (event.missionCount || 0) + ' tidigare sessioner · ' +
+                (event.messageCount || 0) + ' meddelanden' +
+                (event.backfillComplete === false ? ' · historikindex fylls fortfarande på' : ''),
               missionCount: event.missionCount, messageCount: event.messageCount,
+              memoryBackfill: event.backfillComplete === false ? 'incomplete' : 'complete',
               revision: event.revision, fileCount: event.fileCount
             });
             else if (event.type === 'project.memory_unavailable') send('status', {
