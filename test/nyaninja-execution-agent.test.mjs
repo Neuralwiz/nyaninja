@@ -302,3 +302,13 @@ test('Sovereign Browser Agent registration leaves worker-api module structurally
   assert.match(api, /export function publicRepairControlEnvironment/);
   assert.doesNotMatch(api.slice(api.indexOf('export function publicRepairControlEnvironment')), /SOVEREIGN_JOB_ID_INVALID/);
 });
+
+
+test('SovereignChess tools are authorized only with the persistent execution session and claims require match receipts', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(api, /sovereign_chess_start_match', 'sovereign_chess_match_status', 'sovereign_chess_stop_match'/);
+  assert.match(api, /When the user explicitly asks to start or watch a SovereignChess test match/);
+  assert.match(api, /sovereignMatchEvidence/);
+  assert.match(api, /UNVERIFIED_SOVEREIGN_MATCH_CLAIM/);
+  assert.match(api, /receipt\.output\?\.status === 'started'/);
+});
