@@ -34,7 +34,7 @@ The adapter intentionally does not install dependencies, support pnpm/yarn/bun, 
 
 | Capability | Reusable implementation | Current proof/boundary |
 |---|---|---|
-| Agent loop | src/core/agent-loop.mjs, ToolRegistry, policy adapters | Tested think/tool/receipt/continue loop with time, step, tool and idempotency limits |
+| Agent loop | src/core/agent-loop.mjs, ToolRegistry, policy adapters | Tested think/tool/receipt/continue loop; model calls, retry backoff and tool execution are bounded by the remaining run deadline, with uncertain timed-out tool outcomes retained as unknown |
 | Durable journal | Durable Object journal and idempotency stores | Project runtime can bind both to the same DO when configured |
 | Mission lifecycle | mission-state reducer, mission-task-graph and durable mission store | Authenticated mission API and SQLite event/projection storage exist; durable chat creates/continues a mission, persists user turns and final assistant responses, and reconstructs prior text context from the event log; tool receipts, per-run lifecycle, plan/task execution and checkpoints are not yet projected |
 | Runner control plane | Runner Bridge, durable store and authenticated Worker routes | Queue, leases, role separation, heartbeat, result and verifier endpoints; no independent Runner Bridge worker is connected to that queue |
