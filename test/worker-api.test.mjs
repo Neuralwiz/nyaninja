@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -50,6 +50,13 @@ const request = (path, { method = 'POST', token, identityHeader, identity, body,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   });
 const parsed = async response => ({ status: response.status, body: await response.json() });
+test('project preview URL is derived from the active Worker origin and exact project id', () => {
+  assert.equal(
+    projectPreviewUrl('https://studio.example/api/chat?ignored=1#fragment', 'project:one'),
+    'https://studio.example/v1/projects/project%3Aone/preview'
+  );
+});
+
 test('chat agent allows a bounded model window for long-form project generation', () => {
   const policy = chatAgentPolicy();
   assert.equal(policy.modelTimeoutMs, 120_000);
