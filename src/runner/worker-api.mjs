@@ -762,8 +762,8 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
 
 function projectMemoryText(value, maxLength = 900) {
   if (typeof value !== 'string') return '';
-  return value.replace(/[\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f]/g, ' ')
-    .replace(/\\s+/g, ' ').trim().slice(0, maxLength);
+  return value.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, maxLength);
 }
 
 /**
