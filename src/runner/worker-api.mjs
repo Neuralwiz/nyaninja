@@ -116,7 +116,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       params: { source: ${JSON.stringify(probe)} },
       sessionId: 'active'
     });
-    await browser.cdp({ method: 'Page.navigate', params: { url: ${JSON.stringify(target)} }, sessionId: 'active' });
+    await browser.cdp({ method: 'Page.navigate', params: { url: ${JSON.stringify(target)} }, sessionId: 'active', timeoutMs: 30_000 });
     await new Promise(resolve => setTimeout(resolve, 1400));
     const evaluated = await browser.cdp({
       method: 'Runtime.evaluate',

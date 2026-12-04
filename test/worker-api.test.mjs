@@ -1056,6 +1056,7 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   const code = buildArtifactBrowserRunCode('https://studio.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + 'b'.repeat(64) + '/capability/dist/index.html');
   assert.match(code, /Page\.addScriptToEvaluateOnNewDocument/);
   assert.match(code, /Page\.navigate/);
+  assert.match(code, /timeoutMs: 30_000/);
   assert.match(code, /Runtime\.evaluate/);
   assert.match(code, /Page\.captureScreenshot/);
   assert.match(code, /unhandledrejection/);
