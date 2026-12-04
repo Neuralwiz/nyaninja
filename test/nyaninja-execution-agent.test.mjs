@@ -331,8 +331,9 @@ test('successful build output is captured as a bounded project-scoped content-ad
   const api = await read('../src/runner/worker-api.mjs');
   assert.match(agent, /CAPTURE_BUILD_ARTIFACTS_SCRIPT/);
   assert.match(agent, /captureBuildArtifactsSerial/);
-  assert.match(agent, /nyaninja:build-artifacts:v1:blob:/);
-  assert.match(agent, /nyaninja:build-artifacts:v1:manifest:/);
+  assert.match(agent, /BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:"/);
+  assert.match(agent, /BUILD_ARTIFACT_PREFIX \+ "blob:"/);
+  assert.match(agent, /BUILD_ARTIFACT_PREFIX \+ "manifest:"/);
   assert.match(agent, /retainedDigests.*slice\(0, 3\)/);
   assert.match(agent, /createBuildArtifactPreviewCapability/);
   assert.match(agent, /artifactCapabilityPayload/);
