@@ -238,6 +238,17 @@ async function searchWebWithXai(apiKey, query, signal) {
   const result = await upstream.json();
   return { answer: responseText(result).slice(0, 6000), sources: webSources(result) };
 }
+export function chatAgentPolicy() {
+  return runPolicy({
+    maxSteps: 60,
+    maxToolCalls: 120,
+    maxCallsPerStep: 6,
+    maxRunMs: 600_000,
+    modelTimeoutMs: 120_000,
+    toolTimeoutMs: 360_000,
+    maxToolInputChars: 56_000
+  });
+}
 export function chatAnswerPolicy() {
   const mutationVerbs = new Set([
     'edited', 'changed', 'created', 'written', 'saved',
@@ -968,7 +979,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       return { allowed: false, reason: 'TOOL_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
     },
     answerPolicy: chatAnswerPolicy(),
-    policy: runPolicy({ maxSteps: 60, maxToolCalls: 120, maxCallsPerStep: 6, maxRunMs: 600_000, modelTimeoutMs: 60_000, toolTimeoutMs: 360_000, maxToolInputChars: 56_000 }),
+    policy: chatAgentPolicy(),
     onEvent: emit, signal
   });
   let missionRunPersisted = false;
@@ -1082,9 +1093,9 @@ async function handleXaiChat(request, env) {
           emit: event => {
             if (event.type === 'agent.model_retry') {
               send('reset', { reason: event.reason });
-              send('status', { phase: 'model_retry', tone: 'warning', label: 'Tillfälligt avbrott · återhämtar automatiskt · försök ' + event.attempt + '/' + event.maxRetries });
+              send('status', { phase: 'model_retry', tone: 'warning', label: 'Tillfälligt avbrott · ' + String(event.reason || 'MODEL_RETRY').slice(0, 60) + ' · försök ' + event.attempt + '/' + event.maxRetries });
             }
-            else if (event.type === 'agent.model_failed') send('status', { phase: 'model_failed', tone: 'error', label: 'Kodmotorn kunde inte återhämta anslutningen' });
+            else if (event.type === 'agent.model_failed') send('status', { phase: 'model_failed', tone: 'error', label: 'Kodmotorn misslyckades · ' + String(event.reason || 'MODEL_CALL_FAILED').slice(0, 80) });
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
             else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
             else if (event.type === 'mission.agent_run_started') send('status', { phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen' });

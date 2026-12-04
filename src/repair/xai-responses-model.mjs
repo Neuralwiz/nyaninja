@@ -4,6 +4,24 @@ function parseSseFrame(frame) {
   if (!data || data === '[DONE]') return null;
   try { return JSON.parse(data); } catch { return null; }
 }
+function streamFailure(event) {
+  const detail = event?.response?.error ?? event?.error ?? {};
+  const providerCode = typeof detail?.code === 'string' ? detail.code
+    : typeof detail?.type === 'string' ? detail.type : null;
+  const normalized = String(providerCode ?? '').toLowerCase();
+  const code = /auth|api.?key|permission/.test(normalized) ? 'XAI_AUTHENTICATION_FAILED'
+    : /invalid.?request|invalid.?prompt|bad.?request/.test(normalized) ? 'XAI_RESPONSE_REJECTED'
+    : /rate.?limit|quota/.test(normalized) ? 'XAI_RATE_LIMITED'
+    : /server.?error|temporar|unavailable|overloaded/.test(normalized) ? 'XAI_UPSTREAM_UNAVAILABLE'
+    : 'XAI_RESPONSE_FAILED';
+  const error = new Error(code);
+  error.code = code;
+  error.retryable = ['XAI_RATE_LIMITED', 'XAI_UPSTREAM_UNAVAILABLE', 'XAI_RESPONSE_FAILED'].includes(code);
+  if (typeof providerCode === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(providerCode)) {
+    error.providerCode = providerCode;
+  }
+  return error;
+}
 async function readResponseStream(response, onEvent) {
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -19,7 +37,7 @@ async function readResponseStream(response, onEvent) {
         if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') onEvent?.({ type: 'text_delta', text: event.delta });
         else if (event.type?.startsWith('response.web_search_call.')) onEvent?.({ type: 'web_search_progress', phase: event.type });
         else if (event.type === 'response.completed') finalResponse = event.response ?? event;
-        else if (event.type === 'response.failed' || event.type === 'error') throw new Error('XAI_RESPONSE_FAILED');
+        else if (event.type === 'response.failed' || event.type === 'error') throw streamFailure(event);
       }
     }
     buffer += decoder.decode();
@@ -31,7 +49,12 @@ async function readResponseStream(response, onEvent) {
     try { await reader.cancel(error); } catch {}
     throw error;
   } finally { reader.releaseLock(); }
-  if (!finalResponse) throw new Error('XAI_RESPONSE_INCOMPLETE');
+  if (!finalResponse) {
+    const error = new Error('XAI_RESPONSE_INCOMPLETE');
+    error.code = 'XAI_RESPONSE_INCOMPLETE';
+    error.retryable = true;
+    throw error;
+  }
   return finalResponse;
 }
 function outputText(result) {
@@ -64,6 +87,38 @@ function responseInput(messages) {
   }
   return input;
 }
+function retryAfterMs(response) {
+  const value = response.headers?.get?.('retry-after');
+  if (!value) return null;
+  const seconds = Number(value);
+  const milliseconds = Number.isFinite(seconds)
+    ? seconds * 1000
+    : Date.parse(value) - Date.now();
+  return Number.isFinite(milliseconds) ? Math.max(0, Math.min(30_000, Math.round(milliseconds))) : null;
+}
+function providerError(response, payload) {
+  const status = Number(response.status) || 0;
+  const code = status === 401 || status === 403 ? 'XAI_AUTHENTICATION_FAILED'
+    : status === 404 ? 'XAI_MODEL_UNAVAILABLE'
+    : status === 413 ? 'XAI_REQUEST_TOO_LARGE'
+    : status === 400 || status === 422 || (status >= 400 && status < 500 && status !== 408 && status !== 409 && status !== 425 && status !== 429)
+      ? 'XAI_REQUEST_REJECTED'
+      : status === 429 ? 'XAI_RATE_LIMITED'
+      : status === 408 || status === 409 || status === 425 || status >= 500
+        ? 'XAI_UPSTREAM_UNAVAILABLE' : 'XAI_UPSTREAM_FAILED';
+  const error = new Error(code);
+  error.code = code;
+  error.status = status || null;
+  error.retryable = ['XAI_RATE_LIMITED', 'XAI_UPSTREAM_UNAVAILABLE'].includes(code);
+  error.retryAfterMs = retryAfterMs(response);
+  const providerCode = payload?.error?.code ?? payload?.code ?? null;
+  if (typeof providerCode === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(providerCode)) {
+    error.providerCode = providerCode;
+  }
+  const requestId = response.headers?.get?.('x-request-id') ?? response.headers?.get?.('request-id');
+  if (typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(requestId)) error.requestId = requestId;
+  return error;
+}
 export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
@@ -72,16 +127,29 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     provider: 'xai-responses', model,
     async complete({ messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
-      const response = await fetchImpl('https://api.x.ai/v1/responses', {
-        method: 'POST',
-        headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
-          store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
-        }),
-        signal
-      });
-      if (!response.ok) throw new Error(response.status === 429 ? 'XAI_RATE_LIMITED' : 'XAI_UPSTREAM_FAILED');
+      let response;
+      try {
+        response = await fetchImpl('https://api.x.ai/v1/responses', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
+            store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
+          }),
+          signal
+        });
+      } catch (cause) {
+        if (signal?.aborted) throw cause;
+        const error = new Error('XAI_NETWORK_ERROR');
+        error.code = 'XAI_NETWORK_ERROR';
+        error.retryable = true;
+        throw error;
+      }
+      if (!response.ok) {
+        let payload = null;
+        try { payload = await response.clone().json(); } catch {}
+        throw providerError(response, payload);
+      }
       const result = await readResponseStream(response, onEvent);
       const calls = (result.output ?? []).filter(item => item.type === 'function_call').map(item => {
         let args;
