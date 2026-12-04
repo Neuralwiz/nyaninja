@@ -1014,3 +1014,29 @@ test('compiled artifact route validates its short-lived signature and serves onl
   const denied = await handleRepairControlRequest(new Request(tampered), artifactEnv);
   assert.equal(denied.status, 401);
 });
+
+
+test('chat answer policy requires captured artifact and completed Browser Run receipts for those claims', async () => {
+  const policy = chatAnswerPolicy();
+  const buildReceipt = {
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      status: 'commands_passed',
+      artifactStatus: 'captured',
+      artifactManifest: { artifactDigest: 'a'.repeat(64) }
+    }
+  };
+  const browserReceipt = {
+    kind: 'tool', name: 'browser_execute', status: 'ok',
+    output: { status: 'completed', result: { title: 'Built game' } }
+  };
+  assert.deepEqual(await policy.validate('I captured the build artifacts.', [buildReceipt]), {
+    ok: true, violations: []
+  });
+  assert.equal((await policy.validate('I captured the build artifacts.', [])).ok, false);
+  assert.deepEqual(await policy.validate('I inspected the compiled artifact.', [browserReceipt]), {
+    ok: true, violations: []
+  });
+  assert.equal((await policy.validate('I inspected the compiled artifact.', [])).ok, false);
+});
