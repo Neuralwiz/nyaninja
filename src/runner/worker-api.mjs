@@ -486,6 +486,14 @@ let activeChatRequests = 0;
 const CHAT_BODY_LIMIT = 4 * 1024 * 1024;
 const CHAT_IMAGE_LIMIT = 1_200_000;
 const CHAT_IMAGE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/;
+const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
+  'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete'
+]);
+const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
+  'process.execute', 'project.build', 'artifact.create',
+  'browser.inspect', 'browser.interact', 'browser.handoff',
+  'game.match.create', 'game.match.read', 'game.match.stop'
+]);
 
 function validChatImage(value) {
   if (typeof value !== 'string' || value.length > CHAT_IMAGE_LIMIT * 1.4) return false;
@@ -1570,20 +1578,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   const result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
+    toolCapabilities: [
+      'web.search',
+      ...(projectCoordinator ? WORKSPACE_TOOL_CAPABILITIES : []),
+      ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES : [])
+    ],
     authorizeTool: async ({ tool }) => {
       const capabilities = new Set(tool.capabilities ?? []);
       const requiresAll = values => values.every(value => capabilities.has(value));
       if (requiresAll(['web.search']) && tool.risk === 'read') return { allowed: true };
-      const executionCapabilities = [
-        'process.execute','workspace.read','workspace.write','project.build','artifact.create',
-        'browser.inspect','browser.interact','browser.handoff',
-        'game.match.create','game.match.read','game.match.stop'
-      ];
-      if (executionAgent && capabilities.size > 0 && [...capabilities].every(value => executionCapabilities.includes(value))) {
+      const executionCapabilities = new Set([...EXECUTION_TOOL_CAPABILITIES, ...WORKSPACE_TOOL_CAPABILITIES]);
+      if (executionAgent && projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => executionCapabilities.has(value))) {
         return { allowed: true };
       }
-      const workspaceCapabilities = ['workspace.read','workspace.write','workspace.history.read','workspace.delete'];
-      if (projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.includes(value))) {
+      const workspaceCapabilities = new Set(WORKSPACE_TOOL_CAPABILITIES);
+      if (projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.has(value))) {
         return { allowed: true };
       }
       return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
