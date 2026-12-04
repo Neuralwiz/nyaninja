@@ -714,7 +714,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             rated: false
           };
         }
-        const roomUrl = new URL(job.watch_url || ('/pvp/' + job.room_id), sovereignOrigin).href;
+        const parsedRoomUrl = new URL(job.watch_url || ('/pvp/' + job.room_id), sovereignOrigin);
+        if (!['https://sovereignchess-production.up.railway.app', 'https://sovereignchess.org'].includes(parsedRoomUrl.origin) ||
+            !parsedRoomUrl.pathname.startsWith('/pvp/')) {
+          throw new Error('SOVEREIGN_ROOM_URL_ORIGIN_INVALID');
+        }
+        const roomUrl = parsedRoomUrl.href;
         await sovereignNavigate(roomUrl);
         const view = await executionAgent.getBrowserLiveView();
         const target = view?.targets?.[0];
@@ -763,7 +768,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           jobId + "', { credentials: 'include' }), fetch('/api/pvp/lab/jobs/" + jobId +
           "/events?after=" + Math.max(0, Math.min(1000000, after)) + "&limit=80', { credentials: 'include' })]); " +
           "let job = {}, events = {}; try { job = await jobResponse.json(); } catch {} try { events = await eventResponse.json(); } catch {} " +
-          "return { jobHttp: jobResponse.status, eventsHttp: eventResponse.status, job, events }; })())";
+          "const safeJob = jobResponse.ok ? { job_id: job.job_id, mission: job.mission, status: job.status, room_id: job.room_id, watch_url: job.watch_url, error: job.error, created_at: job.created_at, updated_at: job.updated_at, result_summary: job.result_summary, practice_only: job.practice_only === true } : null; " +
+          "const safeEvents = Array.isArray(events.events) ? events.events.map(event => ({ seq: event.seq, ts: event.ts, type: event.type, room_id: event.room_id, plies: event.plies, side: event.side, uci: event.uci, status: event.status, result: event.result, message: typeof event.message === 'string' ? event.message.slice(0, 200) : undefined })) : []; " +
+          "return { jobHttp: jobResponse.status, eventsHttp: eventResponse.status, job: safeJob, events: safeEvents, last_seq: events.last_seq ?? null, has_more: events.has_more === true }; })())";
         return await sovereignPageEval(expression);
       }
     });
@@ -782,7 +789,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           throw new Error('SOVEREIGN_JOB_ID_INVALID');
         }
         const expression = "JSON.stringify((async () => { const response = await fetch('/api/pvp/lab/stop', { method: 'POST', credentials: 'include', headers: { 'Content-Type': 'application/json' }, body: " +
-          JSON.stringify(JSON.stringify({ job_id: jobId })) + " }); let body = {}; try { body = await response.json(); } catch {} return { http: response.status, body }; })())";
+          JSON.stringify(JSON.stringify({ job_id: jobId })) + " }); let body = {}; try { body = await response.json(); } catch {} const job = body.job || {}; " +
+          "return { http: response.status, ok: body.ok === true, job: response.ok ? { job_id: job.job_id, status: job.status, room_id: job.room_id, watch_url: job.watch_url, error: job.error, result_summary: job.result_summary } : null, error: body.error ?? null }; })())";
         return await sovereignPageEval(expression);
       }
     });

@@ -312,3 +312,13 @@ test('SovereignChess tools are authorized only with the persistent execution ses
   assert.match(api, /UNVERIFIED_SOVEREIGN_MATCH_CLAIM/);
   assert.match(api, /receipt\.output\?\.status === 'started'/);
 });
+
+
+test('Sovereign match status and stop tools return owner-safe job projections', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(api, /const safeJob = jobResponse\.ok/);
+  assert.match(api, /const safeEvents = Array\.isArray\(events\.events\)/);
+  assert.match(api, /job\.job_id, mission: job\.mission, status: job\.status/);
+  assert.doesNotMatch(api, /return \{ jobHttp: jobResponse\.status, eventsHttp: eventResponse\.status, job, events \}/);
+  assert.match(api, /SOVEREIGN_ROOM_URL_ORIGIN_INVALID/);
+});
