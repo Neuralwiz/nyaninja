@@ -20,7 +20,11 @@ The adapter is a single vertical slice through that existing system:
 - Capture only runtime output under `dist/` or `build/` after all required stages pass; validate each file's size and SHA-256 before storing it under a content-addressed key in the project-scoped execution Durable Object.
 - Bind the immutable artifact manifest to the exact workspace revision and plan digest; retain only the latest three manifests per project (100 files, 2 MiB per file, 8 MiB per build).
 - The project execution Durable Object issues a 15-minute HMAC-signed read capability for `dist/index.html` or `build/index.html` and validates it again on every file read. The signing key never enters the public Worker API environment or model context.
-- When an HTML entrypoint exists, `project_build` automatically opens that exact signed artifact in the persistent Browser Run and returns screenshot, DOM, canvas/image and page/console/resource-error observations to the same agent turn. The model can use those observations for the next edit/build iteration. This is render inspection only; gameplay verification remains a separate gate.
+- When an HTML entrypoint exists, `project_build` automatically opens that exact signed artifact in the persistent Browser Run and returns screenshot, DOM, canvas/image and page/console/resource-error observations to the same agent turn. The model can use those observations for the next edit/build iteration. The CDP `Page.navigate` command has an explicit 30-second per-command timeout so a cold artifact route is not incorrectly marked inconclusive by the default 10-second command limit. This is render inspection only; gameplay verification remains a separate gate.
+
+## Tool contracts and authorization
+
+Every registered tool carries an immutable version, declared capabilities, declared effects, approval policy, idempotency mode and bounded argument schema. The trusted Worker authorizer receives that exact contract before execution; it does not infer permission from a tool name. Model-visible tools are filtered by enabled capabilities when a capability set is supplied. External actions remain approval-gated, and all execution outcomes are journaled.
 
 ## Dependency-resolution boundary
 
