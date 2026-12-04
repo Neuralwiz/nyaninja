@@ -249,7 +249,7 @@ test('durable agent activity is ordered, attempt-bound and does not advance miss
     runId: 'chat-run-44', attemptId: 'attempt-44', status: 'completed',
     receiptCount: 1, receiptDigest: 'a'.repeat(64)
   });
-  assert.equal(m.lastAgentRun.activityCount, 2);
+  assert.equal(m.lastAgentRun.activityCount, 3);
   assert.equal(m.lastAgentRun.attemptId, 'attempt-44');
 });
 
