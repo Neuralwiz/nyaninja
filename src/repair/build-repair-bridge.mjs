@@ -132,9 +132,7 @@ export function decideRepairAction(context) {
     return {
       action: 'chat_agent_repair',
       reason: 'BUILD_FAILED',
-      inspectPaths: context.suggestedInspectPaths.length
-        ? context.suggestedInspectPaths
-        : context.diagnostics[0]?.command === 'build' ? [] : [],
+      inspectPaths: context.suggestedInspectPaths,
       note: 'Return this context to the live chat agent for a bounded fix-and-verify iteration. This decision does not invoke the standalone candidate-evaluation engine or authorize promotion.'
     };
   }
