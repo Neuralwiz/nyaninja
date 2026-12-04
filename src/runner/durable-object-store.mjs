@@ -25,7 +25,7 @@ export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:' }
     },
     async list(keyPrefix) {
       const entries = storage.kv.list({ prefix: keyOf(keyPrefix) });
-      return [...entries.values()].map(clone);
+      return Array.from(entries, ([, value]) => clone(value));
     },
     async putIfAbsent(key, value) {
       let result;

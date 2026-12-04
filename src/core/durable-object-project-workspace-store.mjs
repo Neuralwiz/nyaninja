@@ -65,7 +65,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
   return Object.freeze({
     async listFiles() {
       const rows = storage.kv.list({ prefix: key('file:') });
-      return [...rows.values()].filter(row => row && row.deleted !== true)
+      return Array.from(rows, ([, row]) => row).filter(row => row && row.deleted !== true)
         .map(row => ({ path: row.path, sha256: row.sha256, size: row.size, version: row.version, updatedAt: row.updatedAt }))
         .sort((a, b) => a.path.localeCompare(b.path));
     },

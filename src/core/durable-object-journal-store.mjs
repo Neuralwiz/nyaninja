@@ -39,7 +39,7 @@ export function createDurableObjectJournalStore({
     },
     async list(keyPrefix) {
       const entries = storage.kv.list({ prefix: keyOf(keyPrefix) });
-      return [...entries.entries()]
+      return Array.from(entries)
         .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
         .map(([, value]) => clone(value));
     }

@@ -8,8 +8,8 @@ function fakeStorage() {
     get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
     put(key, value) { rows.set(key, structuredClone(value)); },
     list({ prefix = '' } = {}) {
-      return new Map([...rows.entries()].filter(([key]) => key.startsWith(prefix))
-        .map(([key, value]) => [key, structuredClone(value)]));
+      return [...rows.entries()].filter(([key]) => key.startsWith(prefix))
+        .map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
     }
   };
   return {

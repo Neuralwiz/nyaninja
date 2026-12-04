@@ -145,7 +145,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       const mission = storage.kv.get(stateKey(missionId));
       if (mission === undefined || mission.projectId !== projectId) return [];
       const rows = storage.kv.list({ prefix: eventPrefix(missionId) });
-      return [...rows.entries()].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, value]) => clone(value));
+      return Array.from(rows).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, value]) => clone(value));
     }
   });
 }

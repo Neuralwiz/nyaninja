@@ -16,9 +16,9 @@ function mockSqliteStorage() {
       get(key) { return rows.has(key) ? structuredClone(rows.get(key)) : undefined; },
       put(key, value) { rows.set(key, structuredClone(value)); },
       list({ prefix }) {
-        return new Map([...rows.entries()]
+        return [...rows.entries()]
           .filter(([key]) => key.startsWith(prefix))
-          .map(([key, value]) => [key, structuredClone(value)]));
+          .map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
       }
     }
   };
