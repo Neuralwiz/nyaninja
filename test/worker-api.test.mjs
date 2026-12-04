@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl } from '../src/runner/worker-api.mjs';
+import { createHmac } from 'node:crypto';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -934,4 +935,108 @@ test('chat answer policy accepts build and test claims only from successful stru
       stages: [{ id: 'build', status: 'failed', exitCode: 1 }] }
   };
   assert.equal((await policy.validate('I built the project.', [failedBuild])).ok, false);
+});
+
+
+test('compiled artifact preview URL is signed, project-bound and points to the built HTML entrypoint', () => {
+  const signingKey = Buffer.alloc(32, 7).toString('base64');
+  const projectId = 'a'.repeat(32);
+  const executionNamespaceId = 'exec-' + 'b'.repeat(64);
+  const artifactDigest = 'c'.repeat(64);
+  const expiresAt = 1_900_000;
+  const encoded = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId, artifactDigest, expiresAt
+  })).toString('base64url');
+  const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
+  const preview = buildArtifactPreviewUrl('https://studio.example/api/chat', {
+    projectId,
+    manifest: { artifactDigest, files: [{ path: 'dist/index.html' }] },
+    capability: { token: encoded + '.' + signature, expiresAt }
+  });
+  assert.equal(preview.entrypoint, 'dist/index.html');
+  assert.equal(preview.expiresAt, 1_900_000);
+  const url = new URL(preview.url);
+  assert.match(url.pathname, /^\/v1\/projects\/a{32}\/artifacts\/c{64}\//);
+  assert.match(url.pathname, /\/dist\/index\.html$/);
+  assert.equal(url.search, '');
+});
+
+test('compiled artifact route validates its short-lived signature and serves only manifest files', async () => {
+  const signingKey = Buffer.alloc(32, 9).toString('base64');
+  const projectId = 'd'.repeat(32);
+  const executionNamespaceId = 'exec-' + 'e'.repeat(64);
+  const manifest = { artifactDigest: 'f'.repeat(64), files: [{ path: 'dist/index.html' }] };
+  const expiresAt = Date.now() + 60_000;
+  const encoded = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId, artifactDigest: manifest.artifactDigest, expiresAt
+  })).toString('base64url');
+  const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
+  const preview = buildArtifactPreviewUrl('https://repair.example/api/chat', {
+    projectId, manifest, capability: { token: encoded + '.' + signature, expiresAt }
+  });
+  let lookedUp = null;
+  const artifactEnv = {
+    ...env,
+    RUNNER_RECEIPT_SIGNING_KEY: signingKey,
+    NYANINJA_EXECUTION: {
+      getByName(name) {
+        lookedUp = name;
+        return {
+          async getBuildArtifactFile({ artifactDigest, path, projectId: requestedProject, executionNamespaceId: requestedNamespace, token }) {
+            assert.equal(artifactDigest, manifest.artifactDigest);
+            assert.equal(path, 'dist/index.html');
+            assert.equal(requestedProject, projectId);
+            assert.equal(requestedNamespace, executionNamespaceId);
+            const [tokenPayload, tokenSignature] = token.split('.');
+            const expected = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(tokenPayload).digest('base64url');
+            if (tokenSignature !== expected) throw new Error('BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
+            return {
+              file: { path, mediaType: 'text/html; charset=utf-8' },
+              bytes: new TextEncoder().encode('<html><head></head><body>built app<script src="/assets/app.js"></script></body></html>')
+            };
+          }
+        };
+      }
+    }
+  };
+  const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
+  assert.equal(served.status, 200);
+  assert.match(served.headers.get('content-security-policy'), /base-uri 'self'/);
+  const servedHtml = await served.text();
+  assert.match(servedHtml, /built app/);
+  assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/.*?/dist/assets/app\\.js'));
+  assert.equal(lookedUp, executionNamespaceId);
+
+  const tampered = new URL(preview.url);
+  const parts = tampered.pathname.split('/');
+  parts[6] = parts[6].slice(0, -1) + (parts[6].endsWith('a') ? 'b' : 'a');
+  tampered.pathname = parts.join('/');
+  const denied = await handleRepairControlRequest(new Request(tampered), artifactEnv);
+  assert.equal(denied.status, 401);
+});
+
+
+test('chat answer policy requires captured artifact and completed Browser Run receipts for those claims', async () => {
+  const policy = chatAnswerPolicy();
+  const buildReceipt = {
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      status: 'commands_passed',
+      artifactStatus: 'captured',
+      artifactManifest: { artifactDigest: 'a'.repeat(64) }
+    }
+  };
+  const browserReceipt = {
+    kind: 'tool', name: 'browser_execute', status: 'ok',
+    output: { status: 'completed', result: { title: 'Built game' } }
+  };
+  assert.deepEqual(await policy.validate('I captured the build artifacts.', [buildReceipt]), {
+    ok: true, violations: []
+  });
+  assert.equal((await policy.validate('I captured the build artifacts.', [])).ok, false);
+  assert.deepEqual(await policy.validate('I inspected the compiled artifact.', [browserReceipt]), {
+    ok: true, violations: []
+  });
+  assert.equal((await policy.validate('I inspected the compiled artifact.', [])).ok, false);
 });

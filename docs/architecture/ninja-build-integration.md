@@ -14,7 +14,7 @@ The first adapter is a deliberately narrow vertical slice:
 - Compare the exported source workspace with the original snapshot; source mutations make the result inconclusive and stop the plan.
 - Preserve build, test and typecheck outcomes separately.
 - Classify common compiler, dependency, syntax, test and configuration failures while keeping uncertain failures explicitly unknown; separate command outcome from workspace-export integrity.
-- Explicitly report binary artifact capture, browser verification and gameplay verification as `not_run` / `not_captured`.
+- Capture only runtime output under `dist/` or `build/` after all required build stages pass; validate each file's size and SHA-256 before storing it under a content-addressed key in the project-scoped execution Durable Object.\n- Bind the immutable artifact manifest to the exact workspace revision and plan digest; retain only the latest three manifests per project (100 files, 2 MiB per file, 8 MiB total per build).\n- The project execution Durable Object issues a 15-minute HMAC-signed read capability for `dist/index.html` or `build/index.html` and validates it again on every file read; the Worker serves only files listed in that manifest. The signing key never enters the public Worker API environment or the model context.\n- Keep Browser Run and gameplay verification as separate gates; a captured artifact or screenshot alone is not gameplay proof.
 
 ## What is reused from Ninja
 
@@ -31,12 +31,12 @@ NyaNinja does not import these modules directly. They depend on Ninja's Operator
 - The adapter does not install dependencies. Missing packages must be handled as an explicit follow-up, not by silently introducing network access.
 - Only npm projects with a `build` script and an explicit npm `packageManager` declaration are supported. Dependency lockfiles remain protected by the project write policy and are not used as writable workspace inputs. pnpm, yarn and bun are rejected.
 - Project lifecycle scripts are untrusted code and run only inside the isolated execution container. They are not run in the Worker.
-- Build output directories and binary assets are not yet captured into a content-addressed artifact store.
-- A successful command is not proof of a working app or game. Browser Run, gameplay tests, visual review and independent verification remain separate gates.
+- The initial artifact store captures only bounded `dist/` and `build/` runtime output; it is not a general asset vault and does not yet support uploads or arbitrary directories.\n- Artifact preview capabilities are short-lived read-only URLs. Authenticated project ownership and user-controlled sharing policy remain separate work; do not treat an unguessable project ID as authorization.
+- A successful command is not proof of a working app or game. The signed artifact preview makes the exact compiled output available to Browser Run; the Operator must inspect that artifact and feed concrete DOM, screenshot and runtime diagnostics into the next repair iteration. Gameplay tests and independent verification remain separate gates.
 - The Runner Bridge / standalone Bubblewrap runner is still a separate control-plane path and is not claimed to be provisioned by this adapter.
 
 ## Acceptance
 
-The adapter's tests cover deterministic plan digests, fixed command allowlisting, unsupported package managers, build/test/typecheck stage order, workspace mutation detection, and preservation of unknown outcomes when workspace export is incomplete.
+The adapter's tests cover deterministic plan digests, fixed command allowlisting, unsupported package managers, build/test/typecheck stage order, workspace mutation detection, preservation of unknown outcomes when workspace export is incomplete, and validation of bounded content-addressed build output. Worker tests cover signed artifact preview URLs and rejection of tampered capabilities.
 
 A release still requires the repository's complete test suite and a real project run. No production deployment or StarCraft-like game build is implied by unit tests alone.
