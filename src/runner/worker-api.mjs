@@ -590,7 +590,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'project_build',
-      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. On a fully passed build it also returns the exact durable-workspace preview URL for a separate Browser Run; that preview is not the compiled dist output. It does not install dependencies, capture binary artifacts, or prove gameplay correctness. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
+      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests), then returns the exact durable-workspace preview URL. The preview is still source workspace, not the captured build output; do not claim Browser Run against compiled artifacts until an artifact-backed preview URL is provided. It does not install dependencies or prove gameplay correctness. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
       risk: 'write',
       inputSchema: {
         type: 'object',
@@ -613,13 +613,35 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
           }, snapshot)
         });
         if (result.status !== 'commands_passed') return result;
+        emit({ type: 'build.artifact_capture_started', revision: snapshot.revision, planDigest: result.planDigest });
+        let artifactCapture;
+        try {
+          artifactCapture = await executionAgent.captureBuildArtifacts({
+            workspaceRevision: snapshot.revision,
+            planDigest: result.planDigest
+          });
+        } catch (error) {
+          artifactCapture = {
+            status: 'inconclusive',
+            reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+              ? String(error.message) : 'BUILD_ARTIFACT_CAPTURE_FAILED'
+          };
+        }
+        emit({
+          type: 'build.artifact_capture_completed',
+          status: artifactCapture.status,
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
+        });
         return {
           ...result,
+          artifactStatus: artifactCapture.status,
+          artifactManifest: artifactCapture.manifest ?? null,
+          artifactCaptureReason: artifactCapture.reason ?? null,
           preview: {
             status: 'available',
             kind: 'durable_workspace_preview',
             url: projectPreviewUrl(request.url, requestedProjectId),
-            note: 'This preview serves index.html from the durable source workspace. It is not a captured build artifact or proof of gameplay.'
+            note: 'This preview serves index.html from the durable source workspace. It is not the captured build output or proof of gameplay.'
           }
         };
       }
