@@ -794,9 +794,9 @@ function chatAgentActivityFromEvent(event) {
   const toolName = requestedToolName && /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(requestedToolName)
     ? requestedToolName : safeToolNames[0] ?? null;
   const toolPurpose = safeChatActivityText(event.toolPurpose, 180);
-  const commandCandidate = safeChatActivityText(event.command, 48);
-  const command = commandCandidate && /^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/.test(commandCandidate)
-    ? commandCandidate : null;
+  const stageCandidate = safeChatActivityText(event.stage, 48);
+  const stage = stageCandidate && /^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/.test(stageCandidate)
+    ? stageCandidate : null;
   const details = {};
   const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
     'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount'];
@@ -808,7 +808,6 @@ function chatAgentActivityFromEvent(event) {
   const provider = safeChatActivityText(event.provider, 48);
   const model = safeChatActivityText(event.model, 80);
   const status = safeChatActivityText(event.status, 64);
-  const stage = safeChatActivityText(event.stage ?? command, 48);
   const reason = typeof event.reason === 'string' && /^[A-Z0-9_.:-]{1,100}$/.test(event.reason)
     ? event.reason : null;
   if (provider) details.provider = provider;
@@ -869,9 +868,9 @@ function chatAgentActivityFromEvent(event) {
     case 'browser.handoff': label = 'Webbagenten tog över webbläsarsessionen'; break;
     case 'build.plan_ready': label = 'Byggplan klar'; tone = 'success'; break;
     case 'build.plan_started': label = 'Bygger projektets frysta arbetsyterevision'; break;
-    case 'build.command_started': label = 'Startar byggsteg' + (command ? ': ' + command : ''); break;
+    case 'build.command_started': label = 'Startar byggsteg' + (stage ? ': ' + stage : ''); break;
     case 'build.command_completed':
-      label = 'Byggsteg avslutat' + (command ? ': ' + command : '');
+      label = 'Byggsteg avslutat' + (stage ? ': ' + stage : '');
       tone = event.status === 'passed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
     case 'build.plan_completed':
