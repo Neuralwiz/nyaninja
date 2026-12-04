@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -1087,4 +1087,40 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
   assert.equal(failed.status, 'failed');
   const unknown = summarizeBuildArtifactBrowserRun({ status: 'error', error: 'BROWSER_UNAVAILABLE' }, digest, 125);
   assert.equal(unknown.status, 'inconclusive');
+});
+
+
+test('build artifact stream emits ordered build, capture, Browser Run and screenshot events', () => {
+  assert.deepEqual(buildArtifactStreamEvents({ type: 'build.plan_started' })[0], {
+    name: 'status',
+    data: { phase: 'build_started', tone: 'working', label: 'Bygger projektets frysta arbetsyterevision' }
+  });
+  const captured = buildArtifactStreamEvents({
+    type: 'build.artifact_capture_completed',
+    status: 'captured',
+    artifactDigest: 'a'.repeat(64)
+  });
+  assert.equal(captured[0].data.phase, 'artifact_capture_completed');
+  assert.equal(captured[0].data.tone, 'success');
+  const browser = buildArtifactStreamEvents({
+    type: 'build.browser_completed',
+    status: 'inspected',
+    artifactDigest: 'b'.repeat(64),
+    screenshotCaptured: true,
+    screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+  });
+  assert.equal(browser[0].data.phase, 'browser_completed');
+  assert.equal(browser[0].data.browserStatus, 'inspected');
+  assert.equal(browser[0].data.tone, 'success');
+  assert.equal(browser[1].name, 'screenshot');
+  assert.equal(browser[1].data.source, 'compiled_artifact');
+  assert.equal(browser[1].data.artifactDigest, 'b'.repeat(64));
+});
+
+test('failed and inconclusive build Browser Run events never receive a green status', () => {
+  const failed = buildArtifactStreamEvents({ type: 'build.browser_completed', status: 'failed' });
+  const inconclusive = buildArtifactStreamEvents({ type: 'build.browser_completed', status: 'inconclusive' });
+  assert.equal(failed[0].data.tone, 'error');
+  assert.equal(inconclusive[0].data.tone, 'warning');
+  assert.equal(buildArtifactStreamEvents({ type: 'build.browser_completed', status: 'inconclusive', screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'bad!' } }).length, 1);
 });
