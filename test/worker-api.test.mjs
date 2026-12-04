@@ -1055,12 +1055,15 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     async listRecentMissions({ projectId: requestedProject, excludeMissionId } = {}) {
       assert.equal(requestedProject, projectId);
       assert.equal(excludeMissionId, missionId);
-      return [{
-        projectId, missionId: priorMissionId,
-        goal: 'Build a dark fantasy game with an isometric camera.',
-        state: 'understanding', updatedAt: '2026-12-03T10:00:00.000Z',
-        lastAgentRun: { status: 'completed_with_caveat', receiptCount: 2 }
-      }];
+      return {
+        missions: [{
+          projectId, missionId: priorMissionId,
+          goal: 'Build a dark fantasy game with an isometric camera.',
+          state: 'understanding', updatedAt: '2026-12-03T10:00:00.000Z',
+          lastAgentRun: { status: 'completed_with_caveat', receiptCount: 2 }
+        }],
+        backfillComplete: false
+      };
     },
     async listMissionEvents(query = {}) {
       return structuredClone(query.missionId === priorMissionId ? priorMissionEvents : missionEvents);
@@ -1103,9 +1106,12 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     assert.match(modelInput, /Keep the existing combat feel and add a ranged enemy/);
     assert.match(modelInput, /previous-session-17/);
     assert.match(modelInput, /Current workspace reads, hashes, tool receipts/);
+    assert.match(modelInput, /HISTORICAL MISSION INDEX IS STILL BACKFILLING/);
     assert.doesNotMatch(modelInput, /PRIVATE OTHER PROJECT|another-project-secret|data:image/);
     assert.match(streamText, /Projektminne laddat/);
     assert.match(streamText, /"missionCount":1/);
+    assert.match(streamText, /"memoryBackfill":"incomplete"/);
+    assert.match(streamText, /historikindex fylls fortfarande på/);
 
     const started = missionEvents.find(event => event.type === 'mission.agent_run_started');
     const completed = missionEvents.find(event => event.type === 'mission.agent_run_completed');
@@ -1128,6 +1134,8 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     });
     assert.deepEqual(activityItems.map(item => item.index), [1, 2, 3, 4, 5]);
     assert.ok(activityItems.some(item => item.activityType === 'project.memory_loaded'));
+    assert.equal(activityItems.find(item => item.activityType === 'project.memory_loaded').tone, 'warning');
+    assert.equal(activityItems.find(item => item.activityType === 'project.memory_loaded').details.memoryBackfillComplete, false);
     assert.ok(activityItems.some(item => item.activityType === 'agent.model_started'));
     assert.ok(activityItems.some(item => item.activityType === 'agent.answer_ready'));
     assert.doesNotMatch(JSON.stringify(activityBatches), /Outline the game|xai-test-secret|isometric camera/);
