@@ -56,8 +56,12 @@ test('missing or incomplete sandbox evidence blocks live repair', () => {
   });
   assert.equal(decideRepairAction(context).action, 'none');
   assert.equal(decideRepairAction(context).reason, 'REPAIR_SANDBOX_BOUNDARY_NOT_VERIFIED');
-  context.sandboxBoundary = { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: false } };
-  assert.equal(decideRepairAction(context).reason, 'REPAIR_SANDBOX_BOUNDARY_NOT_VERIFIED');
+  const incomplete = createBuildRepairContext({
+    buildResult: { status: 'failed', workspaceIntegrityStatus: 'verified', stages: [{ id: 'build', status: 'failed', exitCode: 1 }] },
+    workspaceFiles,
+    sandboxBoundary: { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: false } }
+  });
+  assert.equal(decideRepairAction(incomplete).reason, 'REPAIR_SANDBOX_BOUNDARY_NOT_VERIFIED');
 });
 
 test('clean build and clean browser observation do not create a repair attempt', () => {
