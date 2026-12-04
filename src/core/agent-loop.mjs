@@ -19,7 +19,14 @@ async function withTimeout(task,timeoutMs,code,parentSignal=null) {
  finally{clearTimeout(timer);if(abortListener)parentSignal.removeEventListener('abort',abortListener);}
 }
 const RETRYABLE_MODEL_ERRORS=new Set(['MODEL_TIMEOUT','XAI_RATE_LIMITED','XAI_UPSTREAM_FAILED','XAI_UPSTREAM_UNAVAILABLE','XAI_NETWORK_ERROR','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE']);
-const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const wait=(ms,signal=null)=>new Promise((resolve,reject)=>{
+ let timer;
+ const cleanup=()=>{clearTimeout(timer);signal?.removeEventListener('abort',abort);};
+ const abort=()=>{cleanup();reject(new Error('AGENT_ABORTED'));};
+ if(signal?.aborted){reject(new Error('AGENT_ABORTED'));return;}
+ timer=setTimeout(()=>{cleanup();resolve();},ms);
+ signal?.addEventListener('abort',abort,{once:true});
+});
 const safeToolDiagnostic=value=>String(value??'TOOL_EXECUTION_FAILED')
  .replace(/Bearer\s+[^\s,;]+/gi,'Bearer [redacted]')
  .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi,'[redacted]')
@@ -68,6 +75,7 @@ export async function runAgent({
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(now()-started>policy.maxRunMs)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
   emit({type:'agent.step_started',step});
+  emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
   for(let attempt=0;attempt<=policy.maxModelRetries;attempt++) {
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
@@ -82,7 +90,8 @@ export async function runAgent({
     const delayMs=Math.max(exponentialDelay,providerDelay);
     emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:policy.maxModelRetries,delayMs,reason:error.message});
     await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
-    await wait(delayMs);
+    try { await wait(delayMs,signal); }
+    catch { modelError=new Error('AGENT_ABORTED'); break; }
    }
   }
   if(modelError) {
@@ -98,15 +107,29 @@ export async function runAgent({
    return {status:cancelled?'cancelled':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
   await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid'},startedAt:modelStartedAt});
-  emit({type:'agent.model_completed',step,responseKind:response?.kind||'invalid'});
+  emit({type:'agent.model_completed',step,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
   if(response?.kind==='final'&&typeof response.text==='string') {
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
    if(first?.ok){emit({type:'agent.answer_ready'});return {status:'completed',answer:response.text,receipts:allReceipts,journal};}
-   const repair=await withTimeout(innerSignal=>model.complete({
-    runId,step,messages:[...messages,{role:'assistant',content:response.text},
-     {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Violations: '+bounded(first?.violations||[])}],
-    tools:[],signal:innerSignal
-   }),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
+   emit({type:'agent.answer_repair_started',step,violations:(first?.violations||[]).slice(0,8)});
+   let repair=null;
+   try {
+    repair=await withTimeout(innerSignal=>model.complete({
+     runId,step,messages:[...messages,{role:'assistant',content:response.text},
+      {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Keep supported explanations useful and natural. Violations: '+bounded(first?.violations||[])}],
+     tools:[],signal:innerSignal
+    }),policy.modelTimeoutMs,'MODEL_TIMEOUT',signal);
+    emit({type:'agent.answer_repair_completed',step,responseKind:repair?.kind||'invalid'});
+   } catch(error) {
+    const cancelled=error?.message==='AGENT_ABORTED'||signal?.aborted;
+    if(cancelled) {
+     emit({type:'agent.cancelled',step,reason:'OWNER_CANCELLED'});
+     return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+    }
+    const rawReason=String(error?.code||error?.message||'MODEL_UNAVAILABLE');
+    const reason=/^[A-Z0-9_:-]{1,80}$/.test(rawReason)?rawReason:'MODEL_UNAVAILABLE';
+    emit({type:'agent.answer_repair_unavailable',step,reason});
+   }
    const candidate=repair?.kind==='final'&&typeof repair.text==='string'?repair.text:'';
    let second={ok:false}; if(candidate){try{second=await answerPolicy.validate(candidate,allReceipts);}catch{second={ok:false,violations:['ANSWER_POLICY_FAILED']};}}
    let safeAnswer=candidate||response.text;
