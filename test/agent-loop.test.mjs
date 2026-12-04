@@ -6,6 +6,15 @@ import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.m
 import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
 const allow=async()=>({allowed:true});
+test('tool activity exposes its declared purpose without exposing model reasoning',async()=>{
+ const events=[];let turn=0;
+ const registry=new ToolRegistry().register({name:'purpose_reader',description:'Read project metadata and return the current revision.',risk:'read',execute:async()=>({revision:4})});
+ const model={complete:async()=>++turn===1?{kind:'tool_calls',calls:[{id:'purpose-1',name:'purpose_reader',arguments:{}}]}:{kind:'final',text:'Revision 4.'}};
+ const result=await runAgent({runId:'tool-purpose',goal:'Read metadata',model,registry,authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event)});
+ assert.equal(result.status,'completed');
+ assert.ok(events.some(event=>event.type==='agent.tool_started'&&event.toolPurpose==='Read project metadata and return the current revision.'));
+});
+
 test('overall run deadline bounds model calls and prevents retrying beyond the budget',async()=>{
  let calls=0;
  const model={complete:async()=>{calls++;return new Promise(()=>{});}};
