@@ -34,17 +34,13 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
     fail('BUILD_PACKAGE_MANIFEST_INVALID');
   }
 
-  if (manifest.packageManager != null &&
-      (typeof manifest.packageManager !== 'string' || !/^npm@\d+(?:\.\d+){0,2}(?:[-+][A-Za-z0-9.-]+)?$/.test(manifest.packageManager))) {
+  if (typeof manifest.packageManager !== 'string') fail('BUILD_PACKAGE_MANAGER_UNDECLARED');
+  if (!/^npm@\d+(?:\.\d+){0,2}(?:[-+][A-Za-z0-9.-]+)?$/.test(manifest.packageManager)) {
     fail('BUILD_PACKAGE_MANAGER_UNSUPPORTED');
   }
   if (byPath.has('pnpm-lock.yaml') || byPath.has('yarn.lock') ||
       byPath.has('bun.lock') || byPath.has('bun.lockb')) {
     fail('BUILD_PACKAGE_MANAGER_UNSUPPORTED');
-  }
-  if (manifest.packageManager == null &&
-      !byPath.has('package-lock.json') && !byPath.has('npm-shrinkwrap.json')) {
-    fail('BUILD_PACKAGE_MANAGER_UNDECLARED');
   }
 
   const scripts = isRecord(manifest.scripts) ? manifest.scripts : {};
@@ -71,7 +67,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
   const input = {
     schema: 'nyaninja/ninja-build-plan/v1',
     packageName: typeof manifest.name === 'string' ? manifest.name : null,
-    packageManager: manifest.packageManager ?? 'npm (lockfile)',
+    packageManager: manifest.packageManager,
     workspaceFileCount: files.length,
     workspaceDigest,
     commands
