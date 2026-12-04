@@ -262,6 +262,10 @@ test('agent activity rejects an old attempt, sequence gaps and writes after comp
   };
   assert.throws(() => apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-old' }), /MISSION_ACTIVITY_RUN_MISMATCH/);
   assert.throws(() => apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-current', firstActivityIndex: 2, lastActivityIndex: 2 }), /MISSION_ACTIVITY_SEQUENCE_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    ...batch, attemptId: 'attempt-current',
+    items: [{ index: 1, activityType: 'execution.terminal_output', label: 'Command finished', tone: 'success', details: { stdout: 'secret terminal output' } }]
+  }), /MISSION_ACTIVITY_DETAIL_UNSUPPORTED/);
   m = apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-current' });
   m = apply(m, 'mission.agent_run_completed', {
     runId: 'chat-run-45', attemptId: 'attempt-current', status: 'completed',
