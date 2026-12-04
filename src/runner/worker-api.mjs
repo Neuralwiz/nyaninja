@@ -57,6 +57,128 @@ export function buildArtifactPreviewUrl(requestUrl, {
   return { url: url.toString(), entrypoint: entry.path, expiresAt: capability.expiresAt };
 }
 
+export function buildArtifactBrowserRunCode(artifactUrl) {
+  let target;
+  try {
+    const url = new URL(artifactUrl);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+        artifactUrl.length > 4096) throw new Error('invalid');
+    target = url.toString();
+  } catch {
+    throw new Error('BUILD_ARTIFACT_BROWSER_URL_INVALID');
+  }
+  const probe = `(() => {
+    if (window.__nyaninjaBuildProbeInstalled) return;
+    window.__nyaninjaBuildProbeInstalled = true;
+    const state = window.__nyaninjaBuildProbe = { pageErrors: [], consoleErrors: [], resourceErrors: [] };
+    const push = (list, value) => { if (list.length < 20) list.push(String(value || 'unknown').slice(0, 400)); };
+    addEventListener('error', event => {
+      if (event.target && event.target !== window) {
+        push(state.resourceErrors, event.target.src || event.target.href || event.target.tagName);
+      } else {
+        push(state.pageErrors, [event.message, event.filename, event.lineno].filter(Boolean).join(' @ '));
+      }
+    }, true);
+    addEventListener('unhandledrejection', event => push(state.pageErrors, event.reason?.stack || event.reason));
+    const originalError = console.error;
+    console.error = function(...args) {
+      push(state.consoleErrors, args.map(value => typeof value === 'string' ? value : JSON.stringify(value)).join(' '));
+      return originalError.apply(this, args);
+    };
+  })();`;
+  const expression = `JSON.stringify((() => {
+    const probe = window.__nyaninjaBuildProbe || {};
+    const canvases = [...document.querySelectorAll('canvas')].slice(0, 8).map(canvas => {
+      const rect = canvas.getBoundingClientRect();
+      return { width: canvas.width, height: canvas.height, visible: rect.width > 0 && rect.height > 0 };
+    });
+    const images = [...document.images];
+    return {
+      readyState: document.readyState,
+      title: document.title || '',
+      bodyText: (document.body?.innerText || '').slice(0, 1400),
+      canvasCount: document.querySelectorAll('canvas').length,
+      canvases,
+      imageCount: images.length,
+      failedImages: images.filter(image => !image.complete || image.naturalWidth === 0).slice(0, 12).map(image => image.currentSrc || image.src),
+      resourceCount: performance.getEntriesByType('resource').length,
+      pageErrors: probe.pageErrors || [],
+      consoleErrors: probe.consoleErrors || [],
+      resourceErrors: probe.resourceErrors || []
+    };
+  })())`;
+  return `async () => {
+    await browser.cdp({ method: 'Page.enable', sessionId: 'active' });
+    await browser.cdp({ method: 'Runtime.enable', sessionId: 'active' });
+    await browser.cdp({
+      method: 'Page.addScriptToEvaluateOnNewDocument',
+      params: { source: ${JSON.stringify(probe)} },
+      sessionId: 'active'
+    });
+    await browser.cdp({ method: 'Page.navigate', params: { url: ${JSON.stringify(target)} }, sessionId: 'active' });
+    await new Promise(resolve => setTimeout(resolve, 1400));
+    const evaluated = await browser.cdp({
+      method: 'Runtime.evaluate',
+      params: { expression: ${JSON.stringify(expression)}, returnByValue: true },
+      sessionId: 'active'
+    });
+    const raw = evaluated?.result?.result?.value ?? evaluated?.result?.value ?? null;
+    let inspection = raw;
+    if (typeof raw === 'string') { try { inspection = JSON.parse(raw); } catch { inspection = null; } }
+    let screenshot = null;
+    try {
+      const captured = await browser.cdp({
+        method: 'Page.captureScreenshot',
+        params: { format: 'jpeg', quality: 72, fromSurface: true, captureBeyondViewport: false },
+        sessionId: 'active'
+      });
+      const data = captured?.result?.data;
+      if (typeof data === 'string' && data.length <= 3000000 && /^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+        screenshot = { type: 'browser_screenshot', mediaType: 'image/jpeg', data };
+      }
+    } catch {}
+    return { type: 'build_artifact_browser_run', inspection, screenshot };
+  }`;
+}
+
+export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspectedAt = Date.now()) {
+  const inspection = result?.status === 'completed' && result.result?.type === 'build_artifact_browser_run'
+    ? result.result.inspection : null;
+  if (!inspection || typeof inspection !== 'object') {
+    return {
+      status: 'inconclusive', artifactDigest,
+      reason: result?.error ? String(result.error).slice(0, 180) : 'BROWSER_INSPECTION_UNAVAILABLE',
+      inspectedAt
+    };
+  }
+  const pageErrors = Array.isArray(inspection.pageErrors) ? inspection.pageErrors.slice(0, 20) : [];
+  const consoleErrors = Array.isArray(inspection.consoleErrors) ? inspection.consoleErrors.slice(0, 20) : [];
+  const resourceErrors = Array.isArray(inspection.resourceErrors) ? inspection.resourceErrors.slice(0, 20) : [];
+  const screenshot = result.result.screenshot;
+  const screenshotCaptured = screenshot?.type === 'browser_screenshot' &&
+    ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
+    typeof screenshot.data === 'string' && screenshot.data.length > 0 &&
+    screenshot.data.length <= 3_000_000;
+  const status = pageErrors.length || consoleErrors.length || resourceErrors.length || inspection.failedImages?.length
+    ? 'failed'
+    : inspection.readyState === 'complete' && screenshotCaptured ? 'passed' : 'inconclusive';
+  return {
+    status,
+    artifactDigest,
+    inspectedAt,
+    title: String(inspection.title ?? '').slice(0, 180),
+    bodyText: String(inspection.bodyText ?? '').slice(0, 1400),
+    canvasCount: Number.isSafeInteger(inspection.canvasCount) ? inspection.canvasCount : 0,
+    canvases: Array.isArray(inspection.canvases) ? inspection.canvases.slice(0, 8) : [],
+    imageCount: Number.isSafeInteger(inspection.imageCount) ? inspection.imageCount : 0,
+    failedImages: Array.isArray(inspection.failedImages) ? inspection.failedImages.slice(0, 12) : [],
+    pageErrors,
+    consoleErrors,
+    resourceErrors,
+    screenshotCaptured
+  };
+}
+
 function response(status, body) {
   return new Response(JSON.stringify(body), {
     status,
