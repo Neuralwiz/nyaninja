@@ -22,7 +22,8 @@ test('failed build produces hash-bound repair context and actionable source hint
         stderr: 'SyntaxError in src/app.js'
       }]
     },
-    workspaceFiles
+    workspaceFiles,
+    sandboxBoundary: { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } }
   });
   assert.equal(context.workspaceRevision, 7);
   assert.match(context.workspaceDigest, /^[a-f0-9]{64}$/);
@@ -34,6 +35,7 @@ test('browser failed images are retained as repair evidence even without console
   const context = createBuildRepairContext({
     buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', stages: [] },
     workspaceFiles,
+    sandboxBoundary: { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } },
     browserObservations: {
       status: 'failed',
       consoleErrors: [],
@@ -45,6 +47,17 @@ test('browser failed images are retained as repair evidence even without console
   assert.equal(context.diagnostics.length, 1);
   assert.deepEqual(context.diagnostics[0].failedImages, ['/assets/hero.webp']);
   assert.equal(decideRepairAction(context).action, 'chat_agent_repair');
+});
+
+test('missing or incomplete sandbox evidence blocks live repair', () => {
+  const context = createBuildRepairContext({
+    buildResult: { status: 'failed', workspaceIntegrityStatus: 'verified', stages: [{ id: 'build', status: 'failed', exitCode: 1 }] },
+    workspaceFiles
+  });
+  assert.equal(decideRepairAction(context).action, 'none');
+  assert.equal(decideRepairAction(context).reason, 'REPAIR_SANDBOX_BOUNDARY_NOT_VERIFIED');
+  context.sandboxBoundary = { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: false } };
+  assert.equal(decideRepairAction(context).reason, 'REPAIR_SANDBOX_BOUNDARY_NOT_VERIFIED');
 });
 
 test('clean build and clean browser observation do not create a repair attempt', () => {
