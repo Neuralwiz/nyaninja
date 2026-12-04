@@ -22,7 +22,7 @@ function streamFailure(event) {
   }
   return error;
 }
-async function readResponseStream(response, onEvent) {
+async function readResponseStream(response, onEvent, signal = null) {
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = '', finalResponse = null;
@@ -36,7 +36,11 @@ async function readResponseStream(response, onEvent) {
         const event = parseSseFrame(frame); if (!event) continue;
         if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') onEvent?.({ type: 'text_delta', text: event.delta });
         else if (event.type?.startsWith('response.web_search_call.')) onEvent?.({ type: 'web_search_progress', phase: event.type });
+        else if (event.type === 'response.created' || event.type === 'response.in_progress') onEvent?.({ type: 'model_progress', phase: event.type });
         else if (event.type === 'response.completed') finalResponse = event.response ?? event;
+        else if (event.type === 'response.incomplete') {
+          const error = new Error('XAI_RESPONSE_INCOMPLETE'); error.code = 'XAI_RESPONSE_INCOMPLETE'; error.retryable = true; throw error;
+        }
         else if (event.type === 'response.failed' || event.type === 'error') throw streamFailure(event);
       }
     }
@@ -47,7 +51,10 @@ async function readResponseStream(response, onEvent) {
     }
   } catch (error) {
     try { await reader.cancel(error); } catch {}
-    throw error;
+    if (signal?.aborted || (typeof error?.code === 'string' && error.code.startsWith('XAI_'))) throw error;
+    const normalized = new Error('XAI_NETWORK_ERROR');
+    normalized.code = 'XAI_NETWORK_ERROR'; normalized.retryable = true;
+    throw normalized;
   } finally { reader.releaseLock(); }
   if (!finalResponse) {
     const error = new Error('XAI_RESPONSE_INCOMPLETE');
@@ -150,7 +157,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         try { payload = await response.clone().json(); } catch {}
         throw providerError(response, payload);
       }
-      const result = await readResponseStream(response, onEvent);
+      const result = await readResponseStream(response, onEvent, signal);
       const calls = (result.output ?? []).filter(item => item.type === 'function_call').map(item => {
         let args;
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }
