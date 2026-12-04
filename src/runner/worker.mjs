@@ -2,6 +2,7 @@ import { handleRepairControlRequest, publicRepairControlEnvironment } from './wo
 
 export { RepairCoordinator } from './repair-coordinator.mjs';
 export { NyaNinjaExecutionAgent } from './nyaninja-execution-agent.mjs';
+export { NyaNinjaRepairSandbox } from './repair-sandbox-agent.mjs';
 
 export default {
   fetch(request, env) {
