@@ -143,7 +143,10 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
           const pointerKey = projectTimelinePointer(command.projectId, command.missionId);
           const previousIndexKey = storage.kv.get(pointerKey);
           const indexKey = projectTimelineKey(command.projectId, event.occurredAt, event.seq, command.missionId);
-          if (typeof previousIndexKey === 'string' && previousIndexKey !== indexKey) {
+          if (typeof previousIndexKey === 'string' &&
+              previousIndexKey.startsWith(projectTimelinePrefix(command.projectId)) &&
+              previousIndexKey.endsWith(sha256(command.missionId)) &&
+              previousIndexKey !== indexKey) {
             storage.kv.delete(previousIndexKey);
           }
           storage.kv.put(indexKey, {
@@ -206,7 +209,11 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
               projectId, candidate.updatedAt, candidate.lastSeq, candidate.missionId
             );
             if (previousIndexKey !== indexKey) {
-              if (typeof previousIndexKey === 'string') storage.kv.delete(previousIndexKey);
+              if (typeof previousIndexKey === 'string' &&
+                  previousIndexKey.startsWith(projectTimelinePrefix(projectId)) &&
+                  previousIndexKey.endsWith(sha256(candidate.missionId))) {
+                storage.kv.delete(previousIndexKey);
+              }
               storage.kv.put(indexKey, {
                 projectId, missionId: candidate.missionId,
                 occurredAt: candidate.updatedAt, seq: candidate.lastSeq
