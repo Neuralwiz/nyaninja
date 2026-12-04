@@ -99,7 +99,7 @@ const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
   "        for name in sorted(names):",
   "            path = current / name",
   "            if path.is_symlink() or not path.is_file(): complete = False; continue",
-  "            if name.startswith('.') or name.lower().endswith('.map'): complete = False; continue",
+  "            if name.startswith('.') or name.lower().endswith('.map'): continue",
   "            rel = path.relative_to(workspace).as_posix()",
   "            try: raw = path.read_bytes()",
   "            except Exception: complete = False; continue",
@@ -108,7 +108,7 @@ const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
   "            files.append({'path': rel, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw), 'contentBase64': base64.b64encode(raw).decode('ascii')})",
   "            total += len(raw)",
   "print(json.dumps({'complete': complete, 'files': files}, separators=(',', ':')))"
-].join("\\n");
+].join("\n");
 
 function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = DEFAULT_TERMINAL_TIMEOUT_SECONDS } = {}) {
   if (typeof command !== "string" || !command.trim() || command.length > 20_000) {
