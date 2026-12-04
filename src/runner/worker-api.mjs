@@ -301,8 +301,8 @@ export function chatAnswerPolicy() {
     'ändrat', 'skapat', 'skrivit', 'sparat'
   ]);
   const deleteVerbs = new Set(['deleted', 'raderat']);
-  const unsupportedExecution = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(?:ran|executed|tested|deployed|committed|repaired|built|fixed|kört|testat|driftsatt|reparerat|byggt|fixat)\b|\b(?:and|then|also|och|sedan|därefter)\s+(?:ran|executed|tested|deployed|committed|repaired|built|fixed|kört|testat|driftsatt|reparerat|byggt|fixat)\b/i;
-  const claimPattern = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(edited|changed|created|deleted|written|saved|ran|executed|tested|deployed|committed|repaired|built|fixed|ändrat|skapat|raderat|skrivit|sparat|kört|testat|driftsatt|reparerat|byggt|fixat)\b((?:\.(?!\s+[A-ZÅÄÖ])|[^.!?\n]){0,180})/gi;
+  const unsupportedExecution = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(?:ran|executed|tested|deployed|committed|repaired|built|fixed|captured|inspected|fångat|inspekterat|kört|testat|driftsatt|reparerat|byggt|fixat)\b|\b(?:and|then|also|och|sedan|därefter)\s+(?:ran|executed|tested|deployed|committed|repaired|built|fixed|captured|inspected|fångat|inspekterat|kört|testat|driftsatt|reparerat|byggt|fixat)\b/i;
+  const claimPattern = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|has|just|successfully)\s+|har\s+)?(edited|changed|created|deleted|written|saved|ran|executed|tested|deployed|committed|repaired|built|fixed|captured|inspected|fångat|inspekterat|ändrat|skapat|raderat|skrivit|sparat|kört|testat|driftsatt|reparerat|byggt|fixat)\b((?:\.(?!\s+[A-ZÅÄÖ])|[^.!?\n]){0,180})/gi;
   const fileReference = /\b(?:files?|fil(?:en|er|erna)?|source|koden?|code)\b/i;
   const workspaceWrites = receipts => (Array.isArray(receipts) ? receipts : []).flatMap(receipt => {
     if (receipt?.kind !== 'tool' || receipt.status !== 'ok') return [];
@@ -328,6 +328,10 @@ export function chatAnswerPolicy() {
     receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'project_build' &&
     receipt.output?.schema === 'nyaninja/project-build-result/v1'
   );
+  const browserRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
+    receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'browser_execute' &&
+    receipt.output?.status === 'completed'
+  );
   const sovereignMatchEvidence = receipts => (Array.isArray(receipts) ? receipts : []).some(receipt => {
     if (receipt?.kind !== 'tool' || receipt.status !== 'ok') return false;
     if (receipt.name === 'sovereign_chess_start_match') {
@@ -343,6 +347,13 @@ export function chatAnswerPolicy() {
   });
   const sovereignMatchClaim = /\b(?:I|we|I've|we've|jag|vi)\s+(?:(?:have|just|successfully)\s+|har\s+)?(?:started|launched|startat|startade|dragit igång)\b.{0,100}\b(?:SovereignChess|schackmatch|match)\b|\b(?:SovereignChess|schackmatch(?:en)?)\s+(?:is live|is running|has started|är live|pågår|är igång|startad)\b/i;
   const terminalEvidence = (verb, receipts) => {
+    const builds = projectBuildRuns(receipts);
+    if (['captured', 'fångat'].includes(verb)) return builds.some(receipt =>
+      receipt.output.artifactStatus === 'captured' &&
+      /^[a-f0-9]{64}$/.test(receipt.output.artifactManifest?.artifactDigest ?? '')
+    );
+    if (['inspected', 'inspekterat'].includes(verb)) return browserRuns(receipts).length > 0;
+
     const commands = terminalRuns(receipts).map(receipt => receipt.input.command);
     const builds = projectBuildRuns(receipts);
     if (['ran', 'executed', 'kört'].includes(verb)) return commands.length > 0 ||
@@ -368,7 +379,7 @@ export function chatAnswerPolicy() {
     for (const match of text.matchAll(claimPattern)) {
       const verb = match[1].toLowerCase();
       const tail = match[2] ?? '';
-      if (['ran', 'executed', 'tested', 'deployed', 'committed', 'repaired', 'built', 'fixed', 'kört', 'testat', 'driftsatt', 'reparerat', 'byggt', 'fixat'].includes(verb)) {
+      if (['ran', 'executed', 'tested', 'deployed', 'committed', 'repaired', 'built', 'fixed', 'captured', 'inspected', 'fångat', 'inspekterat', 'kört', 'testat', 'driftsatt', 'reparerat', 'byggt', 'fixat'].includes(verb)) {
         const explicitlyClaimsTests = ['ran', 'executed', 'kört'].includes(verb) &&
           /\b(?:tests?|testerna|tester(?:na)?)\b/i.test(tail);
         const testEvidence = terminalRuns(receipts).some(receipt =>
