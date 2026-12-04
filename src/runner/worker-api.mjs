@@ -1781,6 +1781,10 @@ async function handleXaiChat(request, env) {
                 : 'Modellanslutningen avbröts tillfälligt · försöker igen';
               send('status', { phase: 'model_retry', tone: 'warning', label: retryLabel + ' · försök ' + event.attempt + '/' + event.maxRetries, attempt: event.attempt, maxRetries: event.maxRetries });
             }
+            else if (event.type === 'agent.run_budget_exhausted') send('status', {
+              phase: 'run_budget_exhausted', tone: 'warning',
+              label: 'Körningens tidsbudget är slut · sparade ändringar behålls och återstående arbete är inte verifierat'
+            });
             else if (event.type === 'agent.model_failed') send('status', {
               phase: 'model_failed', tone: 'error',
               label: event.reason === 'MODEL_TIMEOUT' ? 'Grok hann inte svara inom tidsgränsen'
