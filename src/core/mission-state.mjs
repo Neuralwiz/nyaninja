@@ -4,6 +4,12 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
+const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
+  'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
+  'sourceMutationCount', 'errorCount', 'canvasCount', 'toolName', 'toolNames', 'toolPurpose',
+  'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
+  'outputTruncated', 'artifactDigest', 'browserStatus', 'path'
+]);
 
 export const MISSION_STATES = Object.freeze([
   'accepted', 'understanding', 'planned', 'executing', 'verifying',
@@ -256,13 +262,36 @@ export function reduceMission(current, event) {
       }
       for (let index = 0; index < payload.items.length; index += 1) {
         const item = payload.items[index];
+        const details = item?.details ?? {};
         if (!isRecord(item) || item.index !== payload.firstActivityIndex + index ||
             typeof item.activityType !== 'string' ||
             !/^(?:agent|workspace|execution|build|browser)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
             typeof item.label !== 'string' || !item.label.trim() || item.label.length > 220 ||
+            /[\u0000-\u001f\u007f]/.test(item.label) ||
             !['working', 'success', 'warning', 'error'].includes(item.tone) ||
-            !isRecord(item.details ?? {})) {
+            !isRecord(details)) {
           fail('MISSION_ACTIVITY_ITEM_INVALID');
+        }
+        for (const [key, value] of Object.entries(details)) {
+          if (!MISSION_ACTIVITY_DETAIL_KEYS.has(key)) fail('MISSION_ACTIVITY_DETAIL_UNSUPPORTED');
+          if (key === 'toolNames') {
+            if (!Array.isArray(value) || value.length > 4 ||
+                value.some(name => typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(name))) {
+              fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            }
+          } else if (typeof value === 'string') {
+            if (value.length > (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120) ||
+                /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'artifactDigest' && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'toolName' && !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'path' && (!/^[A-Za-z0-9._/-]{1,240}$/.test(value) ||
+                value.startsWith('/') || value.split('/').includes('..'))) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          } else if (typeof value === 'number') {
+            if (!Number.isSafeInteger(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          } else if (typeof value !== 'boolean') {
+            fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          }
         }
       }
       lastAgentRun = { ...lastAgentRun, activityCount: payload.lastActivityIndex };
