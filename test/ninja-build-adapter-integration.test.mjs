@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+test('Ninja build adapter is connected to the existing NyaNinja chat Operator', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /import \{ runNinjaBuildPlan \} from '\.\.\/build\/ninja-build-plan\.mjs'/);
+  assert.match(source, /name: 'project_build'/);
+  assert.match(source, /projectCoordinator\.getWorkspaceExecutionSnapshot\(\)/);
+  assert.match(source, /executeCommand: async \(\{ command \}\) => executionAgent\.executeTerminal/);
+  assert.match(source, /'terminal_exec', 'project_build', 'browser_execute'/);
+  assert.match(source, /project_build does not install dependencies or capture binary artifacts/);
+});
+
+test('build adapter keeps artifact, browser and gameplay evidence separate', async () => {
+  const source = await readFile(new URL('../src/build/ninja-build-plan.mjs', import.meta.url), 'utf8');
+  assert.match(source, /artifactStatus: 'not_captured'/);
+  assert.match(source, /browserStatus: 'not_run'/);
+  assert.match(source, /gameplayStatus: 'not_run'/);
+  assert.match(source, /sourceMutations/);
+});
