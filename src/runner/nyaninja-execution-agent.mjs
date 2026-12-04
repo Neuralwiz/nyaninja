@@ -411,15 +411,6 @@ export class NyaNinjaExecutionAgent extends Agent {
     const artifactDigest = createHash("sha256").update(JSON.stringify(artifactInput)).digest("hex");
     const manifest = { ...artifactInput, artifactDigest, capturedAt: Date.now() };
 
-    for (const file of validated.files) {
-      const key = BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256;
-      if (await this.ctx.storage.get(key) === undefined) {
-        const bytes = file.bytes;
-        await this.ctx.storage.put(key, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      }
-    }
-    await this.ctx.storage.put(BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest, manifest);
-
     const previous = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
     const priorDigests = Array.isArray(previous) ? previous.filter(value => /^[a-f0-9]{64}$/.test(value)) : [];
     const retainedDigests = [artifactDigest, ...priorDigests.filter(value => value !== artifactDigest)].slice(0, 3);
@@ -429,6 +420,28 @@ export class NyaNinjaExecutionAgent extends Agent {
         : await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
       for (const file of retained?.files ?? []) retainedBlobHashes.add(file.sha256);
     }
+
+    const createdBlobKeys = [];
+    const manifestKey = BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest;
+    try {
+      for (const file of validated.files) {
+        const key = BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256;
+        if (await this.ctx.storage.get(key) === undefined) {
+          const bytes = file.bytes;
+          await this.ctx.storage.put(key, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+          createdBlobKeys.push(key);
+        }
+      }
+      // Publish the manifest and retention index together, only after every blob is durable.
+      await this.ctx.storage.put({
+        [manifestKey]: manifest,
+        [BUILD_ARTIFACT_INDEX_KEY]: retainedDigests
+      });
+    } catch (error) {
+      for (const key of createdBlobKeys) await this.ctx.storage.delete(key);
+      throw error;
+    }
+
     for (const digest of priorDigests) {
       if (retainedDigests.includes(digest)) continue;
       const old = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
@@ -439,7 +452,6 @@ export class NyaNinjaExecutionAgent extends Agent {
         }
       }
     }
-    await this.ctx.storage.put(BUILD_ARTIFACT_INDEX_KEY, retainedDigests);
     return { status: "captured", manifest };
   }
 
