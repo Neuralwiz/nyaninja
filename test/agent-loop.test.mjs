@@ -6,6 +6,24 @@ import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.m
 import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
 const allow=async()=>({allowed:true});
+test('overall run deadline bounds model calls and prevents retrying beyond the budget',async()=>{
+ let calls=0;
+ const model={complete:async()=>{calls++;return new Promise(()=>{});}};
+ const result=await runAgent({runId:'model-run-budget',goal:'Wait for model',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,policy:runPolicy({maxRunMs:35,modelTimeoutMs:1000,maxModelRetries:2})});
+ assert.equal(result.status,'blocked');
+ assert.equal(result.reason,'RUN_TIME_BUDGET');
+ assert.equal(calls,1);
+});
+
+test('tool timeout is capped by the remaining run deadline and recorded as unknown',async()=>{
+ const registry=new ToolRegistry().register({name:'slow_tool',description:'Wait indefinitely',risk:'read',timeoutMs:1000,execute:async()=>new Promise(()=>{})});
+ const model={complete:async()=>({kind:'tool_calls',calls:[{id:'slow-1',name:'slow_tool',arguments:{}}]})};
+ const result=await runAgent({runId:'tool-run-budget',goal:'Run a bounded tool',model,registry,authorizeTool:allow,answerPolicy,policy:runPolicy({maxRunMs:50,modelTimeoutMs:1000,toolTimeoutMs:1000,maxModelRetries:0})});
+ assert.equal(result.status,'blocked');
+ assert.equal(result.reason,'RUN_TIME_BUDGET');
+ assert.ok(result.receipts.some(receipt=>receipt.name==='slow_tool'&&receipt.status==='unknown'&&receipt.output.error==='RUN_TIME_BUDGET'));
+});
+
 test('answer-policy repair timeout falls back to a receipt-grounded safe answer instead of failing the run',async()=>{
  let calls=0;const events=[];
  const model={complete:async()=>{calls++;if(calls===1)return {kind:'final',text:'I built and tested the project.'};throw Object.assign(new Error('MODEL_TIMEOUT'),{code:'MODEL_TIMEOUT'});}};
