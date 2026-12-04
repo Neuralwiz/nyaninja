@@ -1,0 +1,146 @@
+/**
+ * Build-repair bridge for NyaNinja.
+ *
+ * Turns a failed or inconclusive `project_build` (or Browser Run observation)
+ * into a structured repair context that the existing Repair Agent can consume.
+ *
+ * Does not execute the model or the sandbox itself — it only packages evidence
+ * and the exact workspace snapshot so the Operator can call `runRepairAgent`
+ * with real diagnostics instead of fixtures.
+ *
+ * Invariants preserved:
+ * - unknown / not_run / failed stay distinct
+ * - no silent promotion
+ * - write-scope and baseline-hash checks remain in Repair Agent
+ */
+
+import { createHash } from 'node:crypto';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+const MAX_DIAGNOSTIC_CHARS = 8000;
+
+function boundedText(value, limit = MAX_DIAGNOSTIC_CHARS) {
+  const text = String(value ?? '');
+  return text.length > limit ? text.slice(-limit) : text;
+}
+
+/**
+ * Package a project-build result + workspace files into a repair context.
+ * Returns null if the build is not a candidate for repair (e.g. clean pass).
+ */
+export function createBuildRepairContext({
+  buildResult,
+  workspaceFiles,
+  browserObservations = null,
+  goal = null
+} = {}) {
+  if (!isRecord(buildResult) || !Array.isArray(workspaceFiles)) {
+    throw new Error('BUILD_REPAIR_CONTEXT_INVALID');
+  }
+
+  const failedStages = (buildResult.stages ?? []).filter(
+    stage => stage.status === 'failed' || stage.status === 'inconclusive'
+  );
+  const hasBrowserIssues = browserObservations && (
+    browserObservations.consoleErrors?.length ||
+    browserObservations.pageErrors?.length ||
+    browserObservations.resourceErrors?.length
+  );
+
+  if (!failedStages.length && !hasBrowserIssues && buildResult.status === 'commands_passed') {
+    return null; // nothing to repair
+  }
+
+  const diagnostics = [];
+  for (const stage of failedStages) {
+    diagnostics.push({
+      source: 'build',
+      command: stage.id,
+      status: stage.status,
+      exitCode: stage.exitCode ?? null,
+      category: stage.failure?.category ?? null,
+      guidance: stage.failure?.guidance ?? null,
+      stdout: boundedText(stage.stdout),
+      stderr: boundedText(stage.stderr)
+    });
+  }
+
+  if (hasBrowserIssues) {
+    diagnostics.push({
+      source: 'browser',
+      consoleErrors: (browserObservations.consoleErrors ?? []).slice(0, 20),
+      pageErrors: (browserObservations.pageErrors ?? []).slice(0, 10),
+      resourceErrors: (browserObservations.resourceErrors ?? []).slice(0, 10),
+      screenshotDigest: browserObservations.screenshotDigest ?? null
+    });
+  }
+
+  const workspaceDigest = sha256(JSON.stringify(
+    workspaceFiles
+      .map(f => ({ path: f.path, sha256: f.sha256 }))
+      .sort((a, b) => a.path.localeCompare(b.path))
+  ));
+
+  return Object.freeze({
+    schema: 'nyaninja/build-repair-context/v1',
+    createdAt: new Date().toISOString(),
+    goal: typeof goal === 'string' ? goal.slice(0, 2000) : null,
+    buildStatus: buildResult.status ?? 'unknown',
+    planDigest: buildResult.planDigest ?? null,
+    workspaceRevision: buildResult.workspaceRevision ?? null,
+    workspaceDigest,
+    workspaceFileCount: workspaceFiles.length,
+    diagnostics,
+    // Hint for the Repair Agent: prefer the files that appeared in error messages
+    suggestedInspectPaths: extractMentionedPaths(diagnostics, workspaceFiles.map(f => f.path))
+  });
+}
+
+function extractMentionedPaths(diagnostics, knownPaths) {
+  const mentioned = new Set();
+  const pathPattern = /(?:^|[\s"'`(])([A-Za-z0-9_./-]+\.(?:js|mjs|ts|tsx|jsx|html|css|json))(?:[\s"'`),]|$)/g;
+  for (const diag of diagnostics) {
+    const text = (diag.stdout ?? '') + '\n' + (diag.stderr ?? '') + '\n' +
+      (diag.consoleErrors ?? []).join('\n') + '\n' +
+      (diag.pageErrors ?? []).join('\n');
+    let match;
+    while ((match = pathPattern.exec(text)) !== null) {
+      const candidate = match[1];
+      if (knownPaths.includes(candidate)) mentioned.add(candidate);
+    }
+  }
+  return [...mentioned].slice(0, 12);
+}
+
+/**
+ * Decide whether a repair attempt is warranted and what the Operator should do next.
+ * Returns a small decision object the agent loop can act on.
+ */
+export function decideRepairAction(context) {
+  if (!context) return { action: 'none', reason: 'BUILD_CLEAN' };
+  const hasHardFailure = context.diagnostics.some(
+    d => d.source === 'build' && d.status === 'failed'
+  );
+  const hasBrowserIssue = context.diagnostics.some(d => d.source === 'browser');
+
+  if (hasHardFailure) {
+    return {
+      action: 'invoke_repair_agent',
+      reason: 'BUILD_FAILED',
+      inspectPaths: context.suggestedInspectPaths.length
+        ? context.suggestedInspectPaths
+        : context.diagnostics[0]?.command === 'build' ? [] : [],
+      note: 'Feed this context to runRepairAgent. Do not promote until independent verification.'
+    };
+  }
+  if (hasBrowserIssue) {
+    return {
+      action: 'invoke_repair_agent',
+      reason: 'BROWSER_ISSUES',
+      note: 'Render inspection found issues. Repair Agent may propose UI or runtime fixes.'
+    };
+  }
+  return { action: 'none', reason: 'INCONCLUSIVE_OR_CLEAN' };
+}
