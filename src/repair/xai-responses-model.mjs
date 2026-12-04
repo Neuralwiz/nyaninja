@@ -19,7 +19,12 @@ async function readResponseStream(response, onEvent) {
         if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') onEvent?.({ type: 'text_delta', text: event.delta });
         else if (event.type?.startsWith('response.web_search_call.')) onEvent?.({ type: 'web_search_progress', phase: event.type });
         else if (event.type === 'response.completed') finalResponse = event.response ?? event;
-        else if (event.type === 'response.failed' || event.type === 'error') throw new Error('XAI_RESPONSE_FAILED');
+        else if (event.type === 'response.failed' || event.type === 'error') {
+          const error = new Error('XAI_RESPONSE_FAILED');
+          error.code = 'XAI_RESPONSE_FAILED';
+          error.retryable = true;
+          throw error;
+        }
       }
     }
     buffer += decoder.decode();
@@ -31,7 +36,12 @@ async function readResponseStream(response, onEvent) {
     try { await reader.cancel(error); } catch {}
     throw error;
   } finally { reader.releaseLock(); }
-  if (!finalResponse) throw new Error('XAI_RESPONSE_INCOMPLETE');
+  if (!finalResponse) {
+    const error = new Error('XAI_RESPONSE_INCOMPLETE');
+    error.code = 'XAI_RESPONSE_INCOMPLETE';
+    error.retryable = true;
+    throw error;
+  }
   return finalResponse;
 }
 function outputText(result) {
@@ -72,16 +82,29 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
     provider: 'xai-responses', model,
     async complete({ messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
-      const response = await fetchImpl('https://api.x.ai/v1/responses', {
-        method: 'POST',
-        headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
-          store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
-        }),
-        signal
-      });
-      if (!response.ok) throw new Error(response.status === 429 ? 'XAI_RATE_LIMITED' : 'XAI_UPSTREAM_FAILED');
+      let response;
+      try {
+        response = await fetchImpl('https://api.x.ai/v1/responses', {
+          method: 'POST',
+          headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+          body: JSON.stringify({
+            model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
+            store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
+          }),
+          signal
+        });
+      } catch (cause) {
+        if (signal?.aborted) throw cause;
+        const error = new Error('XAI_NETWORK_ERROR');
+        error.code = 'XAI_NETWORK_ERROR';
+        error.retryable = true;
+        throw error;
+      }
+      if (!response.ok) {
+        let payload = null;
+        try { payload = await response.clone().json(); } catch {}
+        throw providerError(response, payload);
+      }
       const result = await readResponseStream(response, onEvent);
       const calls = (result.output ?? []).filter(item => item.type === 'function_call').map(item => {
         let args;
