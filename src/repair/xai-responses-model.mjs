@@ -4,6 +4,24 @@ function parseSseFrame(frame) {
   if (!data || data === '[DONE]') return null;
   try { return JSON.parse(data); } catch { return null; }
 }
+function streamFailure(event) {
+  const detail = event?.response?.error ?? event?.error ?? {};
+  const providerCode = typeof detail?.code === 'string' ? detail.code
+    : typeof detail?.type === 'string' ? detail.type : null;
+  const normalized = String(providerCode ?? '').toLowerCase();
+  const code = /auth|api.?key|permission/.test(normalized) ? 'XAI_AUTHENTICATION_FAILED'
+    : /invalid.?request|invalid.?prompt|bad.?request/.test(normalized) ? 'XAI_RESPONSE_REJECTED'
+    : /rate.?limit|quota/.test(normalized) ? 'XAI_RATE_LIMITED'
+    : /server.?error|temporar|unavailable|overloaded/.test(normalized) ? 'XAI_UPSTREAM_UNAVAILABLE'
+    : 'XAI_RESPONSE_FAILED';
+  const error = new Error(code);
+  error.code = code;
+  error.retryable = ['XAI_RATE_LIMITED', 'XAI_UPSTREAM_UNAVAILABLE', 'XAI_RESPONSE_FAILED'].includes(code);
+  if (typeof providerCode === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(providerCode)) {
+    error.providerCode = providerCode;
+  }
+  return error;
+}
 async function readResponseStream(response, onEvent) {
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
@@ -19,12 +37,7 @@ async function readResponseStream(response, onEvent) {
         if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') onEvent?.({ type: 'text_delta', text: event.delta });
         else if (event.type?.startsWith('response.web_search_call.')) onEvent?.({ type: 'web_search_progress', phase: event.type });
         else if (event.type === 'response.completed') finalResponse = event.response ?? event;
-        else if (event.type === 'response.failed' || event.type === 'error') {
-          const error = new Error('XAI_RESPONSE_FAILED');
-          error.code = 'XAI_RESPONSE_FAILED';
-          error.retryable = true;
-          throw error;
-        }
+        else if (event.type === 'response.failed' || event.type === 'error') throw streamFailure(event);
       }
     }
     buffer += decoder.decode();
