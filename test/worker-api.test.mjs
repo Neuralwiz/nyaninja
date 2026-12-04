@@ -1115,14 +1115,19 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
 
     const activityBatches = missionEvents.filter(event => event.type === 'mission.agent_activity');
-    assert.equal(activityBatches.length, 1);
-    assert.equal(activityBatches[0].payload.runId, started.payload.runId);
-    assert.equal(activityBatches[0].payload.attemptId, started.payload.attemptId);
-    assert.equal(activityBatches[0].payload.firstActivityIndex, 1);
-    assert.equal(activityBatches[0].payload.lastActivityIndex, activityBatches[0].payload.items.length);
-    assert.ok(activityBatches[0].payload.items.some(item => item.activityType === 'project.memory_loaded'));
-    assert.ok(activityBatches[0].payload.items.some(item => item.activityType === 'agent.model_started'));
-    assert.ok(activityBatches[0].payload.items.some(item => item.activityType === 'agent.answer_ready'));
+    assert.equal(activityBatches.length, 2);
+    const activityItems = activityBatches.flatMap((batch, index) => {
+      assert.equal(batch.payload.runId, started.payload.runId);
+      assert.equal(batch.payload.attemptId, started.payload.attemptId);
+      assert.equal(batch.payload.firstActivityIndex, index * 4 + 1);
+      assert.equal(batch.payload.lastActivityIndex,
+        batch.payload.firstActivityIndex + batch.payload.items.length - 1);
+      return batch.payload.items;
+    });
+    assert.deepEqual(activityItems.map(item => item.index), [1, 2, 3, 4, 5]);
+    assert.ok(activityItems.some(item => item.activityType === 'project.memory_loaded'));
+    assert.ok(activityItems.some(item => item.activityType === 'agent.model_started'));
+    assert.ok(activityItems.some(item => item.activityType === 'agent.answer_ready'));
     assert.doesNotMatch(JSON.stringify(activityBatches), /Outline the game|xai-test-secret|isometric camera/);
     assert.match(streamText, /"activityPersistenceStatus":"durable"/);
     assert.match(streamText, /"activityCount":5/);
