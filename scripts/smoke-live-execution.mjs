@@ -41,6 +41,8 @@ async function runChat(message, turnId) {
     workspaceSynced: [],
     browserCompleted: false,
     buildStarted: false,
+    buildStatus: null,
+    workspaceIntegrityStatus: null,
     artifactCaptureStatus: null,
     browserStatus: null,
     artifactDigest: null,
@@ -64,6 +66,10 @@ async function runChat(message, turnId) {
       if (payload.phase === "terminal_completed" && payload.tone === "success") summary.terminalCompleted++;
       if (payload.phase === "workspace_synced") summary.workspaceSynced.push(payload);
       if (payload.phase === "build_started") summary.buildStarted = true;
+      if (payload.phase === "build_completed") {
+        summary.buildStatus = payload.buildStatus ?? null;
+        summary.workspaceIntegrityStatus = payload.workspaceIntegrityStatus ?? null;
+      }
       if (payload.phase === "artifact_capture_completed") {
         summary.artifactCaptureStatus = payload.artifactStatus ?? null;
         summary.artifactDigest = payload.artifactDigest ?? summary.artifactDigest;
@@ -133,7 +139,10 @@ try {
   if (!primary.workspaceSynced.some(item => /[1-9][0-9]* sparade/.test(item.label ?? ""))) {
     throw new Error("LIVE_E2E_WORKSPACE_WRITE_NOT_CONFIRMED");
   }
-  if (!primary.buildStarted) throw new Error("LIVE_E2E_PROJECT_BUILD_NOT_STARTED");
+  if (!primary.buildStarted || primary.buildStatus !== "commands_passed" ||
+      primary.workspaceIntegrityStatus !== "verified") {
+    throw new Error("LIVE_E2E_STRUCTURED_BUILD_NOT_CONFIRMED");
+  }
   if (primary.artifactCaptureStatus !== "captured" || !/^[a-f0-9]{64}$/.test(primary.artifactDigest ?? "")) {
     throw new Error("LIVE_E2E_ARTIFACT_CAPTURE_NOT_CONFIRMED");
   }
@@ -160,6 +169,8 @@ console.log(JSON.stringify({
   terminalCalls: primary.terminalCompleted,
   workspaceSyncs: primary.workspaceSynced.length,
   buildStarted: primary.buildStarted,
+  buildStatus: primary.buildStatus,
+  workspaceIntegrityStatus: primary.workspaceIntegrityStatus,
   artifactCaptureStatus: primary.artifactCaptureStatus,
   artifactDigest: primary.artifactDigest,
   browserStatus: primary.browserStatus,
