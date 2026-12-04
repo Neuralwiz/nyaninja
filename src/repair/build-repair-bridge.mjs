@@ -91,6 +91,7 @@ export function createBuildRepairContext({
     createdAt: new Date().toISOString(),
     goal: typeof goal === 'string' ? goal.slice(0, 2000) : null,
     buildStatus: buildResult.status ?? 'unknown',
+    workspaceIntegrityStatus: buildResult.workspaceIntegrityStatus ?? 'unknown',
     planDigest: buildResult.planDigest ?? null,
     workspaceRevision: buildResult.workspaceRevision ?? null,
     workspaceDigest,
@@ -123,6 +124,9 @@ function extractMentionedPaths(diagnostics, knownPaths) {
  */
 export function decideRepairAction(context) {
   if (!context) return { action: 'none', reason: 'BUILD_CLEAN' };
+  if (context.workspaceIntegrityStatus !== 'verified') {
+    return { action: 'none', reason: 'WORKSPACE_INTEGRITY_NOT_VERIFIED' };
+  }
   const hasHardFailure = context.diagnostics.some(
     d => d.source === 'build' && d.status === 'failed'
   );
