@@ -590,7 +590,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'project_build',
-      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. It does not install dependencies, capture binary artifacts, or prove browser/gameplay correctness. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
+      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. On a fully passed build it also returns the exact durable-workspace preview URL for a separate Browser Run; that preview is not the compiled dist output. It does not install dependencies, capture binary artifacts, or prove gameplay correctness. If dependencies are missing, explain the blocker and request permission before any dependency installation.',
       risk: 'write',
       inputSchema: {
         type: 'object',
