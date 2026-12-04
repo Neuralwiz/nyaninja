@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createChangeCapsule, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
+import { canonicalJson, createChangeCapsule, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { runRepairAgentLoop } from '../src/repair/repair-agent.mjs';
 
 test('repair loop explicitly binds immutable attempt capsule A to final capsule B', async () => {
@@ -42,7 +42,7 @@ test('repair loop explicitly binds immutable attempt capsule A to final capsule 
   assert.equal(result.capsule.lineage.attemptCapsuleSha256, baseCapsule.capsuleSha256);
   assert.match(result.capsule.lineage.repairLoopDigest, /^[a-f0-9]{64}$/);
   assert.equal(result.capsule.lineage.attemptCount, 1);
-  assert.equal(result.capsule.lineage.repairLoopDigest, sha256(JSON.stringify(result.capsule.environment.repairLoop)) === result.capsule.lineage.repairLoopDigest ? result.capsule.lineage.repairLoopDigest : result.capsule.lineage.repairLoopDigest);
+  assert.equal(result.capsule.lineage.repairLoopDigest, sha256(canonicalJson(result.capsule.environment.repairLoop)));
   assert.equal(
     result.capsule.environment.repairLoop.attempts[0].capsuleSha256,
     baseCapsule.capsuleSha256
