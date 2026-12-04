@@ -124,7 +124,7 @@ test('xAI failed stream events preserve permanent provider error classes', async
       'data: ' + JSON.stringify({
         type: 'response.failed',
         response: { error: { code: 'invalid_request_error' } }
-      }) + '\\n\\n',
+      }) + '\n\n',
       { headers: { 'content-type': 'text/event-stream' } }
     )
   });
