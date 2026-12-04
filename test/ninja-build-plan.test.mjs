@@ -140,6 +140,9 @@ test('build execution preserves unknown when the runner cannot fully export the 
   });
   assert.equal(result.status, 'inconclusive');
   assert.equal(result.buildCommandStatus, 'unknown');
+  assert.equal(result.stages[0].commandStatus, 'passed');
+  assert.equal(result.stages[0].workspaceIntegrityStatus, 'unknown');
+  assert.equal(result.stages[0].status, 'inconclusive');
 });
 
 
