@@ -1707,17 +1707,36 @@ async function handleXaiChat(request, env) {
       const sources = [];
       let closed = false;
       let eventSequence = 0;
+      const deliver = (type, data) => {
+        if (closed) return;
+        const seq = ++eventSequence;
+        chatEvent(controllerStream, type, {
+          ...data,
+          seq,
+          occurredAt: new Date().toISOString()
+        }, seq);
+      };
       const send = (type, data) => {
         if (closed) return;
         try {
-          const seq = ++eventSequence;
-          chatEvent(controllerStream, type, {
-            ...data,
-            seq,
-            occurredAt: new Date().toISOString()
-          }, seq);
+          deliver(type, data);
+          if (type === 'status' && typeof data?.label === 'string') {
+            const details = {};
+            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','revision','path','version','exitCode','toolName','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
+              const value = data[key];
+              if (typeof value === 'string') details[key] = value.slice(0, key === 'diagnostic' ? 320 : 240);
+              else if (Number.isSafeInteger(value)) details[key] = value;
+            }
+            deliver('activity', {
+              kind: String(data.phase || 'status').slice(0, 80),
+              tone: ['success','warning','error'].includes(data.tone) ? data.tone : 'working',
+              label: data.label.slice(0, 220),
+              details
+            });
+          }
         } catch { closed = true; }
       };
+      const heartbeat = setInterval(() => send('heartbeat', { alive: true }), 15_000);
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
@@ -1726,11 +1745,48 @@ async function handleXaiChat(request, env) {
           executionKey,
           requestUrl: request.url,
           emit: event => {
-            if (event.type === 'agent.model_retry') {
+            if (event.type === 'agent.model_started') send('status', {
+              phase: 'model_started', tone: 'working',
+              label: 'Grok analyserar nästa steg' + (Number.isInteger(event.step) ? ' · steg ' + event.step : ''),
+              step: event.step, provider: event.provider, model: event.model
+            });
+            else if (event.type === 'agent.model_progress') send('status', {
+              phase: 'model_progress', tone: 'working',
+              label: 'Modellanslutningen är aktiv · bearbetar svaret'
+            });
+            else if (event.type === 'agent.model_completed') send('status', {
+              phase: 'model_completed', tone: 'working',
+              label: event.responseKind === 'tool_calls'
+                ? 'Analysen klar · väljer ' + (Array.isArray(event.toolNames) ? event.toolNames.join(', ') : 'nästa verktygssteg')
+                : 'Modellsvar mottaget · kontrollerar resultatet',
+              step: event.step, toolName: Array.isArray(event.toolNames) ? event.toolNames.join(', ') : null
+            });
+            else if (event.type === 'agent.answer_repair_started') send('status', {
+              phase: 'answer_repair_started', tone: 'warning',
+              label: 'Kontrollerar att svaret stämmer med utförda åtgärder'
+            });
+            else if (event.type === 'agent.answer_repair_completed') send('status', {
+              phase: 'answer_repair_completed', tone: 'success',
+              label: 'Svarskontrollen är klar'
+            });
+            else if (event.type === 'agent.answer_repair_unavailable') send('status', {
+              phase: 'answer_repair_unavailable', tone: 'warning',
+              label: 'Svarskontrollen kunde inte slutföras · använder säker återkoppling',
+              errorCode: event.reason
+            });
+            else if (event.type === 'agent.model_retry') {
               send('reset', { reason: event.reason });
-              send('status', { phase: 'model_retry', tone: 'warning', label: 'Tillfälligt avbrott · ' + String(event.reason || 'MODEL_RETRY').slice(0, 60) + ' · försök ' + event.attempt + '/' + event.maxRetries });
+              const retryLabel = event.reason === 'MODEL_TIMEOUT' ? 'Grok tog för lång tid · försöker igen'
+                : event.reason === 'XAI_RATE_LIMITED' ? 'Grok är tillfälligt belastad · försöker igen'
+                : 'Modellanslutningen avbröts tillfälligt · försöker igen';
+              send('status', { phase: 'model_retry', tone: 'warning', label: retryLabel + ' · försök ' + event.attempt + '/' + event.maxRetries, attempt: event.attempt, maxRetries: event.maxRetries });
             }
-            else if (event.type === 'agent.model_failed') send('status', { phase: 'model_failed', tone: 'error', label: 'Kodmotorn misslyckades · ' + String(event.reason || 'MODEL_CALL_FAILED').slice(0, 80) });
+            else if (event.type === 'agent.model_failed') send('status', {
+              phase: 'model_failed', tone: 'error',
+              label: event.reason === 'MODEL_TIMEOUT' ? 'Grok hann inte svara inom tidsgränsen'
+                : event.reason === 'XAI_RATE_LIMITED' ? 'Grok är tillfälligt överbelastad'
+                : 'AI-motorn kunde inte slutföra förfrågan'
+            });
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
             else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
             else if (event.type === 'mission.agent_run_started') send('status', { phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen' });
@@ -1821,7 +1877,16 @@ async function handleXaiChat(request, env) {
               for (const streamEvent of buildArtifactStreamEvents(event)) send(streamEvent.name, streamEvent.data);
             }
             else if (event.type === 'text_delta') send('delta', { text: event.text });
-            else if (event.type === 'agent.tool_started') send('status', { phase: 'tool', tone: 'working', label: event.name === 'search_web' ? 'Söker på webben' : event.name === 'terminal_exec' ? 'Arbetar i Linux-datorn' : event.name === 'project_build' ? 'Bygger och testar projektet' : event.name === 'browser_execute' ? 'Arbetar i webbläsaren' : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning' : event.name.startsWith('workspace_') ? 'Arbetar med projektfiler' : 'Kör verktyg: ' + event.name });
+            else if (event.type === 'agent.tool_started') send('status', {
+              phase: 'tool', tone: 'working', toolName: event.name, step: event.step,
+              label: event.name === 'search_web' ? 'Söker aktuell information på webben'
+                : event.name === 'terminal_exec' ? 'Arbetar i den isolerade Linux-miljön'
+                : event.name === 'project_build' ? 'Bygger och kontrollerar projektet'
+                : event.name === 'browser_execute' ? 'Öppnar projektet i Browser Run'
+                : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning'
+                : event.name.startsWith('workspace_') ? 'Läser eller ändrar projektfiler'
+                : 'Kör verktyg: ' + event.name
+            });
             else if (event.type === 'agent.tool_completed') {
               send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name === 'terminal_exec' ? 'Linux-arbetet klart' : event.name === 'project_build' ? 'Byggkontrollerna klara' : event.name === 'browser_execute' ? 'Webbläsaråtgärden klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
               if (event.name === 'browser_execute') {
@@ -1839,10 +1904,10 @@ async function handleXaiChat(request, env) {
               phase: 'tool_issue', tone: 'error',
               label: (event.type === 'agent.tool_blocked' ? 'Verktyget stoppades' : 'Verktyget misslyckades') +
                 (event.name ? ' · ' + String(event.name).slice(0, 60) : '') +
-                (event.reason ? ' · ' + String(event.reason).slice(0, 80) : ''),
+                (event.type === 'agent.tool_failed' ? ' · undersöker återhämtningsväg' : ' · ingen åtgärd utfördes'),
               toolName: event.name ?? null,
               errorCode: event.reason ?? null,
-              diagnostic: typeof event.diagnostic === 'string' ? event.diagnostic.slice(0, 1000) : null
+              diagnostic: typeof event.diagnostic === 'string' ? event.diagnostic.slice(0, 320) : null
             });
             else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'success', label: 'Svar klart' });
           }
@@ -1874,7 +1939,7 @@ async function handleXaiChat(request, env) {
         console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic, debugStack });
         send('error', { error: publicError, diagnostic: { name: errorName, code: errorCode, message: diagnostic, ...(debugStack ? { stack: debugStack } : {}) } });
         if (!closed) controllerStream.close();
-      } finally { activeChatRequests--; request.signal.removeEventListener('abort', abortRun); }
+      } finally { clearInterval(heartbeat); activeChatRequests--; request.signal.removeEventListener('abort', abortRun); }
     },
     cancel() { runController.abort(); request.signal.removeEventListener('abort', abortRun); }
   });
