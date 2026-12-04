@@ -89,3 +89,71 @@ export function ninjaBuildCommand(argv) {
   if (!command) fail('BUILD_COMMAND_NOT_ALLOWLISTED');
   return command;
 }
+
+
+/** Execute a compiled plan through an injected isolated command adapter. */
+export async function runNinjaBuildPlan({
+  files, includeTests = true, workspaceRevision = null, executeCommand, emit = null
+} = {}) {
+  if (typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
+  const plan = createNinjaBuildPlan({ files, includeTests });
+  const baseline = new Map(files.map(file => [file.path, file.sha256]));
+  const stages = [];
+  const notify = event => { try { emit?.(event); } catch {} };
+  notify({ type: 'build.plan_ready', planDigest: plan.digest, revision: workspaceRevision,
+    commands: plan.commands.map(command => command.id) });
+
+  for (const command of plan.commands) {
+    notify({ type: 'build.command_started', command: command.id, revision: workspaceRevision });
+    const result = await executeCommand({
+      command: ninjaBuildCommand(command.argv),
+      commandId: command.id,
+      argv: [...command.argv]
+    });
+    const exported = new Map((Array.isArray(result?.workspaceFiles) ? result.workspaceFiles : [])
+      .map(file => [file.path, file.sha256]));
+    const sourceMutations = [...new Set([
+      ...[...baseline.keys()].filter(path => exported.get(path) !== baseline.get(path)),
+      ...[...exported.keys()].filter(path => !baseline.has(path))
+    ])].sort();
+    const stage = {
+      id: command.id,
+      status: result?.workspaceExportComplete !== true ? 'unknown'
+        : result.success === true && sourceMutations.length === 0 ? 'passed'
+        : result.success === false ? 'failed' : 'inconclusive',
+      exitCode: Number.isInteger(result?.exitCode) ? result.exitCode : null,
+      stdout: String(result?.stdout ?? '').slice(-6000),
+      stderr: String(result?.stderr ?? '').slice(-6000),
+      outputTruncated: result?.outputTruncated === true,
+      workspaceExportComplete: result?.workspaceExportComplete === true,
+      sourceMutations
+    };
+    stages.push(stage);
+    notify({
+      type: 'build.command_completed',
+      command: command.id,
+      status: stage.status,
+      exitCode: stage.exitCode,
+      sourceMutationCount: sourceMutations.length
+    });
+    if (stage.status !== 'passed') break;
+  }
+
+  const requiredBuild = stages.find(stage => stage.id === 'build');
+  const allChecksPassed = stages.length === plan.commands.length &&
+    stages.every(stage => stage.status === 'passed');
+  return {
+    schema: 'nyaninja/project-build-result/v1',
+    planDigest: plan.digest,
+    workspaceRevision,
+    packageName: plan.packageName,
+    status: allChecksPassed ? 'commands_passed'
+      : stages.some(stage => stage.status === 'failed') ? 'failed' : 'inconclusive',
+    buildCommandStatus: requiredBuild?.status ?? 'not_run',
+    stages,
+    artifactStatus: 'not_captured',
+    browserStatus: 'not_run',
+    gameplayStatus: 'not_run',
+    note: 'Command success is not an artifact, browser, gameplay or release proof.'
+  };
+}
