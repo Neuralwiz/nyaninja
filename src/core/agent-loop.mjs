@@ -18,7 +18,7 @@ async function withTimeout(task,timeoutMs,code,parentSignal=null) {
  try{return await Promise.race([work,timeout,aborted]);}
  finally{clearTimeout(timer);if(abortListener)parentSignal.removeEventListener('abort',abortListener);}
 }
-const RETRYABLE_MODEL_ERRORS=new Set(['MODEL_TIMEOUT','XAI_RATE_LIMITED','XAI_UPSTREAM_FAILED','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE']);
+const RETRYABLE_MODEL_ERRORS=new Set(['MODEL_TIMEOUT','XAI_RATE_LIMITED','XAI_UPSTREAM_FAILED','XAI_UPSTREAM_UNAVAILABLE','XAI_NETWORK_ERROR','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE']);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 export function memoryIdempotencyStore() {
  const rows=new Map();
@@ -70,17 +70,25 @@ export async function runAgent({
    } catch(error) {
     modelError=error;
     if(error?.message==='AGENT_ABORTED'||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=policy.maxModelRetries)break;
-    const delayMs=Math.min(1600,policy.retryBaseDelayMs*(2**attempt));
+    const exponentialDelay=Math.min(1600,policy.retryBaseDelayMs*(2**attempt));
+    const providerDelay=Number.isFinite(error?.retryAfterMs)?Math.max(0,Math.min(30000,error.retryAfterMs)):0;
+    const delayMs=Math.max(exponentialDelay,providerDelay);
     emit({type:'agent.model_retry',step,attempt:attempt+1,maxRetries:policy.maxModelRetries,delayMs,reason:error.message});
-    await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.message,delayMs}});
+    await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
     await wait(delayMs);
    }
   }
   if(modelError) {
    const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;
-   await record({kind:'model',name:'complete',status:cancelled?'cancelled':'failed',input:{step},output:{error:String(modelError?.message||modelError).slice(0,500)},startedAt:modelStartedAt});
-   emit({type:cancelled?'agent.cancelled':'agent.model_failed',step,reason:String(modelError?.message||modelError)});
-   return {status:cancelled?'cancelled':'failed',reason:cancelled?'OWNER_CANCELLED':'MODEL_CALL_FAILED',receipts:allReceipts,journal};
+   const rawCode=String(modelError?.code||modelError?.message||'MODEL_CALL_FAILED');
+   const failureCode=/^[A-Z0-9_:-]{1,120}$/.test(rawCode)?rawCode:'MODEL_CALL_FAILED';
+   await record({kind:'model',name:'complete',status:cancelled?'cancelled':'failed',input:{step},output:{
+    error:failureCode,providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
+    providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
+    requestId:typeof modelError?.requestId==='string'?modelError.requestId:null
+   },startedAt:modelStartedAt});
+   emit({type:cancelled?'agent.cancelled':'agent.model_failed',step,reason:failureCode});
+   return {status:cancelled?'cancelled':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
   await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid'},startedAt:modelStartedAt});
   emit({type:'agent.model_completed',step,responseKind:response?.kind||'invalid'});
