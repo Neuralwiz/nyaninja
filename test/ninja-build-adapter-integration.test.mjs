@@ -9,7 +9,8 @@ test('Ninja build adapter is connected to the existing NyaNinja chat Operator', 
   assert.match(source, /projectCoordinator\.getWorkspaceExecutionSnapshot\(\)/);
   assert.match(source, /executeCommand: async \(\{ command \}\) => executionAgent\.executeTerminal/);
   assert.match(source, /'terminal_exec', 'project_build', 'browser_execute'/);
-  assert.match(source, /does not install dependencies/);
+  assert.match(source, /installs declared project dependencies inside the isolated Linux container/);
+  assert.match(source, /npm install --no-save --package-lock=false --no-audit --no-fund/);
   assert.match(source, /captureBuildArtifacts\(/);
   assert.match(source, /content-addressed store/);
 });

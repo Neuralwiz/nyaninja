@@ -105,7 +105,20 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
   }
   if (typeof scripts.build !== 'string' || !scripts.build.trim()) fail('BUILD_BUILD_SCRIPT_MISSING');
 
-  const commands = [{ id: 'build', argv: ['npm', 'run', 'build'], required: true }];
+  const hasDependencies = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
+    .some(name => isRecord(manifest[name]) && Object.keys(manifest[name]).length > 0);
+  // Install only project-declared packages, inside the isolated project container.
+  // package-lock is not part of the current text workspace contract, so disable lockfile writes
+  // and record that resolution was manifest-based rather than reproducibly lockfile-pinned.
+  const dependencyInstall = hasDependencies ? {
+    id: 'install',
+    argv: ['npm', 'install', '--no-save', '--package-lock=false', '--no-audit', '--no-fund'],
+    required: true
+  } : null;
+  const commands = [
+    ...(dependencyInstall ? [dependencyInstall] : []),
+    { id: 'build', argv: ['npm', 'run', 'build'], required: true }
+  ];
   if (includeTests && typeof scripts.test === 'string' && scripts.test.trim()) {
     commands.push({ id: 'test', argv: ['npm', 'test'], required: false });
   }
@@ -123,6 +136,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
     packageManager: manifest.packageManager,
     workspaceFileCount: files.length,
     workspaceDigest,
+    dependencyInstallMode: hasDependencies ? 'manifest_only' : 'not_required',
     commands
   };
   return Object.freeze({
@@ -137,6 +151,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
 /** Convert only a validated fixed argv tuple into the terminal API's command string. */
 export function ninjaBuildCommand(argv) {
   const commands = new Map([
+    ['install', 'npm install --no-save --package-lock=false --no-audit --no-fund'],
     ['build', 'npm run build'],
     ['test', 'npm test'],
     ['typecheck', 'npm run typecheck']
@@ -154,7 +169,7 @@ export function classifyNinjaBuildFailure({ stdout = '', stderr = '', exitCode =
   const output = (String(stderr) + '\n' + String(stdout)).slice(-12000);
   const rules = [
     ['dependency_missing', /Cannot find module|ERR_MODULE_NOT_FOUND|Module not found|Could not resolve|command not found/i,
-      'A required package or executable is unavailable. Inspect the declared dependencies and lockfile; do not install packages without approval.'],
+      'Dependency resolution or an executable is unavailable. Inspect the install-stage output and declared package versions; keep installation project-local and inside the isolated runner.'],
     ['type_error', /TS\d{4}:|Type error:|typecheck failed|TypeScript error/i,
       'A type-check or TypeScript diagnostic was reported. Fix the cited source location and rerun the same checks.'],
     ['syntax_error', /SyntaxError:|Unexpected token|Unexpected end of input|ParseError/i,

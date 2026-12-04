@@ -33,6 +33,29 @@ test('Ninja build adapter creates a deterministic npm build, test and typecheck 
   ]);
 });
 
+test('build adapter installs declared dependencies inside the isolated runner before build', () => {
+  const project = files({
+    name: 'dependency-backed-rts',
+    dependencies: { vite: '^6.0.0', three: '^0.180.0' },
+    devDependencies: { typescript: '^5.0.0' },
+    scripts: { build: 'vite build' }
+  });
+  const plan = createNinjaBuildPlan({ files: project });
+  assert.equal(plan.dependencyInstallMode, 'manifest_only');
+  assert.deepEqual(plan.commands.map(item => item.id), ['install', 'build']);
+  assert.equal(ninjaBuildCommand(plan.commands[0].argv),
+    'npm install --no-save --package-lock=false --no-audit --no-fund');
+  assert.equal(ninjaBuildCommand(plan.commands[1].argv), 'npm run build');
+});
+
+test('build adapter skips dependency installation when the project declares no packages', () => {
+  const plan = createNinjaBuildPlan({
+    files: files({ scripts: { build: 'node scripts/build.mjs' } })
+  });
+  assert.equal(plan.dependencyInstallMode, 'not_required');
+  assert.deepEqual(plan.commands.map(item => item.id), ['build']);
+});
+
 test('build adapter omits optional checks when tests are not requested', () => {
   const plan = createNinjaBuildPlan({
     files: files({ scripts: { build: 'vite build', test: 'node --test' } }),
@@ -106,6 +129,34 @@ test('build execution binds each stage to the same snapshot and never overstates
   assert.equal(result.artifactStatus, 'not_captured');
   assert.equal(result.browserStatus, 'not_run');
   assert.equal(result.gameplayStatus, 'not_run');
+});
+
+test('build execution installs dependencies before build and stops when install fails', async () => {
+  const project = files({
+    dependencies: { vite: '^6.0.0' },
+    scripts: { build: 'vite build' }
+  });
+  const snapshotFiles = project.map((file, index) => ({
+    ...file, sha256: String(index + 1).repeat(64)
+  }));
+  const executed = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    executeCommand: async input => {
+      executed.push(input.command);
+      return {
+        success: input.command.startsWith('npm install'),
+        exitCode: input.command.startsWith('npm install') ? 1 : 0,
+        stderr: 'Could not resolve package vite',
+        workspaceExportComplete: true,
+        workspaceFiles: snapshotFiles
+      };
+    }
+  });
+  assert.deepEqual(executed, ['npm install --no-save --package-lock=false --no-audit --no-fund']);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.stages[0].id, 'install');
+  assert.equal(result.stages[0].failure.category, 'dependency_missing');
 });
 
 test('build execution stops on source mutation instead of silently accepting it', async () => {
