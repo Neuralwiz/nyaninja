@@ -233,6 +233,18 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
   });
 }
 
+/** Remote adapter to the same project's existing RepairCoordinator Durable Object. */
+export function createRemoteDurableObjectMissionTaskStore({ coordinator } = {}) {
+  for (const method of ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask']) {
+    if (typeof coordinator?.[method] !== 'function') fail('MISSION_TASK_COORDINATOR_INVALID');
+  }
+  return Object.freeze({
+    async getTaskStates(input) { return coordinator.getMissionTaskStates(input); },
+    async claimTask(input) { return coordinator.claimMissionTask(input); },
+    async settleTask(input) { return coordinator.settleMissionTask(input); }
+  });
+}
+
 /** In-memory contract adapter for deterministic tests and local simulations only. */
 export function createMemoryMissionTaskStore() {
   const rows = new Map();
