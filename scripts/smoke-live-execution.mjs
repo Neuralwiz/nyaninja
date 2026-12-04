@@ -153,7 +153,7 @@ try {
     method: "POST",
     headers: {
       "content-type": "application/json",
-      "origin",
+      origin,
       "x-nyaninja-project-key": projectKey
     },
     body: "{}",
