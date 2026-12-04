@@ -2710,6 +2710,19 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    if (parts.length === 5 && parts[3] === 'repair-sandbox' && parts[4] === 'probe' && request.method === 'POST') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      if (typeof env.NYANINJA_REPAIR_SANDBOX?.getByName !== 'function') {
+        return response(503, { ok: false, error: 'REPAIR_SANDBOX_NOT_CONFIGURED' });
+      }
+      const sandbox = env.NYANINJA_REPAIR_SANDBOX.getByName(projectId);
+      const result = await sandbox.probeIsolation();
+      return response(result?.status === 'verified' ? 200 : 503, {
+        ok: result?.status === 'verified',
+        sandbox: result
+      });
+    }
     if (parts.length >= 7 && parts[3] === 'artifacts' && request.method === 'GET') {
       let artifactPath;
       try { artifactPath = parts.slice(6).map(part => decodeURIComponent(part)).join('/'); }
@@ -2997,6 +3010,7 @@ export function publicRepairControlEnvironment(env) {
     VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
     NYANINJA_EXECUTION: env.NYANINJA_EXECUTION,
+    NYANINJA_REPAIR_SANDBOX: env.NYANINJA_REPAIR_SANDBOX,
     CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     XAI_API_KEY: env.XAI_API_KEY,
     RECEIPT_SIGNING_KEY_CONFIGURED: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY)
