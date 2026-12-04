@@ -74,6 +74,7 @@ export class RepairCoordinator extends DurableObject {
   appendMissionEvent(command) { return this.missionStore.append(command); }
   getMission(query) { return this.missionStore.getMission(query); }
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
+  listRecentMissions(query) { return this.missionStore.listRecentMissions(query); }
 
   listWorkspaceFiles() { return this.projectWorkspaceStore.listFiles(); }
   readWorkspaceFile(input) { return this.projectWorkspaceStore.readFile(input); }
