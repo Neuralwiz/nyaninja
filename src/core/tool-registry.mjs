@@ -1,7 +1,7 @@
 const NAME=/^[a-z][a-z0-9_]{1,63}$/;
 const RISKS=new Set(['read','write','external']);
 const APPROVAL_POLICIES=new Set(['never','policy','always']);
-const IDEMPOTENCY_MODES=new Set(['required','best_effort','none']);
+const IDEMPOTENCY_MODES=new Set(['required']);
 const TOKEN=/^[a-z][a-z0-9._:-]{1,95}$/;
 const FORBIDDEN_KEYS=new Set(['__proto__','prototype','constructor']);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
@@ -103,6 +103,8 @@ export class ToolRegistry {
   const idempotency=tool.idempotency??'required';
   const timeoutMs=tool.timeoutMs??null;
   const availability=tool.availability??true;
+  const inputSchema=deepFreeze(structuredClone(tool.inputSchema??{type:'object'}));
+  const outputSchema=tool.outputSchema?deepFreeze(structuredClone(tool.outputSchema)):null;
   if(!APPROVAL_POLICIES.has(approvalPolicy))throw new Error('TOOL_APPROVAL_POLICY_INVALID');
   if(!IDEMPOTENCY_MODES.has(idempotency))throw new Error('TOOL_IDEMPOTENCY_INVALID');
   if(timeoutMs!==null&&(!Number.isInteger(timeoutMs)||timeoutMs<100||timeoutMs>300000))throw new Error('TOOL_TIMEOUT_INVALID');
@@ -112,8 +114,8 @@ export class ToolRegistry {
    name:tool.name,version,description:tool.description.slice(0,24000),risk:tool.risk,
    capabilities:Object.freeze(capabilities),effects:Object.freeze(effects),
    approvalPolicy,idempotency,timeoutMs,availability,
-   inputSchema:tool.inputSchema||{type:'object'},
-   ...(tool.outputSchema?{outputSchema:tool.outputSchema}:{}),
+   inputSchema,
+   ...(outputSchema?{outputSchema}:{}),
    execute:tool.execute,
    ...(tool.toModelOutput?{toModelOutput:tool.toModelOutput}:{}),
    ...(tool.toReceiptOutput?{toReceiptOutput:tool.toReceiptOutput}:{})
@@ -125,7 +127,7 @@ export class ToolRegistry {
   const allowed=capabilities===null?null:new Set(stringList(capabilities,{field:'enabledCapabilities',max:128}));
   return [...this.#tools.values()]
    .filter(tool=>includeUnavailable||tool.availability)
-   .filter(tool=>allowed===null||tool.capabilities.every(capability=>allowed.has(capability)))
+   .filter(tool=>allowed===null||(tool.capabilities.length>0&&tool.capabilities.every(capability=>allowed.has(capability))))
    .map(({name,version,description,inputSchema,outputSchema,capabilities,effects,approvalPolicy,idempotency,timeoutMs})=>({
     name,version,description,inputSchema,...(outputSchema?{outputSchema}:{}),
     capabilities,effects,approvalPolicy,idempotency,...(timeoutMs?{timeoutMs}:{})
@@ -133,6 +135,7 @@ export class ToolRegistry {
  }
  names() { return [...this.#tools.keys()].sort(); }
 }
+function deepFreeze(value){if(value&&typeof value==='object'&&!Object.isFrozen(value)){for(const child of Object.values(value))deepFreeze(child);Object.freeze(value);}return value;}
 export function isPlainObject(value) {
  if(!value||typeof value!=='object'||Array.isArray(value)) return false;
  const prototype=Object.getPrototypeOf(value); return prototype===Object.prototype||prototype===null;

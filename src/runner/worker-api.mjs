@@ -1579,7 +1579,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
         'browser.inspect','browser.interact','browser.handoff',
         'game.match.create','game.match.read','game.match.stop'
       ];
-      if (executionAgent && capabilities.size > 0 && requiresAll([...capabilities].filter(value => executionCapabilities.includes(value)))) {
+      if (executionAgent && capabilities.size > 0 && [...capabilities].every(value => executionCapabilities.includes(value))) {
         return { allowed: true };
       }
       const workspaceCapabilities = ['workspace.read','workspace.write','workspace.history.read','workspace.delete'];

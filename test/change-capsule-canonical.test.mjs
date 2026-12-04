@@ -15,6 +15,8 @@ test('canonical JSON rejects values JSON serialization would silently omit or di
  }
  assert.throws(()=>canonicalJson({value:undefined}),/CHANGE_CAPSULE_CANONICAL_VALUE_INVALID/);
  assert.throws(()=>canonicalJson({[Symbol('hidden')]:true}),/CHANGE_CAPSULE_CANONICAL_SYMBOL_KEY/);
+ const hidden={};Object.defineProperty(hidden,'secret',{value:'not-digested',enumerable:false});
+ assert.throws(()=>canonicalJson(hidden),/CHANGE_CAPSULE_CANONICAL_ACCESSOR/);
 });
 test('capsule digest verifies canonical body and fails closed on tampering or malformed values',()=>{
  const capsule=createChangeCapsule(base());

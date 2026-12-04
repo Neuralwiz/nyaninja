@@ -19,8 +19,8 @@ export function canonicalJson(value) {
     try{
       if(Array.isArray(item)){
         if(Object.getOwnPropertySymbols(item).length)throw new Error('CHANGE_CAPSULE_CANONICAL_SYMBOL_KEY:'+path);
-        const keys=Object.keys(item);
-        if(keys.length!==item.length||keys.some((key,index)=>key!==String(index)))throw new Error('CHANGE_CAPSULE_CANONICAL_ARRAY_INVALID:'+path);
+        const keys=Reflect.ownKeys(item).filter(key=>key!=='length');
+        if(keys.some(key=>typeof key!=='string')||keys.length!==item.length||keys.some((key,index)=>key!==String(index)))throw new Error('CHANGE_CAPSULE_CANONICAL_ARRAY_INVALID:'+path);
         const values=[];
         for(let index=0;index<item.length;index++){
           const descriptor=Object.getOwnPropertyDescriptor(item,String(index));
@@ -32,8 +32,10 @@ export function canonicalJson(value) {
       const prototype=Object.getPrototypeOf(item);
       if(prototype!==Object.prototype&&prototype!==null)throw new Error('CHANGE_CAPSULE_CANONICAL_PROTOTYPE_INVALID:'+path);
       if(Object.getOwnPropertySymbols(item).length)throw new Error('CHANGE_CAPSULE_CANONICAL_SYMBOL_KEY:'+path);
+      const ownKeys=Reflect.ownKeys(item);
+      if(ownKeys.some(key=>typeof key!=='string'))throw new Error('CHANGE_CAPSULE_CANONICAL_SYMBOL_KEY:'+path);
       const fields=[];
-      for(const key of Object.keys(item).sort()){
+      for(const key of ownKeys.sort()){
         const descriptor=Object.getOwnPropertyDescriptor(item,key);
         if(!descriptor||!Object.hasOwn(descriptor,'value')||!descriptor.enumerable)throw new Error('CHANGE_CAPSULE_CANONICAL_ACCESSOR:'+path+'.'+key);
         fields.push(JSON.stringify(key)+':'+encode(descriptor.value,path+'.'+key));

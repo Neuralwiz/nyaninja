@@ -124,7 +124,7 @@ export async function runAgent({
    toolCalls++; if(toolCalls>policy.maxToolCalls)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
    const tool=registry.get(call?.name);
    emit({type:'agent.tool_started',step,name:String(call?.name||'unknown')});
-   const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&tool.capabilities.some(capability=>!toolCapabilities.includes(capability));
+   const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
     const receipt=await record({kind:'tool',name:String(call?.name||'unknown'),status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_NOT_AVAILABLE_OR_ARGUMENTS_INVALID'}});
     messages.push({role:'tool',name:String(call?.name||'unknown'),toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:String(call?.name||'unknown')}); continue;
@@ -210,13 +210,13 @@ export async function runAgent({
    const toolStartedAt=new Date(now()).toISOString();
    await idempotency.create(key,{
     status:'started',executionId,startedAt:toolStartedAt,
-    leaseExpiresAt:new Date(now()+policy.toolTimeoutMs+5000).toISOString(),
+    leaseExpiresAt:new Date(now()+Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs)+5000).toISOString(),
     tool:tool.name,arguments:call.arguments
    });
    const controller=new AbortController(); let timer,abortListener;
    if(signal?.aborted){await idempotency.update(key,{status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
-   const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('TOOL_TIMEOUT_UNKNOWN'));},policy.toolTimeoutMs);});
+   const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error('TOOL_TIMEOUT_UNKNOWN'));},Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs));});
    const aborted=signal?new Promise((_,reject)=>{
     abortListener=()=>{controller.abort();reject(new Error('AGENT_ABORTED'));};
     signal.addEventListener('abort',abortListener,{once:true});

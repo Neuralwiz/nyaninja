@@ -411,3 +411,41 @@ test('tool output schema mismatch becomes unknown and is never blindly re-execut
  assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'&&receipt.output.error==='TOOL_OUTPUT_SCHEMA_INVALID'));
  assert.ok(result.receipts.some(receipt=>receipt.output?.validation?.code==='TYPE_MISMATCH'));
 });
+
+
+test('explicit capability scope hides and blocks untagged or out-of-scope tools',async()=>{
+ let executions=0,turn=0,modelTools;
+ const registry=new ToolRegistry()
+  .register({name:'allowed_read',description:'Read',risk:'read',capabilities:['workspace.read'],execute:async()=>({ok:true})})
+  .register({name:'unscoped_read',description:'Legacy unscoped',risk:'read',execute:async()=>{executions++;return {ok:true};}});
+ const model={complete:async({tools})=>{
+  modelTools=tools;turn++;
+  return turn===1?{kind:'tool_calls',calls:[{name:'unscoped_read',arguments:{}}]}:{kind:'final',text:'Unscoped tool was blocked.'};
+ }};
+ const result=await runAgent({runId:'capability-scope',goal:'Read safely',model,registry,authorizeTool:allow,answerPolicy,toolCapabilities:['workspace.read']});
+ assert.deepEqual(modelTools.map(tool=>tool.name),['allowed_read']);
+ assert.equal(executions,0);
+ assert.ok(result.receipts.some(receipt=>receipt.status==='blocked'));
+});
+
+test('tool authorization receives the immutable declared capability and effect contract',async()=>{
+ let authorization;
+ const registry=new ToolRegistry().register({
+  name:'typed_reader',description:'Read typed data',risk:'read',version:'3.2.1',
+  capabilities:['workspace.read'],effects:['workspace.read'],timeoutMs:1000,
+  execute:async()=>({ok:true})
+ });
+ const model={complete:async({tools})=>tools.length
+  ? {kind:'tool_calls',calls:[{name:'typed_reader',arguments:{}}]}
+  : {kind:'final',text:'Read completed.'}};
+ const result=await runAgent({
+  runId:'tool-auth-metadata',goal:'Read typed data',model,registry,
+  authorizeTool:async({tool})=>{authorization=tool;return {allowed:true};},
+  answerPolicy
+ });
+ assert.equal(result.status,'completed');
+ assert.deepEqual(authorization.capabilities,['workspace.read']);
+ assert.deepEqual(authorization.effects,['workspace.read']);
+ assert.equal(authorization.version,'3.2.1');
+ assert.equal(authorization.timeoutMs,undefined);
+});
