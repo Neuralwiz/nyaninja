@@ -8,7 +8,8 @@ test('Ninja build adapter is connected to the existing NyaNinja chat Operator', 
   assert.match(source, /name: 'project_build'/);
   assert.match(source, /projectCoordinator\.getWorkspaceExecutionSnapshot\(\)/);
   assert.match(source, /executeCommand: async \(\{ command \}\) => executionAgent\.executeTerminal/);
-  assert.match(source, /const executionCapabilities = \[/);
+  assert.match(source, /const EXECUTION_TOOL_CAPABILITIES = Object\.freeze\(\[/);
+  assert.match(source, /const WORKSPACE_TOOL_CAPABILITIES = Object\.freeze\(\[/);
   assert.match(source, /'process.execute'/);
   assert.match(source, /'project.build'/);
   assert.match(source, /'browser.inspect'/);
