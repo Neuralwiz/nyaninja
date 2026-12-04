@@ -1778,7 +1778,7 @@ async function handleXaiChat(request, env) {
               send('reset', { reason: event.reason });
               const retryLabel = event.reason === 'MODEL_TIMEOUT' ? 'Grok tog för lång tid · försöker igen'
                 : event.reason === 'XAI_RATE_LIMITED' ? 'Grok är tillfälligt belastad · försöker igen'
-                : 'Modellanslutningen avbröts tillfälligt · försöker igen';
+                : 'Tillfälligt avbrott i modellanslutningen · försöker igen';
               send('status', { phase: 'model_retry', tone: 'warning', label: retryLabel + ' · försök ' + event.attempt + '/' + event.maxRetries, attempt: event.attempt, maxRetries: event.maxRetries });
             }
             else if (event.type === 'agent.run_budget_exhausted') send('status', {
@@ -1883,7 +1883,7 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'text_delta') send('delta', { text: event.text });
             else if (event.type === 'agent.tool_started') send('status', {
               phase: 'tool', tone: 'working', toolName: event.name, step: event.step,
-              label: event.name === 'search_web' ? 'Söker aktuell information på webben'
+              label: event.name === 'search_web' ? 'Söker på webben · aktuell information'
                 : event.name === 'terminal_exec' ? 'Arbetar i den isolerade Linux-miljön'
                 : event.name === 'project_build' ? 'Bygger och kontrollerar projektet'
                 : event.name === 'browser_execute' ? 'Öppnar projektet i Browser Run'

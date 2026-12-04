@@ -395,7 +395,8 @@ button:focus-visible, input:focus-visible {
 <div class="room-actions"><button class="ghost" data-command="show reality">Open reality inspector</button><button class="ghost" data-command="show game">Back to game</button></div></section>
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> READY</span></div><div class="chat-log" id="chatLog" aria-live="polite"></div><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja… or paste/drop a screenshot"><button class="send" type="submit">Run ↗</button></form></div></div>
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark"><i class="pulse"></i> READY</span></div><template id="agentActivityTemplate"><details class="agent-activity" open><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
+<div class="chat-log" id="chatLog" aria-live="polite"></div><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja… or paste/drop a screenshot"><button class="send" type="submit">Run ↗</button></form></div></div>
 <div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
 <script>
@@ -485,10 +486,14 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
  item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"YOU":"NYANINJA · GROK 4.7";
  if(streaming){
   const status=document.createElement("div");status.className="message-status";status.textContent="CONNECTING TO GROK";
-  const feed=document.createElement("details");feed.className="agent-activity";feed.open=true;
-  const summary=document.createElement("summary");summary.textContent="LIVE ENGINEERING · WAITING FOR EVENTS";
-  const list=document.createElement("ol");list.className="agent-activity-list";list.setAttribute("aria-live","polite");
-  feed.append(summary,list);item.append(speaker,status,feed);item._status=status;item._activityFeed=feed;item._activitySummary=summary;item._activityList=list;
+  const template=$("#agentActivityTemplate");
+  const feed=template?.content?.firstElementChild?.cloneNode(true)||document.createElement("details");
+  feed.classList.add("agent-activity");feed.open=true;
+  const summary=feed.querySelector("summary")||document.createElement("summary");
+  const list=feed.querySelector("ol")||document.createElement("ol");
+  list.classList.add("agent-activity-list");list.setAttribute("aria-live","polite");
+  if(!summary.parentNode)feed.append(summary,list);
+  item.append(speaker,status,feed);item._status=status;item._activityFeed=feed;item._activitySummary=summary;item._activityList=list;
  }else item.append(speaker);
  body.className="message-body";body.textContent=content;item.append(body);
  if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Screenshot attached to this message";item.append(preview);}
