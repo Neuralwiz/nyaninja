@@ -1855,7 +1855,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ]
     }] : [])
   ];
-  const result = await runtime.runAgent({
+  let result;
+  try {
+    result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
     toolCapabilities: [
@@ -1881,10 +1883,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     policy: chatAgentPolicy(),
     onEvent: emit, signal
   });
-  await flushAgentActivity();
-  await activityWriteTail;
-  if (activityPersistError) {
-    liveEmit({ type: 'mission.activity_persist_failed', reason: activityPersistError });
+  } finally {
+    await flushAgentActivity();
+    await activityWriteTail;
+    if (activityPersistError) {
+      liveEmit({ type: 'mission.activity_persist_failed', reason: activityPersistError });
+    }
   }
   if (activityDropped > 0) {
     liveEmit({ type: 'mission.activity_truncated', dropped: activityDropped });
