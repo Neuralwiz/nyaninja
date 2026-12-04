@@ -17,7 +17,9 @@ export async function createProjectNyaNinjaRuntime({
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const store = createRemoteDurableObjectJournalStore({ coordinator });
   const idempotency = createRemoteDurableObjectAgentIdempotencyStore({ coordinator });
-  const missionTaskStore = createRemoteDurableObjectMissionTaskStore({ coordinator });
+  const missionTaskStore = ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask'].every(method => typeof coordinator?.[method] === 'function')
+    ? createRemoteDurableObjectMissionTaskStore({ coordinator })
+    : null;
   const journal = new RunJournal({
     runId,
     store,
