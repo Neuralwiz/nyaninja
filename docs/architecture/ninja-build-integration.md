@@ -4,39 +4,52 @@
 
 NyaNinja reuses Ninja's build discipline, not Ninja's whole runtime or Operator. The existing NyaNinja Operator, project Durable Object, Mission, RunJournal, ToolRegistry, execution container and Browser Run remain authoritative.
 
-The first adapter is a deliberately narrow vertical slice:
+The adapter is a single vertical slice through that existing system:
 
-- Read the exact project execution snapshot from the existing project Durable Object.
-- Compile a deterministic plan from `package.json`; the project must explicitly declare `packageManager: npm@...` so the runner never guesses the package manager from a lockfile it cannot safely write.
-- Support only npm scripts exposed through fixed commands: `npm run build`, `npm test`, and `npm run typecheck`.
-- Execute each stage in the existing isolated NyaNinja Linux execution container.
+- Read the exact project execution snapshot from the project Durable Object.
+- Compile a deterministic plan from `package.json`; require an explicit `packageManager: npm@...` declaration.
+- If the manifest declares dependencies, devDependencies, optionalDependencies or peerDependencies, add a separate dependency-install stage before build. The fixed command is `npm install --no-save --package-lock=false --no-audit --no-fund`.
+- Run dependency installation and every build stage inside the project's isolated Linux execution container. No global packages are installed and Worker bindings or signing secrets are not exposed to package scripts.
+- Skip installation when the manifest declares no dependencies.
+- Run only fixed npm entry points: `npm run build`, `npm test` and `npm run typecheck`.
+- Stream the plan, each stage's start/completion, workspace integrity, artifact capture, signed preview and Browser Run outcome into the same chat turn.
 - Bind the result to the workspace revision and deterministic plan digest.
 - Compare the exported source workspace with the original snapshot; source mutations make the result inconclusive and stop the plan.
-- Preserve build, test and typecheck outcomes separately.
-- Classify common compiler, dependency, syntax, test and configuration failures while keeping uncertain failures explicitly unknown; separate command outcome from workspace-export integrity.
-- Capture only runtime output under `dist/` or `build/` after all required build stages pass; validate each file's size and SHA-256 before storing it under a content-addressed key in the project-scoped execution Durable Object.\n- Bind the immutable artifact manifest to the exact workspace revision and plan digest; retain only the latest three manifests per project (100 files, 2 MiB per file, 8 MiB total per build).\n- The project execution Durable Object issues a 15-minute HMAC-signed read capability for `dist/index.html` or `build/index.html` and validates it again on every file read; the Worker serves only files listed in that manifest. The signing key never enters the public Worker API environment or the model context.\n- When an HTML entrypoint exists, `project_build` automatically opens that exact signed artifact in the persistent Browser Run and returns screenshot, DOM, canvas/image and page/console/resource-error observations to the same agent turn. The model can use those observations for the next edit/build iteration. This is render inspection only; gameplay verification remains a separate gate.
+- Preserve command outcome and workspace-export integrity separately. Failed, unknown and inconclusive stages are never promoted to green.
+- Classify common compiler, dependency, syntax, test and configuration failures while keeping uncertain failures explicitly unknown.
+- Capture only runtime output under `dist/` or `build/` after all required stages pass; validate each file's size and SHA-256 before storing it under a content-addressed key in the project-scoped execution Durable Object.
+- Bind the immutable artifact manifest to the exact workspace revision and plan digest; retain only the latest three manifests per project (100 files, 2 MiB per file, 8 MiB per build).
+- The project execution Durable Object issues a 15-minute HMAC-signed read capability for `dist/index.html` or `build/index.html` and validates it again on every file read. The signing key never enters the public Worker API environment or model context.
+- When an HTML entrypoint exists, `project_build` automatically opens that exact signed artifact in the persistent Browser Run and returns screenshot, DOM, canvas/image and page/console/resource-error observations to the same agent turn. The model can use those observations for the next edit/build iteration. This is render inspection only; gameplay verification remains a separate gate.
+
+## Dependency-resolution boundary
+
+Project lockfiles remain protected by the workspace write policy and are not imported as writable build inputs. Therefore the current install stage is explicitly `manifest_only`: npm resolves the versions allowed by the package manifest without reading or writing a lockfile. This makes ordinary dependency-backed projects buildable, but it is **not** a reproducible lockfile-pinned install.
+
+The install command is fixed, project-local and bounded by the existing isolated-container timeout. Package lifecycle scripts are untrusted project code; they run only inside that container. A failed install stops the plan before build. The agent receives a bounded, redacted diagnostic so it can inspect the cause and choose a different recovery path without exposing tokens or credentials.
 
 ## What is reused from Ninja
 
 Ninja's `src/build-filewise.mjs`, `src/build-file-waves.mjs`, `src/coding-agent-context.mjs` and `src/coding-agent-loop.mjs` establish useful practices: inspect real source context, declare a bounded file plan, respect dependency order, apply targeted changes, and use actual command/browser feedback for repair.
 
-NyaNinja does not import these modules directly. They depend on Ninja's Operator, Cloudflare bindings, game-build pipeline and receipt model. Copying them verbatim would create a second build/repair authority. The first NyaNinja adapter translates the build boundary into NyaNinja's snapshot, ToolRegistry and isolated execution-container contracts.
+NyaNinja does not import these modules directly. They depend on Ninja's Operator, Cloudflare bindings, game-build pipeline and receipt model. Copying them verbatim would create a second build/repair authority. The NyaNinja adapter translates the build boundary into NyaNinja's snapshot, ToolRegistry and isolated execution-container contracts.
 
 ## Why NinjaBuild is not the cloud build backend
 
-`Neuralwiz/ninjabuild` is a local Windows development console. Its own architecture states that it is not Ninja's cloud Operator, not Browser Run, and not a game-test or deployment system. Its documented cloud device bridge currently reports `taskPolling:false` and `taskExecution:false`. It is useful as a source of local terminal UX and workflow ideas, but it is not the production execution engine for NyaNinja.
+`Neuralwiz/ninjabuild` is a local Windows development console. Its own architecture states that it is not Ninja's cloud Operator, not Browser Run, and not a game-test or deployment system. It is useful as a source of local terminal UX and workflow ideas, but it is not the production execution engine for NyaNinja.
 
 ## Current limitations
 
-- The adapter does not install dependencies. Missing packages must be handled as an explicit follow-up, not by silently introducing network access.
-- Only npm projects with a `build` script and an explicit npm `packageManager` declaration are supported. Dependency lockfiles remain protected by the project write policy and are not used as writable workspace inputs. pnpm, yarn and bun are rejected.
-- Project lifecycle scripts are untrusted code and run only inside the isolated execution container. They are not run in the Worker.
-- The initial artifact store captures only bounded `dist/` and `build/` runtime output; it is not a general asset vault and does not yet support uploads or arbitrary directories.\n- Artifact preview capabilities are short-lived read-only URLs. Authenticated project ownership and user-controlled sharing policy remain separate work; do not treat an unguessable project ID as authorization.
+- Only npm projects with a `build` script and an explicit npm `packageManager` declaration are supported. Dependency installation is manifest-based, not lockfile-pinned. pnpm, yarn and bun are rejected.
+- The current workspace contract protects dependency lockfiles; lockfile-aware reproducible installation remains future work.
+- Project lifecycle scripts are untrusted code and run only inside the isolated execution container, never in the Worker.
+- The artifact store captures bounded `dist/` and `build/` runtime output; it is not yet a general asset vault and does not support arbitrary project directories.
+- Artifact preview capabilities are short-lived read-only URLs. Authenticated project ownership and user-controlled sharing policy remain separate work; do not treat an unguessable project ID as authorization.
 - A successful command is not proof of a working app or game. The signed artifact preview makes the exact compiled output available to Browser Run; the Operator must inspect that artifact and feed concrete DOM, screenshot and runtime diagnostics into the next repair iteration. Gameplay tests and independent verification remain separate gates.
 - The Runner Bridge / standalone Bubblewrap runner is still a separate control-plane path and is not claimed to be provisioned by this adapter.
 
 ## Acceptance
 
-The adapter's tests cover deterministic plan digests, fixed command allowlisting, unsupported package managers, build/test/typecheck stage order, workspace mutation detection, preservation of unknown outcomes when workspace export is incomplete, and validation of bounded content-addressed build output. Worker tests cover signed artifact preview URLs and rejection of tampered capabilities.
+Unit tests cover deterministic plan digests, fixed command allowlisting, dependency-install ordering and failure behavior, unsupported package managers, build/test/typecheck stage order, workspace mutation detection, preservation of unknown outcomes when workspace export is incomplete, and validation of bounded content-addressed build output. Worker tests cover streamed stage states, signed artifact preview URLs and rejection of tampered capabilities.
 
-A release still requires the repository's complete test suite and a real project run. No production deployment or StarCraft-like game build is implied by unit tests alone.
+A release still requires the repository's complete test suite and a real production project run. A Browser Run render is not gameplay proof. No StarCraft-like game build, gameplay verification or publication is implied by unit tests alone.
