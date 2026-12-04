@@ -1530,9 +1530,10 @@ test('Mission Library lists only bounded owner-scoped Mission projections', asyn
   const noAccess = await handleRepairControlRequest(new Request('https://repair.example' + path, { method: 'GET' }), libraryEnv);
   assert.equal(noAccess.status, 401);
 
-  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path + '?limit=30', {
+  const libraryResponse = await handleRepairControlRequest(new Request('https://repair.example' + path + '?limit=30', {
     method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey }
-  }), libraryEnv));
+  }), libraryEnv);
+  const result = await parsed(libraryResponse);
   assert.equal(result.status, 200);
   assert.deepEqual(result.body.missions, [
     {
@@ -1550,7 +1551,7 @@ test('Mission Library lists only bounded owner-scoped Mission projections', asyn
   ]);
   assert.equal('secretPayload' in result.body.missions[0], false);
   assert.equal(result.body.backfillComplete, false);
-  assert.equal(result.headers.get('cache-control'), 'no-store');
+  assert.equal(libraryResponse.headers.get('cache-control'), 'no-store');
   assert.ok(calls.some(([name, query]) => name === 'listRecentMissions' && query.projectId === previewProjectId && query.limit === 30));
 
   const invalidLimit = await handleRepairControlRequest(new Request('https://repair.example' + path + '?limit=31', {

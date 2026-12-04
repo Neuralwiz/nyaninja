@@ -55,5 +55,5 @@ test("Studio exposes an owner-scoped Mission Library and an explicit new-session
   assert.match(html, /function openSavedMission/);
   assert.match(html, /function startNewMission/);
   assert.match(html, /Återuppta körning/);
-  assert.match(html, /projectminne följer med automatiskt/);
+  assert.match(html, /projektminnet följer med automatiskt/);
 });
