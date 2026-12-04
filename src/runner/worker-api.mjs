@@ -214,6 +214,37 @@ export function buildArtifactStreamEvents(event) {
           : event.status === 'not_captured' ? 'Byggningen saknade fångstbara dist-/build-filer'
           : 'Artifact-fångsten är ofullständig',
         { artifactStatus: event.status, artifactDigest: event.artifactDigest ?? null })];
+    case 'build.artifact_preview_completed':
+      return [status('artifact_preview_completed',
+        event.status === 'available' ? 'success' : 'warning',
+        event.status === 'available' ? 'Signerad preview till kompilerad artifact skapad'
+          : 'Signerad preview kunde inte skapas',
+        {
+          artifactPreviewStatus: event.status,
+          artifactPreviewReason: event.reason ?? null,
+          entrypoint: event.entrypoint ?? null,
+          filePaths: Array.isArray(event.filePaths) ? event.filePaths.slice(0, 10) : []
+        })];
+    case 'build.project_build_completed': {
+      const complete = event.buildStatus === 'commands_passed' &&
+        event.workspaceIntegrityStatus === 'verified' &&
+        event.artifactStatus === 'captured' &&
+        event.artifactPreviewStatus === 'available' &&
+        event.browserStatus === 'inspected';
+      const tone = complete ? 'success'
+        : event.buildStatus === 'failed' || event.browserStatus === 'failed' ? 'error' : 'warning';
+      return [status('project_build_completed', tone,
+        complete ? 'Build → artifact → Browser Run inspekterad'
+          : 'Projektbyggningen avslutades med ofullständiga verifieringssteg',
+        {
+          buildStatus: event.buildStatus ?? 'unknown',
+          workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
+          artifactStatus: event.artifactStatus ?? 'unknown',
+          artifactPreviewStatus: event.artifactPreviewStatus ?? 'unavailable',
+          browserStatus: event.browserStatus ?? 'not_run',
+          artifactDigest: event.artifactDigest ?? null
+        })];
+    }
     case 'build.browser_started':
       return [status('browser_started', 'working', 'Öppnar exakt kompilerad version i Browser Run',
         { artifactDigest: event.artifactDigest ?? null })];
@@ -913,6 +944,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             capability: artifactCapability
           })
           : null;
+        const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
+          file.path === 'dist/index.html' || file.path === 'build/index.html'
+        ) === true;
+        const artifactPreviewReason = artifactPreview ? null
+          : artifactCapture.status === 'captured'
+            ? hasHtmlEntrypoint ? 'BUILD_ARTIFACT_CAPABILITY_UNAVAILABLE' : 'BUILD_HTML_ENTRYPOINT_MISSING'
+            : artifactCapture.reason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE';
+        emit({
+          type: 'build.artifact_preview_completed',
+          status: artifactPreview ? 'available' : 'unavailable',
+          reason: artifactPreviewReason,
+          entrypoint: artifactPreview?.entrypoint ?? null,
+          filePaths: artifactCapture.manifest?.files?.map(file => file.path).slice(0, 10) ?? [],
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
+        });
         let browserRun = null;
         let browserEvidence = {
           status: 'not_run',
@@ -952,9 +998,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             screenshot: browserRun?.result?.screenshot ?? null
           });
         }
-        const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
-          file.path === 'dist/index.html' || file.path === 'build/index.html'
-        ) === true;
+        emit({
+          type: 'build.project_build_completed',
+          buildStatus: result.status,
+          workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown',
+          artifactStatus: artifactCapture.status,
+          artifactPreviewStatus: artifactPreview ? 'available' : 'unavailable',
+          browserStatus: browserEvidence.status,
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
+        });
         return {
           ...result,
           artifactStatus: artifactCapture.status,
@@ -964,9 +1016,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             ? { status: 'available', kind: 'content_addressed_build_artifact', ...artifactPreview }
             : {
               status: 'unavailable',
-              reason: artifactCapture.status === 'captured'
-                ? hasHtmlEntrypoint ? 'BUILD_ARTIFACT_CAPABILITY_UNAVAILABLE' : 'BUILD_HTML_ENTRYPOINT_MISSING'
-                : artifactCapture.reason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE'
+              reason: artifactPreviewReason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE'
             },
           browserStatus: browserEvidence.status,
           browserEvidence,
@@ -1675,7 +1725,14 @@ async function handleXaiChat(request, env) {
               }
               for (const source of event.output?.sources ?? []) if (source?.url && !sources.some(item => item.url === source.url)) sources.push(source);
               send('sources', { sources: sources.slice(0, 8) });
-            } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', { phase: 'tool_issue', tone: 'error', label: 'Verktyget stoppades eller misslyckades' });
+            } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', {
+              phase: 'tool_issue', tone: 'error',
+              label: (event.type === 'agent.tool_blocked' ? 'Verktyget stoppades' : 'Verktyget misslyckades') +
+                (event.name ? ' · ' + String(event.name).slice(0, 60) : '') +
+                (event.reason ? ' · ' + String(event.reason).slice(0, 80) : ''),
+              toolName: event.name ?? null,
+              errorCode: event.reason ?? null
+            });
             else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'success', label: 'Svar klart' });
           }
         });
