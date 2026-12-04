@@ -198,17 +198,17 @@ export function deriveTaskReadiness(compiledPlan, taskStates = {}) {
   const known = new Set(compiledPlan.tasks.map(task => task.id));
   for (const [id, state] of Object.entries(taskStates)) {
     if (!known.has(id)) fail('MISSION_TASK_STATE_UNKNOWN');
-    if (!isRecord(state) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked'].includes(state.status)) fail('MISSION_TASK_STATE_INVALID');
+    if (!isRecord(state) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(state.status)) fail('MISSION_TASK_STATE_INVALID');
     if (state.verification !== undefined && (!isRecord(state.verification) || !['passed', 'failed', 'not_run'].includes(state.verification.status))) fail('MISSION_TASK_VERIFICATION_STATE_INVALID');
   }
-  const terminalFailure = new Set(['failed', 'cancelled', 'blocked']);
+  const terminalFailure = new Set(['failed', 'cancelled', 'blocked', 'unknown']);
   return compiledPlan.tasks.map(task => {
     const observed = taskStates[task.id] ?? { status: 'pending' };
-    if (!isRecord(observed) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked'].includes(observed.status)) {
+    if (!isRecord(observed) || !['pending', 'running', 'completed', 'failed', 'cancelled', 'blocked', 'unknown'].includes(observed.status)) {
       fail('MISSION_TASK_STATE_INVALID');
     }
     if (observed.status === 'running') return { taskId: task.id, status: 'running', reason: null };
-    if (observed.status === 'failed' || observed.status === 'cancelled' || observed.status === 'blocked') {
+    if (observed.status === 'failed' || observed.status === 'cancelled' || observed.status === 'blocked' || observed.status === 'unknown') {
       return { taskId: task.id, status: observed.status, reason: observed.reason ?? null };
     }
     if (observed.status === 'completed') {
