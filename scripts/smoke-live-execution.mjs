@@ -63,7 +63,16 @@ async function runChat(message, turnId) {
       summary.statuses.push(payload);
       if (payload.phase === "terminal_completed" && payload.tone === "success") summary.terminalCompleted++;
       if (payload.phase === "workspace_synced") summary.workspaceSynced.push(payload);
-      if (payload.phase === "browser_completed" && payload.tone === "success") summary.browserCompleted = true;
+      if (payload.phase === "build_started") summary.buildStarted = true;
+      if (payload.phase === "artifact_capture_completed") {
+        summary.artifactCaptureStatus = payload.artifactStatus ?? null;
+        summary.artifactDigest = payload.artifactDigest ?? summary.artifactDigest;
+      }
+      if (payload.phase === "browser_completed") {
+        summary.browserStatus = payload.browserStatus ?? null;
+        summary.artifactDigest = payload.artifactDigest ?? summary.artifactDigest;
+        if (payload.browserStatus === "inspected" && payload.tone === "success") summary.browserCompleted = true;
+      }
     }
     if (eventName === "terminal_output") summary.terminalOutputs.push(payload);
     if (eventName === "screenshot") {
