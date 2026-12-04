@@ -980,8 +980,9 @@ function chatAgentActivityFromEvent(event) {
     case 'execution.browser_completed': label = 'Browser Run-inspektionen avslutad'; tone = event.status === 'inspected' ? 'success' : 'warning'; break;
     case 'browser.handoff': label = 'Webbagenten tog över webbläsarsessionen'; break;
     case 'project.memory_loaded':
-      label = 'Projektminne laddat · ' + String(Number.isSafeInteger(event.missionCount) ? event.missionCount : 0) + ' tidigare projekt-sessioner';
-      tone = 'success';
+      label = 'Projektminne laddat · ' + String(Number.isSafeInteger(event.missionCount) ? event.missionCount : 0) + ' tidigare projekt-sessioner' +
+        (event.backfillComplete === false ? ' · historikindex fylls fortfarande på' : '');
+      tone = event.backfillComplete === false ? 'warning' : 'success';
       break;
     case 'project.memory_unavailable':
       label = 'Tidigare projektminne kunde inte hämtas'; tone = 'warning'; break;
@@ -2207,7 +2208,7 @@ async function handleXaiChat(request, env) {
           requestUrl: request.url,
           emit: event => {
             if (event.type === 'project.memory_loaded') send('status', {
-              phase: 'project_memory', tone: 'success',
+              phase: 'project_memory', tone: event.backfillComplete === false ? 'warning' : 'success',
               label: 'Projektminne laddat · ' + (event.missionCount || 0) + ' tidigare sessioner · ' +
                 (event.messageCount || 0) + ' meddelanden' +
                 (event.backfillComplete === false ? ' · historikindex fylls fortfarande på' : ''),
