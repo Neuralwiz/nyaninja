@@ -1042,6 +1042,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let activityPersistedCount = 0;
   let activityDropped = 0;
   let activityPersistError = null;
+  let activityCaptureOpen = true;
   const activityBuffer = [];
   let activityWriteTail = Promise.resolve();
   const flushAgentActivity = () => {
@@ -1075,6 +1076,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
   const emit = event => {
     try { liveEmit(event); } catch {}
+    if (!activityCaptureOpen) return;
     const activity = chatAgentActivityFromEvent(event);
     if (!activity || !projectCoordinator || !missionId || !missionRunStarted) return;
     if (activityPersistError || activityIndex >= MAX_CHAT_AGENT_ACTIVITY) {
@@ -1889,6 +1891,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (activityPersistError) {
       liveEmit({ type: 'mission.activity_persist_failed', reason: activityPersistError });
     }
+    activityCaptureOpen = false;
   }
   if (activityDropped > 0) {
     liveEmit({ type: 'mission.activity_truncated', dropped: activityDropped });
