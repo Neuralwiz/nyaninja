@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
@@ -16,11 +16,38 @@ const WORKSPACE_SYNC_PATHS_KEY = "nyaninja:terminal:workspace-paths:v1";
 const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
 const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
 const MAX_BUILD_ARTIFACT_TRANSFER_BYTES = 12 * 1024 * 1024;
+const BUILD_ARTIFACT_TOKEN_TTL_MS = 15 * 60 * 1000;
 const MAX_WORKSPACE_BYTES = 4 * 1024 * 1024;
 const MAX_WORKSPACE_FILES = 300;
 const MAX_WORKSPACE_FILE_BYTES = 256 * 1024;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
+
+function artifactCapabilityPayload(token, secret, projectId, executionNamespaceId, artifactDigest, now = Date.now()) {
+  if (typeof token !== "string" || token.length > 1200 ||
+      typeof secret !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(secret)) return null;
+  const [encoded, signature, extra] = token.split(".");
+  if (!encoded || !signature || extra !== undefined) return null;
+  let payload;
+  try { payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")); }
+  catch { return null; }
+  let key;
+  try { key = Buffer.from(secret, "base64"); }
+  catch { return null; }
+  if (key.length !== 32) return null;
+  const expected = createHmac("sha256", key).update(encoded).digest();
+  let actual;
+  try { actual = Buffer.from(signature, "base64url"); }
+  catch { return null; }
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected) ||
+      payload?.v !== 1 || payload.projectId !== projectId ||
+      payload.executionNamespaceId !== executionNamespaceId ||
+      payload.artifactDigest !== artifactDigest ||
+      !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= now ||
+      payload.expiresAt > now + BUILD_ARTIFACT_TOKEN_TTL_MS + 30_000) return null;
+  return payload;
+}
+
 
 const SYNC_WORKSPACE_SCRIPT = [
   "import hashlib, json, pathlib, sys",
@@ -423,7 +450,28 @@ export class NyaNinjaExecutionAgent extends Agent {
     return await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest) ?? null;
   }
 
-  async getBuildArtifactFile({ artifactDigest, path } = {}) {
+  async createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest } = {}) {
+    if (typeof projectId !== "string" || !/^[a-f0-9]{32}$/.test(projectId) ||
+        typeof executionNamespaceId !== "string" || !/^exec-[a-f0-9]{64}$/.test(executionNamespaceId)) {
+      throw new Error("BUILD_ARTIFACT_BINDING_INVALID");
+    }
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest });
+    if (!manifest) return null;
+    const secret = this.env.RUNNER_RECEIPT_SIGNING_KEY;
+    if (typeof secret !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(secret) ||
+        Buffer.from(secret, "base64").length !== 32) throw new Error("BUILD_ARTIFACT_SIGNING_KEY_INVALID");
+    const expiresAt = Date.now() + BUILD_ARTIFACT_TOKEN_TTL_MS;
+    const payload = { v: 1, projectId, executionNamespaceId, artifactDigest, expiresAt };
+    const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const signature = createHmac("sha256", Buffer.from(secret, "base64")).update(encoded).digest("base64url");
+    return { token: encoded + "." + signature, expiresAt };
+  }
+
+  async getBuildArtifactFile({ artifactDigest, path, projectId, executionNamespaceId, token } = {}) {
+    const payload = artifactCapabilityPayload(
+      token, this.env.RUNNER_RECEIPT_SIGNING_KEY, projectId, executionNamespaceId, artifactDigest
+    );
+    if (!payload) throw new Error("BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED");
     const manifest = await this.getBuildArtifactManifest({ artifactDigest });
     if (!manifest || typeof path !== "string") return null;
     const entry = manifest.files.find(file => file.path === path);
