@@ -447,5 +447,5 @@ test('tool authorization receives the immutable declared capability and effect c
  assert.deepEqual(authorization.capabilities,['workspace.read']);
  assert.deepEqual(authorization.effects,['workspace.read']);
  assert.equal(authorization.version,'3.2.1');
- assert.equal(authorization.timeoutMs,undefined);
+ assert.equal(authorization.timeoutMs,1000);
 });

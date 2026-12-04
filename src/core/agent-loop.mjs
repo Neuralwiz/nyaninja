@@ -195,7 +195,7 @@ export async function runAgent({
     emit({type:'agent.tool_reused',name:tool.name,status:receipt.status,replayedOutput:prior.status==='completed'&&prior.output!==undefined});
     continue;
    }
-   let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency},arguments:call.arguments});}
+   let decision; try{decision=await authorizeTool({runId,step,tool:{name:tool.name,version:tool.version,risk:tool.risk,capabilities:tool.capabilities,effects:tool.effects,approvalPolicy:tool.approvalPolicy,idempotency:tool.idempotency,timeoutMs:tool.timeoutMs},arguments:call.arguments});}
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
    if(!decision?.allowed||tool.risk==='external'||tool.approvalPolicy==='always'||decision?.requiresApproval) {
     const status=decision?.allowed?'awaiting_approval':'blocked';
