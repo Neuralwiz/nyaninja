@@ -944,6 +944,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             capability: artifactCapability
           })
           : null;
+        const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
+          file.path === 'dist/index.html' || file.path === 'build/index.html'
+        ) === true;
+        const artifactPreviewReason = artifactPreview ? null
+          : artifactCapture.status === 'captured'
+            ? hasHtmlEntrypoint ? 'BUILD_ARTIFACT_CAPABILITY_UNAVAILABLE' : 'BUILD_HTML_ENTRYPOINT_MISSING'
+            : artifactCapture.reason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE';
+        emit({
+          type: 'build.artifact_preview_completed',
+          status: artifactPreview ? 'available' : 'unavailable',
+          reason: artifactPreviewReason,
+          entrypoint: artifactPreview?.entrypoint ?? null,
+          filePaths: artifactCapture.manifest?.files?.map(file => file.path).slice(0, 10) ?? [],
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
+        });
         let browserRun = null;
         let browserEvidence = {
           status: 'not_run',
@@ -983,9 +998,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             screenshot: browserRun?.result?.screenshot ?? null
           });
         }
-        const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
-          file.path === 'dist/index.html' || file.path === 'build/index.html'
-        ) === true;
+        emit({
+          type: 'build.project_build_completed',
+          buildStatus: result.status,
+          workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown',
+          artifactStatus: artifactCapture.status,
+          artifactPreviewStatus: artifactPreview ? 'available' : 'unavailable',
+          browserStatus: browserEvidence.status,
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
+        });
         return {
           ...result,
           artifactStatus: artifactCapture.status,
@@ -995,9 +1016,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
             ? { status: 'available', kind: 'content_addressed_build_artifact', ...artifactPreview }
             : {
               status: 'unavailable',
-              reason: artifactCapture.status === 'captured'
-                ? hasHtmlEntrypoint ? 'BUILD_ARTIFACT_CAPABILITY_UNAVAILABLE' : 'BUILD_HTML_ENTRYPOINT_MISSING'
-                : artifactCapture.reason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE'
+              reason: artifactPreviewReason ?? 'BUILD_ARTIFACT_NOT_AVAILABLE'
             },
           browserStatus: browserEvidence.status,
           browserEvidence,
