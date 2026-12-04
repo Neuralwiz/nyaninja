@@ -1,0 +1,279 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+import { deriveTaskReadiness, selectReadyTasks, verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+
+const digest = value => createHash('sha256').update(value).digest('hex');
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const clone = value => structuredClone(value);
+const fail = code => { throw new Error(code); };
+const MAX_RESULT_BYTES = 64 * 1024;
+
+function boundedRecord(value, code) {
+  if (!isRecord(value) || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) fail(code);
+  let encoded;
+  try { encoded = canonicalJson(value); } catch { fail(code); }
+  if (new TextEncoder().encode(encoded).byteLength > MAX_RESULT_BYTES) fail('MISSION_TASK_RESULT_TOO_LARGE');
+  return JSON.parse(encoded);
+}
+
+function validateStore(store) {
+  for (const method of ['getTaskStates', 'claimTask', 'settleTask']) {
+    if (typeof store?.[method] !== 'function') fail('MISSION_TASK_STORE_INVALID');
+  }
+}
+
+/**
+ * Execute a compiled mission DAG through an atomic task-store adapter.
+ * A task becomes a dependency only after its result is independently verified.
+ * Ambiguous executor outcomes are persisted as unknown and are never replayed.
+ */
+export async function runMissionTaskGraph({
+  compiledPlan, store, executeTask, verifyTask, signal = null, onEvent = null,
+  authorizeTask, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
+  leaseGraceMs = 15_000, ownerId = 'operator'
+} = {}) {
+  if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_COMPILED_PLAN_INVALID');
+  validateStore(store);
+  if (typeof executeTask !== 'function' || typeof verifyTask !== 'function' || typeof authorizeTask !== 'function') fail('MISSION_TASK_ADAPTERS_REQUIRED');
+  if (!Number.isSafeInteger(maxRunMs) || maxRunMs < 1 || maxRunMs > 60 * 60_000 ||
+      !Number.isSafeInteger(taskTimeoutMs) || taskTimeoutMs < 1 || taskTimeoutMs > 15 * 60_000 ||
+      !Number.isSafeInteger(leaseGraceMs) || leaseGraceMs < 1 || leaseGraceMs > 120_000 ||
+      typeof ownerId !== 'string' || !ownerId.trim() || ownerId.length > 160) fail('MISSION_TASK_POLICY_INVALID');
+
+  const startedAt = now();
+  const emit = event => { try { onEvent?.({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest, ...event }); } catch {} };
+  const remaining = () => Math.max(0, maxRunMs - (now() - startedAt));
+  let states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
+  if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
+
+  while (true) {
+    if (signal?.aborted) return { status: 'cancelled', reason: 'OWNER_CANCELLED', taskStates: states };
+    if (remaining() <= 0) return { status: 'blocked', reason: 'MISSION_RUN_BUDGET_EXHAUSTED', taskStates: states };
+
+    const readiness = deriveTaskReadiness(compiledPlan, states);
+    const unverified = readiness.find(item => item.status === 'needs_verification');
+    if (unverified) return { status: 'needs_verification', reason: unverified.reason, taskStates: states, readiness };
+    const terminalProblem = readiness.find(item => ['failed', 'cancelled', 'blocked', 'verification_failed', 'unknown'].includes(item.status));
+    if (terminalProblem) return { status: terminalProblem.status === 'unknown' ? 'unknown' : 'blocked', reason: terminalProblem.reason || terminalProblem.status, taskStates: states, readiness };
+    if (readiness.every(item => item.status === 'verified')) return { status: 'completed', taskStates: states, readiness };
+
+    const ready = selectReadyTasks(compiledPlan, states, 0);
+    if (!ready.length) {
+      if (readiness.some(item => item.status === 'running')) return { status: 'in_progress', reason: 'TASKS_OWNED_BY_ACTIVE_WORKER', taskStates: states, readiness };
+      return { status: 'blocked', reason: 'MISSION_TASK_GRAPH_STALLED', taskStates: states, readiness };
+    }
+
+    emit({ type: 'mission.tasks_ready', taskIds: ready });
+    const outcomes = await Promise.all(ready.map(async taskId => {
+      const task = compiledPlan.tasks.find(item => item.id === taskId);
+      const claimId = randomUUID();
+      let authorization;
+      try { authorization = await authorizeTask({ task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest }); }
+      catch { authorization = { allowed: false, reason: 'TASK_AUTHORIZATION_UNAVAILABLE' }; }
+      if (!authorization?.allowed || (task.requiresApproval && authorization.approved !== true)) {
+        const reason = task.requiresApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
+        emit({ type: 'mission.task_authorization_blocked', taskId, reason });
+        return { taskId, claimed: false, status: task.requiresApproval ? 'awaiting_approval' : 'blocked', reason };
+      }
+      const claim = await store.claimTask({
+        missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+        planDigest: compiledPlan.planDigest, taskId, claimId, ownerId, maxParallelism: compiledPlan.maxParallelism,
+        leaseExpiresAt: new Date(now() + taskTimeoutMs + leaseGraceMs).toISOString(), now: now()
+      });
+      if (!claim?.claimed) {
+        emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE' });
+        return { taskId, claimed: false };
+      }
+      emit({ type: 'mission.task_started', taskId, claimId });
+      const controller = new AbortController();
+      let timer;
+      const abortFromParent = () => controller.abort();
+      if (signal?.aborted) controller.abort();
+      else signal?.addEventListener('abort', abortFromParent, { once: true });
+      const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => { controller.abort(); reject(new Error('MISSION_TASK_TIMEOUT')); }, Math.min(taskTimeoutMs, remaining()));
+      });
+      try {
+        const execution = Promise.resolve().then(() => executeTask({
+          task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+          planDigest: compiledPlan.planDigest,
+          idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
+          signal: controller.signal
+        }));
+        const rawResult = await Promise.race([execution, timeout]);
+        const result = boundedRecord(rawResult, 'MISSION_TASK_RESULT_INVALID');
+        const resultDigest = digest(canonicalJson(result));
+        let verification;
+        try {
+          const rawVerification = await Promise.race([Promise.resolve().then(() => verifyTask({
+            task: clone(task), result: clone(result), resultDigest,
+            missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+            planDigest: compiledPlan.planDigest, signal: controller.signal
+          })), timeout]);
+          if (!isRecord(rawVerification) || !['passed', 'failed', 'not_run'].includes(rawVerification.status)) {
+            verification = { status: 'not_run', reason: 'VERIFIER_CONTRACT_INVALID' };
+          } else {
+            verification = boundedRecord(rawVerification, 'MISSION_TASK_VERIFICATION_INVALID');
+          }
+        } catch (error) {
+          verification = { status: 'not_run', reason: error?.message === 'MISSION_TASK_TIMEOUT' ? 'VERIFIER_TIMEOUT' : 'VERIFIER_UNAVAILABLE' };
+        }
+        await store.settleTask({
+          missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+          planDigest: compiledPlan.planDigest, taskId, claimId,
+          state: { status: 'completed', result, resultDigest, verification, completedAt: new Date(now()).toISOString() }, now: now()
+        });
+        emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest });
+        return { taskId, claimed: true, status: 'completed', verification: verification.status };
+      } catch (error) {
+        const reason = error?.message === 'MISSION_TASK_TIMEOUT' ? 'TASK_TIMEOUT_OUTCOME_UNKNOWN' : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
+        try {
+          await store.settleTask({
+            missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+            planDigest: compiledPlan.planDigest, taskId, claimId,
+            state: { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() }, now: now()
+          });
+        } catch {}
+        emit({ type: 'mission.task_unknown', taskId, reason });
+        return { taskId, claimed: true, status: 'unknown', reason };
+      } finally {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', abortFromParent);
+      }
+    }));
+
+    states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
+    if (!outcomes.some(item => item.claimed)) {
+      const approval = outcomes.find(item => item.status === 'awaiting_approval');
+      if (approval) return { status: 'awaiting_approval', taskId: approval.taskId, reason: approval.reason, taskStates: states };
+      const currentReadiness = deriveTaskReadiness(compiledPlan, states);
+      if (currentReadiness.some(item => item.status === 'running')) return { status: 'in_progress', reason: 'TASKS_OWNED_BY_ACTIVE_WORKER', taskStates: states, readiness: currentReadiness };
+      return { status: 'blocked', reason: 'MISSION_TASK_CLAIM_CONTENTION', taskStates: states, readiness: currentReadiness };
+    }
+  }
+}
+
+/** Durable task leases in the existing per-project SQLite Durable Object. */
+export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninja:mission-tasks:' } = {}) {
+  if (typeof storage?.transactionSync !== 'function' || typeof storage?.kv?.get !== 'function' ||
+      typeof storage?.kv?.put !== 'function' || typeof storage?.kv?.list !== 'function') {
+    fail('MISSION_TASK_DURABLE_STORAGE_INVALID');
+  }
+  if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 160) fail('MISSION_TASK_PREFIX_INVALID');
+  const safePart = (value, max = 160) => {
+    if (typeof value !== 'string' || !value.trim() || value.length > max || /[\u0000-\u001f]/.test(value)) fail('MISSION_TASK_IDENTITY_INVALID');
+    return encodeURIComponent(value);
+  };
+  const identityPrefix = ({ projectId, missionId, planDigest }) => {
+    if (!/^[a-f0-9]{64}$/.test(planDigest || '')) fail('MISSION_TASK_PLAN_DIGEST_INVALID');
+    return prefix + safePart(projectId) + ':' + safePart(missionId) + ':' + planDigest + ':';
+  };
+  const rowKey = input => identityPrefix(input) + safePart(input.taskId, 64);
+  return Object.freeze({
+    async getTaskStates(identity) {
+      const rows = storage.kv.list({ prefix: identityPrefix(identity) });
+      const states = {};
+      for (const [, row] of rows) {
+        if (row && typeof row.taskId === 'string' && isRecord(row.state)) states[row.taskId] = clone(row.state);
+      }
+      return states;
+    },
+    async claimTask(input) {
+      const key = rowKey(input);
+      if (typeof input.claimId !== 'string' || !input.claimId.trim() || input.claimId.length > 160 ||
+          typeof input.ownerId !== 'string' || !input.ownerId.trim() || !Number.isInteger(input.maxParallelism) || input.maxParallelism < 1 || input.maxParallelism > 4 || !Number.isFinite(Date.parse(input.leaseExpiresAt)) ||
+          !Number.isFinite(input.now)) fail('MISSION_TASK_CLAIM_INVALID');
+      let result;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(key);
+        if (prior !== undefined) {
+          if (prior.state?.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
+            storage.kv.put(key, { ...prior, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+            result = { claimed: false, reason: 'UNKNOWN' };
+          } else result = { claimed: false, reason: String(prior.state?.status || 'EXISTS').toUpperCase() };
+          return;
+        }
+        let active = 0;
+        for (const [activeKey, row] of storage.kv.list({ prefix: identityPrefix(input) })) {
+          if (activeKey === key || row?.state?.status !== 'running') continue;
+          if (Date.parse(row.state.leaseExpiresAt) <= input.now) {
+            storage.kv.put(activeKey, { ...row, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+          } else active += 1;
+        }
+        if (active >= input.maxParallelism) { result = { claimed: false, reason: 'PARALLELISM_LIMIT' }; return; }
+        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, state: {
+          status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
+        } });
+        result = { claimed: true };
+      });
+      return result;
+    },
+    async settleTask(input) {
+      const key = rowKey(input);
+      if (!isRecord(input.state) || !['completed', 'failed', 'unknown'].includes(input.state.status) ||
+          typeof input.claimId !== 'string' || !Number.isFinite(input.now)) fail('MISSION_TASK_SETTLEMENT_INVALID');
+      let settled = false;
+      let leaseExpired = false;
+      storage.transactionSync(() => {
+        const current = storage.kv.get(key);
+        if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
+        if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
+          storage.kv.put(key, { ...current, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+          leaseExpired = true;
+          return;
+        }
+        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, state: clone(input.state) });
+        settled = true;
+      });
+      if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
+      return { settled };
+    }
+  });
+}
+
+/** In-memory contract adapter for deterministic tests and local simulations only. */
+export function createMemoryMissionTaskStore() {
+  const rows = new Map();
+  const keyOf = ({ projectId, missionId, planDigest, taskId }) => [projectId, missionId, planDigest, taskId].join(':');
+  return Object.freeze({
+    async getTaskStates(identity) {
+      const prefix = [identity.projectId, identity.missionId, identity.planDigest].join(':') + ':';
+      const result = {};
+      for (const [key, row] of rows) if (key.startsWith(prefix)) result[row.taskId] = clone(row.state);
+      return result;
+    },
+    async claimTask(input) {
+      const key = keyOf(input);
+      const prior = rows.get(key);
+      if (prior) {
+        if (prior.state.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
+          prior.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
+        }
+        return { claimed: false, reason: prior.state.status.toUpperCase() };
+      }
+      const prefix = [input.projectId, input.missionId, input.planDigest].join(':') + ':';
+      let active = 0;
+      for (const [existingKey, row] of rows) {
+        if (!existingKey.startsWith(prefix) || row.state.status !== 'running') continue;
+        if (Date.parse(row.state.leaseExpiresAt) <= input.now) row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
+        else active += 1;
+      }
+      if (active >= input.maxParallelism) return { claimed: false, reason: 'PARALLELISM_LIMIT' };
+      rows.set(key, { taskId: input.taskId, claimId: input.claimId, state: {
+        status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
+      } });
+      return { claimed: true };
+    },
+    async settleTask(input) {
+      const row = rows.get(keyOf(input));
+      if (!row || row.state.status !== 'running' || row.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
+      if (Date.parse(row.state.leaseExpiresAt) <= input.now) {
+        row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
+        fail('MISSION_TASK_LEASE_EXPIRED');
+      }
+      row.state = clone(input.state);
+      row.claimId = input.claimId;
+      return { settled: true };
+    }
+  });
+}
