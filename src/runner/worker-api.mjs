@@ -2169,7 +2169,7 @@ async function handleXaiChat(request, env) {
           deliver(type, data);
           if (type === 'status' && typeof data?.label === 'string') {
             const details = {};
-            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','revision','path','version','exitCode','toolName','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
+            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','missionCount','messageCount','revision','path','version','exitCode','toolName','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
               const value = data[key];
               if (typeof value === 'string') details[key] = value.slice(0, key === 'diagnostic' ? 320 : 240);
               else if (Number.isSafeInteger(value)) details[key] = value;
@@ -2192,7 +2192,17 @@ async function handleXaiChat(request, env) {
           executionKey,
           requestUrl: request.url,
           emit: event => {
-            if (event.type === 'agent.model_started') send('status', {
+            if (event.type === 'project.memory_loaded') send('status', {
+              phase: 'project_memory', tone: 'success',
+              label: 'Projektminne laddat · ' + (event.missionCount || 0) + ' tidigare sessioner · ' + (event.messageCount || 0) + ' meddelanden',
+              missionCount: event.missionCount, messageCount: event.messageCount,
+              revision: event.revision, fileCount: event.fileCount
+            });
+            else if (event.type === 'project.memory_unavailable') send('status', {
+              phase: 'project_memory', tone: 'warning',
+              label: 'Tidigare projektminne kunde inte hämtas · fortsätter med aktuell Mission'
+            });
+            else if (event.type === 'agent.model_started') send('status', {
               phase: 'model_started', tone: 'working',
               label: 'Grok analyserar nästa steg' + (Number.isInteger(event.step) ? ' · steg ' + event.step : ''),
               step: event.step, provider: event.provider, model: event.model
