@@ -848,12 +848,12 @@ export function buildProjectMemoryContext({
         (item.status ? ', response status ' + item.status : '') + ']: ' + JSON.stringify(item.text));
     }
     if (!excerpts.length) lines.push('No readable chat messages were retained in the retrieved event window.');
-    const section = lines.join('\\n');
-    if (header.join('\\n').length + sections.join('\\n\\n').length + section.length + 2 > charLimit) break;
+    const section = lines.join('\n');
+    if (header.join('\n').length + sections.join('\n\n').length + section.length + 2 > charLimit) break;
     sections.push(section);
     messageCount += excerpts.length;
   }
-  const content = [...header, ...sections].join('\\n\\n').slice(0, charLimit);
+  const content = [...header, ...sections].join('\n\n').slice(0, charLimit);
   return {
     content, missionCount: sections.length, messageCount,
     workspaceRevision: Number.isSafeInteger(workspaceSnapshot?.revision) ? workspaceSnapshot.revision : null,
