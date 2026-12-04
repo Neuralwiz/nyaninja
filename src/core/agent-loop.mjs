@@ -21,10 +21,10 @@ async function withTimeout(task,timeoutMs,code,parentSignal=null) {
 const RETRYABLE_MODEL_ERRORS=new Set(['MODEL_TIMEOUT','XAI_RATE_LIMITED','XAI_UPSTREAM_FAILED','XAI_UPSTREAM_UNAVAILABLE','XAI_NETWORK_ERROR','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE']);
 const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const safeToolDiagnostic=value=>String(value??'TOOL_EXECUTION_FAILED')
- .replace(/\\bBearer\\s+[A-Za-z0-9._~+/-]+=*/gi,'Bearer [redacted]')
- .replace(/\\b(?:sk|xai)-[A-Za-z0-9_-]{12,}\\b/gi,'[redacted]')
- .replace(/([?&](?:token|key|secret|signature)=)[^&\\s]+/gi,'$1[redacted]')
- .replace(/(authorization|api[_-]?key|token|secret)(\\s*[:=]\\s*)[^\\s,;]+/gi,'$1$2[redacted]')
+ .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi,'Bearer [redacted]')
+ .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi,'[redacted]')
+ .replace(/([?&](?:token|key|secret|signature)=)[^&\s]+/gi,'$1[redacted]')
+ .replace(/(authorization|api[_-]?key|token|secret)(\s*[:=]\s*)[^\s,;]+/gi,'$1$2[redacted]')
  .replace(/[A-Za-z0-9+/]{64,}={0,2}/g,'[redacted]')
  .slice(0,1000);
 export function memoryIdempotencyStore() {
