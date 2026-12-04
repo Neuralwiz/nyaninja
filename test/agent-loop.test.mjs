@@ -6,6 +6,17 @@ import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.m
 import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
 const allow=async()=>({allowed:true});
+test('answer-policy repair timeout falls back to a receipt-grounded safe answer instead of failing the run',async()=>{
+ let calls=0;const events=[];
+ const model={complete:async()=>{calls++;if(calls===1)return {kind:'final',text:'I built and tested the project.'};throw Object.assign(new Error('MODEL_TIMEOUT'),{code:'MODEL_TIMEOUT'});}};
+ const policy={validate:async()=>({ok:false,violations:['UNSUPPORTED_BUILD_CLAIM']}),strip:async()=>'I cannot verify that the build or tests completed.'};
+ const result=await runAgent({runId:'answer-repair-timeout',goal:'Build the project',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy:policy,onEvent:event=>events.push(event)});
+ assert.equal(calls,2);
+ assert.equal(result.status,'completed_with_caveat');
+ assert.equal(result.answer,'I cannot verify that the build or tests completed.');
+ assert.ok(events.some(event=>event.type==='agent.answer_repair_unavailable'&&event.reason==='MODEL_TIMEOUT'));
+});
+
 test('agent runs a typed tool, journals it and validates final answer',async()=>{
  const registry=new ToolRegistry().register({name:'read_file',description:'Read project file',risk:'read',execute:async({path})=>({text:'hello '+path})});
  let calls=0;
