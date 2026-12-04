@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -422,6 +422,51 @@ test('project chat history is restored only through the matching owner cookie', 
   assert.deepEqual(result.body.activity.map(item => [item.kind, item.label, item.details.step]), [
     ['agent.step_started', 'Agenten planerar nästa steg', 1]
   ]);
+});
+
+test('project memory is retrieved from same-project mission sources and excludes current or foreign sessions', () => {
+  const projectId = 'a'.repeat(32);
+  const memory = buildProjectMemoryContext({
+    projectId,
+    currentMissionId: 'mission-current',
+    missions: [
+      {
+        projectId, missionId: 'mission-older', goal: 'Create a dark fantasy prototype.',
+        state: 'understanding', updatedAt: '2026-12-03T10:00:00.000Z',
+        lastAgentRun: { status: 'completed', receiptCount: 2 }
+      },
+      {
+        projectId, missionId: 'mission-current', goal: 'Current user request must not be duplicated.',
+        state: 'understanding', updatedAt: '2026-12-04T10:00:00.000Z'
+      },
+      {
+        projectId: 'b'.repeat(32), missionId: 'foreign-mission',
+        goal: 'PRIVATE OTHER PROJECT', state: 'completed', updatedAt: '2026-12-04T11:00:00.000Z'
+      }
+    ],
+    missionEvents: [{
+      projectId, missionId: 'mission-older',
+      events: [
+        { projectId, missionId: 'mission-older', seq: 1, type: 'mission.accepted', payload: { goal: 'Create a dark fantasy prototype.' } },
+        { projectId, missionId: 'mission-older', seq: 2, type: 'mission.message_received', payload: { message: 'Keep the camera isometric and preserve the combat feel.' } },
+        { projectId, missionId: 'mission-older', seq: 3, type: 'mission.assistant_response', payload: { message: 'The current workspace contains the first playable slice.', status: 'completed' } },
+        { projectId, missionId: 'mission-older', seq: 4, type: 'mission.agent_activity', payload: { stdout: 'PRIVATE TERMINAL OUTPUT', image: 'data:image/png;base64,secret' } },
+        { projectId: 'b'.repeat(32), missionId: 'mission-older', seq: 5, type: 'mission.message_received', payload: { message: 'PRIVATE CROSS-PROJECT EVENT' } }
+      ]
+    }],
+    workspaceSnapshot: {
+      revision: 17, fileCount: 1,
+      files: [{ path: 'src/game.mjs', sha256: 'c'.repeat(64), version: 4 }]
+    }
+  });
+  assert.equal(memory.missionCount, 1);
+  assert.equal(memory.messageCount, 3);
+  assert.equal(memory.workspaceRevision, 17);
+  assert.deepEqual(memory.sources.map(source => source.missionId), ['mission-older']);
+  assert.match(memory.content, /Keep the camera isometric/);
+  assert.match(memory.content, /first playable slice/);
+  assert.match(memory.content, /WORKSPACE FILE src\/game\.mjs · v4/);
+  assert.doesNotMatch(memory.content, /Current user request|PRIVATE OTHER PROJECT|PRIVATE CROSS-PROJECT EVENT|PRIVATE TERMINAL OUTPUT|data:image/);
 });
 
 test('chat activity replay is attempt-scoped and never returns raw terminal output', () => {
