@@ -191,7 +191,11 @@ export async function runNinjaBuildPlan({
     packageName: plan.packageName,
     status: allChecksPassed ? 'commands_passed'
       : stages.some(stage => stage.status === 'failed') ? 'failed' : 'inconclusive',
-    buildCommandStatus: requiredBuild?.status ?? 'not_run',
+    // A successful command with an incomplete workspace export is not a known build pass.
+    // Keep the stage inconclusive while exposing the command evidence as unknown.
+    buildCommandStatus: !requiredBuild ? 'not_run'
+      : requiredBuild.workspaceIntegrityStatus === 'unknown' ? 'unknown'
+      : requiredBuild.status,
     stages,
     artifactStatus: 'not_captured',
     browserStatus: 'not_run',
