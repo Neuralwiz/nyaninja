@@ -877,6 +877,58 @@ test('project preview resolves relative source files from the same persistent wo
 });
 
 
+test('chat fails closed before model or tools when the durable run-start event cannot be appended', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+  const appended = [];
+  const missionCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return projectId === previewProjectId && projectKey === projectAccessKey;
+    },
+    async getMission() { return null; },
+    async listMissionEvents() { return []; },
+    async appendMissionEvent(command) {
+      appended.push(command.type);
+      if (command.type === 'mission.agent_run_started') throw new Error('MISSION_RUN_START_NOT_PERSISTED');
+      return { created: true, event: { seq: appended.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => {
+    modelCalls++;
+    throw new Error('MODEL_MUST_NOT_RUN');
+  };
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionCoordinator; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '198.51.100.111',
+        'x-nyaninja-project-key': projectAccessKey
+      },
+      body: JSON.stringify({
+        message: 'Create a small game.',
+        projectId: previewProjectId,
+        missionId: 'mission-start-write-fails',
+        webSearch: false
+      })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(modelCalls, 0);
+    assert.deepEqual(appended, ['mission.accepted', 'mission.understanding_started', 'mission.agent_run_started']);
+    assert.match(stream, /AGENT_RUN_FAILED/);
+    assert.doesNotMatch(stream, /event: session/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('chat persists agent run start and receipt summary into the same durable mission stream', async () => {
   const originalFetch = globalThis.fetch;
   const missionEvents = [

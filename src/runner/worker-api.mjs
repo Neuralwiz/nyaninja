@@ -858,6 +858,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit, signal,
       emit({ type: 'mission.audit_persist_failed', event: 'agent_run_started', reason: String(error?.message ?? 'unknown').slice(0, 120) });
     }
   }
+  if (projectCoordinator && missionId && !missionRunStarted) {
+    // No project tools may run until the logical run identity is durable.
+    throw new Error('MISSION_RUN_START_NOT_PERSISTED');
+  }
   if (missionId) emit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
   if (missionContext?.resumed) emit({ type: 'mission.agent_run_resumed', missionId, runId });
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
