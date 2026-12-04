@@ -145,7 +145,7 @@ test('build execution installs dependencies before build and stops when install 
     executeCommand: async input => {
       executed.push(input.command);
       return {
-        success: input.command.startsWith('npm install'),
+        success: !input.command.startsWith('npm install'),
         exitCode: input.command.startsWith('npm install') ? 1 : 0,
         stderr: 'Could not resolve package vite',
         workspaceExportComplete: true,
@@ -157,6 +157,34 @@ test('build execution installs dependencies before build and stops when install 
   assert.equal(result.status, 'failed');
   assert.equal(result.stages[0].id, 'install');
   assert.equal(result.stages[0].failure.category, 'dependency_missing');
+});
+
+test('build execution continues to build only after dependency installation succeeds', async () => {
+  const project = files({
+    dependencies: { vite: '^6.0.0' },
+    scripts: { build: 'vite build' }
+  });
+  const snapshotFiles = project.map((file, index) => ({
+    ...file, sha256: String(index + 1).repeat(64)
+  }));
+  const executed = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    executeCommand: async input => {
+      executed.push(input.command);
+      return {
+        success: true, exitCode: 0, stdout: 'ok', stderr: '',
+        workspaceExportComplete: true,
+        workspaceFiles: snapshotFiles
+      };
+    }
+  });
+  assert.deepEqual(executed, [
+    'npm install --no-save --package-lock=false --no-audit --no-fund',
+    'npm run build'
+  ]);
+  assert.equal(result.status, 'commands_passed');
+  assert.deepEqual(result.stages.map(stage => stage.id), ['install', 'build']);
 });
 
 test('build execution stops on source mutation instead of silently accepting it', async () => {
