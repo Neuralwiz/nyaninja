@@ -279,3 +279,14 @@ test('Cloudflare Browser CDP page commands always target the active tab session'
   assert.match(api, /Runtime\.evaluate[\s\S]{0,180}sessionId: "active"/);
   assert.match(api, /Page\.navigate[\s\S]{0,180}sessionId: "active"/);
 });
+
+
+test('SovereignChess Browser Run helpers use the active CDP session and valid job identifiers', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  assert.match(api, /Runtime\.evaluate[\s\S]{0,180}sessionId: "active"/);
+  assert.match(api, /Page\.navigate[\s\S]{0,180}sessionId: "active"/);
+  assert.match(api, /jobId\.length !== 16/);
+  assert.match(agent, /async arrow function: async \(\) =>/);
+  assert.match(agent, /Page\.captureScreenshot[\s\S]{0,140}sessionId: 'active'/);
+});
