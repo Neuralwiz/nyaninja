@@ -44,6 +44,10 @@ async function runChat(message, turnId) {
     buildStatus: null,
     workspaceIntegrityStatus: null,
     artifactCaptureStatus: null,
+    artifactPreviewStatus: null,
+    artifactPreviewReason: null,
+    artifactPreviewFiles: [],
+    projectBuildCompleted: null,
     browserStatus: null,
     browserEvidenceEvent: null,
     toolIssues: [],
@@ -76,6 +80,12 @@ async function runChat(message, turnId) {
         summary.artifactCaptureStatus = payload.artifactStatus ?? null;
         summary.artifactDigest = payload.artifactDigest ?? summary.artifactDigest;
       }
+      if (payload.phase === "artifact_preview_completed") {
+        summary.artifactPreviewStatus = payload.artifactPreviewStatus ?? null;
+        summary.artifactPreviewReason = payload.artifactPreviewReason ?? null;
+        summary.artifactPreviewFiles = payload.filePaths ?? [];
+      }
+      if (payload.phase === "project_build_completed") summary.projectBuildCompleted = payload;
       if (payload.phase === "browser_completed") {
         summary.browserStatus = payload.browserStatus ?? null;
         summary.browserEvidenceEvent = payload;
@@ -150,12 +160,18 @@ try {
   if (primary.artifactCaptureStatus !== "captured" || !/^[a-f0-9]{64}$/.test(primary.artifactDigest ?? "")) {
     throw new Error("LIVE_E2E_ARTIFACT_CAPTURE_NOT_CONFIRMED");
   }
+  if (primary.artifactPreviewStatus !== "available") throw new Error("LIVE_E2E_SIGNED_ARTIFACT_PREVIEW_NOT_CONFIRMED:" + JSON.stringify({ reason: primary.artifactPreviewReason, files: primary.artifactPreviewFiles, toolIssues: primary.toolIssues }));
+  if (!primary.projectBuildCompleted) throw new Error("LIVE_E2E_PROJECT_BUILD_RETURN_NOT_CONFIRMED:" + JSON.stringify({ toolIssues: primary.toolIssues }));
   if (!primary.browserCompleted || primary.browserStatus !== "inspected" ||
       primary.screenshots < 1 || primary.screenshotBytes < 1000) {
     const diagnostic = {
       buildStatus: primary.buildStatus,
       workspaceIntegrityStatus: primary.workspaceIntegrityStatus,
       artifactCaptureStatus: primary.artifactCaptureStatus,
+      artifactPreviewStatus: primary.artifactPreviewStatus,
+      artifactPreviewReason: primary.artifactPreviewReason,
+      artifactPreviewFiles: primary.artifactPreviewFiles,
+      projectBuildCompleted: primary.projectBuildCompleted,
       artifactDigest: primary.artifactDigest,
       browserStatus: primary.browserStatus,
       browserCompleted: primary.browserCompleted,
