@@ -19,6 +19,10 @@
       {
         "name": "NYANINJA_EXECUTION",
         "class_name": "NyaNinjaExecutionAgent"
+      },
+      {
+        "name": "NYANINJA_REPAIR_SANDBOX",
+        "class_name": "NyaNinjaRepairSandbox"
       }
     ]
   },
@@ -33,6 +37,12 @@
       "tag": "v2",
       "new_sqlite_classes": [
         "NyaNinjaExecutionAgent"
+      ]
+    },
+    {
+      "tag": "v3",
+      "new_sqlite_classes": [
+        "NyaNinjaRepairSandbox"
       ]
     }
   ],
@@ -54,6 +64,15 @@
   "containers": [
     {
       "class_name": "NyaNinjaExecutionAgent",
+      "scheduling_policy": "durable_object",
+      "images": {
+        "base": {
+          "dockerfile": "./container/Dockerfile"
+        }
+      }
+    },
+    {
+      "class_name": "NyaNinjaRepairSandbox",
       "scheduling_policy": "durable_object",
       "images": {
         "base": {
