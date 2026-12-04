@@ -238,7 +238,7 @@ test('durable agent activity is ordered, attempt-bound and does not advance miss
     items: [
       { index: 1, activityType: 'agent.model_started', label: 'Grok analyserar nästa steg', tone: 'working', details: { step: 1 } },
       { index: 2, activityType: 'agent.tool_started', label: 'Startar verktyg: search_web', tone: 'working', details: { toolName: 'search_web' } },
-      { index: 3, activityType: 'project.memory_loaded', label: 'Projektminne laddat · 2 tidigare sessioner', tone: 'success', details: { missionCount: 2, messageCount: 5, revision: 17, fileCount: 3, memoryBackfillComplete: false } }
+      { index: 3, activityType: 'project.memory_loaded', label: 'Projektminne laddat · 2 tidigare sessioner · historikindex fylls fortfarande på', tone: 'warning', details: { missionCount: 2, messageCount: 5, revision: 17, fileCount: 3, memoryBackfillComplete: false } }
     ]
   });
   assert.equal(m.state, stateBeforeActivity);
