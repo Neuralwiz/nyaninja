@@ -512,8 +512,10 @@ function renderAgentActivity(assistant,payload){
  const date=Date.parse(payload.occurredAt||"");time.textContent=Number.isFinite(date)?new Date(date).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"";
  item.append(dot,text,time);
  const details=payload.details||{},detailParts=[];
- if(typeof details.path==="string")detailParts.push(details.path);
+ if(typeof details.model==="string")detailParts.push(details.model);
  if(typeof details.toolName==="string")detailParts.push(details.toolName);
+ if(typeof details.toolPurpose==="string")detailParts.push(details.toolPurpose.slice(0,180));
+ if(typeof details.path==="string")detailParts.push(details.path);
  if(Number.isSafeInteger(details.exitCode))detailParts.push("exit "+details.exitCode);
  if(typeof details.diagnostic==="string"&&details.diagnostic)detailParts.push(details.diagnostic.slice(0,240));
  if(detailParts.length){const detail=document.createElement("small");detail.className="agent-activity-detail";detail.textContent=detailParts.join(" · ");item.append(detail);}
