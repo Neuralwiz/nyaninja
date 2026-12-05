@@ -56,6 +56,12 @@
   "browser": {
     "binding": "BROWSER"
   },
+  "r2_buckets": [
+    {
+      "binding": "GAME_ASSETS",
+      "bucket_name": "nyaninja-game-assets"
+    }
+  ],
   "worker_loaders": [
     {
       "binding": "LOADER"
