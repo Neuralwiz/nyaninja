@@ -3711,8 +3711,11 @@ async function handleXaiChat(request, env) {
                 : event.name === 'project_build' ? 'Bygger och kontrollerar projektet'
                 : event.name === 'browser_execute' ? 'Öppnar projektet i Browser Run'
                 : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning'
+                : event.name.startsWith('game_asset') ? 'Skapar och binder spelgrafik'
+                : event.name.startsWith('gameplay_') ? 'Speltestar funktioner och kontroller'
                 : event.name.startsWith('workspace_') ? 'Läser eller ändrar projektfiler'
-                : 'Kör verktyg: ' + event.name
+                : event.toolPurpose ? String(event.toolPurpose).slice(0, 100)
+                : 'Utför en avgränsad projektåtgärd'
             });
             else if (event.type === 'agent.tool_completed') {
               if (event.name === 'project_build') {
@@ -3747,9 +3750,9 @@ async function handleXaiChat(request, env) {
               send('sources', { sources: sources.slice(0, 8) });
             } else if (event.type === 'agent.tool_failed' || event.type === 'agent.tool_blocked') send('status', {
               phase: 'tool_issue', tone: 'error',
-              label: (event.type === 'agent.tool_blocked' ? 'Verktyget stoppades' : 'Verktyget misslyckades') +
-                (event.name ? ' · ' + String(event.name).slice(0, 60) : '') +
-                (event.type === 'agent.tool_failed' ? ' · undersöker återhämtningsväg' : ' · ingen åtgärd utfördes'),
+              label: event.type === 'agent.tool_blocked'
+                ? 'Åtgärden stoppades · kontrollerar behörighet och säkerhetsgränser'
+                : 'Åtgärden misslyckades · undersöker återhämtningsväg',
               toolName: event.name ?? null,
               errorCode: event.reason ?? null,
               diagnostic: typeof event.diagnostic === 'string' ? event.diagnostic.slice(0, 320) : null
