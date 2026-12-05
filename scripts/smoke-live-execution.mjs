@@ -147,6 +147,7 @@ const cleanupMessage = [
 let primary = null;
 let cleanup = null;
 let sandboxProbe = null;
+let candidateSandboxProbe = null;
 try {
   primary = await runChat(firstMessage, missionId);
   const sandboxResponse = await fetch(origin + "/v1/projects/" + projectId + "/repair-sandbox/probe", {
@@ -164,6 +165,23 @@ try {
       sandboxProbe?.sandbox?.status !== "verified") {
     throw new Error("LIVE_E2E_REPAIR_SANDBOX_BOUNDARY_NOT_VERIFIED:" +
       JSON.stringify(sandboxProbe).slice(0, 1200));
+  }
+  const candidateSandboxResponse = await fetch(origin + "/v1/projects/" + projectId + "/repair-sandbox/candidate-probe", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      origin,
+      "x-nyaninja-project-key": projectKey
+    },
+    body: "{}",
+    signal: AbortSignal.timeout(90_000)
+  });
+  candidateSandboxProbe = await candidateSandboxResponse.json().catch(() => null);
+  if (!candidateSandboxResponse.ok || candidateSandboxProbe?.ok !== true ||
+      candidateSandboxProbe?.sandbox?.status !== "verified" ||
+      candidateSandboxProbe?.sandbox?.candidateExecution !== true) {
+    throw new Error("LIVE_E2E_REPAIR_SANDBOX_CANDIDATE_EXECUTION_NOT_VERIFIED:" +
+      JSON.stringify(candidateSandboxProbe).slice(0, 1200));
   }
   if (primary.terminalCompleted < 1) throw new Error("LIVE_E2E_TERMINAL_CALL_MISSING");
   if (primary.terminalOutputs.length < 1 ||
@@ -242,5 +260,8 @@ console.log(JSON.stringify({
   screenshotBytes: primary.screenshotBytes,
   cleanupConfirmed: Boolean(cleanup),
   repairSandboxStatus: sandboxProbe?.sandbox?.status ?? "not_run",
-  repairSandboxBoundaryProbe: sandboxProbe?.sandbox?.boundaryProbe ?? null
+  repairSandboxBoundaryProbe: sandboxProbe?.sandbox?.boundaryProbe ?? null,
+  repairSandboxCandidateStatus: candidateSandboxProbe?.sandbox?.status ?? "not_run",
+  repairSandboxCandidateExecution: candidateSandboxProbe?.sandbox?.candidateExecution ?? false,
+  repairSandboxCandidateArtifactDigest: candidateSandboxProbe?.sandbox?.artifactDigest ?? null
 }));
