@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createCloudflareRepairExecutor } from '../src/repair/cloudflare-sandbox-executor.mjs';
+
+const sha = value => createHash('sha256').update(value).digest('hex');
+
+test('Cloudflare repair executor forwards only complete hash-verified files to the pinned sandbox', async () => {
+  const evaluatorSource = 'export const candidateContract = {};';
+  const evaluatorSha256 = sha(evaluatorSource);
+  const baselineFiles = [{ path: 'src/app.mjs', content: 'export const app = 1;', sha256: sha('export const app = 1;') }];
+  const candidateFiles = [{ path: 'src/app.mjs', content: 'export const app = 2;', sha256: sha('export const app = 2;') }];
+  const baselineDigest = sha(JSON.stringify([{ path: baselineFiles[0].path, sha256: baselineFiles[0].sha256 }]));
+  let received;
+  const executor = createCloudflareRepairExecutor({
+    sandbox: { evaluateCandidate: async input => {
+      received = input;
+      return { status: 'not_run', errorCode: 'TEST_SANDBOX_STUB' };
+    } },
+    evaluatorId: 'pinned-contract-v1',
+    evaluatorSha256,
+    evaluatorSource
+  });
+  const result = await executor.evaluate({
+    candidateId: 'candidate-1',
+    evaluator: { id: 'pinned-contract-v1', sha256: evaluatorSha256 },
+    baseline: { digest: baselineDigest, files: baselineFiles },
+    candidate: { files: candidateFiles }
+  });
+  assert.equal(executor.requiresLocalWorkspace, false);
+  assert.equal(received.candidateId, 'candidate-1');
+  assert.equal(received.baseline.digest, baselineDigest);
+  assert.deepEqual(received.candidate.files, candidateFiles);
+  assert.equal(received.evaluator.source, evaluatorSource);
+  assert.equal(result.errorCode, 'TEST_SANDBOX_STUB');
+});
+
+test('Cloudflare repair executor fails closed on unpinned evaluators, stale snapshots and sensitive files', async () => {
+  const evaluatorSource = 'export const candidateContract = {};';
+  const evaluatorSha256 = sha(evaluatorSource);
+  const sandbox = { evaluateCandidate: async () => ({ status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256 }) };
+  assert.throws(() => createCloudflareRepairExecutor({
+    sandbox, evaluatorId: 'contract', evaluatorSha256: '0'.repeat(64), evaluatorSource
+  }), /EVALUATOR_NOT_PINNED/);
+  const executor = createCloudflareRepairExecutor({ sandbox, evaluatorId: 'contract', evaluatorSha256, evaluatorSource });
+  const baselineFiles = [{ path: 'src/app.mjs', content: 'x', sha256: sha('x') }];
+  const baselineDigest = sha(JSON.stringify([{ path: 'src/app.mjs', sha256: sha('x') }]));
+  await assert.rejects(executor.evaluate({
+    evaluator: { id: 'contract', sha256: evaluatorSha256 },
+    baseline: { digest: '0'.repeat(64), files: baselineFiles },
+    candidate: { files: baselineFiles }
+  }), /BASELINE_DIGEST_MISMATCH/);
+  await assert.rejects(executor.evaluate({
+    evaluator: { id: 'contract', sha256: evaluatorSha256 },
+    baseline: { digest: baselineDigest, files: [{ path: '.env', content: 'x', sha256: sha('x') }] },
+    candidate: { files: baselineFiles }
+  }), /BASELINE_FILE_INVALID|SENSITIVE_PATH_DENIED/);
+});
