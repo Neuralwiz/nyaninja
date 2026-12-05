@@ -71,7 +71,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   if (!assets.length && !workspaceFiles.length) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
-  const references = sourceAssetReferences(source);\n  const declaredGameObjects = sourceGameObjectIds(source);
+  const references = sourceAssetReferences(source);
+  const declaredGameObjects = sourceGameObjectIds(source);
   const workspaceAssetFiles = workspaceFiles.filter(file => typeof file?.path === 'string' &&
     /^public\/assets\/.+\.(?:svg|png|jpe?g|webp|avif|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)$/i.test(file.path));
   const workspaceAssetPaths = new Set(workspaceAssetFiles.map(file => file.path.slice(7)));
