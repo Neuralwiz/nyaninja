@@ -27,34 +27,63 @@ export function createNyaNinjaRuntime({
   });
   const subNinja = createSubNinjaBridge({ patternEngine, specialists });
 
+  const runMissionGraph = async (input = {}) => {
+    const storeForRun = input.store ?? missionTaskStore;
+    const verifier = input.verifyTask ?? verifyMissionTask;
+    const authorizer = input.authorizeTask ?? authorizeMissionTask;
+    const pendingJournalWrites = [];
+    let journalWriteError = null;
+    const onEvent = event => {
+      const type = typeof event?.type === 'string' && /^mission\\.[a-z_]{1,80}$/.test(event.type)
+        ? event.type : 'mission.event';
+      const allowed = {};
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds']) {
+        if (event?.[key] !== undefined) allowed[key] = event[key];
+      }
+      const output = {};
+      for (const key of ['reason', 'verification', 'resultDigest']) {
+        if (event?.[key] !== undefined) output[key] = event[key];
+      }
+      const status = type.endsWith('_completed') ? 'completed'
+        : type.endsWith('_unknown') ? 'unknown'
+        : type.endsWith('_blocked') || type.endsWith('_unavailable') ? 'blocked' : 'running';
+      pendingJournalWrites.push(sharedJournal.append({
+        kind: 'mission', name: type, status, input: allowed, output
+      }).catch(error => { journalWriteError ??= error; }));
+      try { input.onEvent?.(event); } catch {}
+    };
+    let result;
+    if (input.toolRegistry) {
+      const dispatcher = createMissionTaskDispatcher({
+        registry: input.toolRegistry,
+        bindings: input.missionToolBindings,
+        authorizeTask: authorizer,
+        verifyTask: verifier,
+        now: input.now,
+        ownerId: input.ownerId ?? 'commander'
+      });
+      result = await dispatcher.run({ ...input, store: storeForRun, onEvent });
+    } else {
+      result = await executeMissionTaskGraph({
+        ...input,
+        store: storeForRun,
+        executeTask: input.executeTask ?? executeMissionTask,
+        verifyTask: verifier,
+        authorizeTask: authorizer,
+        onEvent
+      });
+    }
+    await Promise.all(pendingJournalWrites);
+    if (journalWriteError) throw new Error('MISSION_JOURNAL_EVENT_PERSISTENCE_FAILED');
+    return result;
+  };
+
   return Object.freeze({
     runId,
     journal: sharedJournal,
     patternEngine,
     subNinja,
-    runMissionTaskGraph: input => {
-      const storeForRun = input?.store ?? missionTaskStore;
-      const verifier = input?.verifyTask ?? verifyMissionTask;
-      const authorizer = input?.authorizeTask ?? authorizeMissionTask;
-      if (input?.toolRegistry) {
-        const dispatcher = createMissionTaskDispatcher({
-          registry: input.toolRegistry,
-          bindings: input.missionToolBindings,
-          authorizeTask: authorizer,
-          verifyTask: verifier,
-          now: input.now,
-          ownerId: input.ownerId ?? 'commander'
-        });
-        return dispatcher.run({ ...input, store: storeForRun });
-      }
-      return executeMissionTaskGraph({
-        ...input,
-        store: storeForRun,
-        executeTask: input?.executeTask ?? executeMissionTask,
-        verifyTask: verifier,
-        authorizeTask: authorizer
-      });
-    },
+    runMissionTaskGraph: runMissionGraph,
     runAgent: input => runAgent({
       ...input,
       runId: input?.runId ?? runId,
