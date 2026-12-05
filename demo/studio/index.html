@@ -676,6 +676,51 @@ button:focus-visible, input:focus-visible {
   .prompt-shell,.prompt-row,.send {transition:none!important}
 }
 
+
+/* Full-height conversation workspace with a compact top bar and anchored side menu. */
+.studio-header{position:absolute;z-index:30;top:0;left:0;right:0;height:62px;display:flex;align-items:center;gap:14px;padding:0 clamp(14px,3vw,34px);border-bottom:1px solid rgba(255,255,255,.065);background:linear-gradient(180deg,rgba(8,9,12,.96),rgba(8,9,12,.82));backdrop-filter:blur(26px) saturate(130%)}
+.studio-brand{display:flex;align-items:center;gap:10px;color:#eee8e2;font:600 10px var(--mono);letter-spacing:.17em}
+.studio-brand-mark{width:27px;height:27px;display:grid;place-items:center;border:1px solid #d58b6870;border-radius:8px;color:#e0a17e;font:600 13px Georgia,serif;letter-spacing:0}
+.studio-brand-divider{height:15px;width:1px;background:#ffffff20;margin:0 2px}.studio-brand-context{color:#77747a;font-size:8px;letter-spacing:.14em}
+.studio-menu-toggle{width:36px;height:36px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;border:1px solid #ffffff16;border-radius:10px;background:#ffffff06;cursor:pointer}
+.studio-menu-toggle span{width:14px;height:1px;background:#d7c6bb;transition:transform .18s}
+.studio-menu-toggle[aria-expanded="true"] span:first-child{transform:translateY(3px) rotate(45deg)}.studio-menu-toggle[aria-expanded="true"] span:last-child{transform:translateY(-3px) rotate(-45deg)}
+.studio-header-state{margin-left:auto;display:flex;align-items:center;gap:8px;border:1px solid #ffffff12;border-radius:99px;background:#ffffff04;padding:7px 11px;color:#a49a94;font:8px var(--mono);letter-spacing:.1em}
+.studio-header-state i{width:5px;height:5px;border-radius:50%;background:#a7c7a6;box-shadow:0 0 8px #a7c7a688}
+.studio-header-state[data-tone="working"] i{background:#d58b68;box-shadow:0 0 8px #d58b68;animation:statusPulse 1s infinite}.studio-header-state[data-tone="warning"] i{background:#d7b477}.studio-header-state[data-tone="error"] i{background:#d77e78}
+.studio-rail[hidden],.studio-menu-backdrop[hidden]{display:none!important}
+.studio-rail{position:absolute;top:54px;left:clamp(14px,3vw,34px);z-index:32;display:flex;flex-direction:column;gap:5px;width:228px;padding:13px;border:1px solid #ffffff16;border-radius:15px;background:rgba(13,14,18,.98);box-shadow:0 24px 75px #000b;backdrop-filter:blur(28px)}
+.studio-rail-heading{padding:3px 8px 8px;color:#8e817a;font:8px var(--mono);letter-spacing:.16em}
+.studio-rail button{position:relative;display:flex;align-items:center;gap:11px;width:100%;height:39px;padding:0 10px;border:1px solid transparent;border-radius:9px;background:transparent;color:#aaa19b;text-align:left;font:9px var(--mono);letter-spacing:.08em;cursor:pointer}
+.studio-rail button svg{width:16px;height:16px;flex:0 0 16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.studio-rail button:hover,.studio-rail button.active{border-color:#d58b6835;background:#d58b6810;color:#e6b395}
+.studio-rail-divider{height:1px;margin:6px 2px;background:#ffffff12}.studio-rail .studio-menu-action{height:34px;color:#918984}.studio-menu-action>span:first-child{width:16px;text-align:center;font-size:15px;color:#d5a184}
+.studio-menu-backdrop{position:absolute;z-index:29;inset:62px 0 0;border:0;background:rgba(0,0,0,.24);backdrop-filter:blur(2px)}
+.operator{top:62px;bottom:0;left:50%;width:min(980px,calc(100vw - 48px));height:auto;transform:translateX(-50%);display:flex;flex-direction:column;justify-content:stretch;padding:0 0 max(16px,var(--studio-safe-bottom))}
+.operator.docked{top:auto;bottom:18px;left:auto;right:22px;width:auto;height:auto;padding:0;transform:none}
+.prompt-shell{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:stretch;padding:14px 0 0;border:0;border-radius:0;background:transparent;backdrop-filter:none;box-shadow:none}
+.prompt-meta{flex:0 0 auto;min-height:34px;padding:0 5px 10px;border:0}.prompt-context{margin-left:auto;color:#6f6a6b;font:8px var(--mono);letter-spacing:.1em}
+.chat-log{flex:1 1 auto;min-height:0;max-height:none!important;width:100%;margin:0 0 12px;padding:18px 18px 22px;border:1px solid rgba(255,255,255,.075);border-radius:18px;background:linear-gradient(160deg,rgba(7,8,11,.82),rgba(11,12,16,.72));box-shadow:0 18px 60px #0003;overscroll-behavior:contain}
+.chat-log.active{gap:20px}.chat-message{max-width:min(100%,850px);font-size:13px;line-height:1.78}
+.chat-message.assistant{padding:15px 17px;border:1px solid rgba(255,255,255,.075);border-radius:14px;background:linear-gradient(145deg,rgba(255,255,255,.045),rgba(255,255,255,.014))}
+.chat-message.user{max-width:min(82%,700px)}.agent-activity{margin:10px 0 14px;padding:10px 12px;border-color:#ffffff12;background:linear-gradient(145deg,rgba(20,19,22,.86),rgba(8,9,12,.72))}
+.agent-activity-list{max-height:260px;gap:9px}.agent-activity-item{grid-template-columns:7px minmax(0,1fr) auto;gap:10px}.agent-activity-item .agent-activity-label{font-size:11px;line-height:1.55}.agent-activity-detail{font-size:10px;line-height:1.55}
+.prompt-row{flex:0 0 auto;order:3;min-height:58px;margin:0;border:1px solid rgba(255,255,255,.14);border-radius:16px;background:rgba(13,14,18,.94);box-shadow:0 14px 44px #0007}
+.mission-library{flex:0 0 auto;max-height:min(38dvh,360px);margin:0 0 10px}
+.studio:has(#chatLog.active) .identity{opacity:0;pointer-events:none;transition:opacity .25s}.studio:has(#chatLog.active) .scene:before{opacity:.3}
+.operator.docked .prompt-shell{flex:0 0 auto;padding:0}.operator.docked .chat-log,.operator.docked .mission-library,.operator.docked .prompt-meta{display:none}.operator.docked .prompt-row{margin:0}
+@media(max-width:700px){
+ .studio-header{height:56px;padding:0 12px;gap:10px}.studio-brand{font-size:9px;gap:8px}.studio-brand-mark{width:25px;height:25px}
+ .studio-menu-backdrop{inset:56px 0 0}.studio-rail{top:49px;left:10px;width:min(250px,calc(100vw - 28px))}
+ .operator{top:56px;bottom:0;left:0;right:0;width:100%;height:auto;padding:0 10px max(10px,var(--studio-safe-bottom));transform:none}
+ .prompt-shell{padding-top:8px}.prompt-meta{min-height:28px;padding:0 3px 7px}.prompt-context{font-size:7px}
+ .chat-log{padding:12px 10px 18px;margin-bottom:8px;border-radius:13px}.chat-log.active{gap:13px}
+ .chat-message{font-size:12px;line-height:1.68}.chat-message.assistant{padding:12px;border-radius:12px}.chat-message.user{max-width:92%;padding:9px 11px}
+ .prompt-row{min-height:52px;border-radius:14px}.agent-activity-list{max-height:190px}
+ .operator.docked{top:auto;left:auto;right:10px;bottom:10px;width:auto;height:auto;padding:0;transform:none}.operator.docked .prompt-row{min-width:220px}
+}
+@media(max-width:420px){.studio-header-state{padding:6px 8px;font-size:7px}.prompt-context{display:none}.chat-log{padding-inline:7px}.chat-message.assistant{padding:10px}}
+@media(prefers-reduced-motion:reduce){.studio-menu-toggle span,.studio-rail button{transition:none}}
 </style>
 </head>
 <body>
@@ -712,12 +757,20 @@ button:focus-visible, input:focus-visible {
 </section>
 
 
-<nav class="studio-rail" id="studioRail" aria-label="Studio navigation">
+<header class="studio-header" id="studioHeader">
+<div class="studio-brand"><span class="studio-brand-mark">N</span><span>NYANINJA</span><span class="studio-brand-divider"></span><span class="studio-brand-context">OPERATOR</span></div>
+<button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Öppna sidomeny"><span></span><span></span></button>
+<nav class="studio-rail" id="studioRail" aria-label="Studio navigation" hidden><div class="studio-rail-heading">ARBETSYTA</div>
   <button type="button" data-room="game" class="active" aria-label="Game room" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a4 4 0 0 1 3.8 5.2l-1 3.1a2 2 0 0 1-3.2.9L14 15H10l-2.6 2.2a2 2 0 0 1-3.2-.9l-1-3.1A4 4 0 0 1 7 8Z"/><path d="M8 10v4M6 12h4M16 11h.01M18 13h.01"/></svg><span>GAME</span></button>
   <button type="button" data-room="code" aria-label="Code inspector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg><span>CODE</span></button>
   <button type="button" data-room="reality" aria-label="Reality inspector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.4-6 9.5-6 9.5 6 9.5 6-3.4 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="2.7"/><path d="M12 2v2M12 20v2"/></svg><span>REALITY</span></button>
   <button type="button" data-room="world" aria-label="World studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3.5 7.5 8.5 5 8.5-5M12 12.5V22M7.5 4.5l9 5"/></svg><span>WORLD</span></button>
-</nav>
+
+<div class="studio-rail-divider"></div>
+<button type="button" class="studio-menu-action" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"><span>◷</span><span>PROJECT HISTORY</span></button>
+<button type="button" class="studio-menu-action" id="newMissionButton"><span>＋</span><span>NEW MISSION</span></button></nav>
+<button type="button" class="studio-header-state" id="headerOperatorState"><i></i><span>READY</span></button></header>
+<button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
 
 <section class="room-view" id="realityRoom">
 <div class="room-title">ROOM 03 / REALITY INSPECTOR</div><h2>See what actually happened.</h2><p class="room-sub">Mission #042 · Boss collision investigation · Demonstration evidence, not a verified runtime capture.</p>
@@ -729,7 +782,7 @@ button:focus-visible, input:focus-visible {
 <div class="room-actions"><button class="ghost" data-command="show reality">Open reality inspector</button><button class="ghost" data-command="show game">Back to game</button></div></section>
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark" id="operatorState" data-tone="ready"><i class="pulse"></i> READY</span><div class="prompt-actions"><button type="button" class="mission-control" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary">HISTORIK</button><button type="button" class="mission-control" id="newMissionButton">NYTT UPPDRAG</button></div></div><template id="agentActivityTemplate"><details class="agent-activity"><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark" id="operatorState" data-tone="ready"><i class="pulse"></i> READY</span><span class="prompt-context">PROJECT CONTEXT · DURABLE JOURNAL</span></div><template id="agentActivityTemplate"><details class="agent-activity"><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
 <div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Beskriv vad du vill bygga, ändra eller undersöka…"><button class="send" type="submit">Skicka ↗</button></form></div></div>
 <div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
@@ -742,6 +795,7 @@ function setOperatorState(label,tone="working"){
  state.dataset.tone=["success","warning","error"].includes(tone)?tone:"working";
  const text=String(label||"READY").replace(/\s+/g," ").slice(0,64).toUpperCase();
  if(state.lastChild)state.lastChild.textContent=" "+text;
+ const header=$("#headerOperatorState");if(header){header.dataset.tone=state.dataset.tone;header.querySelector("span").textContent=text;}
 }
 function showProjectPreview(revision){
  if(!Number.isSafeInteger(revision)||revision<1)return;
@@ -1338,7 +1392,19 @@ $("#commandForm").addEventListener("submit",async e=>{
  }
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";input.focus();}
 });
-$("#studioRail").addEventListener("click",e=>{const b=e.target.closest("button[data-room]");if(b)setRoom(b.dataset.room)});
+function setStudioMenu(open){
+ const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
+ menu.hidden=!open;backdrop.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+ toggle.setAttribute("aria-label",open?"Stäng sidomeny":"Öppna sidomeny");
+}
+$("#studioMenuToggle").addEventListener("click",()=>setStudioMenu($("#studioRail").hidden));
+$("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
+$("#studioRail").addEventListener("click",e=>{
+ const b=e.target.closest("button[data-room]");
+ if(b){setRoom(b.dataset.room);setStudioMenu(false);return;}
+ if(e.target.closest("#missionLibraryToggle,#newMissionButton"))setStudioMenu(false);
+});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#studioRail").hidden)setStudioMenu(false)});
 document.querySelectorAll("[data-command]").forEach(b=>b.addEventListener("click",()=>runCommand(b.dataset.command)));
 function takeControl(){docked=true;$("#operator").classList.add("docked");$("#operator").classList.remove("hidden");toast("Du har kontrollen · tryck Esc för att väcka NyaNinja");}
 function wake(){docked=false;$("#operator").classList.remove("docked","hidden");$("#commandInput").focus();}
