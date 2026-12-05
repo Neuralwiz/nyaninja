@@ -98,7 +98,7 @@ test('powerful execution sessions are scoped by a client-held project capability
 test('terminal execution uses serializable RPC payloads and syncs files before reporting success', async () => {
   const api = await read('../src/runner/worker-api.mjs');
   assert.match(api, /execute: async \(input\)/);
-  assert.match(api, /executeTerminal\(input, snapshot\)/);
+  assert.match(api, /executeTerminal\(input, snapshot, binaryAssets\)/);
   assert.doesNotMatch(api, /executionAgent\.executeTerminal\([^)]*signal/);
   assert.doesNotMatch(api, /executionAgent\.executeBrowser\([^)]*signal/);
   assert.match(api, /workspace\.sync_completed/);
