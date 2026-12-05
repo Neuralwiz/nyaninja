@@ -27,6 +27,27 @@ test('scheduler executes independent tasks concurrently and releases dependents 
   assert.equal(Object.values(result.taskStates).filter(state => state.verification?.status === 'passed').length, 4);
 });
 
+test('scheduler dispatches only the remaining parallelism slots when durable task leases are already active', async () => {
+  const compiled = plan([task('active'), task('one'), task('two')]);
+  const events = [];
+  const store = {
+    async getTaskStates() {
+      return { active: { status: 'running', leaseExpiresAt: new Date(Date.now() + 60_000).toISOString() } };
+    },
+    async claimTask() { return { claimed: false, reason: 'PARALLELISM_LIMIT' }; },
+    async settleTask() { throw new Error('must-not-settle'); }
+  };
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    onEvent: event => events.push(event),
+    executeTask: async () => { throw new Error('must-not-execute'); },
+    verifyTask: async () => ({ status: 'passed' })
+  });
+  assert.equal(result.status, 'in_progress');
+  const readyEvent = events.find(event => event.type === 'mission.tasks_ready');
+  assert.deepEqual(readyEvent.taskIds, ['one']);
+});
+
 test('a verifier failure prevents downstream execution', async () => {
   const compiled = plan([task('repair'), task('release', ['repair'])]);
   const store = createMemoryMissionTaskStore();

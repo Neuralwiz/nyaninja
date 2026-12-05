@@ -57,7 +57,8 @@ export async function runMissionTaskGraph({
     if (terminalProblem) return { status: terminalProblem.status === 'unknown' ? 'unknown' : 'blocked', reason: terminalProblem.reason || terminalProblem.status, taskStates: states, readiness };
     if (readiness.every(item => item.status === 'verified')) return { status: 'completed', taskStates: states, readiness };
 
-    const ready = selectReadyTasks(compiledPlan, states, 0);
+    const activeCount = readiness.filter(item => item.status === 'running').length;
+    const ready = selectReadyTasks(compiledPlan, states, activeCount);
     if (!ready.length) {
       if (readiness.some(item => item.status === 'running')) return { status: 'in_progress', reason: 'TASKS_OWNED_BY_ACTIVE_WORKER', taskStates: states, readiness };
       return { status: 'blocked', reason: 'MISSION_TASK_GRAPH_STALLED', taskStates: states, readiness };
