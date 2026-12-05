@@ -866,7 +866,7 @@ test('durable project chat stores image attachments before journaling and forwar
     return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
       model: 'grok-4.7',
       output: [{ type: 'message', content: [{ type: 'output_text', text: 'I inspected the uploaded reference.' }] }]
-    } }) + '\\n\\n', { headers: { 'content-type': 'text/event-stream' } });
+    } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
   };
   try {
     const chatEnv = {
@@ -927,7 +927,7 @@ test('resumed durable chat reloads its mission image from private attachment sto
     return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
       model: 'grok-4.7',
       output: [{ type: 'message', content: [{ type: 'output_text', text: 'I resumed the visual analysis.' }] }]
-    } }) + '\\n\\n', { headers: { 'content-type': 'text/event-stream' } });
+    } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
   };
   try {
     const chatEnv = {
@@ -944,7 +944,7 @@ test('resumed durable chat reloads its mission image from private attachment sto
     assert.equal(response.status, 200);
     assert.equal(attachmentReads, 1);
     const modelInput = JSON.stringify(modelRequestBody.input);
-    assert.match(modelInput, /data:image\\/png;base64,/);
+    assert.match(modelInput, /data:image\/png;base64,/);
     assert.match(modelInput, /Inspect this image and improve the game/);
     assert.match(stream, /"resumed":true/);
   } finally { globalThis.fetch = originalFetch; }
