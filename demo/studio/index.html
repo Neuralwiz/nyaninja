@@ -1066,7 +1066,9 @@ function updateRunProgress(state,label){
  setRunProgressStep(step,state.tone==="error"?"failed":state.tone==="warning"?"active":"active");
  if(typeof label==="string"&&label.trim())$("#runProgressTitle").textContent=label.slice(0,100);
  const estimate=$("#runEstimate");
- if(phase==="build_plan_ready"){
+ const activeTool=String(state.toolName||"").toLowerCase();
+ if(activeTool.startsWith("game_asset"))estimate.textContent="Bildskapande · ofta 2–4 min";
+ else if(phase==="build_plan_ready"){
   const stages=Array.isArray(state.stages)?state.stages:[];
   estimate.textContent=stages.includes("standalone_html")?"Ungefär 30–90 sek kvar"
    :stages.includes("install")?"Ungefär 2–5 min kvar":"Ungefär 1–3 min kvar";
