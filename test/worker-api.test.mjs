@@ -1860,6 +1860,7 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /name: 'game_asset_generate'/);
   assert.match(source, /typeof env\.XAI_API_KEY === 'string'/);
   assert.match(source, /generateXaiGameImage\(/);
+  assert.match(source, /decodeCanonicalBase64\(contentBase64, 8 \* 1024 \* 1024\)/);
   assert.match(source, /projectCoordinator\.putProjectAsset\(/);
   assert.match(source, /expectedSha256/);
   assert.match(source, /workspace\.asset_generation_completed/);
