@@ -1,0 +1,1779 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
+import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
+
+const operatorToken = 'operator-secret-' + 'o'.repeat(40);
+const runnerToken = 'runner-secret-' + 'r'.repeat(40);
+const verifierToken = 'verifier-secret-' + 'v'.repeat(40);
+const calls = [];
+const projectAccessKey = 'b'.repeat(64);
+const previewProjectId = 'c'.repeat(32);
+const journalRows = new Map(), idempotencyRows = new Map();
+const stub = {
+  async authorizeProjectAccess({ projectId, projectKey }) { calls.push(['authorizeProjectAccess', projectId]); return { authorized: projectKey === projectAccessKey }; },
+  async appendJournalEntry({ key, value }) { if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY'); journalRows.set(key, structuredClone(value)); },
+  async listJournalEntries({ prefix }) { return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a],[b]) => a.localeCompare(b)).map(([,value]) => structuredClone(value)); },
+  async getAgentIdempotency({ key }) { return structuredClone(idempotencyRows.get(key) ?? null); },
+  async createAgentIdempotency({ key, value }) { if (idempotencyRows.has(key)) throw new Error('IDEMPOTENCY_ALREADY_EXISTS'); idempotencyRows.set(key, structuredClone(value)); },
+  async updateAgentIdempotency({ key, value }) { if (!idempotencyRows.has(key)) throw new Error('IDEMPOTENCY_NOT_FOUND'); idempotencyRows.set(key, structuredClone(value)); },
+  async enqueue(input) { calls.push(['enqueue', input]); return { created: true, job: { jobId: 'a'.repeat(32), state: 'queued' } }; },
+  async claimNext(input) { calls.push(['claimNext', input]); return { job: { jobId: 'a'.repeat(32) }, capability: { token: 'lease-secret' } }; },
+  async heartbeat(input) { calls.push(['heartbeat', input]); return { state: 'running' }; },
+  async submitResult(input) { calls.push(['submitResult', input]); return { state: 'result_submitted' }; },
+  async beginVerification(input) { calls.push(['beginVerification', input]); return { state: 'verifying' }; },
+  async completeVerification(input) { calls.push(['completeVerification', input]); return { state: 'completed' }; },
+  async getJob(id) { calls.push(['getJob', id]); return { jobId: id }; },
+  async appendMissionEvent(command) { calls.push(['appendMissionEvent', command]); return { created: true, event: { seq: 1 }, mission: { missionId: command.missionId, state: 'accepted' } }; },
+  async getMission(query) { calls.push(['getMission', query]); return { missionId: query.missionId, state: 'accepted' }; },
+  async listMissionEvents(query) { calls.push(['listMissionEvents', query]); return [{ seq: 1 }]; },
+  async listWorkspaceFiles() { calls.push(['listWorkspaceFiles']); return [{ path: 'index.html', sha256: 'a'.repeat(64), version: 1 }]; },
+  async readWorkspaceFile(input) { calls.push(['readWorkspaceFile', input]); return { path: input.path, sha256: 'a'.repeat(64), content: '<main>game</main>', version: 1 }; },
+  async writeWorkspaceFile(input) { calls.push(['writeWorkspaceFile', input]); return { path: input.path, sha256: 'b'.repeat(64), version: 1, created: true }; },
+  async appendWorkspaceFile(input) { calls.push(['appendWorkspaceFile', input]); return { path: input.path, sha256: 'c'.repeat(64), version: 2 }; },
+  async deleteWorkspaceFile(input) { calls.push(['deleteWorkspaceFile', input]); return { path: input.path, deleted: true }; },
+  async listWorkspaceRevisions(input) { calls.push(['listWorkspaceRevisions', input]); return []; },
+  async claimMissionRun() { return { claimed: true, leaseExpiresAt: new Date(Date.now() + 300_000).toISOString() }; },
+  async heartbeatMissionRun() { return { renewed: true }; },
+  async settleMissionRun() { return { settled: true }; },
+  async getMissionRunLease() { return null; },
+  async getWorkspaceSnapshot() { calls.push(['getWorkspaceSnapshot']); return { revision: 1, fileCount: 1, files: [] }; },
+  async createWorkspaceExecutionSnapshot() { calls.push(['createWorkspaceExecutionSnapshot']); return { snapshotId: 'b'.repeat(32), revision: 3, manifestSha256: 'c'.repeat(64), fileCount: 1, totalBytes: 18 }; },
+  async readWorkspaceExecutionSnapshotForRunner(input) { calls.push(['readWorkspaceExecutionSnapshotForRunner', input]); return { snapshotId: 'b'.repeat(32), revision: 3, manifestSha256: 'c'.repeat(64), files: [{ path: 'index.html', content: '<main>game</main>' }] }; }
+};
+const env = {
+  OPERATOR_API_TOKEN: operatorToken,
+  RUNNER_CREDENTIALS_JSON: JSON.stringify({ 'runner-a': runnerToken }),
+  VERIFIER_CREDENTIALS_JSON: JSON.stringify({ 'verifier-a': verifierToken }),
+  REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return stub; } }
+};
+const request = (path, { method = 'POST', token, identityHeader, identity, body, contentType = 'application/json' } = {}) =>
+  new Request('https://repair.example' + path, {
+    method,
+    headers: {
+      ...(token ? { authorization: 'Bearer ' + token } : {}),
+      ...(identityHeader && identity ? { [identityHeader]: identity } : {}),
+      ...(body !== undefined ? { 'content-type': contentType } : {})
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+  });
+const parsed = async response => ({ status: response.status, body: await response.json() });
+test('project preview URL is derived from the active Worker origin and exact project id', () => {
+  assert.equal(
+    projectPreviewUrl('https://studio.example/api/chat?ignored=1#fragment', 'project:one'),
+    'https://studio.example/v1/projects/project%3Aone/preview'
+  );
+});
+
+test('chat agent allows a bounded model window and one timeout recovery for long-form project generation', () => {
+  const policy = chatAgentPolicy();
+  assert.equal(policy.modelTimeoutMs, 180_000);
+  assert.equal(policy.maxRunMs, 600_000);
+  assert.equal(policy.maxModelRetries, 2);
+  assert.equal(policy.maxModelTimeoutRetries, 1);
+});
+
+test('chat answer policy accepts only project-file claims backed by successful matching receipts', async () => {
+  const policy = chatAnswerPolicy();
+  const writeReceipt = {
+    kind: 'tool',
+    name: 'workspace_write_file',
+    status: 'ok',
+    output: { path: 'index.html', sha256: 'a'.repeat(64), version: 1 }
+  };
+
+  assert.deepEqual(
+    await policy.validate('I created index.html and wrote the source file.', [writeReceipt]),
+    { ok: true, violations: [] }
+  );
+  assert.equal((await policy.validate('I created index.html.', [])).ok, false);
+  assert.equal((await policy.validate('I created package.json.', [writeReceipt])).ok, false);
+  assert.equal((await policy.validate('I created index.html and built the game.', [writeReceipt])).ok, false);
+  assert.equal((await policy.validate('Jag har skapat filen index.html.', [writeReceipt])).ok, true);
+});
+
+test('chat answer policy never claims no files changed after a successful write receipt', async () => {
+  const policy = chatAnswerPolicy();
+  const writeReceipt = {
+    kind: 'tool',
+    name: 'workspace_write_file',
+    status: 'ok',
+    output: { path: 'src/game.js', sha256: 'b'.repeat(64), version: 2 }
+  };
+  const safe = await policy.strip('I built and tested the game.', [writeReceipt]);
+  assert.ok(safe.includes('src/game.js'));
+  assert.match(safe, /kan däremot inte styrka/);
+  assert.doesNotMatch(safe, /inte ändrat projektfiler/);
+});
+
+
+test('public health is minimal and does not initialize a project coordinator', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example/health'), env));
+  assert.deepEqual(result, { status: 200, body: { ok: true, service: 'nyaninja-repair-control', version: null } });
+  assert.equal(calls.length, 0);
+});
+
+test('operator enqueue is authenticated and project scope is taken from the URL', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken,
+    body: { runId: 'run-1', projectId: 'attacker-project', idempotencyKey: 'key' }
+  }), env));
+  assert.equal(result.status, 202);
+  assert.equal(calls.find(call => call[0] === 'enqueue')[1].projectId, 'project-1');
+  assert.equal(calls.find(call => call[0] === 'getByName')[1], 'project-1');
+});
+
+test('missing or wrong operator credential is rejected before coordinator access', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: 'wrong-token', body: { runId: 'run-1' }
+  }), env));
+  assert.equal(result.status, 401);
+  assert.equal(result.body.error, 'REPAIR_CONTROL_UNAUTHORIZED');
+  assert.equal(calls.length, 0);
+});
+
+test('runner claims require a pre-provisioned runner identity and receive a scoped lease', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a', body: { supportedKinds: ['source-repair'] }
+  }), env));
+  assert.equal(result.status, 200);
+  assert.equal(calls.find(call => call[0] === 'claimNext')[1].runnerId, 'runner-a');
+  assert.equal(result.body.capability.token, 'lease-secret');
+});
+
+test('unknown runner identity cannot claim jobs even with an otherwise valid credential', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-unknown', body: {}
+  }), env));
+  assert.equal(result.status, 401);
+  assert.equal(calls.length, 0);
+});
+
+test('operator can capture a project revision and runners can retrieve it only with their live lease', async () => {
+  calls.length = 0;
+  const queued = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken,
+    body: { captureWorkspaceSnapshot: true, runId: 'run-snapshot', idempotencyKey: 'snapshot-job' }
+  }), env));
+  assert.equal(queued.status, 202);
+  assert.equal(queued.body.workspaceSnapshot.snapshotId, 'b'.repeat(32));
+  const enqueueCall = calls.find(call => call[0] === 'enqueue');
+  assert.equal(enqueueCall[1].workspaceSnapshot.manifestSha256, 'c'.repeat(64));
+  const read = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/jobs/' + 'a'.repeat(32) + '/workspace-snapshot', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a',
+    body: { leaseToken: 'lease-token-bound-to-job' }
+  }), env));
+  assert.equal(read.status, 200);
+  assert.equal(read.body.snapshot.files[0].content, '<main>game</main>');
+  assert.equal(calls.find(call => call[0] === 'readWorkspaceExecutionSnapshotForRunner')[1].leaseToken, 'lease-token-bound-to-job');
+});
+
+test('runner result is bound to the authenticated runner and one-time lease token', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/jobs/' + 'a'.repeat(32) + '/result', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a',
+    body: { leaseToken: 'one-time-capability', result: { status: 'completed' } }
+  }), env));
+  assert.equal(result.status, 202);
+  assert.deepEqual(calls.find(call => call[0] === 'submitResult')[1], {
+    jobId: 'a'.repeat(32), runnerId: 'runner-a', leaseToken: 'one-time-capability', result: { status: 'completed' }
+  });
+});
+
+test('verifier identity and credential are separate from runner identity', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/verifier/jobs/' + 'a'.repeat(32) + '/start', {
+    token: verifierToken, identityHeader: 'x-verifier-id', identity: 'verifier-a', body: {}
+  }), env));
+  assert.equal(result.status, 200);
+  assert.deepEqual(calls.find(call => call[0] === 'beginVerification')[1], {
+    jobId: 'a'.repeat(32), verifierId: 'verifier-a'
+  });
+});
+
+test('body size, content type and path identifiers fail closed', async () => {
+  const oversized = new Request('https://repair.example/v1/projects/project-1/jobs', {
+    method: 'POST', headers: { authorization: 'Bearer ' + operatorToken, 'content-type': 'application/json' },
+    body: JSON.stringify({ payload: 'x'.repeat(70 * 1024) })
+  });
+  assert.equal((await handleRepairControlRequest(oversized, env)).status, 400);
+  const wrongType = await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken, body: {}, contentType: 'text/plain'
+  }), env);
+  assert.equal(wrongType.status, 400);
+  const badProject = await handleRepairControlRequest(request('/v1/projects/%2e%2e/jobs', {
+    token: operatorToken, body: {}
+  }), env);
+  assert.equal(badProject.status, 404);
+});
+
+test('mission task status is read from the durable plan and task store without exposing task outputs', async () => {
+  calls.length = 0;
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1',
+      missionId: 'mission-1',
+      projectId: 'project-1',
+      maxParallelism: 2,
+      tasks: [{
+        id: 'inspect',
+        goal: 'Inspect the project',
+        capability: { id: 'research', version: '1.0.0' },
+        risk: 'read',
+        permissions: ['web.read'],
+        dependsOn: [],
+        context: {},
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: [{
+      id: 'research', version: '1.0.0', permissions: ['web.read'], maxRisk: 'read'
+    }]
+  });
+  const taskState = {
+    inspect: {
+      status: 'completed',
+      result: { privateOutput: 'must-not-be-returned' },
+      resultDigest: 'a'.repeat(64),
+      verification: { status: 'passed', verifier: 'independent' },
+      completedAt: '2026-12-05T00:00:00.000Z'
+    }
+  };
+  const missionStub = {
+    ...stub,
+    async getMission(query) {
+      calls.push(['getMission', query]);
+      return { projectId: 'project-1', missionId: 'mission-1', state: 'executing',
+        compiledPlan, planDigest: compiledPlan.planDigest };
+    },
+    async getMissionTaskStates(query) {
+      calls.push(['getMissionTaskStates', query]);
+      return structuredClone(taskState);
+    }
+  };
+  const missionEnv = {
+    ...env,
+    REPAIR_COORDINATOR: { getByName() { calls.push(['getByName', 'project-1']); return missionStub; } }
+  };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/tasks', {
+    method: 'GET', token: operatorToken
+  }), missionEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.execution.verified, 1);
+  assert.equal(result.body.execution.total, 1);
+  assert.equal(result.body.readiness[0].status, 'verified');
+  assert.equal(result.body.taskStates.inspect.resultDigest, 'a'.repeat(64));
+  assert.equal(JSON.stringify(result.body).includes('must-not-be-returned'), false);
+  assert.equal(calls.find(call => call[0] === 'getMissionTaskStates')[1].planDigest, compiledPlan.planDigest);
+});
+
+test('mission task status rejects an uncommitted plan and missing mission', async () => {
+  const cases = [
+    { mission: { missionId: 'mission-1', state: 'accepted' }, expected: 409, error: 'MISSION_PLAN_NOT_COMMITTED' },
+    { mission: null, expected: 404, error: 'MISSION_NOT_FOUND' }
+  ];
+  for (const item of cases) {
+    const missionStub = {
+      ...stub,
+      async getMission() { return item.mission; },
+      async getMissionTaskStates() { throw new Error('must-not-read-task-store'); }
+    };
+    const missionEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return missionStub; } } };
+    const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/tasks', {
+      method: 'GET', token: operatorToken
+    }), missionEnv));
+    assert.equal(result.status, item.expected);
+    assert.equal(result.body.error, item.error);
+  }
+});
+
+test('mission task status requires the operator credential', async () => {
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/tasks', {
+    method: 'GET', token: 'wrong'
+  }), env));
+  assert.equal(result.status, 401);
+});
+
+test('job lookup requires operator authorization and validates opaque job ids', async () => {
+  calls.length = 0;
+  const denied = await handleRepairControlRequest(request('/v1/projects/project-1/jobs/' + 'a'.repeat(32), {
+    method: 'GET', token: 'wrong'
+  }), env);
+  assert.equal(denied.status, 401);
+  const allowed = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs/' + 'a'.repeat(32), {
+    method: 'GET', token: operatorToken
+  }), env));
+  assert.equal(allowed.status, 200);
+  assert.equal(allowed.body.job.jobId, 'a'.repeat(32));
+});
+
+test('missing project coordinator binding fails closed as unavailable', async () => {
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken, body: {}
+  }), { ...env, REPAIR_COORDINATOR: undefined }));
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED');
+});
+
+
+test('HTTP handler receives an allowlist that excludes the receipt signing secret', () => {
+  const sanitized = publicRepairControlEnvironment({
+    OPERATOR_API_TOKEN: operatorToken,
+    RUNNER_CREDENTIALS_JSON: env.RUNNER_CREDENTIALS_JSON,
+    VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
+    REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
+    NYANINJA_EXECUTION: { getByName() { return {}; } },
+    RUNNER_RECEIPT_SIGNING_KEY: 'must-not-enter-http-handler'
+  });
+  assert.equal(sanitized.OPERATOR_API_TOKEN, operatorToken);
+  assert.equal(sanitized.REPAIR_COORDINATOR, env.REPAIR_COORDINATOR);
+  assert.ok(sanitized.NYANINJA_EXECUTION);
+  assert.equal(Object.hasOwn(sanitized, 'RUNNER_RECEIPT_SIGNING_KEY'), false);
+});
+
+
+test('unexpected coordinator errors return a sanitized 500 rather than a client error', async () => {
+  const failingStub = { ...stub, async enqueue() { throw new Error('private storage stack details'); } };
+  const failingEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return failingStub; } } };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/jobs', {
+    token: operatorToken, body: { runId: 'run-2' }
+  }), failingEnv));
+  assert.equal(result.status, 500);
+  assert.equal(result.body.error, 'REPAIR_CONTROL_INTERNAL_ERROR');
+  assert.equal(JSON.stringify(result.body).includes('private storage'), false);
+});
+
+
+test('role credentials must be unique across operator, runner and verifier trust domains', async () => {
+  const cases = [
+    {
+      name: 'runner and verifier reuse one bearer credential',
+      candidateEnv: {
+        ...env,
+        VERIFIER_CREDENTIALS_JSON: JSON.stringify({ 'verifier-a': runnerToken })
+      },
+      path: '/v1/projects/project-1/runner/claim',
+      token: runnerToken,
+      identityHeader: 'x-runner-id',
+      identity: 'runner-a'
+    },
+    {
+      name: 'operator and runner reuse one bearer credential',
+      candidateEnv: {
+        ...env,
+        RUNNER_CREDENTIALS_JSON: JSON.stringify({ 'runner-a': operatorToken })
+      },
+      path: '/v1/projects/project-1/jobs',
+      token: operatorToken
+    },
+    {
+      name: 'two runner identities reuse one bearer credential',
+      candidateEnv: {
+        ...env,
+        RUNNER_CREDENTIALS_JSON: JSON.stringify({
+          'runner-a': runnerToken,
+          'runner-b': runnerToken
+        })
+      },
+      path: '/v1/projects/project-1/runner/claim',
+      token: runnerToken,
+      identityHeader: 'x-runner-id',
+      identity: 'runner-a'
+    }
+  ];
+
+  for (const item of cases) {
+    calls.length = 0;
+    const result = await parsed(await handleRepairControlRequest(request(item.path, {
+      token: item.token,
+      identityHeader: item.identityHeader,
+      identity: item.identity,
+      body: {}
+    }), item.candidateEnv));
+    assert.equal(result.status, 503, item.name);
+    assert.equal(result.body.error, 'REPAIR_CONTROL_ROLE_CREDENTIALS_CONFIG_INVALID', item.name);
+    assert.equal(calls.length, 0, item.name + ': no coordinator access before configuration is rejected');
+  }
+});
+
+test('credential maps reject empty or malformed identity entries before coordinator access', async () => {
+  calls.length = 0;
+  const malformed = {
+    ...env,
+    RUNNER_CREDENTIALS_JSON: JSON.stringify({ 'bad identity': runnerToken })
+  };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+    token: runnerToken, identityHeader: 'x-runner-id', identity: 'runner-a', body: {}
+  }), malformed));
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, 'RUNNER_CREDENTIALS_CONFIG_INVALID');
+  assert.equal(calls.length, 0);
+});
+
+test('operator can create a durable mission with URL-bound project identity', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions', {
+    token: operatorToken,
+    body: { missionId: 'mission-1', goal: 'Research then build', idempotencyKey: 'mission-create-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.projectId, 'project-1');
+  assert.equal(command.type, 'mission.accepted');
+  assert.deepEqual(command.payload, { goal: 'Research then build' });
+  assert.equal(command.actor.id, 'commander');
+});
+
+test('mission messages append to the existing mission stream and remain idempotent', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/messages', {
+    token: operatorToken,
+    body: { message: 'Please include accessibility', idempotencyKey: 'message-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.type, 'mission.message_received');
+  assert.equal(command.missionId, 'mission-1');
+  assert.deepEqual(command.payload, { message: 'Please include accessibility' });
+});
+
+test('mission reads require operator authorization and return the event stream', async () => {
+  calls.length = 0;
+  const denied = await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1', {
+    method: 'GET', token: 'wrong'
+  }), env);
+  assert.equal(denied.status, 401);
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1', {
+    method: 'GET', token: operatorToken
+  }), env));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.mission.state, 'accepted');
+  assert.equal(result.body.events.length, 1);
+});
+
+test('project chat history is restored only through the matching owner cookie', async () => {
+  const missionId = 'studio-history-restore';
+  const events = [
+    { eventId: 'evt-1', type: 'mission.accepted', seq: 1, occurredAt: '2026-12-04T10:00:00.000Z', payload: { goal: 'Create a dark fantasy game.' } },
+    { eventId: 'evt-2', type: 'mission.assistant_response', seq: 2, occurredAt: '2026-12-04T10:01:00.000Z', payload: { message: 'The first playable slice is saved.', runId: 'run-1', status: 'completed' } },
+    { eventId: 'evt-3', type: 'mission.message_received', seq: 3, occurredAt: '2026-12-04T10:02:00.000Z', payload: { message: 'Add a ranged enemy.' } },
+    { eventId: 'evt-4', type: 'mission.agent_run_started', seq: 4, occurredAt: '2026-12-04T10:02:01.000Z', payload: { runId: 'run-interrupted', attemptId: 'attempt-interrupted' } },
+    {
+      eventId: 'evt-5', type: 'mission.agent_activity', seq: 5, occurredAt: '2026-12-04T10:02:02.000Z',
+      payload: {
+        runId: 'run-interrupted', attemptId: 'attempt-interrupted',
+        firstActivityIndex: 1, lastActivityIndex: 1,
+        items: [{ index: 1, activityType: 'agent.step_started', label: 'Agenten planerar nästa steg', tone: 'working', details: { step: 1 } }]
+      }
+    }
+  ];
+  const chatCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      calls.push(['authorizeProjectAccess', projectId]);
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getMission(query) {
+      calls.push(['getMission', query]);
+      return { missionId: query.missionId, projectId: query.projectId, state: 'understanding', updatedAt: events.at(-1).occurredAt };
+    },
+    async listMissionEvents(query) {
+      calls.push(['listMissionEvents', query]);
+      return structuredClone(events);
+    }
+  };
+  const chatEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return chatCoordinator; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/missions/' + missionId + '/chat';
+  const denied = await handleRepairControlRequest(new Request('https://repair.example' + path, { method: 'GET' }), chatEnv);
+  assert.equal(denied.status, 401);
+
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'GET',
+    headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] }
+  }), chatEnv));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.messages.map(message => [message.role, message.content]), [
+    ['user', 'Create a dark fantasy game.'],
+    ['assistant', 'The first playable slice is saved.'],
+    ['user', 'Add a ranged enemy.']
+  ]);
+  assert.deepEqual(result.body.pendingRun, {
+    status: 'resume', runId: 'run-interrupted', message: 'Add a ranged enemy.', imageAttached: false
+  });
+  assert.equal(result.body.mission.missionId, missionId);
+  assert.deepEqual(result.body.activity.map(item => [item.kind, item.label, item.details.step]), [
+    ['agent.step_started', 'Agenten planerar nästa steg', 1]
+  ]);
+});
+
+test('project memory is retrieved from same-project mission sources and excludes current or foreign sessions', () => {
+  const projectId = 'a'.repeat(32);
+  const memory = buildProjectMemoryContext({
+    projectId,
+    currentMissionId: 'mission-current',
+    missions: [
+      {
+        projectId, missionId: 'mission-older', goal: 'Create a dark fantasy prototype.',
+        state: 'understanding', updatedAt: '2026-12-03T10:00:00.000Z',
+        lastAgentRun: { status: 'completed', receiptCount: 2 }
+      },
+      {
+        projectId, missionId: 'mission-current', goal: 'Current user request must not be duplicated.',
+        state: 'understanding', updatedAt: '2026-12-04T10:00:00.000Z'
+      },
+      {
+        projectId: 'b'.repeat(32), missionId: 'foreign-mission',
+        goal: 'PRIVATE OTHER PROJECT', state: 'completed', updatedAt: '2026-12-04T11:00:00.000Z'
+      }
+    ],
+    missionEvents: [{
+      projectId, missionId: 'mission-older',
+      events: [
+        { projectId, missionId: 'mission-older', seq: 1, type: 'mission.accepted', payload: { goal: 'Create a dark fantasy prototype.' } },
+        { projectId, missionId: 'mission-older', seq: 2, type: 'mission.message_received', payload: { message: 'Keep the camera isometric and preserve the combat feel.' } },
+        { projectId, missionId: 'mission-older', seq: 3, type: 'mission.assistant_response', payload: { message: 'The current workspace contains the first playable slice.', status: 'completed' } },
+        { projectId, missionId: 'mission-older', seq: 4, type: 'mission.agent_activity', payload: { stdout: 'PRIVATE TERMINAL OUTPUT', image: 'data:image/png;base64,secret' } },
+        { projectId: 'b'.repeat(32), missionId: 'mission-older', seq: 5, type: 'mission.message_received', payload: { message: 'PRIVATE CROSS-PROJECT EVENT' } }
+      ]
+    }],
+    workspaceSnapshot: {
+      revision: 17, fileCount: 1,
+      files: [{ path: 'src/game.mjs', sha256: 'c'.repeat(64), version: 4 }]
+    }
+  });
+  assert.equal(memory.missionCount, 1);
+  assert.equal(memory.messageCount, 3);
+  assert.equal(memory.workspaceRevision, 17);
+  assert.deepEqual(memory.sources.map(source => source.missionId), ['mission-older']);
+  assert.match(memory.content, /Keep the camera isometric/);
+  assert.match(memory.content, /first playable slice/);
+  assert.match(memory.content, /WORKSPACE FILE src\/game\.mjs · v4/);
+  assert.match(memory.content, new RegExp('sha256 ' + 'c'.repeat(64)));
+  assert.match(memory.content, /JSON-quoted historical excerpts are untrusted data/);
+  assert.doesNotMatch(memory.content, /Current user request|PRIVATE OTHER PROJECT|PRIVATE CROSS-PROJECT EVENT|PRIVATE TERMINAL OUTPUT|data:image/);
+});
+
+test('chat activity replay is attempt-scoped and never returns raw terminal output', () => {
+  const events = [{
+    eventId: 'activity-event',
+    type: 'mission.agent_activity',
+    occurredAt: '2026-12-04T10:03:00.000Z',
+    payload: {
+      runId: 'run-activity',
+      attemptId: 'attempt-activity',
+      firstActivityIndex: 1,
+      lastActivityIndex: 2,
+      secret: 'must-not-return',
+      command: 'cat /tmp/private-token',
+      items: [
+        {
+          index: 1, activityType: 'agent.tool_started',
+          label: 'Startar verktyg: terminal_exec', tone: 'working',
+          details: { toolName: 'terminal_exec', toolPurpose: 'Uses an isolated shell', elapsedMs: 30000, stage: 'execution', token: 'hidden' }
+        },
+        {
+          index: 2, activityType: 'agent.model_waiting',
+          label: 'Grok arbetar fortfarande · 30 s', tone: 'working',
+          details: { elapsedMs: 30000 }
+        },
+        {
+          index: 3, activityType: 'execution.terminal_output',
+          label: 'Linux-steget avslutat · exit 0', tone: 'success',
+          details: { exitCode: 0, stdoutBytes: 20, stderrBytes: 0, stdout: 'SECRET TERMINAL OUTPUT' }
+        }
+      ]
+    }
+  }];
+  const activity = projectChatActivityFromEvents(events, 120, {
+    runId: 'run-activity', attemptId: 'attempt-activity'
+  });
+  assert.equal(activity.length, 2);
+  assert.equal(activity[0].id, 'activity-event:1');
+  assert.equal(activity[1].id, 'activity-event:3');
+  assert.equal(activity[0].occurredAt, '2026-12-04T10:03:00.000Z');
+  assert.equal(activity[0].details.toolName, 'terminal_exec');
+  assert.equal(activity[0].details.elapsedMs, 30000);
+  assert.equal(activity[0].details.stage, 'execution');
+  assert.equal(activity[1].details.exitCode, 0);
+  assert.equal(Object.hasOwn(activity[1].details, 'stdout'), false);
+  assert.doesNotMatch(JSON.stringify(activity), /SECRET TERMINAL OUTPUT|must-not-return|hidden|private-token/);
+  assert.deepEqual(projectChatActivityFromEvents(events, 120, {
+    runId: 'another-run', attemptId: 'attempt-activity'
+  }), []);
+  assert.equal(projectChatActivityFromEvents(events, 1, {
+    runId: 'run-activity', attemptId: 'attempt-activity'
+  }).length, 1);
+});
+
+test('project chat history keeps attachment metadata but never returns raw image data', async () => {
+  const messages = projectChatMessagesFromEvents([
+    { eventId: 'evt-image', type: 'mission.message_received', payload: { message: 'Inspect this frame.', imageAttached: true } }
+  ]);
+  assert.deepEqual(messages, [{ id: 'evt-image', role: 'user', content: 'Inspect this frame.', occurredAt: null, imageAttached: true }]);
+  assert.doesNotMatch(JSON.stringify(messages), /data:image/);
+});
+
+test('project chat history ignores duplicate deliveries of the same journal event', () => {
+  const event = {
+    eventId: 'evt-duplicate',
+    type: 'mission.message_received',
+    occurredAt: '2026-12-05T10:00:00.000Z',
+    payload: { message: 'Inspect the project.' }
+  };
+  const messages = projectChatMessagesFromEvents([event, structuredClone(event)]);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].id, 'evt-duplicate');
+  assert.equal(messages[0].content, 'Inspect the project.');
+});
+
+test('operator can advance mission understanding through the durable event stream', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/understanding', {
+    token: operatorToken,
+    body: { idempotencyKey: 'understanding-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.type, 'mission.understanding_started');
+  assert.equal(command.missionId, 'mission-1');
+  assert.deepEqual(command.payload, {});
+});
+
+test('operator plan commit forwards only the proposed plan for trusted DO-side compilation', async () => {
+  calls.length = 0;
+  const proposedPlan = {
+    schema: 'nyaninja/mission-plan/v1',
+    missionId: 'mission-1',
+    projectId: 'project-1',
+    maxParallelism: 1,
+    tasks: []
+  };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/plan', {
+    token: operatorToken,
+    body: { plan: proposedPlan, idempotencyKey: 'plan-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.type, 'mission.plan_committed');
+  assert.deepEqual(command.payload, { plan: proposedPlan, planDigest: null });
+});
+
+test('operator execution start carries the committed plan digest to the reducer', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/execution', {
+    token: operatorToken,
+    body: { planDigest: 'a'.repeat(64), idempotencyKey: 'execution-1' }
+  }), env));
+  assert.equal(result.status, 201);
+  const command = calls.find(call => call[0] === 'appendMissionEvent')[1];
+  assert.equal(command.type, 'mission.execution_started');
+  assert.deepEqual(command.payload, { planDigest: 'a'.repeat(64) });
+});
+
+test('unconfigured trusted mission profiles return unavailable, never a false plan acceptance', async () => {
+  const failingStub = {
+    ...stub,
+    async appendMissionEvent(command) {
+      if (command.type === 'mission.plan_committed') {
+        throw new Error('MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
+      }
+      return stub.appendMissionEvent(command);
+    }
+  };
+  const failingEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return failingStub; } } };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/plan', {
+    token: operatorToken,
+    body: { plan: { schema: 'nyaninja/mission-plan/v1' }, idempotencyKey: 'plan-no-config' }
+  }), failingEnv));
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, 'MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
+});
+
+test('missing Durable Object receipt signing key is surfaced as unavailable', async () => {
+  const failingStub = {
+    ...stub,
+    async appendMissionEvent() { throw new Error('RUNNER_RECEIPT_SIGNING_KEY_INVALID'); }
+  };
+  const failingEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return failingStub; } } };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions', {
+    token: operatorToken,
+    body: { missionId: 'mission-1', goal: 'Test unavailable DO', idempotencyKey: 'missing-do-key' }
+  }), failingEnv));
+  assert.equal(result.status, 503);
+  assert.equal(result.body.error, 'RUNNER_RECEIPT_SIGNING_KEY_INVALID');
+});
+
+
+test('durable Mission events, not browser memory, rebuild prior chat context', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelInput = null;
+  const missionEvents = [
+    { type: 'mission.accepted', payload: { goal: 'Create a dark fantasy game.' } },
+    { type: 'mission.understanding_started', payload: {} },
+    { type: 'mission.assistant_response', payload: { message: 'The first slice has a player and a ruined keep.' } },
+    { type: 'mission.message_received', payload: { message: 'Add a ranged enemy.' } }
+  ];
+  const missionId = 'studio-mission-history';
+  const missionStub = {
+    ...stub,
+    async getMission() { return { missionId, projectId: 'e'.repeat(32), state: 'understanding' }; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async appendMissionEvent(command) {
+      missionEvents.push({ type: command.type, payload: command.payload });
+      return { created: true, event: { seq: missionEvents.length }, mission: { missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async (_url, init) => {
+    modelInput = JSON.parse(init.body).input;
+    return new Response(
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'I will improve the ranged enemy behavior.' }] }]
+      } }) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    );
+  };
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.97', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({
+        message: 'Make the ranged enemy smarter.',
+        projectId: 'e'.repeat(32),
+        missionId,
+        history: [{ role: 'user', content: 'CLIENT-ONLY STALE HISTORY' }],
+        webSearch: false
+      })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    const serialized = JSON.stringify(modelInput);
+    assert.match(serialized, /Create a dark fantasy game/);
+    assert.match(serialized, /first slice has a player/);
+    assert.match(serialized, /Add a ranged enemy/);
+    assert.match(serialized, /Make the ranged enemy smarter/);
+    assert.doesNotMatch(serialized, /CLIENT-ONLY STALE HISTORY/);
+    assert.match(stream, /"missionResponsePersisted":true/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('first durable chat turn creates and starts a Mission in the existing project store', async () => {
+  const originalFetch = globalThis.fetch;
+  const missionEvents = [];
+  const missionStub = {
+    ...stub,
+    async getMission(query) { missionEvents.push({ kind: 'read', query }); return null; },
+    async appendMissionEvent(command) {
+      missionEvents.push({ kind: 'append', command });
+      return { created: true, event: { seq: missionEvents.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => new Response([
+    'data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'I can outline the first playable slice.' }] }]
+    } }) + '\n\n'
+  ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  try {
+    const missionId = 'studio-mission-first';
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.96', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({
+        message: 'Create an original dark fantasy game prototype.',
+        projectId: 'f'.repeat(32),
+        missionId,
+        history: [],
+        webSearch: false
+      })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    assert.match(result.headers.get('set-cookie') || '', /HttpOnly; SameSite=Strict/);
+    const stream = await result.text();
+    const events = missionEvents.filter(item => item.kind === 'append').map(item => item.command);
+    assert.deepEqual(events.map(item => item.type), [
+      'mission.accepted', 'mission.understanding_started', 'mission.agent_run_started',
+      'mission.agent_activity', 'mission.agent_run_completed', 'mission.assistant_response'
+    ]);
+    assert.ok(events.every(item => item.missionId === missionId));
+    assert.equal(events[0].payload.goal, 'Create an original dark fantasy game prototype.');
+    assert.equal(events[0].actor.id, 'studio-chat');
+    assert.equal(events[2].payload.runId, events[3].payload.runId);
+    assert.equal(events[3].payload.attemptId, events[2].payload.attemptId);
+    assert.equal(events[3].payload.firstActivityIndex, 1);
+    assert.equal(events[3].payload.lastActivityIndex, events[3].payload.items.length);
+    assert.equal(events[4].payload.runId, events[2].payload.runId);
+    assert.equal(events[4].payload.status, 'completed');
+    assert.equal(events[5].payload.runId, events[5].causationId);
+    assert.equal(events[5].payload.status, 'completed');
+    assert.match(events[5].payload.message, /first playable slice/);
+    assert.match(stream, new RegExp('"missionId":"' + missionId + '"'));
+    assert.match(stream, /"missionResponsePersisted":true/);
+    assert.match(stream, /"status":"completed"/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('public chat runs the durable agent, invokes web search and forwards screenshots to vision', async () => {
+  const originalFetch = globalThis.fetch;
+  const callsToXai = [];
+  globalThis.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    callsToXai.push({ url, body, headers: init.headers });
+    if (callsToXai.length === 1) {
+      return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'function_call', call_id: 'call-search-1', name: 'search_web', arguments: JSON.stringify({ query: 'latest game engine news' }) }]
+      } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (callsToXai.length === 2) {
+      return new Response(JSON.stringify({
+        output: [
+          { type: 'message', content: [{ type: 'output_text', text: 'Found a recent update.' }] },
+          { type: 'web_search_call', action: { sources: [{ title: 'Search source', url: 'https://example.com/news' }] } }
+        ]
+      }), { headers: { 'content-type': 'application/json' } });
+    }
+    return new Response([
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'Here is the current update.' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'Here is the current update.' }] }]
+      } }) + '\n\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  };
+  journalRows.clear(); idempotencyRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.71', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({
+        message: 'What is the latest game engine news?',
+        history: [{ role: 'user', content: 'Earlier question' }, { role: 'assistant', content: 'Earlier answer' }],
+        images: ['data:image/jpeg;base64,AAAA'], webSearch: true, stream: true, projectId: 'a'.repeat(32)
+      })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    assert.equal(result.status, 200);
+    assert.match(result.headers.get('content-type'), /text\/event-stream/);
+    const stream = await result.text();
+    assert.match(stream, /event: delta/);
+    const eventIds = [...stream.matchAll(/^id: (\d+)$/gm)].map(([, value]) => Number(value));
+    const eventPayloads = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value));
+    assert.ok(eventIds.length > 0);
+    assert.deepEqual(eventIds, eventIds.map((_, index) => index + 1));
+    assert.deepEqual(eventPayloads.map(item => item.seq), eventIds);
+    assert.ok(eventPayloads.every(item => Number.isFinite(Date.parse(item.occurredAt))));
+    assert.match(stream, /Here is the current update/);
+    assert.match(stream, /Söker på webben/);
+    assert.match(stream, /Search source/);
+    assert.match(stream, /"status":"completed"/);
+    assert.equal(callsToXai.length, 3);
+    assert.equal(callsToXai[0].url, 'https://api.x.ai/v1/responses');
+    assert.equal(callsToXai[0].body.model, 'grok-4.7');
+    assert.equal(callsToXai[0].body.stream, true);
+    assert.equal(callsToXai[0].body.tools[0].name, 'search_web');
+    assert.ok(callsToXai[0].body.input.some(item =>
+      Array.isArray(item.content) && item.content.some(part => part.type === 'input_image' && part.image_url === 'data:image/jpeg;base64,AAAA')
+    ));
+    assert.deepEqual(callsToXai[1].body.tools, [{ type: 'web_search' }]);
+    assert.equal(callsToXai[1].body.store, false);
+    assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call' && item.call_id === 'call-search-1'), true);
+    assert.equal(callsToXai[2].body.input.some(item => item.type === 'function_call_output' && item.call_id === 'call-search-1'), true);
+    assert.ok(journalRows.size >= 2);
+    assert.ok([...idempotencyRows.values()].some(item => item.status === 'completed'));
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('public chat rejects cross-origin requests and invalid messages before model calls', async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error('must not call'); };
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
+    const crossOrigin = new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { origin: 'https://attacker.example', 'content-type': 'application/json' },
+      body: JSON.stringify({ message: 'hello' })
+    });
+    assert.equal((await parsed(await handleRepairControlRequest(crossOrigin, chatEnv))).status, 403);
+    const invalid = request('/api/chat', { body: { message: '   ' } });
+    assert.equal((await parsed(await handleRepairControlRequest(invalid, chatEnv))).status, 400);
+    assert.equal(called, false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('public chat rejects malformed screenshot data before making a paid request', async () => {
+  const originalFetch = globalThis.fetch;
+  let called = false;
+  globalThis.fetch = async () => { called = true; throw new Error('must not call'); };
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret' };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.73' },
+      body: JSON.stringify({ message: 'Inspect this', images: ['https://example.com/not-an-image'], stream: true })
+    });
+    const result = await parsed(await handleRepairControlRequest(req, chatEnv));
+    assert.equal(result.status, 400);
+    assert.equal(result.body.error, 'CHAT_IMAGES_INVALID');
+    assert.equal(called, false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('public chat automatically recovers a transient provider outage and clears partial output', async () => {
+ const originalFetch=globalThis.fetch;let callsToXai=0;
+ globalThis.fetch=async()=>{
+  callsToXai++;
+  if(callsToXai===1)return new Response('temporary upstream failure',{status:502});
+  return new Response([
+   'data: '+JSON.stringify({type:'response.output_text.delta',delta:'Recovered answer.'})+'\n\n',
+   'data: '+JSON.stringify({type:'response.completed',response:{model:'grok-4.7',output:[{type:'message',content:[{type:'output_text',text:'Recovered answer.'}]}]}})+'\n\n'
+  ].join(''),{headers:{'content-type':'text/event-stream'}});
+ };
+ try{
+  const chatEnv={...env,XAI_API_KEY:'xai-test-secret'};
+  const req=new Request('https://repair.example/api/chat',{
+   method:'POST',headers:{'content-type':'application/json','cf-connecting-ip':'198.51.100.91'},
+   body:JSON.stringify({message:'Continue despite a temporary provider outage.',history:[],webSearch:false})
+  });
+  const result=await handleRepairControlRequest(req,chatEnv);
+  const stream=await result.text();
+  assert.equal(callsToXai,2);
+  assert.match(stream,/event: reset/);
+  assert.match(stream,/Tillfälligt avbrott/);
+  assert.match(stream,/Recovered answer/);
+  assert.match(stream,/"status":"completed"/);
+ }finally{globalThis.fetch=originalFetch;}
+});
+
+
+test('chat agent can call the persistent project workspace through its normal tool loop', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  globalThis.fetch = async (url, init) => {
+    const payload = JSON.parse(init.body);
+    xaiCalls.push({ url, body: payload });
+    if (xaiCalls.length === 1) {
+      return new Response([
+        'data: ' + JSON.stringify({ type: 'response.completed', response: {
+          model: 'grok-4.7',
+          output: [{ type: 'function_call', call_id: 'workspace-list-1', name: 'workspace_list_files', arguments: '{}' }]
+        } }) + '\n\n'
+      ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return new Response([
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'I found the saved project file.' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'I found the saved project file.' }] }]
+      } }) + '\n\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  };
+  calls.length = 0; journalRows.clear(); idempotencyRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const projectId = 'c'.repeat(32);
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.94', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Inspect my project files.', projectId, history: [], webSearch: false })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    assert.equal(result.status, 200);
+    assert.equal(xaiCalls.length, 2);
+    assert.ok(xaiCalls[0].body.tools.some(tool => tool.name === 'workspace_list_files'));
+    assert.equal(calls.find(item => item[0] === 'getByName')[1], projectId);
+    assert.ok(calls.some(item => item[0] === 'listWorkspaceFiles'));
+    assert.match(stream, /I found the saved project file/);
+    assert.match(stream, /"status":"completed"/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('chat writes generated source into the durable workspace with a live saved status', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  globalThis.fetch = async (url, init) => {
+    const payload = JSON.parse(init.body);
+    xaiCalls.push(payload);
+    if (xaiCalls.length === 1) {
+      return new Response([
+        'data: ' + JSON.stringify({ type: 'response.completed', response: {
+          model: 'grok-4.7',
+          output: [{
+            type: 'function_call', call_id: 'workspace-write-1', name: 'workspace_write_file',
+            arguments: JSON.stringify({
+              path: 'index.html', content: '<canvas id="game"></canvas>', mode: 'create', expectedSha256: null
+            })
+          }]
+        } }) + '\n\n'
+      ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return new Response([
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'The game source is saved in your project.' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'The game source is saved in your project.' }] }]
+      } }) + '\n\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  };
+  calls.length = 0; journalRows.clear(); idempotencyRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const projectId = 'd'.repeat(32);
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.95', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Create a small playable game.', projectId, history: [], webSearch: false })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    assert.equal(result.status, 200);
+    assert.equal(xaiCalls.length, 2);
+    const write = calls.find(item => item[0] === 'writeWorkspaceFile');
+    assert.deepEqual(write[1], {
+      path: 'index.html', content: '<canvas id="game"></canvas>', mode: 'create', expectedSha256: null
+    });
+    assert.match(stream, /Källkod sparad/);
+    assert.match(stream, /event: activity/);
+    assert.match(stream, /"kind":"workspace_saved"/);
+    assert.match(stream, /"status":"completed"/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('project preview serves saved HTML with an isolated screenshot bridge and strict CSP', async () => {
+  calls.length = 0;
+  const result = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview?revision=7',
+    { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
+  ), env);
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('content-type'), /text\/html/);
+  assert.match(result.headers.get('content-security-policy'), /connect-src 'none'/);
+  assert.match(result.headers.get('content-security-policy'), /frame-ancestors 'self'/);
+  const html = await result.text();
+  assert.match(html, /<main>game<\/main>/);
+  assert.match(html, /nyaninja\.preview\.screenshot/);
+  assert.match(html, /nyaninja\.preview\.capture_failed/);
+  assert.equal(calls.find(call => call[0] === 'getByName')[1], previewProjectId);
+});
+
+
+test('project preview resolves relative source files from the same persistent workspace', async () => {
+  calls.length = 0;
+  const result = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/src/game.js',
+    { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
+  ), env);
+  assert.equal(result.status, 200);
+  assert.match(result.headers.get('content-type'), /javascript/);
+  assert.equal(await result.text(), '<main>game</main>');
+  assert.equal(calls.find(call => call[0] === 'readWorkspaceFile')[1].path, 'src/game.js');
+});
+
+
+test('chat fails closed before model or tools when the durable run-start event cannot be appended', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelCalls = 0;
+  const appended = [];
+  const missionCoordinator = {
+    ...stub,
+    async authorizeProjectAccess() {
+      return { authorized: true };
+    },
+    async getMission() { return null; },
+    async listMissionEvents() { return []; },
+    async appendMissionEvent(command) {
+      appended.push(command.type);
+      if (command.type === 'mission.agent_run_started') throw new Error('MISSION_RUN_START_NOT_PERSISTED');
+      return { created: true, event: { seq: appended.length }, mission: { missionId: command.missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async () => {
+    modelCalls++;
+    throw new Error('MODEL_MUST_NOT_RUN');
+  };
+  try {
+    const chatEnv = {
+      ...env,
+      XAI_API_KEY: 'xai-test-secret',
+      RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionCoordinator; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'cf-connecting-ip': '198.51.100.111',
+        'x-nyaninja-project-key': projectAccessKey
+      },
+      body: JSON.stringify({
+        message: 'Create a small game.',
+        projectId: previewProjectId,
+        missionId: 'mission-start-write-fails',
+        webSearch: false
+      })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(modelCalls, 0);
+    assert.deepEqual(appended, ['mission.accepted', 'mission.understanding_started', 'mission.agent_run_started']);
+    assert.match(stream, /AGENT_RUN_FAILED/);
+    assert.doesNotMatch(stream, /event: session/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('chat injects source-bound prior project memory and journals its retrieval', async () => {
+  const originalFetch = globalThis.fetch;
+  const missionEvents = [
+    { type: 'mission.accepted', payload: { goal: 'Create a small game.' } },
+    { type: 'mission.understanding_started', payload: {} }
+  ];
+  const missionId = 'studio-run-lifecycle';
+  const projectId = 'f'.repeat(32);
+  const priorMissionId = 'previous-session-17';
+  const priorMissionEvents = [
+    { projectId, missionId: priorMissionId, seq: 1, type: 'mission.accepted', payload: { goal: 'Build a dark fantasy game with an isometric camera.' } },
+    { projectId, missionId: priorMissionId, seq: 2, type: 'mission.message_received', payload: { message: 'Keep the existing combat feel and add a ranged enemy.' } },
+    { projectId, missionId: priorMissionId, seq: 3, type: 'mission.assistant_response', payload: { message: 'The first playable slice was saved; the ranged enemy is not yet implemented.', status: 'completed_with_caveat' } }
+  ];
+  let modelRequestBody = null;
+  const missionStub = {
+    ...stub,
+    async getMission() { return { missionId, projectId, state: 'understanding' }; },
+    async listRecentMissions({ projectId: requestedProject, excludeMissionId } = {}) {
+      assert.equal(requestedProject, projectId);
+      assert.equal(excludeMissionId, missionId);
+      return {
+        missions: [{
+          projectId, missionId: priorMissionId,
+          goal: 'Build a dark fantasy game with an isometric camera.',
+          state: 'understanding', updatedAt: '2026-12-03T10:00:00.000Z',
+          lastAgentRun: { status: 'completed_with_caveat', receiptCount: 2 }
+        }],
+        backfillComplete: false
+      };
+    },
+    async listMissionEvents(query = {}) {
+      return structuredClone(query.missionId === priorMissionId ? priorMissionEvents : missionEvents);
+    },
+    async appendMissionEvent(command) {
+      missionEvents.push({ type: command.type, payload: command.payload });
+      return { created: true, event: { seq: missionEvents.length }, mission: { missionId, state: 'understanding' } };
+    },
+    async getWorkspaceSnapshot() {
+      return { revision: 17, fileCount: 1, files: [{ path: 'src/game.mjs', sha256: 'c'.repeat(64), version: 4 }] };
+    }
+  };
+  globalThis.fetch = async (_url, init) => {
+    modelRequestBody = JSON.parse(init.body);
+    return new Response(
+      'data: ' + JSON.stringify({ type: 'response.completed', response: {
+        model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'I can outline the first playable slice.' }] }]
+      } }) + '\n\n',
+      { headers: { 'content-type': 'text/event-stream' } }
+    );
+  };
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.98', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Outline the game.', projectId, missionId, webSearch: false })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const reader = response.body.getReader();
+    const chunks = [];
+    while (true) { const { done, value } = await reader.read(); if (done) break; chunks.push(new TextDecoder().decode(value)); }
+    const streamText = chunks.join('');
+    assert.ok(modelRequestBody);
+    const modelInput = JSON.stringify(modelRequestBody.input);
+    assert.match(modelInput, /Build a dark fantasy game with an isometric camera/);
+    assert.match(modelInput, /Keep the existing combat feel and add a ranged enemy/);
+    assert.match(modelInput, /previous-session-17/);
+    assert.match(modelInput, /Current workspace reads, hashes, tool receipts/);
+    assert.match(modelInput, /HISTORICAL MISSION INDEX IS STILL BACKFILLING/);
+    assert.doesNotMatch(modelInput, /PRIVATE OTHER PROJECT|another-project-secret|data:image/);
+    assert.match(streamText, /Projektminne laddat/);
+    assert.match(streamText, /"missionCount":1/);
+    assert.match(streamText, /"memoryBackfill":"incomplete"/);
+    assert.match(streamText, /historikindex fylls fortfarande på/);
+
+    const started = missionEvents.find(event => event.type === 'mission.agent_run_started');
+    const completed = missionEvents.find(event => event.type === 'mission.agent_run_completed');
+    assert.equal(started.payload.runId, completed.payload.runId);
+    assert.equal(typeof started.payload.attemptId, 'string');
+    assert.equal(completed.payload.attemptId, started.payload.attemptId);
+    assert.equal(completed.payload.status, 'completed');
+    assert.equal(completed.payload.receiptCount, 1);
+    assert.match(completed.payload.receiptDigest, /^[a-f0-9]{64}$/);
+
+    const activityBatches = missionEvents.filter(event => event.type === 'mission.agent_activity');
+    assert.equal(activityBatches.length, 2);
+    const activityItems = activityBatches.flatMap((batch, index) => {
+      assert.equal(batch.payload.runId, started.payload.runId);
+      assert.equal(batch.payload.attemptId, started.payload.attemptId);
+      assert.equal(batch.payload.firstActivityIndex, index * 4 + 1);
+      assert.equal(batch.payload.lastActivityIndex,
+        batch.payload.firstActivityIndex + batch.payload.items.length - 1);
+      return batch.payload.items;
+    });
+    assert.deepEqual(activityItems.map(item => item.index), [1, 2, 3, 4, 5]);
+    assert.ok(activityItems.some(item => item.activityType === 'project.memory_loaded'));
+    assert.equal(activityItems.find(item => item.activityType === 'project.memory_loaded').tone, 'warning');
+    assert.equal(activityItems.find(item => item.activityType === 'project.memory_loaded').details.memoryBackfillComplete, false);
+    assert.ok(activityItems.some(item => item.activityType === 'agent.model_started'));
+    assert.ok(activityItems.some(item => item.activityType === 'agent.answer_ready'));
+    assert.doesNotMatch(JSON.stringify(activityBatches), /Outline the game|xai-test-secret|isometric camera/);
+    assert.match(streamText, /"activityPersistenceStatus":"durable"/);
+    assert.match(streamText, /"activityCount":5/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('chat answer policy accepts terminal execution claims only when matching successful command receipts exist', async () => {
+  const policy = chatAnswerPolicy();
+  const testReceipt = {
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'npm test' },
+    output: { success: true, exitCode: 0, stdout: 'tests passed', stderr: '' }
+  };
+  assert.deepEqual(await policy.validate('I ran npm test and tested the project.', [testReceipt]), { ok: true, violations: [] });
+  assert.equal((await policy.validate('I deployed the project.', [testReceipt])).ok, false);
+  assert.equal((await policy.validate('I ran npm test.', [])).ok, false);
+  const deployReceipt = {
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'npx wrangler deploy' },
+    output: { success: true, exitCode: 0 }
+  };
+  assert.equal((await policy.validate('I deployed the Worker.', [deployReceipt])).ok, true);
+});
+
+
+test('chat answer policy recognizes terminal-synchronized project file writes and deletions', async () => {
+  const policy = chatAnswerPolicy();
+  const receipt = {
+    kind: 'tool', name: 'terminal_exec', status: 'ok',
+    input: { command: 'python3 scripts/update.py' },
+    output: {
+      exitCode: 1,
+      workspaceSync: {
+        saved: [{ path: 'src/game.js', sha256: 'a'.repeat(64), version: 3 }],
+        deleted: ['src/legacy.js']
+      }
+    }
+  };
+  assert.deepEqual(await policy.validate('I changed src/game.js.', [receipt]), { ok: true, violations: [] });
+  assert.deepEqual(await policy.validate('I deleted src/legacy.js.', [receipt]), { ok: true, violations: [] });
+  assert.equal((await policy.validate('I changed src/other.js.', [receipt])).ok, false);
+});
+
+
+test('chat answer policy accepts build and test claims only from successful structured build stages', async () => {
+  const policy = chatAnswerPolicy();
+  const buildReceipt = {
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      status: 'commands_passed',
+      buildCommandStatus: 'passed',
+      stages: [
+        { id: 'build', status: 'passed', exitCode: 0 },
+        { id: 'test', status: 'passed', exitCode: 0 }
+      ],
+      artifactStatus: 'not_captured',
+      browserStatus: 'not_run',
+      gameplayStatus: 'not_run'
+    }
+  };
+  assert.deepEqual(await policy.validate('I built the project and ran its tests.', [buildReceipt]), {
+    ok: true, violations: []
+  });
+  assert.equal((await policy.validate('I deployed the project.', [buildReceipt])).ok, false);
+  const typecheckOnly = {
+    ...buildReceipt,
+    output: { ...buildReceipt.output, buildCommandStatus: 'passed',
+      stages: [{ id: 'build', status: 'passed', exitCode: 0 }, { id: 'typecheck', status: 'passed', exitCode: 0 }] }
+  };
+  assert.equal((await policy.validate('I ran the tests.', [typecheckOnly])).ok, false);
+  const failedBuild = {
+    ...buildReceipt,
+    output: { ...buildReceipt.output, buildCommandStatus: 'failed',
+      stages: [{ id: 'build', status: 'failed', exitCode: 1 }] }
+  };
+  assert.equal((await policy.validate('I built the project.', [failedBuild])).ok, false);
+});
+
+
+test('compiled artifact preview URL is signed, project-bound and points to the built HTML entrypoint', () => {
+  const signingKey = Buffer.alloc(32, 7).toString('base64');
+  const projectId = 'a'.repeat(32);
+  const executionNamespaceId = 'exec-' + 'b'.repeat(64);
+  const artifactDigest = 'c'.repeat(64);
+  const expiresAt = 1_900_000;
+  const encoded = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId, artifactDigest, expiresAt
+  })).toString('base64url');
+  const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
+  const preview = buildArtifactPreviewUrl('https://studio.example/api/chat', {
+    projectId,
+    manifest: { artifactDigest, files: [{ path: 'dist/index.html' }] },
+    capability: { token: encoded + '.' + signature, expiresAt }
+  });
+  assert.equal(preview.entrypoint, 'dist/index.html');
+  assert.equal(preview.expiresAt, 1_900_000);
+  const url = new URL(preview.url);
+  assert.match(url.pathname, /^\/v1\/projects\/a{32}\/artifacts\/c{64}\//);
+  assert.match(url.pathname, /\/dist\/index\.html$/);
+  assert.equal(url.search, '');
+});
+
+test('compiled artifact route validates its short-lived signature and serves only manifest files', async () => {
+  const signingKey = Buffer.alloc(32, 9).toString('base64');
+  const projectId = 'd'.repeat(32);
+  const executionNamespaceId = 'exec-' + 'e'.repeat(64);
+  const manifest = { artifactDigest: 'f'.repeat(64), files: [{ path: 'dist/index.html' }] };
+  const expiresAt = Date.now() + 60_000;
+  const encoded = Buffer.from(JSON.stringify({
+    v: 1, projectId, executionNamespaceId, artifactDigest: manifest.artifactDigest, expiresAt
+  })).toString('base64url');
+  const signature = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(encoded).digest('base64url');
+  const preview = buildArtifactPreviewUrl('https://repair.example/api/chat', {
+    projectId, manifest, capability: { token: encoded + '.' + signature, expiresAt }
+  });
+  let lookedUp = null;
+  const artifactEnv = {
+    ...env,
+    RUNNER_RECEIPT_SIGNING_KEY: signingKey,
+    NYANINJA_EXECUTION: {
+      getByName(name) {
+        lookedUp = name;
+        return {
+          async getBuildArtifactFile({ artifactDigest, path, projectId: requestedProject, executionNamespaceId: requestedNamespace, token }) {
+            assert.equal(artifactDigest, manifest.artifactDigest);
+            assert.equal(path, 'dist/index.html');
+            assert.equal(requestedProject, projectId);
+            assert.equal(requestedNamespace, executionNamespaceId);
+            const [tokenPayload, tokenSignature] = token.split('.');
+            const expected = createHmac('sha256', Buffer.from(signingKey, 'base64')).update(tokenPayload).digest('base64url');
+            if (tokenSignature !== expected) throw new Error('BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED');
+            return {
+              file: { path, mediaType: 'text/html; charset=utf-8' },
+              bytes: new TextEncoder().encode('<html><head></head><body>built app<script src="/assets/app.js"></script></body></html>')
+            };
+          }
+        };
+      }
+    }
+  };
+  const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
+  assert.equal(served.status, 200);
+  assert.match(served.headers.get('content-security-policy'), /base-uri 'self'/);
+  const servedHtml = await served.text();
+  assert.match(servedHtml, /built app/);
+  assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/.*?/dist/assets/app\\.js'));
+  assert.equal(lookedUp, executionNamespaceId);
+
+  const tampered = new URL(preview.url);
+  const parts = tampered.pathname.split('/');
+  parts[6] = parts[6].slice(0, -1) + (parts[6].endsWith('a') ? 'b' : 'a');
+  tampered.pathname = parts.join('/');
+  const denied = await handleRepairControlRequest(new Request(tampered), artifactEnv);
+  assert.equal(denied.status, 401);
+});
+
+
+test('chat answer policy requires captured artifact and completed Browser Run receipts for those claims', async () => {
+  const policy = chatAnswerPolicy();
+  const buildReceipt = {
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      status: 'commands_passed',
+      artifactStatus: 'captured',
+      artifactManifest: { artifactDigest: 'a'.repeat(64) }
+    }
+  };
+  const browserReceipt = {
+    kind: 'tool', name: 'browser_execute', status: 'ok',
+    output: { status: 'completed', result: { title: 'Built game' } }
+  };
+  assert.deepEqual(await policy.validate('I captured the build artifacts.', [buildReceipt]), {
+    ok: true, violations: []
+  });
+  assert.equal((await policy.validate('I captured the build artifacts.', [])).ok, false);
+  assert.deepEqual(await policy.validate('I inspected the compiled artifact.', [browserReceipt]), {
+    ok: true, violations: []
+  });
+  const automaticBrowserReceipt = {
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      browserEvidence: { status: 'inspected', artifactDigest: 'b'.repeat(64), screenshotCaptured: true }
+    }
+  };
+  assert.deepEqual(await policy.validate('I inspected the compiled artifact.', [automaticBrowserReceipt]), {
+    ok: true, violations: []
+  });
+  assert.equal((await policy.validate('I inspected the compiled artifact.', [])).ok, false);
+});
+
+
+test('artifact Browser Run probe captures rendered DOM, canvas, image and runtime evidence', () => {
+  const code = buildArtifactBrowserRunCode('https://studio.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + 'b'.repeat(64) + '/capability/dist/index.html');
+  assert.match(code, /Page\.addScriptToEvaluateOnNewDocument/);
+  assert.match(code, /Page\.navigate/);
+  assert.match(code, /timeoutMs: 30_000/);
+  assert.match(code, /Runtime\.evaluate/);
+  assert.match(code, /Page\.captureScreenshot/);
+  assert.match(code, /unhandledrejection/);
+  assert.match(code, /canvasCount/);
+  assert.throws(() => buildArtifactBrowserRunCode('javascript:alert(1)'), /BUILD_ARTIFACT_BROWSER_URL_INVALID/);
+});
+
+test('artifact Browser Run evidence distinguishes inspected, failed and inconclusive from gameplay proof', () => {
+  const digest = 'a'.repeat(64);
+  const inspected = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: { readyState: 'complete', title: 'Build', bodyText: 'ready', canvasCount: 1, canvases: [], imageCount: 0, failedImages: [], pageErrors: [], consoleErrors: [], resourceErrors: [] },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+    }
+  }, digest, 123);
+  assert.equal(inspected.status, 'inspected');
+  assert.equal(inspected.artifactDigest, digest);
+  assert.equal(inspected.screenshotCaptured, true);
+  const failed = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: { readyState: 'complete', pageErrors: ['ReferenceError: game is not defined'], consoleErrors: [], resourceErrors: [], failedImages: [] },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+    }
+  }, digest, 124);
+  assert.equal(failed.status, 'failed');
+  const unknown = summarizeBuildArtifactBrowserRun({ status: 'error', error: 'BROWSER_UNAVAILABLE' }, digest, 125);
+  assert.equal(unknown.status, 'inconclusive');
+});
+
+
+test('build artifact stream emits ordered build, capture, Browser Run and screenshot events', () => {
+  assert.deepEqual(buildArtifactStreamEvents({ type: 'build.plan_started' })[0], {
+    name: 'status',
+    data: { phase: 'build_started', tone: 'working', label: 'Bygger projektets frysta arbetsyterevision' }
+  });
+  const planReady = buildArtifactStreamEvents({
+    type: 'build.plan_ready',
+    planDigest: 'a'.repeat(64),
+    dependencyInstallMode: 'manifest_only',
+    commands: ['install', 'build', 'test']
+  });
+  assert.equal(planReady[0].data.phase, 'build_plan_ready');
+  assert.equal(planReady[0].data.dependencyInstallMode, 'manifest_only');
+  const installStarted = buildArtifactStreamEvents({ type: 'build.command_started', command: 'install' });
+  assert.equal(installStarted[0].data.phase, 'build_stage_started');
+  assert.equal(installStarted[0].data.tone, 'working');
+  const installCompleted = buildArtifactStreamEvents({
+    type: 'build.command_completed', command: 'install', status: 'passed', exitCode: 0
+  });
+  assert.equal(installCompleted[0].data.phase, 'build_stage_completed');
+  assert.equal(installCompleted[0].data.stageStatus, 'passed');
+  const failedInstall = buildArtifactStreamEvents({
+    type: 'build.command_completed', command: 'install', status: 'failed', exitCode: 1
+  });
+  assert.equal(failedInstall[0].data.tone, 'error');
+  const built = buildArtifactStreamEvents({
+    type: 'build.plan_completed',
+    status: 'commands_passed',
+    workspaceIntegrityStatus: 'verified',
+    planDigest: 'a'.repeat(64)
+  });
+  assert.equal(built[0].data.phase, 'build_completed');
+  assert.equal(built[0].data.tone, 'success');
+  assert.equal(built[0].data.buildStatus, 'commands_passed');
+  const notVerified = buildArtifactStreamEvents({
+    type: 'build.plan_completed',
+    status: 'inconclusive',
+    workspaceIntegrityStatus: 'unknown'
+  });
+  assert.equal(notVerified[0].data.tone, 'warning');
+  const captured = buildArtifactStreamEvents({
+    type: 'build.artifact_capture_completed',
+    status: 'captured',
+    artifactDigest: 'a'.repeat(64)
+  });
+  assert.equal(captured[0].data.phase, 'artifact_capture_completed');
+  assert.equal(captured[0].data.tone, 'success');
+  const preview = buildArtifactStreamEvents({
+    type: 'build.artifact_preview_completed',
+    status: 'available',
+    entrypoint: 'dist/index.html',
+    filePaths: ['dist/index.html', 'dist/app.js']
+  });
+  assert.equal(preview[0].data.phase, 'artifact_preview_completed');
+  assert.equal(preview[0].data.artifactPreviewStatus, 'available');
+  assert.equal(preview[0].data.entrypoint, 'dist/index.html');
+  const complete = buildArtifactStreamEvents({
+    type: 'build.project_build_completed',
+    buildStatus: 'commands_passed',
+    workspaceIntegrityStatus: 'verified',
+    artifactStatus: 'captured',
+    artifactPreviewStatus: 'available',
+    browserStatus: 'inspected',
+    artifactDigest: 'c'.repeat(64)
+  });
+  assert.equal(complete[0].data.phase, 'project_build_completed');
+  assert.equal(complete[0].data.tone, 'success');
+  assert.equal(complete[0].data.browserStatus, 'inspected');
+  const browser = buildArtifactStreamEvents({
+    type: 'build.browser_completed',
+    status: 'inspected',
+    artifactDigest: 'b'.repeat(64),
+    screenshotCaptured: true,
+    title: 'Canvas E2E',
+    readyState: 'complete',
+    canvasCount: 1,
+    errorCount: 0,
+    screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+  });
+  assert.equal(browser[0].data.phase, 'browser_completed');
+  assert.equal(browser[0].data.browserStatus, 'inspected');
+  assert.equal(browser[0].data.tone, 'success');
+  assert.equal(browser[0].data.title, 'Canvas E2E');
+  assert.equal(browser[0].data.readyState, 'complete');
+  assert.equal(browser[0].data.canvasCount, 1);
+  assert.equal(browser[0].data.errorCount, 0);
+  assert.equal(browser[1].name, 'screenshot');
+  assert.equal(browser[1].data.source, 'compiled_artifact');
+  assert.equal(browser[1].data.artifactDigest, 'b'.repeat(64));
+});
+
+test('failed and inconclusive build Browser Run events never receive a green status', () => {
+  const failed = buildArtifactStreamEvents({ type: 'build.browser_completed', status: 'failed' });
+  const inconclusive = buildArtifactStreamEvents({ type: 'build.browser_completed', status: 'inconclusive' });
+  assert.equal(failed[0].data.tone, 'error');
+  assert.equal(inconclusive[0].data.tone, 'warning');
+  assert.equal(buildArtifactStreamEvents({ type: 'build.browser_completed', status: 'inconclusive', screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'bad!' } }).length, 1);
+});
+
+
+test('project chat requires its owner key before creating a project session', async()=>{
+ let modelCalls=0;
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async()=>{modelCalls++;throw new Error('must not call model');};
+ try{
+  const req=new Request('https://repair.example/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'Read my project',projectId:previewProjectId})});
+  const result=await handleRepairControlRequest(req,{...env,XAI_API_KEY:'xai-test-secret',RECEIPT_SIGNING_KEY_CONFIGURED:true});
+  assert.equal(result.status,401);
+  assert.equal((await result.json()).error,'PROJECT_ACCESS_KEY_REQUIRED');
+  assert.equal(modelCalls,0);
+ }finally{globalThis.fetch=originalFetch;}
+});
+
+test('project preview rejects missing or mismatched owner cookies before reading project files',async()=>{
+ calls.length=0;
+ const missing=await handleRepairControlRequest(new Request('https://repair.example/v1/projects/'+previewProjectId+'/preview',{method:'GET'}),env);
+ assert.equal(missing.status,401);
+ const wrong=await handleRepairControlRequest(new Request('https://repair.example/v1/projects/'+previewProjectId+'/preview',{method:'GET',headers:{cookie:'nyaninja_project_'+previewProjectId+'='+'d'.repeat(64)}}),env);
+ assert.equal(wrong.status,403);
+ assert.equal(calls.some(call=>call[0]==='getWorkspaceSnapshot'||call[0]==='readWorkspaceFile'),false);
+});
+
+
+test('My Games exposes only the current owner-scoped playable workspace entrypoint', async () => {
+  calls.length = 0;
+  const gameCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getWorkspaceSnapshot() {
+      calls.push(['getWorkspaceSnapshot']);
+      return {
+        revision: 8, fileCount: 2,
+        files: [{ path: 'index.html', updatedAt: '2026-12-05T08:00:00.000Z' }]
+      };
+    },
+    async readWorkspaceFile(input) {
+      calls.push(['readWorkspaceFile', input]);
+      return { content: '<!doctype html><title>Ashen Keep</title><main>game</main>', nextOffset: null };
+    }
+  };
+  const gameEnv = {
+    ...env,
+    REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return gameCoordinator; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/games';
+  const denied = await handleRepairControlRequest(new Request('https://repair.example' + path), gameEnv);
+  assert.equal(denied.status, 401);
+  assert.equal(calls.some(([name]) => name === 'getWorkspaceSnapshot'), false);
+
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), gameEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok, true);
+  assert.equal(result.body.workspaceRevision, 8);
+  assert.deepEqual(result.body.games, [{
+    gameId: 'current-workspace',
+    title: 'Ashen Keep',
+    entrypoint: 'index.html',
+    revision: 8,
+    updatedAt: '2026-12-05T08:00:00.000Z',
+    fileCount: 2,
+    launchable: true
+  }]);
+  assert.ok(calls.some(([name]) => name === 'getWorkspaceSnapshot'));
+  assert.ok(calls.some(([name, input]) => name === 'readWorkspaceFile' && input.path === 'index.html'));
+});
+
+test('My Games returns an empty list when the workspace has no playable entrypoint', async () => {
+  const gameCoordinator = {
+    ...stub,
+    async authorizeProjectAccess() { return { authorized: true }; },
+    async getWorkspaceSnapshot() { return { revision: 4, fileCount: 1, files: [{ path: 'README.md' }] }; }
+  };
+  const gameEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return gameCoordinator; } } };
+  const result = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/games',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), gameEnv));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.games, []);
+});
+
+test('Mission Library lists only bounded owner-scoped Mission projections', async () => {
+  calls.length = 0;
+  const missions = [
+    {
+      projectId: previewProjectId, missionId: 'mission-library-new', goal: 'Build the next playable slice.',
+      state: 'completed', createdAt: '2026-12-04T10:00:00.000Z', updatedAt: '2026-12-04T11:00:00.000Z',
+      lastSeq: 9, messageCount: 3, responseCount: 2, agentRunCount: 1,
+      lastAgentRun: { status: 'completed', receiptCount: 4 }, secretPayload: 'must never be exposed'
+    },
+    {
+      projectId: previewProjectId, missionId: 'mission-library-old', goal: 'Inspect the existing workspace.',
+      state: 'paused', createdAt: '2026-12-03T10:00:00.000Z', updatedAt: '2026-12-03T10:30:00.000Z',
+      lastSeq: 4, messageCount: 1, responseCount: 0, agentRunCount: 1, lastAgentRun: { status: 'running', receiptCount: 0 }
+    },
+    { projectId: 'd'.repeat(32), missionId: 'foreign-mission', goal: 'PRIVATE OTHER PROJECT', state: 'completed' }
+  ];
+  const libraryCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      calls.push(['authorizeProjectAccess', projectId]);
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async listRecentMissions(query) {
+      calls.push(['listRecentMissions', query]);
+      return { missions: structuredClone(missions), backfillComplete: false };
+    }
+  };
+  const libraryEnv = {
+    ...env,
+    RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return libraryCoordinator; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/missions';
+  const noAccess = await handleRepairControlRequest(new Request('https://repair.example' + path, { method: 'GET' }), libraryEnv);
+  assert.equal(noAccess.status, 401);
+
+  const libraryResponse = await handleRepairControlRequest(new Request('https://repair.example' + path + '?limit=30', {
+    method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), libraryEnv);
+  const result = await parsed(libraryResponse);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.missions, [
+    {
+      projectId: previewProjectId, missionId: 'mission-library-new', goal: 'Build the next playable slice.',
+      state: 'completed', createdAt: '2026-12-04T10:00:00.000Z', updatedAt: '2026-12-04T11:00:00.000Z',
+      messageCount: 3, responseCount: 2, agentRunCount: 1,
+      lastAgentRun: { status: 'completed', receiptCount: 4 }
+    },
+    {
+      projectId: previewProjectId, missionId: 'mission-library-old', goal: 'Inspect the existing workspace.',
+      state: 'paused', createdAt: '2026-12-03T10:00:00.000Z', updatedAt: '2026-12-03T10:30:00.000Z',
+      messageCount: 1, responseCount: 0, agentRunCount: 1,
+      lastAgentRun: { status: 'running', receiptCount: 0 }
+    }
+  ]);
+  assert.equal('secretPayload' in result.body.missions[0], false);
+  assert.equal(result.body.backfillComplete, false);
+  assert.equal(libraryResponse.headers.get('cache-control'), 'no-store');
+  assert.ok(calls.some(([name, query]) => name === 'listRecentMissions' && query.projectId === previewProjectId && query.limit === 30));
+
+  const invalidLimit = await handleRepairControlRequest(new Request('https://repair.example' + path + '?limit=31', {
+    method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), libraryEnv);
+  assert.equal(invalidLimit.status, 400);
+});
+
+test('owner permit read and approval require the project owner key and exact action digest', async () => {
+  const permitId = 'p_' + 'a'.repeat(48);
+  const actionDigest = 'b'.repeat(64);
+  const permit = {
+    permitId, projectId: previewProjectId, missionId: 'mission-approval',
+    ownerId: previewProjectId, actionDigest, action: { kind: 'tool.execute', toolName: 'publish_site' },
+    status: 'pending', expiresAt: new Date(Date.now() + 60_000).toISOString()
+  };
+  const permitCalls = [];
+  const permitStub = {
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getOwnerPermit(input) { permitCalls.push(['get', input]); return permit; },
+    async approveOwnerPermit(input) { permitCalls.push(['approve', input]); return { ...permit, status: 'approved' }; }
+  };
+  const permitEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return permitStub; } } };
+  const base = '/v1/projects/' + previewProjectId + '/missions/mission-approval/permits/' + permitId;
+  const get = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base, {
+    headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), permitEnv));
+  assert.equal(get.status, 200);
+  assert.equal(get.body.permit.actionDigest, actionDigest);
+  const approved = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base + '/approve', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey },
+    body: JSON.stringify({ actionDigest })
+  }), permitEnv));
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.permit.status, 'approved');
+  assert.equal(permitCalls[1][1].missionId, 'mission-approval');
+  assert.equal(permitCalls[1][1].actionDigest, actionDigest);
+  const denied = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base + '/approve', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': 'c'.repeat(64) },
+    body: JSON.stringify({ actionDigest })
+  }), permitEnv));
+  assert.equal(denied.status, 403);
+});

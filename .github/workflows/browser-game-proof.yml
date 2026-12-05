@@ -1,0 +1,58 @@
+name: Browser game exploit and repair proof
+
+on:
+  pull_request:
+    paths:
+      - 'scripts/run-browser-game-proof.mjs'
+      - 'src/reality/runtime-capture.mjs'
+      - 'src/reality/runtime-state-gate.mjs'
+      - 'src/reality/engine-xray.mjs'
+      - 'src/reality/evidence-packet.mjs'
+      - 'src/reality/runtime-capture-ledger.mjs'
+      - 'src/reality/runtime-capture-verifier.mjs'
+      - 'src/adapters/game/playwright-canvas-capture.mjs'
+      - 'src/adapters/game/playwright-engine-xray.mjs'
+      - 'test/playwright-engine-xray.test.mjs'
+      - 'test/evidence-packet.test.mjs'
+      - 'test/runtime-capture-ledger.test.mjs'
+      - 'fixtures/browser-game/**'
+      - '.github/workflows/browser-game-proof.yml'
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-browser-game-proof-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  browser-game-proof:
+    name: Playwright Red → Blue → Skeptic ratchet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Install pinned Playwright
+        run: npm install --no-save --package-lock=false playwright@1.65.2
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Reproduce browser exploit, verify candidate repair and ratchet
+        run: npm run game:browser-proof
+      - name: Upload browser proof, screenshots and receipts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-browser-game-proof
+          path: |
+            artifacts/browser-game-proof.json
+            artifacts/browser-game/
+          if-no-files-found: warn
+          retention-days: 14

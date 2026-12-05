@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>NyaNinja Browser Game Target</title>
+  <style>
+    html,body{margin:0;min-height:100%;background:#111318;color:#f4f4f5;font:16px system-ui}
+    main{max-width:760px;margin:40px auto;padding:24px}
+    canvas{display:block;width:100%;max-width:640px;height:auto;background:#202630;border:1px solid #596273;border-radius:12px}
+    p{color:#c4c9d2}kbd{padding:3px 8px;border:1px solid #77808e;border-radius:5px}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Cooldown Arena</h1>
+    <p>Press <kbd>Space</kbd> to attack. The runtime exposes a deterministic test contract.</p>
+    <canvas id="arena" width="640" height="360" aria-label="Cooldown arena"></canvas>
+    <p id="status" aria-live="polite">Attacks: 0</p>
+  </main>
+  <script type="module" src="/game.js"></script>
+</body>
+</html>

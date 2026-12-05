@@ -1,0 +1,367 @@
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { canonicalJson } from '../core/journal.mjs';
+import { WRITE_POLICY_SCHEMA, authorizeWrite } from '../policy/write-scope.mjs';
+
+export const RUNNER_JOB_SCHEMA = 'nyaninja/runner-job/v1';
+export const RUNNER_RECEIPT_SCHEMA = 'nyaninja/runner-receipt/v1';
+export const RUNNER_STATES = Object.freeze([
+  'queued', 'running', 'result_submitted', 'verifying',
+  'completed', 'failed', 'needs_reconciliation', 'cancelled'
+]);
+const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+const DIGEST = /^[a-f0-9]{64}$/;
+const COMMIT = /^[a-f0-9]{40,64}$/i;
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const hmac = (key, value) => createHmac('sha256', key).update(value).digest('hex');
+const clone = value => structuredClone(value);
+const fail = code => { throw new Error(code); };
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
+
+function assertDigest(value, code) {
+  if (typeof value !== 'string' || !DIGEST.test(value)) fail(code);
+}
+function assertId(value, code, max = 160) {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) fail(code);
+}
+function receiptBytes(receipt) {
+  const { signature, ...payload } = receipt;
+  return RUNNER_RECEIPT_SCHEMA + '\n' + canonicalJson(payload);
+}
+
+/**
+ * Reference store for deterministic tests and local development only.
+ * A production adapter must implement atomic putIfAbsent and versioned compareAndSwap.
+ */
+export function memoryRunnerStore() {
+  const rows = new Map();
+  let tail = Promise.resolve();
+  const serialize = operation => {
+    const pending = tail.then(operation);
+    tail = pending.catch(() => {});
+    return pending;
+  };
+  return Object.freeze({
+    async get(key) {
+      const value = rows.get(key);
+      return value ? clone(value) : null;
+    },
+    async list(prefix) {
+      return [...rows.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([, value]) => clone(value));
+    },
+    async putIfAbsent(key, value) {
+      return serialize(() => {
+        if (rows.has(key)) return { created: false, value: clone(rows.get(key)) };
+        rows.set(key, clone(value));
+        return { created: true, value: clone(value) };
+      });
+    },
+    async compareAndSwap(key, expectedVersion, value) {
+      return serialize(() => {
+        const current = rows.get(key);
+        if (!current || current.version !== expectedVersion) return false;
+        rows.set(key, clone(value));
+        return true;
+      });
+    }
+  });
+}
+
+function validateStore(store) {
+  for (const method of ['get', 'list', 'putIfAbsent', 'compareAndSwap']) {
+    if (typeof store?.[method] !== 'function') fail('RUNNER_STORE_ADAPTER_INVALID');
+  }
+}
+function validateJobInput(input) {
+  if (!isRecord(input)) fail('RUNNER_JOB_INPUT_INVALID');
+  assertId(input.runId, 'RUNNER_RUN_ID_REQUIRED');
+  assertId(input.projectId, 'RUNNER_PROJECT_ID_REQUIRED');
+  assertId(input.idempotencyKey, 'RUNNER_IDEMPOTENCY_KEY_REQUIRED', 240);
+  if (!isRecord(input.source) || typeof input.source.repository !== 'string' ||
+      !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(input.source.repository) ||
+      !COMMIT.test(input.source.commitSha ?? '')) fail('RUNNER_SOURCE_INVALID');
+  if (!isRecord(input.task) || typeof input.task.kind !== 'string' ||
+      !/^[a-z][a-z0-9-]{0,39}$/.test(input.task.kind) ||
+      typeof input.task.instructions !== 'string' || !input.task.instructions.trim() ||
+      input.task.instructions.length > 8000) fail('RUNNER_TASK_INVALID');
+  if (!Array.isArray(input.task.allowedWritePaths) || !input.task.allowedWritePaths.length ||
+      input.task.allowedWritePaths.length > 32) fail('RUNNER_WRITE_SCOPE_INVALID');
+  const policy = { schema: WRITE_POLICY_SCHEMA, allowedWritePaths: input.task.allowedWritePaths };
+  for (const path of input.task.allowedWritePaths) {
+    const decision = authorizeWrite(path, policy);
+    if (!decision.allowed) fail('RUNNER_WRITE_SCOPE_DENIED:' + decision.reason);
+  }
+  if (!isRecord(input.evaluator)) fail('RUNNER_EVALUATOR_INVALID');
+  assertId(input.evaluator.id, 'RUNNER_EVALUATOR_ID_REQUIRED', 120);
+  assertDigest(input.evaluator.sha256, 'RUNNER_EVALUATOR_DIGEST_INVALID');
+  if (!Array.isArray(input.evaluator.argv) || !input.evaluator.argv.length ||
+      input.evaluator.argv.length > 24 ||
+      !input.evaluator.argv.every(arg => typeof arg === 'string' && arg.length <= 500)) {
+    fail('RUNNER_EVALUATOR_ARGV_INVALID');
+  }
+  if (input.missionId != null) assertId(input.missionId, 'RUNNER_MISSION_ID_INVALID');
+  if (input.workspaceSnapshot != null && (!isRecord(input.workspaceSnapshot) ||
+      !/^[a-f0-9]{32}$/.test(input.workspaceSnapshot.snapshotId ?? '') ||
+      !Number.isSafeInteger(input.workspaceSnapshot.revision) || input.workspaceSnapshot.revision < 0 ||
+      !DIGEST.test(input.workspaceSnapshot.manifestSha256 ?? ''))) fail('RUNNER_WORKSPACE_SNAPSHOT_INVALID');
+}
+
+function safeResult(input, job) {
+  if (!isRecord(input) || !['completed', 'failed', 'unknown'].includes(input.status)) fail('RUNNER_RESULT_STATUS_INVALID');
+  if (input.executed !== true) fail('RUNNER_RESULT_NOT_EXECUTED');
+  if (input.sourceCommitSha !== job.source.commitSha) fail('RUNNER_RESULT_SOURCE_MISMATCH');
+  if (input.evaluatorSha256 !== job.evaluator.sha256) fail('RUNNER_RESULT_EVALUATOR_MISMATCH');
+  if ((input.workspaceSnapshotDigest ?? null) !== (job.workspaceSnapshot?.manifestSha256 ?? null)) fail('RUNNER_RESULT_WORKSPACE_SNAPSHOT_MISMATCH');
+  if (input.exitCode != null && !Number.isInteger(input.exitCode)) fail('RUNNER_RESULT_EXIT_CODE_INVALID');
+  if (!Array.isArray(input.argv) || !input.argv.length || input.argv.length > 24 ||
+      !input.argv.every(arg => typeof arg === 'string' && arg.length <= 500)) fail('RUNNER_RESULT_ARGV_INVALID');
+  if (JSON.stringify(input.argv) !== JSON.stringify(job.evaluator.argv)) fail('RUNNER_RESULT_ARGV_MISMATCH');
+  if (input.status === 'completed' && input.exitCode !== 0) fail('RUNNER_COMPLETED_WITH_NONZERO_EXIT');
+  if (input.status === 'failed' && (!Number.isInteger(input.exitCode) || input.exitCode === 0)) fail('RUNNER_FAILED_EXIT_CODE_INVALID');
+  if (!validTime(input.startedAt) || !validTime(input.finishedAt) ||
+      Date.parse(input.finishedAt) < Date.parse(input.startedAt)) fail('RUNNER_RESULT_TIME_INVALID');
+  if (input.artifactDigest != null) assertDigest(input.artifactDigest, 'RUNNER_ARTIFACT_DIGEST_INVALID');
+  if (input.logsDigest != null) assertDigest(input.logsDigest, 'RUNNER_LOGS_DIGEST_INVALID');
+  return Object.freeze({
+    status: input.status,
+    executed: true,
+    sourceCommitSha: input.sourceCommitSha,
+    evaluatorSha256: input.evaluatorSha256,
+    workspaceSnapshotDigest: input.workspaceSnapshotDigest ?? null,
+    argv: [...input.argv],
+    exitCode: input.exitCode ?? null,
+    startedAt: input.startedAt,
+    finishedAt: input.finishedAt,
+    artifactDigest: input.artifactDigest ?? null,
+    logsDigest: input.logsDigest ?? null
+  });
+}
+
+/**
+ * Provider-neutral job bridge. The store is authoritative; runner leases are
+ * job-scoped bearer capabilities and only their hashes are persisted.
+ * This module schedules work; it does not execute or sandbox candidate code.
+ */
+export function createRunnerBridge({
+  store = memoryRunnerStore(),
+  signingKey,
+  keyId = 'runner-bridge-v1',
+  now = () => new Date(),
+  leaseMs = 60_000,
+  maxAttempts = 2,
+  maxCasRetries = 12
+} = {}) {
+  validateStore(store);
+  if (!Buffer.isBuffer(signingKey) || signingKey.length < 32) fail('RUNNER_SIGNING_KEY_REQUIRED');
+  assertId(keyId, 'RUNNER_SIGNING_KEY_ID_REQUIRED', 80);
+  if (!Number.isSafeInteger(leaseMs) || leaseMs < 5_000 || leaseMs > 15 * 60_000) fail('RUNNER_LEASE_DURATION_INVALID');
+  if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 5) fail('RUNNER_MAX_ATTEMPTS_INVALID');
+
+  const time = () => now().toISOString();
+  const jobKey = id => 'runner-job:' + id;
+  const read = id => store.get(jobKey(id));
+  async function mutate(id, update) {
+    for (let attempt = 0; attempt < maxCasRetries; attempt++) {
+      const current = await read(id);
+      if (!current) fail('RUNNER_JOB_NOT_FOUND');
+      const next = update(clone(current));
+      if (!next) return current;
+      next.version = current.version + 1;
+      next.updatedAt = time();
+      if (await store.compareAndSwap(jobKey(id), current.version, next)) return next;
+    }
+    fail('RUNNER_CAS_RETRY_EXHAUSTED');
+  }
+  function verifyLease(job, runnerId, token) {
+    assertId(runnerId, 'RUNNER_ID_REQUIRED', 120);
+    if (typeof token !== 'string' || token.length < 40) fail('RUNNER_LEASE_TOKEN_INVALID');
+    const actual = Buffer.from(sha256(token), 'hex');
+    const expected = Buffer.from(job.lease?.tokenDigest ?? '', 'hex');
+    if (job.state !== 'running' || job.lease?.runnerId !== runnerId ||
+        expected.length !== actual.length || !timingSafeEqual(actual, expected)) fail('RUNNER_LEASE_DENIED');
+    if (Date.parse(job.lease.expiresAt) <= Date.parse(time())) fail('RUNNER_LEASE_EXPIRED');
+  }
+
+  return Object.freeze({
+    async enqueue(input) {
+      validateJobInput(input);
+      const payload = {
+        schema: RUNNER_JOB_SCHEMA,
+        runId: input.runId,
+        projectId: input.projectId,
+        missionId: input.missionId ?? null,
+        workspaceSnapshot: input.workspaceSnapshot ? { snapshotId: input.workspaceSnapshot.snapshotId, revision: input.workspaceSnapshot.revision, manifestSha256: input.workspaceSnapshot.manifestSha256 } : null,
+        source: { repository: input.source.repository, commitSha: input.source.commitSha.toLowerCase() },
+        task: {
+          kind: input.task.kind,
+          instructions: input.task.instructions,
+          allowedWritePaths: [...input.task.allowedWritePaths]
+        },
+        evaluator: { id: input.evaluator.id, sha256: input.evaluator.sha256, argv: [...input.evaluator.argv] },
+        idempotencyKey: input.idempotencyKey
+      };
+      const payloadDigest = sha256(canonicalJson(payload));
+      const id = sha256('nyaninja:runner-idempotency:v1:' + input.idempotencyKey).slice(0, 32);
+      const createdAt = time();
+      const record = {
+        ...payload, jobId: id, payloadDigest, state: 'queued', version: 1,
+        attempt: 0, createdAt, updatedAt: createdAt, lease: null,
+        runnerResult: null, runnerReceipt: null, verification: null
+      };
+      const stored = await store.putIfAbsent(jobKey(id), record);
+      if (stored.value.payloadDigest !== payloadDigest) fail('RUNNER_IDEMPOTENCY_CONFLICT');
+      return Object.freeze({ job: stored.value, created: stored.created });
+    },
+
+    async claimNext({ runnerId, supportedKinds = [] } = {}) {
+      assertId(runnerId, 'RUNNER_ID_REQUIRED', 120);
+      if (!Array.isArray(supportedKinds) || supportedKinds.some(kind => typeof kind !== 'string')) fail('RUNNER_CAPABILITIES_INVALID');
+      const jobs = await store.list('runner-job:');
+      for (const candidate of jobs) {
+        const expired = candidate.state === 'running' &&
+          Date.parse(candidate.lease?.expiresAt ?? '') <= Date.parse(time());
+        if (expired && candidate.attempt >= maxAttempts) {
+          await mutate(candidate.jobId, current => {
+            const stillExpired = current.state === 'running' &&
+              Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time());
+            if (!stillExpired || current.attempt < maxAttempts) return null;
+            return { ...current, state: 'needs_reconciliation', lease: null };
+          });
+          continue;
+        }
+        const eligible = candidate.state === 'queued' || (expired && candidate.attempt < maxAttempts);
+        if (!eligible || (supportedKinds.length && !supportedKinds.includes(candidate.task.kind))) continue;
+        const token = randomBytes(32).toString('base64url');
+        let claimed;
+        try {
+          claimed = await mutate(candidate.jobId, current => {
+            const leaseExpired = current.state === 'running' &&
+              Date.parse(current.lease?.expiresAt ?? '') <= Date.parse(time());
+            if (current.state !== 'queued' && !(leaseExpired && current.attempt < maxAttempts)) return null;
+            return {
+              ...current, state: 'running', attempt: current.attempt + 1,
+              lease: {
+                runnerId, tokenDigest: sha256(token),
+                issuedAt: time(), expiresAt: new Date(Date.parse(time()) + leaseMs).toISOString()
+              }
+            };
+          });
+        } catch (error) {
+          if (error?.message === 'RUNNER_CAS_RETRY_EXHAUSTED') continue;
+          throw error;
+        }
+        if (claimed.state === 'running' && claimed.lease?.runnerId === runnerId &&
+            claimed.lease.tokenDigest === sha256(token)) {
+          return Object.freeze({
+            job: claimed,
+            capability: Object.freeze({
+              token, jobId: claimed.jobId, runnerId,
+              expiresAt: claimed.lease.expiresAt,
+              scope: Object.freeze({
+                sourceCommitSha: claimed.source.commitSha,
+                allowedWritePaths: [...claimed.task.allowedWritePaths],
+                evaluatorSha256: claimed.evaluator.sha256,
+                workspaceSnapshot: claimed.workspaceSnapshot ? clone(claimed.workspaceSnapshot) : null
+              })
+            })
+          });
+        }
+      }
+      return null;
+    },
+
+    async heartbeat({ jobId, runnerId, leaseToken } = {}) {
+      return mutate(jobId, current => {
+        verifyLease(current, runnerId, leaseToken);
+        return {
+          ...current,
+          lease: { ...current.lease, expiresAt: new Date(Date.parse(time()) + leaseMs).toISOString() }
+        };
+      });
+    },
+
+    async submitResult({ jobId, runnerId, leaseToken, result } = {}) {
+      const job = await read(jobId);
+      if (!job) fail('RUNNER_JOB_NOT_FOUND');
+      verifyLease(job, runnerId, leaseToken);
+      const normalized = safeResult(result, job);
+      const resultDigest = sha256(canonicalJson(normalized));
+      const receiptPayload = {
+        schema: RUNNER_RECEIPT_SCHEMA,
+        keyId,
+        jobId: job.jobId,
+        payloadDigest: job.payloadDigest,
+        runId: job.runId,
+        projectId: job.projectId,
+        missionId: job.missionId,
+        runnerId,
+        attempt: job.attempt,
+        sourceCommitSha: job.source.commitSha,
+        evaluatorSha256: job.evaluator.sha256,
+        workspaceSnapshotDigest: job.workspaceSnapshot?.manifestSha256 ?? null,
+        resultDigest,
+        result: normalized,
+        acceptedAt: time()
+      };
+      const receipt = Object.freeze({
+        ...receiptPayload,
+        signature: hmac(signingKey, receiptBytes(receiptPayload))
+      });
+      return mutate(jobId, current => {
+        verifyLease(current, runnerId, leaseToken);
+        if (current.state !== 'running') fail('RUNNER_RESULT_STATE_CONFLICT');
+        return { ...current, state: 'result_submitted', runnerResult: normalized, runnerReceipt: receipt, lease: null };
+      });
+    },
+
+    async beginVerification({ jobId, verifierId } = {}) {
+      assertId(verifierId, 'RUNNER_VERIFIER_ID_REQUIRED', 120);
+      return mutate(jobId, current => {
+        if (current.state !== 'result_submitted') fail('RUNNER_VERIFICATION_STATE_CONFLICT');
+        if (verifierId === current.runnerReceipt?.runnerId) fail('RUNNER_VERIFIER_NOT_INDEPENDENT');
+        return { ...current, state: 'verifying', verification: { verifierId, startedAt: time(), status: 'not_run' } };
+      });
+    },
+
+    async completeVerification({ jobId, verifierId, status, evaluatorSha256, evidenceDigest } = {}) {
+      assertId(verifierId, 'RUNNER_VERIFIER_ID_REQUIRED', 120);
+      if (!['passed', 'failed', 'needs_human'].includes(status)) fail('RUNNER_VERIFICATION_STATUS_INVALID');
+      assertDigest(evaluatorSha256, 'RUNNER_VERIFICATION_EVALUATOR_INVALID');
+      assertDigest(evidenceDigest, 'RUNNER_VERIFICATION_EVIDENCE_INVALID');
+      return mutate(jobId, current => {
+        if (current.state !== 'verifying' || current.verification?.verifierId !== verifierId) fail('RUNNER_VERIFIER_DENIED');
+        if (evaluatorSha256 !== current.evaluator.sha256) fail('RUNNER_VERIFIER_EVALUATOR_MISMATCH');
+        if (status === 'passed' && (current.runnerResult?.status !== 'completed' ||
+            current.runnerResult?.exitCode !== 0 || !current.runnerResult?.artifactDigest)) {
+          fail('RUNNER_PASS_WITHOUT_ARTIFACT');
+        }
+        return {
+          ...current,
+          state: status === 'passed' ? 'completed' : status === 'failed' ? 'failed' : 'needs_reconciliation',
+          verification: { verifierId, startedAt: current.verification.startedAt, finishedAt: time(), status, evaluatorSha256, evidenceDigest }
+        };
+      });
+    },
+
+    async getJob(jobId) { return read(jobId); },
+    async authorizeWorkspaceSnapshot({ jobId, runnerId, leaseToken } = {}) {
+      const job = await read(jobId);
+      if (!job) fail('RUNNER_JOB_NOT_FOUND');
+      verifyLease(job, runnerId, leaseToken);
+      if (!job.workspaceSnapshot) fail('RUNNER_WORKSPACE_SNAPSHOT_NOT_ATTACHED');
+      return clone(job.workspaceSnapshot);
+    },
+
+    verifyReceipt(receipt) {
+      if (!isRecord(receipt) || receipt.schema !== RUNNER_RECEIPT_SCHEMA ||
+          receipt.keyId !== keyId || typeof receipt.signature !== 'string' ||
+          !DIGEST.test(receipt.signature)) return false;
+      const expected = Buffer.from(hmac(signingKey, receiptBytes(receipt)), 'hex');
+      const actual = Buffer.from(receipt.signature, 'hex');
+      return expected.length === actual.length && timingSafeEqual(expected, actual);
+    }
+  });
+}

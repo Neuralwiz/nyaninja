@@ -1,0 +1,216 @@
+name: Bounded adversarial model repair proof (discrete arena)
+on:
+  # Expensive model/sandbox proof is opt-in; ordinary pushes use the fast CI workflow.
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nyaninja-adversarial-repair-proof-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  generate-and-sandbox:
+    name: Ollama-generated repair in isolated Linux sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned trusted baseline
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      # Cache only trusted main-branch Qwen model weights, never source, credentials, runtime binaries or proof artifacts.
+      - name: Restore Qwen model weights cache
+        id: ollama-cache
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            /home/runner/.ollama/models
+          key: ${{ runner.os }}-${{ runner.arch }}-ollama-qwen2.5-coder-models-v2
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+      - name: Install Bubblewrap
+        timeout-minutes: 8
+        run: |
+          started=$(date +%s)
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          echo "BUBBLEWRAP_SETUP_SECONDS=$(( $(date +%s) - started ))"
+      - name: Install Ollama runtime if missing
+        timeout-minutes: 10
+        run: |
+          started=$(date +%s)
+          if command -v ollama >/dev/null 2>&1 && ollama --version >/dev/null 2>&1; then
+            echo "Ollama runtime already available: $(ollama --version)"
+          else
+            echo "Ollama runtime missing; installing it"
+            curl -fsSL https://ollama.com/install.sh | sh
+          fi
+          echo "OLLAMA_RUNTIME_SETUP_SECONDS=$(( $(date +%s) - started ))"
+      - name: Start Ollama
+        timeout-minutes: 3
+        run: |
+          started=$(date +%s)
+          OLLAMA_HOST=127.0.0.1:11434 nohup ollama serve >/tmp/ollama.log 2>&1 &
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then
+              echo "OLLAMA_START_SECONDS=$(( $(date +%s) - started ))"
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/ollama.log
+          exit 1
+      - name: Pull coding model only when absent
+        id: qwen-model
+        timeout-minutes: 10
+        env:
+          OLLAMA_MODEL: qwen2.5-coder:7b
+        run: |
+          started=$(date +%s)
+          if ollama show "$OLLAMA_MODEL" >/dev/null 2>&1; then
+            echo "Qwen model restored from cache: $OLLAMA_MODEL"
+            echo "cache_hit=true" >> "$GITHUB_OUTPUT"
+          else
+            ollama pull "$OLLAMA_MODEL"
+            echo "cache_hit=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "QWEN_MODEL_SETUP_SECONDS=$(( $(date +%s) - started ))"
+      - name: Generate exploit-driven repair candidate
+        timeout-minutes: 8
+        env:
+          OLLAMA_MODEL: qwen2.5-coder:7b
+          OLLAMA_BASE_URL: http://127.0.0.1:11434
+        run: |
+          started=$(date +%s)
+          set +e
+          npm run repair:adversarial-proof 2>&1 | tee /tmp/nyaninja-qwen-generation.log
+          repair_status=${PIPESTATUS[0]}
+          set -e
+          duration=$(( $(date +%s) - started ))
+          echo "QWEN_GENERATION_SECONDS=$duration"
+          {
+            echo "### Qwen repair generation"
+            echo "- Duration: ${duration}s"
+            echo "- Exit code: ${repair_status}"
+            echo "- Qwen model cache hit: ${{ steps.ollama-cache.outputs.cache-hit || 'false' }}"
+            echo "- Model already present: ${{ steps.qwen-model.outputs.cache_hit || 'false' }}"
+            echo
+            echo "#### Ollama token and latency metrics"
+            grep '^OLLAMA_REPAIR_METRICS:' /tmp/nyaninja-qwen-generation.log | tail -n 1 | sed 's/^OLLAMA_REPAIR_METRICS: //' || echo "No model metrics emitted (request may have timed out before completion)."
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$repair_status"
+      - name: Show Ollama diagnostics
+        if: always()
+        run: |
+          echo "=== Ollama server ==="
+          tail -n 100 /tmp/ollama.log || true
+          echo "=== Qwen generation ==="
+          tail -n 160 /tmp/nyaninja-qwen-generation.log || true
+      - name: Upload failed repair diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-repair-failure-diagnostics
+          path: |
+            artifacts/adversarial-repair-failure-diagnostics.json
+            /tmp/nyaninja-qwen-generation.log
+            /tmp/ollama.log
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Upload model-generated candidate proof
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-repair-candidate
+          path: artifacts/adversarial-repair-candidate.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Experiment 001 and Change Capsule hand-off
+        uses: actions/upload-artifact@v4
+        with:
+          name: exp001-chg001-capsules
+          path: |
+            artifacts/exp-001.json
+            artifacts/chg-001.json
+            artifacts/exp001-chg001-bridge.json
+          if-no-files-found: error
+          retention-days: 14
+  independent-verification:
+    name: Independent verification in a fresh VM
+    needs: generate-and-sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned baseline and frozen evaluator
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+      - name: Install Bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+      - name: Download candidate proof
+        uses: actions/download-artifact@v4
+        with:
+          name: adversarial-repair-candidate
+          path: artifacts
+      - name: Reconstruct and independently verify exact patch
+        run: npm run repair:adversarial-verify -- artifacts/adversarial-repair-candidate.json
+      - name: Upload independent verification receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-repair-verification
+          path: artifacts/adversarial-repair-verification.json
+          if-no-files-found: error
+          retention-days: 7
+  git-promotion-and-rollback:
+    name: Git CAS promotion and exact rollback
+    needs: independent-verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout pinned baseline
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.16.0"
+      - name: Download candidate proof
+        uses: actions/download-artifact@v4
+        with:
+          name: adversarial-repair-candidate
+          path: artifacts
+      - name: Download independent verification receipt
+        uses: actions/download-artifact@v4
+        with:
+          name: adversarial-repair-verification
+          path: artifacts
+      - name: Verify temporary Git CAS promotion and rollback
+        run: npm run repair:adversarial-promote-rollback -- artifacts/adversarial-repair-candidate.json artifacts/adversarial-repair-verification.json
+      - name: Upload complete proof receipts
+        uses: actions/upload-artifact@v4
+        with:
+          name: adversarial-repair-final-proof
+          path: |
+            artifacts/adversarial-repair-candidate.json
+            artifacts/adversarial-repair-verification.json
+            artifacts/adversarial-repair-promotion-rollback.json
+          if-no-files-found: error
+          retention-days: 14

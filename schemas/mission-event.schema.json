@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nyaninja.cryptchat.chat/schemas/mission-event.schema.json",
+  "title": "NyaNinja Mission Event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "eventId", "actor", "correlationId", "causationId", "idempotencyKey", "missionId", "projectId", "type", "seq", "expectedVersion", "occurredAt", "payload"],
+  "properties": {
+    "schema": { "const": "nyaninja/mission-event/v1" },
+    "eventId": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "actor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": { "enum": ["owner", "operator", "capability", "system"] },
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 }
+      }
+    },
+    "correlationId": { "type": "string", "minLength": 1, "maxLength": 160 },
+    "causationId": { "type": ["string", "null"], "maxLength": 160 },
+    "idempotencyKey": { "type": ["string", "null"], "maxLength": 160 },
+    "missionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "projectId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "type": {
+      "enum": [
+        "mission.accepted", "mission.understanding_started", "mission.plan_committed",
+        "mission.execution_started", "mission.verification_started", "mission.completed",
+        "mission.input_required", "mission.input_satisfied", "mission.approval_required", "mission.approval_granted",
+        "mission.approval_denied", "mission.pause_requested", "mission.resume_requested",
+        "mission.cancel_requested", "mission.cancelled", "mission.failed",
+        "mission.reconciliation_required", "mission.reconciled",
+        "mission.message_received", "mission.assistant_response", "mission.agent_run_started", "mission.agent_run_completed", "mission.agent_activity", "mission.repair_capsule_recorded", "mission.checkpoint_saved"
+      ]
+    },
+    "seq": { "type": "integer", "minimum": 1 },
+    "expectedVersion": { "type": "integer", "minimum": 0 },
+    "occurredAt": { "type": "string", "format": "date-time" },
+    "payload": { "type": "object", "additionalProperties": true }
+  }
+}

@@ -1,0 +1,278 @@
+import { createHash } from 'node:crypto';
+
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const fail = code => { throw new Error(code); };
+const MAX_FILES = 300;
+const MAX_PACKAGE_JSON_BYTES = 64 * 1024;
+
+const MAX_BUILD_ARTIFACT_FILES = 100;
+const MAX_BUILD_ARTIFACT_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_BUILD_ARTIFACT_TOTAL_BYTES = 8 * 1024 * 1024;
+const BUILD_OUTPUT_PATH = /^(?:dist|build)\/[A-Za-z0-9_@+.-][A-Za-z0-9_@+./-]*$/;
+
+const mediaTypeForBuildArtifact = path => ({
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon',
+  '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.otf': 'font/otf', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm'
+})[path.slice(path.lastIndexOf('.')).toLowerCase()] ?? 'application/octet-stream';
+
+/** Validate a bounded build-output export before any bytes enter durable storage. */
+export function validateNinjaBuildArtifactBundle(bundle) {
+  if (!isRecord(bundle) || typeof bundle.complete !== 'boolean' ||
+      !Array.isArray(bundle.files) || bundle.files.length > MAX_BUILD_ARTIFACT_FILES) {
+    fail('BUILD_ARTIFACT_BUNDLE_INVALID');
+  }
+  if (!bundle.complete) return { status: 'inconclusive', reason: 'BUILD_ARTIFACT_EXPORT_INCOMPLETE' };
+  if (bundle.files.length === 0) return { status: 'not_captured', reason: 'BUILD_OUTPUT_NOT_FOUND' };
+
+  let totalBytes = 0;
+  const seen = new Set();
+  const files = bundle.files.map(file => {
+    if (!isRecord(file) || typeof file.path !== 'string' || !BUILD_OUTPUT_PATH.test(file.path) ||
+        file.path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
+        seen.has(file.path) || typeof file.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256) ||
+        typeof file.contentBase64 !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.contentBase64) ||
+        !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_BUILD_ARTIFACT_FILE_BYTES) {
+      fail('BUILD_ARTIFACT_FILE_INVALID');
+    }
+    seen.add(file.path);
+    const bytes = Buffer.from(file.contentBase64, 'base64');
+    if (bytes.length !== file.size || bytes.toString('base64') !== file.contentBase64 ||
+        sha256(bytes) !== file.sha256) fail('BUILD_ARTIFACT_HASH_MISMATCH');
+    totalBytes += bytes.length;
+    if (totalBytes > MAX_BUILD_ARTIFACT_TOTAL_BYTES) fail('BUILD_ARTIFACT_BUNDLE_TOO_LARGE');
+    return {
+      path: file.path,
+      sha256: file.sha256,
+      size: bytes.length,
+      mediaType: mediaTypeForBuildArtifact(file.path),
+      bytes: new Uint8Array(bytes)
+    };
+  }).sort((left, right) => left.path.localeCompare(right.path));
+
+  return { status: 'captured', totalBytes, files };
+}
+
+/**
+ * Adapt the proven Ninja build discipline to NyaNinja's project snapshot.
+ *
+ * This is deliberately a planner, not a shell-command generator: the only
+ * executable commands are fixed npm entry points. Project lifecycle scripts
+ * still run as untrusted project code inside NyaNinja's isolated container.
+ */
+export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
+  if (!Array.isArray(files) || files.length > MAX_FILES) fail('BUILD_WORKSPACE_INVALID');
+  const byPath = new Map();
+  for (const file of files) {
+    if (!isRecord(file) || typeof file.path !== 'string' || typeof file.content !== 'string' ||
+        byPath.has(file.path)) fail('BUILD_WORKSPACE_FILE_INVALID');
+    byPath.set(file.path, file.content);
+  }
+
+  const rawPackage = byPath.get('package.json');
+  if (typeof rawPackage !== 'string') fail('BUILD_PACKAGE_MANIFEST_MISSING');
+  if (new TextEncoder().encode(rawPackage).byteLength > MAX_PACKAGE_JSON_BYTES) fail('BUILD_PACKAGE_MANIFEST_TOO_LARGE');
+
+  let manifest;
+  try { manifest = JSON.parse(rawPackage); }
+  catch { fail('BUILD_PACKAGE_MANIFEST_INVALID'); }
+  if (!isRecord(manifest) || (manifest.name != null &&
+      (typeof manifest.name !== 'string' || manifest.name.length > 214))) {
+    fail('BUILD_PACKAGE_MANIFEST_INVALID');
+  }
+
+  if (typeof manifest.packageManager !== 'string') fail('BUILD_PACKAGE_MANAGER_UNDECLARED');
+  if (!/^npm@\d+(?:\.\d+){0,2}(?:[-+][A-Za-z0-9.-]+)?$/.test(manifest.packageManager)) {
+    fail('BUILD_PACKAGE_MANAGER_UNSUPPORTED');
+  }
+  if (byPath.has('pnpm-lock.yaml') || byPath.has('yarn.lock') ||
+      byPath.has('bun.lock') || byPath.has('bun.lockb')) {
+    fail('BUILD_PACKAGE_MANAGER_UNSUPPORTED');
+  }
+
+  const scripts = isRecord(manifest.scripts) ? manifest.scripts : {};
+  for (const name of Object.keys(scripts)) {
+    if (!/^[a-zA-Z0-9:_-]{1,80}$/.test(name) ||
+        typeof scripts[name] !== 'string' || scripts[name].length > 1000) {
+      fail('BUILD_PACKAGE_SCRIPT_INVALID');
+    }
+  }
+  if (typeof scripts.build !== 'string' || !scripts.build.trim()) fail('BUILD_BUILD_SCRIPT_MISSING');
+
+  const hasDependencies = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
+    .some(name => isRecord(manifest[name]) && Object.keys(manifest[name]).length > 0);
+  // Install only project-declared packages, inside the isolated project container.
+  // package-lock is not part of the current text workspace contract, so disable lockfile writes
+  // and record that resolution was manifest-based rather than reproducibly lockfile-pinned.
+  const dependencyInstall = hasDependencies ? {
+    id: 'install',
+    argv: ['npm', 'install', '--no-save', '--package-lock=false', '--no-audit', '--no-fund'],
+    required: true
+  } : null;
+  const commands = [
+    ...(dependencyInstall ? [dependencyInstall] : []),
+    { id: 'build', argv: ['npm', 'run', 'build'], required: true }
+  ];
+  if (includeTests && typeof scripts.test === 'string' && scripts.test.trim()) {
+    commands.push({ id: 'test', argv: ['npm', 'test'], required: false });
+  }
+  if (includeTests && typeof scripts.typecheck === 'string' && scripts.typecheck.trim()) {
+    commands.push({ id: 'typecheck', argv: ['npm', 'run', 'typecheck'], required: false });
+  }
+
+  const workspaceDigest = sha256(JSON.stringify(
+    [...byPath.entries()].sort(([left], [right]) => left.localeCompare(right))
+      .map(([path, content]) => ({ path, sha256: sha256(content) }))
+  ));
+  const input = {
+    schema: 'nyaninja/ninja-build-plan/v1',
+    packageName: typeof manifest.name === 'string' ? manifest.name : null,
+    packageManager: manifest.packageManager,
+    workspaceFileCount: files.length,
+    workspaceDigest,
+    dependencyInstallMode: hasDependencies ? 'manifest_only' : 'not_required',
+    commands
+  };
+  return Object.freeze({
+    ...input,
+    digest: sha256(JSON.stringify(input)),
+    commands: Object.freeze(commands.map(command => Object.freeze({
+      ...command, argv: Object.freeze([...command.argv])
+    })))
+  });
+}
+
+/** Convert only a validated fixed argv tuple into the terminal API's command string. */
+export function ninjaBuildCommand(argv) {
+  const commands = new Map([
+    ['install', 'npm install --no-save --package-lock=false --no-audit --no-fund'],
+    ['build', 'npm run build'],
+    ['test', 'npm test'],
+    ['typecheck', 'npm run typecheck']
+  ]);
+  if (!Array.isArray(argv) || argv.length < 2 || argv[0] !== 'npm') fail('BUILD_COMMAND_NOT_ALLOWLISTED');
+  const key = argv.join(' ');
+  const command = [...commands.values()].find(value => value === key);
+  if (!command) fail('BUILD_COMMAND_NOT_ALLOWLISTED');
+  return command;
+}
+
+
+/** Classify common build failures without guessing at a root cause. */
+export function classifyNinjaBuildFailure({ stdout = '', stderr = '', exitCode = null } = {}) {
+  const output = (String(stderr) + '\n' + String(stdout)).slice(-12000);
+  const rules = [
+    ['dependency_missing', /Cannot find module|ERR_MODULE_NOT_FOUND|Module not found|Could not resolve|command not found/i,
+      'Dependency resolution or an executable is unavailable. Inspect the install-stage output and declared package versions; keep installation project-local and inside the isolated runner.'],
+    ['type_error', /TS\d{4}:|Type error:|typecheck failed|TypeScript error/i,
+      'A type-check or TypeScript diagnostic was reported. Fix the cited source location and rerun the same checks.'],
+    ['syntax_error', /SyntaxError:|Unexpected token|Unexpected end of input|ParseError/i,
+      'The build encountered a syntax or parse error. Inspect the first source location in the diagnostic.'],
+    ['test_failure', /AssertionError|\bnot ok \d+|Tests? failed|FAIL(?:ED)?\s+.*(?:test|spec)/i,
+      'A test failed. Preserve the failing assertion and repair the smallest responsible behavior.'],
+    ['configuration_error', /Invalid config|configuration file|ConfigError|No matching export/i,
+      'A build configuration or module-export contract appears invalid. Verify the referenced config and actual exports.']
+  ];
+  for (const [category, pattern, guidance] of rules) {
+    if (pattern.test(output)) return { category, guidance };
+  }
+  return {
+    category: Number.isInteger(exitCode) && exitCode !== 0 ? 'command_failed' : 'unknown',
+    guidance: 'Inspect the bounded command output and gather more evidence before changing source files.'
+  };
+}
+
+/** Execute a compiled plan through an injected isolated command adapter. */
+export async function runNinjaBuildPlan({
+  files, includeTests = true, workspaceRevision = null, executeCommand, emit = null
+} = {}) {
+  if (typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
+  const plan = createNinjaBuildPlan({ files, includeTests });
+  const baseline = new Map(files.map(file => [file.path, file.sha256]));
+  const stages = [];
+  const notify = event => { try { emit?.(event); } catch {} };
+  notify({ type: 'build.plan_ready', planDigest: plan.digest, revision: workspaceRevision,
+    dependencyInstallMode: plan.dependencyInstallMode,
+    commands: plan.commands.map(command => command.id) });
+
+  for (const command of plan.commands) {
+    notify({ type: 'build.command_started', command: command.id, revision: workspaceRevision });
+    const result = await executeCommand({
+      command: ninjaBuildCommand(command.argv),
+      commandId: command.id,
+      argv: [...command.argv]
+    });
+    const exported = new Map((Array.isArray(result?.workspaceFiles) ? result.workspaceFiles : [])
+      .map(file => [file.path, file.sha256]));
+    const sourceMutations = [...new Set([
+      ...[...baseline.keys()].filter(path => exported.get(path) !== baseline.get(path)),
+      ...[...exported.keys()].filter(path => !baseline.has(path))
+    ])].sort();
+    const stdout = String(result?.stdout ?? '').slice(-6000);
+    const stderr = String(result?.stderr ?? '').slice(-6000);
+    const exitCode = Number.isInteger(result?.exitCode) ? result.exitCode : null;
+    const workspaceExportComplete = result?.workspaceExportComplete === true;
+    const commandStatus = result?.success === true ? 'passed'
+      : result?.success === false ? 'failed' : 'unknown';
+    const workspaceIntegrityStatus = !workspaceExportComplete ? 'unknown'
+      : sourceMutations.length > 0 ? 'failed' : 'verified';
+    const failure = commandStatus === 'failed'
+      ? classifyNinjaBuildFailure({ stdout, stderr, exitCode }) : null;
+    const stage = {
+      id: command.id,
+      status: commandStatus === 'failed' ? 'failed'
+        : commandStatus === 'passed' && workspaceIntegrityStatus === 'verified' ? 'passed'
+        : 'inconclusive',
+      commandStatus,
+      workspaceIntegrityStatus,
+      failure,
+      exitCode,
+      stdout,
+      stderr,
+      outputTruncated: result?.outputTruncated === true,
+      workspaceExportComplete,
+      sourceMutations
+    };
+    stages.push(stage);
+    notify({
+      type: 'build.command_completed',
+      command: command.id,
+      status: stage.status,
+      exitCode: stage.exitCode,
+      sourceMutationCount: sourceMutations.length
+    });
+    if (stage.status !== 'passed') break;
+  }
+
+  const requiredBuild = stages.find(stage => stage.id === 'build');
+  const allChecksPassed = stages.length === plan.commands.length &&
+    stages.every(stage => stage.status === 'passed');
+  const workspaceIntegrityStatus = stages.length > 0 && stages.every(stage =>
+    stage.workspaceIntegrityStatus === 'verified'
+  ) ? 'verified' : stages.some(stage => stage.workspaceIntegrityStatus === 'failed') ? 'failed' : 'unknown';
+  return {
+    schema: 'nyaninja/project-build-result/v1',
+    planDigest: plan.digest,
+    workspaceRevision,
+    workspaceIntegrityStatus,
+    packageName: plan.packageName,
+    status: allChecksPassed ? 'commands_passed'
+      : stages.some(stage => stage.status === 'failed') ? 'failed' : 'inconclusive',
+    // A successful command with an incomplete workspace export is not a known build pass.
+    // Keep the stage inconclusive while exposing the command evidence as unknown.
+    buildCommandStatus: !requiredBuild ? 'not_run'
+      : requiredBuild.workspaceIntegrityStatus === 'unknown' ? 'unknown'
+      : requiredBuild.status,
+    stages,
+    artifactStatus: 'not_captured',
+    browserStatus: 'not_run',
+    gameplayStatus: 'not_run',
+    note: 'Command success is not an artifact, browser, gameplay or release proof.'
+  };
+}

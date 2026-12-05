@@ -1,0 +1,490 @@
+import test from 'node:test';
+import { createHash } from 'node:crypto';
+import assert from 'node:assert/strict';
+import {runAgent,memoryIdempotencyStore,runPolicy} from '../src/core/agent-loop.mjs';
+import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.mjs';
+import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
+const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
+const allow=async()=>({allowed:true});
+test('tool activity exposes its declared purpose without exposing model reasoning',async()=>{
+ const events=[];let turn=0;
+ const registry=new ToolRegistry().register({name:'purpose_reader',description:'Read project metadata and return the current revision.',risk:'read',execute:async()=>({revision:4})});
+ const model={complete:async()=>++turn===1?{kind:'tool_calls',calls:[{id:'purpose-1',name:'purpose_reader',arguments:{}}]}:{kind:'final',text:'Revision 4.'}};
+ const result=await runAgent({runId:'tool-purpose',goal:'Read metadata',model,registry,authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event)});
+ assert.equal(result.status,'completed');
+ assert.ok(events.some(event=>event.type==='agent.tool_started'&&event.toolPurpose==='Read project metadata and return the current revision.'));
+});
+
+test('overall run deadline bounds model calls and prevents retrying beyond the budget',async()=>{
+ let calls=0;
+ const model={complete:async()=>{calls++;return new Promise(()=>{});}};
+ const result=await runAgent({runId:'model-run-budget',goal:'Wait for model',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,policy:runPolicy({maxRunMs:35,modelTimeoutMs:1000,maxModelRetries:2})});
+ assert.equal(result.status,'blocked');
+ assert.equal(result.reason,'RUN_TIME_BUDGET');
+ assert.equal(calls,1);
+});
+
+test('tool timeout is capped by the remaining run deadline and recorded as unknown',async()=>{
+ const registry=new ToolRegistry().register({name:'slow_tool',description:'Wait indefinitely',risk:'read',timeoutMs:1000,execute:async()=>new Promise(()=>{})});
+ const model={complete:async()=>({kind:'tool_calls',calls:[{id:'slow-1',name:'slow_tool',arguments:{}}]})};
+ const result=await runAgent({runId:'tool-run-budget',goal:'Run a bounded tool',model,registry,authorizeTool:allow,answerPolicy,policy:runPolicy({maxRunMs:50,modelTimeoutMs:1000,toolTimeoutMs:1000,maxModelRetries:0})});
+ assert.equal(result.status,'blocked');
+ assert.equal(result.reason,'RUN_TIME_BUDGET');
+ assert.ok(result.receipts.some(receipt=>receipt.name==='slow_tool'&&receipt.status==='unknown'&&receipt.output.error==='RUN_TIME_BUDGET'));
+});
+
+test('answer-policy repair timeout falls back to a receipt-grounded safe answer instead of failing the run',async()=>{
+ let calls=0;const events=[];
+ const model={complete:async()=>{calls++;if(calls===1)return {kind:'final',text:'I built and tested the project.'};throw Object.assign(new Error('MODEL_TIMEOUT'),{code:'MODEL_TIMEOUT'});}};
+ const policy={validate:async()=>({ok:false,violations:['UNSUPPORTED_BUILD_CLAIM']}),strip:async()=>'I cannot verify that the build or tests completed.'};
+ const result=await runAgent({runId:'answer-repair-timeout',goal:'Build the project',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy:policy,onEvent:event=>events.push(event)});
+ assert.equal(calls,2);
+ assert.equal(result.status,'completed_with_caveat');
+ assert.equal(result.answer,'I cannot verify that the build or tests completed.');
+ assert.ok(events.some(event=>event.type==='agent.answer_repair_unavailable'&&event.reason==='MODEL_TIMEOUT'));
+});
+
+test('agent runs a typed tool, journals it and validates final answer',async()=>{
+ const registry=new ToolRegistry().register({name:'read_file',description:'Read project file',risk:'read',execute:async({path})=>({text:'hello '+path})});
+ let calls=0;
+ const model={complete:async()=>{calls++;return calls===1?{kind:'tool_calls',calls:[{name:'read_file',arguments:{path:'README.md'}}]}:{kind:'final',text:'I read the README.'};}};
+ const result=await runAgent({runId:'run-1',goal:'Read the README',model,registry,authorizeTool:allow,answerPolicy});
+ assert.equal(result.status,'completed'); assert.equal(result.receipts.filter(x=>x.kind==='tool'&&x.status==='ok').length,1); assert.equal(await result.journal.verify(),true);
+});
+test('external tools are held for approval and never executed by the loop',async()=>{
+ let executed=false; const registry=new ToolRegistry().register({name:'publish_site',description:'Publish',risk:'external',execute:async()=>{executed=true;}});
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:'publish_site',arguments:{target:'production'}}]})};
+ const result=await runAgent({runId:'run-2',goal:'Publish',model,registry,authorizeTool:allow,answerPolicy});
+ assert.equal(result.status,'awaiting_approval'); assert.equal(executed,false);
+});
+test('policy-denied tools are blocked without execution',async()=>{
+ let executed=false; const registry=new ToolRegistry().register({name:'delete_data',description:'Delete',risk:'write',execute:async()=>{executed=true;}});
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:'delete_data',arguments:{id:'x'}}]})};
+ const result=await runAgent({runId:'run-3',goal:'Delete',model,registry,authorizeTool:async()=>({allowed:false,reason:'DENIED'}),answerPolicy,policy:runPolicy({maxSteps:1})});
+ assert.equal(executed,false); assert.ok(result.receipts.some(x=>x.status==='blocked'));
+});
+test('same run and exact arguments are idempotent across resumed attempts',async()=>{
+ let executions=0; const registry=new ToolRegistry().register({name:'read_data',description:'Read',risk:'read',execute:async()=>{executions++;return {value:1};}});
+ const store=memoryIdempotencyStore(),model={complete:async()=>({kind:'tool_calls',calls:[{name:'read_data',arguments:{id:1}}]})};
+ await runAgent({runId:'run-4',goal:'Read',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy:runPolicy({maxSteps:1})});
+ const result=await runAgent({runId:'run-4',goal:'Read again',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy:runPolicy({maxSteps:1})});
+ assert.equal(executions,1); assert.ok(result.receipts.some(x=>x.status==='duplicate'));
+});
+test('answer policy retries once without tools and checks the revised answer',async()=>{
+ const registry=new ToolRegistry(); let modelCalls=0,validationCalls=0;
+ const model={complete:async({tools})=>{modelCalls++;if(modelCalls===1)return {kind:'final',text:'I deployed it.'};assert.deepEqual(tools,[]);return {kind:'final',text:'I did not deploy it.'};}};
+ const guard={validate:async text=>{validationCalls++;return {ok:text.includes('did not')};},strip:async()=>'Only verified facts are available.'};
+ const result=await runAgent({runId:'run-5',goal:'Deploy',model,registry,authorizeTool:allow,answerPolicy:guard});
+ assert.equal(modelCalls,2);assert.equal(validationCalls,2);assert.equal(result.status,'completed_with_caveat');assert.equal(result.answer,'I did not deploy it.');
+});
+test('journal hydrates and verifies persisted hash chain',async()=>{
+ const store=memoryJournalStore(),first=new RunJournal({runId:'run-journal',store});
+ await first.append({kind:'tool',name:'read',status:'ok',input:{file:'a'},output:{bytes:1}});
+ await first.append({kind:'model',name:'complete',status:'ok'});
+ const resumed=await new RunJournal({runId:'run-journal',store}).hydrate();
+ assert.equal(resumed.entries.length,2);assert.equal(await resumed.verify(),true);
+ await resumed.append({kind:'tool',name:'read',status:'ok'});assert.equal(await resumed.verify(),true);
+});
+test('tool timeout is recorded unknown and is not blindly retried',async()=>{
+ let executions=0;const registry=new ToolRegistry().register({name:'slow_read',description:'Slow read',risk:'read',execute:async()=>{
+  executions++;await new Promise(resolve=>setTimeout(resolve,30));return {value:'late'};
+ }});
+ const store=memoryIdempotencyStore(),model={complete:async()=>({kind:'tool_calls',calls:[{name:'slow_read',arguments:{id:'one'}}]})};
+ const policy=runPolicy({maxSteps:1,toolTimeoutMs:5});
+ await runAgent({runId:'run-timeout',goal:'Read slowly',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
+ const second=await runAgent({runId:'run-timeout',goal:'Retry read',model,registry,authorizeTool:allow,answerPolicy,idempotency:store,policy});
+ assert.equal(executions,1);assert.ok(second.receipts.some(x=>x.status==='unknown'));
+});
+
+test('a resumed started tool call is durably marked unknown and never replayed',async()=>{
+ const runId='run-crash-recovery',toolName='charge_card',args={invoice:'invoice-7'};
+ const key='act_'+createHash('sha256').update(runId+':'+toolName+':'+canonicalJson(args)).digest('hex').slice(0,32);
+ const store=memoryIdempotencyStore();
+ await store.create(key,{status:'started',executionId:'crashed-execution',leaseExpiresAt:new Date(0).toISOString(),tool:toolName,arguments:args});
+ let executions=0;
+ const registry=new ToolRegistry().register({
+  name:toolName,description:'Charge one invoice',risk:'write',
+  execute:async()=>{executions++;return {charged:true};}
+ });
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:toolName,arguments:args}]})};
+ const result=await runAgent({
+  runId,goal:'Recover after worker restart',model,registry,authorizeTool:allow,answerPolicy,
+  idempotency:store,policy:runPolicy({maxSteps:1})
+ });
+ assert.equal(executions,0);
+ assert.equal((await store.get(key)).status,'unknown');
+ assert.equal((await store.get(key)).recoveryReason,'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN');
+ assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'));
+});
+
+test('an unexpired tool lease is reported in progress and is not stolen by a concurrent run',async()=>{
+ const runId='run-live-lease',toolName='write_record',args={id:'record-2'};
+ const key='act_'+createHash('sha256').update(runId+':'+toolName+':'+canonicalJson(args)).digest('hex').slice(0,32);
+ const store=memoryIdempotencyStore();
+ await store.create(key,{
+  status:'started',executionId:'active-execution',
+  leaseExpiresAt:new Date(Date.now()+60_000).toISOString(),
+  tool:toolName,arguments:args
+ });
+ let executions=0;
+ const registry=new ToolRegistry().register({
+  name:toolName,description:'Write one record',risk:'write',
+  execute:async()=>{executions++;return {written:true};}
+ });
+ const model={complete:async()=>({kind:'tool_calls',calls:[{name:toolName,arguments:args}]})};
+ const result=await runAgent({
+  runId,goal:'Do not duplicate active write',model,registry,authorizeTool:allow,answerPolicy,
+  idempotency:store,policy:runPolicy({maxSteps:1})
+ });
+ assert.equal(executions,0);
+ assert.equal((await store.get(key)).status,'started');
+ assert.ok(result.receipts.some(receipt=>receipt.status==='in_progress'));
+});
+
+
+test('agent preserves provider call IDs across the tool round trip and emits activity', async () => {
+ const events=[],seen=[];
+ const registry=new ToolRegistry().register({name:'search_web',description:'Search web',risk:'read',execute:async({query})=>({query,found:true})});
+ let turn=0;
+ const model={complete:async({messages})=>{
+  seen.push(structuredClone(messages));turn++;
+  return turn===1
+   ? {kind:'tool_calls',calls:[{id:'call-provider-42',name:'search_web',arguments:{query:'NyaNinja'}}]}
+   : {kind:'final',text:'Search completed.'};
+ }};
+ const result=await runAgent({
+  runId:'run-tool-call-id',goal:'Search for NyaNinja',model,registry,authorizeTool:allow,answerPolicy,
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(seen[1].some(message=>message.role==='assistant'&&message.toolCalls?.[0]?.id==='call-provider-42'),true);
+ assert.equal(seen[1].some(message=>message.role==='tool'&&message.toolCallId==='call-provider-42'),true);
+ assert.ok(events.some(event=>event.type==='agent.tool_started'&&event.name==='search_web'));
+ assert.ok(events.some(event=>event.type==='agent.tool_completed'&&event.name==='search_web'));
+});
+
+
+test('nested capability events are forwarded through the single Operator stream', async () => {
+ const events=[];
+ const registry=new ToolRegistry().register({
+  name:'build_game',description:'Build a game',risk:'write',
+  execute:async(_args,{onEvent})=>{
+   onEvent({type:'repair.evaluation_started',candidateId:'game-candidate-1'});
+   onEvent({type:'repair.evaluation_completed',candidateId:'game-candidate-1',status:'completed',exitCode:0,testsPassed:true,evaluatorTrusted:true});
+   return {status:'candidate_selected_pending_review'};
+  }
+ });
+ let turn=0;
+ const model={complete:async()=>++turn===1
+  ? {kind:'tool_calls',calls:[{name:'build_game',arguments:{prompt:'small platform game'}}]}
+  : {kind:'final',text:'Candidate prepared for review.'}};
+ const result=await runAgent({
+  runId:'run-nested-progress',goal:'Build a game',model,registry,authorizeTool:allow,answerPolicy,
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.ok(events.some(event=>event.type==='repair.evaluation_started'&&event.candidateId==='game-candidate-1'));
+ assert.ok(events.some(event=>event.type==='repair.evaluation_completed'&&event.testsPassed===true));
+});
+
+
+test('transient model failure is recovered automatically without replaying tools', async () => {
+ const events=[];let calls=0;
+ const model={complete:async()=>{
+  calls++;
+  if(calls===1)throw new Error('XAI_UPSTREAM_FAILED');
+  return {kind:'final',text:'Recovered response.'};
+ }};
+ const result=await runAgent({
+  runId:'run-model-auto-retry',goal:'Continue after a transient provider outage',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:2,retryBaseDelayMs:1}),
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(result.answer,'Recovered response.');
+ assert.equal(calls,2);
+ assert.equal(events.filter(event=>event.type==='agent.model_retry').length,1);
+});
+
+test('model retry budget is bounded and permanent errors are not retried', async () => {
+ let calls=0;const events=[];
+ const model={complete:async()=>{calls++;throw new Error('XAI_API_KEY_INVALID');}};
+ const result=await runAgent({
+  runId:'run-model-no-retry',goal:'Do not retry permanent configuration errors',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxModelRetries:3,retryBaseDelayMs:1}),
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'failed');
+ assert.equal(calls,1);
+ assert.equal(events.some(event=>event.type==='agent.model_retry'),false);
+});
+
+test('cancellation during automatic recovery is terminal and does not make another model call', async () => {
+ const controller=new AbortController();let calls=0;
+ const events=[];
+ const model={complete:async()=>{calls++;throw new Error('XAI_RATE_LIMITED');}};
+ const result=await runAgent({
+  runId:'run-model-retry-cancel',goal:'Cancel retry safely',
+  model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,signal:controller.signal,
+  policy:runPolicy({maxModelRetries:3,retryBaseDelayMs:1}),
+  onEvent:event=>{events.push(event);if(event.type==='agent.model_retry')controller.abort();}
+ });
+ assert.equal(result.status,'cancelled');
+ assert.equal(calls,1);
+ assert.ok(events.some(event=>event.type==='agent.cancelled'));
+});
+
+
+test('tool adapters can send multimodal content to the model while redacting binary data from receipts', async () => {
+ const imageData='QUJDREVGR0g=';
+ const registry=new ToolRegistry().register({
+  name:'browser_execute',description:'Capture a browser screenshot',risk:'write',
+  execute:async()=>({status:'completed',result:{type:'browser_screenshot',mediaType:'image/png',data:imageData}}),
+  toModelOutput:({output})=>[
+   {type:'input_text',text:'Inspect this screenshot.'},
+   {type:'input_image',image_url:'data:'+output.result.mediaType+';base64,'+output.result.data,detail:'high'}
+  ],
+  toReceiptOutput:({output})=>({status:output.status,result:{type:'browser_screenshot',mediaType:output.result.mediaType,bytes:8}})
+ });
+ let turn=0,secondMessages;
+ const model={complete:async({messages})=>{
+  turn++;
+  if(turn===1)return {kind:'tool_calls',calls:[{id:'shot-1',name:'browser_execute',arguments:{}}]};
+  secondMessages=messages;
+  return {kind:'final',text:'I inspected the screenshot.'};
+ }};
+ const result=await runAgent({
+  runId:'run-multimodal-tool',goal:'Capture and inspect the page',
+  model,registry,authorizeTool:allow,answerPolicy
+ });
+ const toolMessage=secondMessages.find(message=>message.role==='tool');
+ assert.equal(result.status,'completed');
+ assert.equal(toolMessage.content[1].type,'input_image');
+ assert.equal(toolMessage.content[1].image_url,'data:image/png;base64,'+imageData);
+ assert.equal(JSON.stringify(result.receipts).includes(imageData),false);
+ assert.equal(result.receipts.find(receipt=>receipt.kind==='tool').output.result.bytes,8);
+});
+
+
+test('executor rejects malformed tool arguments before any side effect and lets the model recover',async()=>{
+ let executions=0,turn=0;const observed=[];
+ const registry=new ToolRegistry().register({
+  name:'read_project_file',description:'Read a project file',risk:'read',
+  inputSchema:{
+   type:'object',properties:{path:{type:'string',minLength:1,maxLength:240}},
+   required:['path'],additionalProperties:false
+  },
+  execute:async({path})=>{executions++;return {path,content:'ok'};}
+ });
+ const model={complete:async({messages})=>{
+  observed.push(structuredClone(messages));turn++;
+  return turn===1
+   ? {kind:'tool_calls',calls:[{id:'bad-args',name:'read_project_file',arguments:{path:'README.md',unexpected:'must be rejected'}}]}
+   : {kind:'final',text:'The malformed call was rejected before execution.'};
+ }};
+ const result=await runAgent({
+  runId:'run-tool-schema-enforcement',goal:'Inspect README safely',model,registry,
+  authorizeTool:allow,answerPolicy
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(executions,0);
+ assert.ok(result.receipts.some(receipt=>receipt.status==='blocked'&&receipt.output.reason==='TOOL_ARGUMENTS_INVALID'));
+ const toolReply=observed[1].find(message=>message.role==='tool'&&message.toolCallId==='bad-args');
+ assert.match(JSON.stringify(toolReply.content),/ADDITIONAL_PROPERTY_NOT_ALLOWED/);
+ assert.match(JSON.stringify(toolReply.content),/tool was not executed/i);
+});
+
+test('tool argument validation supports nullable fields, patterns and nested object constraints',()=>{
+ const schema={
+  type:'object',properties:{
+   expectedSha256:{type:['string','null'],pattern:'^[a-f0-9]{64}$'},
+   options:{type:'object',properties:{mode:{type:'string',enum:['create','replace']}},required:['mode'],additionalProperties:false}
+  },required:['expectedSha256','options'],additionalProperties:false
+ };
+ assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'create'}}).ok,true);
+ assert.equal(validateToolArguments(schema,{expectedSha256:'not-a-digest',options:{mode:'create'}}).code,'PATTERN_MISMATCH');
+ assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'unsafe'}}).code,'ENUM_MISMATCH');
+ assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'create',extra:true}}).code,'ADDITIONAL_PROPERTY_NOT_ALLOWED');
+ assert.equal(validateToolArguments(schema,{expectedSha256:null,options:{mode:'create'},constructor:{polluted:true}}).code,'UNSAFE_PROPERTY_NAME');
+});
+
+
+test('tool failures return a bounded actionable diagnostic so the model can recover',async()=>{
+ const seen=[];let turn=0;
+ const registry=new ToolRegistry().register({
+  name:'browser_execute',description:'Inspect a page in the browser',risk:'write',
+  execute:async()=>{throw new Error('BROWSER_SESSION_EXPIRED');}
+ });
+ const model={complete:async({messages})=>{
+  seen.push(structuredClone(messages));turn++;
+  if(turn===1)return {kind:'tool_calls',calls:[{id:'browser-step-1',name:'browser_execute',arguments:{code:'inspect current page'}}]};
+  return {kind:'final',text:'The browser session expired, so I could not inspect the page.'};
+ }};
+ const result=await runAgent({
+  runId:'run-tool-failure-recovery-context',goal:'Inspect the current page',
+  model,registry,authorizeTool:allow,answerPolicy
+ });
+ const feedback=seen[1].find(message=>message.role==='tool'&&message.toolCallId==='browser-step-1');
+ assert.equal(result.status,'completed');
+ assert.match(JSON.stringify(feedback.content),/BROWSER_SESSION_EXPIRED/);
+ assert.match(JSON.stringify(feedback.content),/Do not blindly repeat/);
+ assert.ok(result.receipts.some(receipt=>receipt.status==='failed'));
+});
+
+
+test('tool failure diagnostics reach the model and receipts with secrets redacted',async()=>{
+ const seen=[];const events=[];let turn=0;
+ const registry=new ToolRegistry().register({
+  name:'terminal_exec',description:'Run a shell command',risk:'write',
+  execute:async()=>{throw new Error('container snapshot failed: authorization=Bearer super-secret-token');}
+ });
+ const model={complete:async({messages})=>{
+  seen.push(structuredClone(messages));turn++;
+  if(turn===1)return {kind:'tool_calls',calls:[{id:'terminal-step-1',name:'terminal_exec',arguments:{command:'true'}}]};
+  return {kind:'final',text:'The isolated container snapshot failed; no build was completed.'};
+ }};
+ const result=await runAgent({
+  runId:'run-tool-diagnostic-redaction',goal:'Build the project',
+  model,registry,authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event)
+ });
+ const feedback=seen[1].find(message=>message.role==='tool'&&message.toolCallId==='terminal-step-1');
+ const feedbackText=JSON.stringify(feedback.content);
+ assert.match(feedbackText,/container snapshot failed/);
+ assert.doesNotMatch(feedbackText,/super-secret-token/);
+ assert.ok(events.some(event=>event.type==='agent.tool_failed'&&/container snapshot failed/.test(event.diagnostic)));
+ const failed=result.receipts.find(receipt=>receipt.status==='failed');
+ assert.match(failed.output.error,/container snapshot failed/);
+ assert.doesNotMatch(failed.output.error,/super-secret-token/);
+});
+
+test('bounded agent loop completes a 50-action mission without exhausting its configured horizon',async()=>{
+ const executions=[];let modelCalls=0;
+ const registry=new ToolRegistry().register({
+  name:'advance_mission',description:'Complete one independently verifiable mission action.',risk:'read',
+  inputSchema:{type:'object',properties:{index:{type:'integer',minimum:1,maximum:50}},required:['index'],additionalProperties:false},
+  execute:async({index})=>{executions.push(index);return {index,verified:true};}
+ });
+ const model={complete:async()=>{
+  modelCalls++;
+  if(modelCalls<=50)return {kind:'tool_calls',calls:[{id:'mission-'+modelCalls,name:'advance_mission',arguments:{index:modelCalls}}]};
+  return {kind:'final',text:'All 50 mission actions completed and verified.'};
+ }};
+ const result=await runAgent({
+  runId:'mission-50-action-horizon',goal:'Execute 50 ordered independently verifiable actions.',
+  model,registry,authorizeTool:allow,answerPolicy,
+  policy:runPolicy({maxSteps:60,maxToolCalls:120,maxCallsPerStep:6,maxRunMs:10_000,modelTimeoutMs:1_000,toolTimeoutMs:1_000})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(executions.length,50);
+ assert.deepEqual(executions,Array.from({length:50},(_,index)=>index+1));
+ assert.equal(result.receipts.filter(receipt=>receipt.kind==='tool'&&receipt.status==='ok').length,50);
+ assert.equal(modelCalls,51);
+});
+
+
+test('completed idempotent tool output is replayed to the model after interruption without repeating the side effect',async()=>{
+ const runId='run-replay-committed-tool-output',args={path:'src/main.js'};
+ let executions=0;const observed=[];
+ const registry=new ToolRegistry().register({
+  name:'read_project_file',description:'Read a project file',risk:'read',
+  inputSchema:{type:'object',properties:{path:{type:'string'}},required:['path'],additionalProperties:false},
+  execute:async()=>{executions++;return {path:args.path,content:'export const answer = 42;'};}
+ });
+ const firstModel={complete:async()=>({
+  kind:'tool_calls',calls:[{id:'read-once',name:'read_project_file',arguments:args}]
+ })};
+ const resumedModel={complete:async({messages})=>{
+  observed.push(structuredClone(messages));
+  if(observed.length===1)return {kind:'tool_calls',calls:[{id:'read-once',name:'read_project_file',arguments:args}]};
+  return {kind:'final',text:'The file was read and its committed output was replayed.'};
+ }};
+ const idempotency=memoryIdempotencyStore();
+ const base={runId,goal:'Read the project file',registry,authorizeTool:allow,answerPolicy,idempotency};
+ await runAgent({...base,model:firstModel,policy:runPolicy({maxSteps:1})});
+ const resumed=await runAgent({...base,model:resumedModel,policy:runPolicy({maxSteps:2})});
+ assert.equal(executions,1,'a committed tool side effect must never run twice');
+ const replay=observed[1].find(message=>message.role==='tool'&&message.toolCallId==='read-once');
+ assert.ok(replay);
+ assert.match(JSON.stringify(replay.content),/export const answer = 42/);
+ assert.match(JSON.stringify(replay.content),/replayed/);
+ assert.ok(resumed.receipts.some(receipt=>receipt.status==='duplicate'));
+});
+
+
+test('tool registry exposes versioned capability and effect contracts and filters model discovery',()=>{
+ const registry=new ToolRegistry()
+  .register({name:'read_project',description:'Read a project file',risk:'read',capabilities:['workspace.read'],effects:['workspace.read'],version:'2.1.0',outputSchema:{type:'object',required:['content'],properties:{content:{type:'string'}},additionalProperties:false},execute:async()=>({content:'ok'})})
+  .register({name:'search_web',description:'Search public web',risk:'read',capabilities:['web.search'],effects:['network.read'],execute:async()=>({})});
+ const all=registry.listForModel();
+ assert.equal(all.length,2);
+ assert.equal(all.find(tool=>tool.name==='read_project').version,'2.1.0');
+ assert.deepEqual(all.find(tool=>tool.name==='read_project').capabilities,['workspace.read']);
+ assert.equal(all.find(tool=>tool.name==='read_project').outputSchema.required[0],'content');
+ assert.deepEqual(registry.listForModel({capabilities:['workspace.read']}).map(tool=>tool.name),['read_project']);
+ assert.equal(Object.isFrozen(registry.get('read_project').capabilities),true);
+});
+
+test('registry rejects invalid capability, timeout and approval metadata',()=>{
+ assert.throws(()=>new ToolRegistry().register({name:'bad_capability',description:'bad',risk:'read',capabilities:['../admin'],execute:async()=>({})}),/TOOL_METADATA_INVALID/);
+ assert.throws(()=>new ToolRegistry().register({name:'bad_timeout',description:'bad',risk:'read',timeoutMs:1,execute:async()=>({})}),/TOOL_TIMEOUT_INVALID/);
+ assert.throws(()=>new ToolRegistry().register({name:'bad_approval',description:'bad',risk:'read',approvalPolicy:'automatic',execute:async()=>({})}),/TOOL_APPROVAL_POLICY_INVALID/);
+});
+
+test('tool output schema mismatch becomes unknown and is never blindly re-executed',async()=>{
+ let executions=0,turn=0;
+ const registry=new ToolRegistry().register({
+  name:'read_contract',description:'Return a typed result',risk:'read',
+  outputSchema:{type:'object',properties:{value:{type:'string'}},required:['value'],additionalProperties:false},
+  execute:async()=>{executions++;return {value:42};}
+ });
+ const model={complete:async()=>++turn===1
+  ? {kind:'tool_calls',calls:[{name:'read_contract',arguments:{}}]}
+  : {kind:'final',text:'The tool result did not match its declared contract.'}};
+ const idempotency=memoryIdempotencyStore();
+ const result=await runAgent({runId:'output-schema-reconcile',goal:'Read a typed result',model,registry,authorizeTool:allow,answerPolicy,idempotency,policy:runPolicy({maxSteps:2})});
+ assert.equal(executions,1);
+ assert.equal(result.status,'completed');
+ assert.ok(result.receipts.some(receipt=>receipt.status==='unknown'&&receipt.output.error==='TOOL_OUTPUT_SCHEMA_INVALID'));
+ assert.ok(result.receipts.some(receipt=>receipt.output?.validation?.code==='TYPE_MISMATCH'));
+});
+
+
+test('explicit capability scope hides and blocks untagged or out-of-scope tools',async()=>{
+ let executions=0,turn=0,modelTools;
+ const registry=new ToolRegistry()
+  .register({name:'allowed_read',description:'Read',risk:'read',capabilities:['workspace.read'],execute:async()=>({ok:true})})
+  .register({name:'unscoped_read',description:'Legacy unscoped',risk:'read',execute:async()=>{executions++;return {ok:true};}});
+ const model={complete:async({tools})=>{
+  modelTools=tools;turn++;
+  return turn===1?{kind:'tool_calls',calls:[{name:'unscoped_read',arguments:{}}]}:{kind:'final',text:'Unscoped tool was blocked.'};
+ }};
+ const result=await runAgent({runId:'capability-scope',goal:'Read safely',model,registry,authorizeTool:allow,answerPolicy,toolCapabilities:['workspace.read']});
+ assert.deepEqual(modelTools.map(tool=>tool.name),['allowed_read']);
+ assert.equal(executions,0);
+ assert.ok(result.receipts.some(receipt=>receipt.status==='blocked'));
+});
+
+test('tool authorization receives the immutable declared capability and effect contract',async()=>{
+ let authorization;
+ const registry=new ToolRegistry().register({
+  name:'typed_reader',description:'Read typed data',risk:'read',version:'3.2.1',
+  capabilities:['workspace.read'],effects:['workspace.read'],timeoutMs:1000,
+  execute:async()=>({ok:true})
+ });
+ let turn=0;
+ const model={complete:async()=>++turn===1
+  ? {kind:'tool_calls',calls:[{name:'typed_reader',arguments:{}}]}
+  : {kind:'final',text:'Read completed.'}};
+ const result=await runAgent({
+  runId:'tool-auth-metadata',goal:'Read typed data',model,registry,
+  authorizeTool:async({tool})=>{authorization=tool;return {allowed:true};},
+  answerPolicy
+ });
+ assert.equal(result.status,'completed');
+ assert.deepEqual(authorization.capabilities,['workspace.read']);
+ assert.deepEqual(authorization.effects,['workspace.read']);
+ assert.equal(authorization.version,'3.2.1');
+ assert.equal(authorization.timeoutMs,1000);
+});

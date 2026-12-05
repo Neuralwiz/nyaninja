@@ -1,0 +1,552 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { Agent } from "agents";
+import { Browser, browserRun } from "agents/browser";
+import { browserTool } from "agents/browser/ai-sdk";
+import { PROJECT_WORKSPACE_ROOTS, PROJECT_WORKSPACE_ROOT_FILES, isProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
+import { validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
+
+const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
+const MAX_TERMINAL_OUTPUT_BYTES = MAX_TERMINAL_OUTPUT_CHARS * 4;
+const MAX_TERMINAL_TIMEOUT_SECONDS = 300;
+const DEFAULT_TERMINAL_TIMEOUT_SECONDS = 120;
+const TERMINAL_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const BROWSER_KEEP_ALIVE_MS = 20 * 60 * 1000;
+const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
+const WORKSPACE_SYNC_PATHS_KEY = "nyaninja:terminal:workspace-paths:v1";
+const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
+const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
+const MAX_BUILD_ARTIFACT_TRANSFER_BYTES = 12 * 1024 * 1024;
+const BUILD_ARTIFACT_TOKEN_TTL_MS = 15 * 60 * 1000;
+const MAX_WORKSPACE_BYTES = 4 * 1024 * 1024;
+const MAX_WORKSPACE_FILES = 300;
+const MAX_WORKSPACE_FILE_BYTES = 256 * 1024;
+const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+
+function artifactCapabilityPayload(token, secret, projectId, executionNamespaceId, artifactDigest, now = Date.now()) {
+  if (typeof token !== "string" || token.length > 1200 ||
+      typeof secret !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(secret)) return null;
+  const [encoded, signature, extra] = token.split(".");
+  if (!encoded || !signature || extra !== undefined) return null;
+  let payload;
+  try { payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")); }
+  catch { return null; }
+  let key;
+  try { key = Buffer.from(secret, "base64"); }
+  catch { return null; }
+  if (key.length !== 32) return null;
+  const expected = createHmac("sha256", key).update(encoded).digest();
+  let actual;
+  try { actual = Buffer.from(signature, "base64url"); }
+  catch { return null; }
+  if (actual.length !== expected.length || !timingSafeEqual(actual, expected) ||
+      payload?.v !== 1 || payload.projectId !== projectId ||
+      payload.executionNamespaceId !== executionNamespaceId ||
+      payload.artifactDigest !== artifactDigest ||
+      !Number.isSafeInteger(payload.expiresAt) || payload.expiresAt <= now ||
+      payload.expiresAt > now + BUILD_ARTIFACT_TOKEN_TTL_MS + 30_000) return null;
+  return payload;
+}
+
+
+const SYNC_WORKSPACE_SCRIPT = [
+  "import hashlib, json, pathlib, sys",
+  "root = pathlib.Path('/workspace').resolve()",
+  "data = json.load(sys.stdin)",
+  "def safe_path(value):",
+  "    if not isinstance(value, str) or not value or value.startswith('/') or '\\\\' in value: return False",
+  "    parts = value.split('/')",
+  "    return all(part not in ('', '.', '..') and not part.startswith('.') for part in parts)",
+  "for value in data.get('remove', []):",
+  "    if not safe_path(value): raise ValueError('unsafe remove path')",
+  "    target = (root / value).resolve()",
+  "    if root not in target.parents: raise ValueError('remove path escaped workspace')",
+  "    if target.is_file() or target.is_symlink(): target.unlink(missing_ok=True)",
+  "for item in data.get('files', []):",
+  "    value, content = item['path'], item['content']",
+  "    if not safe_path(value): raise ValueError('unsafe write path')",
+  "    raw = content.encode('utf-8')",
+  "    if hashlib.sha256(raw).hexdigest() != item['sha256']: raise ValueError('workspace hash mismatch')",
+  "    if len(raw) > 262144: raise ValueError('workspace file too large')",
+  "    target = (root / value).resolve()",
+  "    if root not in target.parents: raise ValueError('write path escaped workspace')",
+  "    target.parent.mkdir(parents=True, exist_ok=True)",
+  "    target.write_bytes(raw)",
+  "print(json.dumps({'written': len(data.get('files', [])), 'removed': len(data.get('remove', []))}))"
+].join("\n");
+
+const COLLECT_WORKSPACE_SCRIPT = [
+  "import hashlib, json, os, pathlib",
+  "root = pathlib.Path('/workspace').resolve()",
+  "allowed_roots = set(" + JSON.stringify(PROJECT_WORKSPACE_ROOTS) + ")",
+  "allowed_files = set(" + JSON.stringify(PROJECT_WORKSPACE_ROOT_FILES) + ")",
+  "excluded = {'.git', 'node_modules', '.cache', '.next', 'dist', 'build', '.venv', 'venv', '__pycache__', '.wrangler', '.turbo'}",
+  "sensitive = {'.env', '.npmrc', '.pypirc', '.netrc', 'credentials', 'secrets', 'id_rsa', 'id_ed25519', 'authorized_keys', 'known_hosts'}",
+  "files, total, complete = [], 0, True",
+  "for base, dirs, names in os.walk(root, followlinks=False):",
+  "    dirs[:] = [d for d in dirs if d not in excluded and not d.startswith('.') and not (pathlib.Path(base) / d).is_symlink()]",
+  "    for name in names:",
+  "        path = pathlib.Path(base) / name",
+  "        if path.is_symlink() or not path.is_file(): continue",
+  "        rel = path.relative_to(root).as_posix()",
+  "        parts = rel.split('/')",
+  "        if parts[0] not in allowed_roots and rel not in allowed_files: continue",
+  "        if any(part.startswith('.') or part in excluded for part in parts): continue",
+  "        lower = name.lower()",
+  "        if lower in sensitive or lower.startswith(('.env', 'credentials.', 'secret.')) or lower.endswith(('.pem', '.key', '.p12', '.pfx', '.p8', '.jks', '.keystore')): continue",
+  "        try: raw = path.read_bytes(); text = raw.decode('utf-8')",
+  "        except Exception: complete = False; continue",
+  "        if b'\\x00' in raw: complete = False; continue",
+  "        if len(raw) > 262144 or total + len(raw) > 4194304 or len(files) >= 300:",
+  "            complete = False; continue",
+  "        files.append({'path': rel, 'content': text, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw)})",
+  "        total += len(raw)",
+  "print(json.dumps({'files': files, 'totalBytes': total, 'complete': complete}, ensure_ascii=False, separators=(',', ':')))"
+].join("\n");
+
+
+const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
+  "import base64, hashlib, json, os, pathlib",
+  "workspace = pathlib.Path('/workspace').resolve()",
+  "files, total, complete = [], 0, True",
+  "max_files, max_file, max_total = 100, 2097152, 8388608",
+  "for output_root in ('dist', 'build'):",
+  "    root = workspace / output_root",
+  "    if not root.exists(): continue",
+  "    if root.is_symlink() or not root.is_dir(): complete = False; continue",
+  "    for base, dirs, names in os.walk(root, followlinks=False):",
+  "        current = pathlib.Path(base)",
+  "        kept = []",
+  "        for name in sorted(dirs):",
+  "            child = current / name",
+  "            if name.startswith('.'): continue",
+  "            if child.is_symlink(): complete = False; continue",
+  "            kept.append(name)",
+  "        dirs[:] = kept",
+  "        for name in sorted(names):",
+  "            path = current / name",
+  "            if path.is_symlink() or not path.is_file(): complete = False; continue",
+  "            if name.startswith('.') or name.lower().endswith('.map'): continue",
+  "            rel = path.relative_to(workspace).as_posix()",
+  "            try: raw = path.read_bytes()",
+  "            except Exception: complete = False; continue",
+  "            if len(raw) > max_file or total + len(raw) > max_total or len(files) >= max_files:",
+  "                complete = False; continue",
+  "            files.append({'path': rel, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw), 'contentBase64': base64.b64encode(raw).decode('ascii')})",
+  "            total += len(raw)",
+  "print(json.dumps({'complete': complete, 'files': files}, separators=(',', ':')))"
+].join("\n");
+
+function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = DEFAULT_TERMINAL_TIMEOUT_SECONDS } = {}) {
+  if (typeof command !== "string" || !command.trim() || command.length > 20_000) {
+    throw new Error("TERMINAL_COMMAND_INVALID");
+  }
+  if (typeof cwd !== "string" || !(cwd === "/workspace" || cwd.startsWith("/workspace/")) ||
+      cwd.split(/[\\/]+/).includes("..")) {
+    throw new Error("TERMINAL_CWD_OUTSIDE_WORKSPACE");
+  }
+  if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_TERMINAL_TIMEOUT_SECONDS) {
+    throw new Error("TERMINAL_TIMEOUT_INVALID");
+  }
+  return { command, cwd, timeoutSeconds };
+}
+
+function safeWorkspacePath(value) {
+  if (typeof value !== "string" || !value || value.startsWith("/") || value.includes("\\") ||
+      value.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) return false;
+  const parts = value.split("/");
+  return isProjectWorkspacePath(value);
+}
+
+function byteStream(value) {
+  const bytes = encoder.encode(JSON.stringify(value));
+  return new ReadableStream({
+    start(controller) { controller.enqueue(bytes); controller.close(); }
+  });
+}
+
+async function readLimited(stream, maxBytes) {
+  if (!stream) return { text: "", truncated: false };
+  const reader = stream.getReader();
+  const chunks = [];
+  let total = 0, truncated = false;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const remaining = maxBytes - total;
+      if (remaining <= 0) { truncated = true; await reader.cancel(); break; }
+      const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+      chunks.push(chunk); total += chunk.byteLength;
+      if (chunk.byteLength < value.byteLength) { truncated = true; await reader.cancel(); break; }
+    }
+  } finally { try { reader.releaseLock(); } catch {} }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
+  return { text: decoder.decode(bytes), truncated };
+}
+
+async function runPython(container, script, input) {
+  const process = await container.exec(["python3", "-c", script], {
+    cwd: "/workspace",
+    stdin: byteStream(input),
+  });
+  const output = await process.output();
+  if (output.exitCode !== 0) {
+    throw new Error("WORKSPACE_SYNC_FAILED:" + decoder.decode(output.stderr).slice(-1000));
+  }
+  return decoder.decode(output.stdout);
+}
+
+/**
+ * One isolated computer and one persistent Browser Run session per browser-held project key.
+ * The Worker sends only project source files; its bindings and signing secrets never enter the VM.
+ */
+export class NyaNinjaExecutionAgent extends Agent {
+  terminalQueue = Promise.resolve();
+  browser = new Browser({
+    provider: browserRun(this.env.BROWSER, { keepAliveMs: BROWSER_KEEP_ALIVE_MS })
+  });
+
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.lifecycle.use(this.browser);
+    if (ctx.container?.running) {
+      void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS));
+    }
+  }
+
+  executeTerminal(input = {}, workspaceSnapshot = null) {
+    const execution = this.terminalQueue.then(() =>
+      this.executeTerminalSerial(input, workspaceSnapshot));
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async ensureContainer() {
+    const container = this.ctx.container;
+    if (!container) throw new Error("NYANINJA_LINUX_CONTAINER_NOT_CONFIGURED");
+    if (!container.running) {
+      const snapshotId = await this.ctx.storage.get(TERMINAL_SNAPSHOT_KEY);
+      const common = {
+        entrypoint: ["sleep", "infinity"],
+        enableInternet: true,
+        instance: "standard-2"
+      };
+      if (typeof snapshotId === "string" && snapshotId) {
+        await container.start({ ...common, containerSnapshot: { id: snapshotId } });
+      } else {
+        await container.start({
+          ...common,
+          image: container.images?.base ?? "cloudflare/debian-trixie"
+        });
+      }
+    }
+    await container.setInactivityTimeout(TERMINAL_IDLE_TIMEOUT_MS);
+    return container;
+  }
+
+  async importWorkspace(container, snapshot) {
+    if (!snapshot) return { imported: 0, revision: null };
+    if (snapshot.schema !== "nyaninja/project-execution-snapshot/v1" ||
+        !Array.isArray(snapshot.files) || snapshot.files.length > MAX_WORKSPACE_FILES ||
+        !Number.isSafeInteger(snapshot.totalBytes) || snapshot.totalBytes > MAX_WORKSPACE_BYTES) {
+      throw new Error("WORKSPACE_SNAPSHOT_INVALID");
+    }
+    let total = 0;
+    const files = snapshot.files.flatMap(file => {
+      if (typeof file.path !== "string" || file.path.startsWith("/") || file.path.includes("\\") ||
+          file.path.split("/").some(part => !part || part === "." || part === "..") ||
+          typeof file.content !== "string" || typeof file.sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(file.sha256)) {
+        throw new Error("WORKSPACE_SNAPSHOT_FILE_INVALID");
+      }
+      const size = encoder.encode(file.content).byteLength;
+      total += size;
+      if (size > MAX_WORKSPACE_FILE_BYTES ||
+          createHash("sha256").update(file.content).digest("hex") !== file.sha256) {
+        throw new Error("WORKSPACE_SNAPSHOT_HASH_OR_SIZE_INVALID");
+      }
+      return safeWorkspacePath(file.path)
+        ? [{ path: file.path, content: file.content, sha256: file.sha256 }]
+        : [];
+    });
+    if (total !== snapshot.totalBytes || total > MAX_WORKSPACE_BYTES) {
+      throw new Error("WORKSPACE_SNAPSHOT_SIZE_MISMATCH");
+    }
+    const currentPaths = new Set(files.map(file => file.path));
+    const priorPaths = await this.ctx.storage.get(WORKSPACE_SYNC_PATHS_KEY) ?? [];
+    const remove = Array.isArray(priorPaths)
+      ? priorPaths.filter(path => safeWorkspacePath(path) && !currentPaths.has(path))
+      : [];
+    const output = await runPython(container, SYNC_WORKSPACE_SCRIPT, { files, remove });
+    const result = JSON.parse(output);
+    if (result.written !== files.length || result.removed !== remove.length) {
+      throw new Error("WORKSPACE_IMPORT_INCOMPLETE");
+    }
+    await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, [...currentPaths]);
+    return { imported: files.length, removed: remove.length, revision: snapshot.revision };
+  }
+
+  async collectWorkspace(container) {
+    const process = await container.exec(["python3", "-c", COLLECT_WORKSPACE_SCRIPT], {
+      cwd: "/workspace"
+    });
+    const output = await process.output();
+    if (output.exitCode !== 0) throw new Error("WORKSPACE_EXPORT_FAILED");
+    const result = JSON.parse(decoder.decode(output.stdout));
+    if (!Array.isArray(result.files) || result.files.length > MAX_WORKSPACE_FILES ||
+        !Number.isSafeInteger(result.totalBytes) || result.totalBytes > MAX_WORKSPACE_BYTES) {
+      throw new Error("WORKSPACE_EXPORT_INVALID");
+    }
+    const rejectedPaths = [];
+    const safeFiles = [];
+    for (const file of result.files) {
+      if (typeof file.path !== "string" || typeof file.content !== "string" ||
+          encoder.encode(file.content).byteLength > MAX_WORKSPACE_FILE_BYTES ||
+          createHash("sha256").update(file.content).digest("hex") !== file.sha256) {
+        throw new Error("WORKSPACE_EXPORT_FILE_INVALID");
+      }
+      if (!safeWorkspacePath(file.path)) {
+        rejectedPaths.push(file.path);
+        continue;
+      }
+      safeFiles.push(file);
+    }
+    result.files = safeFiles;
+    result.rejectedPaths = rejectedPaths;
+    if (rejectedPaths.length) result.complete = false;
+    return result;
+  }
+
+  async executeTerminalSerial(input = {}, workspaceSnapshot = null) {
+    const { command, cwd, timeoutSeconds } = validateTerminalInput(input);
+    const container = await this.ensureContainer();
+    const workspaceImport = await this.importWorkspace(container, workspaceSnapshot);
+    const process = await container.exec([
+      "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
+      "bash", "-lc", command
+    ], { cwd });
+    const [stdout, stderr, exitCode] = await Promise.all([
+      readLimited(process.stdout, MAX_TERMINAL_OUTPUT_BYTES),
+      readLimited(process.stderr, MAX_TERMINAL_OUTPUT_BYTES),
+      process.exitCode
+    ]);
+    let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = [];
+    try {
+      const collected = await this.collectWorkspace(container);
+      workspaceFiles = collected.files;
+      workspaceRejectedPaths = Array.isArray(collected.rejectedPaths) ? collected.rejectedPaths : [];
+      workspaceExportComplete = collected.complete === true;
+      await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, workspaceFiles.map(file => file.path));
+    } catch (error) {
+      workspaceExportError = String(error?.message ?? "WORKSPACE_EXPORT_FAILED").slice(0, 160);
+    }
+    let workspacePersistence = "unknown";
+    let snapshotSize = null;
+    try {
+      const snapshot = await container.snapshotContainer({ name: "nyaninja-workspace" });
+      await this.ctx.storage.put(TERMINAL_SNAPSHOT_KEY, snapshot.id);
+      workspacePersistence = "durable";
+      snapshotSize = snapshot.size;
+    } catch {
+      workspacePersistence = "snapshot_failed";
+    }
+    return {
+      success: exitCode === 0,
+      exitCode,
+      cwd,
+      workspaceImport,
+      workspaceFiles,
+      workspaceRejectedPaths,
+      workspaceExportComplete,
+      workspaceExportError,
+      workspacePersistence,
+      snapshotSize,
+      stdout: stdout.text.slice(-MAX_TERMINAL_OUTPUT_CHARS),
+      stderr: stderr.text.slice(-MAX_TERMINAL_OUTPUT_CHARS),
+      outputTruncated: stdout.truncated || stderr.truncated
+    };
+  }
+
+
+  captureBuildArtifacts(input = {}) {
+    const execution = this.terminalQueue.then(() => this.captureBuildArtifactsSerial(input));
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async captureBuildArtifactsSerial({ workspaceRevision, planDigest } = {}) {
+    if (typeof planDigest !== "string" || !/^[a-f0-9]{64}$/.test(planDigest) ||
+        (typeof workspaceRevision !== "string" && !Number.isSafeInteger(workspaceRevision))) {
+      throw new Error("BUILD_ARTIFACT_BINDING_INVALID");
+    }
+    const container = await this.ensureContainer();
+    const process = await container.exec(["python3", "-c", CAPTURE_BUILD_ARTIFACTS_SCRIPT], {
+      cwd: "/workspace"
+    });
+    const output = await process.output();
+    if (output.exitCode !== 0) throw new Error("BUILD_ARTIFACT_EXPORT_FAILED");
+    const raw = decoder.decode(output.stdout);
+    if (encoder.encode(raw).byteLength > MAX_BUILD_ARTIFACT_TRANSFER_BYTES) {
+      return { status: "inconclusive", reason: "BUILD_ARTIFACT_TRANSFER_TOO_LARGE" };
+    }
+    let exported;
+    try { exported = JSON.parse(raw); }
+    catch { throw new Error("BUILD_ARTIFACT_EXPORT_INVALID"); }
+    const validated = validateNinjaBuildArtifactBundle(exported);
+    if (validated.status !== "captured") return validated;
+
+    const files = validated.files.map(file => ({
+      path: file.path, sha256: file.sha256, size: file.size, mediaType: file.mediaType
+    }));
+    const artifactInput = {
+      schema: "nyaninja/build-artifact-manifest/v1",
+      workspaceRevision,
+      planDigest,
+      totalBytes: validated.totalBytes,
+      files
+    };
+    const artifactDigest = createHash("sha256").update(JSON.stringify(artifactInput)).digest("hex");
+    const manifest = { ...artifactInput, artifactDigest, capturedAt: Date.now() };
+
+    const previous = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
+    const priorDigests = Array.isArray(previous) ? previous.filter(value => /^[a-f0-9]{64}$/.test(value)) : [];
+    const retainedDigests = [artifactDigest, ...priorDigests.filter(value => value !== artifactDigest)].slice(0, 3);
+    const retainedBlobHashes = new Set();
+    for (const digest of retainedDigests) {
+      const retained = digest === artifactDigest ? manifest
+        : await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of retained?.files ?? []) retainedBlobHashes.add(file.sha256);
+    }
+
+    const createdBlobKeys = [];
+    const manifestKey = BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest;
+    try {
+      for (const file of validated.files) {
+        const key = BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256;
+        if (await this.ctx.storage.get(key) === undefined) {
+          const bytes = file.bytes;
+          await this.ctx.storage.put(key, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+          createdBlobKeys.push(key);
+        }
+      }
+      // Publish the manifest and retention index together, only after every blob is durable.
+      await this.ctx.storage.put({
+        [manifestKey]: manifest,
+        [BUILD_ARTIFACT_INDEX_KEY]: retainedDigests
+      });
+    } catch (error) {
+      for (const key of createdBlobKeys) await this.ctx.storage.delete(key);
+      throw error;
+    }
+
+    for (const digest of priorDigests) {
+      if (retainedDigests.includes(digest)) continue;
+      const old = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of old?.files ?? []) {
+        if (!retainedBlobHashes.has(file.sha256)) {
+          await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
+        }
+      }
+    }
+    return { status: "captured", manifest };
+  }
+
+  async getBuildArtifactManifest({ artifactDigest } = {}) {
+    if (typeof artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(artifactDigest)) {
+      throw new Error("BUILD_ARTIFACT_DIGEST_INVALID");
+    }
+    return await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + artifactDigest) ?? null;
+  }
+
+  async createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest } = {}) {
+    if (typeof projectId !== "string" || !/^[a-f0-9]{32}$/.test(projectId) ||
+        typeof executionNamespaceId !== "string" || !/^exec-[a-f0-9]{64}$/.test(executionNamespaceId)) {
+      throw new Error("BUILD_ARTIFACT_BINDING_INVALID");
+    }
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest });
+    if (!manifest) return null;
+    const secret = this.env.RUNNER_RECEIPT_SIGNING_KEY;
+    if (typeof secret !== "string" || !/^[A-Za-z0-9+/]{43}=$/.test(secret) ||
+        Buffer.from(secret, "base64").length !== 32) throw new Error("BUILD_ARTIFACT_SIGNING_KEY_INVALID");
+    const expiresAt = Date.now() + BUILD_ARTIFACT_TOKEN_TTL_MS;
+    const payload = { v: 1, projectId, executionNamespaceId, artifactDigest, expiresAt };
+    const encoded = Buffer.from(JSON.stringify(payload)).toString("base64url");
+    const signature = createHmac("sha256", Buffer.from(secret, "base64")).update(encoded).digest("base64url");
+    return { token: encoded + "." + signature, expiresAt };
+  }
+
+  async getBuildArtifactFile({ artifactDigest, path, projectId, executionNamespaceId, token } = {}) {
+    const payload = artifactCapabilityPayload(
+      token, this.env.RUNNER_RECEIPT_SIGNING_KEY, projectId, executionNamespaceId, artifactDigest
+    );
+    if (!payload) throw new Error("BUILD_ARTIFACT_TOKEN_INVALID_OR_EXPIRED");
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest });
+    if (!manifest || typeof path !== "string") return null;
+    const entry = manifest.files.find(file => file.path === path);
+    if (!entry) return null;
+    const bytes = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "blob:" + entry.sha256);
+    if (!(bytes instanceof ArrayBuffer) && !ArrayBuffer.isView(bytes)) return null;
+    return { manifest, file: entry, bytes };
+  }
+
+  async setWorkspaceManifest(paths = []) {
+    if (!Array.isArray(paths) || paths.length > MAX_WORKSPACE_FILES ||
+        paths.some(path => !safeWorkspacePath(path))) throw new Error("WORKSPACE_MANIFEST_INVALID");
+    await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, [...new Set(paths)]);
+    return { count: new Set(paths).size };
+  }
+
+  async executeBrowser({ code } = {}) {
+    if (typeof code !== "string" || !code.trim() || code.length > 24_000) {
+      return { status: "error", error: "BROWSER_CODE_INVALID" };
+    }
+    try {
+      const tool = browserTool({
+        browser: this.browser,
+        loader: this.env.LOADER,
+        scope: "nyaninja-chat",
+        timeoutMs: 120_000
+      });
+      return await tool.execute({ code }, { scope: "nyaninja-chat" });
+    } catch (error) {
+      const message = String(error?.message ?? "Browser execution failed")
+        .replace(/(?:sk|xai)-[A-Za-z0-9_-]{12,}/gi, "[redacted]")
+        .replace(/[A-Za-z0-9+/]{40,}={0,2}/g, "[redacted]")
+        .slice(0, 240);
+      return { status: "error", error: message };
+    }
+  }
+
+  async getBrowserToolDescription() {
+    return [
+      "Use the persistent Cloudflare Browser Run Chromium session for real websites, rendered UI, navigation, inspection, screenshots and interaction.",
+      "The browser session is scoped to this project and persists across chat turns. Use browser_execute with an async arrow function: async () => { ... } and the provided browser object.",
+      "Page-scoped CDP commands must include sessionId: 'active'. Navigate with: await browser.cdp({ method: 'Page.navigate', params: { url: 'https://example.com' }, sessionId: 'active' });",
+      "Inspect rendered content with: const { result } = await browser.cdp({ method: 'Runtime.evaluate', params: { expression: 'JSON.stringify({title: document.title, text: document.body.innerText.slice(0, 1200)})', returnByValue: true }, sessionId: 'active' });",
+      "Capture a screenshot with: const { result } = await browser.cdp({ method: 'Page.captureScreenshot', params: { format: 'png' }, sessionId: 'active' });",
+      "To send the screenshot to Grok vision and display it in chat, return { type: 'browser_screenshot', mediaType: 'image/png', data: result.data } where data is the base64 screenshot. Keep it below 3 MB.",
+      "Use the screenshot as visual evidence, not just DOM text. Do not claim a page was inspected unless browser results confirm it. Never include passwords, cookies, access tokens or other secrets in tool output."    ].join("\n");
+  }
+
+  async getBrowserLiveView() {
+    const view = await this.browser.liveView({ mode: "tab" });
+    if (!view) return null;
+    return {
+      targets: view.targets
+        .filter(target => typeof target.pageUrl === "string" && /^https?:\/\//i.test(target.pageUrl) &&
+          typeof target.url === "string" && target.url.startsWith("https://live.browser.run/"))
+        .map(target => ({
+          title: String(target.title ?? "").slice(0, 180),
+          pageUrl: target.pageUrl.slice(0, 2000),
+          url: target.url
+        })),
+      expiresInMs: view.expiresInMs
+    };
+  }
+}
+
+export { validateTerminalInput, safeWorkspacePath };
