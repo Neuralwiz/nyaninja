@@ -106,13 +106,14 @@ function applyExactEdits(files, edits, policy) {
  * This module intentionally has no host-execution fallback.
  */
 export async function runRepairAgent({
-  goal, projectRoot, inspectPaths, workspacePaths = inspectPaths, writablePaths,
+  goal, projectRoot = null, snapshotFiles = null, inspectPaths, workspacePaths = inspectPaths, writablePaths,
   model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null,
   projectId = null, missionId = null, repository = null, sourceCommitSha = null, workspaceRevision = null,
   agentVersion = null, onEvent = null
 } = {}) {
   if (typeof goal !== 'string' || !goal.trim() || !projectRoot || !Array.isArray(inspectPaths) ||
       !Array.isArray(workspacePaths) || !Array.isArray(writablePaths) ||
+      (!projectRoot && !Array.isArray(snapshotFiles)) ||
       typeof model?.propose !== 'function' || typeof executor?.evaluate !== 'function' ||
       !evaluator?.id || !/^[a-f0-9]{64}$/.test(evaluator.sha256 ?? '') ||
       !Number.isInteger(maxCandidates) || maxCandidates < 1 || maxCandidates > MAX_CANDIDATES) {
@@ -120,7 +121,7 @@ export async function runRepairAgent({
   }
 
   const emit = event => { try { onEvent?.(Object.freeze({ at: new Date().toISOString(), ...event })); } catch {} };
-  const root = await realpath(projectRoot);
+  const root = projectRoot ? await realpath(projectRoot) : null;
   emit({ type: 'repair.snapshot_started' });
   const inspectPathsNormalized = [...new Set(inspectPaths.map(normalizeProjectPath))];
   const snapshotPaths = [...new Set(workspacePaths.map(normalizeProjectPath))];
@@ -132,7 +133,32 @@ export async function runRepairAgent({
   }
 
   const policy = { schema: WRITE_POLICY_SCHEMA, allowedWritePaths: writePaths };
-  const baselineFiles = await Promise.all(snapshotPaths.map(path => readProjectFile(root, path)));
+  let baselineFiles;
+  if (Array.isArray(snapshotFiles)) {
+    if (snapshotFiles.length !== snapshotPaths.length || snapshotFiles.length > MAX_WORKSPACE_FILES) {
+      throw new Error('REPAIR_SNAPSHOT_MANIFEST_MISMATCH');
+    }
+    const supplied = new Map();
+    for (const file of snapshotFiles) {
+      const normalized = normalizeProjectPath(file?.path);
+      if (normalized !== file.path || isSensitiveProjectPath(normalized)) throw new Error('REPAIR_SENSITIVE_PATH_DENIED');
+      if (GENERATED_PATH.test(normalized)) throw new Error('REPAIR_GENERATED_PATH_DENIED');
+      if (supplied.has(normalized)) throw new Error('REPAIR_SNAPSHOT_DUPLICATE_PATH');
+      if (typeof file.content !== 'string' || typeof file.sha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(file.sha256)) throw new Error('REPAIR_SNAPSHOT_FILE_INVALID');
+      const bytes = Buffer.from(file.content, 'utf8');
+      if (bytes.length > MAX_FILE_BYTES) throw new Error('REPAIR_FILE_TOO_LARGE');
+      if (bytes.includes(0)) throw new Error('REPAIR_BINARY_FILE_DENIED');
+      if (sha256(bytes) !== file.sha256) throw new Error('REPAIR_SNAPSHOT_HASH_MISMATCH');
+      supplied.set(normalized, { path: normalized, content: file.content, sha256: file.sha256 });
+    }
+    if (snapshotPaths.some(path => !supplied.has(path)) || [...supplied.keys()].some(path => !snapshotPaths.includes(path))) {
+      throw new Error('REPAIR_SNAPSHOT_MANIFEST_MISMATCH');
+    }
+    baselineFiles = snapshotPaths.map(path => supplied.get(path));
+  } else {
+    baselineFiles = await Promise.all(snapshotPaths.map(path => readProjectFile(root, path)));
+  }
   const inspectFileMap = new Map(baselineFiles.map(file => [file.path, file]));
   const inspectFiles = inspectPathsNormalized.map(path => inspectFileMap.get(path));
   const workspaceBytes = baselineFiles.reduce((sum, file) => sum + Buffer.byteLength(file.content, 'utf8'), 0);
@@ -294,13 +320,14 @@ export async function runRepairAgent({
       try {
         evaluation = await executor.evaluate({
           workspacePath: workspace,
+          workspaceFiles: applied.files.map(({ path, content, sha256 }) => ({ path, content, sha256 })),
           candidateId: id,
           evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
           baseline: {
             digest: baselineDigest,
-            files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))
+            files: baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 }))
           },
-          candidate: { files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })) },
+          candidate: { files: applied.files.map(({ path, content, sha256 }) => ({ path, content, sha256 })) },
           signal
         });
       } catch (error) {
@@ -356,9 +383,9 @@ export async function runRepairAgent({
           evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
           baseline: {
             digest: baselineDigest,
-            files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))
+            files: baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 }))
           },
-          candidate: { files: baselineFiles.map(({ path, sha256 }) => ({ path, sha256 })) },
+          candidate: { files: baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 })) },
           signal
         });
         baselineDiagnostic = summarizeBaselineDiagnostic(evaluation, evaluator.sha256, baselineDigest);
