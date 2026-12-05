@@ -194,6 +194,6 @@ test("Chat history restoration replaces the transcript and rejects stale concurr
 test("Operator and transcript widths remain bounded across desktop, docked and mobile layouts", () => {
   assert.match(html, /--operator-panel-width:clamp\(320px,29vw,400px\)/);
   assert.match(html, /\.operator,\.prompt-shell,\.chat-log,\.chat-message,\.prompt-row\{min-width:0;max-width:100%\}/);
-  assert.match(html, /\.operator\.docked\{width:min\(400px,calc\(100vw - 24px\)\);max-width:calc\(100vw - 24px\)\}/);
+  assert.match(html, /\.operator\.docked\{left:auto;right:22px;width:min\(400px,calc\(100vw - 24px\)\);max-width:calc\(100vw - 24px\)\}/);
   assert.match(html, /\.chat-message\{overflow-wrap:anywhere\}/);
 });
