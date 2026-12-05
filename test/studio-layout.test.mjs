@@ -71,7 +71,7 @@ test("Chat exposes a live engineering activity timeline backed by streamed activ
   assert.match(html, /assistant\._activityFeed\.dataset\.state="active"/);
   assert.match(html, /SPARAT ARBETSFLÖDE · VISA DETALJER/);
   assert.doesNotMatch(html, /"Orsak: "\+details\.reason\.slice\(0,100\)/);
-  assert.match(html, /"Webbläsarkontroll: "\+details\.browserStatus\.slice\(0,48\)/);
+  assert.match(html, /const states=\{inspected:"inspekterad",failed:"fel upptäckta"/);
   assert.match(html, /details\.sourceMutationCount\+" källändringar"/);
   assert.match(html, /details\.elapsedMs\/1000\)\.toFixed\(1\)/);
   assert.match(html, /details\.artifactDigest\.slice\(0,12\)/);
