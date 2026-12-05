@@ -58,3 +58,24 @@ test('a newer attempt for the same run replaces its prior retryable state',()=>{
   event('mission.agent_run_started','run-stable',{attemptId:'attempt-2'})
  ],'Build a site'),{status:'resume',runId:'run-stable'});
 });
+
+test('an older interrupted run does not poison recovery after a later user turn',()=>{
+ const rows=[
+  {seq:1,type:'mission.accepted',payload:{goal:'First task'}},
+  {seq:2,type:'mission.agent_run_started',payload:{runId:'old-run'}},
+  {seq:3,type:'mission.agent_run_completed',payload:{runId:'old-run',status:'failed'}},
+  {seq:4,type:'mission.message_received',payload:{message:'Second task'}},
+  {seq:5,type:'mission.agent_run_started',payload:{runId:'new-run'}},
+  {seq:6,type:'mission.agent_run_completed',payload:{runId:'new-run',status:'completed'}}
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Second task'),{status:'fresh',runId:null});
+});
+test('only the latest interrupted user turn is resumed',()=>{
+ const rows=[
+  {seq:1,type:'mission.accepted',payload:{goal:'First task'}},
+  {seq:2,type:'mission.agent_run_completed',payload:{runId:'old-run',status:'failed'}},
+  {seq:3,type:'mission.message_received',payload:{message:'Second task'}},
+  {seq:4,type:'mission.agent_run_started',payload:{runId:'current-run'}}
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Second task'),{status:'resume',runId:'current-run'});
+});
