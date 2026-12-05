@@ -18,7 +18,10 @@ function validateBindings(bindings) {
         typeof binding.toolVersion !== 'string' || !binding.toolVersion.trim() || binding.toolVersion.length > 64 ||
         !Array.isArray(binding.permissions) || binding.permissions.length > 32 ||
         binding.permissions.some(permission => typeof permission !== 'string' || !/^[a-z][a-z0-9._:-]{1,95}$/.test(permission)) ||
-        new Set(binding.permissions).size !== binding.permissions.length) {
+        new Set(binding.permissions).size !== binding.permissions.length ||
+        !Array.isArray(binding.toolCapabilities) || binding.toolCapabilities.length < 1 || binding.toolCapabilities.length > 24 ||
+        binding.toolCapabilities.some(capability => typeof capability !== 'string' || !/^[a-z][a-z0-9._:-]{1,95}$/.test(capability)) ||
+        new Set(binding.toolCapabilities).size !== binding.toolCapabilities.length) {
       fail('MISSION_TOOL_BINDING_INVALID');
     }
     const key = binding.capabilityId + '@' + binding.capabilityVersion;
@@ -28,7 +31,8 @@ function validateBindings(bindings) {
       capabilityVersion: binding.capabilityVersion,
       toolName: binding.toolName,
       toolVersion: binding.toolVersion,
-      permissions: new Set(binding.permissions)
+      permissions: new Set(binding.permissions),
+      toolCapabilities: new Set(binding.toolCapabilities)
     }));
   }
   return resolved;
@@ -60,6 +64,9 @@ export function createMissionTaskDispatcher({
     }
     if (task.permissions.some(permission => !binding.permissions.has(permission))) {
       fail('MISSION_TOOL_PERMISSION_BINDING_MISMATCH');
+    }
+    if ([...binding.toolCapabilities].some(capability => !tool.capabilities.includes(capability))) {
+      fail('MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
     }
     return { binding, tool };
   };
