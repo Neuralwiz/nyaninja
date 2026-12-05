@@ -2447,18 +2447,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             if (expectedSha256 !== null && (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256))) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
             }
-            if ((outputAssetId === undefined) !== (outputPathBase === undefined)) {
-              throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
-            }
-            const createVariant = outputAssetId !== undefined;
-            if (createVariant && (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(outputAssetId) ||
-                outputAssetId === assetId || typeof outputPathBase !== 'string' ||
-                !outputPathBase.startsWith('public/assets/') || outputPathBase.length > 210 ||
-                !/^[A-Za-z0-9._/-]+$/.test(outputPathBase) ||
-                outputPathBase.includes('..') || outputPathBase.includes('\\') ||
-                outputPathBase.startsWith('public/assets/.'))) {
-              throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
-            }
             const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
             if (expectedSha256 === null && existing) throw new Error('PROJECT_ASSET_ID_ALREADY_EXISTS');
             if (expectedSha256 !== null && (!existing || existing.sha256 !== expectedSha256)) {
@@ -2546,6 +2534,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
             if (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256)) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
+            }
+            if ((outputAssetId === undefined) !== (outputPathBase === undefined)) {
+              throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
+            }
+            const createVariant = outputAssetId !== undefined;
+            if (createVariant && (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(outputAssetId) ||
+                outputAssetId === assetId || typeof outputPathBase !== 'string' ||
+                !outputPathBase.startsWith('public/assets/') || outputPathBase.length > 210 ||
+                !/^[A-Za-z0-9._/-]+$/.test(outputPathBase) ||
+                outputPathBase.includes('..') || outputPathBase.includes('\\') ||
+                outputPathBase.startsWith('public/assets/.'))) {
+              throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
             }
             const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
             if (!existing || existing.sha256 !== expectedSha256) throw new Error('PROJECT_ASSET_CAS_CONFLICT');
