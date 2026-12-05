@@ -102,3 +102,15 @@ test('browser defects only request repair against a verified source snapshot', (
   assert.equal(decideRepairAction(context).action, 'none');
   assert.equal(decideRepairAction(context).reason, 'WORKSPACE_INTEGRITY_NOT_VERIFIED');
 });
+
+test('asset and gameplay verification failures enter the same bounded repair decision', () => {
+  const common={buildResult:{status:'commands_passed',workspaceIntegrityStatus:'verified',workspaceRevision:7,stages:[]},
+    workspaceFiles:[{path:'src/game.js',sha256:'a'.repeat(64),content:'export const game = true;'}],
+    sandboxBoundary:{status:'verified',boundaryProbe:{hostHidden:true,workspaceReadOnly:true,networkBlocked:true}}};
+  const asset=createBuildRepairContext({...common,assetAudit:{status:'failed',missingReferences:[{path:'public/assets/missing.png'}],items:[]}});
+  const gameplay=createBuildRepairContext({...common,gameplayEvidence:{status:'failed',artifactDigest:'b'.repeat(64),checks:[{mechanic:'combat',status:'failed'}]}});
+  assert.equal(asset.diagnostics[0].source,'asset_audit');
+  assert.equal(gameplay.diagnostics[0].source,'gameplay');
+  assert.equal(decideRepairAction(asset).action,'chat_agent_repair');
+  assert.equal(decideRepairAction(gameplay).action,'chat_agent_repair');
+});
