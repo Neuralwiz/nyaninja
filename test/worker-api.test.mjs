@@ -1737,3 +1737,43 @@ test('Mission Library lists only bounded owner-scoped Mission projections', asyn
   }), libraryEnv);
   assert.equal(invalidLimit.status, 400);
 });
+
+test('owner permit read and approval require the project owner key and exact action digest', async () => {
+  const permitId = 'p_' + 'a'.repeat(48);
+  const actionDigest = 'b'.repeat(64);
+  const permit = {
+    permitId, projectId: previewProjectId, missionId: 'mission-approval',
+    ownerId: previewProjectId, actionDigest, action: { kind: 'tool.execute', toolName: 'publish_site' },
+    status: 'pending', expiresAt: new Date(Date.now() + 60_000).toISOString()
+  };
+  const permitCalls = [];
+  const permitStub = {
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getOwnerPermit(input) { permitCalls.push(['get', input]); return permit; },
+    async approveOwnerPermit(input) { permitCalls.push(['approve', input]); return { ...permit, status: 'approved' }; }
+  };
+  const permitEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return permitStub; } } };
+  const base = '/v1/projects/' + previewProjectId + '/missions/mission-approval/permits/' + permitId;
+  const get = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base, {
+    headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), permitEnv));
+  assert.equal(get.status, 200);
+  assert.equal(get.body.permit.actionDigest, actionDigest);
+  const approved = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base + '/approve', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey },
+    body: JSON.stringify({ actionDigest })
+  }), permitEnv));
+  assert.equal(approved.status, 200);
+  assert.equal(approved.body.permit.status, 'approved');
+  assert.equal(permitCalls[1][1].missionId, 'mission-approval');
+  assert.equal(permitCalls[1][1].actionDigest, actionDigest);
+  const denied = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base + '/approve', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': 'c'.repeat(64) },
+    body: JSON.stringify({ actionDigest })
+  }), permitEnv));
+  assert.equal(denied.status, 403);
+});
