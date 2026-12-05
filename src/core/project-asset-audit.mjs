@@ -55,10 +55,10 @@ function sourceGameObjectIds(files) {
     for (const match of code.matchAll(/(?:^|[,{])\s*([a-z0-9][a-z0-9._-]{1,63})\s*:\s*\{/gm)) {
       if (ID.test(match[1])) ids.add(match[1]);
     }
-  }
     for (const match of code.matchAll(/\b([a-z0-9][a-z0-9._-]{1,63})\s*\.\s*(?:src|sprite|position|worldX|worldY|x|y)\b/g)) {
       if (ID.test(match[1])) ids.add(match[1]);
     }
+  }
   return ids;
 }
 
