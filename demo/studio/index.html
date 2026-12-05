@@ -1177,6 +1177,7 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onAc
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=0;
  const handle=frame=>{
+  if(finished)return;
   let event="message",data="";
   for(const line of frame.split(/\r?\n/)){if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim();}
   if(!data)return;let payload;try{payload=JSON.parse(data)}catch{return}

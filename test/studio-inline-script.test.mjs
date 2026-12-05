@@ -29,3 +29,9 @@ test('recovered stream completion does not append the same assistant reply twice
   assert.match(recovered, /finishChatResponse/);
   assert.doesNotMatch(recovered, /chatHistory\.push/);
 });
+
+test('SSE frames received after the terminal done event cannot mutate or duplicate the completed turn', () => {
+  const handle = html.slice(html.indexOf('const handle=frame=>'), html.indexOf('while(true){const {value,done}=await reader.read()', html.indexOf('const handle=frame=>')));
+  assert.match(handle, /if\(finished\)return/);
+  assert.match(handle, /finished=true;onDone\(payload\)/);
+});
