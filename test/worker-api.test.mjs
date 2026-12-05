@@ -81,6 +81,20 @@ test('chat agent allows a bounded model window and one timeout recovery for long
   assert.equal(policy.maxModelTimeoutRetries, 1);
 });
 
+test('simple arcade creation uses a shorter bounded run budget without affecting ordinary chat', () => {
+  const quick = chatAgentPolicy({ message: 'Skapa ett enkelt Snake-spel med poäng och restart-knapp' });
+  assert.equal(quick.maxRunMs, 300_000);
+  assert.equal(quick.maxSteps, 36);
+  assert.equal(quick.maxToolCalls, 56);
+  assert.equal(quick.modelTimeoutMs, 120_000);
+  assert.equal(quick.maxModelRetries, 1);
+  assert.equal(quick.maxModelTimeoutRetries, 0);
+  assert.equal(quick.toolTimeoutMs, 180_000);
+  const ordinary = chatAgentPolicy({ message: 'What is Snake?' });
+  assert.equal(ordinary.maxRunMs, 600_000);
+});
+
+
 test('chat answer policy accepts only project-file claims backed by successful matching receipts', async () => {
   const policy = chatAnswerPolicy();
   const writeReceipt = {
