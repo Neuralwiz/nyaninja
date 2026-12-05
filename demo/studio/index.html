@@ -618,6 +618,7 @@ function ensureAgentActivityFeed(item){
 }
 function updateAgentActivitySummary(assistant,restored=false){
  const list=assistant?._activityList,summary=assistant?._activitySummary;if(!list||!summary)return;
+ if(restored&&assistant._activityFeed)assistant._activityFeed.dataset.state="restored";
  const latest=list.lastElementChild?.querySelector(".agent-activity-label")?.textContent;
  const state=assistant._activityFeed?.dataset.state||"active";
  summary.textContent=restored||state==="restored"?"SPARAD AKTIVITET · VISA DETALJER":state==="success"?"KLART · VISA ARBETSFÖRLOPP":state==="warning"?"AVSLUTAT MED FÖRBEHÅLL · VISA DETALJER":state==="error"?"STOPPAT · VISA DETALJER":"ARBETAR · "+(latest||"NyaNinja arbetar med uppdraget");

@@ -36,7 +36,7 @@ test('production chat policy has a long but bounded tool budget', () => {
   assert.equal(policy.maxToolCalls, 120);
   assert.equal(policy.maxCallsPerStep, 6);
   assert.equal(policy.maxRunMs, 600_000);
-  assert.equal(policy.modelTimeoutMs, 120_000);
+  assert.equal(policy.modelTimeoutMs, 180_000);
   assert.equal(policy.toolTimeoutMs, 360_000);
   assert.equal(policy.maxToolInputChars, 56_000);
 });
