@@ -3180,7 +3180,7 @@ export async function handleRepairControlRequest(request, env) {
       }
     }
 
-    const ownerPermitRoute = /^\\/v1\\/projects\\/[^/]+\\/missions\\/([^/]+)\\/permits\\/([A-Za-z0-9_-]{16,80})(?:\\/(approve))?$/.exec(url.pathname);
+    const ownerPermitRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/permits\/([A-Za-z0-9_-]{16,80})(?:\/(approve))?$/.exec(url.pathname);
     if (ownerPermitRoute && (request.method === 'GET' || (request.method === 'POST' && ownerPermitRoute[3] === 'approve'))) {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
