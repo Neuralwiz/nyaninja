@@ -1488,7 +1488,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (!reservation || reservation.settled) return null;
     const reported = usage?.costUsd;
     const hasProviderCost = typeof reported === 'number' && Number.isFinite(reported) && reported >= 0;
-    const actualCostUsd = hasProviderCost ? Math.min(reported, reservation.amountUsd) : reservation.amountUsd;
+    const actualCostUsd = hasProviderCost ? reported : reservation.amountUsd;
     const result = await projectCoordinator.settleGameAssetBudget({
       reservationId: reservation.reservationId, actualCostUsd,
       costSource: hasProviderCost ? 'provider' : 'conservative_estimate', outcome
@@ -2429,6 +2429,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         capabilities: ["workspace.read"], effects: ["workspace.read"],
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => projectCoordinator.listProjectAssets({ projectId })
+      });
+      registry.register({
+        name: 'game_asset_budget',
+        description: 'Read the durable project-wide game asset generation/edit budget, including configured limit, settled spend, in-flight reservations and remaining amount in USD.',
+        risk: 'read', version: '1.0.0',
+        capabilities: ["workspace.read"], effects: ["workspace.read"],
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: async () => {
+          if (typeof projectCoordinator?.getGameAssetBudget !== 'function') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
+          return projectCoordinator.getGameAssetBudget();
+        }
       });
       registry.register({
         name: 'game_asset_animation_runtime',
