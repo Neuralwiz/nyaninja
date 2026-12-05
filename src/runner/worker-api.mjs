@@ -15,7 +15,7 @@ import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs'
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
-import { commitCommanderMissionPlan } from '../core/mission-commander-bridge.mjs';
+import { commitCommanderMissionPlan, createCommanderMissionBridge, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -537,12 +537,22 @@ const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
   'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete'
 ]);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
+const MISSION_EXECUTION_TOOL_CAPABILITIES = Object.freeze(['mission.execute']);
 const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
   'process.execute', 'project.build', 'artifact.create',
   'browser.inspect', 'browser.interact', 'browser.handoff',
   'game.match.create', 'game.match.read', 'game.match.stop'
 ]);
 
+function optionalMissionBindings(env, key, max = 64) {
+  const encoded = env?.[key];
+  if (encoded == null || encoded === '') return null;
+  if (typeof encoded !== 'string' || encoded.length > 64 * 1024) throw new Error(key + '_INVALID');
+  let value;
+  try { value = JSON.parse(encoded); } catch { throw new Error(key + '_INVALID'); }
+  if (!Array.isArray(value) || value.length < 1 || value.length > max) throw new Error(key + '_INVALID');
+  return value;
+}
 function validChatImage(value) {
   if (typeof value !== 'string' || value.length > CHAT_IMAGE_LIMIT * 1.4) return false;
   const match = CHAT_IMAGE.exec(value);
@@ -2267,6 +2277,81 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
 
+  let missionExecutionReady = false;
+  if (projectCoordinator && projectOwned && missionId) {
+    const executionBindings = optionalMissionBindings(env, 'MISSION_TOOL_BINDINGS_JSON');
+    const verifierBindings = optionalMissionBindings(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON');
+    if (executionBindings && verifierBindings) {
+      const verifier = createRegistryMissionVerifier({
+        registry,
+        verifierBindings,
+        executionBindings
+      });
+      const authorizeMissionTask = async ({ task }) => {
+        const binding = executionBindings.find(item =>
+          item?.capabilityId === task?.capability?.id &&
+          item?.capabilityVersion === task?.capability?.version
+        );
+        const tool = binding ? registry.get(binding.toolName) : null;
+        if (!tool) return { allowed: false, approved: false, reason: 'MISSION_TOOL_BINDING_UNAVAILABLE' };
+        const decision = await authorizeChatTool({ tool });
+        if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };
+        const requiresOwnerApproval = task.requiresApproval === true ||
+          tool.approvalPolicy === 'always' || tool.risk === 'external' ||
+          tool.effects.includes('network.write') || tool.effects.includes('workspace.delete');
+        if (requiresOwnerApproval) return { allowed: false, approved: false, reason: 'OWNER_APPROVAL_REQUIRED' };
+        return { allowed: true, approved: true };
+      };
+      const commanderBridge = createCommanderMissionBridge({
+        coordinator: projectCoordinator,
+        runtime,
+        registry,
+        bindings: executionBindings,
+        authorizeTask: authorizeMissionTask,
+        verifyTask: verifier
+      });
+      registry.register({
+        name: 'mission_execute_committed',
+        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Actions requiring owner approval remain blocked until an approval flow exists.',
+        risk: 'write',
+        version: '1.0.0',
+        capabilities: ['mission.execute'],
+        effects: ['mission.execute'],
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: async () => {
+          emit({ type: 'mission.dispatch_started' });
+          const result = await commanderBridge.executeCommitted({
+            projectId, missionId, signal,
+            onEvent: event => {
+              emit(event);
+              if (event.type === 'mission.task_started') emit({
+                type: 'status', phase: 'mission_task_started', tone: 'working',
+                label: 'Commander kör task ' + String(event.taskId || '').slice(0, 64)
+              });
+              else if (event.type === 'mission.task_completed') emit({
+                type: 'status', phase: 'mission_task_verified', tone: event.verification === 'passed' ? 'success' : 'warning',
+                label: event.verification === 'passed' ? 'Task verifierad' : 'Task utförd · verifiering saknas'
+              });
+            }
+          });
+          emit({
+            type: 'mission.dispatch_completed',
+            status: result.status,
+            reason: result.reason ?? null
+          });
+          return {
+            status: result.status,
+            reason: result.reason ?? null,
+            missionId: result.missionId,
+            planDigest: result.planDigest,
+            taskStates: result.taskStates ?? {}
+          };
+        }
+      });
+      missionExecutionReady = true;
+    }
+  }
+
   const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192 });
   const history = [
     { role: 'system', content: [
@@ -2312,12 +2397,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'web.search',
       ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
       ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES : []),
-      ...(projectCoordinator && projectOwned && missionId ? MISSION_TOOL_CAPABILITIES : [])
+      ...(projectCoordinator && projectOwned && missionId ? MISSION_TOOL_CAPABILITIES : []),
+      ...(missionExecutionReady ? MISSION_EXECUTION_TOOL_CAPABILITIES : [])
     ],
     authorizeTool: async ({ tool }) => {
       const capabilities = new Set(tool.capabilities ?? []);
       const requiresAll = values => values.every(value => capabilities.has(value));
       if (requiresAll(MISSION_TOOL_CAPABILITIES) && projectCoordinator && projectOwned && missionId) return { allowed: true };
+      if (requiresAll(MISSION_EXECUTION_TOOL_CAPABILITIES) && missionExecutionReady) return { allowed: true };
       if (requiresAll(['web.search']) && tool.risk === 'read') return { allowed: true };
       const executionCapabilities = new Set([...EXECUTION_TOOL_CAPABILITIES, ...WORKSPACE_TOOL_CAPABILITIES]);
       if (executionAgent && projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => executionCapabilities.has(value))) {
