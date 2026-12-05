@@ -34,3 +34,26 @@ test('a state delta without complete browser evidence cannot be promoted to game
   assert.equal(observation.status,'not_run');
   assert.equal(observation.gameplayContract.status,'not_run');
 });
+
+
+test('gameplay probe can click the real restart control and inspect intermediate score/collision state',()=>{
+  const code=buildArtifactGameplayProbeCode('https://preview.example/game/index.html',[
+    {type:'press',key:'ArrowRight',durationMs:40},
+    {type:'press',key:'ArrowRight',durationMs:40},
+    {type:'click',target:'restart'}
+  ]);
+  assert.match(code,/GAMEPLAY_PROBE_RESTART_CONTROL_NOT_FOUND/);
+  assert.match(code,/#restartButton/);
+  const initial={...before,gameplayState:{player:{x:0,y:0},score:{value:0},collisions:{count:0},game:{restartCount:0}}};
+  const collected={...before,gameplayState:{player:{x:2,y:0},score:{value:1},collisions:{count:1},game:{restartCount:0}}};
+  const restarted={...before,gameplayState:{player:{x:0,y:0},score:{value:0},collisions:{count:1},game:{restartCount:1}}};
+  const observed=summarizeArtifactGameplayProbe({
+    status:'completed',
+    result:{type:'artifact_gameplay_probe',initialInspection:initial,finalInspection:restarted,
+      stateTrace:[{index:0,gameplayState:collected.gameplayState},{index:2,gameplayState:restarted.gameplayState}],
+      initialScreenshot:shot,finalScreenshot:shot,
+      actionTrace:[{type:'press',key:'ArrowRight',executed:true},{type:'click',target:'restart',executed:true}]}
+  },digest,123,['movement','collision','score','restart']);
+  assert.equal(observed.status,'passed');
+  assert.equal(observed.gameplayContract.passed,4);
+});
