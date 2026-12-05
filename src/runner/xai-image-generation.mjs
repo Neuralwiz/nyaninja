@@ -58,7 +58,7 @@ export async function generateXaiGameImage({
     response = await fetchImpl('https://api.x.ai/v1/images/generations', {
       method: 'POST',
       headers: {
-        authorization: 'Bearer ' + apiKey,
+        authorization: 'Bearer ' + apiKey.trim(),
         'content-type': 'application/json'
       },
       body: JSON.stringify(requestBody),
