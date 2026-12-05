@@ -40,6 +40,18 @@ test("Studio navigation lives in an accessible top header with a dismissible sid
   assert.match(html, /\.studio:has\(#chatLog.active\) \.identity/);
 });
 
+test("Studio keeps the game canvas visible beside a dedicated Operator workspace", () => {
+  assert.match(html, /--operator-panel-width:clamp\(350px,31vw,440px\)/);
+  assert.match(html, /\.scene\{inset:0 var\(--operator-panel-width\) 0 0/);
+  assert.match(html, /\.operator\{position:absolute;z-index:12;top:var\(--studio-header-height\);right:0;bottom:0;left:auto;width:var\(--operator-panel-width\)/);
+  assert.match(html, /\.studio:has\(#chatLog\.active\) \.identity\{opacity:1;pointer-events:auto\}/);
+  assert.match(html, /id="studioChatToggle" aria-expanded="false" aria-controls="operator"/);
+  assert.match(html, /function setMobileChatExpanded/);
+  assert.match(html, /\.operator\.mobile-collapsed/);
+  assert.match(html, /setMobileChatExpanded\(true\);const form=/);
+  assert.match(html, /@media\(max-width:700px\)/);
+});
+
 test("Chat exposes a live engineering activity timeline backed by streamed activity events", () => {
   assert.match(html, /feed\.classList\.add\("agent-activity"\)/);
   assert.match(html, /event==="activity"/);
