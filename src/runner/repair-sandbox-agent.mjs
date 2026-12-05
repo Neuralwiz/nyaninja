@@ -376,6 +376,49 @@ export class NyaNinjaRepairSandbox extends Agent {
   }
 
   /**
+   * Fixed production acceptance probe: executes a tiny, bundled candidate
+   * through the same candidate evaluator path without accepting caller code.
+   */
+  async probeCandidateExecution() {
+    const source = "export function add(a, b) { return a + b; }\\n";
+    const file = { path: "src/repair-probe.mjs", content: source, sha256: sha256(source) };
+    const digest = sha256(JSON.stringify([{ path: file.path, sha256: file.sha256 }]));
+    try {
+      const result = await this.evaluateCandidate({
+        candidateId: "production-boundary-probe",
+        baseline: { digest, files: [file] },
+        candidate: { files: [file] },
+        contract: { file: file.path, exportName: "add", testFiles: [] },
+        cases: [{ args: [2, 3] }, { args: [-1, 4] }],
+        timeoutMs: 10_000
+      });
+      const expected = [5, 3];
+      const candidatePassed = result?.status === "completed" &&
+        Array.isArray(result.results) && result.results.length === expected.length &&
+        result.results.every((item, index) => item?.ok === true && item.value === expected[index]);
+      const boundary = result?.sandbox?.boundaryProbe;
+      const boundaryPassed = boundary?.hostHidden === true &&
+        boundary?.workspaceReadOnly === true && boundary?.networkBlocked === true;
+      return {
+        status: candidatePassed && boundaryPassed ? "verified" : "failed",
+        errorCode: candidatePassed && boundaryPassed ? null
+          : result?.errorCode ?? "REPAIR_SANDBOX_CANDIDATE_PROBE_NOT_PROVEN",
+        candidateExecution: candidatePassed,
+        boundaryProbe: boundary ?? null,
+        artifactDigest: result?.artifactDigest ?? null,
+        logsDigest: result?.logsDigest ?? null
+      };
+    } catch (error) {
+      return {
+        status: "unknown",
+        errorCode: String(error?.message ?? "REPAIR_SANDBOX_CANDIDATE_PROBE_FAILED").slice(0, 160),
+        candidateExecution: false,
+        boundaryProbe: null
+      };
+    }
+  }
+
+  /**
    * Infrastructure-only probe. No user command or candidate source is accepted.
    * Candidate execution is deliberately not exposed until this boundary is
    * proven on the deployed Cloudflare container runtime.
