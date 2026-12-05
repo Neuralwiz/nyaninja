@@ -50,6 +50,7 @@ test("owner-authenticated production probe exercises the real isolated Durable O
   assert.match(workerApi, /NYANINJA_REPAIR_SANDBOX: env\.NYANINJA_REPAIR_SANDBOX/);
   assert.match(workerApi, /authorizeProjectPreview\(request, projectId, env\)/);
   assert.match(workerApi, /sandbox\.probeIsolation\(\)/);
+  assert.match(workerApi, /sandbox\.probeCandidateExecution\(\)/);
   assert.match(workerApi, /getByName\(projectId\)/);
   assert.match(workerApi, /sandbox\.probeIsolation\(\)/);
   assert.match(workerApi, /attachRepairSandboxEvidence\(rawRepairContext, env, requestedProjectId\)/);
