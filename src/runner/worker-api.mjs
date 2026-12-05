@@ -2337,7 +2337,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'game_asset_upload',
-        description: 'Upload a real binary game asset to the project’s private Cloudflare R2 asset store. Accepts PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2. Requires exact MIME magic bytes, a safe public/assets path and CAS expectedSha256 (null only for a new ID). This stores and versions the asset; it does not itself generate artwork or prove that a build includes it.',
+        description: 'Upload a real binary game asset to the project’s private Cloudflare R2 asset store. Accepts PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2. Requires exact MIME magic bytes, a safe public/assets path and CAS expectedSha256 (null only for a new ID). Subsequent terminal_exec and project_build executions automatically hydrate indexed binary assets into the isolated Linux workspace under public/assets/. This upload stores and versions the asset; it does not generate artwork or prove that the game references it in build output.',
         risk: 'write', version: '1.0.0',
         capabilities: ["workspace.write"], effects: ["workspace.write"],
         inputSchema: {
