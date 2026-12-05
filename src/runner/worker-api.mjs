@@ -262,6 +262,7 @@ export function buildArtifactStreamEvents(event) {
       const labels = {
         install: 'Installerar projektberoenden i isolerad Linux-miljö',
         build: 'Kompilerar projektet',
+        standalone_html: 'Validerar fristående HTML-spel',
         test: 'Kör projektets tester',
         typecheck: 'Kontrollerar typer'
       };
@@ -283,6 +284,15 @@ export function buildArtifactStreamEvents(event) {
           sourceMutationCount: Number.isSafeInteger(event.sourceMutationCount) ? event.sourceMutationCount : 0
         })];
     }
+    case 'build.project_build_reused':
+      return [status('project_build_reused', event.status === 'commands_passed' ? 'success' : 'warning',
+        event.status === 'commands_passed' ? 'Återanvänder byggbevis för oförändrad projektversion'
+          : 'Samma misslyckade byggförsök upprepas inte utan en kodändring',
+        { workspaceRevision: event.revision ?? null, buildStatus: event.status ?? 'unknown' })];
+    case 'build.project_build_limit_reached':
+      return [status('project_build_limit_reached', 'error',
+        'Bygggränsen nåddes · ändra koden innan fler byggförsök',
+        { workspaceRevision: event.revision ?? null, attempts: event.attempts ?? 0 })];
     case 'build.plan_started':
       return [status('build_started', 'working', 'Bygger projektets frysta arbetsyterevision')];
     case 'build.plan_completed': {
@@ -323,7 +333,8 @@ export function buildArtifactStreamEvents(event) {
         event.workspaceIntegrityStatus === 'verified' &&
         event.artifactStatus === 'captured' &&
         event.artifactPreviewStatus === 'available' &&
-        event.browserStatus === 'inspected';
+        event.browserStatus === 'inspected' &&
+        ['verified', 'not_applicable'].includes(event.assetAuditStatus);
       const tone = complete ? 'success'
         : event.buildStatus === 'failed' || event.browserStatus === 'failed' ? 'error' : 'warning';
       return [status('project_build_completed', tone,
@@ -335,6 +346,7 @@ export function buildArtifactStreamEvents(event) {
           artifactStatus: event.artifactStatus ?? 'unknown',
           artifactPreviewStatus: event.artifactPreviewStatus ?? 'unavailable',
           browserStatus: event.browserStatus ?? 'not_run',
+          assetAuditStatus: event.assetAuditStatus ?? 'not_run',
           artifactDigest: event.artifactDigest ?? null
         })];
     }
@@ -3521,11 +3533,11 @@ async function handleXaiChat(request, env) {
             });
             else if (event.type === 'agent.model_progress') send('status', {
               phase: 'model_progress', tone: 'working',
-              label: event.phase === 'web_search' ? 'Grok söker och bearbetar webbkällor' : 'Grok är aktiv · bearbetar analysen'
+              label: event.phase === 'web_search' ? 'Söker och bearbetar webbkällor' : 'Bearbetar nästa steg'
             });
             else if (event.type === 'agent.model_output_progress') send('status', {
               phase: 'model_output_progress', tone: 'working',
-              label: 'Grok har börjat formulera ett svar'
+              label: 'Formulerar ett svar'
             });
             else if (event.type === 'agent.model_completed') send('status', {
               phase: 'model_completed', tone: 'working',
