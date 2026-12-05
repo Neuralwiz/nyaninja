@@ -1025,7 +1025,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.plan_ready', 'build.command_started', 'build.command_completed', 'build.plan_started',
   'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
   'build.artifact_preview_completed', 'build.project_build_completed',
-  'build.browser_started', 'build.browser_completed',
+  'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
   'gameplay.probe_started', 'gameplay.probe_completed',
   'project.memory_loaded', 'project.memory_unavailable'
 ]);
