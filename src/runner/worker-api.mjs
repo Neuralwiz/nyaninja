@@ -1766,9 +1766,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           } : null,
           browserRun: safeBrowser
         };
-        const repairGuidance = output?.repairDecision?.action === 'chat_agent_repair'
-          ? 'Structured repair evidence is attached. Treat it as diagnostics, inspect the exact current source, make the smallest justified fix through the existing workspace tools, then run project_build again. Do not claim repair until the new build and Browser Run evidence support it.\\n'
-          : '';
+        const repairGuidance = output?.repairAgent?.reviewStatus === 'pending_review'
+          ? 'The integrated RepairAgent selected a candidate and recorded its Change Capsule and Repair Episode in the project run journal. This is pending owner review only: do not apply it with workspace tools, do not claim the workspace is repaired, and present its hypothesis, patch and evidence.\\n'
+          : output?.repairDecision?.action === 'chat_agent_repair'
+            ? 'Structured repair evidence is attached. If the integrated RepairAgent did not produce a reviewable candidate, inspect the exact current source and continue the bounded chat repair path through existing workspace tools. Do not claim repair until new build and Browser Run evidence support it.\\n'
+            : '';
         const text = repairGuidance + JSON.stringify(modelOutput).slice(0, 12_000);
         if (screenshot?.type === 'browser_screenshot' &&
             ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
@@ -2509,6 +2511,12 @@ async function handleXaiChat(request, env) {
               const labels = {
                 'repair.snapshot_started': 'Läser projektets utgångsläge',
                 'repair.snapshot_ready': 'Projektunderlag klart · ' + event.fileCount + ' filer',
+                'repair.agent_started': 'Startar integrerad RepairAgent mot fryst projektversion',
+                'repair.agent_completed': event.reviewStatus === 'pending_review'
+                  ? 'Change Capsule journalförd · kandidat väntar på ägargranskning'
+                  : 'RepairAgent avslutade utan granskningsbar kandidat',
+                'repair.agent_skipped': 'RepairAgent avstod · ' + event.reason,
+                'repair.agent_failed': 'RepairAgent stoppad · ' + event.reason,
                 'repair.model_started': 'Kodmotorn tar fram reparationsförslag',
                 'repair.model_completed': 'Kodförslag klara · ' + event.candidateCount,
                 'repair.attempt_started': 'Reparationsförsök ' + event.attempt + '/' + event.maxAttempts,
@@ -2533,7 +2541,10 @@ async function handleXaiChat(request, env) {
                   : event.status === 'repair_loop_exhausted' ? 'Försöken tog slut · ingen godkänd kandidat'
                   : 'Reparationskedjan avslutad · ' + event.status
               };
-              const tone = event.type === 'repair.evaluation_completed' && event.status === 'completed' && event.testsPassed === true && event.evaluatorTrusted === true
+              const tone = event.type === 'repair.agent_failed' ? 'error'
+                : event.type === 'repair.agent_skipped' ? 'warning'
+                : event.type === 'repair.agent_completed' && event.reviewStatus === 'pending_review' ? 'warning'
+                : event.type === 'repair.evaluation_completed' && event.status === 'completed' && event.testsPassed === true && event.evaluatorTrusted === true
                 ? 'success'
                 : event.type === 'repair.completed' && event.status === 'candidate_selected_pending_review' ? 'warning'
                 : event.type === 'repair.loop_completed' && event.status === 'repair_loop_cancelled' ? 'error'
