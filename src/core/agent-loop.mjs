@@ -51,7 +51,7 @@ export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunM
  */
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
- journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null
+ journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -196,7 +196,28 @@ export async function runAgent({
     const receipt=await record({kind:'tool',name:tool.name,status:'blocked',input:{bytes:serializedArguments.length},output:{reason:'TOOL_INPUT_TOO_LARGE'}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status:'blocked',receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name}); continue;
    }
-   const key='act_'+digest(runId+':'+tool.name+':'+serializedArguments).slice(0,32);
+   let workspaceRevision = null;
+   if (typeof getWorkspaceRevision === 'function') {
+    try {
+     workspaceRevision = await getWorkspaceRevision({ runId, tool: tool.name, arguments: call.arguments });
+     if (!Number.isSafeInteger(workspaceRevision) || workspaceRevision < 0) throw new Error('WORKSPACE_REVISION_INVALID');
+    } catch {
+     const receipt = await record({
+      kind: 'tool', name: tool.name, status: 'blocked', input: call.arguments,
+      output: { reason: 'WORKSPACE_REVISION_UNAVAILABLE' }
+     });
+     messages.push({ role: 'tool', name: tool.name, toolCallId: call.id, content: bounded({
+      status: 'blocked', error: 'WORKSPACE_REVISION_UNAVAILABLE', receipt: receipt.id,
+      recoveryHint: 'The current project revision could not be established. Do not execute a project-dependent action until the workspace state can be read.'
+     }) });
+     emit({ type: 'agent.tool_blocked', name: tool.name, reason: 'WORKSPACE_REVISION_UNAVAILABLE' });
+     continue;
+    }
+   }
+   const idempotencyMaterial = typeof getWorkspaceRevision === 'function'
+    ? runId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
+    : runId + ':' + tool.name + ':' + serializedArguments;
+   const key='act_'+digest(idempotencyMaterial).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
     if(prior.status==='started') {

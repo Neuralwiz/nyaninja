@@ -3414,6 +3414,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: chatAnswerPolicy(),
+    getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
+      ? async () => {
+          const snapshot = await projectCoordinator.getWorkspaceSnapshot();
+          return snapshot?.revision;
+        }
+      : null,
     policy: chatAgentPolicy({ message: body.message }),
     onEvent: emit, signal
   });

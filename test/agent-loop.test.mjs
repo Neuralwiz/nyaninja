@@ -488,3 +488,41 @@ test('tool authorization receives the immutable declared capability and effect c
  assert.equal(authorization.version,'3.2.1');
  assert.equal(authorization.timeoutMs,1000);
 });
+
+
+test('workspace revision participates in tool idempotency so a changed project rebuilds', async () => {
+ let revision = 4, executions = 0;
+ const idempotency = memoryIdempotencyStore();
+ const registry = new ToolRegistry().register({
+  name: 'project_build', description: 'Build the current project workspace', risk: 'write',
+  execute: async () => ({ build: ++executions })
+ });
+ const model = { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'project_build', arguments: {} }] }) };
+ const base = {
+  runId: 'build-after-edit', goal: 'Build the current project', model, registry,
+  authorizeTool: allow, answerPolicy, idempotency, getWorkspaceRevision: async () => revision,
+  policy: runPolicy({ maxSteps: 1 })
+ };
+ await runAgent(base);
+ revision = 5;
+ const rebuilt = await runAgent(base);
+ assert.equal(executions, 2, 'a new workspace revision must execute a fresh build');
+ assert.ok(rebuilt.receipts.some(receipt => receipt.name === 'project_build' && receipt.status === 'ok'));
+});
+
+test('workspace-dependent tools fail closed when the current revision cannot be read', async () => {
+ let executions = 0;
+ const registry = new ToolRegistry().register({
+  name: 'project_build', description: 'Build the current project workspace', risk: 'write',
+  execute: async () => { executions++; return { ok: true }; }
+ });
+ const model = { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'project_build', arguments: {} }] }) };
+ const result = await runAgent({
+  runId: 'build-without-revision', goal: 'Build safely', model, registry,
+  authorizeTool: allow, answerPolicy, getWorkspaceRevision: async () => { throw new Error('DO_UNAVAILABLE'); },
+  policy: runPolicy({ maxSteps: 1 })
+ });
+ assert.equal(executions, 0);
+ assert.ok(result.receipts.some(receipt => receipt.name === 'project_build' && receipt.status === 'blocked' &&
+  receipt.output.reason === 'WORKSPACE_REVISION_UNAVAILABLE'));
+});
