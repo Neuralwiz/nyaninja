@@ -58,3 +58,47 @@ test('zero-dollar budget disables all paid asset calls', () => {
   assert.equal(result.reason, 'GAME_ASSET_BUDGET_EXHAUSTED');
   assert.equal(store.get().remainingUsd, 0);
 });
+
+
+test('reconciles an interrupted reservation conservatively after its lease expires', () => {
+  let timestamp = 1_000;
+  const storage = memoryStorage();
+  const store = createDurableObjectGameAssetBudgetStore({
+    storage, budgetUsd: 1, now: () => timestamp, reservationTtlMs: 90_000
+  });
+  const reservationId = '00000000-0000-4000-8000-000000000006';
+  store.reserve({ reservationId, amountUsd: 0.09 });
+  assert.equal(store.get().reservedUsd, 0.09);
+
+  // Simulate a Worker restart after the provider may have completed but before settlement.
+  timestamp += 90_001;
+  const recovered = store.get();
+  assert.equal(recovered.reservedUsd, 0);
+  assert.equal(recovered.spentUsd, 0.09);
+  assert.equal(storage.kv.get('nyaninja:game-asset-budget:v1').reservations[reservationId].outcome, 'unknown');
+  assert.equal(storage.kv.get('nyaninja:game-asset-budget:v1').reservations[reservationId].settlementReason,
+    'RESERVATION_EXPIRED_OUTCOME_UNKNOWN');
+
+  // A late settlement must not charge the same reservation a second time.
+  const late = store.settle({ reservationId, actualCostUsd: 0.09, costSource: 'provider' });
+  assert.equal(late.duplicate, true);
+  assert.equal(store.get().spentUsd, 0.09);
+});
+
+test('reconciles legacy reservations that only contain an ISO creation timestamp', () => {
+  let timestamp = Date.parse('2026-12-01T00:00:00.000Z');
+  const storage = memoryStorage();
+  const reservationId = '00000000-0000-4000-8000-000000000007';
+  storage.kv.put('nyaninja:game-asset-budget:v1', {
+    schema: 'nyaninja/game-asset-budget/v1', budgetUsd: 1, spentUsd: 0,
+    reservedUsd: 0.08,
+    reservations: {
+      [reservationId]: { amountUsd: 0.08, status: 'reserved', createdAt: new Date(timestamp - 100_000).toISOString() }
+    }
+  });
+  const store = createDurableObjectGameAssetBudgetStore({
+    storage, budgetUsd: 1, now: () => timestamp, reservationTtlMs: 90_000
+  });
+  assert.equal(store.get().spentUsd, 0.08);
+  assert.equal(store.get().reservedUsd, 0);
+});
