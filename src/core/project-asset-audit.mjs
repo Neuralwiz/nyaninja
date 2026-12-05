@@ -52,6 +52,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
   const references = sourceAssetReferences(source);
+  if (!assets.length && !references.size) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
   const registered = new Map();
   const items = assets.map(asset => {
     const webPath = assetWebPath(asset?.path);
