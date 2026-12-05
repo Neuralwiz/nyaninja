@@ -1150,16 +1150,15 @@ function chatAgentActivityFromEvent(event) {
       .map(item => ({ mechanic: item.mechanic, status: item.status,
         reason: typeof item.reason === 'string' && /^[A-Z0-9_.:-]{1,100}$/.test(item.reason) ? item.reason : null }));
   }
-  if (event.assetAudit && typeof event.assetAudit === 'object') {
-    const audit = event.assetAudit;
-    if (['verified','failed','not_run','not_applicable'].includes(audit.status)) {
-      details.assetAudit = {
-        status: audit.status,
-        missingCount: Number.isSafeInteger(audit.missingCount) ? Math.max(0, audit.missingCount) : 0,
-        unusedCount: Number.isSafeInteger(audit.unusedCount) ? Math.max(0, audit.unusedCount) : 0,
-        invalidCount: Number.isSafeInteger(audit.invalidCount) ? Math.max(0, audit.invalidCount) : 0
-      };
-    }
+  if (type === 'build.project_asset_audit_completed') {
+    details.assetAudit = {
+      status: ['verified','failed','not_run','not_applicable'].includes(event.status) ? event.status : 'not_run',
+      checked: Number.isSafeInteger(event.checked) ? Math.max(0, event.checked) : 0,
+      verified: Number.isSafeInteger(event.verified) ? Math.max(0, event.verified) : 0,
+      failed: Number.isSafeInteger(event.failed) ? Math.max(0, event.failed) : 0,
+      omittedCount: Number.isSafeInteger(event.omittedCount) ? Math.max(0, event.omittedCount) : 0,
+      missingReferenceCount: Number.isSafeInteger(event.missingReferenceCount) ? Math.max(0, event.missingReferenceCount) : 0
+    };
   }
   if (typeof event.exitCode === 'number' && Number.isSafeInteger(event.exitCode)) {
     if (typeof event.stdout === 'string') details.stdoutBytes = event.stdout.length;
