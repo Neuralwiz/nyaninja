@@ -1142,51 +1142,50 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   const isNewMission = !current;
   const append = (type, payload, idempotencyKey, causationId = runId) =>
     projectCoordinator.appendMissionEvent({
-      projectId,
-      missionId,
-      type,
+      projectId, missionId, type,
       actor: { kind: 'operator', id: 'studio-chat' },
-      correlationId: missionId,
-      causationId,
-      idempotencyKey,
-      payload
+      correlationId: missionId, causationId, idempotencyKey, payload
     });
   const recovery = isNewMission ? { status: 'fresh', runId: null }
     : resolveChatMissionRecovery(priorEvents, message);
   if (recovery.status === 'blocked') throw new Error(recovery.reason);
+
+  let effectiveRunId = recovery.runId ?? runId;
+  let resumed = recovery.status === 'resume';
+  const priorLease = !isNewMission && typeof projectCoordinator.getMissionRunLease === 'function'
+    ? await projectCoordinator.getMissionRunLease({ missionId }) : null;
+  const latestPriorUser = [...missionHistoryFromEvents(priorEvents)].reverse().find(item => item.role === 'user');
+  if (!resumed && priorLease?.status === 'running') {
+    if (Date.parse(priorLease.leaseExpiresAt) > Date.now()) {
+      throw new Error('MISSION_RUN_ALREADY_ACTIVE');
+    }
+    if (!latestPriorUser || latestPriorUser.content !== message) {
+      throw new Error('MISSION_RECOVERY_REQUIRED');
+    }
+    effectiveRunId = priorLease.runId;
+    resumed = true;
+  }
+
   if (isNewMission) {
-    await append('mission.accepted', { goal: message, ...(hasImage ? { imageAttached: true } : {}) }, 'chat-accepted:' + missionId, missionId);
+    await append('mission.accepted', { goal: message, ...(hasImage ? { imageAttached: true } : {}) },
+      'chat-accepted:' + missionId, missionId);
     current = { state: 'accepted' };
   }
   if (current.state === 'accepted') {
     await append('mission.understanding_started', {}, 'chat-understanding:' + missionId, missionId);
   }
-  if (!isNewMission && recovery.status !== 'resume') {
-    await append('mission.message_received', { message, ...(hasImage ? { imageAttached: true } : {}) }, 'chat-message:' + runId);
+  if (!isNewMission && !resumed) {
+    await append('mission.message_received', { message, ...(hasImage ? { imageAttached: true } : {}) },
+      'chat-message:' + runId);
   }
   const history = missionHistoryFromEvents(priorEvents);
-  if (recovery.status === 'resume' && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) {
-    history.pop();
-  }
-  let effectiveRunId = recovery.runId ?? runId;
-  let resumed = recovery.status === 'resume';
-  if (!resumed && typeof projectCoordinator.getMissionRunLease === 'function') {
-    const priorLease = await projectCoordinator.getMissionRunLease({ missionId });
-    if (priorLease?.status === 'running' && Date.parse(priorLease.leaseExpiresAt) <= Date.now()) {
-      effectiveRunId = priorLease.runId;
-      resumed = true;
-    }
-  }
+  if (resumed && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) history.pop();
+
   const lease = await projectCoordinator.claimMissionRun({
     missionId, runId: effectiveRunId, attemptId, now: Date.now()
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
-  return {
-    missionId,
-    history,
-    runId: effectiveRunId,
-    resumed
-  };
+  return { missionId, history, runId: effectiveRunId, resumed };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
   return projectCoordinator.appendMissionEvent({
