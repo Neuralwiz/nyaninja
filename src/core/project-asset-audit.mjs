@@ -24,8 +24,8 @@ function includesAssetPath(value, webPath) {
  * Audits binary project assets against source references, captured build files,
  * and actual Browser Run resource observations. Missing observations stay unknown.
  */
-export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artifactFiles = [], browserEvidence = null } = {}) {
-  if (!Array.isArray(assets) || !Array.isArray(workspaceFiles) || !Array.isArray(artifactFiles)) {
+export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artifactFiles = null, browserEvidence = null } = {}) {
+  if (!Array.isArray(assets) || !Array.isArray(workspaceFiles) || (artifactFiles !== null && !Array.isArray(artifactFiles))) {
     throw new Error('PROJECT_ASSET_AUDIT_INPUT_INVALID');
   }
   if (!assets.length) return { status: 'not_applicable', checked: 0, items: [] };
@@ -34,10 +34,14 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     path: file?.path,
     content: typeof file?.content === 'string' ? file.content : ''
   }));
-  const builtPaths = new Set(artifactFiles.map(file => file?.path).filter(path => typeof path === 'string'));
+  const builtPaths = new Set((artifactFiles ?? []).map(file => file?.path).filter(path => typeof path === 'string'));
+  const artifactAvailable = Array.isArray(artifactFiles);
   const browserStatus = browserEvidence?.status;
   const observedResources = Array.isArray(browserEvidence?.assetResources) ? browserEvidence.assetResources : [];
-  const failedResources = Array.isArray(browserEvidence?.failedImages) ? browserEvidence.failedImages : [];
+  const failedResources = [
+    ...(Array.isArray(browserEvidence?.failedImages) ? browserEvidence.failedImages : []),
+    ...(Array.isArray(browserEvidence?.resourceErrors) ? browserEvidence.resourceErrors : [])
+  ];
 
   const items = assets.map(asset => {
     const webPath = assetWebPath(asset?.path);
@@ -55,7 +59,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const browserLoad = failed ? 'failed' : loaded ? 'loaded'
       : browserStatus === 'inspected' || browserStatus === 'failed' ? 'not_observed' : 'not_run';
     const sourceReference = sourceReferences.length ? 'referenced' : 'unreferenced';
-    const buildArtifact = packagedPath ? 'present' : 'missing';
+    const buildArtifact = !artifactAvailable ? 'not_run' : packagedPath ? 'present' : 'missing';
     const status = failed ? 'browser_load_failed'
       : !sourceReferences.length ? 'unreferenced'
       : !packagedPath ? 'missing_from_build'
