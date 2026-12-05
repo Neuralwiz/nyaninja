@@ -2090,23 +2090,38 @@ test('R2 binary asset hydration fails closed when the stored object hash does no
   await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId), /PROJECT_BINARY_ASSET_HASH_MISMATCH/);
 });
 
+test('mission activity writer persists mechanic-level gameplay and asset-audit evidence', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /details\.mechanicResults = event\.mechanicResults/);
+  assert.match(source, /details\.assetAudit = \{/);
+  assert.match(source, /mechanicResults: observation\.gameplayContract\?\.checks/);
+  assert.match(source, /'build\.project_asset_audit_completed'/);
+  assert.match(source, /missingReferenceCount: event\.missingReferenceCount/);
+});
+
 test('mission activity replay includes gameplay proof, asset identity and repair decisions', () => {
   const events=[{eventId:'mission-proof',type:'mission.agent_activity',payload:{
-    runId:'run-proof',attemptId:'attempt-proof',firstActivityIndex:1,lastActivityIndex:3,
+    runId:'run-proof',attemptId:'attempt-proof',firstActivityIndex:1,lastActivityIndex:4,
     items:[
       {index:1,activityType:'workspace.asset_generation_completed',label:'Ny spelgrafik sparad',tone:'success',
         details:{assetId:'hero-idle',gameObjectId:'hero',animationState:'idle'}},
       {index:2,activityType:'gameplay.probe_completed',label:'Gameplay-kontrakt verifierad',tone:'success',
-        details:{artifactDigest:'a'.repeat(64),passedMechanics:1,failedMechanics:0,notRunMechanics:0}},
-      {index:3,activityType:'repair.action_decided',label:'Startar verifierad reparationsloop',tone:'warning',
+        details:{artifactDigest:'a'.repeat(64),passedMechanics:2,failedMechanics:0,notRunMechanics:0,
+          mechanicResults:[{mechanic:'score',status:'passed',reason:null},{mechanic:'restart',status:'passed',reason:null}]}},
+      {index:3,activityType:'build.project_asset_audit_completed',label:'Spelassets verifierade',tone:'success',
+        details:{assetAudit:{status:'verified',checked:8,verified:8,failed:0,omittedCount:0,missingReferenceCount:0}}},
+      {index:4,activityType:'repair.action_decided',label:'Startar verifierad reparationsloop',tone:'warning',
         details:{action:'chat_agent_repair',reason:'BROWSER_ISSUES'}}
     ]
   }}];
   const activity=projectChatActivityFromEvents(events,120,{runId:'run-proof',attemptId:'attempt-proof'});
   assert.equal(activity.length,3);
   assert.equal(activity[0].details.gameObjectId,'hero');
-  assert.equal(activity[1].details.passedMechanics,1);
-  assert.equal(activity[2].details.action,'chat_agent_repair');
+  assert.equal(activity[1].details.passedMechanics,2);
+  assert.deepEqual(activity[1].details.mechanicResults.map(item=>item.mechanic),['score','restart']);
+  assert.equal(activity[2].details.assetAudit.status,'verified');
+  assert.equal(activity[2].details.assetAudit.checked,8);
+  assert.equal(activity[3].details.action,'chat_agent_repair');
   assert.doesNotMatch(JSON.stringify(activity),/raw terminal|private token/);
 });
 
