@@ -727,7 +727,7 @@ button:focus-visible, input:focus-visible {
 .studio-rail button:hover span,.studio-rail button:focus-visible span{transform:none}
 
 /* Studio composition v2: game remains the primary canvas; Operator owns a separate workspace column. */
-:root{--operator-panel-width:clamp(350px,31vw,440px);--studio-header-height:62px}
+:root{--operator-panel-width:clamp(320px,29vw,400px);--studio-header-height:62px}
 .studio-header{height:var(--studio-header-height)}
 .scene{inset:0 var(--operator-panel-width) 0 0;transition:inset .28s cubic-bezier(.2,.7,.2,1)}
 .project-preview,.identity{transition:opacity .25s ease}
@@ -801,6 +801,14 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 @media(prefers-reduced-motion:reduce){
  .project-preview.active,.chat-message{animation:none!important}
  .scene,.operator,.prompt-shell,.studio-rail,.studio-rail button{transition:none!important}
+}
+
+/* Final guardrails: bounded Operator width and idempotent transcript hydration. */
+.operator,.prompt-shell,.chat-log,.chat-message,.prompt-row{min-width:0;max-width:100%}
+.chat-message{overflow-wrap:anywhere}
+@media(min-width:701px){
+ .operator{max-width:min(400px,100vw)}
+ .operator.docked{width:min(400px,calc(100vw - 24px));max-width:calc(100vw - 24px)}
 }
 </style>
 </head>
@@ -1270,16 +1278,28 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
  }
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;setOperatorState("READY","ready");}
 }
+let chatRestoreGeneration=0;
 async function restoreChatSession({showError=false}={}){
+ const generation=++chatRestoreGeneration;
+ const restoringMissionId=activeMissionId;
  try{
-  const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
+  const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(restoringMissionId)+"/chat";
   const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
   if(response.status===404||response.status===401||response.status===403||!response.ok){if(showError)toast("Historiken kunde inte hämtas från projektjournalen.");return false;}
   const payload=await response.json();if(payload?.ok!==true||!Array.isArray(payload.messages)){if(showError)toast("Historiken innehöll inget giltigt chattunderlag.");return false;}
+  if(generation!==chatRestoreGeneration||activeMissionId!==restoringMissionId)return false;
+  // Hydration is a replacement, never an append: repeated restores cannot duplicate a transcript.
+  const log=$("#chatLog");log.replaceChildren();log.classList.remove("active");chatHistory.length=0;
+  log.dataset.missionId=restoringMissionId;
+  const restoredMessageIds=new Set();
   let lastAssistant=null;
   for(const message of payload.messages){
    if(!["user","assistant"].includes(message.role)||typeof message.content!=="string")continue;
+   const stableId=typeof message.id==="string"&&message.id.length<=200?message.id:null;
+   if(stableId&&restoredMessageIds.has(stableId))continue;
+   if(stableId)restoredMessageIds.add(stableId);
    const item=addChatMessage(message.role,message.content);
+   if(stableId)item.dataset.messageId=stableId;
    if(message.role==="assistant")lastAssistant=item;
    if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent="SCREENSHOT ATTACHED · ORIGINAL IMAGE IS NOT STORED IN CHAT HISTORY";item.append(attachment);}
    chatHistory.push({role:message.role,content:message.content});
