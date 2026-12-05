@@ -6,6 +6,7 @@ import { createDurableObjectMissionStore } from '../core/durable-object-mission-
 import { createDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
 import { createDurableObjectOwnerPermitStore } from '../core/durable-object-owner-permit-store.mjs';
 import { createDurableObjectMissionTaskStore } from '../core/mission-task-scheduler.mjs';
+import { createDurableObjectMissionRunLeaseStore } from '../core/durable-object-mission-run-lease-store.mjs';
 import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
@@ -49,6 +50,7 @@ export class RepairCoordinator extends DurableObject {
       capabilityProfiles: missionCapabilityProfilesFromEnvironment(env)
     });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:' });
+    this.missionRunLeaseStore = createDurableObjectMissionRunLeaseStore({ storage: ctx.storage, prefix: 'nyaninja:mission-run-lease:', leaseMs: 5 * 60_000 });
     this.bridge = createRunnerBridge({
       store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
       signingKey,
@@ -79,6 +81,9 @@ export class RepairCoordinator extends DurableObject {
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
   claimMissionTask(input) { return this.missionTaskStore.claimTask(input); }
   settleMissionTask(input) { return this.missionTaskStore.settleTask(input); }
+  claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }
+  heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
+  settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
   getMission(query) { return this.missionStore.getMission(query); }
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
   listRecentMissions(query) { return this.missionStore.listRecentMissions(query); }

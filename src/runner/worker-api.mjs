@@ -1129,7 +1129,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
   return projected.slice(-boundedLimit);
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, hasImage = false }) {
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, hasImage = false }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -1168,10 +1168,15 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   if (recovery.status === 'resume' && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) {
     history.pop();
   }
+  const effectiveRunId = recovery.runId ?? runId;
+  const lease = await projectCoordinator.claimMissionRun({
+    missionId, runId: effectiveRunId, attemptId, now: Date.now()
+  });
+  if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
   return {
     missionId,
     history,
-    runId: recovery.runId ?? runId,
+    runId: effectiveRunId,
     resumed: recovery.status === 'resume'
   };
 }
@@ -1208,7 +1213,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       projectId,
       requestedMissionId: body.missionId,
       message: body.message.trim() || 'Inspect the attached screenshot.',
-      runId,
+      runId, attemptId,
       hasImage: images.length > 0
     })
     : null;
@@ -1272,7 +1277,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     return activityWriteTail;
   };
+  let missionLeaseTail = Promise.resolve();
+  const renewMissionLease = () => {
+    if (!projectCoordinator || !missionId || !missionRunStarted) return;
+    missionLeaseTail = missionLeaseTail.then(() => projectCoordinator.heartbeatMissionRun({
+      missionId, runId, attemptId, now: Date.now()
+    })).catch(() => {});
+  };
   const emit = event => {
+    renewMissionLease();
     try { liveEmit(event); } catch {}
     if (!activityCaptureOpen) return;
     const activity = chatAgentActivityFromEvent(event);
@@ -2502,6 +2515,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     } catch (error) {
       emit({ type: 'mission.audit_persist_failed', event: 'agent_run_completed', reason: String(error?.message ?? 'unknown').slice(0, 120) });
     }
+  }
+  await missionLeaseTail;
+  if (projectCoordinator && missionId && missionRunStarted) {
+    const leaseStatus = result.status === 'cancelled' ? 'cancelled'
+      : result.status === 'failed' ? 'failed' : 'completed';
+    try {
+      await projectCoordinator.settleMissionRun({
+        missionId, runId, attemptId, status: leaseStatus, now: Date.now()
+      });
+    } catch {}
   }
   let missionResponsePersisted = false;
   if (projectCoordinator && missionId && typeof result.answer === 'string' &&
