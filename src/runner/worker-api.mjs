@@ -351,6 +351,21 @@ export function buildArtifactStreamEvents(event) {
     case 'build.browser_started':
       return [status('browser_started', 'working', 'Öppnar exakt kompilerad version i Browser Run',
         { artifactDigest: event.artifactDigest ?? null })];
+    case 'build.project_asset_audit_completed': {
+      const tone = event.status === 'verified' || event.status === 'not_applicable' ? 'success'
+        : event.status === 'failed' ? 'error' : 'warning';
+      const label = event.status === 'verified' ? 'Spelassets verifierade i källkod, build och Browser Run'
+        : event.status === 'failed' ? 'Asset-kontrollen hittade oanvända eller saknade spelassets'
+        : event.status === 'not_applicable' ? 'Inga binära spelassets att kontrollera'
+        : 'Asset-kontrollen saknar tillräckliga build- eller browserbevis';
+      return [status('project_asset_audit_completed', tone, label, {
+        auditStatus: event.status ?? 'unknown',
+        checked: Number.isSafeInteger(event.checked) ? event.checked : 0,
+        verified: Number.isSafeInteger(event.verified) ? event.verified : 0,
+        failed: Number.isSafeInteger(event.failed) ? event.failed : 0,
+        items: Array.isArray(event.items) ? event.items.slice(0, 12) : []
+      })];
+    }
     case 'build.browser_completed': {
       const tone = event.status === 'inspected' ? 'success'
         : event.status === 'failed' ? 'error' : 'warning';
@@ -1139,6 +1154,12 @@ function chatAgentActivityFromEvent(event) {
     case 'build.project_build_completed':
       label = event.browserStatus === 'inspected' ? 'Build → artifact → Browser Run inspekterad' : 'Projektbyggningen avslutades med ofullständiga verifieringssteg';
       tone = event.buildStatus === 'failed' || event.browserStatus === 'failed' ? 'error' : event.browserStatus === 'inspected' ? 'success' : 'warning';
+      break;
+    case 'build.project_asset_audit_completed':
+      label = event.status === 'verified' ? 'Spelassets verifierade genom hela buildkedjan'
+        : event.status === 'failed' ? 'Spelassets saknas eller används inte korrekt'
+        : 'Spelasset-kontrollen är ofullständig';
+      tone = event.status === 'verified' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
     case 'build.browser_started': label = 'Öppnar kompilerad artifact i Browser Run'; break;
     case 'build.browser_completed': label = 'Browser Run-inspektionen av kompilerad artifact avslutad'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
