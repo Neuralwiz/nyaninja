@@ -171,3 +171,22 @@ test("Studio conversation uses a premium contained card and a compact mobile com
   assert.match(html, /SPARAT ARBETSFLÖDE · VISA DETALJER/);
   assert.match(html, /tidigare uppdrag/);
 });
+
+
+test("Chat history restoration replaces the transcript and rejects stale concurrent restores", () => {
+  assert.match(html, /let chatRestoreGeneration=0/);
+  assert.match(html, /const generation=\+\+chatRestoreGeneration/);
+  assert.match(html, /const restoringMissionId=activeMissionId/);
+  assert.match(html, /generation!==chatRestoreGeneration\|\|activeMissionId!==restoringMissionId/);
+  assert.match(html, /log\.replaceChildren\(\);log\.classList\.remove\("active"\);chatHistory\.length=0/);
+  assert.match(html, /const restoredMessageIds=new Set\(\)/);
+  assert.match(html, /restoredMessageIds\.has\(stableId\)/);
+  assert.match(html, /item\.dataset\.messageId=stableId/);
+});
+
+test("Operator and transcript widths remain bounded across desktop, docked and mobile layouts", () => {
+  assert.match(html, /--operator-panel-width:clamp\(320px,29vw,400px\)/);
+  assert.match(html, /\.operator,\.prompt-shell,\.chat-log,\.chat-message,\.prompt-row\{min-width:0;max-width:100%\}/);
+  assert.match(html, /\.operator\.docked\{width:min\(400px,calc\(100vw - 24px\)\);max-width:calc\(100vw - 24px\)\}/);
+  assert.match(html, /\.chat-message\{overflow-wrap:anywhere\}/);
+});
