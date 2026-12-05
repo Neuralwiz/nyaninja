@@ -697,18 +697,19 @@ async function searchWebWithXai(apiKey, query, signal) {
   const result = await upstream.json();
   return { answer: responseText(result).slice(0, 6000), sources: webSources(result) };
 }
-export function chatAgentPolicy() {
+export function chatAgentPolicy({ message = '' } = {}) {
+  const quickArcade = /\\b(?:snake|pong|breakout|tetris|flappy\\s*bird|pac[- ]?man)\\b/i.test(String(message)) &&
+    /\\b(?:create|make|build|generate|skapa|bygg|gör|programmera)\\b/i.test(String(message));
   return runPolicy({
-    maxSteps: 60,
-    maxToolCalls: 120,
+    maxSteps: quickArcade ? 36 : 60,
+    maxToolCalls: quickArcade ? 56 : 120,
     maxCallsPerStep: 6,
-    maxRunMs: 600_000,
-    // Grok 4.7 can take longer on a continuation turn after workspace/tool evidence.
-    // Keep timeout recovery bounded to one materially different retry; never spin ten times.
-    modelTimeoutMs: 180_000,
-    maxModelRetries: 2,
-    maxModelTimeoutRetries: 1,
-    toolTimeoutMs: 360_000,
+    maxRunMs: quickArcade ? 300_000 : 600_000,
+    // Short arcade requests should not inherit the long-form agent's retry budget.
+    modelTimeoutMs: quickArcade ? 120_000 : 180_000,
+    maxModelRetries: quickArcade ? 1 : 2,
+    maxModelTimeoutRetries: quickArcade ? 0 : 1,
+    toolTimeoutMs: quickArcade ? 180_000 : 360_000,
     maxToolInputChars: 56_000
   });
 }
@@ -3363,7 +3364,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: chatAnswerPolicy(),
-    policy: chatAgentPolicy(),
+    policy: chatAgentPolicy({ message: body.message }),
     onEvent: emit, signal
   });
   } finally {
