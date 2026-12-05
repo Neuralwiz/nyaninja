@@ -181,6 +181,14 @@ test("Studio conversation uses a premium contained card and a compact mobile com
 });
 
 
+test("Studio skips stale unconfirmed mission IDs so initial page load does not issue a guaranteed chat 404", () => {
+  assert.match(html, /const missionConfirmationKey=missionStorageKey\+":confirmed"/);
+  assert.match(html, /confirmed===prior/);
+  assert.match(html, /localStorage\.removeItem\(missionStorageKey\);localStorage\.removeItem\(missionConfirmationKey\)/);
+  assert.match(html, /if\(!activeMissionId\)return false/);
+  assert.match(html, /localStorage\.setItem\(missionConfirmationKey,activeMissionId\)/);
+});
+
 test("Chat history restoration replaces the transcript and rejects stale concurrent restores", () => {
   assert.match(html, /let chatRestoreGeneration=0/);
   assert.match(html, /const generation=\+\+chatRestoreGeneration/);
