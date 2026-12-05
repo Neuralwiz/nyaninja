@@ -1157,7 +1157,12 @@ function chatAgentActivityFromEvent(event) {
       verified: Number.isSafeInteger(event.verified) ? Math.max(0, event.verified) : 0,
       failed: Number.isSafeInteger(event.failed) ? Math.max(0, event.failed) : 0,
       omittedCount: Number.isSafeInteger(event.omittedCount) ? Math.max(0, event.omittedCount) : 0,
-      missingReferenceCount: Number.isSafeInteger(event.missingReferenceCount) ? Math.max(0, event.missingReferenceCount) : 0
+      missingReferenceCount: Number.isSafeInteger(event.missingReferenceCount) ? Math.max(0, event.missingReferenceCount) : 0,
+      unboundCount: Number.isSafeInteger(event.auditSummary?.unboundCount) ? Math.max(0, event.auditSummary.unboundCount) : 0,
+      unreferencedCount: Number.isSafeInteger(event.auditSummary?.unreferencedCount) ? Math.max(0, event.auditSummary.unreferencedCount) : 0,
+      invalidAnimationBindingCount: Number.isSafeInteger(event.auditSummary?.invalidAnimationBindingCount) ? Math.max(0, event.auditSummary.invalidAnimationBindingCount) : 0,
+      missingFromBuildCount: Number.isSafeInteger(event.auditSummary?.missingFromBuildCount) ? Math.max(0, event.auditSummary.missingFromBuildCount) : 0,
+      browserLoadFailureCount: Number.isSafeInteger(event.auditSummary?.browserLoadFailureCount) ? Math.max(0, event.auditSummary.browserLoadFailureCount) : 0
     };
   }
   if (typeof event.exitCode === 'number' && Number.isSafeInteger(event.exitCode)) {
@@ -2124,7 +2129,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             assetId: item.assetId, path: item.path, status: item.status,
             sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad
           })) : [],
-          missingReferenceCount: assetAudit.missingReferences?.length ?? 0
+          missingReferenceCount: assetAudit.missingReferences?.length ?? 0,
+          auditSummary: {
+            unboundCount: (assetAudit.items ?? []).filter(item => item.binding === 'unbound').length,
+            unreferencedCount: (assetAudit.items ?? []).filter(item => item.status === 'unreferenced').length,
+            invalidAnimationBindingCount: (assetAudit.items ?? []).filter(item => item.status === 'invalid_animation_binding').length,
+            missingFromBuildCount: (assetAudit.items ?? []).filter(item => item.status === 'missing_from_build').length,
+            browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length
+          }
         });
         const rawRepairContext = createBuildRepairContext({
           buildResult: result,
