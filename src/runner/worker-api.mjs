@@ -611,7 +611,11 @@ export function chatAgentPolicy() {
     maxToolCalls: 120,
     maxCallsPerStep: 6,
     maxRunMs: 600_000,
-    modelTimeoutMs: 120_000,
+    // Grok 4.7 can take longer on a continuation turn after workspace/tool evidence.
+    // Keep timeout recovery bounded to one materially different retry; never spin ten times.
+    modelTimeoutMs: 180_000,
+    maxModelRetries: 2,
+    maxModelTimeoutRetries: 1,
     toolTimeoutMs: 360_000,
     maxToolInputChars: 56_000
   });

@@ -62,11 +62,12 @@ test('project preview URL is derived from the active Worker origin and exact pro
   );
 });
 
-test('chat agent allows a bounded model window for long-form project generation', () => {
+test('chat agent allows a bounded model window and one timeout recovery for long-form project generation', () => {
   const policy = chatAgentPolicy();
-  assert.equal(policy.modelTimeoutMs, 120_000);
+  assert.equal(policy.modelTimeoutMs, 180_000);
   assert.equal(policy.maxRunMs, 600_000);
   assert.equal(policy.maxModelRetries, 2);
+  assert.equal(policy.maxModelTimeoutRetries, 1);
 });
 
 test('chat answer policy accepts only project-file claims backed by successful matching receipts', async () => {
