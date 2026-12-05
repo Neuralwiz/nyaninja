@@ -60,7 +60,8 @@ export function createDurableObjectOwnerPermitStore({
 
   return Object.freeze({
     async create(input = {}) {
-      const projectId = validateIdentity(input.projectId, 'OWNER_PERMIT_PROJECT_INVALID', 120);
+      const projectId = validateIdentity(input.projectId, 'OWNER_PERMIT_PROJECT_INVALID', 32);
+      if (!/^[a-f0-9]{32}$/.test(projectId)) fail('OWNER_PERMIT_PROJECT_INVALID');
       const missionId = validateIdentity(input.missionId, 'OWNER_PERMIT_MISSION_INVALID', 128);
       const ownerId = validateIdentity(input.ownerId, 'OWNER_PERMIT_OWNER_INVALID', 160);
       const { action, actionDigest } = normalizeAction(input.action);

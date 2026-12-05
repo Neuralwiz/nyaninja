@@ -15,7 +15,7 @@ function mockStorage() {
     }
   };
 }
-const identity = { projectId: 'project-1', missionId: 'mission-1', ownerId: 'owner-1' };
+const identity = { projectId: 'a'.repeat(32), missionId: 'mission-1', ownerId: 'b'.repeat(64) };
 const action = {
   kind: 'tool.execute', toolName: 'publish_site',
   arguments: { target: 'production', revision: 'abc123' },
