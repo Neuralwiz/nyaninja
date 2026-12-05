@@ -30,7 +30,7 @@
         "mission.approval_denied", "mission.pause_requested", "mission.resume_requested",
         "mission.cancel_requested", "mission.cancelled", "mission.failed",
         "mission.reconciliation_required", "mission.reconciled",
-        "mission.message_received", "mission.assistant_response", "mission.checkpoint_saved"
+        "mission.message_received", "mission.assistant_response", "mission.agent_run_started", "mission.agent_run_completed", "mission.agent_activity", "mission.repair_capsule_recorded", "mission.checkpoint_saved"
       ]
     },
     "seq": { "type": "integer", "minimum": 1 },

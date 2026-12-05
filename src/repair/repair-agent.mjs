@@ -627,7 +627,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       previousFailure = { attempt, status: 'error', errorCode, failureSignature: signature, progress, failureIntelligence };
       previousFailureSignature = signature;
       emit({ type: 'repair.attempt_failed', attempt, errorCode, progress, failureSignature: signature });
-      process.stdout.write('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
+      console.log('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
         attempt, status: 'error', errorCode, progress
       }) + '\n');
       if (progress === 'no_progress') { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
@@ -656,7 +656,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       repairEpisode: result.repairEpisode ?? null,
       candidates: candidateSummaries
     });
-    process.stdout.write('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
+    console.log('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
       attempt, status: result.status, progress,
       selectedCandidateId: result.selectedCandidateId ?? null,
       candidateCount: candidateSummaries.length,

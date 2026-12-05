@@ -24,7 +24,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.repair_capsule_recorded', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -322,6 +322,25 @@ export function reduceMission(current, event) {
         ...(attemptId ? { attemptId } : {}),
         ...(Number.isSafeInteger(lastAgentRun?.activityCount) ? { activityCount: lastAgentRun.activityCount } : {})
       };
+      break;
+    }
+    case 'mission.repair_capsule_recorded': {
+      if (!lastAgentRun || lastAgentRun.status !== 'running' || lastAgentRun.runId !== event.causationId ||
+          lastAgentRun.attemptId !== payload.attemptId) fail('MISSION_REPAIR_RUN_MISMATCH');
+      const capsuleSha256 = requirePayloadString(payload, 'capsuleSha256', 64);
+      const baselineSha256 = requirePayloadString(payload, 'baselineSha256', 64);
+      const evaluatorSha256 = requirePayloadString(payload, 'evaluatorSha256', 64);
+      if (!/^[a-f0-9]{64}$/.test(capsuleSha256) || !/^[a-f0-9]{64}$/.test(baselineSha256) ||
+          !/^[a-f0-9]{64}$/.test(evaluatorSha256) ||
+          !Number.isSafeInteger(payload.workspaceRevision) || payload.workspaceRevision < 0 ||
+          !['pending_review', 'blocked', 'no_candidate'].includes(payload.reviewStatus) ||
+          typeof payload.evaluatorId !== 'string' || !payload.evaluatorId.trim() || payload.evaluatorId.length > 120 ||
+          typeof payload.verification !== 'string' || payload.verification.length > 120) {
+        fail('MISSION_REPAIR_CAPSULE_PAYLOAD_INVALID');
+      }
+      if (payload.episodeSha256 != null && !/^[a-f0-9]{64}$/.test(payload.episodeSha256)) {
+        fail('MISSION_REPAIR_EPISODE_DIGEST_INVALID');
+      }
       break;
     }
     case 'mission.checkpoint_saved':

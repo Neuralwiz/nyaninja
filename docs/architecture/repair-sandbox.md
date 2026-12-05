@@ -54,3 +54,11 @@ Dependency acquisition must be a separate trusted preparation phase. Candidate e
 ## Production proof
 
 The live integration proof invokes both owner-authenticated probes against the deployed Cloudflare Durable Object and requires `sandbox.status === "verified"` plus `candidateExecution === true`. CI's static tests and Worker bundle check are not substitutes for that production execution proof.
+
+## Live chat RepairAgent integration
+
+The live `project_build` tool now attempts the existing `runRepairAgentLoop` when the build/browser bridge has concrete repair evidence, workspace integrity is verified, and the repair sandbox boundary is verified. It reuses the same Grok Responses model through a proposal-only adapter; the adapter returns exact-match edits and cannot call tools or emit shell commands.
+
+The first Worker-pinned evaluator is `pinned-node-project-tests-v1`. The registry selects up to 40 baseline Node test files under `test/`, `tests/` or `__tests__/`; the model cannot choose or edit that test manifest. The sandbox runs those frozen tests offline against each candidate. This evaluator proves the pinned project test suite only and does not claim hidden-holdout coverage. Projects without supported frozen Node tests remain on the existing chat repair path; the integrated RepairAgent reports `not_run` rather than inventing a verifier. Dependency installation is not performed in the candidate sandbox, so tests requiring unavailable dependencies fail closed.
+
+The RepairAgent receives the exact immutable workspace snapshot and revision, a narrow source-only write set, and the same project/mission identity. The runtime injects the existing hash-chained RunJournal and Pattern Engine. Each Change Capsule, Repair Episode and repair-loop summary is recorded in that journal; a compact `mission.repair_capsule_recorded` event links the capsule digest to the mission event stream. A candidate is exposed as `pending_review` only if all episode/loop journal receipts are recorded and the workspace revision is still current. No candidate is applied or promoted by this integration.

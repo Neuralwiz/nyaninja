@@ -45,6 +45,7 @@ export function createCloudflareRepairExecutor({
   evaluatorSha256,
   evaluatorSource,
   evaluatorModule,
+  candidateContract = null,
   timeoutMs = 30_000
 } = {}) {
   if (!sandbox || typeof sandbox.evaluateCandidate !== 'function') {
@@ -56,7 +57,8 @@ export function createCloudflareRepairExecutor({
       sha256(evaluatorSource) !== evaluatorSha256 ||
       typeof evaluatorModule?.createCases !== 'function' ||
       typeof evaluatorModule?.verifyResults !== 'function' ||
-      !evaluatorModule.candidateContract || typeof evaluatorModule.candidateContract !== 'object') {
+      !evaluatorModule.candidateContract || typeof evaluatorModule.candidateContract !== 'object' ||
+      (candidateContract != null && typeof candidateContract !== 'object')) {
     throw new Error('CLOUDFLARE_REPAIR_EVALUATOR_NOT_PINNED');
   }
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) {
@@ -92,21 +94,23 @@ export function createCloudflareRepairExecutor({
       ));
       if (baselineDigest !== baseline.digest) throw new Error('CLOUDFLARE_REPAIR_BASELINE_DIGEST_MISMATCH');
 
-      const contract = evaluatorModule.candidateContract;
+      const contract = candidateContract ?? evaluatorModule.candidateContract;
+      const projectTestsMode = contract.mode === 'project-tests';
       const validPath = value => typeof value === 'string' && normalizeProjectPath(value) === value &&
         !isSensitiveProjectPath(value) && !GENERATED_PATH.test(value);
       const testFiles = contract.testFiles ?? [];
-      if (!validPath(contract.file) ||
-          typeof contract.exportName !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(contract.exportName) ||
+      if ((!projectTestsMode && (!validPath(contract.file) ||
+            typeof contract.exportName !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(contract.exportName) ||
+            !candidateFiles.some(file => file.path === contract.file))) ||
+          (projectTestsMode && (contract.file != null || contract.exportName != null || !Array.isArray(testFiles) || testFiles.length === 0)) ||
           !Array.isArray(testFiles) || testFiles.length > 100 ||
           new Set(testFiles).size !== testFiles.length || testFiles.some(path => !validPath(path)) ||
           (contract.frozenIntrinsics != null && typeof contract.frozenIntrinsics !== 'boolean') ||
-          !candidateFiles.some(file => file.path === contract.file) ||
           testFiles.some(path => !candidateFiles.some(file => file.path === path))) {
         throw new Error('CLOUDFLARE_REPAIR_EVALUATOR_CONTRACT_INVALID');
       }
       const cases = await evaluatorModule.createCases();
-      if (!Array.isArray(cases) || !cases.length || cases.length > 2000 ||
+      if (!Array.isArray(cases) || (!cases.length && !projectTestsMode) || cases.length > 2000 ||
           cases.some(item => !item || !Array.isArray(item.args))) {
         throw new Error('CLOUDFLARE_REPAIR_EVALUATOR_CASES_INVALID');
       }
@@ -151,7 +155,10 @@ export function createCloudflareRepairExecutor({
       const boundary = execution.sandbox?.boundaryProbe;
       const boundaryPassed = boundary?.hostHidden === true &&
         boundary?.workspaceReadOnly === true && boundary?.networkBlocked === true;
-      const passed = holdoutPassed && projectTestsPassed && boundaryPassed;
+      const projectSuiteOnlyPassed = projectTestsMode && cases.length === 0 &&
+        verification.passed === true && verification.totalCases === 0 &&
+        verification.passedCases === 0 && testFiles.length > 0;
+      const passed = (holdoutPassed || projectSuiteOnlyPassed) && projectTestsPassed && boundaryPassed;
       return {
         status: passed ? 'completed' : 'failed',
         exitCode: passed ? 0 : 1,
@@ -165,8 +172,9 @@ export function createCloudflareRepairExecutor({
           : !projectTestsPassed ? 'PROJECT_TEST_SUITE_FAILED' : null,
         sandbox: {
           ...execution.sandbox,
-          holdoutPassed: holdoutComplete ? verification.passedCases : null,
-          holdoutTotal: holdoutComplete ? verification.totalCases : null,
+          verificationMode: projectTestsMode ? 'pinned-project-test-suite' : 'hidden-holdout',
+          holdoutPassed: projectTestsMode ? null : (holdoutComplete ? verification.passedCases : null),
+          holdoutTotal: projectTestsMode ? null : (holdoutComplete ? verification.totalCases : null),
           holdoutFailures: verification.failures ?? []
         }
       };

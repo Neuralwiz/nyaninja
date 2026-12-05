@@ -273,14 +273,20 @@ export class NyaNinjaRepairSandbox extends Agent {
       baselineFiles.map(({ path, sha256: digest }) => ({ path, sha256: digest }))
     ));
     if (baselineDigest !== baseline.digest) throw new Error("REPAIR_SANDBOX_BASELINE_DIGEST_MISMATCH");
-    if (!candidateFiles.some(file => file.path === contract.file) ||
-        (contract.testFiles ?? []).some(path => !safeRelativePath(path) ||
-          !candidateFiles.some(file => file.path === path)) ||
-        new Set(contract.testFiles ?? []).size !== (contract.testFiles ?? []).length ||
+    const projectTestsMode = contract.mode === "project-tests";
+    const testFiles = contract.testFiles ?? [];
+    if ((!projectTestsMode && (!safeRelativePath(contract.file) ||
+          !candidateFiles.some(file => file.path === contract.file) ||
+          typeof contract.exportName !== "string" || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(contract.exportName))) ||
+        (projectTestsMode && (contract.file != null || contract.exportName != null || !Array.isArray(testFiles) || !testFiles.length)) ||
+        !Array.isArray(testFiles) || testFiles.length > 100 ||
+        testFiles.some(path => !safeRelativePath(path) || !candidateFiles.some(file => file.path === path)) ||
+        new Set(testFiles).size !== testFiles.length ||
         (contract.frozenIntrinsics != null && typeof contract.frozenIntrinsics !== "boolean")) {
       throw new Error("REPAIR_SANDBOX_EVALUATOR_CONTRACT_INVALID");
     }
-    if (new TextEncoder().encode(JSON.stringify(cases)).byteLength > MAX_EVALUATOR_CASE_BYTES) {
+    if ((!Array.isArray(cases) || (!cases.length && !projectTestsMode)) ||
+        new TextEncoder().encode(JSON.stringify(cases)).byteLength > MAX_EVALUATOR_CASE_BYTES) {
       throw new Error("REPAIR_SANDBOX_EVALUATOR_CASES_TOO_LARGE");
     }
 
@@ -316,25 +322,28 @@ export class NyaNinjaRepairSandbox extends Agent {
           sandbox: { boundaryProbe, networkPolicy: NETWORK_POLICY } };
       }
 
-      const marker = "__NYANINJA_CANDIDATE_" + randomUUID() + "__";
-      const runner = await runBounded(container, bubblewrapArgs(workspaceRoot, [
-        "/usr/bin/prlimit", "--cpu=10", "--as=8589934592", "--fsize=1048576", "--nproc=64", "--nofile=128", "--",
-        "/usr/local/bin/node", "--frozen-intrinsics", "--input-type=module", "-e",
-        CANDIDATE_RUNNER_SOURCE, "/workspace/" + contract.file, contract.exportName
-      ]), { marker, cases }, Math.max(1, Math.min(60, Math.ceil(timeoutMs / 1000))));
-      if (runner.exitCode !== 0 || runner.timedOut || runner.outputTruncated) {
-        return { status: "failed", exitCode: runner.exitCode,
-          errorCode: runner.timedOut ? "REPAIR_SANDBOX_CANDIDATE_TIMEOUT"
-            : runner.outputTruncated ? "REPAIR_SANDBOX_OUTPUT_LIMIT" : "REPAIR_SANDBOX_CANDIDATE_FAILED",
-          sandbox: { boundaryProbe, candidateTimedOut: runner.timedOut,
-            candidateStdout: runner.stdout.slice(-1600), candidateStderr: runner.stderr.slice(-1600),
-            networkPolicy: NETWORK_POLICY } };
+      let runner = { exitCode: 0, timedOut: false, outputTruncated: false, stdout: "", stderr: "" };
+      let payload = { results: [] };
+      if (!projectTestsMode) {
+        const marker = "__NYANINJA_CANDIDATE_" + randomUUID() + "__";
+        runner = await runBounded(container, bubblewrapArgs(workspaceRoot, [
+          "/usr/bin/prlimit", "--cpu=10", "--as=8589934592", "--fsize=1048576", "--nproc=64", "--nofile=128", "--",
+          "/usr/local/bin/node", "--frozen-intrinsics", "--input-type=module", "-e",
+          CANDIDATE_RUNNER_SOURCE, "/workspace/" + contract.file, contract.exportName
+        ]), { marker, cases }, Math.max(1, Math.min(60, Math.ceil(timeoutMs / 1000))));
+        if (runner.exitCode !== 0 || runner.timedOut || runner.outputTruncated) {
+          return { status: "failed", exitCode: runner.exitCode,
+            errorCode: runner.timedOut ? "REPAIR_SANDBOX_CANDIDATE_TIMEOUT"
+              : runner.outputTruncated ? "REPAIR_SANDBOX_OUTPUT_LIMIT" : "REPAIR_SANDBOX_CANDIDATE_FAILED",
+            sandbox: { boundaryProbe, candidateTimedOut: runner.timedOut,
+              candidateStdout: runner.stdout.slice(-1600), candidateStderr: runner.stderr.slice(-1600),
+              networkPolicy: NETWORK_POLICY } };
+        }
+        const markerIndex = runner.stdout.lastIndexOf(marker);
+        if (markerIndex < 0) throw new Error("REPAIR_SANDBOX_RESULT_MARKER_MISSING");
+        try { payload = JSON.parse(runner.stdout.slice(markerIndex + marker.length).trim()); }
+        catch { throw new Error("REPAIR_SANDBOX_RESULT_INVALID"); }
       }
-      const markerIndex = runner.stdout.lastIndexOf(marker);
-      if (markerIndex < 0) throw new Error("REPAIR_SANDBOX_RESULT_MARKER_MISSING");
-      let payload;
-      try { payload = JSON.parse(runner.stdout.slice(markerIndex + marker.length).trim()); }
-      catch { throw new Error("REPAIR_SANDBOX_RESULT_INVALID"); }
       if (!Array.isArray(payload?.results) || payload.results.length !== cases.length) {
         throw new Error("REPAIR_SANDBOX_RESULT_COUNT_MISMATCH");
       }
