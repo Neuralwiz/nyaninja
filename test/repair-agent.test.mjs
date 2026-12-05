@@ -430,3 +430,48 @@ test('repair snapshot rejects an innocuous symlink alias to a secret inside the 
     }), /REPAIR_SENSITIVE_PATH_DENIED/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('repair agent accepts a complete hash-verified remote workspace snapshot without a local project root', async () => {
+  const source = 'export const value = 1;\\n';
+  const evaluatorSha = sha('remote-snapshot-evaluator');
+  let executorInput = null;
+  const result = await runRepairAgent({
+    goal: 'Change the value safely',
+    snapshotFiles: [{ path: 'src/value.mjs', content: source, sha256: sha(source) }],
+    inspectPaths: ['src/value.mjs'],
+    workspacePaths: ['src/value.mjs'],
+    writablePaths: ['src'],
+    evaluator: { id: 'remote-snapshot-contract', sha256: evaluatorSha },
+    model: { propose: async ({ files }) => ({ candidates: [{
+      id: 'remote-snapshot-candidate',
+      hypothesis: 'Change one to two',
+      edits: [{ path: 'src/value.mjs', expectedSha256: files[0].sha256, find: 'value = 1', replace: 'value = 2' }]
+    }] }) },
+    executor: { evaluate: async input => {
+      executorInput = input;
+      return { status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluatorSha };
+    } }
+  });
+  assert.equal(result.status, 'candidate_selected_pending_review');
+  assert.equal(executorInput.workspacePath != null, true);
+  assert.equal(executorInput.workspaceFiles[0].content, 'export const value = 2;\\n');
+  assert.equal(executorInput.baseline.files[0].content, source);
+  assert.equal(executorInput.candidate.files[0].sha256, sha('export const value = 2;\\n'));
+});
+
+test('repair agent rejects remote snapshots with stale hashes or incomplete manifests', async () => {
+  const source = 'export const value = 1;\\n';
+  const base = {
+    goal: 'Inspect safely',
+    snapshotFiles: [{ path: 'src/value.mjs', content: source, sha256: '0'.repeat(64) }],
+    inspectPaths: ['src/value.mjs'],
+    workspacePaths: ['src/value.mjs'],
+    writablePaths: ['src'],
+    evaluator: { id: 'remote-snapshot-contract', sha256: sha('remote-snapshot-evaluator') },
+    model: { propose: async () => ({ candidates: [] }) },
+    executor: { evaluate: async () => ({}) }
+  };
+  await assert.rejects(runRepairAgent(base), /REPAIR_SNAPSHOT_HASH_MISMATCH/);
+  await assert.rejects(runRepairAgent({ ...base, snapshotFiles: [] }), /REPAIR_SNAPSHOT_MANIFEST_MISMATCH/);
+});
