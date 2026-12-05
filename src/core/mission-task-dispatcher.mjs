@@ -55,7 +55,7 @@ export function createMissionTaskDispatcher({
     const tool = registry.get(binding.toolName);
     if (!tool || tool.availability !== true) fail('MISSION_BOUND_TOOL_UNAVAILABLE');
     if (tool.version !== binding.toolVersion) fail('MISSION_BOUND_TOOL_VERSION_MISMATCH');
-    if (!RISK[tool.risk] || !RISK[task.risk] || RISK[tool.risk] > RISK[task.risk]) {
+    if (RISK[tool.risk] === undefined || RISK[task.risk] === undefined || RISK[tool.risk] > RISK[task.risk]) {
       fail('MISSION_BOUND_TOOL_RISK_EXCEEDS_TASK');
     }
     if (task.permissions.some(permission => !binding.permissions.has(permission))) {
