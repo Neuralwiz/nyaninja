@@ -1081,6 +1081,10 @@ function chatAgentActivityFromEvent(event) {
   if (status) details.status = status;
   if (stage) details.stage = stage;
   if (reason) details.reason = reason;
+  for (const key of ['action','reviewStatus']) {
+    const value = safeChatActivityText(event[key], 48);
+    if (value) details[key] = value;
+  }
   if (typeof event.backfillComplete === 'boolean') details.memoryBackfillComplete = event.backfillComplete;
   if (typeof event.visualFrameChanged === 'boolean') details.visualFrameChanged = event.visualFrameChanged;
   if (typeof event.verification === 'string') details.verification = safeChatActivityText(event.verification, 48);
@@ -1220,7 +1224,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
           !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
       const details = {};
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
-        'reason', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
+        'reason', 'action', 'reviewStatus', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
         const value = item.details?.[key];
