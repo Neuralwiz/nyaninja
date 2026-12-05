@@ -820,7 +820,7 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .run-progress{order:0;margin:0 0 10px;padding:11px 13px;border:1px solid #ffffff13;border-radius:13px;background:rgba(9,10,13,.82);backdrop-filter:blur(18px)}
 .run-progress[hidden]{display:none!important}
 .run-progress-head{display:flex;align-items:center;justify-content:space-between;gap:12px;color:#e6d9d0;font-size:11px}
-.run-progress-head time{color:#a89b94;font:10px var(--mono);font-variant-numeric:tabular-nums}
+.run-progress-head time{color:#a89b94;font:10px var(--mono);font-variant-numeric:tabular-nums}.run-progress-head #runEstimate{color:#a89b94;font-size:9px;white-space:nowrap}
 .run-progress-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;list-style:none;margin:10px 0 0;padding:0}
 .run-progress-steps li{min-width:0;color:#77757b;font-size:9px;line-height:1.35}
 .run-progress-steps li:before{content:"";display:block;width:100%;height:3px;margin-bottom:6px;border-radius:9px;background:#ffffff16}
@@ -915,7 +915,7 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 <p class="mission-library-footnote">Starta öppnar den senast sparade spelversionen i den isolerade förhandsvisningen.</p>
 </section>
 <section class="run-progress" id="runProgress" hidden aria-label="Arbetssteg">
-  <div class="run-progress-head"><strong id="runProgressTitle">Arbetar med uppdraget</strong><time id="runElapsed">0:00</time></div>
+  <div class="run-progress-head"><strong id="runProgressTitle">Arbetar med uppdraget</strong><span id="runEstimate" title="Ungefärlig uppskattning, inte en garanti">Återstående · beräknas</span><time id="runElapsed">0:00</time></div>
   <ol class="run-progress-steps">
     <li data-run-step="understand">Förstår uppdraget</li>
     <li data-run-step="build">Skapar och bygger</li>
@@ -1060,6 +1060,14 @@ function updateRunProgress(state,label){
  if(/answer|mission_run_completed/.test(phase))step="finish";
  setRunProgressStep(step,state.tone==="error"?"failed":state.tone==="warning"?"active":"active");
  if(typeof label==="string"&&label.trim())$("#runProgressTitle").textContent=label.slice(0,100);
+ const estimate=$("#runEstimate");
+ if(phase==="build_plan_ready"){
+  const stages=Array.isArray(state.stages)?state.stages:[];
+  estimate.textContent=stages.includes("standalone_html")?"Ungefär 30–90 sek kvar"
+   :stages.includes("install")?"Ungefär 2–5 min kvar":"Ungefär 1–3 min kvar";
+ }else if(phase.includes("browser")||phase.includes("gameplay"))estimate.textContent="Ungefär 30–90 sek kvar";
+ else if(phase.includes("repair"))estimate.textContent="Återstående tid beror på reparationen";
+ else if(phase.includes("build"))estimate.textContent="Byggsteg pågår · uppskattning uppdateras";
  renderRunElapsed();
 }
 function completeRunProgress(meta){
@@ -1070,6 +1078,7 @@ function completeRunProgress(meta){
   :outcome==="incomplete"||outcome==="not_run"||meta?.status==="cancelled"||meta?.status==="completed_with_caveat"?"warning":"done";
  const last=state==="failed"||state==="warning"?"verify":"finish";
  setRunProgressStep(last,state);
+ $("#runEstimate").textContent=state==="done"?"Avslutat":state==="failed"?"Avslutat · fel":"Avslutat · ej verifierat";
  $("#runProgressTitle").textContent=outcome==="failed"?"Spelet misslyckades"
   :outcome==="passed"?"Spelet är byggt och speltestat"
   :outcome==="incomplete"||outcome==="not_run"?"Arbetet avslutades · verifiering saknas"
