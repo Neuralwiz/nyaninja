@@ -37,7 +37,7 @@ export function createBuildRepairContext({
   goal = null,
   assetAudit = null,
   gameplayEvidence = null
-} = {})
+} = {}) {
   if (!isRecord(buildResult) || !Array.isArray(workspaceFiles)) {
     throw new Error('BUILD_REPAIR_CONTEXT_INVALID');
   }
