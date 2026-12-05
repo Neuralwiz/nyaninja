@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { generateXaiGameImage } from './xai-image-generation.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -2335,6 +2336,89 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => projectCoordinator.listProjectAssets({ projectId })
       });
+      if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
+        registry.register({
+          name: 'game_asset_generate',
+          description: 'Generate one original raster game asset with xAI Grok Imagine Image 2.0 and store the verified PNG/JPEG/WebP/AVIF bytes directly in this project’s private R2 asset store. This is a paid provider call. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.',
+          risk: 'write', version: '1.0.0',
+          capabilities: ["workspace.write"], effects: ["workspace.write"],
+          inputSchema: {
+            type: 'object',
+            properties: {
+              assetId: { type: 'string', minLength: 2, maxLength: 64 },
+              kind: { type: 'string', enum: ['character','enemy','environment','tileset','prop','vfx','ui','portrait','icon','background'] },
+              role: { type: 'string', minLength: 1, maxLength: 180 },
+              pathBase: { type: 'string', minLength: 16, maxLength: 210, description: 'Safe path stem under public/assets without a file extension; the tool appends the detected image extension.' },
+              prompt: { type: 'string', minLength: 1, maxLength: 3000 },
+              aspectRatio: { type: 'string', enum: ['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2'] },
+              resolution: { type: 'string', enum: ['1k','2k'] },
+              quality: { type: 'string', enum: ['low','medium','auto'] },
+              expectedSha256: { type: ['string','null'] }
+            },
+            required: ['assetId','kind','role','pathBase','prompt','expectedSha256'],
+            additionalProperties: false
+          },
+          execute: async ({ assetId, kind, role, pathBase, prompt, aspectRatio = '1:1', resolution = '1k', quality = 'medium', expectedSha256 }, context) => {
+            if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
+            if (typeof pathBase !== 'string' || !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(pathBase) ||
+                pathBase.includes('\\\\') || pathBase.endsWith('/') ||
+                pathBase.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
+                /\.(?:png|jpe?g|webp|avif)$/i.test(pathBase)) {
+              throw new Error('PROJECT_ASSET_PATH_BASE_INVALID');
+            }
+            if (expectedSha256 !== null && (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256))) {
+              throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
+            }
+            const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
+            if (expectedSha256 === null && existing) throw new Error('PROJECT_ASSET_ID_ALREADY_EXISTS');
+            if (expectedSha256 !== null && (!existing || existing.sha256 !== expectedSha256)) {
+              throw new Error('PROJECT_ASSET_CAS_CONFLICT');
+            }
+            const extensions = ['.png','.jpg','.webp','.avif'];
+            const candidatePaths = new Set(extensions.map(extension => pathBase + extension));
+            const [textFiles, projectAssets] = await Promise.all([
+              projectCoordinator.listWorkspaceFiles(),
+              projectCoordinator.listProjectAssets({ projectId })
+            ]);
+            if (Array.isArray(textFiles) && textFiles.some(file => candidatePaths.has(file?.path))) {
+              throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
+            }
+            if (Array.isArray(projectAssets) && projectAssets.some(asset =>
+              candidatePaths.has(asset?.path) && asset.assetId !== assetId
+            )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
+
+            emit({ type: 'workspace.asset_generation_started', assetId, pathBase, model: 'grok-imagine-image-2.0', resolution, quality });
+            try {
+              const generated = await generateXaiGameImage({
+                apiKey: env.XAI_API_KEY, prompt, aspectRatio, resolution, quality, signal: context?.signal
+              });
+              const extension = {
+                'image/png': '.png',
+                'image/jpeg': '.jpg',
+                'image/webp': '.webp',
+                'image/avif': '.avif'
+              }[generated.contentType];
+              if (!extension) throw new Error('PROJECT_ASSET_GENERATED_FORMAT_UNSUPPORTED');
+              const path = pathBase + extension;
+              const result = await projectCoordinator.putProjectAsset({
+                projectId, assetId, kind, role, path,
+                contentType: generated.contentType,
+                bytes: generated.bytes,
+                expectedSha256
+              });
+              emit({
+                type: 'workspace.asset_generation_completed',
+                assetId, path, sha256: result.sha256, version: result.version,
+                size: result.size, model: generated.model, usage: generated.usage
+              });
+              return { ...result, model: generated.model, revisedPrompt: generated.revisedPrompt, usage: generated.usage };
+            } catch (error) {
+              emit({ type: 'workspace.asset_generation_failed', assetId, code: String(error?.message ?? 'XAI_IMAGE_GENERATION_FAILED').slice(0, 120) });
+              throw error;
+            }
+          }
+        });
+      }
       registry.register({
         name: 'game_asset_upload',
         description: 'Upload a real binary game asset to the project’s private Cloudflare R2 asset store. Accepts PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2. Requires exact MIME magic bytes, a safe public/assets path and CAS expectedSha256 (null only for a new ID). Subsequent terminal_exec and project_build executions automatically hydrate indexed binary assets into the isolated Linux workspace under public/assets/. This upload stores and versions the asset; it does not generate artwork or prove that the game references it in build output.',
