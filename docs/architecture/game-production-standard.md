@@ -56,9 +56,9 @@ Binary media must not be encoded into the SQLite text workspace. The optional \`
 
 The binary asset store accepts signature-checked PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2 files, each up to 24 MiB, with a 512 MiB per-project indexed-byte quota. It rejects MIME spoofing, unsafe paths, path collisions, stale replacements and corrupt objects. Old content-addressed objects are retained when an asset is replaced; no destructive garbage collection is performed.
 
-When the binding exists, the Operator exposes \`game_asset_list\` and \`game_asset_upload\`. Owner-authenticated HTTP endpoints provide list/upload/download, and the private preview-file route can serve registered files under \`public/assets/\` without making the bucket public. Games should reference these paths relatively (for example \`assets/hero.png\`) in the preview.
+When the binding exists, the Operator exposes `game_asset_list` and `game_asset_upload`; when `XAI_API_KEY` is configured, it also exposes `game_asset_generate`. These are agent tools, not public upload/list/download HTTP endpoints. The private preview-file route can serve registered files under `public/assets/` without making the bucket public. Games should reference these paths relatively (for example `assets/hero.png`) in the preview.
 
-**Deployment prerequisite:** R2 must first be enabled for the Cloudflare account and a bucket created. Then add the \`GAME_ASSETS\` R2 binding to \`wrangler.jsonc\` and to the Worker environment allowlist. The repository intentionally does not point at a guessed or nonexistent bucket. If the binding is absent, binary upload and delivery remain unavailable and return an explicit configuration status.
+**Deployment prerequisite:** the production Worker is currently configured with the `GAME_ASSETS` binding to `nyaninja-game-assets`; the bucket remains private. Deployments to other environments must provision their own R2 bucket and binding before binary tools become available.
 
 **Remaining integration boundary:** generated still images are stored and hydrated into Linux builds, and the asset audit can prove source reference, build packaging and Browser Run resource loading when those observations exist. It does not rate artistic quality, guarantee a sprite sheet/animation pipeline, or prove that a rendered image is aesthetically correct.
 
