@@ -2294,7 +2294,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         authorizeTask: authorizeMissionTask,
         verifyTask: verifier
       });
-    if (projectCoordinator && projectOwned && missionId) {
       registry.register({
         name: 'mission_commit_plan',
         description: 'Commit a bounded multi-step mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. The server recompiles the plan against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
@@ -2326,7 +2325,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return committed;
         }
       });
-    }
       registry.register({
         name: 'mission_execute_committed',
         description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Actions requiring owner approval remain blocked until an approval flow exists.',
