@@ -82,3 +82,15 @@ test('releases an old public path when an asset is moved to a new path', async (
   const next=await store.putAsset({assetId:'enemy',kind:'enemy',role:'Enemy',path:'public/assets/hero.png',contentType:'image/png',bytes:new Uint8Array([...png,2])});
   assert.equal(next.path,'public/assets/hero.png');
 });
+
+test('persists validated game-object and animation-frame bindings', async () => {
+  const {store}=makeStore();
+  const binding={gameObjectId:'iron-warden',animationState:'walk',sequenceId:'iron-warden-walk',frameIndex:0};
+  const row=await store.putAsset({assetId:'iron-walk-00',kind:'character',role:'Hero walk frame 0',path:'public/assets/iron-walk-00.png',contentType:'image/png',bytes:png,binding});
+  assert.deepEqual(row.binding,binding);
+  assert.deepEqual((await store.getAsset({assetId:'iron-walk-00'})).binding,binding);
+  await assert.rejects(()=>store.putAsset({
+    assetId:'bad-frame',kind:'character',role:'Broken frame',path:'public/assets/bad-frame.png',
+    contentType:'image/png',bytes:png,binding:{gameObjectId:'iron-warden',animationState:'walk'}
+  }),/PROJECT_ASSET_ANIMATION_BINDING_INVALID/);
+});
