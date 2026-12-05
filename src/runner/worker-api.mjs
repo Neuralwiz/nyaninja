@@ -2447,6 +2447,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             if (expectedSha256 !== null && (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256))) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
             }
+            if ((outputAssetId === undefined) !== (outputPathBase === undefined)) {
+              throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
+            }
+            const createVariant = outputAssetId !== undefined;
+            if (createVariant && (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(outputAssetId) ||
+                outputAssetId === assetId || typeof outputPathBase !== 'string' ||
+                !outputPathBase.startsWith('public/assets/') || outputPathBase.length > 210 ||
+                !/^[A-Za-z0-9._/-]+$/.test(outputPathBase) ||
+                outputPathBase.includes('..') || outputPathBase.includes('\\') ||
+                outputPathBase.startsWith('public/assets/.'))) {
+              throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
+            }
             const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
             if (expectedSha256 === null && existing) throw new Error('PROJECT_ASSET_ID_ALREADY_EXISTS');
             if (expectedSha256 !== null && (!existing || existing.sha256 !== expectedSha256)) {
@@ -2520,6 +2532,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             properties: {
               assetId: { type: 'string', minLength: 2, maxLength: 64 },
               expectedSha256: { type: 'string', minLength: 64, maxLength: 64 },
+              outputAssetId: { type: 'string', minLength: 2, maxLength: 64 },
+              outputPathBase: { type: 'string', minLength: 16, maxLength: 210 },
               prompt: { type: 'string', minLength: 1, maxLength: 3000 },
               aspectRatio: { type: 'string', enum: ['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2'] },
               resolution: { type: 'string', enum: ['1k','2k'] },
@@ -2528,13 +2542,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             required: ['assetId','expectedSha256','prompt'],
             additionalProperties: false
           },
-          execute: async ({ assetId, expectedSha256, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium' }) => {
+          execute: async ({ assetId, expectedSha256, outputAssetId, outputPathBase, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium' }) => {
             if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
             if (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256)) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
             }
             const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
             if (!existing || existing.sha256 !== expectedSha256) throw new Error('PROJECT_ASSET_CAS_CONFLICT');
+            if (createVariant) {
+              if (await projectCoordinator.getProjectAsset({ projectId, assetId: outputAssetId })) {
+                throw new Error('PROJECT_ASSET_VARIANT_ID_EXISTS');
+              }
+              if (await projectCoordinator.getProjectAssetByPath({ projectId, path: outputPathBase + existing.path.slice(existing.path.lastIndexOf('.')) })) {
+                throw new Error('PROJECT_ASSET_VARIANT_PATH_EXISTS');
+              }
+            }
             if (!['image/png','image/jpeg','image/webp'].includes(existing.contentType) ||
                 !Number.isSafeInteger(existing.size) || existing.size < 1 || existing.size > 4 * 1024 * 1024) {
               throw new Error('PROJECT_ASSET_EDIT_SOURCE_UNSUPPORTED');
@@ -2564,15 +2586,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               if (edited.contentType !== existing.contentType) {
                 throw new Error('PROJECT_ASSET_EDIT_FORMAT_CHANGED');
               }
+              const targetPath = createVariant
+                ? outputPathBase + existing.path.slice(existing.path.lastIndexOf('.'))
+                : existing.path;
+              const targetId = createVariant ? outputAssetId : assetId;
               const result = await projectCoordinator.putProjectAsset({
-                projectId, assetId, kind: existing.kind, role: existing.role,
-                path: existing.path, contentType: edited.contentType,
-                bytes: edited.bytes, expectedSha256
+                projectId, assetId: targetId, kind: existing.kind, role: existing.role,
+                path: targetPath, contentType: edited.contentType,
+                bytes: edited.bytes, expectedSha256: createVariant ? null : expectedSha256
               });
-              emit({ type: 'workspace.asset_edit_completed', assetId, path: result.path,
+              emit({ type: 'workspace.asset_edit_completed', assetId: targetId, sourceAssetId: assetId, path: result.path,
                 sha256: result.sha256, version: result.version, usage: edited.usage,
                 generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN });
-              return { ...result, model: edited.model, revisedPrompt: edited.revisedPrompt,
+              return { ...result, sourceAssetId: assetId, model: edited.model, revisedPrompt: edited.revisedPrompt,
                 usage: edited.usage,
                 generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN } };
             } catch (error) {
