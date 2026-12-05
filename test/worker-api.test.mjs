@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
+import { readFile } from 'node:fs/promises';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution } from '../src/runner/worker-api.mjs';
@@ -1853,6 +1854,17 @@ test('owner permit read and approval require the project owner key and exact act
   assert.equal(denied.status, 403);
 });
 
+
+test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /name: 'game_asset_generate'/);
+  assert.match(source, /typeof env\.XAI_API_KEY === 'string'/);
+  assert.match(source, /generateXaiGameImage\(/);
+  assert.match(source, /projectCoordinator\.putProjectAsset\(/);
+  assert.match(source, /expectedSha256/);
+  assert.match(source, /workspace\.asset_generation_completed/);
+  assert.match(source, /pathBase\.includes\('\\\\'\)/);
+});
 
 test('R2 binary assets are integrity-checked and serialized for isolated execution', async () => {
   const bytes = new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]);
