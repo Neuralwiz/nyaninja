@@ -1502,7 +1502,19 @@ test('gameplay observation remains observed, never passed, and binds before/afte
   assert.equal(result.verification, 'not_run');
   assert.equal(result.artifactDigest, artifactDigest);
   assert.equal(result.actionsExecuted, 1);
+  assert.equal(result.inputsExecuted, 1);
   assert.equal(result.visualFrameChanged, true);
+  const incomplete = summarizeArtifactGameplayProbe({
+    status: 'completed',
+    result: {
+      type: 'artifact_gameplay_probe',
+      initialInspection: { title: 'Game', canvasCount: 0, canvases: [], bodyText: '', pageErrors: [], resourceErrors: [], failedImages: [] },
+      finalInspection: { title: 'Game', canvasCount: 0, canvases: [], bodyText: '', pageErrors: [], resourceErrors: [], failedImages: [] },
+      actionTrace: [{ index: 0, type: 'wait', executed: true }]
+    }
+  }, artifactDigest, 124);
+  assert.equal(incomplete.status, 'not_run');
+  assert.equal(incomplete.reason, 'GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE');
   assert.notEqual(result.initial.screenshotSha256, result.final.screenshotSha256);
   const missing = summarizeArtifactGameplayProbe({ status: 'error' }, artifactDigest, 124);
   assert.equal(missing.status, 'not_run');

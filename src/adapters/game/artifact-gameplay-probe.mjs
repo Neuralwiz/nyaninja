@@ -80,7 +80,7 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     "const waitForArtifactReady = async () => { const deadline = Date.now() + 12000; let lastError; while (Date.now() < deadline) { try { const snapshot = await inspect(); const current = new URL(snapshot.url); if (current.origin === " + JSON.stringify(new URL(target).origin) + " && current.pathname === " + JSON.stringify(new URL(target).pathname) + " && ['interactive', 'complete'].includes(snapshot.readyState)) return snapshot; } catch (error) { lastError = error; } await delay(150); } throw new Error(lastError ? 'GAMEPLAY_PROBE_DOCUMENT_NOT_READY' : 'GAMEPLAY_PROBE_ARTIFACT_NAVIGATION_TIMEOUT'); };",
     "const assertArtifactLocation = snapshot => { const current = new URL(snapshot.url); if (current.origin !== " + JSON.stringify(new URL(target).origin) + " || current.pathname !== " + JSON.stringify(new URL(target).pathname) + ") throw new Error('GAMEPLAY_PROBE_ARTIFACT_ORIGIN_MISMATCH'); };",
     "const inspect = async () => { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(inspectExpression) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (typeof value !== \"string\") throw new Error(\"GAMEPLAY_PROBE_INSPECTION_UNAVAILABLE\"); try { return JSON.parse(value); } catch { throw new Error(\"GAMEPLAY_PROBE_INSPECTION_INVALID\"); } };",
-    "const screenshot = async () => { const response = await call(\"Page.captureScreenshot\", { format: \"jpeg\", quality: 62, fromSurface: true, captureBeyondViewport: false }); const data = response?.result?.data; if (typeof data !== \"string\" || data.length > 2400000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null; return { type: \"browser_screenshot\", mediaType: \"image/jpeg\", data }; };",
+    "const screenshot = async () => { const response = await call(\"Page.captureScreenshot\", { format: \"jpeg\", quality: 62, fromSurface: true, captureBeyondViewport: false }); const data = response?.result?.data; if (typeof data !== \"string\" || data.length > 1200000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null; return { type: \"browser_screenshot\", mediaType: \"image/jpeg\", data }; };",
     "const actions = " + JSON.stringify(actions) + "; const initialInspection = await waitForArtifactReady(); assertArtifactLocation(initialInspection); const initialScreenshot = await screenshot(); const actionTrace = [];",
     "for (let index = 0; index < actions.length; index++) { const action = actions[index]; const beforeAction = await inspect(); assertArtifactLocation(beforeAction); if (action.type === \"wait\") { await delay(action.durationMs); actionTrace.push({ index, type: \"wait\", durationMs: action.durationMs, executed: true }); continue; }",
     "const key = action.key === \"Space\" ? \" \" : action.key;",
@@ -98,7 +98,7 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
     return { schema: "nyaninja/artifact-gameplay-observation/v1", status: "not_run", verification: "not_run", artifactDigest: validDigest ? artifactDigest : null, reason: result?.error ? String(result.error).slice(0, 180) : "GAMEPLAY_PROBE_EVIDENCE_UNAVAILABLE", inspectedAt };
   }
   const screenshotDigest = screenshot => {
-    if (screenshot?.type !== "browser_screenshot" || screenshot.mediaType !== "image/jpeg" || typeof screenshot.data !== "string" || screenshot.data.length > 2400000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) return null;
+    if (screenshot?.type !== "browser_screenshot" || screenshot.mediaType !== "image/jpeg" || typeof screenshot.data !== "string" || screenshot.data.length > 1200000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) return null;
     return createHash("sha256").update(Buffer.from(screenshot.data, "base64")).digest("hex");
   };
   const initialScreenshotSha256 = screenshotDigest(raw.initialScreenshot);
@@ -106,15 +106,19 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const initial = raw.initialInspection, final = raw.finalInspection;
   const errors = [...(Array.isArray(final.pageErrors) ? final.pageErrors : []), ...(Array.isArray(final.consoleErrors) ? final.consoleErrors : []), ...(Array.isArray(final.resourceErrors) ? final.resourceErrors : []), ...(Array.isArray(final.failedImages) ? final.failedImages : [])].slice(0, 30);
   const actionsExecuted = raw.actionTrace.filter(action => action?.executed === true).length;
+  const inputsExecuted = raw.actionTrace.filter(action => action?.type === "press" && action?.executed === true).length;
+  const evidenceComplete = inputsExecuted > 0 && Boolean(initialScreenshotSha256 && finalScreenshotSha256);
+  const status = errors.length ? "failed" : evidenceComplete ? "observed" : "not_run";
   return {
     schema: "nyaninja/artifact-gameplay-observation/v1",
-    status: errors.length ? "failed" : "observed",
+    status,
+    ...(!errors.length && !evidenceComplete ? { reason: "GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE" } : {}),
     verification: "not_run",
     scope: "bounded-browser-input-observation-not-gameplay-contract-proof",
     artifactDigest, inspectedAt,
     initial: { title: String(initial.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(initial.canvasCount) ? initial.canvasCount : 0, canvases: Array.isArray(initial.canvases) ? initial.canvases.slice(0, 8) : [], bodyText: String(initial.bodyText ?? "").slice(0, 1200), screenshotSha256: initialScreenshotSha256 },
     final: { title: String(final.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(final.canvasCount) ? final.canvasCount : 0, canvases: Array.isArray(final.canvases) ? final.canvases.slice(0, 8) : [], bodyText: String(final.bodyText ?? "").slice(0, 1200), screenshotSha256: finalScreenshotSha256 },
-    actionTrace: raw.actionTrace.slice(0, 20), actionsExecuted,
+    actionTrace: raw.actionTrace.slice(0, 20), actionsExecuted, inputsExecuted,
     visualFrameChanged: Boolean(initialScreenshotSha256 && finalScreenshotSha256 && initialScreenshotSha256 !== finalScreenshotSha256),
     screenshotCaptured: Boolean(initialScreenshotSha256 && finalScreenshotSha256), errors
   };
