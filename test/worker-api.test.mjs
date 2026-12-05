@@ -1868,6 +1868,17 @@ test('R2 binary assets are integrity-checked and serialized for isolated executi
   assert.deepEqual(result, [{ path: asset.path, sha256, contentBase64: Buffer.from(bytes).toString('base64') }]);
 });
 
+test('R2 binary asset hydration refuses project payloads above the execution transfer budget', async () => {
+  const projectId = 'a'.repeat(32);
+  let fetched = false;
+  const coordinator = { async listProjectAssets() {
+    return [{ path: 'public/assets/oversized.png', objectKey: 'oversized', sha256: '0'.repeat(64), size: 8 * 1024 * 1024 + 1 }];
+  }};
+  const bucket = { async get() { fetched = true; throw new Error('must not fetch oversized object'); } };
+  await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId), /PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED/);
+  assert.equal(fetched, false);
+});
+
 test('R2 binary asset hydration fails closed when the stored object hash does not match metadata', async () => {
   const bytes = new Uint8Array([1,2,3,4]);
   const projectId = 'a'.repeat(32);
