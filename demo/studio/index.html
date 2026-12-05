@@ -1339,7 +1339,7 @@ function setGameLibraryOpen(open){
  if(open){setMissionLibraryOpen(false);loadGameLibrary();}
 }
 function startSavedGame(game){
- if(!game||game.playable!==true||!Number.isSafeInteger(game.revision)||game.revision<1)return;
+ if(!game||game.launchable!==true||!Number.isSafeInteger(game.revision)||game.revision<1)return;
  setGameLibraryOpen(false);setStudioMenu(false);setRoom("game");
  $("#projectPreview").classList.add("active");
  showProjectPreview(game.revision);
