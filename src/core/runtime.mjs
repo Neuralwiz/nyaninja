@@ -34,7 +34,7 @@ export function createNyaNinjaRuntime({
     const pendingJournalWrites = [];
     let journalWriteError = null;
     const onEvent = event => {
-      const type = typeof event?.type === 'string' && /^mission\\.[a-z_]{1,80}$/.test(event.type)
+      const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
       for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds']) {
