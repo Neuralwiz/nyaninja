@@ -2936,6 +2936,43 @@ export async function handleRepairControlRequest(request, env) {
     if (parts.length >= 5 && parts[3] === 'preview-file' && request.method === 'GET') return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
 
 
+    if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      try {
+        const snapshot = await access.project.getWorkspaceSnapshot();
+        const entry = Array.isArray(snapshot?.files)
+          ? snapshot.files.find(file => file?.path === 'index.html' && file.deleted !== true)
+          : null;
+        if (!entry) return response(200, {
+          ok: true, games: [], workspaceRevision: snapshot?.revision ?? 0
+        });
+        const html = await readCompleteWorkspaceText(access.project, 'index.html');
+        if (typeof html !== 'string') return response(200, {
+          ok: true, games: [], workspaceRevision: snapshot?.revision ?? 0
+        });
+        const titleMatch = /<title(?:\\s[^>]*)?>([\\s\\S]*?)<\\/title>/i.exec(html);
+        const title = titleMatch
+          ? titleMatch[1].replace(/<[^>]*>/g, ' ').replace(/&(?:amp|lt|gt|quot|#39);/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 100)
+          : '';
+        return response(200, {
+          ok: true,
+          workspaceRevision: snapshot.revision,
+          games: [{
+            gameId: 'current-workspace',
+            title: title || 'Namnlöst spel',
+            entrypoint: 'index.html',
+            revision: snapshot.revision,
+            updatedAt: entry.updatedAt ?? null,
+            fileCount: Number.isSafeInteger(snapshot.fileCount) ? snapshot.fileCount : snapshot.files.length,
+            playable: Number.isSafeInteger(snapshot.revision) && snapshot.revision > 0
+          }]
+        });
+      } catch {
+        return response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
+      }
+    }
+
     if (parts.length === 4 && parts[3] === 'missions' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
