@@ -86,6 +86,19 @@ test("Chat stays screenshot-capable without a dedicated screenshot button", () =
 });
 
 
+test("Studio exposes an owner-scoped My Games shelf with a real preview launch and exit", () => {
+  assert.match(html, /id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"/);
+  assert.match(html, /id="gameLibrary" hidden/);
+  assert.match(html, /\/games/);
+  assert.match(html, /function loadGameLibrary/);
+  assert.match(html, /function startSavedGame/);
+  assert.match(html, /game\.playable===true/);
+  assert.match(html, /showProjectPreview\(game\.revision\)/);
+  assert.match(html, /id="closeProjectPreview"/);
+  assert.match(html, /function closeProjectPreview/);
+  assert.match(html, /about:blank/);
+});
+
 test("Studio exposes an owner-scoped Mission Library and an explicit new-session action", () => {
   assert.match(html, /id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"/);
   assert.match(html, /id="missionLibrary" hidden/);
