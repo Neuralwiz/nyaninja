@@ -61,7 +61,7 @@ export async function inspectGameProject({files=[],readFile}={}){
   sources.push({path:f.path,sha256:read.sha256??f.sha256??null,version:read.version??f.version??null,content,truncated:read.nextOffset!=null});
  }
  const packageFile=sources.find(f=>f.path==='package.json');let manifest={},manifestStatus='missing';
- if(packageFile){try{manifest=JSON.parse(packageFile.content);manifestStatus='parsed';}catch{manifestStatus='invalid_json';}}
+ if(packageFile){try{const parsed=JSON.parse(packageFile.content);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)){manifestStatus='invalid_shape';}else{manifest=parsed;manifestStatus='parsed';}}catch{manifestStatus='invalid_json';}}
  const joined=sources.map(f=>f.content).join('\n');
  const assets=inventory.filter(f=>EXT_ASSET.has(ext(f.path)));
  const html=sources.find(f=>f.path==='index.html'),entrypoints=[];

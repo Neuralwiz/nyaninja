@@ -21,3 +21,15 @@ test('inspection reports unknown engine honestly when no engine signals exist',a
  const f=fixture(files),r=await inspectGameProject({files:Object.keys(files).map(path=>({path})),readFile:f.readFile});
  assert.equal(r.project.engines[0].id,'unknown');assert.equal(r.project.engines[0].confidence,'low');
 });
+
+test('inspection treats valid JSON with a non-object manifest shape as invalid instead of crashing', async () => {
+ const files = { 'package.json': 'null', 'src/game.js': 'requestAnimationFrame(loop);' };
+ const f = fixture(files);
+ const result = await inspectGameProject({
+  files: Object.keys(files).map(path => ({ path })),
+  readFile: f.readFile
+ });
+ assert.equal(result.project.manifestStatus, 'invalid_shape');
+ assert.equal(result.project.name, null);
+ assert.equal(result.project.engines[0].id, 'custom-canvas');
+});
