@@ -43,16 +43,16 @@ function sourceGameObjectIds(files) {
   const ids = new Set();
   for (const file of files) {
     const code = typeof file?.content === 'string' ? file.content : '';
-    for (const match of code.matchAll(/\\b(?:const|let|var|class)\\s+([A-Za-z_$][\\w$]*)/g)) {
+    for (const match of code.matchAll(/\b(?:const|let|var|class)\s+([A-Za-z_$][\w$]*)/g)) {
       if (ID.test(match[1])) ids.add(match[1]);
     }
-    for (const match of code.matchAll(/\\b(?:gameObjectId|objectId|entityId|id)\\s*:\\s*(['"])([a-z0-9][a-z0-9._-]{1,63})\\1/g)) {
+    for (const match of code.matchAll(/\b(?:gameObjectId|objectId|entityId|id)\s*:\s*(['"])([a-z0-9][a-z0-9._-]{1,63})\1/g)) {
       if (ID.test(match[2])) ids.add(match[2]);
     }
-    for (const match of code.matchAll(/\\b(?:createGameObject|registerGameObject|addGameObject|createEntity|registerEntity|addEntity)\\s*\\(\\s*(['"])([a-z0-9][a-z0-9._-]{1,63})\\1/g)) {
+    for (const match of code.matchAll(/\b(?:createGameObject|registerGameObject|addGameObject|createEntity|registerEntity|addEntity)\s*\(\s*(['"])([a-z0-9][a-z0-9._-]{1,63})\1/g)) {
       if (ID.test(match[2])) ids.add(match[2]);
     }
-    for (const match of code.matchAll(/(?:^|[,{])\\s*([a-z0-9][a-z0-9._-]{1,63})\\s*:\\s*\\{/gm)) {
+    for (const match of code.matchAll(/(?:^|[,{])\s*([a-z0-9][a-z0-9._-]{1,63})\s*:\s*\{/gm)) {
       if (ID.test(match[1])) ids.add(match[1]);
     }
   }
