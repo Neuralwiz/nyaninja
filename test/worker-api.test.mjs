@@ -1726,11 +1726,27 @@ test('build artifact stream emits ordered build, capture, Browser Run and screen
     artifactStatus: 'captured',
     artifactPreviewStatus: 'available',
     browserStatus: 'inspected',
+    assetAuditStatus: 'verified',
     artifactDigest: 'c'.repeat(64)
   });
   assert.equal(complete[0].data.phase, 'project_build_completed');
   assert.equal(complete[0].data.tone, 'success');
   assert.equal(complete[0].data.browserStatus, 'inspected');
+  assert.equal(complete[0].data.assetAuditStatus, 'verified');
+  const incompleteAudit = buildArtifactStreamEvents({
+    type: 'build.project_build_completed', buildStatus: 'commands_passed',
+    workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
+    artifactPreviewStatus: 'available', browserStatus: 'inspected', assetAuditStatus: 'inconclusive'
+  });
+  assert.equal(incompleteAudit[0].data.tone, 'warning');
+  const reusedFailure = buildArtifactStreamEvents({
+    type: 'build.project_build_reused', status: 'failed', revision: 9
+  });
+  assert.equal(reusedFailure[0].data.tone, 'warning');
+  const buildLimit = buildArtifactStreamEvents({
+    type: 'build.project_build_limit_reached', revision: 10, attempts: 4
+  });
+  assert.equal(buildLimit[0].data.tone, 'error');
   const browser = buildArtifactStreamEvents({
     type: 'build.browser_completed',
     status: 'inspected',
