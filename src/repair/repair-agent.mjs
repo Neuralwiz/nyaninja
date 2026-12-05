@@ -111,7 +111,7 @@ export async function runRepairAgent({
   projectId = null, missionId = null, repository = null, sourceCommitSha = null, workspaceRevision = null,
   agentVersion = null, onEvent = null
 } = {}) {
-  if (typeof goal !== 'string' || !goal.trim() || !projectRoot || !Array.isArray(inspectPaths) ||
+  if (typeof goal !== 'string' || !goal.trim() || !Array.isArray(inspectPaths) ||
       !Array.isArray(workspacePaths) || !Array.isArray(writablePaths) ||
       (!projectRoot && !Array.isArray(snapshotFiles)) ||
       typeof model?.propose !== 'function' || typeof executor?.evaluate !== 'function' ||
