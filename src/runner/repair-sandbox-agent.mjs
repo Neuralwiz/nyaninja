@@ -32,10 +32,11 @@ const MAX_EVALUATOR_CASES = 2000;
 const MAX_EVALUATOR_CASE_BYTES = 1024 * 1024;
 const MAX_EVALUATION_OUTPUT_BYTES = 256 * 1024;
 const sha256 = value => createHash("sha256").update(value).digest("hex");
+const GENERATED_CANDIDATE_PATH = /(^|\\/)(?:node_modules|\\.git|\\.wrangler|\\.next|coverage|dist|build|\\.cache)(?:\\/|$)/i;
 const safeRelativePath = value => typeof value === "string" && value.length <= 512 &&
-  !value.startsWith("/") && !value.includes("\\") &&
-  value.split("/").every(part => part && part !== "." && part !== ".." && !part.startsWith(".") &&
-    !["node_modules", ".git", ".wrangler", ".next", "coverage", "dist", "build", ".cache"].includes(part));
+  !value.startsWith("/") && !value.includes("\\\\") &&
+  normalizeProjectPath(value) === value && !isSensitiveProjectPath(value) &&
+  !GENERATED_CANDIDATE_PATH.test(value);
 
 const STAGE_CANDIDATE_SCRIPT = [
   "import base64, hashlib, json, os, pathlib, sys",
