@@ -2126,7 +2126,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         },
         required: ["steps"], additionalProperties: false
       },
-      execute: async ({ steps, mechanics = ['movement','combat','collision','progression'] }) => {
+      execute: async ({ steps, mechanics }) => {
         if (!activeGameArtifact || activeGameArtifact.expiresAt <= Date.now()) {
           return { schema: "nyaninja/artifact-gameplay-observation/v1", status: "not_run", verification: "not_run", reason: "LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE" };
         }
