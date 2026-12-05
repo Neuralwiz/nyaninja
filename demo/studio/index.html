@@ -788,6 +788,20 @@ button:focus-visible, input:focus-visible {
 .game-entry-meta{color:#969096;font:8px var(--mono);letter-spacing:.08em}
 .game-entry-launch{flex:0 0 auto;padding:8px 11px;border:1px solid #d58b6860;border-radius:9px;background:#d58b6818;color:#edb18f;font:9px var(--mono);letter-spacing:.08em}
 .game-entry:hover .game-entry-launch{background:#d58b6830;border-color:#d58b68}
+
+/* Studio interaction hardening: predictable focus, safe-area spacing and touch targets. */
+:where(button,a,input,textarea,select,[tabindex]):focus-visible{outline:2px solid var(--studio-copper,#d7a080);outline-offset:3px}
+button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+.studio-rail,.mission-library-list,.chat-log{overscroll-behavior:contain}
+@media(max-width:700px){
+ .operator{bottom:9px;padding-bottom:max(10px,var(--studio-safe-bottom))}
+ .operator.mobile-collapsed{padding-bottom:max(5px,var(--studio-safe-bottom))}
+ .studio-rail button,.mission-library-close,.game-entry-launch{min-height:40px}
+}
+@media(prefers-reduced-motion:reduce){
+ .project-preview.active,.chat-message{animation:none!important}
+ .scene,.operator,.prompt-shell,.studio-rail,.studio-rail button{transition:none!important}
+}
 </style>
 </head>
 <body>
@@ -1430,9 +1444,9 @@ function startNewMission(){
  setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session redo · projektminnet följer med automatiskt.");
 }
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
-$("#gameLibraryClose").addEventListener("click",()=>setGameLibraryOpen(false));
+$("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#gameLibraryToggle").focus();});
 $("#missionLibraryToggle").addEventListener("click",()=>setMissionLibraryOpen($("#missionLibrary").hidden));
-$("#missionLibraryClose").addEventListener("click",()=>setMissionLibraryOpen(false));
+$("#missionLibraryClose").addEventListener("click",()=>{setMissionLibraryOpen(false);$("#missionLibraryToggle").focus();});
 $("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
 $("#newMissionButton").addEventListener("click",startNewMission);
 $("#commandForm").addEventListener("submit",async e=>{
@@ -1551,6 +1565,8 @@ function setStudioMenu(open){
  const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
  menu.hidden=!open;backdrop.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
  toggle.setAttribute("aria-label",open?"Stäng sidomeny":"Öppna sidomeny");
+ if(open)menu.querySelector("button:not([disabled])")?.focus();
+ else toggle.focus();
 }
 $("#studioMenuToggle").addEventListener("click",()=>setStudioMenu($("#studioRail").hidden));
 $("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
@@ -1559,12 +1575,19 @@ $("#studioRail").addEventListener("click",e=>{
  if(b){setRoom(b.dataset.room);setStudioMenu(false);return;}
  if(e.target.closest("#gameLibraryToggle,#missionLibraryToggle,#newMissionButton"))setStudioMenu(false);
 });
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#studioRail").hidden)setStudioMenu(false)});
 document.querySelectorAll("[data-command]").forEach(b=>b.addEventListener("click",()=>runCommand(b.dataset.command)));
 function takeControl(){docked=true;$("#operator").classList.add("docked");$("#operator").classList.remove("hidden");toast("Du har kontrollen · tryck Esc för att väcka NyaNinja");}
 function wake(){docked=false;$("#operator").classList.remove("docked","hidden");$("#commandInput").focus();}
 $("#takeover").addEventListener("click",takeControl);$("#gameRoom").addEventListener("click",e=>{if(e.target.closest("button"))return;takeControl()});
-document.addEventListener("keydown",e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();wake()}else if(e.key==="Escape"){wake()}else if(e.key==="Enter"&&docked){wake()}});
+document.addEventListener("keydown",e=>{
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();wake();return;}
+ if(e.key!=="Escape")return;
+ if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioChatToggle").focus();return;}
+ if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#gameLibraryToggle").focus();return;}
+ if(!$("#missionLibrary").hidden){setMissionLibraryOpen(false);$("#missionLibraryToggle").focus();return;}
+ if(!$("#studioRail").hidden){setStudioMenu(false);return;}
+ if(docked)wake();
+});
 setRoom("game");
 void restoreChatSession();
 </script>
