@@ -108,6 +108,20 @@ test("Studio Escape handling closes the topmost surface before waking the Operat
   assert.doesNotMatch(html, /else if\(e\.key==="Enter"&&docked\)/);
 });
 
+test("Studio menu actions transfer focus into the opened surface", () => {
+  assert.match(html, /if\(action\.id==="gameLibraryToggle"\)\$\("#gameLibraryClose"\)\.focus\(\)/);
+  assert.match(html, /else if\(action\.id==="missionLibraryToggle"\)\$\("#missionLibrarySearch"\)\.focus\(\)/);
+  assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\);\$\("#commandInput"\)\.focus\(\)/);
+  assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\);\$\("#studioMenuToggle"\)\.focus\(\)/);
+  assert.match(html, /if\(!\$\("#missionLibrary"\)\.hidden\)\{setMissionLibraryOpen\(false\);\$\("#studioMenuToggle"\)\.focus\(\)/);
+});
+
+test("Studio exposes its command input and header status with correct semantics", () => {
+  assert.match(html, /id="commandInput" type="text" aria-label="Beskriv vad du vill bygga, ändra eller undersöka"/);
+  assert.match(html, /id="headerOperatorState" role="status" aria-live="polite"/);
+  assert.doesNotMatch(html, /<button[^>]*id="headerOperatorState"/);
+});
+
 test("Studio restores menu focus and accounts for mobile safe-area insets", () => {
   assert.ok(html.includes('menu.querySelector("button:not([disabled])")?.focus()'));
   assert.match(html, /\.operator\{bottom:9px;padding-bottom:max\(10px,var\(--studio-safe-bottom\)\)\}/);
