@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createDurableObjectProjectAssetStore, PROJECT_ASSET_MAX_BYTES } from '../src/core/durable-object-project-asset-store.mjs';
+
+function fakeStorage() {
+  let rows = new Map();
+  const kv = {
+    get(key) { const value=rows.get(key); return value===undefined?undefined:structuredClone(value); },
+    put(key,value) { rows.set(key,structuredClone(value)); },
+    list({prefix='' }={}) { return [...rows.entries()].filter(([k])=>k.startsWith(prefix)).map(([k,v])=>[k,structuredClone(v)])[Symbol.iterator](); }
+  };
+  return { kv, transactionSync(fn) { const before=new Map([...rows].map(([k,v])=>[k,structuredClone(v)])); try{return fn();}catch(e){rows=before;throw e;} } };
+}
+function fakeBucket() {
+  const objects = new Map();
+  return {
+    objects,
+    async head(key) { const row=objects.get(key); return row?{size:row.bytes.length,customMetadata:row.customMetadata}:null; },
+    async put(key,bytes,options) { objects.set(key,{bytes:new Uint8Array(bytes),customMetadata:options.customMetadata,httpMetadata:options.httpMetadata}); },
+    async get(key) { const row=objects.get(key); return row?{body:new Blob([row.bytes]).stream(),size:row.bytes.length,customMetadata:row.customMetadata,httpMetadata:row.httpMetadata}:null; }
+  };
+}
+const png = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0]);
+const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+function makeStore(storage=fakeStorage(),bucket=fakeBucket()) {
+  return {store:createDurableObjectProjectAssetStore({storage,bucket,projectId:'a'.repeat(32)}),storage,bucket};
+}
+
+test('stores binary image bytes in R2 and metadata in the project store', async () => {
+  const {store,bucket}=makeStore();
+  const row=await store.putAsset({assetId:'iron-warden',kind:'character',role:'Main hero portrait',path:'public/assets/iron-warden.png',contentType:'image/png',bytes:png});
+  assert.equal(row.sha256,hash(png));
+  assert.equal(row.size,png.byteLength);
+  assert.equal(row.version,1);
+  assert.equal(bucket.objects.size,1);
+  assert.equal((await store.getAsset({assetId:'iron-warden'})).objectKey,row.objectKey);
+  assert.equal((await store.getAssetByPath({path:'public/assets/iron-warden.png'})).assetId,'iron-warden');
+  assert.equal((await store.listAssets()).length,1);
+});
+
+test('requires compare-and-swap when replacing an asset and preserves prior object bytes', async () => {
+  const {store,bucket}=makeStore();
+  const first=await store.putAsset({assetId:'iron-warden',kind:'character',role:'Hero',path:'public/assets/iron-warden.png',contentType:'image/png',bytes:png});
+  const replacement=new Uint8Array([...png,1,2,3]);
+  await assert.rejects(()=>store.putAsset({assetId:'iron-warden',kind:'character',role:'Hero',path:'public/assets/iron-warden.png',contentType:'image/png',bytes:replacement}),/PROJECT_ASSET_CONCURRENT_MODIFICATION/);
+  const next=await store.putAsset({assetId:'iron-warden',kind:'character',role:'Hero',path:'public/assets/iron-warden.png',contentType:'image/png',bytes:replacement,expectedSha256:first.sha256});
+  assert.equal(next.version,2);
+  assert.equal(bucket.objects.size,2);
+  assert.equal((await store.getAsset({assetId:'iron-warden'})).sha256,next.sha256);
+});
+
+test('rejects MIME spoofing, unsafe paths and unsupported binary formats', async () => {
+  const {store}=makeStore();
+  await assert.rejects(()=>store.putAsset({assetId:'fake-image',kind:'prop',role:'Fake',path:'public/assets/fake.png',contentType:'image/png',bytes:new Uint8Array([1,2,3])}),/PROJECT_ASSET_CONTENT_SIGNATURE_INVALID/);
+  await assert.rejects(()=>store.putAsset({assetId:'path-escape',kind:'prop',role:'Escape',path:'public/assets/../secret.png',contentType:'image/png',bytes:png}),/PROJECT_ASSET_PATH_INVALID/);
+  await assert.rejects(()=>store.putAsset({assetId:'svg',kind:'prop',role:'Unsupported',path:'public/assets/inline.svg',contentType:'image/svg+xml',bytes:png}),/PROJECT_ASSET_CONTENT_TYPE_UNSUPPORTED/);
+});
+
+test('rejects path collisions and corrupt content-addressed R2 objects', async () => {
+  const {store,bucket}=makeStore();
+  await store.putAsset({assetId:'hero',kind:'character',role:'Hero',path:'public/assets/shared.png',contentType:'image/png',bytes:png});
+  await assert.rejects(()=>store.putAsset({assetId:'enemy',kind:'enemy',role:'Enemy',path:'public/assets/shared.png',contentType:'image/png',bytes:png}),/PROJECT_ASSET_PATH_ALREADY_CLAIMED/);
+  const digest=hash(png),key='projects/'+'a'.repeat(32)+'/assets/'+digest;
+  bucket.objects.set(key,{bytes:png,customMetadata:{sha256:'0'.repeat(64),projectId:'a'.repeat(32)}});
+  await assert.rejects(()=>store.putAsset({assetId:'other',kind:'prop',role:'Other',path:'public/assets/other.png',contentType:'image/png',bytes:png}),/PROJECT_ASSET_OBJECT_INTEGRITY_CONFLICT/);
+});
+
+test('rejects objects exceeding the hard byte limit before storage', async () => {
+  const {store,bucket}=makeStore();
+  const huge=new Uint8Array(PROJECT_ASSET_MAX_BYTES+1);
+  await assert.rejects(()=>store.putAsset({assetId:'huge',kind:'prop',role:'Huge',path:'public/assets/huge.png',contentType:'image/png',bytes:huge}),/PROJECT_ASSET_SIZE_INVALID/);
+  assert.equal(bucket.objects.size,0);
+});

@@ -48,3 +48,16 @@ The Operator exposes the read-only \`game_validate_assets\` tool for owned durab
 The manifest is project data, not a second registry. The normal project workspace remains authoritative, so writes continue to use its existing compare-and-swap hashes, version history and project revision. Assets under \`public/assets/\` are included in the ordinary project build output when the project's build system copies public files.
 
 This is deliberately a narrow first production slice. It does not generate imagery by itself, assess artistic quality, guarantee that the game references each asset, verify animation timing in a browser, or ingest PNG, WebP, audio, GLB or other binary files. Those require a real generation/import provider and a binary asset storage contract; they must not be simulated with base64 text files or reported as complete.
+
+
+## Private binary asset storage (R2 vertical slice)
+
+Binary media must not be encoded into the SQLite text workspace. The optional \`GAME_ASSETS\` R2 binding stores immutable bytes under a project-scoped, SHA-256-addressed object key. The existing per-project \`RepairCoordinator\` SQLite store remains authoritative for ownership, stable asset IDs, path claims, roles, versions, content types, sizes and CAS updates. The metadata index is a storage index, not a second art-direction registry.
+
+The binary asset store accepts signature-checked PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2 files, each up to 24 MiB, with a 512 MiB per-project indexed-byte quota. It rejects MIME spoofing, unsafe paths, path collisions, stale replacements and corrupt objects. Old content-addressed objects are retained when an asset is replaced; no destructive garbage collection is performed.
+
+When the binding exists, the Operator exposes \`game_asset_list\` and \`game_asset_upload\`. Owner-authenticated HTTP endpoints provide list/upload/download, and the private preview-file route can serve registered files under \`public/assets/\` without making the bucket public. Games should reference these paths relatively (for example \`assets/hero.png\`) in the preview.
+
+**Deployment prerequisite:** R2 must first be enabled for the Cloudflare account and a bucket created. Then add the \`GAME_ASSETS\` R2 binding to \`wrangler.jsonc\` and to the Worker environment allowlist. The repository intentionally does not point at a guessed or nonexistent bucket. If the binding is absent, binary upload and delivery remain unavailable and return an explicit configuration status.
+
+**Remaining integration boundary:** this slice stores, versions and serves binary assets in the live project preview. It does not yet hydrate R2 objects into the isolated Linux build snapshot or signed production build artifact, nor does it call an image-generation provider. Those are the next required steps before claiming end-to-end binary Asset Studio production.

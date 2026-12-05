@@ -8,6 +8,7 @@ import { createDurableObjectOwnerPermitStore } from '../core/durable-object-owne
 import { createDurableObjectMissionTaskStore } from '../core/mission-task-scheduler.mjs';
 import { createDurableObjectMissionRunLeaseStore } from '../core/durable-object-mission-run-lease-store.mjs';
 import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
+import { createDurableObjectProjectAssetStore } from '../core/durable-object-project-asset-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
 
@@ -43,6 +44,8 @@ export class RepairCoordinator extends DurableObject {
     });
     this.ownerPermitStore = createDurableObjectOwnerPermitStore({ storage: ctx.storage, prefix: 'nyaninja:owner-permits:' });
     this.projectWorkspaceStore = createDurableObjectProjectWorkspaceStore({ storage: ctx.storage, prefix: 'nyaninja:workspace:' });
+    this.storage = ctx.storage;
+    this.assetBucket = env.GAME_ASSETS;
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
@@ -88,6 +91,14 @@ export class RepairCoordinator extends DurableObject {
   getMission(query) { return this.missionStore.getMission(query); }
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
   listRecentMissions(query) { return this.missionStore.listRecentMissions(query); }
+
+  projectAssetStoreFor(projectId) {
+    return createDurableObjectProjectAssetStore({ storage: this.storage, bucket: this.assetBucket, projectId });
+  }
+  listProjectAssets({ projectId } = {}) { return this.projectAssetStoreFor(projectId).listAssets(); }
+  getProjectAsset({ projectId, assetId } = {}) { return this.projectAssetStoreFor(projectId).getAsset({ assetId }); }
+  getProjectAssetByPath({ projectId, path } = {}) { return this.projectAssetStoreFor(projectId).getAssetByPath({ path }); }
+  putProjectAsset(input) { return this.projectAssetStoreFor(input?.projectId).putAsset(input); }
 
   listWorkspaceFiles() { return this.projectWorkspaceStore.listFiles(); }
   readWorkspaceFile(input) { return this.projectWorkspaceStore.readFile(input); }

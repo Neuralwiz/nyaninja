@@ -1,4 +1,5 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -2285,6 +2286,49 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         readFile: input => projectCoordinator.readWorkspaceFile(input)
       })
     });
+    if (typeof env.GAME_ASSETS?.put === 'function') {
+      registry.register({
+        name: 'game_asset_list',
+        description: 'List this owned project’s binary game assets stored in Cloudflare R2, including stable IDs, public paths, formats, content hashes, roles and versions.',
+        risk: 'read', version: '1.0.0',
+        capabilities: ["workspace.read"], effects: ["workspace.read"],
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: async () => projectCoordinator.listProjectAssets({ projectId })
+      });
+      registry.register({
+        name: 'game_asset_upload',
+        description: 'Upload a real binary game asset to the project’s private Cloudflare R2 asset store. Accepts PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2. Requires exact MIME magic bytes, a safe public/assets path and CAS expectedSha256 (null only for a new ID). This stores and versions the asset; it does not itself generate artwork or prove that a build includes it.',
+        risk: 'write', version: '1.0.0',
+        capabilities: ["workspace.write"], effects: ["workspace.write"],
+        inputSchema: {
+          type: 'object',
+          properties: {
+            assetId: { type: 'string', minLength: 2, maxLength: 64 },
+            kind: { type: 'string', enum: ['character','enemy','environment','tileset','prop','vfx','ui','portrait','icon','background','audio','model','font','video'] },
+            role: { type: 'string', minLength: 1, maxLength: 180 },
+            path: { type: 'string', minLength: 1, maxLength: 220 },
+            contentType: { type: 'string', enum: ['image/png','image/jpeg','image/webp','image/avif','model/gltf-binary','audio/mpeg','audio/ogg','audio/wav','video/mp4','font/woff2'] },
+            contentBase64: { type: 'string', minLength: 1, maxLength: 11200000 },
+            expectedSha256: { type: ['string','null'] }
+          },
+          required: ['assetId','kind','role','path','contentType','contentBase64','expectedSha256'],
+          additionalProperties: false
+        },
+        execute: async ({ assetId, kind, role, path, contentType, contentBase64, expectedSha256 }) => {
+          if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(contentBase64)) throw new Error('PROJECT_ASSET_BASE64_INVALID');
+          const bytes = Buffer.from(contentBase64, 'base64');
+          if (!bytes.length || bytes.byteLength > 8 * 1024 * 1024 || bytes.toString('base64') !== contentBase64) {
+            throw new Error('PROJECT_ASSET_SIZE_OR_ENCODING_INVALID');
+          }
+          emit({ type: 'workspace.asset_upload_started', assetId, path, size: bytes.byteLength });
+          const result = await projectCoordinator.putProjectAsset({
+            projectId, assetId, kind, role, path, contentType, bytes: new Uint8Array(bytes), expectedSha256
+          });
+          emit({ type: 'workspace.asset_upload_completed', assetId, path, sha256: result.sha256, version: result.version });
+          return result;
+        }
+      });
+    }
     registry.register({
       name: 'workspace_list_files',
       description: 'List files in the current persistent project workspace. Use before editing to understand the existing project.',
@@ -3080,7 +3124,24 @@ async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
   if (access.response) return access.response;
   const project = access.project;
   const content = await readCompleteWorkspaceText(project, filePath);
-  if (content == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_FILE_NOT_FOUND' });
+  if (content == null) {
+    const assetPath = filePath.startsWith('assets/') ? 'public/' + filePath : filePath;
+    if (!assetPath.startsWith('public/assets/')) return response(404, { ok: false, error: 'PROJECT_PREVIEW_FILE_NOT_FOUND' });
+    if (typeof env.GAME_ASSETS?.get !== 'function') return response(503, { ok: false, error: 'PROJECT_ASSET_BUCKET_NOT_CONFIGURED' });
+    try {
+      const asset = await project.getProjectAssetByPath({ projectId, path: assetPath });
+      if (!asset) return response(404, { ok: false, error: 'PROJECT_PREVIEW_FILE_NOT_FOUND' });
+      const object = await env.GAME_ASSETS.get(asset.objectKey);
+      if (!object || object.size !== asset.size || object.customMetadata?.sha256 !== asset.sha256 ||
+          object.customMetadata?.projectId !== projectId) return response(503, { ok: false, error: 'PROJECT_ASSET_OBJECT_INTEGRITY_FAILED' });
+      return new Response(object.body, { status: 200, headers: {
+        'content-type': asset.contentType, 'content-length': String(asset.size),
+        'cache-control': 'private, no-store', 'etag': '"' + asset.sha256 + '"',
+        'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin',
+        'referrer-policy': 'no-referrer'
+      }});
+    } catch { return response(503, { ok: false, error: 'PROJECT_ASSET_READ_FAILED' }); }
+  }
   const extension = filePath.split('.').pop()?.toLowerCase() ?? 'txt';
   const contentType = PREVIEW_MIME[extension] ?? 'application/octet-stream';
   if (contentType === 'application/octet-stream') return response(415, { ok: false, error: 'PROJECT_PREVIEW_FILE_TYPE_UNSUPPORTED' });
@@ -3678,6 +3739,7 @@ export function publicRepairControlEnvironment(env) {
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
     NYANINJA_EXECUTION: env.NYANINJA_EXECUTION,
     NYANINJA_REPAIR_SANDBOX: env.NYANINJA_REPAIR_SANDBOX,
+    GAME_ASSETS: env.GAME_ASSETS,
     CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     XAI_API_KEY: env.XAI_API_KEY,
     RECEIPT_SIGNING_KEY_CONFIGURED: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY)
