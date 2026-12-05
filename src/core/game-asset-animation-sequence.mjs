@@ -73,6 +73,7 @@ export function buildGameAssetAnimationSequence({ assets, fps = 8, loop = true, 
         asset.sha256 !== asset.expectedSha256 ||
         typeof asset.path !== 'string' || !asset.path.startsWith('public/assets/') ||
         !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(asset.path) ||
+        asset.path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
         !['image/png','image/jpeg','image/webp'].includes(asset.contentType) ||
         !asset.dimensions || !Number.isSafeInteger(asset.dimensions.width) || !Number.isSafeInteger(asset.dimensions.height)) {
       fail('GAME_ASSET_SEQUENCE_FRAME_INVALID');
