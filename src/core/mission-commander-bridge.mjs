@@ -3,6 +3,39 @@ import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
 
+/** Commit a model-authored plan through the project's authoritative DO compiler. */
+export async function commitCommanderMissionPlan({
+  coordinator, projectId, missionId, plan, runId, actorId = 'studio-chat'
+} = {}) {
+  if (typeof coordinator?.appendMissionEvent !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
+  if (typeof projectId !== 'string' || !projectId.trim() ||
+      typeof missionId !== 'string' || !missionId.trim() ||
+      typeof runId !== 'string' || !runId.trim()) fail('COMMANDER_MISSION_IDENTITY_REQUIRED');
+  if (!isRecord(plan) || plan.projectId !== projectId || plan.missionId !== missionId) {
+    fail('COMMANDER_PLAN_IDENTITY_MISMATCH');
+  }
+  const committed = await coordinator.appendMissionEvent({
+    projectId, missionId, type: 'mission.plan_committed',
+    actor: { kind: 'operator', id: actorId },
+    correlationId: missionId, causationId: runId,
+    idempotencyKey: 'chat-plan:' + runId,
+    payload: { plan }
+  });
+  const mission = committed?.mission;
+  if (!isRecord(mission) || !isRecord(mission.compiledPlan) ||
+      typeof mission.planDigest !== 'string' ||
+      mission.compiledPlan.planDigest !== mission.planDigest) {
+    fail('COMMANDER_PLAN_COMMIT_NOT_CONFIRMED');
+  }
+  return {
+    created: committed.created === true,
+    missionId, projectId,
+    planDigest: mission.planDigest,
+    taskCount: mission.compiledPlan.tasks.length,
+    state: mission.state
+  };
+}
+
 /**
  * Execute only the immutable plan already committed to the project Durable Object.
  * This is orchestration glue for the existing runtime, task store and dispatcher;
