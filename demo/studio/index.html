@@ -934,7 +934,7 @@ function setPreviewState(label,tone="working"){const state=$("#previewState");st
 function setOperatorState(label,tone="working"){
  const state=$("#operatorState");if(!state)return;
  state.dataset.tone=["success","warning","error"].includes(tone)?tone:"working";
- const text=String(label||"READY").replace(/\s+/g," ").slice(0,64).toUpperCase();
+ const text=String(label||"REDO").replace(/\s+/g," ").slice(0,64).toUpperCase();
  if(state.lastChild)state.lastChild.textContent=" "+text;
  const header=$("#headerOperatorState");if(header){header.dataset.tone=state.dataset.tone;header.querySelector("span").textContent=text;}
 }
@@ -1013,7 +1013,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
 const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
-let activeMissionId=(()=>{try{const prior=localStorage.getItem(missionStorageKey);if(prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior))return prior;}catch{}const id=crypto.randomUUID?crypto.randomUUID():[...crypto.getRandomValues(new Uint8Array(16))].map(value=>value.toString(16).padStart(2,"0")).join("");try{localStorage.setItem(missionStorageKey,id);}catch{}return id;})();
+let activeMissionId=(()=>{try{const prior=localStorage.getItem(missionStorageKey);if(prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior))return prior;}catch{}return null;})();
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 function setRoom(next){if(!rooms.includes(next))return;room=next;$("#gameRoom").style.display=next==="game"?"block":"none";rooms.filter(r=>r!=="game").forEach(r=>$("#"+r+"Room").classList.toggle("active",r===next));$("#studioRail").querySelectorAll("button").forEach(b=>{const active=b.dataset.room===next;b.classList.toggle("active",active);if(active)b.setAttribute("aria-current","page");else b.removeAttribute("aria-current");});$("#whisper").textContent="ASHEN KINGDOM / "+next.toUpperCase()+" ROOM · MISSION #042";if(next==="game")$("#operator").classList.remove("hidden");else $("#operator").classList.remove("hidden");}
 function runCommand(raw){const q=raw.toLowerCase();if(/reality|x.?ray|hitbox|collision|stuck|why.*miss|evidence|tick/.test(q)){setRoom("reality");toast("Reality Inspector focused · demo evidence only");}else if(/diff|code|changed|patch/.test(q)){setRoom("code");toast("Code Inspector opened · illustrative diff");}else if(/world|asset|environment|level/.test(q)){setRoom("world");toast("World Studio opened · concept preview");}else if(/game|play|preview|return|boss/.test(q)){setRoom("game");toast("Fullscreen Game Room restored");}else if(/take over|myself|control/.test(q)){setRoom("game");takeControl();}else if(/mission|continue|resume/.test(q)){setRoom("game");toast("Mission #042 restored · demo session");}else{toast("Operator received: "+raw+" · demo command router");}}
@@ -1133,14 +1133,22 @@ function renderAgentActivity(assistant,payload){
 function renderTerminalOutput(assistant,payload){
  const stdout=typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"";
  const stderr=typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"";
- const details=document.createElement("details");details.className="terminal-output";
+ let details=assistant._terminalOutput;
+ if(!details){
+  details=document.createElement("details");details.className="terminal-output";details.dataset.tone="success";
+  const summary=document.createElement("summary");summary.textContent="Tekniska körloggar · visa detaljer";
+  details.append(summary);assistant._terminalOutput=details;
+  const feed=ensureAgentActivityFeed(assistant);
+  if(feed?._activityFeed)feed._activityFeed.append(details);else assistant.append(details);
+ }
  details.dataset.tone=payload?.exitCode===0?"success":"error";
- const summary=document.createElement("summary");
- summary.textContent="LINUX · "+String(payload?.cwd||"/workspace").slice(0,100)+" · EXIT "+String(payload?.exitCode??"?");
+ const summary=details.querySelector("summary");
+ const count=details.querySelectorAll("pre").length+1;
+ summary.textContent="Tekniska körloggar · "+count+" kommandon · "+(payload?.exitCode===0?"utan felkod":"med fel");
  const output=document.createElement("pre");
- output.textContent=(stdout||"(no stdout)")+(stderr?"\n\n[stderr]\n"+stderr:"")+
-   (payload?.outputTruncated?"\n\n[output truncated]":"");
- details.append(summary,output);assistant.append(details);
+ output.textContent=(stdout||"(ingen utdata)")+(stderr?"\\n\\nFelutdata:\\n"+stderr:"")+
+  (payload?.outputTruncated?"\\n\\nUtdata förkortad":"");
+ details.append(output);
  $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
 function renderAgentScreenshot(assistant,payload){
@@ -1212,8 +1220,8 @@ function chatHttpFailureCopy(code){
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,onDelta,onStatus,onActivity,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
- const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId,clientMessageId:clientMessageId||crypto.randomUUID()})});
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,onDelta,onStatus,onActivity,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
+ const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}const code=detail.error||"CHAT_REQUEST_FAILED";throw new Error(detail.message||chatHttpFailureCopy(code));}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=0;
@@ -1300,11 +1308,25 @@ function renderOwnerApproval(assistant,payload){
 }
 
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
- setOperatorState("READY","ready");
- if(typeof meta.answer==="string")body.textContent=meta.answer;
- const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
+ if(typeof meta.answer==="string")body.textContent=normalizeChatSpacing(meta.answer);
+ const outcome=meta.projectOutcome||null;
+ const outcomeFailed=outcome?.status==="failed";
+ const outcomeIncomplete=["incomplete","not_run"].includes(outcome?.status);
+ const terminalTone=outcomeFailed||meta.status==="failed"||meta.status==="blocked"||meta.status==="cancelled"?"error"
+  :outcomeIncomplete||meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning"
+  :meta.status==="completed"?"success":"error";
+ const operatorLabel=outcomeFailed?"SPELET MISSLYCKADES":outcomeIncomplete?"INTE VERIFIERAT"
+  :meta.status==="cancelled"?"AVBRUTET":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE"
+  :meta.status==="completed_with_caveat"?"KLART MED FÖRBEHÅLL":meta.status==="completed"?"KLAR":"MISSLYCKADES";
+ setOperatorState(operatorLabel,terminalTone);
  assistant._status.dataset.tone=terminalTone;
- assistant._status.textContent=recovered&&meta.status==="completed"?"ÅTERSTÄLLD · SVAR KLART":meta.status==="completed"?"SVAR KLART":meta.status==="completed_with_caveat"?"SVAR MED FÖRBEHÅLL":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET":meta.status==="blocked"?"STOPPAT · POLICY":"KÖRNINGEN MISSLYCKADES";
+ assistant._status.textContent=outcomeFailed?"SPELET MISSLYCKADES · BYGGET ELLER LEVERANSEN FELLERADE"
+  :outcomeIncomplete?"SPELET ÄR INTE VERIFIERAT · FÖRHANDSVISNING ÄR INTE SPELBEVIS"
+  :recovered&&meta.status==="completed"?"ÅTERSTÄLLT · KLART"
+  :meta.status==="completed"?"KLART":meta.status==="completed_with_caveat"?"KLART MED FÖRBEHÅLL"
+  :meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET"
+  :meta.status==="blocked"?"STOPPAT · POLICY":"MISSLYCKADES";
+ completeRunProgress(meta);
  for(const button of assistant._pendingApprovalButtons||[])button.disabled=meta.status!=="awaiting_approval";
  assistant.querySelector(".speaker").textContent="NYANINJA · OPERATOR";
  if(Array.isArray(meta.sources)&&meta.sources.length){
@@ -1312,7 +1334,8 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
   for(const source of meta.sources){let url;try{url=new URL(source.url);}catch{continue;}if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
   assistant.append(links);
  }
- if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
+ if(outcome?.status==="passed"&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
+ else if(!outcome&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJECT FILES + JOURNAL · DURABLE":"SESSION MEMORY · NOT DURABLE";assistant.append(persistence);}
  if(assistant._activityFeed){
   const state=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
@@ -1375,6 +1398,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
 }
 let chatRestoreGeneration=0;
 async function restoreChatSession({showError=false}={}){
+ if(!activeMissionId)return false;
  const generation=++chatRestoreGeneration;
  const restoringMissionId=activeMissionId;
  try{
