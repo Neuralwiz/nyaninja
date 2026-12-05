@@ -1457,10 +1457,6 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   assert.match(code, /Runtime\.evaluate/);
   assert.match(code, /Page\.captureScreenshot/);
   assert.match(code, /unhandledrejection/);
-  assert.match(code, /waitForArtifactReady/);
-  assert.match(code, /GAMEPLAY_PROBE_DOCUMENT_NOT_READY/);
-  assert.match(code, /finally \{ await call/);
-  assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'wait', durationMs: 200 }]), /BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED/);
   assert.match(code, /canvasCount/);
   assert.throws(() => buildArtifactBrowserRunCode('javascript:alert(1)'), /BUILD_ARTIFACT_BROWSER_URL_INVALID/);
 });
@@ -1478,6 +1474,10 @@ test('gameplay probe generates only bounded allowlisted keyboard actions against
   assert.match(code, /initialScreenshot/);
   assert.match(code, /finalScreenshot/);
   assert.match(code, /unhandledrejection/);
+  assert.match(code, /waitForArtifactReady/);
+  assert.match(code, /GAMEPLAY_PROBE_DOCUMENT_NOT_READY/);
+  assert.match(code, /finally \{ await call/);
+  assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'wait', durationMs: 200 }]), /BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED/);
   assert.throws(() => buildArtifactGameplayProbeCode('javascript:alert(1)', [{ type: 'wait' }]), /BUILD_GAMEPLAY_PROBE_URL_INVALID/);
   assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'press', key: 'KeyP' }]), /BUILD_GAMEPLAY_PROBE_STEP_INVALID/);
   assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'press', key: 'Space', durationMs: 5000 }]), /BUILD_GAMEPLAY_PROBE_DURATION_INVALID/);
