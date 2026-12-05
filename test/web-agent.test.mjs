@@ -144,3 +144,15 @@ test('agent loop pauses before an approval-gated action and re-executes identica
   assert.equal(clicks, 0);
   assert.equal(result.status, 'awaiting_approval');
 });
+
+test('page programs read both bare and { result }-enveloped CDP responses from Browser Run', async () => {
+  const snapshotValue = { url: 'https://x.example/', title: 'T', readyState: 'complete', nodes: [], totalNodes: 0, text: '' };
+  for (const wrap of [value => value, value => ({ result: value })]) {
+    const browser = { cdp: async ({ method }) => method === 'Page.captureScreenshot'
+      ? wrap({ data: 'QUJD' })
+      : wrap({ result: { type: 'object', value: snapshotValue } }) };
+    const out = await new Function('browser', 'return (' + buildSnapshotProgram() + ')()')(browser);
+    assert.equal(out.nyaninja.snapshot.url, 'https://x.example/');
+    assert.equal(out.data, 'QUJD');
+  }
+});

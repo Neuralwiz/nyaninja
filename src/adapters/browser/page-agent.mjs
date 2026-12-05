@@ -161,8 +161,9 @@ const PRELUDE = `
   const page = async (op, arg = {}) => {
     const response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', timeoutMs: 15000,
       params: { expression: '(' + PAGE + ')(' + JSON.stringify(op) + ',' + JSON.stringify(arg) + ')', returnByValue: true, awaitPromise: true } });
-    if (response?.exceptionDetails) throw new Error('PAGE_SCRIPT_FAILED');
-    return response?.result?.value ?? null;
+    // Browser Run may wrap the CDP result in a { result } envelope; accept both shapes.
+    if (response?.exceptionDetails || response?.result?.exceptionDetails) throw new Error('PAGE_SCRIPT_FAILED');
+    return response?.result?.result?.value ?? response?.result?.value ?? null;
   };
   const settle = async () => {
     for (let attempt = 0; attempt < 24; attempt++) {
@@ -177,7 +178,8 @@ const PRELUDE = `
       try {
         const shot = await browser.cdp({ method: 'Page.captureScreenshot', sessionId: 'active', timeoutMs: 15000,
           params: { format: 'jpeg', quality, captureBeyondViewport: false } });
-        if (typeof shot?.data === 'string' && shot.data.length <= 900000) return shot.data;
+        const data = shot?.data ?? shot?.result?.data;
+        if (typeof data === 'string' && data.length <= 900000) return data;
       } catch {}
     }
     return null;
@@ -224,7 +226,7 @@ export function buildActProgram(action) {
   const before = await safeState(stateArg);
   if (action.type === 'navigate') {
     const result = await browser.cdp({ method: 'Page.navigate', sessionId: 'active', timeoutMs: 30000, params: { url: action.url } });
-    navigation = { errorText: result?.errorText ?? null };
+    navigation = { errorText: result?.errorText ?? result?.result?.errorText ?? null };
   } else if (action.type === 'click') {
     const point = { x: target.x, y: target.y };
     await browser.cdp({ method: 'Input.dispatchMouseEvent', sessionId: 'active', params: { type: 'mouseMoved', ...point } });
