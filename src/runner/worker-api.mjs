@@ -1081,7 +1081,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
         'reason', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
-        'canvasCount', 'artifactDigest', 'browserStatus']) {
+        'canvasCount', 'artifactDigest', 'browserStatus', 'elapsedMs']) {
         const value = item.details?.[key];
         if (typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value)) {
           details[key] = typeof value === 'string' ? value.slice(0, key === 'toolPurpose' ? 180 : 120) : value;
