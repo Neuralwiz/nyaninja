@@ -1,0 +1,113 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
+import { createMemoryMissionTaskStore } from '../src/core/mission-task-scheduler.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+
+const profile = [{ id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' }];
+const bindings = [{
+  capabilityId: 'research', capabilityVersion: '1',
+  toolName: 'read_probe', toolVersion: '1.0.0', permissions: ['web.read']
+}];
+const makePlan = (context = { toolArguments: { query: 'status' } }, extra = {}) => compileMissionPlan({
+  plan: {
+    schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1',
+    maxParallelism: 1,
+    tasks: [{
+      id: 'inspect', goal: 'Inspect the current state',
+      capability: { id: 'research', version: '1' }, risk: 'read',
+      permissions: ['web.read'], dependsOn: [], context,
+      resultSchema: 'nyaninja/task-result/v1', ...extra
+    }]
+  },
+  capabilityProfiles: profile
+});
+const allow = async () => ({ allowed: true, approved: true });
+const verify = async ({ resultDigest }) => ({ status: 'passed', resultDigest, verifier: 'independent-test-verifier' });
+function registry({ risk = 'read', approvalPolicy = 'never', execute = async ({ query }) => ({ answer: query }) } = {}) {
+  const value = new ToolRegistry();
+  value.register({
+    name: 'read_probe', version: '1.0.0', description: 'Test read capability',
+    risk, approvalPolicy, capabilities: ['web.read'], effects: ['network.read'],
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string', minLength: 2, maxLength: 40 } },
+      required: ['query'], additionalProperties: false
+    },
+    execute
+  });
+  return value;
+}
+function runtime(overrides = {}) {
+  return createNyaNinjaRuntime({
+    runId: 'dispatcher-test-run',
+    missionTaskStore: createMemoryMissionTaskStore(),
+    authorizeMissionTask: allow,
+    verifyMissionTask: verify,
+    ...overrides
+  });
+}
+
+test('runtime dispatches compiled mission tasks through an exact trusted ToolRegistry binding', async () => {
+  const calls = [];
+  const tools = registry({ execute: async (args, context) => {
+    calls.push({ args, context });
+    return { answer: 'found:' + args.query };
+  } });
+  const result = await runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args, { query: 'status' });
+  assert.equal(calls[0].context.taskId, 'inspect');
+  assert.match(calls[0].context.idempotencyKey, /^task_[a-f0-9]{40}$/);
+  assert.equal(result.taskStates.inspect.verification.status, 'passed');
+});
+
+test('model-authored task context cannot choose a tool name or bypass the bound argument schema', async () => {
+  let calls = 0;
+  const tools = registry({ execute: async () => { calls++; return { ok: true }; } });
+  await assert.rejects(runtime().runMissionTaskGraph({
+    compiledPlan: makePlan({ toolName: 'dangerous', toolArguments: { query: 'status' } }),
+    toolRegistry: tools, missionToolBindings: bindings
+  }), /MISSION_TOOL_ARGUMENTS_REQUIRED/);
+  await assert.rejects(runtime().runMissionTaskGraph({
+    compiledPlan: makePlan({ toolArguments: { query: 'x', extra: true } }),
+    toolRegistry: tools, missionToolBindings: bindings
+  }), /MISSION_TOOL_ARGUMENTS_INVALID/);
+  assert.equal(calls, 0);
+});
+
+test('dispatcher refuses a tool version or risk that differs from trusted capability binding', async () => {
+  const tools = registry({ risk: 'write' });
+  await assert.rejects(runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings
+  }), /MISSION_BOUND_TOOL_RISK_EXCEEDS_TASK/);
+  const staleBinding = [{ ...bindings[0], toolVersion: '0.9.0' }];
+  await assert.rejects(runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: registry(), missionToolBindings: staleBinding
+  }), /MISSION_BOUND_TOOL_VERSION_MISMATCH/);
+});
+
+test('always-approval tools cannot run without an explicit approval decision', async () => {
+  let calls = 0;
+  const tools = registry({ approvalPolicy: 'always', execute: async () => { calls++; return { ok: true }; } });
+  const result = await runtime({ authorizeMissionTask: async () => ({ allowed: true, approved: false }) })
+    .runMissionTaskGraph({ compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'OWNER_APPROVAL_REQUIRED');
+  assert.equal(calls, 0);
+});
+
+test('dispatcher requires an independent verifier and never promotes unverified output', async () => {
+  const tools = registry();
+  const result = await runtime({ verifyMissionTask: async ({ resultDigest }) => ({
+    status: 'not_run', resultDigest, reason: 'VERIFIER_UNAVAILABLE'
+  }) }).runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings
+  });
+  assert.equal(result.status, 'needs_verification');
+  assert.equal(result.taskStates.inspect.verification.status, 'not_run');
+});
