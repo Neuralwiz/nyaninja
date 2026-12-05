@@ -2609,7 +2609,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 outputPathBase.includes('\\') ||
                 outputPathBase.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
                 outputPathBase.endsWith('/') ||
-                /\\.(?:png|jpe?g|webp|avif)$/i.test(outputPathBase) ||
+                /\.(?:png|jpe?g|webp|avif)$/i.test(outputPathBase) ||
                 !outputPathBase.startsWith('public/assets/'))) {
               throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
             }
