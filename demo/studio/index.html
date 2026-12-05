@@ -1148,6 +1148,19 @@ function renderAgentActivity(assistant,payload){
   const previousLabel=previous.querySelector(".agent-activity-label");
   if(previousLabel?.textContent===label)return;
  }
+ const compactActivity=/^(?:workspace_|tool$|tool_complete|terminal_)/.test(kind);
+ if(compactActivity){
+  assistant._activityByKind??=new Map();
+  const prior=assistant._activityByKind.get(kind);
+  if(prior?.isConnected){
+   const priorLabel=prior.querySelector(".agent-activity-label");
+   if(priorLabel)priorLabel.textContent=label;
+   prior.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
+   const priorTime=prior.querySelector(".agent-activity-time"),priorDate=Date.parse(payload.occurredAt||"");
+   if(priorTime&&Number.isFinite(priorDate))priorTime.textContent=new Date(priorDate).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"});
+   updateAgentActivitySummary(assistant);return;
+  }
+ }
  const item=document.createElement("li");item.className="agent-activity-item";item.dataset.kind=kind;if(eventId)item.dataset.eventId=eventId;
  item.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
  const dot=document.createElement("span");dot.className="agent-activity-dot";
