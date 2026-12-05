@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";\nimport { verifyGameplayContract } from '../../core/gameplay-contract.mjs';
+import { createHash } from "node:crypto";
+import { verifyGameplayContract } from '../../core/gameplay-contract.mjs';
 
 export const GAMEPLAY_KEYS = Object.freeze({
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", virtualKeyCode: 37 },
@@ -117,7 +118,8 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
     schema: "nyaninja/artifact-gameplay-observation/v1",
     status,
     ...(!errors.length && !evidenceComplete ? { reason: "GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE" } : {}),
-    verification: gameplayContract?.verification ?? "not_run",\n    gameplayContract,
+    verification: gameplayContract?.verification ?? "not_run",
+    gameplayContract,
     scope: "bounded-browser-input-observation-not-gameplay-contract-proof",
     artifactDigest, inspectedAt,
     initial: { title: String(initial.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(initial.canvasCount) ? initial.canvasCount : 0, canvases: Array.isArray(initial.canvases) ? initial.canvases.slice(0, 8) : [], bodyText: String(initial.bodyText ?? "").slice(0, 1200), screenshotSha256: initialScreenshotSha256 },

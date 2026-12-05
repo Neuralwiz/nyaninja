@@ -43,7 +43,9 @@ export function createBuildRepairContext({
   const failedStages = (buildResult.stages ?? []).filter(
     stage => stage.status === 'failed' || stage.status === 'inconclusive'
   );
-  const hasAssetIssues = assetAudit && assetAudit.status === 'failed';\n  const hasGameplayIssues = gameplayEvidence && gameplayEvidence.status === 'failed';\n  const hasBrowserIssues = browserObservations && (
+  const hasAssetIssues = assetAudit && assetAudit.status === 'failed';
+  const hasGameplayIssues = gameplayEvidence && gameplayEvidence.status === 'failed';
+  const hasBrowserIssues = browserObservations && (
     browserObservations.status === 'failed' ||
     browserObservations.consoleErrors?.length ||
     browserObservations.pageErrors?.length ||

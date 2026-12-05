@@ -4,7 +4,6 @@ import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.m
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
-import { verifyGameplayContract } from '../core/gameplay-contract.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
@@ -151,7 +150,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       const rect = canvas.getBoundingClientRect();
       return { width: canvas.width, height: canvas.height, visible: rect.width > 0 && rect.height > 0 };
     });
-    const images = [...document.images];\n    const gameplayApi = window.__NYANINJA_GAMEPLAY__;\n    let gameplayState = null;\n    try { const state = typeof gameplayApi?.snapshot === 'function' ? gameplayApi.snapshot() : typeof gameplayApi?.getState === 'function' ? gameplayApi.getState() : gameplayApi?.state; if (state && typeof state === 'object') gameplayState = JSON.parse(JSON.stringify(state)); } catch {}
+    const images = [...document.images];
     return {
       readyState: document.readyState,
       title: document.title || '',
@@ -2112,7 +2111,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       inputSchema: {
         type: "object",
         properties: {
-          mechanics: { type: 'array', minItems: 1, maxItems: 4, uniqueItems: true, items: { type: 'string', enum: ['movement','combat','collision','progression'] } },\n          steps: { type: "array", minItems: 1, maxItems: 20, items: {
+          mechanics: { type: 'array', minItems: 1, maxItems: 4, uniqueItems: true, items: { type: 'string', enum: ['movement','combat','collision','progression'] } },
+          steps: { type: "array", minItems: 1, maxItems: 20, items: {
             type: "object",
             properties: {
               type: { type: "string", enum: ["press", "wait"] },
