@@ -84,6 +84,7 @@ export class RepairCoordinator extends DurableObject {
   claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
+  getMissionRunLease(input) { return this.missionRunLeaseStore.get(input); }
   getMission(query) { return this.missionStore.getMission(query); }
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
   listRecentMissions(query) { return this.missionStore.listRecentMissions(query); }

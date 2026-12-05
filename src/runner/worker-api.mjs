@@ -1168,7 +1168,15 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   if (recovery.status === 'resume' && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) {
     history.pop();
   }
-  const effectiveRunId = recovery.runId ?? runId;
+  let effectiveRunId = recovery.runId ?? runId;
+  let resumed = recovery.status === 'resume';
+  if (!resumed && typeof projectCoordinator.getMissionRunLease === 'function') {
+    const priorLease = await projectCoordinator.getMissionRunLease({ missionId });
+    if (priorLease?.status === 'running' && Date.parse(priorLease.leaseExpiresAt) <= Date.now()) {
+      effectiveRunId = priorLease.runId;
+      resumed = true;
+    }
+  }
   const lease = await projectCoordinator.claimMissionRun({
     missionId, runId: effectiveRunId, attemptId, now: Date.now()
   });
@@ -1177,7 +1185,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     missionId,
     history,
     runId: effectiveRunId,
-    resumed: recovery.status === 'resume'
+    resumed
   };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
@@ -1235,6 +1243,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   if (projectCoordinator && missionId && !missionRunStarted) {
     // No project tools may run until the logical run identity is durable.
+    try {
+      await projectCoordinator.settleMissionRun({ missionId, runId, attemptId, status: 'unknown', now: Date.now() });
+    } catch {}
     throw new Error('MISSION_RUN_START_NOT_PERSISTED');
   }
   if (missionId) liveEmit({ type: 'mission.session_ready', missionId, runId, resumed: missionContext?.resumed === true });
