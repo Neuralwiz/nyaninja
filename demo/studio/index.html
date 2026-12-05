@@ -939,7 +939,6 @@ window.addEventListener("message",event=>{
 async function autoInspectPreview(image,revision,runtimeError=null){
  if(autoInspectBusy||previewInspectionRevision===revision)return;
  previewInspectionRevision=revision;autoInspectBusy=true;
- const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
@@ -1533,6 +1532,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
  form.classList.add("busy");send.disabled=true;send.textContent="Arbetar…";setOperatorState("Analyserar uppdraget","working");
+ const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
