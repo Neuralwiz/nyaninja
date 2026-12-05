@@ -99,6 +99,10 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /about:blank/);
 });
 
+test("Launching a saved game collapses the mobile Operator drawer to reveal gameplay", () => {
+  assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(false\);\s*setRoom\("game"\)/);
+});
+
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
   assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\)/);
   assert.match(html, /\.game-entry\{display:flex;flex-direction:row;align-items:center;justify-content:space-between/);
