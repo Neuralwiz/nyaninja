@@ -2965,7 +2965,7 @@ export async function handleRepairControlRequest(request, env) {
             revision: snapshot.revision,
             updatedAt: entry.updatedAt ?? null,
             fileCount: Number.isSafeInteger(snapshot.fileCount) ? snapshot.fileCount : snapshot.files.length,
-            playable: Number.isSafeInteger(snapshot.revision) && snapshot.revision > 0
+            launchable: Number.isSafeInteger(snapshot.revision) && snapshot.revision > 0
           }]
         });
       } catch {
