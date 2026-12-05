@@ -5,7 +5,7 @@ function fixture(files){const reads=[];return{reads,readFile:async({path,maxChar
 test('workspace search finds symbols with line numbers and content identity',async()=>{
  const files={'src/player.js':'export function movePlayer() {}\nfunction attack() {}\nmovePlayer();','test/player.test.js':'test("movePlayer keeps velocity", () => {});','node_modules/pkg/index.js':'movePlayer','dist/app.js':'movePlayer','README.md':'Movement docs'};
  const f=fixture(files),r=await searchProjectWorkspace({files:Object.keys(files).map(path=>({path,sha256:'b'.repeat(64),version:2})),readFile:f.readFile,query:'movePlayer',maxResults:10});
- assert.equal(r.totalMatches,3);assert.equal(r.filesScanned,3);assert.equal(r.matches[0].path,'README.md');
+ assert.equal(r.totalMatches,3);assert.equal(r.filesScanned,3);assert.equal(r.matches[0].path,'src/player.js');
  const source=r.matches.find(x=>x.path==='src/player.js');assert.equal(source.matches[0].line,1);assert.equal(source.sha256,'a'.repeat(64));assert.equal(source.version,3);
  assert.equal(f.reads.includes('node_modules/pkg/index.js'),false);assert.equal(f.reads.includes('dist/app.js'),false);
 });

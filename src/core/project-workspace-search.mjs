@@ -5,14 +5,14 @@ const validPath=p=>typeof p==='string'&&p.length<=240&&!p.startsWith('/')&&!p.sp
 /** Bounded literal search over text files in the persistent project workspace. */
 export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix='',maxResults=20}={}){
  if(!Array.isArray(files)||typeof readFile!=='function'||typeof query!=='string'||!query.trim()||query.length>160||
-    typeof pathPrefix!=='string'||pathPrefix.length>120||!Number.isInteger(maxResults)||maxResults<1||maxResults>30)
+    typeof pathPrefix!=='string'||pathPrefix.length>120||(pathPrefix!==''&&(pathPrefix.startsWith('/')||pathPrefix.split('/').includes('..')))||!Number.isInteger(maxResults)||maxResults<1||maxResults>30)
   throw new Error('PROJECT_WORKSPACE_SEARCH_INPUT_INVALID');
  const needle=query.trim().toLocaleLowerCase('en-US');
  const candidates=files.filter(f=>validPath(f?.path)&&!SKIP.test(f.path)&&TEXT_EXTENSIONS.has(ext(f.path))&&(!pathPrefix||f.path.startsWith(pathPrefix)))
   .sort((a,b)=>a.path.localeCompare(b.path));
  const matches=[];let filesScanned=0,totalMatches=0,totalChars=0,truncated=false;
  for(const file of candidates){
-  if(filesScanned>=60||totalChars>=360000||matches.length>=maxResults){truncated=true;break;}
+  if(filesScanned>=60||totalChars>=360000){truncated=true;break;}
   const budget=Math.min(12000,360000-totalChars);
   let result;try{result=await readFile({path:file.path,offset:0,maxChars:budget});}catch{continue;}
   if(typeof result?.content!=='string')continue;
@@ -22,7 +22,7 @@ export async function searchProjectWorkspace({files=[],readFile,query,pathPrefix
    const line=lines[index];
    if(!line.toLocaleLowerCase('en-US').includes(needle))continue;
    totalMatches++;
-   if(matches.length+fileMatches.length<maxResults)fileMatches.push({line:index+1,text:line.trim().slice(0,320)});
+   if(matches.reduce((n,file)=>n+file.matches.length,0)+fileMatches.length<maxResults)fileMatches.push({line:index+1,text:line.trim().slice(0,320)});else truncated=true;
   }
   if(fileMatches.length)matches.push({path:file.path,sha256:result.sha256??file.sha256??null,version:result.version??file.version??null,matches:fileMatches});
   if(result.nextOffset!==null&&result.nextOffset!==undefined)truncated=true;
