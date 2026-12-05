@@ -49,6 +49,7 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     }
     throw new Error("BUILD_GAMEPLAY_PROBE_STEP_INVALID");
   });
+  if (!actions.some(action => action.type === "press")) throw new Error("BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED");
   if (totalMs > 20_000) throw new Error("BUILD_GAMEPLAY_PROBE_BUDGET_EXCEEDED");
   const installProbe = [
     "(() => {",
@@ -75,15 +76,15 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     "const delay = ms => new Promise(resolve => setTimeout(resolve, ms));",
     "await call(\"Page.enable\"); await call(\"Runtime.enable\");",
     "await call(\"Page.addScriptToEvaluateOnNewDocument\", { source: " + JSON.stringify(installProbe) + " });",
-    "await call(\"Page.navigate\", { url: " + JSON.stringify(target) + " }, 30000); await delay(1200);",
+    "await call(\"Page.navigate\", { url: " + JSON.stringify(target) + " }, 30000);",
+    "const waitForArtifactReady = async () => { const deadline = Date.now() + 12000; let lastError; while (Date.now() < deadline) { try { const snapshot = await inspect(); const current = new URL(snapshot.url); if (current.origin === " + JSON.stringify(new URL(target).origin) + " && current.pathname === " + JSON.stringify(new URL(target).pathname) + " && ['interactive', 'complete'].includes(snapshot.readyState)) return snapshot; } catch (error) { lastError = error; } await delay(150); } throw new Error(lastError ? 'GAMEPLAY_PROBE_DOCUMENT_NOT_READY' : 'GAMEPLAY_PROBE_ARTIFACT_NAVIGATION_TIMEOUT'); };",
     "const assertArtifactLocation = snapshot => { const current = new URL(snapshot.url); if (current.origin !== " + JSON.stringify(new URL(target).origin) + " || current.pathname !== " + JSON.stringify(new URL(target).pathname) + ") throw new Error('GAMEPLAY_PROBE_ARTIFACT_ORIGIN_MISMATCH'); };",
     "const inspect = async () => { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(inspectExpression) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (typeof value !== \"string\") throw new Error(\"GAMEPLAY_PROBE_INSPECTION_UNAVAILABLE\"); try { return JSON.parse(value); } catch { throw new Error(\"GAMEPLAY_PROBE_INSPECTION_INVALID\"); } };",
     "const screenshot = async () => { const response = await call(\"Page.captureScreenshot\", { format: \"jpeg\", quality: 62, fromSurface: true, captureBeyondViewport: false }); const data = response?.result?.data; if (typeof data !== \"string\" || data.length > 2400000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null; return { type: \"browser_screenshot\", mediaType: \"image/jpeg\", data }; };",
-    "const actions = " + JSON.stringify(actions) + "; const initialInspection = await inspect(); assertArtifactLocation(initialInspection); const initialScreenshot = await screenshot(); const actionTrace = [];",
+    "const actions = " + JSON.stringify(actions) + "; const initialInspection = await waitForArtifactReady(); assertArtifactLocation(initialInspection); const initialScreenshot = await screenshot(); const actionTrace = [];",
     "for (let index = 0; index < actions.length; index++) { const action = actions[index]; const beforeAction = await inspect(); assertArtifactLocation(beforeAction); if (action.type === \"wait\") { await delay(action.durationMs); actionTrace.push({ index, type: \"wait\", durationMs: action.durationMs, executed: true }); continue; }",
     "const key = action.key === \"Space\" ? \" \" : action.key;",
-    "await call(\"Input.dispatchKeyEvent\", { type: \"keyDown\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); await delay(action.durationMs);",
-    "await call(\"Input.dispatchKeyEvent\", { type: \"keyUp\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); await delay(120);",
+    "await call(\"Input.dispatchKeyEvent\", { type: \"keyDown\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); try { await delay(action.durationMs); } finally { await call(\"Input.dispatchKeyEvent\", { type: \"keyUp\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); } await delay(120);",
     "actionTrace.push({ index, type: \"press\", key: action.key, durationMs: action.durationMs, executed: true }); }",
     "const finalInspection = await inspect(); assertArtifactLocation(finalInspection); const finalScreenshot = await screenshot();",
     "return { type: \"artifact_gameplay_probe\", initialInspection, finalInspection, actionTrace, initialScreenshot, finalScreenshot };",

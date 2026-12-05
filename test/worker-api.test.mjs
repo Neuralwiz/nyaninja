@@ -1457,6 +1457,10 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   assert.match(code, /Runtime\.evaluate/);
   assert.match(code, /Page\.captureScreenshot/);
   assert.match(code, /unhandledrejection/);
+  assert.match(code, /waitForArtifactReady/);
+  assert.match(code, /GAMEPLAY_PROBE_DOCUMENT_NOT_READY/);
+  assert.match(code, /finally \{ await call/);
+  assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'wait', durationMs: 200 }]), /BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED/);
   assert.match(code, /canvasCount/);
   assert.throws(() => buildArtifactBrowserRunCode('javascript:alert(1)'), /BUILD_ARTIFACT_BROWSER_URL_INVALID/);
 });
