@@ -43,7 +43,7 @@ export function createDurableObjectMissionAttachmentStore({ storage, bucket, pro
       }
       if (!TYPES[contentType](bytes)) fail('MISSION_ATTACHMENT_CONTENT_SIGNATURE_INVALID');
       const digest = sha256(bytes);
-      const objectKey = 'projects/' + projectId + '/mission-attachments/' + missionId + '/' + digest;
+      const objectKey = 'projects/' + projectId + '/mission-attachments/' + missionId + '/' + attachmentId + '/' + digest;
       const current = storage.kv.get(storageKey);
       if (current && (current.sha256 !== digest || current.contentType !== contentType || current.size !== bytes.byteLength)) {
         fail('MISSION_ATTACHMENT_IDEMPOTENCY_CONFLICT');
@@ -51,7 +51,8 @@ export function createDurableObjectMissionAttachmentStore({ storage, bucket, pro
       const existing = await bucket.head(objectKey);
       if (existing) {
         if (existing.size !== bytes.byteLength || existing.customMetadata?.sha256 !== digest ||
-            existing.customMetadata?.projectId !== projectId || existing.customMetadata?.missionId !== missionId) {
+            existing.customMetadata?.projectId !== projectId || existing.customMetadata?.missionId !== missionId ||
+            existing.customMetadata?.attachmentId !== attachmentId) {
           fail('MISSION_ATTACHMENT_OBJECT_INTEGRITY_CONFLICT');
         }
       } else {
@@ -81,7 +82,8 @@ export function createDurableObjectMissionAttachmentStore({ storage, bucket, pro
       if (!row || row.projectId !== projectId || row.missionId !== missionId || row.attachmentId !== attachmentId) return null;
       const object = await bucket.get(row.objectKey);
       if (!object || object.size !== row.size || object.customMetadata?.sha256 !== row.sha256 ||
-          object.customMetadata?.projectId !== projectId || object.customMetadata?.missionId !== missionId) {
+          object.customMetadata?.projectId !== projectId || object.customMetadata?.missionId !== missionId ||
+          object.customMetadata?.attachmentId !== attachmentId) {
         fail('MISSION_ATTACHMENT_OBJECT_INTEGRITY_FAILED');
       }
       const bytes = new Uint8Array(await object.arrayBuffer());
