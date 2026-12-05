@@ -23,6 +23,7 @@ test('binary project assets are hydrated separately from the text workspace snap
   assert.match(source, /binaryAssets: validatedBinaryAssets/);
   assert.match(source, /excluded_binary_paths = set\(data.get\('excludePaths', \[\]\)\)/);
   assert.match(source, /binaryImported: validatedBinaryAssets.length/);
+  assert.match(source, /def binary_target\\(value\\):/);
   assert.equal((source.match(/import \{ Buffer \} from "node:buffer";/g) ?? []).length, 1);
 });
 
