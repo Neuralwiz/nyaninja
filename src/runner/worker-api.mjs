@@ -2215,18 +2215,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: "gameplay_probe_artifact",
-      description: "Exercise the exact latest signed build artifact with a bounded real Browser Run input sequence. The game must expose window.__NYANINJA_GAMEPLAY__.snapshot() (or getState/state) with player position, combat counters, collision counters and progression counters; the verifier compares before/after state for the requested mechanics and never treats screenshots alone as gameplay proof. Use game_inspect_project and workspace_search first to discover the actual controls, then build the project. This tool reloads that exact artifact, sends only allowlisted keyboard inputs, captures before/after screenshots and runtime errors, and returns an action trace bound to the artifact digest. It reports passed only when every requested mechanic has a source-owned state delta, failed when an asserted mechanic does not occur, and not_run when telemetry is unavailable. Failed contracts enter the existing bounded repair loop. It is not a full Playwright assertion suite.",
-      risk: "write", version: "1.0.0",
+      description: "Exercise the exact latest signed build artifact with a bounded real Browser Run input sequence. The game must expose window.__NYANINJA_GAMEPLAY__.snapshot() (or getState/state) with player position, combat counters, collision counters, score and restart counters; the verifier checks intermediate state snapshots for the requested mechanics and never treats screenshots alone as gameplay proof. Use game_inspect_project and workspace_search first to discover the actual controls, then build the project. This tool reloads that exact artifact, sends allowlisted keyboard inputs and one narrowly scoped restart-button click (button[data-action=restart], #restart or #restartButton), captures intermediate state snapshots, before/after screenshots and runtime errors, and returns an action trace bound to the artifact digest. It reports passed only when every requested mechanic has a source-owned state delta, failed when an asserted mechanic does not occur, and not_run when telemetry is unavailable. Failed contracts enter the existing bounded repair loop. It is not a full Playwright assertion suite.",
+      risk: "write", version: "1.1.0",
       capabilities: ["browser.inspect","browser.interact"], effects: ["browser","network"],
       inputSchema: {
         type: "object",
         properties: {
-          mechanics: { type: 'array', minItems: 1, maxItems: 4, uniqueItems: true, items: { type: 'string', enum: ['movement','combat','collision','progression'] } },
+          mechanics: { type: 'array', minItems: 1, maxItems: 6, uniqueItems: true, items: { type: 'string', enum: ['movement','combat','collision','progression','score','restart'] } },
           steps: { type: "array", minItems: 1, maxItems: 20, items: {
             type: "object",
             properties: {
-              type: { type: "string", enum: ["press", "wait"] },
+              type: { type: "string", enum: ["press", "wait", "click"] },
               key: { type: "string", enum: Object.keys(GAMEPLAY_KEYS) },
+              target: { type: "string", enum: ["restart"] },
               durationMs: { type: "integer", minimum: 0, maximum: 2500 }
             },
             required: ["type"], additionalProperties: false
