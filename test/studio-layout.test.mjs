@@ -126,7 +126,7 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
   assert.ok(html.includes('menu.querySelector("button:not([disabled])")?.focus()'));
   assert.match(html, /\.operator\{bottom:9px;padding-bottom:max\(10px,var\(--studio-safe-bottom\)\)\}/);
   assert.match(html, /\.operator\.mobile-collapsed\{bottom:max\(9px,var\(--studio-safe-bottom\)\);padding-bottom:5px\}/);
-  assert.match(html, /closeProjectPreview\(\);\$\("#commandInput"\)\.focus\(\)/);
+  assert.match(html, /closeProjectPreview\(\);\$\("#studioChatToggle"\)\.focus\(\)/);
   assert.match(html, /overscroll-behavior:contain/);
   assert.match(html, /@media\(prefers-reduced-motion:reduce\)/);
 });
