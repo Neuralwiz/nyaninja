@@ -1013,6 +1013,8 @@ function updateAgentActivitySummary(assistant,restored=false){
 function renderAgentActivity(assistant,payload){
  const list=assistant?._activityList;if(!list||!payload||typeof payload.label!=="string")return;
  const label=payload.label.slice(0,220),kind=String(payload.kind||"activity").slice(0,80);
+ const eventId=typeof payload.id==="string"&&payload.id.length<=200?payload.id:null;
+ if(eventId){assistant._activityIds??=new Set();if(assistant._activityIds.has(eventId))return;assistant._activityIds.add(eventId);while(assistant._activityIds.size>160)assistant._activityIds.delete(assistant._activityIds.values().next().value);}
  if(assistant._activityFeed)assistant._activityFeed.dataset.state="active";
  if(kind==="model_waiting"||kind==="agent.model_waiting"){
   if(assistant._activitySummary){assistant._activitySummary.textContent="TÄNKER · INVÄNTAR MODELLSVAR";assistant._activitySummary.title="Modellsvaret har ännu inte kommit. Inga verktygsåtgärder rapporteras som startade.";}
@@ -1039,7 +1041,7 @@ function renderAgentActivity(assistant,payload){
   const previousLabel=previous.querySelector(".agent-activity-label");
   if(previousLabel?.textContent===label)return;
  }
- const item=document.createElement("li");item.className="agent-activity-item";item.dataset.kind=kind;
+ const item=document.createElement("li");item.className="agent-activity-item";item.dataset.kind=kind;if(eventId)item.dataset.eventId=eventId;
  item.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
  const dot=document.createElement("span");dot.className="agent-activity-dot";
  const text=document.createElement("span");text.className="agent-activity-label";text.textContent=label;
