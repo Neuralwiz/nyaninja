@@ -1874,6 +1874,7 @@ test('project build wires source, signed-artifact and Browser Run evidence into 
   assert.match(source, /build\.project_asset_audit_completed/);
   assert.match(source, /assetAudit,/);
   assert.match(source, /assetAudit: output\?\.assetAudit/);
+  assert.match(source, /'build\.project_asset_audit_completed'/);
 });
 
 test('R2 binary assets are integrity-checked and serialized for isolated execution', async () => {
