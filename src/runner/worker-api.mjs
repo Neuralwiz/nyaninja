@@ -1462,6 +1462,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     : createNyaNinjaRuntime({ runId, projectId, missionId });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
+  // Paid image generation is bounded per agent run, including failed attempts.
+  const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 8;
+  let gameAssetGenerationCalls = 0;
   const runIntegratedRepair = async ({ snapshot, repairContext }) => {
     const skip = reason => {
       emit({ type: 'repair.agent_skipped', reason });
@@ -2376,7 +2379,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'game_validate_assets',
-      description: 'Validate the current game project asset manifest against the exact workspace files. Checks stable IDs, public asset paths, SHA-256 hashes, SVG dimensions, a restricted safe SVG subset, sprite-sheet frame layouts and animation frame references. Source-integrity validation only; it does not judge art quality or prove browser/runtime use. The current text workspace supports SVG, not binary PNG/WebP/audio/3D ingestion.',
+      description: 'Validate assets/asset-manifest.json against exact text-workspace files. Checks stable IDs, public paths, SHA-256 hashes, SVG dimensions, a restricted safe SVG subset, sprite-sheet frame layouts and animation frame references. This validates manifest-backed SVG/text assets only; use game_asset_list for the separate private-R2 binary inventory and project_build assetAudit for packaged/browser delivery evidence. It does not judge artistic quality or gameplay, and does not claim that binary formats are validated by this manifest tool.',
       risk: 'read', version: '1.0.0',
       capabilities: ["workspace.read"], effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -2397,7 +2400,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
         registry.register({
           name: 'game_asset_generate',
-          description: 'Generate one original raster game asset with xAI Grok Imagine Image 2.0 and store the verified PNG/JPEG/WebP/AVIF bytes directly in this project’s private R2 asset store. This is a paid provider call. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.',
+          description: 'Generate one original raster game asset with xAI Grok Imagine Image 2.0 and store the verified PNG/JPEG/WebP/AVIF bytes directly in this project’s private R2 asset store. This is a paid provider call; at most 8 generation attempts are allowed per agent run (failed attempts count). Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.',
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -2445,7 +2448,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               candidatePaths.has(asset?.path) && asset.assetId !== assetId
             )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
 
-            emit({ type: 'workspace.asset_generation_started', assetId, pathBase, model: 'grok-imagine-image-2.0', resolution, quality });
+            if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN) {
+              throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
+            }
+            const generationNumber = ++gameAssetGenerationCalls;
+            emit({
+              type: 'workspace.asset_generation_started', assetId, pathBase,
+              model: 'grok-imagine-image-2.0', resolution, quality,
+              generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN
+            });
             try {
               const generated = await generateXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt, aspectRatio, resolution, quality, signal: context?.signal
@@ -2469,7 +2480,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 assetId, path, sha256: result.sha256, version: result.version,
                 size: result.size, model: generated.model, usage: generated.usage
               });
-              return { ...result, model: generated.model, revisedPrompt: generated.revisedPrompt, usage: generated.usage };
+              return {
+                ...result, model: generated.model, revisedPrompt: generated.revisedPrompt,
+                usage: generated.usage,
+                generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN }
+              };
             } catch (error) {
               emit({ type: 'workspace.asset_generation_failed', assetId, code: String(error?.message ?? 'XAI_IMAGE_GENERATION_FAILED').slice(0, 120) });
               throw error;
