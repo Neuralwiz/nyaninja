@@ -50,3 +50,11 @@ test('rejects invalid reservation and settlement values', () => {
   assert.throws(() => store.reserve({ reservationId: 'bad', amountUsd: 1 }), /RESERVATION_INVALID/);
   assert.throws(() => store.settle({ reservationId: 'bad', actualCostUsd: -1 }), /SETTLEMENT_INVALID/);
 });
+
+test('zero-dollar budget disables all paid asset calls', () => {
+  const store = createDurableObjectGameAssetBudgetStore({ storage: memoryStorage(), budgetUsd: 0 });
+  const result = store.reserve({ reservationId: '00000000-0000-4000-8000-000000000005', amountUsd: 0.08 });
+  assert.equal(result.reserved, false);
+  assert.equal(result.reason, 'GAME_ASSET_BUDGET_EXHAUSTED');
+  assert.equal(store.get().remainingUsd, 0);
+});
