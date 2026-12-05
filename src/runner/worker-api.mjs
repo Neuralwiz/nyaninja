@@ -2483,6 +2483,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (activityDropped > 0) {
     liveEmit({ type: 'mission.activity_truncated', dropped: activityDropped });
   }
+  if (ownerApprovalRequests.length && ['completed', 'completed_with_caveat'].includes(result.status)) {
+    result = { ...result, status: 'awaiting_approval' };
+  }
   let missionRunPersisted = false;
   if (projectCoordinator && missionId && missionRunStarted) {
     try {

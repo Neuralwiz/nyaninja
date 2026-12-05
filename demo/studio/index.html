@@ -1238,18 +1238,19 @@ function renderOwnerApproval(assistant,payload){
  })();
  button.addEventListener("click",async()=>{
   if(button.disabled)return;
+  if(approved){
+   if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen har avslutats.");return;}
+   $("#commandInput").value="Fortsätt samma uppdrag nu när den exakta åtgärden har godkänts.";
+   $("#commandForm").requestSubmit();return;
+  }
   button.disabled=true;status.textContent="Registrerar ägarens godkännande…";
   try{
    const response=await fetch(permitUrl+"/approve",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({actionDigest:payload.actionDigest})});
    const data=await response.json();if(!response.ok||data?.ok!==true||data.permit?.status!=="approved")throw new Error(data?.error||"OWNER_APPROVAL_FAILED");
-   status.textContent="Godkännande beständigt sparat. Åtgärden är ännu inte utförd.";
+   approved=true;status.textContent="Godkännande beständigt sparat. Åtgärden är ännu inte utförd.";
    button.textContent="Godkänd · fortsätt uppdraget";button.disabled=false;
-   button.onclick=()=>{
-    if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen har avslutats.");return;}
-    $("#commandInput").value="Fortsätt samma uppdrag nu när den exakta åtgärden har godkänts.";
-    $("#commandForm").requestSubmit();
-   };
   }catch(error){status.textContent=String(error.message||"Godkännandet misslyckades.");button.disabled=false;}
+ });
  });
 }
 
@@ -1259,6 +1260,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
  assistant._status.dataset.tone=terminalTone;
  assistant._status.textContent=recovered&&meta.status==="completed"?"ÅTERSTÄLLD · SVAR KLART":meta.status==="completed"?"SVAR KLART":meta.status==="completed_with_caveat"?"SVAR MED FÖRBEHÅLL":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET":meta.status==="blocked"?"STOPPAT · POLICY":"KÖRNINGEN MISSLYCKADES";
+ for(const button of assistant._pendingApprovalButtons||[])button.disabled=meta.status!=="awaiting_approval";
  assistant.querySelector(".speaker").textContent="NYANINJA · OPERATOR";
  if(Array.isArray(meta.sources)&&meta.sources.length){
   const links=document.createElement("div");links.className="chat-sources";
