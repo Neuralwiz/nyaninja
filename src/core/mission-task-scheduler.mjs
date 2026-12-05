@@ -113,6 +113,8 @@ export async function runMissionTaskGraph({
           })), timeout]);
           if (!isRecord(rawVerification) || !['passed', 'failed', 'not_run'].includes(rawVerification.status)) {
             verification = { status: 'not_run', reason: 'VERIFIER_CONTRACT_INVALID' };
+          } else if (rawVerification.resultDigest !== resultDigest) {
+            verification = { status: 'not_run', reason: 'VERIFIER_RESULT_DIGEST_MISMATCH' };
           } else {
             verification = boundedRecord(rawVerification, 'MISSION_TASK_VERIFICATION_INVALID');
           }

@@ -18,7 +18,7 @@ test('scheduler executes independent tasks concurrently and releases dependents 
   const result = await runMissionTaskGraph({
     compiledPlan: compiled, store, onEvent: event => events.push(event), authorizeTask: allow,
     executeTask: async ({ task }) => { active++; maxActive = Math.max(maxActive, active); started.push(task.id); await new Promise(resolve => setTimeout(resolve, 5)); active--; return { taskId: task.id, output: `ok:${task.id}` }; },
-    verifyTask: async ({ task, result }) => ({ status: 'passed', verifier: 'independent-fixture', taskId: task.id, digestBound: Boolean(result.output) })
+    verifyTask: async ({ task, result, resultDigest }) => ({ status: 'passed', resultDigest, verifier: 'independent-fixture', taskId: task.id, digestBound: Boolean(result.output) })
   });
   assert.equal(result.status, 'completed');
   assert.deepEqual(new Set(started), new Set(['inspect', 'audit', 'build', 'publish']));
@@ -41,7 +41,7 @@ test('scheduler dispatches only the remaining parallelism slots when durable tas
     compiledPlan: compiled, store, authorizeTask: allow,
     onEvent: event => events.push(event),
     executeTask: async () => { throw new Error('must-not-execute'); },
-    verifyTask: async () => ({ status: 'passed' })
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
   });
   assert.equal(result.status, 'in_progress');
   const readyEvent = events.find(event => event.type === 'mission.tasks_ready');
@@ -55,7 +55,7 @@ test('a verifier failure prevents downstream execution', async () => {
   const result = await runMissionTaskGraph({
     compiledPlan: compiled, store, authorizeTask: allow,
     executeTask: async ({ task }) => { executed.push(task.id); return { ok: true }; },
-    verifyTask: async () => ({ status: 'failed', reason: 'REGRESSION' })
+    verifyTask: async ({ resultDigest }) => ({ status: 'failed', resultDigest, reason: 'REGRESSION' })
   });
   assert.equal(result.status, 'blocked');
   assert.deepEqual(executed, ['repair']);
@@ -70,7 +70,7 @@ test('ambiguous execution is persisted as unknown and is never replayed', async 
   const input = {
     compiledPlan: compiled, store, authorizeTask: allow,
     executeTask: async () => { executions++; throw new Error('connection lost after write'); },
-    verifyTask: async () => ({ status: 'passed' })
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
   };
   const first = await runMissionTaskGraph(input);
   const second = await runMissionTaskGraph(input);
@@ -84,10 +84,25 @@ test('completed output without an independent verifier cannot unlock dependencie
   const result = await runMissionTaskGraph({
     compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
     executeTask: async () => ({ ok: true }),
-    verifyTask: async () => ({ status: 'not_run', reason: 'VERIFIER_UNAVAILABLE' })
+    verifyTask: async ({ resultDigest }) => ({ status: 'not_run', resultDigest, reason: 'VERIFIER_UNAVAILABLE' })
   });
   assert.equal(result.status, 'needs_verification');
   assert.equal(result.taskStates.first.verification.status, 'not_run');
+  assert.equal(result.taskStates.second, undefined);
+});
+
+test('a verifier cannot mark a different result digest as passed', async () => {
+  const compiled = plan([task('first'), task('second', ['first'])]);
+  const executed = [];
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    executeTask: async ({ task }) => { executed.push(task.id); return { taskId: task.id }; },
+    verifyTask: async () => ({ status: 'passed', resultDigest: '0'.repeat(64) })
+  });
+  assert.equal(result.status, 'needs_verification');
+  assert.deepEqual(executed, ['first']);
+  assert.equal(result.taskStates.first.verification.status, 'not_run');
+  assert.equal(result.taskStates.first.verification.reason, 'VERIFIER_RESULT_DIGEST_MISMATCH');
   assert.equal(result.taskStates.second, undefined);
 });
 
@@ -97,7 +112,7 @@ test('rejects a mutated compiled plan before claiming or executing work', async 
   let executions = 0;
   await assert.rejects(runMissionTaskGraph({
     compiledPlan: tampered, store: createMemoryMissionTaskStore(), authorizeTask: allow,
-    executeTask: async () => { executions++; return {}; }, verifyTask: async () => ({ status: 'passed' })
+    executeTask: async () => { executions++; return {}; }, verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
   }), /MISSION_COMPILED_PLAN_INVALID/);
   assert.equal(executions, 0);
 });
@@ -131,7 +146,7 @@ test('approval-required tasks are held before a lease or execution is created', 
   const compiled = compileMissionPlan({ plan: { schema: 'nyaninja/mission-plan/v1', missionId: 'm1', projectId: 'p1', maxParallelism: 1, tasks: [task('protected')] }, capabilityProfiles: approvedProfiles });
   let executions = 0;
   const store = createMemoryMissionTaskStore();
-  const result = await runMissionTaskGraph({ compiledPlan: compiled, store, authorizeTask: async () => ({ allowed: true, approved: false }), executeTask: async () => { executions++; return {}; }, verifyTask: async () => ({ status: 'passed' }) });
+  const result = await runMissionTaskGraph({ compiledPlan: compiled, store, authorizeTask: async () => ({ allowed: true, approved: false }), executeTask: async () => { executions++; return {}; }, verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest }) });
   assert.equal(result.status, 'awaiting_approval');
   assert.equal(executions, 0);
   assert.deepEqual(result.taskStates, {});
@@ -158,7 +173,7 @@ test('authorization denial is reported as blocked instead of generic claim conte
   const result = await runMissionTaskGraph({
     compiledPlan: compiled, store: createMemoryMissionTaskStore(),
     authorizeTask: async () => ({ allowed: false, reason: 'CAPABILITY_NOT_GRANTED' }),
-    executeTask: async () => ({ ok: true }), verifyTask: async () => ({ status: 'passed' })
+    executeTask: async () => ({ ok: true }), verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
   });
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'CAPABILITY_NOT_GRANTED');
