@@ -29,6 +29,88 @@ function normalizedUsage(usage) {
   return { costUsd };
 }
 
+export async function editXaiGameImage({
+  apiKey,
+  prompt,
+  sourceBytes,
+  sourceContentType,
+  aspectRatio = 'auto',
+  resolution = '1k',
+  quality = 'medium',
+  signal,
+  fetchImpl = fetch
+} = {}) {
+  if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_IMAGE_API_KEY_NOT_CONFIGURED');
+  if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > 3000) throw new Error('XAI_IMAGE_PROMPT_INVALID');
+  if (!(sourceBytes instanceof Uint8Array) || sourceBytes.byteLength < 1 || sourceBytes.byteLength > 4 * 1024 * 1024) {
+    throw new Error('XAI_IMAGE_REFERENCE_SIZE_INVALID');
+  }
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(sourceContentType) ||
+      detectXaiImageContentType(sourceBytes) !== sourceContentType) {
+    throw new Error('XAI_IMAGE_REFERENCE_FORMAT_INVALID');
+  }
+  if (!ASPECT_RATIOS.has(aspectRatio)) throw new Error('XAI_IMAGE_ASPECT_RATIO_INVALID');
+  if (!['1k', '2k'].includes(resolution)) throw new Error('XAI_IMAGE_RESOLUTION_INVALID');
+  if (!['low', 'medium', 'auto'].includes(quality)) throw new Error('XAI_IMAGE_QUALITY_INVALID');
+  if (typeof fetchImpl !== 'function') throw new Error('XAI_IMAGE_FETCH_UNAVAILABLE');
+
+  const requestBody = {
+    model: XAI_GAME_IMAGE_MODEL,
+    prompt: prompt.trim(),
+    n: 1,
+    image: {
+      url: 'data:' + sourceContentType + ';base64,' + Buffer.from(sourceBytes).toString('base64'),
+      type: 'image_url'
+    },
+    aspect_ratio: aspectRatio,
+    resolution,
+    quality,
+    response_format: 'b64_json'
+  };
+  let response;
+  try {
+    response = await fetchImpl('https://api.x.ai/v1/images/edits', {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer ' + apiKey.trim(),
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify(requestBody),
+      signal: signal ?? AbortSignal.timeout(90_000)
+    });
+  } catch {
+    throw new Error('XAI_IMAGE_EDIT_UNAVAILABLE');
+  }
+  if (!response?.ok) throw new Error('XAI_IMAGE_EDIT_HTTP_' + String(response?.status ?? 0));
+  const contentLength = Number(response.headers?.get?.('content-length'));
+  if (Number.isFinite(contentLength) && contentLength > MAX_XAI_IMAGE_RESPONSE_BYTES) {
+    throw new Error('XAI_IMAGE_RESPONSE_TOO_LARGE');
+  }
+  let payload;
+  try { payload = await response.json(); }
+  catch { throw new Error('XAI_IMAGE_RESPONSE_INVALID_JSON'); }
+  const image = payload?.data?.[0];
+  if (!image || typeof image.b64_json !== 'string') throw new Error('XAI_IMAGE_RESPONSE_MISSING_BASE64');
+  if (payload?.respect_moderation === false || image?.respect_moderation === false) {
+    throw new Error('XAI_IMAGE_MODERATED');
+  }
+  const decoded = decodeCanonicalBase64(image.b64_json, MAX_XAI_GAME_IMAGE_BYTES);
+  if (!decoded.ok) throw new Error(decoded.reason === 'too_large'
+    ? 'XAI_IMAGE_SIZE_OR_ENCODING_INVALID' : 'XAI_IMAGE_BASE64_INVALID');
+  const bytes = decoded.bytes;
+  const contentType = detectXaiImageContentType(bytes);
+  if (typeof image.mime_type === 'string' && image.mime_type !== contentType) {
+    throw new Error('XAI_IMAGE_MIME_SIGNATURE_MISMATCH');
+  }
+  return {
+    bytes: new Uint8Array(bytes),
+    contentType,
+    model: typeof payload.model === 'string' ? payload.model : XAI_GAME_IMAGE_MODEL,
+    revisedPrompt: typeof image.revised_prompt === 'string' ? image.revised_prompt.slice(0, 3000) : null,
+    usage: normalizedUsage(payload.usage)
+  };
+}
+
 export async function generateXaiGameImage({
   apiKey,
   prompt,
