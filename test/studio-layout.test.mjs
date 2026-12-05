@@ -41,7 +41,7 @@ test("Studio navigation lives in an accessible top header with a dismissible sid
 });
 
 test("Studio keeps the game canvas visible beside a dedicated Operator workspace", () => {
-  assert.match(html, /--operator-panel-width:clamp\(350px,31vw,440px\)/);
+  assert.match(html, /--operator-panel-width:clamp\(320px,29vw,400px\)/);
   assert.match(html, /\.scene\{inset:0 var\(--operator-panel-width\) 0 0/);
   assert.match(html, /\.operator\{position:absolute;z-index:12;top:var\(--studio-header-height\);right:0;bottom:0;left:auto;width:var\(--operator-panel-width\)/);
   assert.match(html, /\.studio:has\(#chatLog\.active\) \.identity\{opacity:1;pointer-events:auto\}/);
