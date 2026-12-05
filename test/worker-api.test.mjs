@@ -35,6 +35,10 @@ const stub = {
   async appendWorkspaceFile(input) { calls.push(['appendWorkspaceFile', input]); return { path: input.path, sha256: 'c'.repeat(64), version: 2 }; },
   async deleteWorkspaceFile(input) { calls.push(['deleteWorkspaceFile', input]); return { path: input.path, deleted: true }; },
   async listWorkspaceRevisions(input) { calls.push(['listWorkspaceRevisions', input]); return []; },
+  async claimMissionRun() { return { claimed: true, leaseExpiresAt: new Date(Date.now() + 300_000).toISOString() }; },
+  async heartbeatMissionRun() { return { renewed: true }; },
+  async settleMissionRun() { return { settled: true }; },
+  async getMissionRunLease() { return null; },
   async getWorkspaceSnapshot() { calls.push(['getWorkspaceSnapshot']); return { revision: 1, fileCount: 1, files: [] }; },
   async createWorkspaceExecutionSnapshot() { calls.push(['createWorkspaceExecutionSnapshot']); return { snapshotId: 'b'.repeat(32), revision: 3, manifestSha256: 'c'.repeat(64), fileCount: 1, totalBytes: 18 }; },
   async readWorkspaceExecutionSnapshotForRunner(input) { calls.push(['readWorkspaceExecutionSnapshotForRunner', input]); return { snapshotId: 'b'.repeat(32), revision: 3, manifestSha256: 'c'.repeat(64), files: [{ path: 'index.html', content: '<main>game</main>' }] }; }

@@ -1253,7 +1253,6 @@ function renderOwnerApproval(assistant,payload){
    button.textContent="Godkänd · fortsätt uppdraget";button.disabled=false;
   }catch(error){status.textContent=String(error.message||"Godkännandet misslyckades.");button.disabled=false;}
  });
- });
 }
 
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
