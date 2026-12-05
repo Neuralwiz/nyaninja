@@ -20,10 +20,11 @@ export function detectXaiImageContentType(bytes) {
 
 function normalizedUsage(usage) {
   if (!usage || typeof usage !== 'object') return null;
-  const ticks = Number(usage.cost_in_usd_ticks);
-  const costUsd = Number.isFinite(Number(usage.cost_usd))
-    ? Number(usage.cost_usd)
-    : Number.isFinite(ticks) && ticks >= 0 ? ticks / 10_000_000_000 : null;
+  const ticks = usage.cost_in_usd_ticks;
+  const directCost = usage.cost_usd;
+  const costUsd = typeof directCost === 'number' && Number.isFinite(directCost) && directCost >= 0
+    ? directCost
+    : typeof ticks === 'number' && Number.isFinite(ticks) && ticks >= 0 ? ticks / 10_000_000_000 : null;
   return { costUsd };
 }
 
