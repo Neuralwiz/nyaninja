@@ -1879,7 +1879,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'project_build',
-      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before the build, it automatically installs declared project dependencies with a no-save, no-lockfile npm install inside the isolated Linux container; no global packages or Worker secrets are exposed. Projects without declared dependencies skip installation. Small dependency-free games can use a self-contained root index.html; that path skips npm and captures the exact HTML as a signed artifact. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary and page/console/resource errors, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification.',
+      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot and chooses either a self-contained standalone index.html validation path or a declared npm package build; package projects run only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before the build, it automatically installs declared project dependencies with a no-save, no-lockfile npm install inside the isolated Linux container; no global packages or Worker secrets are exposed. Projects without declared dependencies skip installation. Small dependency-free games can use a self-contained root index.html; that path skips npm and captures the exact HTML as a signed artifact. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary and page/console/resource errors, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ["project.build","workspace.read","artifact.create"],
@@ -1920,17 +1920,38 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
-        const result = await runNinjaBuildPlan({
-          files: snapshot.files,
-          includeTests,
-          workspaceRevision: snapshot.revision,
-          emit,
-          executeCommand: async ({ command }) => executionAgent.executeTerminal({
-            command,
-            cwd: '/workspace',
-            timeoutSeconds: 300
-          }, snapshot, binaryAssets)
-        });
+        let result;
+        try {
+          result = await runNinjaBuildPlan({
+            files: snapshot.files,
+            includeTests,
+            workspaceRevision: snapshot.revision,
+            emit,
+            executeCommand: async ({ command }) => executionAgent.executeTerminal({
+              command,
+              cwd: '/workspace',
+              timeoutSeconds: 300
+            }, snapshot, binaryAssets)
+          });
+        } catch (error) {
+          const failureCode = /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+            ? String(error.message) : 'BUILD_PLAN_VALIDATION_FAILED';
+          result = {
+            schema: 'nyaninja/project-build-result/v1',
+            mode: 'plan_validation',
+            workspaceRevision: snapshot.revision,
+            status: 'failed',
+            workspaceIntegrityStatus: 'unknown',
+            buildCommandStatus: 'failed',
+            planDigest: null,
+            stages: [{ id: 'plan_validation', status: 'failed', failure: failureCode,
+              exitCode: null, stdout: '', stderr: failureCode, sourceMutations: [] }],
+            artifactStatus: 'not_captured',
+            browserStatus: 'not_run',
+            gameplayStatus: 'not_run',
+            reason: failureCode
+          };
+        }
         emit({
           type: 'build.plan_completed',
           status: result.status,
