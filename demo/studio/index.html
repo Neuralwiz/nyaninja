@@ -1427,13 +1427,14 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
   return;
  }
  if(recoveringMissionRunId===pendingRun.runId)return;
- const form=$("#commandForm"),send=form.querySelector(".send");if(form.classList.contains("busy"))return;
+ const form=$("#commandForm"),send=form.querySelector(".send"),cancelButton=$("#cancelRun");if(form.classList.contains("busy"))return;
  const body=assistant.querySelector(".message-body");recoveringMissionRunId=pendingRun.runId;
+ activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";startRunProgress();
  form.classList.add("busy");send.disabled=true;send.textContent="Återansluter…";
  assistant._status.textContent=attempt?"ÅTERANSLUTER AUTOMATISKT · FÖRSÖK "+(attempt+1):"ÅTERUPPTAR AUTOMATISKT · SAMMA KÖRNING";
  assistant._status.dataset.tone="warning";setOperatorState("ÅTERSTÄLLER KÖRNING","warning");
  try{
-  await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,
+  await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,signal,
    onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
    onActivity:payload=>renderAgentActivity(assistant,payload),
@@ -1443,6 +1444,11 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
   });
  }catch(error){
+  if(signal.aborted||error?.name==="AbortError"){
+   assistant._status.dataset.tone="warning";assistant._status.textContent="AVBRUTET";
+   body.textContent="Återupptagningen avbröts. Tidigare sparade ändringar finns kvar, men resultatet är inte verifierat.";
+   setOperatorState("AVBRUTET","warning");completeRunProgress({status:"cancelled",projectOutcome:{status:"incomplete"}});return;
+  }
   try{
    const historyUrl="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
    const response=await fetch(historyUrl,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
@@ -1463,7 +1469,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
    }
   }catch(reconcileError){assistant._status.textContent="ÅTERHÄMTNING PAUSAD · JOURNALEN OTILLGÄNGLIG";assistant._status.dataset.tone="error";body.textContent="Projektjournalen kunde inte läsas. Ingen parallell körning startas eftersom det inte går att utesluta att verktyg redan har körts. ("+String(reconcileError?.message||error?.message||"UNKNOWN_ERROR")+")";}
  }
- finally{form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;setOperatorState("READY","ready");}
+ finally{if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;if(assistant._status.dataset.tone==="error")setOperatorState("MISSLYCKADES","error");}
 }
 let chatRestoreGeneration=0;
 async function restoreChatSession({showError=false}={}){
