@@ -82,10 +82,6 @@ export async function runAgent({
    if(signal?.aborted) { modelError=new Error('AGENT_ABORTED'); break; }
    const modelBudget=remainingRunMs();
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
-   const modelWaitStartedAt=now();
-   const modelHeartbeat=setInterval(()=>emit({
-    type:'agent.model_waiting',step,elapsedMs:Math.max(0,now()-modelWaitStartedAt)
-   }),15000);
    try {
     const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
     response=await withTimeout(innerSignal=>model.complete({
@@ -117,7 +113,7 @@ export async function runAgent({
     await record({kind:'model',name:'retry',status:'scheduled',input:{step,attempt:attempt+1},output:{reason:error.code||error.message,providerStatus:error.status??null,delayMs}});
     try { await wait(delayMs,signal); }
     catch { modelError=new Error('AGENT_ABORTED'); break; }
-   } finally { clearInterval(modelHeartbeat); }
+   }
   }
   if(modelError) {
    const cancelled=modelError.message==='AGENT_ABORTED'||signal?.aborted;

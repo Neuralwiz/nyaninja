@@ -30,6 +30,12 @@ test('chat agent uses the real Linux, build, browser and web capabilities when t
   }
 });
 
+test('agent loop does not emit periodic model-wait telemetry into the durable activity journal', async () => {
+  const source = await readFile(new URL('../src/core/agent-loop.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /agent\.model_waiting/);
+  assert.doesNotMatch(source, /modelHeartbeat|setInterval/);
+});
+
 test('production chat policy has a long but bounded tool budget', () => {
   const policy = chatAgentPolicy();
   assert.equal(policy.maxSteps, 60);
