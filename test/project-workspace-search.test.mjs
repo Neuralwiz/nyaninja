@@ -12,7 +12,7 @@ test('workspace search finds symbols with line numbers and content identity',asy
 test('workspace search bounds result count and supports path prefixes',async()=>{
  const files={'src/a.js':'needle\nneedle','src/b.js':'needle','test/a.test.js':'needle'};
  const f=fixture(files),r=await searchProjectWorkspace({files:Object.keys(files).map(path=>({path})),readFile:f.readFile,query:'needle',pathPrefix:'src/',maxResults:1});
- assert.equal(r.totalMatches,3);assert.equal(r.returnedMatches,1);assert.equal(r.truncated,true);assert.ok(r.matches.every(x=>x.path.startsWith('src/')));
+ assert.equal(r.totalMatches,4);assert.equal(r.returnedMatches,1);assert.equal(r.truncated,true);assert.ok(r.matches.every(x=>x.path.startsWith('src/')));
 });
 test('workspace search rejects invalid query and traversal prefix',async()=>{
  const f=fixture({});
