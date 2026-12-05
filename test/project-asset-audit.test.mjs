@@ -138,3 +138,14 @@ test('asset audit reports missing references when a project has no registered bi
   assert.equal(missing.status,'failed');
   assert.equal(missing.missingReferences[0].path,'public/assets/hero-main.png');
 });
+
+test('asset manifest membership alone does not count as a runtime source reference', () => {
+  const result=auditProjectAssetUsage({
+    assets,
+    workspaceFiles:[{path:'assets/asset-manifest.json',content:JSON.stringify({assets:[{path:'public/assets/hero-main.png'}]})}],
+    artifactFiles,
+    browserEvidence:{status:'inspected',assetResources:['https://preview.example/assets/hero-main.png']}
+  });
+  assert.equal(result.status,'failed');
+  assert.equal(result.items[0].status,'unreferenced');
+});
