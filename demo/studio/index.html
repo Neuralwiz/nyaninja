@@ -1384,7 +1384,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
   :meta.status==="blocked"?"STOPPAT · POLICY":"MISSLYCKADES";
  completeRunProgress(meta);
  for(const button of assistant._pendingApprovalButtons||[])button.disabled=meta.status!=="awaiting_approval";
- assistant.querySelector(".speaker").textContent="NYANINJA · OPERATOR";
+ assistant.querySelector(".speaker").textContent="NYANINJA";
  if(Array.isArray(meta.sources)&&meta.sources.length){
   const links=document.createElement("div");links.className="chat-sources";
   for(const source of meta.sources){let url;try{url=new URL(source.url);}catch{continue;}if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
@@ -1421,8 +1421,8 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
  assistant._status.dataset.tone="warning";setOperatorState("ÅTERSTÄLLER KÖRNING","warning");
  try{
   await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,
-   onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
+   onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
+   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
    onActivity:payload=>renderAgentActivity(assistant,payload),
    onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · SYNKAR KVITTERADE ÅTGÄRDER";assistant._status.dataset.tone="warning";setOperatorState("SYNKRONISERAR","warning");},
@@ -1647,30 +1647,36 @@ $("#missionLibraryClose").addEventListener("click",()=>{setMissionLibraryOpen(fa
 $("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
 $("#newMissionButton").addEventListener("click",startNewMission);
 $("#commandForm").addEventListener("submit",async e=>{
- e.preventDefault();if(window.matchMedia("(max-width: 700px)").matches)setMobileChatExpanded(true);const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),message=input.value.trim();
+ e.preventDefault();if(window.matchMedia("(max-width: 700px)").matches)setMobileChatExpanded(true);const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),cancelButton=$("#cancelRun"),message=input.value.trim();
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
  const image=pendingScreenshot;clearAttachment();input.value="";
  const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
- form.classList.add("busy");send.disabled=true;send.textContent="Arbetar…";setOperatorState("Analyserar uppdraget","working");
+ form.classList.add("busy");send.disabled=true;send.textContent="Arbetar…";activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";startRunProgress();setOperatorState("Analyserar uppdraget","working");
  const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
-   clientMessageId,
-   message:message||"Please inspect this screenshot and explain what you see.",
+   clientMessageId,signal,
+   message:message||"Analysera den bifogade skärmbilden och förklara vad du ser.",
    history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
    onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
+   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERANSLUTER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
    onDone:meta=>finishChatResponse(assistant,body,meta)
   });
  }catch(error){
+  if(signal.aborted||error?.name==="AbortError"){
+   assistant._status.dataset.tone="warning";assistant._status.textContent="AVBRUTET";
+   body.textContent="Körningen avbröts. Redan sparade projektändringar finns kvar, men bygget och spelet är inte verifierade.";
+   setOperatorState("AVBRUTET","warning");completeRunProgress({status:"cancelled",projectOutcome:{status:"incomplete"}});
+   return;
+  }
   const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR"),failureCode=String(error?.code||"");
   const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason)||["AGENT_RUN_FAILED","XAI_UPSTREAM_FAILED","XAI_RATE_LIMITED","MODEL_TIMEOUT"].includes(failureCode);
   if(recoverable){
@@ -1743,13 +1749,22 @@ $("#commandForm").addEventListener("submit",async e=>{
    body.textContent="Förfrågan kunde inte slutföras: "+reason;
   }
  }
- finally{form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";input.focus();}
+ finally{if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";input.focus();}
 });
+$("#cancelRun").addEventListener("click",()=>{
+ if(!activeChatController)return;
+ $("#cancelRun").disabled=true;$("#cancelRun").textContent="Avbryter…";
+ activeChatController.abort();
+});
+document.querySelectorAll(".home-example").forEach(button=>button.addEventListener("click",()=>{
+ const input=$("#commandInput");input.value=button.dataset.prompt||"";input.focus();
+ if(mobileChatQuery.matches)setMobileChatExpanded(true);
+}));
 function setMobileChatExpanded(open){
  const panel=$("#operator"),toggle=$("#studioChatToggle");
  panel.classList.toggle("mobile-collapsed",!open);
  toggle.setAttribute("aria-expanded",open?"true":"false");
- toggle.innerHTML=open?'CLOSE <span>×</span>':'CHAT <span>↗</span>';
+ toggle.innerHTML=open?'STÄNG <span>×</span>':'CHATT <span>↗</span>';
 }
 const mobileChatQuery=window.matchMedia("(max-width: 700px)");
 if(mobileChatQuery.matches)setMobileChatExpanded(false);
