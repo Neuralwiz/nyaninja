@@ -28,6 +28,41 @@ const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
 const PROJECT_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 const JOB_ID = /^[a-f0-9]{32}$/;
+const MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES = 8 * 1024 * 1024;
+const MAX_PROJECT_BINARY_ASSET_IMPORT_FILES = 100;
+
+
+async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId) {
+  if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
+  const assets = await projectCoordinator.listProjectAssets({ projectId });
+  if (!Array.isArray(assets) || assets.length > MAX_PROJECT_BINARY_ASSET_IMPORT_FILES) {
+    throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
+  }
+  const output = [];
+  let totalBytes = 0;
+  for (const asset of assets) {
+    if (!asset || typeof asset.path !== 'string' || !asset.path.startsWith('public/assets/') ||
+        typeof asset.objectKey !== 'string' || !/^[a-f0-9]{64}$/.test(asset.sha256) ||
+        !Number.isSafeInteger(asset.size) || asset.size < 1) {
+      throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
+    }
+    totalBytes += asset.size;
+    if (totalBytes > MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES) {
+      throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
+    }
+    const object = await bucket.get(asset.objectKey);
+    if (!object || object.size !== asset.size || object.customMetadata?.sha256 !== asset.sha256 ||
+        object.customMetadata?.projectId !== projectId) {
+      throw new Error('PROJECT_BINARY_ASSET_OBJECT_INTEGRITY_FAILED');
+    }
+    const bytes = new Uint8Array(await object.arrayBuffer());
+    if (bytes.byteLength !== asset.size || createHash('sha256').update(bytes).digest('hex') !== asset.sha256) {
+      throw new Error('PROJECT_BINARY_ASSET_HASH_MISMATCH');
+    }
+    output.push({ path: asset.path, sha256: asset.sha256, contentBase64: Buffer.from(bytes).toString('base64') });
+  }
+  return output;
+}
 
 export function projectPreviewUrl(requestUrl, projectId) {
   const url = new URL(requestUrl);
@@ -1588,7 +1623,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           totalBytes: snapshot.totalBytes
         });
         emit({ type: 'execution.terminal_started' });
-        const result = await executionAgent.executeTerminal(input, snapshot);
+        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
+        emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0) });
+        const result = await executionAgent.executeTerminal(input, snapshot, binaryAssets);
         emit({
           type: 'execution.terminal_output',
           stdout: result.stdout,
@@ -1684,7 +1721,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             command,
             cwd: '/workspace',
             timeoutSeconds: 300
-          }, snapshot)
+          }, snapshot, await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId))
         });
         emit({
           type: 'build.plan_completed',
