@@ -1227,13 +1227,15 @@ function renderOwnerApproval(assistant,payload){
   if(typeof value==="string"&&value.length>240)return value.slice(0,240)+"…";
   return value;
  };
+ let approved=false;
  void (async()=>{
   try{
    const response=await fetch(permitUrl,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
    const data=await response.json();if(!response.ok||data?.ok!==true||data.permit?.actionDigest!==payload.actionDigest)throw new Error("Permit eller åtgärdsfingeravtryck kunde inte verifieras.");
    detail.textContent=JSON.stringify(redact(data.permit.action),null,2);
-   status.textContent="Granska åtgärden ovan. Godkännandet gäller endast detta exakta innehåll och går inte att återanvända.";
-   button.disabled=false;
+   if(data.permit.status==="approved"){approved=true;button.textContent="Godkänt · fortsätt uppdraget";status.textContent="Godkännandet finns redan sparat. Åtgärden är ännu inte utförd.";button.disabled=false;}
+   else if(data.permit.status==="pending"){status.textContent="Granska åtgärden ovan. Godkännandet gäller endast detta exakta innehåll och går inte att återanvända.";button.disabled=false;}
+   else{status.textContent="Detta godkännande kan inte längre användas · "+String(data.permit.status);button.disabled=true;}
   }catch(error){status.textContent=String(error.message||"Godkännandet kunde inte läsas.");button.disabled=true;}
  })();
  button.addEventListener("click",async()=>{
