@@ -122,3 +122,10 @@ Regression coverage was added for platform telemetry classification and missing 
 
 The mission DAG compiler, SQLite task leases, bounded scheduler and project-runtime task-store adapter are implemented. The authenticated mission plan and execution routes currently append mission events; they do not invoke the scheduler. No live task executor and independent verifier are wired into the chat Operator. Do not describe Commander spawn/await/resume/cancel as complete until that dispatch path, Mission event projection and crash-recovery reconciliation are connected to the existing project Durable Object and execution boundary.
 
+
+
+## Commander task-state read model (2026-12-05)
+
+The authenticated Operator API now exposes `GET /v1/projects/{projectId}/missions/{missionId}/tasks`. It reads the committed, digest-bound plan and task lease states from the same project Durable Object, derives readiness from verified dependency states, and returns bounded task metadata plus verification summaries. Raw task result payloads are deliberately excluded from this status response.
+
+This closes the task-status read path for Studio/Commander consumers; it does not dispatch work. The `mission.execution_started` route still records a lifecycle event only. A real task executor, independently authenticated verifier, cancellation/resume reconciliation and end-to-end chat-triggered dispatch remain open. Never interpret a task status read endpoint as proof that tasks were executed.

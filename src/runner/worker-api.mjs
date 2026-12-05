@@ -14,6 +14,7 @@ import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-exe
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
+import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -3128,6 +3129,50 @@ export async function handleRepairControlRequest(request, env) {
         payload: { planDigest: body.planDigest }
       });
       return response(result.created ? 201 : 200, { ok: true, ...result });
+    }
+
+    if (parts.length === 6 && parts[3] === 'missions' && parts[5] === 'tasks' && request.method === 'GET') {
+      assertRoleCredentialSeparation(env);
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const missionId = projectFromPath(parts[4]);
+      const project = coordinator(env, projectId);
+      const query = { projectId, missionId };
+      const mission = await project.getMission(query);
+      if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
+      if (!mission.compiledPlan || !/^[a-f0-9]{64}$/.test(mission.planDigest || '') ||
+          mission.compiledPlan.planDigest !== mission.planDigest) {
+        return response(409, { ok: false, error: 'MISSION_PLAN_NOT_COMMITTED' });
+      }
+      const taskStates = await project.getMissionTaskStates({
+        projectId, missionId, planDigest: mission.planDigest
+      });
+      const readiness = deriveTaskReadiness(mission.compiledPlan, taskStates);
+      const tasks = mission.compiledPlan.tasks.map(task => ({
+        id: task.id,
+        goal: task.goal,
+        capability: task.capability,
+        risk: task.risk,
+        requiresApproval: task.requiresApproval,
+        dependsOn: task.dependsOn
+      }));
+      const safeStates = Object.fromEntries(Object.entries(taskStates).map(([taskId, state]) => [taskId, {
+        status: state.status,
+        ...(typeof state.reason === 'string' ? { reason: state.reason } : {}),
+        ...(state.verification ? { verification: { status: state.verification.status,
+          ...(typeof state.verification.reason === 'string' ? { reason: state.verification.reason } : {}) } } : {}),
+        ...(typeof state.resultDigest === 'string' ? { resultDigest: state.resultDigest } : {}),
+        ...(typeof state.completedAt === 'string' ? { completedAt: state.completedAt } : {})
+      }]));
+      return response(200, {
+        ok: true, projectId, missionId, missionState: mission.state,
+        planDigest: mission.planDigest, readiness, tasks, taskStates: safeStates,
+        execution: {
+          ready: readiness.some(item => item.status === 'ready'),
+          active: readiness.some(item => item.status === 'running'),
+          verified: readiness.filter(item => item.status === 'verified').length,
+          total: readiness.length
+        }
+      });
     }
 
     if (parts.length === 5 && parts[3] === 'missions' && request.method === 'GET') {

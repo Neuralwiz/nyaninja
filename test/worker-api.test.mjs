@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
+import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
@@ -207,6 +208,93 @@ test('body size, content type and path identifiers fail closed', async () => {
     token: operatorToken, body: {}
   }), env);
   assert.equal(badProject.status, 404);
+});
+
+test('mission task status is read from the durable plan and task store without exposing task outputs', async () => {
+  calls.length = 0;
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1',
+      missionId: 'mission-1',
+      projectId: 'project-1',
+      maxParallelism: 2,
+      tasks: [{
+        id: 'inspect',
+        goal: 'Inspect the project',
+        capability: { id: 'research', version: '1.0.0' },
+        risk: 'read',
+        permissions: ['web.read'],
+        dependsOn: [],
+        context: {},
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: [{
+      id: 'research', version: '1.0.0', permissions: ['web.read'], maxRisk: 'read'
+    }]
+  });
+  const taskState = {
+    inspect: {
+      status: 'completed',
+      result: { privateOutput: 'must-not-be-returned' },
+      resultDigest: 'a'.repeat(64),
+      verification: { status: 'passed', verifier: 'independent' },
+      completedAt: '2026-12-05T00:00:00.000Z'
+    }
+  };
+  const missionStub = {
+    ...stub,
+    async getMission(query) {
+      calls.push(['getMission', query]);
+      return { projectId: 'project-1', missionId: 'mission-1', state: 'executing',
+        compiledPlan, planDigest: compiledPlan.planDigest };
+    },
+    async getMissionTaskStates(query) {
+      calls.push(['getMissionTaskStates', query]);
+      return structuredClone(taskState);
+    }
+  };
+  const missionEnv = {
+    ...env,
+    REPAIR_COORDINATOR: { getByName() { calls.push(['getByName', 'project-1']); return missionStub; } }
+  };
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/tasks', {
+    method: 'GET', token: operatorToken
+  }), missionEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.execution.verified, 1);
+  assert.equal(result.body.execution.total, 1);
+  assert.equal(result.body.readiness[0].status, 'verified');
+  assert.equal(result.body.taskStates.inspect.resultDigest, 'a'.repeat(64));
+  assert.equal(JSON.stringify(result.body).includes('must-not-be-returned'), false);
+  assert.equal(calls.find(call => call[0] === 'getMissionTaskStates')[1].planDigest, compiledPlan.planDigest);
+});
+
+test('mission task status rejects an uncommitted plan and missing mission', async () => {
+  const cases = [
+    { mission: { missionId: 'mission-1', state: 'accepted' }, expected: 409, error: 'MISSION_PLAN_NOT_COMMITTED' },
+    { mission: null, expected: 404, error: 'MISSION_NOT_FOUND' }
+  ];
+  for (const item of cases) {
+    const missionStub = {
+      ...stub,
+      async getMission() { return item.mission; },
+      async getMissionTaskStates() { throw new Error('must-not-read-task-store'); }
+    };
+    const missionEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return missionStub; } } };
+    const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/tasks', {
+      method: 'GET', token: operatorToken
+    }), missionEnv));
+    assert.equal(result.status, item.expected);
+    assert.equal(result.body.error, item.error);
+  }
+});
+
+test('mission task status requires the operator credential', async () => {
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/tasks', {
+    method: 'GET', token: 'wrong'
+  }), env));
+  assert.equal(result.status, 401);
 });
 
 test('job lookup requires operator authorization and validates opaque job ids', async () => {
