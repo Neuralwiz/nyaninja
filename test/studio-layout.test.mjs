@@ -39,6 +39,11 @@ test("Chat exposes a live engineering activity timeline backed by streamed activ
   assert.match(html, /"model_progress","model_output_progress","model_completed"/);
   assert.match(html, /assistant\._activityFeed\.dataset\.state="active"/);
   assert.match(html, /SPARAT ARBETSFLÖDE · VISA DETALJER/);
+  assert.match(html, /"Orsak: "\+details\.reason\.slice\(0,100\)/);
+  assert.match(html, /"Browser Run: "\+details\.browserStatus\.slice\(0,48\)/);
+  assert.match(html, /details\.sourceMutationCount\+" källändringar"/);
+  assert.match(html, /details\.elapsedMs\/1000\)\.toFixed\(1\)/);
+  assert.match(html, /details\.artifactDigest\.slice\(0,12\)/);
   assert.match(html, /KLART · VISA ARBETSFLÖDET/);
   assert.match(html, /KLART MED FÖRBEHÅLL · VISA DETALJER/);
   assert.match(html, /STOPPAT · VISA ORSAK/);
