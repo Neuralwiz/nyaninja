@@ -6,7 +6,11 @@
 export function resolveChatMissionRecovery(events, message) {
   const runStates = new Map();
   let latestUserMessage = null;
+  let latestUserSeq = -1;
   for (const event of Array.isArray(events) ? events : []) {
+    if ((event?.type === 'mission.accepted' || event?.type === 'mission.message_received') &&
+        Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
+    if (Number.isSafeInteger(event?.seq) && event.seq <= latestUserSeq) continue;
     const runId = event?.payload?.runId ?? event?.causationId ?? null;
     if (event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string') {
       latestUserMessage = event.payload.goal;

@@ -1170,7 +1170,7 @@ function chatHttpFailureCopy(code){
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
-async function streamChat({message,history,image,webSearch,onDelta,onStatus,onActivity,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
+async function streamChat({message,history,image,webSearch,onDelta,onStatus,onActivity,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}const code=detail.error||"CHAT_REQUEST_FAILED";throw new Error(detail.message||chatHttpFailureCopy(code));}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -1207,6 +1207,52 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onAc
  buffer+=decoder.decode();if(buffer.trim())handle(buffer);
  if(!finished)throw new Error("XAI_STREAM_INCOMPLETE");
 }
+
+function renderOwnerApproval(assistant,payload){
+ if(!assistant||!payload||typeof payload.permitId!=="string"||typeof payload.actionDigest!=="string")return;
+ assistant._ownerApprovalIds??=new Set();if(assistant._ownerApprovalIds.has(payload.permitId))return;assistant._ownerApprovalIds.add(payload.permitId);
+ const card=document.createElement("section");card.className="chat-receipt";card.style.display="block";card.style.marginTop="12px";card.style.padding="12px";card.style.border="1px solid rgba(255,157,92,.42)";card.style.borderRadius="12px";
+ const heading=document.createElement("strong");heading.textContent="ÄGARGODKÄNNANDE KRÄVS";
+ const summary=document.createElement("p");summary.textContent="Åtgärd: "+String(payload.toolName||"skyddat verktyg")+" · uppgift "+String(payload.taskId||"").slice(0,100);
+ const digest=document.createElement("code");digest.textContent="SHA-256 · "+payload.actionDigest.slice(0,16)+"…";
+ const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";detail.style.overflowWrap="anywhere";detail.style.fontSize="11px";detail.style.maxHeight="180px";detail.style.overflow="auto";detail.textContent="Hämtar exakt åtgärdsunderlag…";
+ const button=document.createElement("button");button.type="button";button.className="send";button.textContent="Godkänn och fortsätt";button.disabled=true;
+ const status=document.createElement("p");status.setAttribute("role","status");status.textContent="Kontrollerar permit och åtgärdsfingeravtryck…";
+ card.append(heading,summary,digest,detail,status,button);assistant.append(card);
+ assistant._pendingApprovalButtons??=[];assistant._pendingApprovalButtons.push(button);
+ const permitUrl="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/permits/"+encodeURIComponent(payload.permitId);
+ const redact=value=>{
+  if(Array.isArray(value))return value.map(redact);
+  if(value&&typeof value==="object"){const out={};for(const [key,item] of Object.entries(value)){out[key]=/(secret|token|password|credential|authorization|api.?key)/i.test(key)?"[REDACTED]":redact(item);}return out;}
+  if(typeof value==="string"&&value.length>240)return value.slice(0,240)+"…";
+  return value;
+ };
+ void (async()=>{
+  try{
+   const response=await fetch(permitUrl,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+   const data=await response.json();if(!response.ok||data?.ok!==true||data.permit?.actionDigest!==payload.actionDigest)throw new Error("Permit eller åtgärdsfingeravtryck kunde inte verifieras.");
+   detail.textContent=JSON.stringify(redact(data.permit.action),null,2);
+   status.textContent="Granska åtgärden ovan. Godkännandet gäller endast detta exakta innehåll och går inte att återanvända.";
+   button.disabled=false;
+  }catch(error){status.textContent=String(error.message||"Godkännandet kunde inte läsas.");button.disabled=true;}
+ })();
+ button.addEventListener("click",async()=>{
+  if(button.disabled)return;
+  button.disabled=true;status.textContent="Registrerar ägarens godkännande…";
+  try{
+   const response=await fetch(permitUrl+"/approve",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({actionDigest:payload.actionDigest})});
+   const data=await response.json();if(!response.ok||data?.ok!==true||data.permit?.status!=="approved")throw new Error(data?.error||"OWNER_APPROVAL_FAILED");
+   status.textContent="Godkännande beständigt sparat. Åtgärden är ännu inte utförd.";
+   button.textContent="Godkänd · fortsätt uppdraget";button.disabled=false;
+   button.onclick=()=>{
+    if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen har avslutats.");return;}
+    $("#commandInput").value="Fortsätt samma uppdrag nu när den exakta åtgärden har godkänts.";
+    $("#commandForm").requestSubmit();
+   };
+  }catch(error){status.textContent=String(error.message||"Godkännandet misslyckades.");button.disabled=false;}
+ });
+}
+
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  setOperatorState("READY","ready");
  if(typeof meta.answer==="string")body.textContent=meta.answer;
@@ -1301,7 +1347,7 @@ async function restoreChatSession({showError=false}={}){
    if(stableId)restoredMessageIds.add(stableId);
    const item=addChatMessage(message.role,message.content);
    if(stableId)item.dataset.messageId=stableId;
-   if(message.role==="assistant")lastAssistant=item;
+   if(message.role==="assistant"){lastAssistant=item;for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);}
    if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent="SCREENSHOT ATTACHED · ORIGINAL IMAGE IS NOT STORED IN CHAT HISTORY";item.append(attachment);}
    chatHistory.push({role:message.role,content:message.content});
   }
@@ -1487,6 +1533,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
+   onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),

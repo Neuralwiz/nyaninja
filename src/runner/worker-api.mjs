@@ -817,7 +817,18 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
         id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
         role: 'assistant', content: payload.message.slice(0, 12_000),
         occurredAt: event.occurredAt ?? null,
-        status: typeof payload.status === 'string' ? payload.status : 'unknown'
+        status: typeof payload.status === 'string' ? payload.status : 'unknown',
+        ownerApprovals: Array.isArray(payload.ownerApprovals) ? payload.ownerApprovals
+          .filter(item => item && typeof item.permitId === 'string' &&
+            /^[A-Za-z0-9_-]{16,80}$/.test(item.permitId) &&
+            typeof item.actionDigest === 'string' && /^[a-f0-9]{64}$/.test(item.actionDigest))
+          .slice(0, 12).map(item => ({
+            taskId: typeof item.taskId === 'string' ? item.taskId.slice(0, 128) : '',
+            permitId: item.permitId, actionDigest: item.actionDigest,
+            toolName: typeof item.toolName === 'string' ? item.toolName.slice(0, 80) : '',
+            expiresAt: typeof item.expiresAt === 'string' ? item.expiresAt.slice(0, 64) : null,
+            status: typeof item.status === 'string' ? item.status.slice(0, 32) : 'pending'
+          })) : []
       });
     }
   }
@@ -1202,6 +1213,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     })
     : null;
   const missionId = missionContext?.missionId ?? null;
+  const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
   let missionRunStarted = false;
   if (projectCoordinator && missionId) {
@@ -2302,11 +2314,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           permitId, projectId, missionId: input.missionId, ownerId: projectId, action
         });
         if (permit.status === 'approved') return { allowed: true, approved: true, permitId };
-        emit({
-          type: 'mission.approval_required', taskId: task.id, permitId,
-          actionDigest: permit.actionDigest, toolName: tool.name,
-          expiresAt: permit.expiresAt, status: permit.status
-        });
+        const approvalRequest = {
+          taskId: task.id, permitId, actionDigest: permit.actionDigest,
+          toolName: tool.name, expiresAt: permit.expiresAt, status: permit.status
+        };
+        if (!ownerApprovalRequests.some(item => item.permitId === permitId)) ownerApprovalRequests.push(approvalRequest);
+        emit({ type: 'mission.approval_required', missionId: input.missionId, ...approvalRequest });
         return { allowed: false, approved: false, reason: 'OWNER_APPROVAL_REQUIRED', permitId };
       };
       const consumeMissionApproval = async ({ task, toolName, toolVersion, arguments: args, missionId: actionMissionId, projectId: actionProjectId, planDigest }) => {
@@ -2499,7 +2512,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         correlationId: missionId,
         causationId: runId,
         idempotencyKey: 'chat-response:' + runId,
-        payload: { message: result.answer, runId, status: result.status }
+        payload: { message: result.answer, runId, status: result.status, ownerApprovals: ownerApprovalRequests.slice(0, 12) }
       });
       missionResponsePersisted = true;
     } catch {
@@ -2680,6 +2693,7 @@ async function handleXaiChat(request, env) {
             });
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
             else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
+            else if (event.type === 'mission.approval_required') send('approval_required', { missionId: event.missionId, taskId: event.taskId, permitId: event.permitId, actionDigest: event.actionDigest, toolName: event.toolName, expiresAt: event.expiresAt, status: event.status });
             else if (event.type === 'mission.session_ready') send('session', { missionId: event.missionId, runId: event.runId, resumed: event.resumed === true });
             else if (event.type === 'mission.agent_run_started') send('status', {
               phase: 'mission_run_started', tone: 'working', label: 'Agentkörningen registrerad i projektjournalen',
