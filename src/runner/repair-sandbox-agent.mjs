@@ -380,7 +380,7 @@ export class NyaNinjaRepairSandbox extends Agent {
    * through the same candidate evaluator path without accepting caller code.
    */
   async probeCandidateExecution() {
-    const source = "export function add(a, b) { return a + b; }\\n";
+    const source = "export function add(a, b) { return a + b; }\n";
     const file = { path: "src/repair-probe.mjs", content: source, sha256: sha256(source) };
     const digest = sha256(JSON.stringify([{ path: file.path, sha256: file.sha256 }]));
     try {
@@ -419,9 +419,8 @@ export class NyaNinjaRepairSandbox extends Agent {
   }
 
   /**
-   * Infrastructure-only probe. No user command or candidate source is accepted.
-   * Candidate execution is deliberately not exposed until this boundary is
-   * proven on the deployed Cloudflare container runtime.
+   * Infrastructure-only boundary probe. Candidate execution independently
+   * repeats this proof against its fresh, read-only candidate mount.
    */
   async probeIsolation() {
     const container = await this.ensureIsolatedContainer();
