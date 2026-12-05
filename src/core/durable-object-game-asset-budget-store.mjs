@@ -12,7 +12,7 @@ function validMoney(value) {
 export function createDurableObjectGameAssetBudgetStore({ storage, budgetUsd = 5 } = {}) {
   if (typeof storage?.transactionSync !== 'function' ||
       typeof storage?.kv?.get !== 'function' || typeof storage?.kv?.put !== 'function' ||
-      !validMoney(budgetUsd) || budgetUsd <= 0) {
+      !validMoney(budgetUsd)) {
     throw new Error('GAME_ASSET_BUDGET_STORAGE_INVALID');
   }
 
