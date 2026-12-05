@@ -217,9 +217,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
   }
 
-  executeTerminal(input = {}, workspaceSnapshot = null) {
+  executeTerminal(input = {}, workspaceSnapshot = null, binaryAssets = []) {
     const execution = this.terminalQueue.then(() =>
-      this.executeTerminalSerial(input, workspaceSnapshot));
+      this.executeTerminalSerial(input, workspaceSnapshot, binaryAssets));
     this.terminalQueue = execution.catch(() => undefined);
     return execution;
   }
@@ -276,22 +276,47 @@ export class NyaNinjaExecutionAgent extends Agent {
       throw new Error("WORKSPACE_SNAPSHOT_SIZE_MISMATCH");
     }
     const currentPaths = new Set(files.map(file => file.path));
+    let binaryTotal = 0;
+    const validatedBinaryAssets = binaryAssets.map(asset => {
+      if (!asset || typeof asset.path !== "string" || !asset.path.startsWith("public/assets/") ||
+          !safeWorkspacePath(asset.path) || typeof asset.sha256 !== "string" ||
+          !/^[a-f0-9]{64}$/.test(asset.sha256) || typeof asset.contentBase64 !== "string" ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(asset.contentBase64)) {
+        throw new Error("WORKSPACE_BINARY_ASSET_INVALID");
+      }
+      const bytes = Buffer.from(asset.contentBase64, "base64");
+      if (!bytes.length || bytes.toString("base64") !== asset.contentBase64 ||
+          createHash("sha256").update(bytes).digest("hex") !== asset.sha256 || currentPaths.has(asset.path)) {
+        throw new Error("WORKSPACE_BINARY_ASSET_HASH_OR_PATH_INVALID");
+      }
+      binaryTotal += bytes.byteLength;
+      if (binaryTotal > MAX_BINARY_ASSET_IMPORT_BYTES) throw new Error("WORKSPACE_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED");
+      return { path: asset.path, sha256: asset.sha256, contentBase64: asset.contentBase64 };
+    });
+    const currentBinaryPaths = new Set(validatedBinaryAssets.map(asset => asset.path));
+    if (currentBinaryPaths.size !== validatedBinaryAssets.length) throw new Error("WORKSPACE_BINARY_ASSET_PATH_DUPLICATE");
     const priorPaths = await this.ctx.storage.get(WORKSPACE_SYNC_PATHS_KEY) ?? [];
+    const priorBinaryPaths = await this.ctx.storage.get(BINARY_ASSET_SYNC_PATHS_KEY) ?? [];
     const remove = Array.isArray(priorPaths)
       ? priorPaths.filter(path => safeWorkspacePath(path) && !currentPaths.has(path))
       : [];
-    const output = await runPython(container, SYNC_WORKSPACE_SCRIPT, { files, remove });
+    const removeBinary = Array.isArray(priorBinaryPaths)
+      ? priorBinaryPaths.filter(path => typeof path === "string" && path.startsWith("public/assets/") && safeWorkspacePath(path) && !currentBinaryPaths.has(path))
+      : [];
+    const output = await runPython(container, SYNC_WORKSPACE_SCRIPT, { files, remove, binaryAssets: validatedBinaryAssets, removeBinary });
     const result = JSON.parse(output);
-    if (result.written !== files.length || result.removed !== remove.length) {
+    if (result.written !== files.length || result.removed !== remove.length ||
+        result.binaryWritten !== validatedBinaryAssets.length || result.binaryRemoved !== removeBinary.length) {
       throw new Error("WORKSPACE_IMPORT_INCOMPLETE");
     }
     await this.ctx.storage.put(WORKSPACE_SYNC_PATHS_KEY, [...currentPaths]);
-    return { imported: files.length, removed: remove.length, revision: snapshot.revision };
+    await this.ctx.storage.put(BINARY_ASSET_SYNC_PATHS_KEY, [...currentBinaryPaths]);
+    return { imported: files.length, removed: remove.length, binaryImported: validatedBinaryAssets.length, binaryBytes: binaryTotal, binaryRemoved: removeBinary.length, revision: snapshot.revision };
   }
 
-  async collectWorkspace(container) {
+  async collectWorkspace(container, excludedBinaryPaths = []) {
     const process = await container.exec(["python3", "-c", COLLECT_WORKSPACE_SCRIPT], {
-      cwd: "/workspace"
+      cwd: "/workspace", stdin: byteStream({ excludePaths: excludedBinaryPaths })
     });
     const output = await process.output();
     if (output.exitCode !== 0) throw new Error("WORKSPACE_EXPORT_FAILED");
@@ -320,10 +345,10 @@ export class NyaNinjaExecutionAgent extends Agent {
     return result;
   }
 
-  async executeTerminalSerial(input = {}, workspaceSnapshot = null) {
+  async executeTerminalSerial(input = {}, workspaceSnapshot = null, binaryAssets = []) {
     const { command, cwd, timeoutSeconds } = validateTerminalInput(input);
     const container = await this.ensureContainer();
-    const workspaceImport = await this.importWorkspace(container, workspaceSnapshot);
+    const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
     const process = await container.exec([
       "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
       "bash", "-lc", command
@@ -335,7 +360,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     ]);
     let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = [];
     try {
-      const collected = await this.collectWorkspace(container);
+      const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
       workspaceFiles = collected.files;
       workspaceRejectedPaths = Array.isArray(collected.rejectedPaths) ? collected.rejectedPaths : [];
       workspaceExportComplete = collected.complete === true;
