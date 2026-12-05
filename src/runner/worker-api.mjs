@@ -4003,6 +4003,9 @@ export function publicRepairControlEnvironment(env) {
                 apiKey: env.XAI_API_KEY, prompt, sourceBytes,
                 sourceContentType: existing.contentType, aspectRatio, resolution, quality
               });
+              if (edited.contentType !== existing.contentType) {
+                throw new Error('PROJECT_ASSET_EDIT_FORMAT_CHANGED');
+              }
               const result = await projectCoordinator.putProjectAsset({
                 projectId, assetId, kind: existing.kind, role: existing.role,
                 path: existing.path, contentType: edited.contentType,
