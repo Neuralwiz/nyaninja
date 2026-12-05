@@ -38,6 +38,21 @@ test('asset audit verifies source reference, packaged artifact and successful Br
   });
 });
 
+test('asset audit recognizes fingerprinted build outputs by exact content hash', () => {
+  const result = auditProjectAssetUsage({
+    assets, workspaceFiles,
+    artifactFiles: [{ path: 'dist/assets/hero-main-a81f2.png', sha256: 'a'.repeat(64) }],
+    browserEvidence: {
+      status: 'inspected',
+      assetResources: ['https://preview.example/assets/hero-main-a81f2.png'],
+      failedImages: [], resourceErrors: []
+    }
+  });
+  assert.equal(result.items[0].buildArtifact, 'present');
+  assert.equal(result.items[0].packagedPath, 'dist/assets/hero-main-a81f2.png');
+  assert.equal(result.status, 'inconclusive');
+});
+
 test('asset audit fails when a stored asset is never referenced by project source', () => {
   const result = auditProjectAssetUsage({
     assets, workspaceFiles: [{ path: 'src/game.js', content: 'const hero = null;' }],
