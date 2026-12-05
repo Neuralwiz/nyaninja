@@ -9,6 +9,7 @@ import { createDurableObjectMissionTaskStore } from '../core/mission-task-schedu
 import { createDurableObjectMissionRunLeaseStore } from '../core/durable-object-mission-run-lease-store.mjs';
 import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
 import { createDurableObjectProjectAssetStore } from '../core/durable-object-project-asset-store.mjs';
+import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-game-asset-budget-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
 
@@ -46,6 +47,12 @@ export class RepairCoordinator extends DurableObject {
     this.projectWorkspaceStore = createDurableObjectProjectWorkspaceStore({ storage: ctx.storage, prefix: 'nyaninja:workspace:' });
     this.storage = ctx.storage;
     this.assetBucket = env.GAME_ASSETS;
+    const configuredAssetBudget = Number(env.GAME_ASSET_BUDGET_USD ?? 5);
+    this.gameAssetBudgetStore = createDurableObjectGameAssetBudgetStore({
+      storage: ctx.storage,
+      budgetUsd: Number.isFinite(configuredAssetBudget) && configuredAssetBudget > 0 && configuredAssetBudget <= 1000
+        ? configuredAssetBudget : 5
+    });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
@@ -99,6 +106,9 @@ export class RepairCoordinator extends DurableObject {
   getProjectAsset({ projectId, assetId } = {}) { return this.projectAssetStoreFor(projectId).getAsset({ assetId }); }
   getProjectAssetByPath({ projectId, path } = {}) { return this.projectAssetStoreFor(projectId).getAssetByPath({ path }); }
   putProjectAsset(input) { return this.projectAssetStoreFor(input?.projectId).putAsset(input); }
+  reserveGameAssetBudget(input) { return this.gameAssetBudgetStore.reserve(input); }
+  settleGameAssetBudget(input) { return this.gameAssetBudgetStore.settle(input); }
+  getGameAssetBudget() { return this.gameAssetBudgetStore.get(); }
 
   listWorkspaceFiles() { return this.projectWorkspaceStore.listFiles(); }
   readWorkspaceFile(input) { return this.projectWorkspaceStore.readFile(input); }
