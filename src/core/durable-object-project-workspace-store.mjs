@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { authorizeWrite, normalizeProjectPath, isSensitiveProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
+import { authorizeProjectWorkspaceWrite, normalizeProjectPath, isSensitiveProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
 import { PROJECT_WORKSPACE_ROOTS, PROJECT_WORKSPACE_ROOT_FILES } from '../policy/project-workspace-paths.mjs';
 
 const clone = value => structuredClone(value);
@@ -58,7 +58,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
   };
   const writeAuthorization = (path, allowedWritePaths) => {
     const policy = { schema: WRITE_POLICY_SCHEMA, allowedWritePaths: allowedWritePaths ?? DEFAULT_WRITE_PATHS };
-    const decision = authorizeWrite(path, policy);
+    const decision = authorizeProjectWorkspaceWrite(path, policy);
     if (!decision.allowed) fail('PROJECT_WORKSPACE_WRITE_DENIED:' + decision.reason);
     return decision;
   };

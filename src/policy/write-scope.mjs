@@ -48,6 +48,32 @@ export function authorizeWrite(filePath,policy={}) {
       : {allowed:false,path:file,reason:'OUTSIDE_ALLOWED_WRITE_PATHS'};
   } catch(error) { return {allowed:false,path:file,reason:error.message}; }
 }
+// User-owned project workspaces may contain their own tests. The repository/self-repair
+// write policy remains stricter; this variant removes only test-path protections while
+// retaining sensitive, deployment, lockfile, schema, security and runtime-core boundaries.
+const PROJECT_WORKSPACE_PROTECTED = PROTECTED_PATHS
+  .filter(pattern => !pattern.includes('(?:tests?') && !pattern.includes('(?:test|spec)'))
+  .map(pattern => new RegExp(pattern, 'i'));
+
+export function authorizeProjectWorkspaceWrite(filePath, policy = {}) {
+  if (policy.schema !== WRITE_POLICY_SCHEMA) return { allowed: false, reason: 'POLICY_SCHEMA_INVALID' };
+  let file;
+  try { file = normalizeProjectPath(filePath); }
+  catch (error) { return { allowed: false, reason: error.message }; }
+  if (file.split('/').some(part => part.startsWith('.'))) return { allowed: false, path: file, reason: 'HIDDEN_PATH' };
+  if (PROJECT_WORKSPACE_PROTECTED.some(pattern => pattern.test(file))) {
+    return { allowed: false, path: file, reason: 'PROTECTED_PATH' };
+  }
+  if (!Array.isArray(policy.allowedWritePaths) || !policy.allowedWritePaths.length) {
+    return { allowed: false, path: file, reason: 'WRITE_SCOPE_EMPTY' };
+  }
+  try {
+    return matchesAllowed(file, policy.allowedWritePaths)
+      ? { allowed: true, path: file, reason: null }
+      : { allowed: false, path: file, reason: 'OUTSIDE_ALLOWED_WRITE_PATHS' };
+  } catch (error) { return { allowed: false, path: file, reason: error.message }; }
+}
+
 export function authorizeWriteSet(paths,policy={}) {
   if(!Array.isArray(paths)) return {allowed:false,reason:'WRITE_SET_INVALID',denied:[]};
   const decisions=paths.map(p=>authorizeWrite(p,policy)), denied=decisions.filter(x=>!x.allowed);

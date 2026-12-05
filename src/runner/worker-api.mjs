@@ -11,7 +11,7 @@ import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
-import { isProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
+import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage } from '../core/chat-experience.mjs';
@@ -985,7 +985,7 @@ export function buildProjectMemoryContext({
     .sort((left, right) => Date.parse(right.updatedAt ?? '') - Date.parse(left.updatedAt ?? ''))
     .slice(0, missionLimit);
   const workspaceFiles = (Array.isArray(workspaceSnapshot?.files) ? workspaceSnapshot.files : [])
-    .filter(file => typeof file?.path === 'string' && isProjectWorkspacePath(file.path) &&
+    .filter(file => typeof file?.path === 'string' && isUserProjectWorkspacePath(file.path) &&
       typeof file.sha256 === 'string' && /^[a-f0-9]{64}$/.test(file.sha256))
     .sort((a, b) => a.path.localeCompare(b.path));
   if (!candidates.length && !Number.isSafeInteger(workspaceSnapshot?.revision) && workspaceFiles.length === 0) return null;
@@ -1120,7 +1120,7 @@ function chatAgentActivityFromEvent(event) {
   if (toolName) details.toolName = toolName;
   if (safeToolNames.length) details.toolNames = safeToolNames;
   if (toolPurpose) details.toolPurpose = toolPurpose;
-  if (typeof event.path === 'string' && isProjectWorkspacePath(event.path)) details.path = event.path.slice(0, 240);
+  if (typeof event.path === 'string' && isUserProjectWorkspacePath(event.path)) details.path = event.path.slice(0, 240);
   for (const key of ['assetId','gameObjectId','animationState','sequenceId']) {
     const value = safeChatActivityText(event[key], 64);
     if (value) details[key] = value;
@@ -1872,7 +1872,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const prior = new Map(snapshot.files.map(file => [file.path, file]));
           const current = new Map(result.workspaceFiles.map(file => [file.path, file]));
           if (result.workspaceExportComplete === true) for (const [path, file] of prior) {
-            if (current.has(path) || !isProjectWorkspacePath(path)) continue;
+            if (current.has(path) || !isUserProjectWorkspacePath(path)) continue;
             try {
               await projectCoordinator.deleteWorkspaceFile({ path, expectedSha256: file.sha256 });
               sync.deleted.push(path);
@@ -1895,7 +1895,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
           const refreshed = await projectCoordinator.getWorkspaceExecutionSnapshot();
           sync.revision = refreshed.revision;
-          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(isProjectWorkspacePath));
+          await executionAgent.setWorkspaceManifest(refreshed.files.map(file => file.path).filter(isUserProjectWorkspacePath));
           sync.complete = sync.exportComplete && sync.rejected.length === 0;
           emit({
             type: 'workspace.sync_completed',

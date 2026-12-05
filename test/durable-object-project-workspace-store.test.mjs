@@ -87,13 +87,13 @@ test('a deleted or overwritten file can be recovered from immutable prior versio
 });
 
 
-test('workspace accepts common app, script, documentation and game-production paths but keeps tests and privileged files protected', async () => {
+test('user project workspace accepts browser-game source, styles and user-owned tests but protects privileged files', async () => {
   const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
-  for (const path of ['app/page.tsx', 'components/hero.tsx', 'scripts/build.mjs', 'docs/architecture.md', 'config/game.json', 'scenes/forest.json', 'shaders/water.glsl', 'vite.config.ts']) {
+  for (const path of ['app/page.tsx', 'components/hero.tsx', 'scripts/build.mjs', 'docs/architecture.md', 'config/game.json', 'scenes/forest.json', 'shaders/water.glsl', 'vite.config.ts', 'style.css', 'game.js', 'snake.js', 'tests/app.test.ts', 'src/game.test.js']) {
     const saved = await store.writeFile({ path, content: 'export const ok = true;', mode: 'create', expectedSha256: null });
     assert.equal(saved.path, path);
   }
-  for (const path of ['tests/app.test.ts', 'src/game.test.js', 'package-lock.json', '.env.local', 'wrangler.jsonc']) {
+  for (const path of ['package-lock.json', '.env.local', 'wrangler.jsonc', 'src/.env.local']) {
     await assert.rejects(() => store.writeFile({ path, content: 'blocked', mode: 'create', expectedSha256: null }));
   }
 });
