@@ -16,9 +16,19 @@ test('NyaNinja execution agent binds one project identity to Browser Run and Lin
   assert.doesNotMatch(source, /this\.env\.[A-Z0-9_]+\s*\}\s*\)/);
 });
 
+test('binary project assets are hydrated separately from the text workspace snapshot', async () => {
+  const source = await read('../src/runner/nyaninja-execution-agent.mjs');
+  assert.match(source, /async importWorkspace\(container, snapshot, binaryAssets = \[\]\)/);
+  assert.match(source, /BINARY_ASSET_SYNC_PATHS_KEY/);
+  assert.match(source, /binaryAssets: validatedBinaryAssets/);
+  assert.match(source, /excluded_binary_paths = set\(data.get\('excludePaths', \[\]\)\)/);
+  assert.match(source, /binaryImported: validatedBinaryAssets.length/);
+});
+
 test('Cloudflare Worker declares Browser Run, Worker Loader and project-scoped container bindings', async () => {
   const config = JSON.parse(await read('../wrangler.jsonc'));
   assert.equal(config.browser.binding, 'BROWSER');
+  assert.ok(config.r2_buckets.some(item => item.binding === 'GAME_ASSETS' && item.bucket_name === 'nyaninja-game-assets'));
   assert.ok(config.worker_loaders.some(item => item.binding === 'LOADER'));
   assert.ok(config.containers.some(item => item.class_name === 'NyaNinjaExecutionAgent' && item.scheduling_policy === 'durable_object'));
   assert.ok(config.durable_objects.bindings.some(item => item.name === 'NYANINJA_EXECUTION' && item.class_name === 'NyaNinjaExecutionAgent'));
