@@ -1232,7 +1232,7 @@ export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = 
   return 'chat-message:' + identity + ':' + digest;
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, hasImage = false, clientMessageId = null, images = [] }) {
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [] }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -1368,7 +1368,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       requestedMissionId: body.missionId,
       message: body.message.trim() || 'Inspect the attached screenshot.',
       runId, attemptId,
-      hasImage: images.length > 0,
       clientMessageId: body.clientMessageId ?? null,
       images
     })
