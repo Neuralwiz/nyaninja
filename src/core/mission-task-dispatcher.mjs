@@ -85,7 +85,16 @@ export function createMissionTaskDispatcher({
   };
 
   const authorize = async input => {
-    const { tool } = resolveTool(input.task);
+    let tool;
+    try { ({ tool } = resolveTool(input.task)); }
+    catch (error) {
+      return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+        ? String(error.message) : 'MISSION_TOOL_BINDING_UNAVAILABLE' };
+    }
+    const args = input.task.context?.toolArguments;
+    if (!isRecord(args)) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_REQUIRED' };
+    const validation = validateToolArguments(tool.inputSchema, args);
+    if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
     const decision = await authorizeTask(input);
     if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };
     if ((tool.approvalPolicy === 'always' || input.task.requiresApproval) && decision.approved !== true) {
