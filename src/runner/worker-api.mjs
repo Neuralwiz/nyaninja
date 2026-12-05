@@ -2951,9 +2951,9 @@ export async function handleRepairControlRequest(request, env) {
         if (typeof html !== 'string') return response(200, {
           ok: true, games: [], workspaceRevision: snapshot?.revision ?? 0
         });
-        const titleMatch = /<title(?:\\s[^>]*)?>([\\s\\S]*?)<\\/title>/i.exec(html);
+        const titleMatch = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i.exec(html);
         const title = titleMatch
-          ? titleMatch[1].replace(/<[^>]*>/g, ' ').replace(/&(?:amp|lt|gt|quot|#39);/g, ' ').replace(/\\s+/g, ' ').trim().slice(0, 100)
+          ? titleMatch[1].replace(/<[^>]*>/g, ' ').replace(/&(?:amp|lt|gt|quot|#39);/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 100)
           : '';
         return response(200, {
           ok: true,
