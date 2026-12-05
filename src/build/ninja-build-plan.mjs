@@ -92,6 +92,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
   const rawPackage = byPath.get('package.json');
   if (typeof rawPackage !== 'string') {
     const standaloneHtml = byPath.get('index.html');
+    if (typeof standaloneHtml !== 'string') fail('BUILD_PACKAGE_MANIFEST_MISSING');
     validateStandaloneHtml(standaloneHtml);
     const workspaceDigest = sha256(JSON.stringify(
       [...byPath.entries()].sort(([left], [right]) => left.localeCompare(right))
