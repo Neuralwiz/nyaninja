@@ -1899,7 +1899,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           status: assetAudit.status,
           checked: assetAudit.checked,
           verified: assetAudit.verified ?? 0,
-          failed: Array.isArray(assetAudit.items) ? assetAudit.items.filter(item => ['invalid_metadata','unreferenced','missing_from_build','browser_load_failed'].includes(item.status)).length : 0,
+          failed: Number.isSafeInteger(assetAudit.failed) ? assetAudit.failed : 0,
+          omittedCount: Number.isSafeInteger(assetAudit.omittedCount) ? assetAudit.omittedCount : 0,
           items: Array.isArray(assetAudit.items) ? assetAudit.items.slice(0, 20).map(item => ({
             assetId: item.assetId, path: item.path, status: item.status,
             sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad
