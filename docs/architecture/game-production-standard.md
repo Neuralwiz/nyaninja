@@ -47,7 +47,7 @@ The Operator exposes the read-only \`game_validate_assets\` tool for owned durab
 
 The manifest is project data, not a second registry. The normal project workspace remains authoritative, so writes continue to use its existing compare-and-swap hashes, version history and project revision. Assets under \`public/assets/\` are included in the ordinary project build output when the project's build system copies public files.
 
-This is deliberately a narrow first production slice. It does not generate imagery by itself, assess artistic quality, guarantee that the game references each asset, verify animation timing in a browser, or ingest PNG, WebP, audio, GLB or other binary files. Those require a real generation/import provider and a binary asset storage contract; they must not be simulated with base64 text files or reported as complete.
+This remains a narrow production slice: it stores, versions, previews and hydrates supported binary assets, but it does not generate imagery by itself, assess artistic quality, guarantee that a game references each asset, or verify animation timing and visual quality in a browser. Those require a real generation provider and game-specific visual/runtime checks; they must not be simulated or reported as complete.
 
 
 ## Private binary asset storage (R2 vertical slice)
@@ -60,7 +60,7 @@ When the binding exists, the Operator exposes \`game_asset_list\` and \`game_ass
 
 **Deployment prerequisite:** R2 must first be enabled for the Cloudflare account and a bucket created. Then add the \`GAME_ASSETS\` R2 binding to \`wrangler.jsonc\` and to the Worker environment allowlist. The repository intentionally does not point at a guessed or nonexistent bucket. If the binding is absent, binary upload and delivery remain unavailable and return an explicit configuration status.
 
-**Remaining integration boundary:** this slice stores, versions and serves binary assets in the live project preview. It does not yet hydrate R2 objects into the isolated Linux build snapshot or signed production build artifact, nor does it call an image-generation provider. Those are the next required steps before claiming end-to-end binary Asset Studio production.
+**Remaining integration boundary:** the build path now hydrates verified R2 objects into Linux and captures signed build outputs. The remaining major gap is an actual image/art asset generation provider plus automated quality checks and proof that generated assets are referenced correctly by the game.
 
 
 ### R2 binary assets in isolated builds
