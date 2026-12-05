@@ -11,6 +11,7 @@ import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage } from '../core/chat-experience.mjs';
 import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
+import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
@@ -2269,6 +2270,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       capabilities: ["workspace.read"], effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
       execute: async () => inspectGameProject({
+        files: await projectCoordinator.listWorkspaceFiles(),
+        readFile: input => projectCoordinator.readWorkspaceFile(input)
+      })
+    });
+    registry.register({
+      name: 'game_validate_assets',
+      description: 'Validate the current game project asset manifest against the exact workspace files. Checks stable IDs, public asset paths, SHA-256 hashes, SVG dimensions, a restricted safe SVG subset, sprite-sheet frame layouts and animation frame references. Source-integrity validation only; it does not judge art quality or prove browser/runtime use. The current text workspace supports SVG, not binary PNG/WebP/audio/3D ingestion.',
+      risk: 'read', version: '1.0.0',
+      capabilities: ["workspace.read"], effects: ["workspace.read"],
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      execute: async () => validateGameAssetManifest({
         files: await projectCoordinator.listWorkspaceFiles(),
         readFile: input => projectCoordinator.readWorkspaceFile(input)
       })
