@@ -2,6 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage } from './xai-image-generation.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
+import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -157,6 +158,10 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       imageCount: images.length,
       failedImages: images.filter(image => image.complete && image.naturalWidth === 0).slice(0, 12).map(image => image.currentSrc || image.src),
       resourceCount: performance.getEntriesByType('resource').length,
+      assetResources: performance.getEntriesByType('resource')
+        .filter(entry => ['img','image','media','font'].includes(entry.initiatorType) ||
+          /\\.(?:png|jpe?g|webp|avif|glb|mp3|ogg|wav|mp4|woff2)(?:[?#]|$)/i.test(entry.name))
+        .slice(0, 100).map(entry => entry.name),
       pageErrors: probe.pageErrors || [],
       consoleErrors: probe.consoleErrors || [],
       resourceErrors: probe.resourceErrors || []
@@ -230,6 +235,7 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     canvases: Array.isArray(inspection.canvases) ? inspection.canvases.slice(0, 8) : [],
     imageCount: Number.isSafeInteger(inspection.imageCount) ? inspection.imageCount : 0,
     failedImages: Array.isArray(inspection.failedImages) ? inspection.failedImages.slice(0, 12) : [],
+    assetResources: Array.isArray(inspection.assetResources) ? inspection.assetResources.slice(0, 100) : [],
     pageErrors,
     consoleErrors,
     resourceErrors,
@@ -1851,6 +1857,33 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             screenshot: browserRun?.result?.screenshot ?? null
           });
         }
+        let assetAudit = { status: 'not_run', checked: 0, items: [], reason: 'PROJECT_ASSET_AUDIT_NOT_RUN' };
+        try {
+          const projectAssets = await projectCoordinator.listProjectAssets({ projectId: requestedProjectId });
+          assetAudit = auditProjectAssetUsage({
+            assets: projectAssets,
+            workspaceFiles: snapshot.files,
+            artifactFiles: artifactCapture.status === 'captured' ? artifactCapture.manifest?.files ?? [] : null,
+            browserEvidence
+          });
+        } catch (error) {
+          assetAudit = {
+            status: 'inconclusive', checked: 0, items: [],
+            reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+              ? String(error.message) : 'PROJECT_ASSET_AUDIT_FAILED'
+          };
+        }
+        emit({
+          type: 'build.project_asset_audit_completed',
+          status: assetAudit.status,
+          checked: assetAudit.checked,
+          verified: assetAudit.verified ?? 0,
+          failed: Array.isArray(assetAudit.items) ? assetAudit.items.filter(item => ['invalid_metadata','unreferenced','missing_from_build','browser_load_failed'].includes(item.status)).length : 0,
+          items: Array.isArray(assetAudit.items) ? assetAudit.items.slice(0, 20).map(item => ({
+            assetId: item.assetId, path: item.path, status: item.status,
+            sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad
+          })) : []
+        });
         const rawRepairContext = createBuildRepairContext({
           buildResult: result,
           workspaceFiles: snapshot.files,
