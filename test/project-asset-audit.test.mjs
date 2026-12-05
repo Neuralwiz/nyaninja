@@ -50,7 +50,7 @@ test('asset audit recognizes fingerprinted build outputs by exact content hash',
   });
   assert.equal(result.items[0].buildArtifact, 'present');
   assert.equal(result.items[0].packagedPath, 'dist/assets/hero-main-a81f2.png');
-  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.status, 'verified');
 });
 
 test('asset audit fails when a stored asset is never referenced by project source', () => {
