@@ -76,15 +76,16 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     "await call(\"Page.enable\"); await call(\"Runtime.enable\");",
     "await call(\"Page.addScriptToEvaluateOnNewDocument\", { source: " + JSON.stringify(installProbe) + " });",
     "await call(\"Page.navigate\", { url: " + JSON.stringify(target) + " }, 30000); await delay(1200);",
+    "const assertArtifactLocation = snapshot => { const current = new URL(snapshot.url); if (current.origin !== " + JSON.stringify(new URL(target).origin) + " || current.pathname !== " + JSON.stringify(new URL(target).pathname) + ") throw new Error('GAMEPLAY_PROBE_ARTIFACT_ORIGIN_MISMATCH'); };",
     "const inspect = async () => { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(inspectExpression) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (typeof value !== \"string\") throw new Error(\"GAMEPLAY_PROBE_INSPECTION_UNAVAILABLE\"); try { return JSON.parse(value); } catch { throw new Error(\"GAMEPLAY_PROBE_INSPECTION_INVALID\"); } };",
     "const screenshot = async () => { const response = await call(\"Page.captureScreenshot\", { format: \"jpeg\", quality: 62, fromSurface: true, captureBeyondViewport: false }); const data = response?.result?.data; if (typeof data !== \"string\" || data.length > 2400000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null; return { type: \"browser_screenshot\", mediaType: \"image/jpeg\", data }; };",
-    "const actions = " + JSON.stringify(actions) + "; const initialInspection = await inspect(); const initialScreenshot = await screenshot(); const actionTrace = [];",
-    "for (let index = 0; index < actions.length; index++) { const action = actions[index]; if (action.type === \"wait\") { await delay(action.durationMs); actionTrace.push({ index, type: \"wait\", durationMs: action.durationMs, executed: true }); continue; }",
+    "const actions = " + JSON.stringify(actions) + "; const initialInspection = await inspect(); assertArtifactLocation(initialInspection); const initialScreenshot = await screenshot(); const actionTrace = [];",
+    "for (let index = 0; index < actions.length; index++) { const action = actions[index]; const beforeAction = await inspect(); assertArtifactLocation(beforeAction); if (action.type === \"wait\") { await delay(action.durationMs); actionTrace.push({ index, type: \"wait\", durationMs: action.durationMs, executed: true }); continue; }",
     "const key = action.key === \"Space\" ? \" \" : action.key;",
     "await call(\"Input.dispatchKeyEvent\", { type: \"keyDown\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); await delay(action.durationMs);",
     "await call(\"Input.dispatchKeyEvent\", { type: \"keyUp\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); await delay(120);",
     "actionTrace.push({ index, type: \"press\", key: action.key, durationMs: action.durationMs, executed: true }); }",
-    "const finalInspection = await inspect(); const finalScreenshot = await screenshot();",
+    "const finalInspection = await inspect(); assertArtifactLocation(finalInspection); const finalScreenshot = await screenshot();",
     "return { type: \"artifact_gameplay_probe\", initialInspection, finalInspection, actionTrace, initialScreenshot, finalScreenshot };",
     "}"
   ].join("\\n");
@@ -102,7 +103,7 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const initialScreenshotSha256 = screenshotDigest(raw.initialScreenshot);
   const finalScreenshotSha256 = screenshotDigest(raw.finalScreenshot);
   const initial = raw.initialInspection, final = raw.finalInspection;
-  const errors = [...(Array.isArray(final.pageErrors) ? final.pageErrors : []), ...(Array.isArray(final.resourceErrors) ? final.resourceErrors : []), ...(Array.isArray(final.failedImages) ? final.failedImages : [])].slice(0, 30);
+  const errors = [...(Array.isArray(final.pageErrors) ? final.pageErrors : []), ...(Array.isArray(final.consoleErrors) ? final.consoleErrors : []), ...(Array.isArray(final.resourceErrors) ? final.resourceErrors : []), ...(Array.isArray(final.failedImages) ? final.failedImages : [])].slice(0, 30);
   const actionsExecuted = raw.actionTrace.filter(action => action?.executed === true).length;
   return {
     schema: "nyaninja/artifact-gameplay-observation/v1",
