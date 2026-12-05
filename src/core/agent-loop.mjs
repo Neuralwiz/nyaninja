@@ -102,7 +102,7 @@ export async function runAgent({
      ? Math.min(policy.maxModelRetries,timeoutRetryLimit) : policy.maxModelRetries;
     if(error?.message==='AGENT_ABORTED'||error?.message==='RUN_TIME_BUDGET'||!RETRYABLE_MODEL_ERRORS.has(error?.message)||attempt>=retryLimit)break;
     if(error?.message==='MODEL_TIMEOUT') {
-     messages.push({role:'system',content:'TIMEOUT RECOVERY: The previous model response timed out before any tool call was accepted. Re-evaluate only the current supplied conversation and completed tool outputs. Continue with one concise, concrete next action. Do not repeat completed actions; use existing tool receipts and outputs. If the task is too broad for one step, make the next safe increment rather than attempting a complete implementation in one response.'});
+     messages.push({role:'system',content:'CONTINUATION RECOVERY: The previous model request timed out. Treat every existing tool message and durable receipt as authoritative; some actions may already have completed before this continuation began. Never repeat an acknowledged action or infer success beyond its receipt. Re-read the latest tool outputs and continue with one concise, concrete next action. If the task is too broad for one response, make the next safe increment rather than restarting the task.'});
     }
     const exponentialDelay=Math.min(1600,policy.retryBaseDelayMs*(2**attempt));
     const providerDelay=Number.isFinite(error?.retryAfterMs)?Math.max(0,Math.min(30000,error.retryAfterMs)):0;

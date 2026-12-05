@@ -157,8 +157,10 @@ test('model timeout gets one concise recovery attempt instead of repeating the s
     policy: runPolicy({ maxModelRetries: 2, retryBaseDelayMs: 0 })
   });
   assert.equal(calls.length, 2);
-  assert.match(calls[1], /TIMEOUT RECOVERY/);
-  assert.match(calls[1], /Do not repeat completed actions/);
+  assert.match(calls[1], /CONTINUATION RECOVERY/);
+  assert.match(calls[1], /durable receipt as authoritative/);
+  assert.match(calls[1], /Never repeat an acknowledged action/);
+  assert.doesNotMatch(calls[1], /before any tool call was accepted/);
   assert.equal(result.status, 'failed');
   assert.equal(result.reason, 'MODEL_TIMEOUT');
   assert.equal(events.filter(event => event.type === 'agent.model_progress').length, 2);
