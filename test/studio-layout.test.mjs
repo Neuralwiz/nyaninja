@@ -99,6 +99,22 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /about:blank/);
 });
 
+test("Studio Escape handling closes the topmost surface before waking the Operator", () => {
+  assert.match(html, /if\(\$\("#projectPreview"\)\.classList\.contains\("active"\)\)\{closeProjectPreview\(\)/);
+  assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\)/);
+  assert.match(html, /if\(!\$\("#missionLibrary"\)\.hidden\)\{setMissionLibraryOpen\(false\)/);
+  assert.match(html, /if\(!\$\("#studioRail"\)\.hidden\)\{setStudioMenu\(false\)/);
+  assert.match(html, /if\(docked\)wake\(\)/);
+  assert.doesNotMatch(html, /else if\(e\.key==="Enter"&&docked\)/);
+});
+
+test("Studio restores menu focus and accounts for mobile safe-area insets", () => {
+  assert.match(html, /if\(open\)menu\.querySelector\("button:\\(not\\(\\[disabled\\]\\)\\)"\)\?\.focus\(\)/);
+  assert.match(html, /\.operator\{bottom:9px;padding-bottom:max\(10px,var\(--studio-safe-bottom\)\)\}/);
+  assert.match(html, /overscroll-behavior:contain/);
+  assert.match(html, /@media\(prefers-reduced-motion:reduce\)/);
+});
+
 test("Launching a saved game collapses the mobile Operator drawer to reveal gameplay", () => {
   assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(false\);\s*setRoom\("game"\)/);
 });
