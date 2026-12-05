@@ -2097,6 +2097,8 @@ test('mission activity writer persists mechanic-level gameplay and asset-audit e
   assert.match(source, /mechanicResults: observation\.gameplayContract\?\.checks/);
   assert.match(source, /'build\.project_asset_audit_completed'/);
   assert.match(source, /missingReferenceCount: event\.missingReferenceCount/);
+  assert.match(source, /invalidAnimationBindingCount: \(assetAudit\.items/);
+  assert.match(source, /details\.assetAudit = \{/);
 });
 
 test('mission activity replay includes gameplay proof, asset identity and repair decisions', () => {
@@ -2109,7 +2111,8 @@ test('mission activity replay includes gameplay proof, asset identity and repair
         details:{artifactDigest:'a'.repeat(64),passedMechanics:2,failedMechanics:0,notRunMechanics:0,
           mechanicResults:[{mechanic:'score',status:'passed',reason:null},{mechanic:'restart',status:'passed',reason:null}]}},
       {index:3,activityType:'build.project_asset_audit_completed',label:'Spelassets verifierade',tone:'success',
-        details:{assetAudit:{status:'verified',checked:8,verified:8,failed:0,omittedCount:0,missingReferenceCount:0}}},
+        details:{assetAudit:{status:'verified',checked:8,verified:8,failed:0,omittedCount:0,missingReferenceCount:0,
+          unboundCount:0,unreferencedCount:0,invalidAnimationBindingCount:0,missingFromBuildCount:0,browserLoadFailureCount:0}}},
       {index:4,activityType:'repair.action_decided',label:'Startar verifierad reparationsloop',tone:'warning',
         details:{action:'chat_agent_repair',reason:'BROWSER_ISSUES'}}
     ]
@@ -2121,6 +2124,7 @@ test('mission activity replay includes gameplay proof, asset identity and repair
   assert.deepEqual(activity[1].details.mechanicResults.map(item=>item.mechanic),['score','restart']);
   assert.equal(activity[2].details.assetAudit.status,'verified');
   assert.equal(activity[2].details.assetAudit.checked,8);
+  assert.equal(activity[2].details.assetAudit.invalidAnimationBindingCount,0);
   assert.equal(activity[3].details.action,'chat_agent_repair');
   assert.doesNotMatch(JSON.stringify(activity),/raw terminal|private token/);
 });
