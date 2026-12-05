@@ -105,6 +105,81 @@ function applyExactEdits(files, edits, policy) {
  * the trusted executor receives the complete, bounded workspacePaths snapshot.
  * This module intentionally has no host-execution fallback.
  */
+async function appendChangeCapsule(journal, capsule) {
+  if (!journal || typeof journal.append !== 'function') return { status: 'not_connected' };
+  try {
+    const serialized = canonicalJson(capsule);
+    const byteLength = new TextEncoder().encode(serialized).byteLength;
+    if (byteLength > 2 * 1024 * 1024) return { status: 'unknown', reason: 'CHANGE_CAPSULE_JOURNAL_SIZE_LIMIT' };
+    const chunks = [];
+    let offset = 0;
+    while (offset < serialized.length) {
+      let end = Math.min(offset + 6000, serialized.length);
+      const last = serialized.charCodeAt(end - 1);
+      if (end < serialized.length && last >= 0xD800 && last <= 0xDBFF) end -= 1;
+      chunks.push(serialized.slice(offset, end));
+      offset = end;
+    }
+    if (!chunks.length || chunks.length > 400) return { status: 'unknown', reason: 'CHANGE_CAPSULE_CHUNK_LIMIT' };
+    const serializedSha256 = sha256(serialized);
+    let lastReceipt = null;
+    for (let index = 0; index < chunks.length; index += 1) {
+      const content = chunks[index];
+      lastReceipt = await journal.append({
+        kind: 'change_capsule_chunk',
+        name: 'change_capsule_chunk_recorded',
+        status: 'recorded',
+        input: {
+          capsuleSha256: capsule.capsuleSha256,
+          serializedSha256,
+          index,
+          count: chunks.length,
+          content
+        },
+        output: { capsuleSha256: capsule.capsuleSha256, index, count: chunks.length, chunkSha256: sha256(content) },
+        startedAt: capsule.createdAt,
+        finishedAt: capsule.createdAt
+      });
+    }
+    const manifestReceipt = await journal.append({
+      kind: 'change_capsule',
+      name: 'change_capsule_recorded',
+      status: 'recorded',
+      input: {
+        schema: capsule.schema,
+        runId: capsule.runId,
+        projectId: capsule.projectId,
+        missionId: capsule.missionId,
+        capsuleSha256: capsule.capsuleSha256,
+        serializedSha256,
+        chunkCount: chunks.length,
+        byteLength
+      },
+      output: {
+        capsuleSha256: capsule.capsuleSha256,
+        serializedSha256,
+        chunkCount: chunks.length,
+        firstChunkSeq: lastReceipt.seq - chunks.length + 1,
+        lastChunkSeq: lastReceipt.seq
+      },
+      startedAt: capsule.createdAt,
+      finishedAt: capsule.createdAt
+    });
+    return {
+      status: 'recorded',
+      capsuleSha256: capsule.capsuleSha256,
+      serializedSha256,
+      chunkCount: chunks.length,
+      receipt: { id: manifestReceipt.id, seq: manifestReceipt.seq, hash: manifestReceipt.hash }
+    };
+  } catch (error) {
+    return {
+      status: 'unknown',
+      reason: String(error?.code ?? error?.message ?? error?.name ?? 'CHANGE_CAPSULE_JOURNAL_APPEND_FAILED').slice(0, 160)
+    };
+  }
+}
+
 export async function runRepairAgent({
   goal, projectRoot = null, snapshotFiles = null, inspectPaths, workspacePaths = inspectPaths, writablePaths,
   model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null,
@@ -493,6 +568,7 @@ export async function runRepairAgent({
         };
       }
     }
+    const capsuleJournal = await appendChangeCapsule(journal, capsule);
     const repairEpisode = createRepairEpisode({
       capsule, candidates: results, selection, patternLearning, strategyContext,
       createdAt: capsule.createdAt
@@ -512,6 +588,7 @@ export async function runRepairAgent({
       strategyContext,
       baselineDiagnostic,
       repairEpisode,
+      capsuleJournal,
       episodeJournal
     };
   } finally {
@@ -652,6 +729,8 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       patternLearning: result.patternLearning ?? null,
       repairEpisodeId: result.repairEpisode?.episodeId ?? null,
       repairEpisodeSha256: result.repairEpisode?.episodeSha256 ?? null,
+      capsuleJournalStatus: result.capsuleJournal?.status ?? 'not_connected',
+      capsuleJournalReceipt: result.capsuleJournal?.receipt ?? null,
       episodeJournalStatus: result.episodeJournal?.status ?? 'not_connected',
       repairEpisode: result.repairEpisode ?? null,
       candidates: candidateSummaries
@@ -694,6 +773,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       failureIntelligence: item.failureIntelligence ?? null,
       repairEpisodeId: item.repairEpisodeId ?? null,
       repairEpisodeSha256: item.repairEpisodeSha256 ?? null,
+      capsuleJournalStatus: item.capsuleJournalStatus ?? 'not_connected',
       episodeJournalStatus: item.episodeJournalStatus ?? 'not_connected',
       candidateOutcomes: item.candidates.map(candidate => ({
         patchSha256: candidate.patchSha256 ?? null,
@@ -728,6 +808,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     });
   }
 
+  const capsuleJournal = capsule
+    ? await appendChangeCapsule(input.journal, capsule)
+    : sourceResult?.capsuleJournal ?? { status: 'not_connected' };
   const loopStatus = finalResult ? finalResult.status : cancelled ? 'repair_loop_cancelled' : stalled ? 'repair_loop_stalled' : 'repair_loop_exhausted';
   let repairLoopJournal = { status: 'not_connected' };
   if (input.journal != null) {
@@ -767,6 +850,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     status: loopStatus,
     selectedCandidateId: finalResult?.selectedCandidateId ?? null,
     capsule,
+    capsuleJournal,
     repairLoop: { ...loopEvidence, attempts },
     repairLoopJournal
   };

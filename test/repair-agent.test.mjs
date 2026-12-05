@@ -313,18 +313,25 @@ test('repair agent appends a compact, verifiable episode to the existing RunJour
       }) }
     });
 
+    assert.equal(result.capsuleJournal.status, 'recorded');
     assert.equal(result.episodeJournal.status, 'recorded');
     assert.equal(result.repairEpisode.schema, 'nyaninja/repair-episode/v1');
     assert.equal(result.repairEpisode.candidates[0].eligible, true);
     assert.equal(result.repairEpisode.candidates[0].evaluation.holdout.passed, 12);
-    assert.equal(journal.entries.length, 1);
-    assert.equal(journal.entries[0].kind, 'repair_episode');
+    assert.ok(journal.entries.some(entry => entry.kind === 'change_capsule_chunk'));
+    assert.ok(journal.entries.some(entry => entry.kind === 'change_capsule'));
+    assert.ok(journal.entries.some(entry => entry.kind === 'repair_episode'));
     assert.equal(await journal.verify(), true);
 
     const restored = await new RunJournal({ runId, store }).hydrate();
     assert.equal(await restored.verify(), true);
-    assert.equal(restored.entries[0].input.episode.episodeSha256, result.repairEpisode.episodeSha256);
-    assert.equal(restored.entries[0].input.episode.candidates[0].candidateId, 'episode-candidate');
+    const capsuleChunks = restored.entries.filter(entry => entry.kind === 'change_capsule_chunk')
+      .sort((left, right) => left.input.index - right.input.index);
+    const restoredCapsule = JSON.parse(capsuleChunks.map(entry => entry.input.content).join(''));
+    assert.equal(restoredCapsule.capsuleSha256, result.capsule.capsuleSha256);
+    const restoredEpisode = restored.entries.find(entry => entry.kind === 'repair_episode');
+    assert.equal(restoredEpisode.input.episode.episodeSha256, result.repairEpisode.episodeSha256);
+    assert.equal(restoredEpisode.input.episode.candidates[0].candidateId, 'episode-candidate');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

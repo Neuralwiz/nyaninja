@@ -1374,7 +1374,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }, { maxAttempts: 2, onEvent: event => emit(event) });
 
       const attempts = result.repairLoop?.attempts ?? [];
-      const episodesRecorded = attempts.every(item => item.capsuleSha256 == null || item.episodeJournalStatus === 'recorded');
+      const episodesRecorded = attempts.every(item => item.capsuleSha256 == null ||
+        (item.capsuleJournalStatus === 'recorded' && item.episodeJournalStatus === 'recorded'));
+      const capsuleJournalRecorded = result.capsuleJournal?.status === 'recorded';
       const loopRecorded = result.repairLoopJournal?.status === 'recorded';
       let currentSnapshot = null;
       try { currentSnapshot = await projectCoordinator.getWorkspaceExecutionSnapshot(); } catch {}
@@ -1394,13 +1396,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             evaluatorId: evaluator.id, evaluatorSha256: evaluator.sha256,
             verification: evaluator.verification, selectedCandidateId: result.selectedCandidateId ?? null,
             episodeSha256: result.repairEpisode?.episodeSha256 ?? null,
+            capsuleJournalStatus: result.capsuleJournal?.status ?? 'not_connected',
             episodeJournalStatus: result.episodeJournal?.status ?? 'not_connected',
             repairLoopJournalStatus: result.repairLoopJournal?.status ?? 'not_connected'
           }
         }).then(receipt => ({ status: 'recorded', eventId: receipt?.event?.eventId ?? null, seq: receipt?.event?.seq ?? null }))
           .catch(error => ({ status: 'unknown', reason: String(error?.message ?? 'MISSION_REPAIR_EVENT_FAILED').slice(0, 120) }));
       }
-      const journalComplete = episodesRecorded && loopRecorded && missionEvent?.eventId != null;
+      const journalComplete = capsuleJournalRecorded && episodesRecorded && loopRecorded && missionEvent?.eventId != null;
       const finalReviewStatus = reviewStatus === 'pending_review' && journalComplete ? 'pending_review'
         : selected ? 'blocked' : 'no_candidate';
       emit({ type: 'repair.agent_completed', status: result.status, reviewStatus: finalReviewStatus,
@@ -1418,6 +1421,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           reason: candidate.reason ?? null, patchSha256: candidate.patchSha256 ?? null,
           patch: candidate.patch ?? [], evaluation: candidate.evaluation ?? null
         })),
+        capsuleJournal: result.capsuleJournal ?? null,
         episodeId: result.repairEpisode?.episodeId ?? null, episodeSha256: result.repairEpisode?.episodeSha256 ?? null,
         episodeJournal: result.episodeJournal ?? null, repairLoopJournal: result.repairLoopJournal ?? null, missionEvent
       };
