@@ -52,16 +52,18 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
   const references = sourceAssetReferences(source);
-  if (!assets.length && !references.size) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
+  const workspaceAssetFiles = workspaceFiles.filter(file => typeof file?.path === 'string' &&
+    /^public\/assets\/.+\.(?:svg|png|jpe?g|webp|avif|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)$/i.test(file.path));
+  const workspaceAssetPaths = new Set(workspaceAssetFiles.map(file => file.path.slice(7)));
+  if (!assets.length && !references.size && !workspaceAssetFiles.length) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
   const registered = new Map();
-  const items = assets.map(asset => {
+  const binaryItems = assets.map(asset => {
     const webPath = assetWebPath(asset?.path);
     if (!webPath || webPath.split('/').some(part=>!part||part==='.'||part==='..')) {
       return { assetId:asset?.assetId??null,status:'invalid_metadata',sourceReference:'unknown',buildArtifact:'unknown',browserLoad:'unknown' };
     }
     registered.set(webPath,asset);
-    const sourceReferences = source.filter(file=>file.content.includes(webPath)||file.content.includes(asset.path))
-      .map(file=>file.path).filter(path=>typeof path==='string').slice(0,8);
+    const sourceReferences = references.get(webPath)?.sourceFiles ?? [];
     const binding = validBinding(asset.binding) ? 'bound' : 'unbound';
     const packagedFile = (artifactFiles??[]).find(file=>
       file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
@@ -85,7 +87,28 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       frameIndex:asset.binding?.frameIndex??null,sourceReference,sourceFiles:sourceReferences,
       buildArtifact,packagedPath,browserLoad,status};
   });
-  const missingReferences=[...references.entries()].filter(([path])=>!registered.has(path)).map(([path,row])=>({
+  const workspaceItems = workspaceAssetFiles.map(file => {
+    const webPath = file.path.slice(7);
+    const sourceFiles = references.get(webPath)?.sourceFiles ?? [];
+    const failed = [...(browserEvidence?.failedImages ?? []), ...(browserEvidence?.resourceErrors ?? [])]
+      .some(value => includesAssetPath(value, webPath));
+    const loaded = (browserEvidence?.assetResources ?? []).some(value => includesAssetPath(value, webPath));
+    const packaged = (artifactFiles ?? []).find(item =>
+      item?.path === 'dist/' + webPath || item?.path === 'build/' + webPath ||
+      (typeof item?.path === 'string' && item.path.endsWith('/' + webPath)) ||
+      (typeof file.sha256 === 'string' && item?.sha256 === file.sha256)) ?? null;
+    const browserLoad = failed ? 'failed' : loaded ? 'loaded' :
+      ['inspected','failed'].includes(browserEvidence?.status) ? 'not_observed' : 'not_run';
+    const buildArtifact = artifactFiles === null ? 'not_run' : packaged ? 'present' : 'missing';
+    const status = failed ? 'browser_load_failed' : !sourceFiles.length ? 'unreferenced' :
+      artifactFiles !== null && !packaged ? 'missing_from_build' :
+      artifactFiles === null ? 'not_observed' : loaded ? 'verified' : 'not_observed';
+    return { assetId:null, path:file.path, kind:'workspace_asset', binding:'not_applicable',
+      sourceReference:sourceFiles.length?'referenced':'unreferenced', sourceFiles:sourceFiles.slice(0,8),
+      buildArtifact, packagedPath:packaged?.path??null, browserLoad, status };
+  });
+  const items=[...binaryItems,...workspaceItems];
+  const missingReferences=[...references.entries()].filter(([path])=>!registered.has(path)&&!workspaceAssetPaths.has(path)).map(([path,row])=>({
     path:row.path,sourceFiles:row.sourceFiles,status:'missing_asset'
   })).slice(0,100);
   const animationGroups=new Map();
