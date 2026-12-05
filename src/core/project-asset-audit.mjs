@@ -85,7 +85,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
     registered.set(webPath,asset);
     const sourceReferences = references.get(webPath)?.sourceFiles ?? [];
-    const binding = !validBinding(asset.binding) ? 'unbound'\n      : declaredGameObjects.has(asset.binding.gameObjectId) ? 'bound' : 'game_object_not_found';
+    const binding = !validBinding(asset.binding) ? 'unbound'
+      : declaredGameObjects.has(asset.binding.gameObjectId) ? 'bound' : 'game_object_not_found';
     const packagedFile = (artifactFiles??[]).find(file=>
       file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
       (typeof file?.path==='string'&&file.path.endsWith('/'+webPath))||
