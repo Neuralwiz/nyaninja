@@ -158,9 +158,10 @@ export const BROWSER_KEYS = Object.freeze(Object.keys(KEYS));
 const PRELUDE = `
   const PAGE = ${JSON.stringify(nyaninjaPage.toString())};
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // The Worker bundler (esbuild keepNames) wraps nested functions in __name(); the page has no such helper.
   const page = async (op, arg = {}) => {
     const response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', timeoutMs: 15000,
-      params: { expression: '(' + PAGE + ')(' + JSON.stringify(op) + ',' + JSON.stringify(arg) + ')', returnByValue: true, awaitPromise: true } });
+      params: { expression: '(function(){const __name=function(target){return target};return (' + PAGE + ')(' + JSON.stringify(op) + ',' + JSON.stringify(arg) + ')})()', returnByValue: true, awaitPromise: true } });
     // Browser Run may wrap the CDP result in a { result } envelope; accept both shapes.
     if (response?.exceptionDetails || response?.result?.exceptionDetails) throw new Error('PAGE_SCRIPT_FAILED');
     return response?.result?.result?.value ?? response?.result?.value ?? null;
