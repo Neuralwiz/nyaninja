@@ -85,7 +85,7 @@ export function buildGameAssetAnimationSequence({ assets, fps = 8, loop = true, 
       fail('GAME_ASSET_SEQUENCE_DIMENSIONS_MISMATCH');
     }
     return {
-      index, assetId: asset.assetId, src: asset.path.replace(/^public\//, '/'),
+      index, assetId: asset.assetId, src: asset.path.replace(/^public\//, ''),
       sha256: asset.sha256, width: asset.dimensions.width, height: asset.dimensions.height
     };
   });
