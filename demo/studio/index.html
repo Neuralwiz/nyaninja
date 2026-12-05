@@ -775,6 +775,16 @@ button:focus-visible, input:focus-visible {
  .studio-chat-toggle{padding:7px 8px;font-size:7px}.studio-header-state{padding:6px 8px;font-size:7px}
 }
 @media(prefers-reduced-motion:reduce){.scene,.operator{transition:none!important}}
+
+/* Game library shares the existing compact project shelf surface. */
+.game-library{border-color:#d58b6830;background:linear-gradient(145deg,rgba(24,18,17,.96),rgba(8,9,12,.96))}
+.game-library .mission-library-heading strong{color:#e5a17e}
+.game-entry{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.game-entry-copy{display:flex;flex-direction:column;gap:5px;min-width:0;text-align:left}
+.game-entry-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f0e8e2;font-size:12px}
+.game-entry-meta{color:#969096;font:8px var(--mono);letter-spacing:.08em}
+.game-entry-launch{flex:0 0 auto;padding:8px 11px;border:1px solid #d58b6860;border-radius:9px;background:#d58b6818;color:#edb18f;font:9px var(--mono);letter-spacing:.08em}
+.game-entry:hover .game-entry-launch{background:#d58b6830;border-color:#d58b68}
 </style>
 </head>
 <body>
@@ -821,6 +831,7 @@ button:focus-visible, input:focus-visible {
   <button type="button" data-room="world" aria-label="World studio"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 2 9 5v10l-9 5-9-5V7l9-5Z"/><path d="m3.5 7.5 8.5 5 8.5-5M12 12.5V22M7.5 4.5l9 5"/></svg><span>WORLD</span></button>
 
 <div class="studio-rail-divider"></div>
+<button type="button" class="studio-menu-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><span>▣</span><span>MINA SPEL</span></button>
 <button type="button" class="studio-menu-action" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"><span>◷</span><span>PROJECT HISTORY</span></button>
 <button type="button" class="studio-menu-action" id="newMissionButton"><span>＋</span><span>NEW MISSION</span></button></nav>
 <button type="button" class="studio-chat-toggle" id="studioChatToggle" aria-expanded="false" aria-controls="operator">CHAT <span>↗</span></button>
@@ -838,6 +849,12 @@ button:focus-visible, input:focus-visible {
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 
 <div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark" id="operatorState" data-tone="ready"><i class="pulse"></i> READY</span><span class="prompt-context">PROJECT CONTEXT · DURABLE JOURNAL</span></div><template id="agentActivityTemplate"><details class="agent-activity"><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
+<section class="mission-library game-library" id="gameLibrary" hidden aria-label="Mina spel">
+<div class="mission-library-heading"><div><strong>MINA SPEL</strong><span>Spel som finns sparade i den här projektarbetsytan.</span></div><button type="button" class="mission-library-close" id="gameLibraryClose" aria-label="Stäng spelbiblioteket">×</button></div>
+<p class="mission-library-status" id="gameLibraryStatus" role="status">Kontrollerar sparade spel…</p>
+<div class="mission-library-list" id="gameLibraryList"></div>
+<p class="mission-library-footnote">Starta öppnar den senast sparade spelversionen i den isolerade förhandsvisningen.</p>
+</section>
 <div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Beskriv vad du vill bygga, ändra eller undersöka…"><button class="send" type="submit">Skicka ↗</button></form></div></div>
 <div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
@@ -1270,6 +1287,56 @@ async function restoreChatSession({showError=false}={}){
 let missionLibraryMissions=[];
 let missionLibraryBackfillComplete=true;
 let missionLibraryLoading=false;
+let gameLibraryLoading=false;
+let gameLibraryItems=[];
+function renderGameLibrary(){
+ const list=$("#gameLibraryList");list.replaceChildren();
+ if(!gameLibraryItems.length){
+  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inget startbart spel hittades ännu. När projektet innehåller en sparad index.html visas det här.";list.append(empty);return;
+ }
+ for(const game of gameLibraryItems){
+  const button=document.createElement("button");button.type="button";button.className="mission-entry game-entry";
+  const copy=document.createElement("span");copy.className="game-entry-copy";
+  const title=document.createElement("strong");title.className="game-entry-title";title.textContent=game.title||"Namnlöst spel";
+  const meta=document.createElement("span");meta.className="game-entry-meta";
+  meta.textContent="REVISION "+game.revision+" · "+game.fileCount+" FILER · "+(game.updatedAt?new Date(game.updatedAt).toLocaleDateString("sv-SE"):"SPARAT PROJEKT");
+  copy.append(title,meta);
+  const launch=document.createElement("span");launch.className="game-entry-launch";launch.textContent="STARTA ↗";
+  button.append(copy,launch);button.addEventListener("click",()=>startSavedGame(game));list.append(button);
+ }
+}
+async function loadGameLibrary(){
+ if(gameLibraryLoading)return;
+ gameLibraryLoading=true;$("#gameLibraryStatus").textContent="LETAR EFTER STARTBARA SPEL…";
+ try{
+  const path="/v1/projects/"+encodeURIComponent(projectId)+"/games";
+  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+  if(!response.ok)throw new Error("GAME_LIBRARY_REQUEST_FAILED");
+  const payload=await response.json();
+  if(payload?.ok!==true||!Array.isArray(payload.games))throw new Error("GAME_LIBRARY_RESPONSE_INVALID");
+  gameLibraryItems=payload.games.filter(game=>game&&game.playable===true&&Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html");
+  $("#gameLibraryStatus").textContent=gameLibraryItems.length
+   ?gameLibraryItems.length+" STARTBART SPEL · AKTUELL PROJEKTVERSION"
+   :"INGA STARTBARA SPEL I ARBETSYTAN";
+  renderGameLibrary();
+ }catch{
+  gameLibraryItems=[];$("#gameLibraryStatus").textContent="SPELBIBLIOTEKET KUNDE INTE LÄSAS";
+  $("#gameLibraryList").replaceChildren();
+  const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Projektägarskapet kunde inte verifieras eller spelbiblioteket är tillfälligt otillgängligt.";$("#gameLibraryList").append(note);
+ }finally{gameLibraryLoading=false;}
+}
+function setGameLibraryOpen(open){
+ const panel=$("#gameLibrary"),toggle=$("#gameLibraryToggle");
+ panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+ if(open){setMissionLibraryOpen(false);loadGameLibrary();$("#gameLibraryStatus").focus?.();}
+}
+function startSavedGame(game){
+ if(!game||game.playable!==true||!Number.isSafeInteger(game.revision)||game.revision<1)return;
+ setGameLibraryOpen(false);setStudioMenu(false);setRoom("game");
+ $("#projectPreview").classList.add("active");
+ showProjectPreview(game.revision);
+ toast("Startar "+String(game.title||"spelet").slice(0,48)+" · sparad revision "+game.revision);
+}
 function missionStateLabel(state){
  const labels={accepted:"MOTTAGET",understanding:"FÖRSTÅR",planned:"PLANERAT",executing:"ARBETAR",verifying:"VERIFIERAR",waiting_for_input:"VÄNTAR PÅ SVAR",waiting_for_approval:"VÄNTAR PÅ GODKÄNNANDE",paused:"PAUSAT",needs_reconciliation:"BEHÖVER AVSTÄMNING",completed:"AVSLUTAT",cancelled:"AVBRUTET",failed:"MISSLYCKAT",cancelling:"AVBRYTER"};
  return labels[state]||"STATUS OKÄND";
@@ -1319,7 +1386,7 @@ async function loadMissionLibrary(force=false){
 function setMissionLibraryOpen(open){
  const panel=$("#missionLibrary"),toggle=$("#missionLibraryToggle");
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
- if(open){loadMissionLibrary(true);$("#missionLibrarySearch").focus();}
+ if(open){setGameLibraryOpen(false);loadMissionLibrary(true);$("#missionLibrarySearch").focus();}
 }
 async function openSavedMission(missionId){
  const form=$("#commandForm");if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
@@ -1344,6 +1411,8 @@ function startNewMission(){
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
  setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session redo · projektminnet följer med automatiskt.");
 }
+$("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
+$("#gameLibraryClose").addEventListener("click",()=>setGameLibraryOpen(false));
 $("#missionLibraryToggle").addEventListener("click",()=>setMissionLibraryOpen($("#missionLibrary").hidden));
 $("#missionLibraryClose").addEventListener("click",()=>setMissionLibraryOpen(false));
 $("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
@@ -1470,7 +1539,7 @@ $("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
 $("#studioRail").addEventListener("click",e=>{
  const b=e.target.closest("button[data-room]");
  if(b){setRoom(b.dataset.room);setStudioMenu(false);return;}
- if(e.target.closest("#missionLibraryToggle,#newMissionButton"))setStudioMenu(false);
+ if(e.target.closest("#gameLibraryToggle,#missionLibraryToggle,#newMissionButton"))setStudioMenu(false);
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!$("#studioRail").hidden)setStudioMenu(false)});
 document.querySelectorAll("[data-command]").forEach(b=>b.addEventListener("click",()=>runCommand(b.dataset.command)));
