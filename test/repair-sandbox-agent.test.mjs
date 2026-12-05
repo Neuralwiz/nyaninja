@@ -31,6 +31,7 @@ test("repair sandbox boundary probe requires host isolation, read-only workspace
   assert.match(agent, /networkBlocked === true/);
   assert.match(agent, /probeIsolation\(\)/);
   assert.match(agent, /async evaluateCandidate\(/);
+  assert.match(agent, /async probeCandidateExecution\(/);
   assert.match(agent, /--unshare-net/);
   assert.match(agent, /--ro-bind", workspaceRoot, "\/workspace"/);
   assert.match(agent, /--cpu=10/);
