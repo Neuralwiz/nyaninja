@@ -1,5 +1,6 @@
 import { Agent } from "agents";
 import { createHash, randomUUID } from "node:crypto";
+import { isSensitiveProjectPath, normalizeProjectPath } from "../policy/write-scope.mjs";
 
 const NETWORK_POLICY_KEY = "nyaninja:repair-sandbox:network-policy:v1";
 const NETWORK_POLICY = "deny-public-egress-v1";
@@ -46,7 +47,7 @@ const STAGE_CANDIDATE_SCRIPT = [
   "for item in payload['files']:",
   "  rel = item['path']",
   "  parts = rel.split('/')",
-  "  if not rel or rel.startswith('/') or any(p in ('', '.', '..') or p.startswith('.') for p in parts): raise SystemExit('STAGE_PATH_DENIED')",
+  "  if not rel or rel.startswith('/') or any(p in ('', '.', '..') for p in parts): raise SystemExit('STAGE_PATH_DENIED')",
   "  raw = base64.b64decode(item['contentBase64'], validate=True)",
   "  if len(raw) != item['size'] or hashlib.sha256(raw).hexdigest() != item['sha256']: raise SystemExit('STAGE_HASH_MISMATCH')",
   "  target = root.joinpath(*parts)",
@@ -96,6 +97,14 @@ const BOUNDARY_PROBE_SOURCE = [
   "except OSError: network_blocked = True",
   "print(json.dumps({'hostHidden': host_hidden, 'workspaceReadOnly': workspace_read_only, 'networkBlocked': network_blocked}, separators=(',', ':')))"
 ].join("\n");
+
+function toBase64(bytes) {
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 32_768) {
+    binary += String.fromCharCode(...bytes.subarray(offset, Math.min(bytes.length, offset + 32_768)));
+  }
+  return btoa(binary);
+}
 
 function inputStream(value) {
   const bytes = new TextEncoder().encode(JSON.stringify(value));
@@ -147,7 +156,7 @@ function bubblewrapArgs(workspaceRoot, command) {
     "--clearenv", "--ro-bind", "/usr", "/usr", "--ro-bind", "/bin", "/bin",
     "--ro-bind", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64",
     "--ro-bind-try", "/usr/local", "/usr/local", "--dir", "/etc",
-    "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/tmp", "--dir", "/workspace",
+    "--dev", "/dev", "--proc", "/proc", "--size", "67108864", "--tmpfs", "/tmp", "--dir", "/workspace",
     "--ro-bind", workspaceRoot, "/workspace", "--chdir", "/workspace",
     "--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin", "--setenv", "HOME", "/tmp",
     "--setenv", "TMPDIR", "/tmp", "--setenv", "NODE_ENV", "test",
@@ -242,14 +251,14 @@ export class NyaNinjaRepairSandbox extends Agent {
         }
         seen.add(file.path);
         const bytes = new TextEncoder().encode(file.content);
-        if (!bytes.byteLength || bytes.byteLength > MAX_CANDIDATE_FILE_BYTES ||
+        if (bytes.byteLength > MAX_CANDIDATE_FILE_BYTES ||
             bytes.some(byte => byte === 0) || sha256(bytes) !== file.sha256) {
           throw new Error("REPAIR_SANDBOX_" + label + "_HASH_OR_SIZE_INVALID");
         }
         total += bytes.byteLength;
         if (total > MAX_CANDIDATE_TOTAL_BYTES) throw new Error("REPAIR_SANDBOX_WORKSPACE_TOO_LARGE");
         return { path: file.path, sha256: file.sha256, size: bytes.byteLength,
-          contentBase64: btoa(String.fromCharCode(...bytes)) };
+          contentBase64: toBase64(bytes) };
       });
       return normalized;
     };
@@ -276,7 +285,6 @@ export class NyaNinjaRepairSandbox extends Agent {
 
     const workspaceRoot = "/tmp/nyaninja-repair-" + randomUUID();
     const hostSentinel = "/tmp/nyaninja-repair-host-" + randomUUID();
-    let staged = false;
     try {
       const stage = await runBounded(container, ["python3", "-c", STAGE_CANDIDATE_SCRIPT], {
         root: workspaceRoot,
@@ -287,7 +295,6 @@ export class NyaNinjaRepairSandbox extends Agent {
       }
       const stageReceipt = JSON.parse(stage.stdout.trim().split(/\r?\n/).at(-1));
       if (stageReceipt.written !== candidateFiles.length) throw new Error("REPAIR_SANDBOX_STAGE_INCOMPLETE");
-      staged = true;
 
       const hostSetup = await runBounded(container, ["python3", "-c",
         "from pathlib import Path; Path(" + JSON.stringify(hostSentinel) + ").write_text('host-only')"
@@ -310,6 +317,7 @@ export class NyaNinjaRepairSandbox extends Agent {
 
       const marker = "__NYANINJA_CANDIDATE_" + randomUUID() + "__";
       const runner = await runBounded(container, bubblewrapArgs(workspaceRoot, [
+        "/usr/bin/prlimit", "--cpu=10", "--as=8589934592", "--fsize=1048576", "--nproc=64", "--nofile=128", "--",
         "/usr/local/bin/node", "--frozen-intrinsics", "--input-type=module", "-e",
         CANDIDATE_RUNNER_SOURCE, "/workspace/" + contract.file, contract.exportName
       ]), { marker, cases }, Math.max(1, Math.min(60, Math.ceil(timeoutMs / 1000))));
@@ -333,6 +341,7 @@ export class NyaNinjaRepairSandbox extends Agent {
       let testSuite = null;
       if ((contract.testFiles ?? []).length) {
         const testRun = await runBounded(container, bubblewrapArgs(workspaceRoot, [
+          "/usr/bin/prlimit", "--cpu=10", "--as=8589934592", "--fsize=1048576", "--nproc=64", "--nofile=128", "--",
           "/usr/local/bin/node", "--frozen-intrinsics", "--test",
           ...(contract.testFiles ?? []).map(path => "/workspace/" + path)
         ]), null, Math.max(1, Math.min(60, Math.ceil(timeoutMs / 1000))));
@@ -347,7 +356,6 @@ export class NyaNinjaRepairSandbox extends Agent {
           stderr: testRun.stderr.slice(-4000)
         };
       }
-      const manifest = candidateFiles.map(({ path, sha256: digest }) => ({ path, sha256: digest }));
       const testOutput = testSuite ? testSuite.stdout + "\n" + testSuite.stderr : "";
       return {
         status: "completed", exitCode: 0, results: payload.results,
