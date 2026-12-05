@@ -2750,7 +2750,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
         registry.register({
           name: 'game_asset_edit',
-          description: 'Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate frame asset without replacing the source. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves up to USD 0.09 (2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. No per-image owner prompt is required. Requires the current expectedSha256.',
+          description: 'Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate frame asset without replacing the source; when creating an animation frame, also supply a new binding with the target gameObjectId, animationState, sequenceId and frameIndex. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves up to USD 0.09 (2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. No per-image owner prompt is required. Requires the current expectedSha256.',
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -2760,6 +2760,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               expectedSha256: { type: 'string', minLength: 64, maxLength: 64 },
               outputAssetId: { type: 'string', minLength: 2, maxLength: 64 },
               outputPathBase: { type: 'string', minLength: 16, maxLength: 210 },
+              binding: { type: 'object', properties: { gameObjectId: { type: 'string', minLength: 2, maxLength: 64 }, animationState: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' }, sequenceId: { type: 'string', minLength: 2, maxLength: 64 }, frameIndex: { type: 'integer', minimum: 0, maximum: 63 } }, required: ['gameObjectId'], additionalProperties: false },
               prompt: { type: 'string', minLength: 1, maxLength: 3000 },
               aspectRatio: { type: 'string', enum: ['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2'] },
               resolution: { type: 'string', enum: ['1k','2k'] },
@@ -2768,7 +2769,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             required: ['assetId','expectedSha256','prompt'],
             additionalProperties: false
           },
-          execute: async ({ assetId, expectedSha256, outputAssetId, outputPathBase, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium' }) => {
+          execute: async ({ assetId, expectedSha256, outputAssetId, outputPathBase, binding, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium' }) => {
             if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
             if (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256)) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
@@ -2790,6 +2791,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             }
             const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
             if (!existing || existing.sha256 !== expectedSha256) throw new Error('PROJECT_ASSET_CAS_CONFLICT');
+            if (binding !== undefined && !createVariant) throw new Error('PROJECT_ASSET_BINDING_CHANGE_REQUIRES_VARIANT');
+            const targetBinding = createVariant ? (binding ?? existing.binding ?? null) : (existing.binding ?? null);
             if (createVariant) {
               if (await projectCoordinator.getProjectAsset({ projectId, assetId: outputAssetId })) {
                 throw new Error('PROJECT_ASSET_VARIANT_ID_EXISTS');
@@ -2843,12 +2846,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const targetId = createVariant ? outputAssetId : assetId;
               const result = await projectCoordinator.putProjectAsset({
                 projectId, assetId: targetId, kind: existing.kind, role: existing.role,
-                path: targetPath, contentType: edited.contentType, binding: existing.binding ?? null,
+                path: targetPath, contentType: edited.contentType, binding: targetBinding,
                 bytes: edited.bytes, expectedSha256: createVariant ? null : expectedSha256
               });
               emit({ type: 'workspace.asset_edit_completed', assetId: targetId, sourceAssetId: assetId, path: result.path,
-                gameObjectId: existing.binding?.gameObjectId ?? null, animationState: existing.binding?.animationState ?? null,
-                sequenceId: existing.binding?.sequenceId ?? null, frameIndex: existing.binding?.frameIndex ?? null,
+                gameObjectId: targetBinding?.gameObjectId ?? null, animationState: targetBinding?.animationState ?? null,
+                sequenceId: targetBinding?.sequenceId ?? null, frameIndex: targetBinding?.frameIndex ?? null,
                 sha256: result.sha256, version: result.version, usage: edited.usage,
                 generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN });
               return { ...result, sourceAssetId: assetId, model: edited.model, revisedPrompt: edited.revisedPrompt,
