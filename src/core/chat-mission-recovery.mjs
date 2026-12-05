@@ -4,19 +4,27 @@
  * idempotency can replay completed work and quarantine ambiguous outcomes.
  */
 export function resolveChatMissionRecovery(events, message) {
+  const rows = Array.isArray(events) ? events : [];
   const runStates = new Map();
   let latestUserMessage = null;
   let latestUserSeq = -1;
-  for (const event of Array.isArray(events) ? events : []) {
-    if ((event?.type === 'mission.accepted' || event?.type === 'mission.message_received') &&
-        Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
-    if (Number.isSafeInteger(event?.seq) && event.seq <= latestUserSeq) continue;
-    const runId = event?.payload?.runId ?? event?.causationId ?? null;
+
+  // Find the latest user turn first, then consider only run events belonging
+  // to that turn. Older failed runs must not poison a later completed turn.
+  for (const event of rows) {
     if (event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string') {
       latestUserMessage = event.payload.goal;
+      if (Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
     } else if (event?.type === 'mission.message_received' && typeof event.payload?.message === 'string') {
       latestUserMessage = event.payload.message;
-    } else if (event?.type === 'mission.agent_run_started' && typeof runId === 'string' && runId) {
+      if (Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
+    }
+  }
+
+  for (const event of rows) {
+    if (Number.isSafeInteger(event?.seq) && event.seq <= latestUserSeq) continue;
+    const runId = event?.payload?.runId ?? event?.causationId ?? null;
+    if (event?.type === 'mission.agent_run_started' && typeof runId === 'string' && runId) {
       runStates.set(runId, 'running');
     } else if (event?.type === 'mission.agent_run_completed' && typeof runId === 'string' && runId) {
       runStates.set(runId, typeof event.payload?.status === 'string' ? event.payload.status : 'unknown');
