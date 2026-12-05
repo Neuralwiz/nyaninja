@@ -56,10 +56,18 @@ test('runtime dispatches compiled mission tasks through an exact trusted ToolReg
     calls.push({ args, context });
     return { answer: 'found:' + args.query };
   } });
-  const result = await runtime().runMissionTaskGraph({
-    compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings
+  const app = runtime();
+  const forwarded = [];
+  const result = await app.runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings,
+    onEvent: event => forwarded.push(event.type)
   });
   assert.equal(result.status, 'completed');
+  assert.equal(await app.journal.verify(), true);
+  assert.ok(app.journal.entries.some(entry => entry.name === 'mission.task_started'));
+  assert.ok(app.journal.entries.some(entry => entry.name === 'mission.task_completed'));
+  assert.ok(forwarded.includes('mission.task_started'));
+  assert.equal(JSON.stringify(app.journal.entries).includes('toolArguments'), false);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].args, { query: 'status' });
   assert.equal(calls[0].context.taskId, 'inspect');
