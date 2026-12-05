@@ -576,7 +576,7 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
         {
           index: 1, activityType: 'agent.tool_started',
           label: 'Startar verktyg: terminal_exec', tone: 'working',
-          details: { toolName: 'terminal_exec', toolPurpose: 'Uses an isolated shell', token: 'hidden' }
+          details: { toolName: 'terminal_exec', toolPurpose: 'Uses an isolated shell', elapsedMs: 30000, stage: 'execution', token: 'hidden' }
         },
         {
           index: 2, activityType: 'agent.model_waiting',
@@ -596,6 +596,8 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
   });
   assert.equal(activity.length, 2);
   assert.equal(activity[0].details.toolName, 'terminal_exec');
+  assert.equal(activity[0].details.elapsedMs, 30000);
+  assert.equal(activity[0].details.stage, 'execution');
   assert.equal(activity[1].details.exitCode, 0);
   assert.equal(Object.hasOwn(activity[1].details, 'stdout'), false);
   assert.doesNotMatch(JSON.stringify(activity), /SECRET TERMINAL OUTPUT|must-not-return|hidden|private-token/);
