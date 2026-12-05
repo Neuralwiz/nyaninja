@@ -15,6 +15,7 @@ import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs'
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
+import { canonicalJson } from '../core/journal.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
 
 const encoder = new TextEncoder();
@@ -2287,8 +2288,42 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const requiresOwnerApproval = task.requiresApproval === true ||
           tool.approvalPolicy === 'always' || tool.risk === 'external' ||
           tool.effects.includes('network.write') || tool.effects.includes('workspace.delete');
-        if (requiresOwnerApproval) return { allowed: false, approved: false, reason: 'OWNER_APPROVAL_REQUIRED' };
-        return { allowed: true, approved: true };
+        if (!requiresOwnerApproval) return { allowed: true, approved: true };
+        const action = {
+          kind: 'mission.tool.execute', toolName: tool.name, toolVersion: tool.version,
+          arguments: structuredClone(task.context?.toolArguments ?? {}),
+          projectId, missionId: input.missionId, planDigest: input.planDigest,
+          taskId: task.id, capability: structuredClone(task.capability)
+        };
+        const permitId = 'p_' + createHash('sha256')
+          .update(canonicalJson({ projectId, missionId: input.missionId, ownerId: projectId, action }))
+          .digest('hex').slice(0, 48);
+        const permit = await projectCoordinator.createOwnerPermit({
+          permitId, projectId, missionId: input.missionId, ownerId: projectId, action
+        });
+        if (permit.status === 'approved') return { allowed: true, approved: true, permitId };
+        emit({
+          type: 'mission.approval_required', taskId: task.id, permitId,
+          actionDigest: permit.actionDigest, toolName: tool.name,
+          expiresAt: permit.expiresAt, status: permit.status
+        });
+        return { allowed: false, approved: false, reason: 'OWNER_APPROVAL_REQUIRED', permitId };
+      };
+      const consumeMissionApproval = async ({ task, toolName, toolVersion, arguments: args, missionId: actionMissionId, projectId: actionProjectId, planDigest }) => {
+        const action = {
+          kind: 'mission.tool.execute', toolName, toolVersion,
+          arguments: structuredClone(args), projectId: actionProjectId,
+          missionId: actionMissionId, planDigest, taskId: task.id,
+          capability: structuredClone(task.capability)
+        };
+        const permitId = 'p_' + createHash('sha256')
+          .update(canonicalJson({ projectId: actionProjectId, missionId: actionMissionId, ownerId: actionProjectId, action }))
+          .digest('hex').slice(0, 48);
+        await projectCoordinator.consumeOwnerPermit({
+          permitId, projectId: actionProjectId, missionId: actionMissionId,
+          ownerId: actionProjectId, action,
+          actionDigest: createHash('sha256').update(canonicalJson(action)).digest('hex')
+        });
       };
       const commanderBridge = createCommanderMissionBridge({
         coordinator: projectCoordinator,
@@ -2296,7 +2331,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         registry,
         bindings: executionBindings,
         authorizeTask: authorizeMissionTask,
-        verifyTask: verifier
+        verifyTask: verifier,
+        consumeApproval: consumeMissionApproval
       });
       registry.register({
         name: 'mission_commit_plan',
@@ -3142,6 +3178,32 @@ export async function handleRepairControlRequest(request, env) {
       } catch {
         return response(503, { ok: false, error: 'MISSION_LIBRARY_UNAVAILABLE' });
       }
+    }
+
+    const ownerPermitRoute = /^\\/v1\\/projects\\/[^/]+\\/missions\\/([^/]+)\\/permits\\/([A-Za-z0-9_-]{16,80})(?:\\/(approve))?$/.exec(url.pathname);
+    if (ownerPermitRoute && (request.method === 'GET' || (request.method === 'POST' && ownerPermitRoute[3] === 'approve'))) {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let missionId;
+      try { missionId = decodeURIComponent(ownerPermitRoute[1]); }
+      catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+      const project = access.project;
+      const permitId = ownerPermitRoute[2];
+      if (request.method === 'GET') {
+        const permit = await project.getOwnerPermit({ permitId, projectId, ownerId: projectId });
+        if (!permit || permit.missionId !== missionId) return response(404, { ok: false, error: 'OWNER_PERMIT_NOT_FOUND' });
+        return response(200, { ok: true, permit });
+      }
+      const body = await readJson(request);
+      if (typeof body.actionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(body.actionDigest)) {
+        return response(400, { ok: false, error: 'OWNER_PERMIT_ACTION_DIGEST_INVALID' });
+      }
+      const permit = await project.approveOwnerPermit({
+        permitId, projectId, missionId, ownerId: projectId,
+        actionDigest: body.actionDigest, approvedBy: 'project-owner'
+      });
+      return response(200, { ok: true, permit });
     }
 
     const chatHistoryRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/chat$/.exec(url.pathname);

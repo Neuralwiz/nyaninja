@@ -74,7 +74,7 @@ export function createDurableObjectOwnerPermitStore({
       if (expiresAtMs <= now) fail('OWNER_PERMIT_EXPIRY_INVALID');
       const permit = {
         schema: 'nyaninja/owner-permit/v1',
-        permitId: randomUUID(),
+        permitId: input.permitId ?? randomUUID(),
         projectId, missionId, ownerId, action, actionDigest,
         status: 'pending',
         createdAt: new Date(now).toISOString(),
@@ -83,7 +83,15 @@ export function createDurableObjectOwnerPermitStore({
       };
       const key = keyOf(permit.permitId);
       storage.transactionSync(() => {
-        if (storage.kv.get(key) !== undefined) fail('OWNER_PERMIT_ID_COLLISION');
+        const prior = storage.kv.get(key);
+        if (prior !== undefined) {
+          const existing = validatePermit(prior.permit);
+          if (existing.projectId !== projectId || existing.missionId !== missionId ||
+              existing.ownerId !== ownerId || existing.actionDigest !== actionDigest ||
+              canonicalJson(existing.action) !== canonicalJson(action)) fail('OWNER_PERMIT_ID_COLLISION');
+          permit = existing;
+          return;
+        }
         storage.kv.put(key, { version: 1, permit });
       });
       return clone(permit);

@@ -116,7 +116,7 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
  * it deliberately does not create another scheduler or infer tool permissions.
  */
 export function createCommanderMissionBridge({ coordinator, runtime, registry, bindings,
-  authorizeTask, verifyTask, ownerId = 'commander' } = {}) {
+  authorizeTask, verifyTask, consumeApproval = null, ownerId = 'commander' } = {}) {
   if (typeof coordinator?.getMission !== 'function' ||
       typeof coordinator?.appendMissionEvent !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
   if (typeof runtime?.runMissionTaskGraph !== 'function') fail('COMMANDER_RUNTIME_REQUIRED');
@@ -167,6 +167,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         missionToolBindings: bindings,
         authorizeTask,
         verifyTask,
+        consumeApproval,
         ownerId,
         signal,
         onEvent,

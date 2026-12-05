@@ -44,7 +44,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, authorizeTask, verifyTask, now, ownerId = 'commander'
+  registry, bindings, authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander'
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -79,6 +79,16 @@ export function createMissionTaskDispatcher({
     if (!isRecord(args)) fail('MISSION_TOOL_ARGUMENTS_REQUIRED');
     const validation = validateToolArguments(tool.inputSchema, args);
     if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
+    if (task.requiresApproval === true || tool.approvalPolicy === 'always' ||
+        tool.risk === 'external' || tool.effects.includes('network.write') ||
+        tool.effects.includes('workspace.delete')) {
+      if (typeof consumeApproval !== 'function') fail('OWNER_APPROVAL_CONSUMER_UNAVAILABLE');
+      await consumeApproval({
+        task: structuredClone(task), toolName: tool.name, toolVersion: tool.version,
+        arguments: structuredClone(args), missionId: input.missionId,
+        projectId: input.projectId, planDigest: input.planDigest
+      });
+    }
     const output = await tool.execute(structuredClone(args), {
       signal,
       idempotencyKey,

@@ -93,3 +93,19 @@ test('simultaneous approval attempts cannot both transition the permit', async (
   assert.equal(outcomes.filter(item => item.status === 'fulfilled').length, 1);
   assert.equal(outcomes.filter(item => item.status === 'rejected' && item.reason.message === 'OWNER_PERMIT_NOT_PENDING').length, 1);
 });
+
+test('deterministic permit creation is idempotent across retries', async () => {
+  const storage = mockStorage();
+  const first = createDurableObjectOwnerPermitStore({ storage });
+  const permitId = 'p_' + 'c'.repeat(48);
+  const a = await first.create({ ...identity, action, permitId, now: 1000 });
+  const second = createDurableObjectOwnerPermitStore({ storage });
+  const b = await second.create({ ...identity, action, permitId, now: 2000 });
+  assert.equal(a.permitId, b.permitId);
+  assert.equal(a.actionDigest, b.actionDigest);
+  assert.equal(b.status, 'pending');
+  await assert.rejects(() => second.create({
+    ...identity, action: { ...action, arguments: { target: 'other', revision: 'abc123' } },
+    permitId, now: 2000
+  }), /OWNER_PERMIT_ID_COLLISION/);
+});

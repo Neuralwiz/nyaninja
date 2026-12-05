@@ -37,11 +37,11 @@ export function createNyaNinjaRuntime({
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
-      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds']) {
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
       }
       const output = {};
-      for (const key of ['reason', 'verification', 'resultDigest']) {
+      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
       const status = type.endsWith('_completed') ? 'completed'
@@ -59,6 +59,7 @@ export function createNyaNinjaRuntime({
         bindings: input.missionToolBindings,
         authorizeTask: authorizer,
         verifyTask: verifier,
+        consumeApproval: input.consumeApproval,
         now: input.now,
         ownerId: input.ownerId ?? 'commander'
       });
