@@ -25,8 +25,8 @@ test('a different user message cannot bypass an unresolved run',()=>{
 test('multiple unresolved runs fail closed instead of guessing which execution to resume',()=>{
  assert.deepEqual(resolveChatMissionRecovery([
   event('mission.accepted',null,{goal:'Build a site'}),
-  event('mission.agent_run_started','run-1'),
   event('mission.message_received',null,{message:'Build a site'}),
+  event('mission.agent_run_started','run-1'),
   event('mission.agent_run_started','run-2')
  ],'Build a site'),{status:'blocked',reason:'MISSION_MULTIPLE_INTERRUPTED_RUNS'});
 });

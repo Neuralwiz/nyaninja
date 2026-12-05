@@ -9,12 +9,15 @@ export function resolveChatMissionRecovery(events, message) {
   const responseRuns = new Set();
   let latestUserMessage = null;
   let latestUserSeq = -1;
+  let latestUserIndex = -1;
 
   // Find the latest user turn first, then consider only run events belonging
   // to that turn. Older failed runs must not poison a later completed turn.
-  for (const event of rows) {
+  for (let index = 0; index < rows.length; index++) {
+    const event = rows[index];
     if (event?.type === 'mission.accepted' && typeof event.payload?.goal === 'string') {
       latestUserMessage = event.payload.goal;
+      latestUserIndex = index;
       if (Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
     } else if (event?.type === 'mission.message_received' && typeof event.payload?.message === 'string') {
       latestUserMessage = event.payload.message;
@@ -22,8 +25,10 @@ export function resolveChatMissionRecovery(events, message) {
     }
   }
 
-  for (const event of rows) {
-    if (Number.isSafeInteger(event?.seq) && event.seq <= latestUserSeq) continue;
+  for (let index = 0; index < rows.length; index++) {
+    const event = rows[index];
+    if (Number.isSafeInteger(event?.seq) && Number.isSafeInteger(latestUserSeq) && latestUserSeq >= 0
+      ? event.seq <= latestUserSeq : index <= latestUserIndex) continue;
     const runId = event?.payload?.runId ?? event?.causationId ?? null;
     if (event?.type === 'mission.agent_run_started' && typeof runId === 'string' && runId) {
       runStates.set(runId, 'running');
