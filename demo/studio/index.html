@@ -1046,7 +1046,7 @@ function setRunProgressStep(step,state){
 }
 function startRunProgress(){
  const panel=$("#runProgress");panel.hidden=false;runProgressStartedAt=Date.now();
- panel.querySelector("#runProgressTitle").textContent="NyaNinja arbetar med uppdraget";
+ panel.querySelector("#runProgressTitle").textContent="NyaNinja arbetar med uppdraget";$("#runEstimate").textContent="Återstående · beräknas";
  setRunProgressStep("understand","active");renderRunElapsed();
  clearInterval(runProgressTimer);runProgressTimer=setInterval(renderRunElapsed,1000);
 }
@@ -1663,7 +1663,7 @@ function startNewMission(){
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
- chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
+ chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");$("#runProgress").hidden=true;clearInterval(runProgressTimer);runProgressTimer=null;runProgressStartedAt=null;
  setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session redo · projektminnet följer med automatiskt.");
 }
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
