@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure, validateNinjaBuildArtifactBundle } from '../src/build/ninja-build-plan.mjs';
 
 const files = (manifest, extra = []) => [
@@ -297,4 +298,50 @@ test('build artifact validator never promotes incomplete, path-traversing or tam
     complete: true,
     files: [{ path: 'dist/index.html', sha256: '0'.repeat(64), size: 5, contentBase64: 'aGVsbG8=' }]
   }), /BUILD_ARTIFACT_HASH_MISMATCH/);
+});
+
+
+test('dependency-free standalone HTML games get a deterministic build plan without npm', () => {
+  const html = '<!doctype html><html><head><title>Snake</title><style>body{margin:0}</style></head><body><canvas id="game"></canvas><script>document.title="Snake";</script></body></html>';
+  const plan = createNinjaBuildPlan({ files: [{ path: 'index.html', content: html }] });
+  assert.equal(plan.mode, 'standalone_html');
+  assert.equal(plan.packageManager, 'standalone_html');
+  assert.equal(plan.dependencyInstallMode, 'not_required');
+  assert.deepEqual(plan.commands, []);
+  assert.equal(plan.digest, createNinjaBuildPlan({ files: [{ path: 'index.html', content: html }] }).digest);
+});
+
+test('standalone HTML fallback refuses external scripts, stylesheets and runtime network dependencies', () => {
+  const cases = [
+    '<html><body><script src="/game.js"></script></body></html>',
+    '<html><head><link rel="stylesheet" href="style.css"></head><body></body></html>',
+    '<html><body><script>fetch("/state.json")</script></body></html>',
+    '<html><body><script>import("./game.js")</script></body></html>'
+  ];
+  for (const html of cases) {
+    assert.throws(() => createNinjaBuildPlan({ files: [{ path: 'index.html', content: html }] }),
+      /BUILD_STANDALONE_HTML_EXTERNAL_DEPENDENCY/);
+  }
+  assert.throws(() => createNinjaBuildPlan({ files: [{ path: 'index.html', content: '<html><body>incomplete' }] }),
+    /BUILD_STANDALONE_HTML_INVALID/);
+});
+
+test('standalone HTML build verifies snapshot hashes without starting npm or a shell command', async () => {
+  const html = '<!doctype html><html><head><title>Snake</title></head><body><canvas id="game"></canvas><script>document.title="Snake";</script></body></html>';
+  const snapshotFiles = [{ path: 'index.html', content: html,
+    sha256: createHash('sha256').update(html).digest('hex') }];
+  const events = [];
+  const result = await runNinjaBuildPlan({
+    files: snapshotFiles,
+    workspaceRevision: 12,
+    emit: event => events.push(event)
+  });
+  assert.equal(result.mode, 'standalone_html');
+  assert.equal(result.status, 'commands_passed');
+  assert.equal(result.buildCommandStatus, 'passed');
+  assert.equal(result.workspaceIntegrityStatus, 'verified');
+  assert.equal(result.workspaceRevision, 12);
+  assert.deepEqual(result.stages.map(stage => stage.id), ['standalone_html']);
+  assert.ok(events.some(event => event.type === 'build.command_completed' &&
+    event.command === 'standalone_html' && event.status === 'passed'));
 });
