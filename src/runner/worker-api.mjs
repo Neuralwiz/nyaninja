@@ -700,6 +700,47 @@ export function chatAgentPolicy() {
     maxToolInputChars: 56_000
   });
 }
+export function summarizeProjectOutcome(receipts, goal = '') {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  const gameRequired = /\\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\\s*defen[cs]e|spel(?:et|en|ar|a)?|plattformsspel|action\\s*rpg)\\b/i.test(String(goal));
+  const builds = rows.filter(receipt => receipt?.kind === 'tool' && receipt.name === 'project_build' &&
+    receipt.status === 'ok' && receipt.output?.schema === 'nyaninja/project-build-result/v1');
+  if (!builds.length) return {
+    status: gameRequired ? 'not_run' : 'not_applicable',
+    reason: gameRequired ? 'PROJECT_BUILD_NOT_RUN' : null,
+    gameRequired,
+    gameplayStatus: 'not_run'
+  };
+  const build = builds[builds.length - 1].output;
+  const artifactDigest = build.artifactManifest?.artifactDigest ?? null;
+  const base = {
+    gameRequired,
+    buildStatus: build.status ?? 'unknown',
+    artifactStatus: build.artifactStatus ?? 'not_captured',
+    browserStatus: build.browserStatus ?? 'not_run',
+    assetAuditStatus: build.assetAudit?.status ?? 'not_run',
+    artifactDigest
+  };
+  if (build.status === 'failed' || build.assetAudit?.status === 'failed' || build.browserStatus === 'failed') {
+    return { ...base, status: 'failed', reason: 'PROJECT_BUILD_OR_DELIVERY_FAILED', gameplayStatus: 'not_run' };
+  }
+  if (build.status !== 'commands_passed' || build.workspaceIntegrityStatus !== 'verified' ||
+      build.artifactStatus !== 'captured' || build.artifactPreview?.status !== 'available' ||
+      build.browserStatus !== 'inspected' ||
+      !['verified', 'not_applicable'].includes(build.assetAudit?.status)) {
+    return { ...base, status: 'incomplete', reason: 'PROJECT_DELIVERY_EVIDENCE_INCOMPLETE', gameplayStatus: 'not_run' };
+  }
+  if (!gameRequired) return { ...base, status: 'passed', reason: null, gameplayStatus: 'not_required' };
+  const probes = rows.filter(receipt => receipt?.kind === 'tool' && receipt.name === 'gameplay_probe_artifact' &&
+    receipt.status === 'ok' && receipt.output?.artifactDigest === artifactDigest);
+  const probe = probes[probes.length - 1]?.output ?? null;
+  if (probe?.status === 'failed') return { ...base, status: 'failed', reason: 'GAMEPLAY_CONTRACT_FAILED', gameplayStatus: 'failed' };
+  if (probe?.status !== 'passed' || probe?.verification !== 'passed') {
+    return { ...base, status: 'incomplete', reason: 'GAMEPLAY_VERIFICATION_NOT_PASSED', gameplayStatus: probe?.status ?? 'not_run' };
+  }
+  return { ...base, status: 'passed', reason: null, gameplayStatus: 'passed' };
+}
+
 export function chatAnswerPolicy() {
   const mutationVerbs = new Set([
     'edited', 'changed', 'created', 'written', 'saved',
@@ -3608,7 +3649,25 @@ async function handleXaiChat(request, env) {
                 : 'Kör verktyg: ' + event.name
             });
             else if (event.type === 'agent.tool_completed') {
-              send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name === 'terminal_exec' ? 'Linux-arbetet klart' : event.name === 'project_build' ? 'Byggkontrollerna klara' : event.name === 'browser_execute' ? 'Webbläsaråtgärden klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
+              if (event.name === 'project_build') {
+                const build = event.output ?? {};
+                const deliveryPassed = build.status === 'commands_passed' &&
+                  build.workspaceIntegrityStatus === 'verified' &&
+                  build.artifactStatus === 'captured' &&
+                  build.artifactPreview?.status === 'available' &&
+                  build.browserStatus === 'inspected' &&
+                  ['verified', 'not_applicable'].includes(build.assetAudit?.status);
+                const tone = build.status === 'failed' || build.browserStatus === 'failed' || build.assetAudit?.status === 'failed'
+                  ? 'error' : deliveryPassed ? 'success' : 'warning';
+                send('status', {
+                  phase: 'tool_complete', tone,
+                  label: tone === 'error' ? 'Bygget misslyckades · spelet är inte leveransklart'
+                    : deliveryPassed ? 'Bygg, artifact och webbläsarkontroll godkända'
+                    : 'Byggsteget avslutat · leveransen är inte fullständigt verifierad'
+                });
+              } else {
+                send('status', { phase: 'tool_complete', tone: 'success', label: event.name === 'search_web' ? 'Webbsökningen klar' : event.name === 'terminal_exec' ? 'Linux-åtgärden klar' : event.name === 'browser_execute' ? 'Webbläsaråtgärden klar' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärd klar' : 'Verktyg klart' });
+              }
               if (event.name === 'browser_execute') {
                 const screenshot = event.output?.status === 'completed' ? event.output.result : null;
                 if (screenshot?.type === 'browser_screenshot' &&
@@ -3629,7 +3688,7 @@ async function handleXaiChat(request, env) {
               errorCode: event.reason ?? null,
               diagnostic: typeof event.diagnostic === 'string' ? event.diagnostic.slice(0, 320) : null
             });
-            else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'success', label: 'Svar klart' });
+            else if (event.type === 'agent.answer_ready') send('status', { phase: 'answer', tone: 'working', label: 'Sammanställer och kontrollerar slutresultatet' });
           }
         });
         const answer = result.status === 'completed' || result.status === 'completed_with_caveat'
@@ -3637,7 +3696,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? 'Det här verktyget kräver ägarens godkännande innan det får köras.'
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);
