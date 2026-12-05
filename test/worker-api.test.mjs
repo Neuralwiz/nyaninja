@@ -491,7 +491,12 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
           details: { toolName: 'terminal_exec', toolPurpose: 'Uses an isolated shell', token: 'hidden' }
         },
         {
-          index: 2, activityType: 'execution.terminal_output',
+          index: 2, activityType: 'agent.model_waiting',
+          label: 'Grok arbetar fortfarande · 30 s', tone: 'working',
+          details: { elapsedMs: 30000 }
+        },
+        {
+          index: 3, activityType: 'execution.terminal_output',
           label: 'Linux-steget avslutat · exit 0', tone: 'success',
           details: { exitCode: 0, stdoutBytes: 20, stderrBytes: 0, stdout: 'SECRET TERMINAL OUTPUT' }
         }

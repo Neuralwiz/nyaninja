@@ -377,30 +377,35 @@ button:focus-visible, input:focus-visible {
 .operator-mark{font:9px var(--mono);letter-spacing:.14em;color:#c9b2a5}
 .prompt-actions{gap:6px}
 .mission-control{border-color:#ffffff12;background:#0c0d10a8;padding:6px 9px;font-size:8px}
-.chat-log{order:1;display:none;max-height:min(48dvh,520px);overflow:auto;margin:0 0 10px;padding:4px 8px 8px;border:0;border-radius:0;background:transparent;backdrop-filter:none;box-shadow:none;scrollbar-width:thin}
-.chat-log.active{display:flex;flex-direction:column;gap:18px}
-.chat-message{max-width:min(100%,760px);padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;font-size:13px;line-height:1.72;animation:chatIn .18s ease-out}
-.chat-message.user{align-self:flex-end;max-width:min(82%,620px);padding:10px 14px;border:1px solid #d58b6830;border-radius:15px 15px 4px 15px;background:linear-gradient(145deg,#d58b681a,#d58b680a);color:#f0e5de}
-.chat-message.assistant{align-self:stretch;max-width:min(100%,760px);padding:0 2px;color:#e8e3df}
-.chat-message .speaker{margin:0 0 6px;font-size:8px;letter-spacing:.16em;color:#b9937d}
+.chat-log{order:1;display:none;max-height:min(50dvh,540px);overflow:auto;margin:0 0 12px;padding:5px 9px 10px;border:0;border-radius:0;background:transparent;backdrop-filter:none;box-shadow:none;scrollbar-width:thin;scrollbar-color:#ffffff20 transparent}
+.chat-log.active{display:flex;flex-direction:column;gap:22px}
+.chat-message{max-width:min(100%,780px);padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;font-size:14px;line-height:1.78;animation:chatIn .2s ease-out}
+.chat-message.user{align-self:flex-end;max-width:min(82%,640px);padding:11px 15px;border:1px solid #d9a08424;border-radius:16px 16px 5px 16px;background:linear-gradient(145deg,rgba(217,160,132,.12),rgba(217,160,132,.045));color:#f0e8e2;box-shadow:0 8px 26px #0002}
+.chat-message.assistant{align-self:stretch;max-width:min(100%,780px);padding:0 2px;color:#e9e5e1}
+.chat-message .speaker{margin:0 0 7px;font-size:9px;letter-spacing:.13em;color:#c3a18d}
 .chat-message.user .speaker{display:none}
 .message-body{white-space:pre-wrap;overflow-wrap:anywhere}
-.message-status{margin:0 0 7px!important;font-size:8px!important;letter-spacing:.12em!important;color:#d4a080!important}
-.agent-activity{margin:5px 0 9px;padding:0;border:0;border-radius:0;background:transparent;box-shadow:none;color:#bdb5af}
-.agent-activity>summary{display:inline-flex;align-items:center;gap:8px;min-height:24px;padding:3px 0;color:#a89c94;font:8px var(--mono);letter-spacing:.12em;cursor:pointer;list-style:none;user-select:none}
+.message-status{display:flex;align-items:center;gap:8px;margin:0 0 8px!important;font:500 9px/1.4 var(--mono)!important;letter-spacing:.08em!important;color:#c8a28e!important}
+.message-status:before{content:"";width:5px;height:5px;flex:0 0 5px;border-radius:50%;background:currentColor;box-shadow:0 0 9px currentColor;opacity:.85}
+.agent-activity{margin:5px 0 12px;padding:8px 11px;border:1px solid #ffffff12;border-radius:12px;background:linear-gradient(145deg,rgba(20,19,22,.72),rgba(10,11,14,.58));box-shadow:0 8px 24px #0002;color:#c8c0bb}
+.agent-activity>summary{display:flex;align-items:center;gap:9px;max-width:100%;min-height:22px;padding:1px 0;color:#b9a99f;font:500 9px/1.4 Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:.035em;cursor:pointer;list-style:none;user-select:none}
 .agent-activity>summary::-webkit-details-marker{display:none}
-.agent-activity>summary:before{content:"";width:5px;height:5px;border-radius:50%;background:#c98c6d;box-shadow:0 0 8px #c98c6d66}
-.agent-activity>summary:after{content:"";width:5px;height:5px;border-right:1px solid #91867e;border-bottom:1px solid #91867e;transform:rotate(45deg) translateY(-2px);transition:transform .16s}
+.agent-activity>summary:before{content:"";width:6px;height:6px;flex:0 0 6px;border-radius:50%;background:#c98c6d;box-shadow:0 0 9px #c98c6d66}
+.agent-activity[data-state="active"]>summary:before{animation:statusPulse 1.8s ease-in-out infinite}
+.agent-activity[data-state="success"]>summary:before{background:#9ac9a0;box-shadow:0 0 9px #9ac9a066}
+.agent-activity[data-state="warning"]>summary:before{background:#d7b477;box-shadow:0 0 9px #d7b47766}
+.agent-activity[data-state="error"]>summary:before{background:#d77e78;box-shadow:0 0 9px #d77e7866}
+.agent-activity>summary:after{content:"";width:5px;height:5px;flex:0 0 5px;margin-left:auto;border-right:1px solid #91867e;border-bottom:1px solid #91867e;transform:rotate(45deg) translateY(-2px);transition:transform .16s}
 .agent-activity[open]>summary:after{transform:rotate(225deg) translate(-1px,-1px)}
-.agent-activity-list{display:flex;flex-direction:column;gap:7px;max-height:210px;overflow:auto;margin:5px 0 4px;padding:8px 0 4px 2px;border-top:1px solid #ffffff0c;list-style:none}
-.agent-activity-item{display:grid;grid-template-columns:6px minmax(0,1fr) auto;align-items:start;gap:8px;color:#bdb5af}
-.agent-activity-item .agent-activity-label{font-size:10px;line-height:1.45;color:#c9c0ba}
-.agent-activity-item .agent-activity-time{font-size:8px;color:#716d70}
-.agent-activity-detail{grid-column:2/-1;color:#827b7a;font-size:9px;line-height:1.4}
-.agent-activity-path{grid-column:2/-1;justify-self:start;max-width:100%;overflow-wrap:anywhere;padding:3px 6px;border:1px solid #ffffff0d;border-radius:5px;background:#ffffff05;color:#c3a28e;font:9px/1.4 var(--mono)}
-.agent-activity-item[data-tone="success"] .agent-activity-label{color:#a8c7aa}
-.agent-activity-item[data-tone="error"] .agent-activity-label{color:#e0a09a}
-.agent-activity-item[data-tone="warning"] .agent-activity-label{color:#dfb58c}
+.agent-activity-list{display:flex;flex-direction:column;gap:8px;max-height:220px;overflow:auto;margin:8px 0 2px;padding:10px 0 3px 2px;border-top:1px solid #ffffff0d;list-style:none}
+.agent-activity-item{display:grid;grid-template-columns:6px minmax(0,1fr) auto;align-items:start;gap:9px;color:#bdb5af}
+.agent-activity-item .agent-activity-label{font-size:11px;line-height:1.5;color:#d0c8c2}
+.agent-activity-item .agent-activity-time{font-size:9px;color:#777178;font-variant-numeric:tabular-nums}
+.agent-activity-detail{grid-column:2/-1;color:#938a88;font-size:10px;line-height:1.5}
+.agent-activity-path{grid-column:2/-1;justify-self:start;max-width:100%;overflow-wrap:anywhere;padding:4px 7px;border:1px solid #ffffff10;border-radius:6px;background:#ffffff06;color:#c9a58f;font:9px/1.4 var(--mono)}
+.agent-activity-item[data-tone="success"] .agent-activity-label{color:#b2d0b4}
+.agent-activity-item[data-tone="error"] .agent-activity-label{color:#e5a5a0}
+.agent-activity-item[data-tone="warning"] .agent-activity-label{color:#e1bd94}
 .prompt-row{order:3;min-height:58px;padding:8px 10px;border:1px solid #ffffff20;border-radius:17px;background:rgba(13,14,17,.88);backdrop-filter:blur(28px) saturate(135%);box-shadow:0 16px 55px #0008,0 1px #ffffff0c inset}
 .prompt-row:focus-within{border-color:#d58b685e;box-shadow:0 16px 55px #0008,0 0 0 3px #d58b6810}
 .prompt-row input{font-size:13px}
@@ -613,27 +618,34 @@ function ensureAgentActivityFeed(item){
 }
 function updateAgentActivitySummary(assistant,restored=false){
  const list=assistant?._activityList,summary=assistant?._activitySummary;if(!list||!summary)return;
- const pathCount=assistant._activityPaths?.size||0;
- summary.textContent=(restored?"SAVED ENGINEERING":"LIVE ENGINEERING")+" · "+list.children.length+" HÄNDELSER"+(pathCount?" · "+pathCount+" PATHS":"");
  const latest=list.lastElementChild?.querySelector(".agent-activity-label")?.textContent;
+ const state=assistant._activityFeed?.dataset.state||"active";
+ summary.textContent=restored||state==="restored"?"SPARAD AKTIVITET · VISA DETALJER":state==="success"?"KLART · VISA ARBETSFÖRLOPP":state==="warning"?"AVSLUTAT MED FÖRBEHÅLL · VISA DETALJER":state==="error"?"STOPPAT · VISA DETALJER":"ARBETAR · "+(latest||"NyaNinja arbetar med uppdraget");
  if(latest)summary.title=latest;
 }
 function renderAgentActivity(assistant,payload){
  const list=assistant?._activityList;if(!list||!payload||typeof payload.label!=="string")return;
  const label=payload.label.slice(0,220),kind=String(payload.kind||"activity").slice(0,80);
+ if(kind==="agent.model_waiting")return;
+ const modelKinds=new Set(["agent.model_progress","agent.model_output_progress","agent.model_completed","agent.model_retry","agent.model_failed"]);
+ if(kind==="agent.model_started")assistant._activeModelActivity=null;
+ if(modelKinds.has(kind)&&assistant._activeModelActivity?.isConnected){
+  const active=assistant._activeModelActivity;
+  const activeLabel=active.querySelector(".agent-activity-label");
+  if(activeLabel)activeLabel.textContent=label;
+  active.dataset.kind=kind;
+  active.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
+  const activeTime=active.querySelector(".agent-activity-time");
+  const activeDate=Date.parse(payload.occurredAt||"");
+  if(activeTime&&Number.isFinite(activeDate))activeTime.textContent=new Date(activeDate).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"});
+  updateAgentActivitySummary(assistant);
+  $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
+  return;
+ }
  const previous=list.lastElementChild;
  if(previous&&previous.dataset.kind===kind){
   const previousLabel=previous.querySelector(".agent-activity-label");
   if(previousLabel?.textContent===label)return;
-  if(kind==="agent.model_waiting"||kind==="agent.model_progress"||kind==="agent.model_output_progress"){
-   if(previousLabel)previousLabel.textContent=label;
-   const previousTime=previous.querySelector(".agent-activity-time");
-   const date=Date.parse(payload.occurredAt||"");
-   if(previousTime&&Number.isFinite(date))previousTime.textContent=new Date(date).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit",second:"2-digit"});
-   updateAgentActivitySummary(assistant);
-   $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
-   return;
-  }
  }
  const item=document.createElement("li");item.className="agent-activity-item";item.dataset.kind=kind;
  item.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
@@ -658,7 +670,8 @@ function renderAgentActivity(assistant,payload){
  if(detailParts.length){const detail=document.createElement("small");detail.className="agent-activity-detail";detail.textContent=detailParts.join(" · ");item.append(detail);}
  if(typeof details.path==="string"&&details.path.trim()){const path=document.createElement("code");path.className="agent-activity-path";path.textContent=details.path.slice(0,240);item.append(path);}
  list.append(item);
- while(list.children.length>24)list.removeChild(list.firstElementChild);
+ if(kind==="agent.model_started")assistant._activeModelActivity=item;
+ while(list.children.length>24){const removed=list.firstElementChild;if(removed===assistant._activeModelActivity)assistant._activeModelActivity=null;list.removeChild(removed);}
  if(assistant._activitySummary)updateAgentActivitySummary(assistant);
  $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
@@ -795,9 +808,10 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  }
  if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJECT FILES + JOURNAL · DURABLE":"SESSION MEMORY · NOT DURABLE";assistant.append(persistence);}
- if(Number.isSafeInteger(meta.activityCount)&&meta.activityCount>0){
-  const activityReceipt=document.createElement("span");activityReceipt.className="chat-receipt";
-  activityReceipt.textContent="AGENT ACTIVITY · "+meta.activityCount+" EVENTS SAVED";assistant.append(activityReceipt);
+ if(assistant._activityFeed){
+  const state=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
+  assistant._activityFeed.dataset.state=state;
+  updateAgentActivitySummary(assistant);
  }
  if(meta.activityPersistenceStatus==="partial"||meta.activityPersistenceStatus==="truncated"){
   const activityWarning=document.createElement("span");activityWarning.className="chat-receipt";

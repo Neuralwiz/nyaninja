@@ -32,8 +32,13 @@ test("Chat exposes a live engineering activity timeline backed by streamed activ
   assert.match(html, /feed\.classList\.add\("agent-activity"\)/);
   assert.match(html, /event==="activity"/);
   assert.match(html, /function renderAgentActivity/);
-  assert.match(html, /LIVE ENGINEERING/);
+  assert.match(html, /ARBETAR · /);
+  assert.match(html, /if\(kind==="agent\.model_waiting"\)return/);
+  assert.match(html, /assistant\._activeModelActivity=item/);
+  assert.match(html, /SPARAD AKTIVITET · VISA DETALJER/);
   assert.match(html, /while\(list\.children\.length>24\)/);
+  assert.doesNotMatch(html, /AGENT ACTIVITY · .*EVENTS SAVED/);
+  assert.match(html, /\.agent-activity\[data-state="active"\]>/);
 });
 
 test("Chat stays screenshot-capable without a dedicated screenshot button", () => {

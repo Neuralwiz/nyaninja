@@ -919,7 +919,7 @@ export function buildProjectMemoryContext({
 }
 
 const CHAT_AGENT_ACTIVITY_TYPES = new Set([
-  'agent.step_started', 'agent.model_started', 'agent.model_progress', 'agent.model_waiting', 'agent.model_output_progress', 'agent.model_completed', 'agent.model_retry',
+  'agent.step_started', 'agent.model_started', 'agent.model_progress', 'agent.model_output_progress', 'agent.model_completed', 'agent.model_retry',
   'agent.model_failed', 'agent.answer_repair_started', 'agent.answer_repair_completed',
   'agent.answer_repair_unavailable', 'agent.answer_ready', 'agent.tool_started',
   'agent.tool_blocked', 'agent.tool_reused', 'agent.tool_completed', 'agent.tool_failed',
@@ -991,7 +991,6 @@ function chatAgentActivityFromEvent(event) {
     case 'agent.step_started': label = 'Agenten planerar nästa steg'; break;
     case 'agent.model_started': label = 'Grok analyserar nästa steg'; break;
     case 'agent.model_progress': label = 'Grok är aktiv · bearbetar analysen'; break;
-    case 'agent.model_waiting': label = 'Grok arbetar fortfarande · ' + Math.max(1, Math.round((event.elapsedMs || 0) / 1000)) + ' s'; break;
     case 'agent.model_output_progress': label = 'Grok har börjat formulera ett svar'; break;
     case 'agent.model_completed':
       label = safeToolNames.length
@@ -2472,11 +2471,6 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'agent.model_progress') send('status', {
               phase: 'model_progress', tone: 'working',
               label: event.phase === 'web_search' ? 'Grok söker och bearbetar webbkällor' : 'Grok är aktiv · bearbetar analysen'
-            });
-            else if (event.type === 'agent.model_waiting') send('status', {
-              phase: 'model_waiting', tone: 'working',
-              label: 'Grok arbetar fortfarande · ' + Math.max(1, Math.round((event.elapsedMs || 0) / 1000)) + ' sekunder',
-              elapsedMs: event.elapsedMs
             });
             else if (event.type === 'agent.model_output_progress') send('status', {
               phase: 'model_output_progress', tone: 'working',
