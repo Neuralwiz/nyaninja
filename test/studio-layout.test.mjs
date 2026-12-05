@@ -72,6 +72,10 @@ test("Chat exposes a live engineering activity timeline backed by streamed activ
   assert.match(html, /KLART MED FÖRBEHÅLL · VISA DETALJER/);
   assert.match(html, /STOPPAT · VISA ORSAK/);
   assert.match(html, /while\(list\.children\.length>24\)/);
+  assert.match(html, /const eventId=typeof payload\.id==="string"&&payload\.id\.length<=200\?payload\.id:null/);
+  assert.match(html, /assistant\._activityIds\.has\(eventId\)\)return/);
+  assert.match(html, /while\(assistant\._activityIds\.size>160\)/);
+  assert.match(html, /item\.dataset\.eventId=eventId/);
   assert.doesNotMatch(html, /AGENT ACTIVITY · .*EVENTS SAVED/);
   assert.match(html, /\.agent-activity\[data-state="active"\]>/);
 });
