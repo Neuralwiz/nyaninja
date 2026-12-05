@@ -107,7 +107,7 @@ export function createDurableObjectOwnerPermitStore({
       return result;
     },
 
-    async approve({ permitId, projectId, ownerId, actionDigest, approvedBy, now = Date.now() } = {}) {
+    async approve({ permitId, projectId, missionId, ownerId, actionDigest, approvedBy, now = Date.now() } = {}) {
       validateIdentity(approvedBy, 'OWNER_PERMIT_APPROVER_INVALID', 160);
       if (!Number.isFinite(now)) fail('OWNER_PERMIT_TIME_INVALID');
       let result;
@@ -116,7 +116,7 @@ export function createDurableObjectOwnerPermitStore({
         const row = storage.kv.get(key);
         if (row === undefined) fail('OWNER_PERMIT_NOT_FOUND');
         const permit = validatePermit(row.permit);
-        if (permit.projectId !== projectId || permit.ownerId !== ownerId) fail('OWNER_PERMIT_OWNER_MISMATCH');
+        if (permit.projectId !== projectId || permit.missionId !== missionId || permit.ownerId !== ownerId) fail('OWNER_PERMIT_OWNER_MISMATCH');
         if (permit.actionDigest !== actionDigest) fail('OWNER_PERMIT_ACTION_MISMATCH');
         if (permit.status !== 'pending') fail('OWNER_PERMIT_NOT_PENDING');
         if (Date.parse(permit.expiresAt) <= now) fail('OWNER_PERMIT_EXPIRED');
