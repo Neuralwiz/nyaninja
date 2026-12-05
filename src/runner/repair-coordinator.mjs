@@ -4,6 +4,7 @@ import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
 import { createDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
 import { createDurableObjectMissionStore } from '../core/durable-object-mission-store.mjs';
 import { createDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
+import { createDurableObjectOwnerPermitStore } from '../core/durable-object-owner-permit-store.mjs';
 import { createDurableObjectMissionTaskStore } from '../core/mission-task-scheduler.mjs';
 import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
@@ -39,6 +40,7 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage,
       prefix: 'nyaninja:agent-idempotency:'
     });
+    this.ownerPermitStore = createDurableObjectOwnerPermitStore({ storage: ctx.storage, prefix: 'nyaninja:owner-permits:' });
     this.projectWorkspaceStore = createDurableObjectProjectWorkspaceStore({ storage: ctx.storage, prefix: 'nyaninja:workspace:' });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
     this.missionStore = createDurableObjectMissionStore({
@@ -98,4 +100,9 @@ export class RepairCoordinator extends DurableObject {
   getAgentIdempotency({ key } = {}) { return this.agentIdempotencyStore.get(key); }
   createAgentIdempotency({ key, value } = {}) { return this.agentIdempotencyStore.create(key, value); }
   updateAgentIdempotency({ key, value } = {}) { return this.agentIdempotencyStore.update(key, value); }
+
+  createOwnerPermit(input) { return this.ownerPermitStore.create(input); }
+  getOwnerPermit(input) { return this.ownerPermitStore.get(input); }
+  approveOwnerPermit(input) { return this.ownerPermitStore.approve(input); }
+  consumeOwnerPermit(input) { return this.ownerPermitStore.consume(input); }
 }
