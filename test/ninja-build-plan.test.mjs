@@ -270,6 +270,18 @@ test('build artifact validator accepts exact bounded dist bytes and derives a de
   assert.equal(Buffer.from(bundle.files[0].bytes).toString('utf8'), 'hello');
 });
 
+test('build artifact validator preserves binary media types for AVIF and GLB outputs', () => {
+  const sha256 = '2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824';
+  const bundle = validateNinjaBuildArtifactBundle({
+    complete: true,
+    files: [
+      { path: 'dist/hero.avif', sha256, size: 5, contentBase64: 'aGVsbG8=' },
+      { path: 'dist/creature.glb', sha256, size: 5, contentBase64: 'aGVsbG8=' }
+    ]
+  });
+  assert.deepEqual(bundle.files.map(file => file.mediaType), ['model/gltf-binary', 'image/avif']);
+});
+
 test('build artifact validator never promotes incomplete, path-traversing or tampered output', () => {
   assert.deepEqual(validateNinjaBuildArtifactBundle({ complete: false, files: [] }), {
     status: 'inconclusive', reason: 'BUILD_ARTIFACT_EXPORT_INCOMPLETE'
