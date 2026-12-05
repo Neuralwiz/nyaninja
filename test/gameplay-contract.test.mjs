@@ -36,3 +36,24 @@ test('missing mechanic telemetry is not_run, while an observed but unchanged cou
   assert.equal(unchanged.status,'failed');
   assert.equal(unchanged.checks[0].reason,'GAMEPLAY_INVARIANT_NOT_OBSERVED');
 });
+
+
+test('score and restart can be proven from intermediate snapshots even when restart resets the score',()=>{
+  const before={player:{x:0,y:0},score:{value:0},collisions:{count:0},game:{restartCount:0}};
+  const afterRestart={player:{x:0,y:0},score:{value:0},collisions:{count:1},game:{restartCount:1}};
+  const afterFoodAndCollision={player:{x:4,y:0},score:{value:1},collisions:{count:1},game:{restartCount:0}};
+  const result=verifyGameplayContract({
+    before,after:afterRestart,snapshots:[afterFoodAndCollision],
+    mechanics:['movement','collision','score','restart'],artifactDigest:digest
+  });
+  assert.equal(result.status,'passed');
+  assert.deepEqual(result.checks.map(item=>item.mechanic),['movement','collision','score','restart']);
+  assert.deepEqual(result.checks.map(item=>item.status),['passed','passed','passed','passed']);
+});
+
+test('restart is failed when a visible counter exists but the restart action does not change it',()=>{
+  const state={game:{restartCount:0}};
+  const result=verifyGameplayContract({before:state,after:state,mechanics:['restart'],artifactDigest:digest});
+  assert.equal(result.status,'failed');
+  assert.equal(result.checks[0].reason,'GAMEPLAY_INVARIANT_NOT_OBSERVED');
+});
