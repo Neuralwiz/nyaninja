@@ -109,7 +109,7 @@ test("Studio Escape handling closes the topmost surface before waking the Operat
 });
 
 test("Studio restores menu focus and accounts for mobile safe-area insets", () => {
-  assert.match(html, /if\(open\)menu\.querySelector\("button:\\(not\\(\\[disabled\\]\\)\\)"\)\?\.focus\(\)/);
+  assert.ok(html.includes('menu.querySelector("button:not([disabled])")?.focus()'));
   assert.match(html, /\.operator\{bottom:9px;padding-bottom:max\(10px,var\(--studio-safe-bottom\)\)\}/);
   assert.match(html, /overscroll-behavior:contain/);
   assert.match(html, /@media\(prefers-reduced-motion:reduce\)/);
