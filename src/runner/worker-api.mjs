@@ -1022,7 +1022,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.snapshot_started', 'workspace.snapshot_ready', 'workspace.snapshot_unknown',
   'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
   'workspace.asset_generation_started', 'workspace.asset_generation_completed', 'workspace.asset_generation_failed',
-  'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed',
+  'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed', 'workspace.asset_budget_updated',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
   'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
@@ -1057,6 +1057,10 @@ function chatAgentActivityFromEvent(event) {
   const details = {};
   const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
     'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'generationNumber', 'generationLimit'];
+  for (const key of ['budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd']) {
+    if (typeof event[key] === 'number' && Number.isFinite(event[key]) && event[key] >= 0) details[key] = Math.round(event[key] * 1e6) / 1e6;
+  }
+  if (event.costSource === 'provider' || event.costSource === 'conservative_estimate') details.costSource = event.costSource;
   for (const key of numericFields) if (Number.isSafeInteger(event[key])) details[key] = event[key];
   if (toolName) details.toolName = toolName;
   if (safeToolNames.length) details.toolNames = safeToolNames;
@@ -1124,6 +1128,7 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.asset_edit_started': label = 'Bearbetar befintlig spelgrafik med visuell referens'; break;
     case 'workspace.asset_edit_completed': label = 'Referensbaserad grafikvariant sparad · tidigare version bevarad'; tone = 'success'; break;
     case 'workspace.asset_edit_failed': label = 'Bearbetning av spelgrafik misslyckades'; tone = 'error'; break;
+    case 'workspace.asset_budget_updated': label = 'Spelgrafikens projektbudget uppdaterad'; tone = 'success'; break;
     case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;
     case 'execution.terminal_started': label = 'Kör kommando i isolerad Linux-miljö'; break;
     case 'execution.terminal_output':
@@ -1494,7 +1499,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       costSource: hasProviderCost ? 'provider' : 'conservative_estimate', outcome
     });
     reservation.settled = true;
-    emit({ type: 'workspace.asset_budget_updated', budget: result?.budget ?? null,
+    emit({ type: 'workspace.asset_budget_updated', ...(result?.budget ?? {}),
       costUsd: actualCostUsd, costSource: hasProviderCost ? 'provider' : 'conservative_estimate' });
     return result;
   };
