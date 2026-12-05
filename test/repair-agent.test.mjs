@@ -448,13 +448,13 @@ test('repair agent accepts a complete hash-verified remote workspace snapshot wi
       hypothesis: 'Change one to two',
       edits: [{ path: 'src/value.mjs', expectedSha256: files[0].sha256, find: 'value = 1', replace: 'value = 2' }]
     }] }) },
-    executor: { evaluate: async input => {
+    executor: { requiresLocalWorkspace: false, evaluate: async input => {
       executorInput = input;
       return { status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluatorSha };
     } }
   });
   assert.equal(result.status, 'candidate_selected_pending_review');
-  assert.equal(executorInput.workspacePath != null, true);
+  assert.equal(executorInput.workspacePath, null);
   assert.equal(executorInput.workspaceFiles[0].content, 'export const value = 2;\\n');
   assert.equal(executorInput.baseline.files[0].content, source);
   assert.equal(executorInput.candidate.files[0].sha256, sha('export const value = 2;\\n'));
