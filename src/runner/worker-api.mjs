@@ -1288,11 +1288,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     return activityWriteTail;
   };
   let missionLeaseTail = Promise.resolve();
+  let missionLeaseLost = false;
   const renewMissionLease = () => {
-    if (!projectCoordinator || !missionId || !missionRunStarted) return;
-    missionLeaseTail = missionLeaseTail.then(() => projectCoordinator.heartbeatMissionRun({
-      missionId, runId, attemptId, now: Date.now()
-    })).catch(() => {});
+    if (!projectCoordinator || !missionId || !missionRunStarted || missionLeaseLost) return;
+    missionLeaseTail = missionLeaseTail.then(async () => {
+      const result = await projectCoordinator.heartbeatMissionRun({ missionId, runId, attemptId, now: Date.now() });
+      if (result?.renewed !== true) missionLeaseLost = true;
+    }).catch(() => { missionLeaseLost = true; });
   };
   const emit = event => {
     renewMissionLease();
@@ -2287,6 +2289,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
   let missionExecutionReady = false;
   const authorizeChatTool = async ({ tool }) => {
+    await missionLeaseTail;
+    if (missionLeaseLost) return { allowed: false, reason: 'MISSION_RUN_LEASE_LOST' };
     const capabilities = new Set(tool.capabilities ?? []);
     const requiresAll = values => values.every(value => capabilities.has(value));
     if (requiresAll(MISSION_TOOL_CAPABILITIES) && missionExecutionReady) return { allowed: true };
@@ -2527,6 +2531,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
   }
   await missionLeaseTail;
+  if (missionLeaseLost) throw new Error('MISSION_RUN_LEASE_LOST');
   if (projectCoordinator && missionId && missionRunStarted) {
     const leaseStatus = result.status === 'cancelled' ? 'cancelled'
       : result.status === 'failed' ? 'failed' : 'completed';
