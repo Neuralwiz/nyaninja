@@ -1345,9 +1345,52 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   assert.match(code, /timeoutMs: 30_000/);
   assert.match(code, /Runtime\.evaluate/);
   assert.match(code, /Page\.captureScreenshot/);
+  assert.match(code, /captured\?\.result\?\.result\?\.data/);
+  assert.match(code, /platformResourceErrors/);
   assert.match(code, /unhandledrejection/);
   assert.match(code, /canvasCount/);
   assert.throws(() => buildArtifactBrowserRunCode('javascript:alert(1)'), /BUILD_ARTIFACT_BROWSER_URL_INVALID/);
+});
+
+test('platform-injected Cloudflare beacon failures are diagnostic, not project resource failures', () => {
+  const digest = 'd'.repeat(64);
+  const inspected = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: {
+        readyState: 'complete', title: 'Build', bodyText: 'ready',
+        canvasCount: 1, canvases: [], imageCount: 0, failedImages: [],
+        pageErrors: [], consoleErrors: [], resourceErrors: [],
+        platformResourceErrors: ['https://static.cloudflareinsights.com/beacon.min.js/vce-test']
+      },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+    }
+  }, digest, 126);
+  assert.equal(inspected.status, 'inspected');
+  assert.equal(inspected.errorCount, 0);
+  assert.equal(inspected.resourceErrors.length, 0);
+  assert.deepEqual(inspected.platformResourceErrors, [
+    'https://static.cloudflareinsights.com/beacon.min.js/vce-test'
+  ]);
+});
+
+test('missing Browser Run screenshots remain inconclusive and expose the capture diagnostic', () => {
+  const result = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: {
+        readyState: 'complete', title: 'Build', pageErrors: [],
+        consoleErrors: [], resourceErrors: [], failedImages: []
+      },
+      screenshot: null,
+      screenshotError: 'BROWSER_SCREENSHOT_DATA_MISSING_OR_INVALID'
+    }
+  }, 'e'.repeat(64), 127);
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.screenshotCaptured, false);
+  assert.equal(result.screenshotError, 'BROWSER_SCREENSHOT_DATA_MISSING_OR_INVALID');
 });
 
 test('artifact Browser Run evidence distinguishes inspected, failed and inconclusive from gameplay proof', () => {
@@ -1356,7 +1399,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
     status: 'completed',
     result: {
       type: 'build_artifact_browser_run',
-      inspection: { readyState: 'complete', title: 'Build', bodyText: 'ready', canvasCount: 1, canvases: [], imageCount: 0, failedImages: [], pageErrors: [], consoleErrors: [], resourceErrors: [] },
+      inspection: { readyState: 'complete', title: 'Build', bodyText: 'ready', canvasCount: 1, canvases: [], imageCount: 0, failedImages: [], pageErrors: [], consoleErrors: [], resourceErrors: [], platformResourceErrors: [] },
       screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
     }
   }, digest, 123);
