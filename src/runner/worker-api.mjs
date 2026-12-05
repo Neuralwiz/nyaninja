@@ -2575,7 +2575,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
         registry.register({
           name: 'game_asset_edit',
-          description: 'Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. Preserves identity and composition when requested, then writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap. This is a paid xAI image-edit call and shares the eight-attempt per-run budget with game_asset_generate; failed attempts count. Requires the current expectedSha256.',
+          description: 'Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate frame asset without replacing the source. This is a paid xAI image-edit call and shares the eight-attempt per-run budget with game_asset_generate; failed attempts count. Requires the current expectedSha256.',
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -2606,8 +2606,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 outputAssetId === assetId || typeof outputPathBase !== 'string' ||
                 !outputPathBase.startsWith('public/assets/') || outputPathBase.length > 210 ||
                 !/^[A-Za-z0-9._/-]+$/.test(outputPathBase) ||
-                outputPathBase.includes('..') || outputPathBase.includes('\\') ||
-                outputPathBase.startsWith('public/assets/.'))) {
+                outputPathBase.includes('\\') ||
+                outputPathBase.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
+                outputPathBase.endsWith('/') ||
+                /\\.(?:png|jpe?g|webp|avif)$/i.test(outputPathBase) ||
+                !outputPathBase.startsWith('public/assets/'))) {
               throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
             }
             const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
@@ -2616,7 +2619,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               if (await projectCoordinator.getProjectAsset({ projectId, assetId: outputAssetId })) {
                 throw new Error('PROJECT_ASSET_VARIANT_ID_EXISTS');
               }
-              if (await projectCoordinator.getProjectAssetByPath({ projectId, path: outputPathBase + existing.path.slice(existing.path.lastIndexOf('.')) })) {
+              const variantPath = outputPathBase + existing.path.slice(existing.path.lastIndexOf('.'));
+              if (await projectCoordinator.getProjectAssetByPath({ projectId, path: variantPath })) {
+                throw new Error('PROJECT_ASSET_VARIANT_PATH_EXISTS');
+              }
+              const workspaceFiles = await projectCoordinator.listWorkspaceFiles();
+              if (Array.isArray(workspaceFiles) && workspaceFiles.some(file => file?.path === variantPath)) {
                 throw new Error('PROJECT_ASSET_VARIANT_PATH_EXISTS');
               }
             }
