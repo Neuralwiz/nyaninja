@@ -1,7 +1,7 @@
 import { sha256 } from './change-capsule.mjs';
 import { isSensitiveProjectPath, normalizeProjectPath } from '../policy/write-scope.mjs';
 
-const GENERATED_PATH = /(^|\\/)(?:node_modules|\\.git|\\.wrangler|\\.next|coverage|dist|build|\\.cache)(?:\\/|$)/i;
+const GENERATED_PATH = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(?:\/|$)/i;
 
 const MAX_FILES = 500;
 const MAX_FILE_BYTES = 256 * 1024;
