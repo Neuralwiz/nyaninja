@@ -1022,7 +1022,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.snapshot_started', 'workspace.snapshot_ready', 'workspace.snapshot_unknown',
   'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
   'workspace.asset_generation_started', 'workspace.asset_generation_completed', 'workspace.asset_generation_failed',
-  'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed', 'workspace.asset_budget_updated',
+  'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed', 'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
   'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
@@ -1128,6 +1128,7 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.asset_edit_started': label = 'Bearbetar befintlig spelgrafik med visuell referens'; break;
     case 'workspace.asset_edit_completed': label = 'Referensbaserad grafikvariant sparad · tidigare version bevarad'; tone = 'success'; break;
     case 'workspace.asset_edit_failed': label = 'Bearbetning av spelgrafik misslyckades'; tone = 'error'; break;
+    case 'workspace.asset_budget_reservation_started': label = 'Reserverar projektbudget för spelgrafik'; break;
     case 'workspace.asset_budget_updated': label = 'Spelgrafikens projektbudget uppdaterad'; tone = 'success'; break;
     case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;
     case 'execution.terminal_started': label = 'Kör kommando i isolerad Linux-miljö'; break;
