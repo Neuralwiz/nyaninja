@@ -2113,6 +2113,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           artifactStatus: artifactCapture.status,
           artifactPreviewStatus: artifactPreview ? 'available' : 'unavailable',
           browserStatus: browserEvidence.status,
+          assetAuditStatus: assetAudit.status,
           artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
         });
         const repairAgent = repairDecision.action === 'chat_agent_repair'
