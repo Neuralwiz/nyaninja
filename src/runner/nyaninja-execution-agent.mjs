@@ -1,4 +1,5 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { Buffer } from "node:buffer";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
