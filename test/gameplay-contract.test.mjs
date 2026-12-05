@@ -25,3 +25,14 @@ test('mechanic requests and artifact identity are validated',()=>{
   assert.throws(()=>verifyGameplayContract({before:{},after:{},mechanics:['movement','movement'],artifactDigest:digest}),/GAMEPLAY_CONTRACT_MECHANICS_INVALID/);
   assert.throws(()=>verifyGameplayContract({before:{},after:{},artifactDigest:'bad'}),/GAMEPLAY_CONTRACT_ARTIFACT_DIGEST_INVALID/);
 });
+
+test('missing mechanic telemetry is not_run, while an observed but unchanged counter is failed',()=>{
+  const absent=verifyGameplayContract({before:{},after:{},mechanics:['combat'],artifactDigest:digest});
+  assert.equal(absent.status,'not_run');
+  assert.equal(absent.checks[0].reason,'GAMEPLAY_TELEMETRY_FIELD_UNAVAILABLE');
+  const unchanged=verifyGameplayContract({
+    before:{combat:{attacks:0}},after:{combat:{attacks:0}},mechanics:['combat'],artifactDigest:digest
+  });
+  assert.equal(unchanged.status,'failed');
+  assert.equal(unchanged.checks[0].reason,'GAMEPLAY_INVARIANT_NOT_OBSERVED');
+});
