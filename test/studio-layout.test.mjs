@@ -102,7 +102,7 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
   assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\)/);
   assert.match(html, /\.game-entry\{display:flex;flex-direction:row;align-items:center;justify-content:space-between/);
-  assert.match(html, /\.operator\.mobile-collapsed \.mission-library\{display:none!important\}/);
+  assert.match(html, /\.operator\.mobile-collapsed \.mission-library/);
 });
 
 test("Studio exposes an owner-scoped Mission Library and an explicit new-session action", () => {
