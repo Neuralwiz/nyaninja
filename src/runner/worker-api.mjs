@@ -2243,45 +2243,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
 
-  if (projectCoordinator && projectOwned && missionId) {
-    registry.register({
-      name: 'mission_commit_plan',
-      description: 'Commit a bounded multi-step mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. The server recompiles the plan against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
-      risk: 'write',
-      version: '1.0.0',
-      capabilities: ['mission.plan.commit'],
-      effects: ['mission.plan'],
-      inputSchema: {
-        type: 'object',
-        properties: { plan: { type: 'object' } },
-        required: ['plan'],
-        additionalProperties: false
-      },
-      execute: async ({ plan }) => {
-        emit({ type: 'mission.plan_commit_started' });
-        const committed = await commitCommanderMissionPlan({
-          coordinator: projectCoordinator,
-          projectId,
-          missionId,
-          plan,
-          runId
-        });
-        emit({
-          type: 'mission.plan_commit_completed',
-          planDigest: committed.planDigest,
-          taskCount: committed.taskCount,
-          created: committed.created
-        });
-        return committed;
-      }
-    });
-  }
+
 
   let missionExecutionReady = false;
   const authorizeChatTool = async ({ tool }) => {
     const capabilities = new Set(tool.capabilities ?? []);
     const requiresAll = values => values.every(value => capabilities.has(value));
-    if (requiresAll(MISSION_TOOL_CAPABILITIES) && projectCoordinator && projectOwned && missionId) return { allowed: true };
+    if (requiresAll(MISSION_TOOL_CAPABILITIES) && missionExecutionReady) return { allowed: true };
     if (requiresAll(MISSION_EXECUTION_TOOL_CAPABILITIES) && missionExecutionReady) return { allowed: true };
     if (requiresAll(['web.search']) && tool.risk === 'read') return { allowed: true };
     const executionCapabilities = new Set([...EXECUTION_TOOL_CAPABILITIES, ...WORKSPACE_TOOL_CAPABILITIES]);
@@ -2326,6 +2294,39 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         authorizeTask: authorizeMissionTask,
         verifyTask: verifier
       });
+    if (projectCoordinator && projectOwned && missionId) {
+      registry.register({
+        name: 'mission_commit_plan',
+        description: 'Commit a bounded multi-step mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. The server recompiles the plan against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
+        risk: 'write',
+        version: '1.0.0',
+        capabilities: ['mission.plan.commit'],
+        effects: ['mission.plan'],
+        inputSchema: {
+          type: 'object',
+          properties: { plan: { type: 'object' } },
+          required: ['plan'],
+          additionalProperties: false
+        },
+        execute: async ({ plan }) => {
+          emit({ type: 'mission.plan_commit_started' });
+          const committed = await commitCommanderMissionPlan({
+            coordinator: projectCoordinator,
+            projectId,
+            missionId,
+            plan,
+            runId
+          });
+          emit({
+            type: 'mission.plan_commit_completed',
+            planDigest: committed.planDigest,
+            taskCount: committed.taskCount,
+            created: committed.created
+          });
+          return committed;
+        }
+      });
+    }
       registry.register({
         name: 'mission_execute_committed',
         description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Actions requiring owner approval remain blocked until an approval flow exists.',
@@ -2413,8 +2414,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'web.search',
       ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
       ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES : []),
-      ...(projectCoordinator && projectOwned && missionId ? MISSION_TOOL_CAPABILITIES : []),
-      ...(missionExecutionReady ? MISSION_EXECUTION_TOOL_CAPABILITIES : [])
+      ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES] : [])
     ],
     authorizeTool: authorizeChatTool,
     answerPolicy: chatAnswerPolicy(),
