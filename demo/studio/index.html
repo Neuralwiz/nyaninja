@@ -725,6 +725,56 @@ button:focus-visible, input:focus-visible {
 /* Menu labels are inline in the expanded panel, not hover-only rail tooltips. */
 .studio-rail button span{position:static;left:auto;top:auto;transform:none;padding:0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;white-space:normal;opacity:1;pointer-events:auto}
 .studio-rail button:hover span,.studio-rail button:focus-visible span{transform:none}
+
+/* Studio composition v2: game remains the primary canvas; Operator owns a separate workspace column. */
+:root{--operator-panel-width:clamp(350px,31vw,440px);--studio-header-height:62px}
+.studio-header{height:var(--studio-header-height)}
+.scene{inset:0 var(--operator-panel-width) 0 0;transition:inset .28s cubic-bezier(.2,.7,.2,1)}
+.project-preview,.identity{transition:opacity .25s ease}
+.room-view{inset:0 var(--operator-panel-width) 0 0;padding:9vh 6vw 7vh}
+.operator{position:absolute;z-index:12;top:var(--studio-header-height);right:0;bottom:0;left:auto;width:var(--operator-panel-width);height:auto;transform:none;padding:17px 17px max(16px,var(--studio-safe-bottom));display:flex;flex-direction:column;background:linear-gradient(180deg,rgba(13,14,18,.96),rgba(9,10,13,.98));border-left:1px solid rgba(255,255,255,.085);box-shadow:-18px 0 55px rgba(0,0,0,.18)}
+.operator:before{content:"";position:absolute;left:0;top:0;bottom:0;width:1px;background:linear-gradient(180deg,transparent,#d58b6840 25%,#ffffff08 70%,transparent);pointer-events:none}
+.prompt-shell{position:relative;flex:1;min-height:0;display:flex;flex-direction:column;padding:0;border:0;border-radius:0;background:transparent;backdrop-filter:none;box-shadow:none;overflow:hidden}
+.prompt-meta{min-height:42px;padding:2px 3px 13px;border-bottom:1px solid rgba(255,255,255,.075);flex:0 0 auto}
+.prompt-context{font-size:7px;letter-spacing:.13em}
+.chat-log{display:none;flex:1 1 auto;min-height:0;max-height:none!important;width:100%;margin:12px 0;padding:14px 12px;border:1px solid rgba(255,255,255,.075);border-radius:14px;background:linear-gradient(160deg,rgba(255,255,255,.025),rgba(255,255,255,.008));box-shadow:none;overscroll-behavior:contain}
+.chat-log.active{display:flex;flex-direction:column;gap:15px}
+.chat-message{max-width:100%;font-size:12px;line-height:1.72}.chat-message.user{max-width:88%}
+.chat-message.assistant{padding:12px 13px;border-radius:12px;background:linear-gradient(145deg,rgba(255,255,255,.045),rgba(255,255,255,.012));border-color:rgba(255,255,255,.07)}
+.agent-activity{margin:8px 0 12px;padding:9px 10px}.agent-activity-list{max-height:min(32dvh,290px);gap:8px}
+.agent-activity-item .agent-activity-label{font-size:10px}.agent-activity-detail{font-size:9px}
+.mission-library{flex:0 1 auto;max-height:42dvh;margin:10px 0}
+.prompt-row{flex:0 0 auto;min-height:58px;margin-top:auto;padding:8px 9px;border:1px solid rgba(255,255,255,.13);border-radius:14px;background:rgba(17,18,22,.96);box-shadow:0 12px 36px #0005}
+.prompt-row input{font-size:12px}.prompt-foot{display:none}
+.operator.docked{top:auto;bottom:18px;left:auto;right:18px;width:min(440px,calc(100vw - 36px));height:auto;padding:0;transform:none;border:1px solid #ffffff20;border-radius:16px;background:rgba(12,13,16,.96)}
+.operator.docked .prompt-shell{flex:0 0 auto;padding:0 10px}
+.operator.docked .chat-log,.operator.docked .mission-library,.operator.docked .prompt-meta{display:none}
+.studio:has(#chatLog.active) .identity{opacity:1;pointer-events:auto}
+.studio:has(#chatLog.active) .scene:before{opacity:1}
+.studio-chat-toggle{display:none;align-items:center;gap:7px;padding:8px 10px;border:1px solid #ffffff15;border-radius:9px;background:#ffffff06;color:#c9b9af;font:8px var(--mono);letter-spacing:.12em;cursor:pointer}
+.studio-chat-toggle span{color:#d99a78}
+@media(max-width:700px){
+ :root{--studio-header-height:56px}
+ .scene{inset:0}.room-view{inset:0;padding:14vh 6vw 12vh}
+ .operator{top:auto;left:10px;right:10px;bottom:max(9px,var(--studio-safe-bottom));width:auto;height:min(68dvh,620px);padding:11px 11px max(10px,var(--studio-safe-bottom));border:1px solid rgba(255,255,255,.14);border-radius:17px;background:linear-gradient(180deg,rgba(15,16,20,.96),rgba(8,9,12,.985));box-shadow:0 18px 70px #000a;transition:height .25s ease,transform .25s ease}
+ .operator:before{display:none}
+ .operator.mobile-collapsed{height:64px;padding:5px 8px;overflow:hidden}
+ .operator.mobile-collapsed .prompt-shell{flex:0 0 auto}
+ .operator.mobile-collapsed .prompt-meta,.operator.mobile-collapsed .chat-log,.operator.mobile-collapsed .mission-library,.operator.mobile-collapsed .chat-attachment{display:none!important}
+ .operator.mobile-collapsed .prompt-row{min-height:50px;margin:0;border:0;background:transparent;box-shadow:none;padding:3px 4px}
+ .operator.mobile-collapsed .prompt-row input{font-size:12px}
+ .prompt-shell{padding:0}.prompt-meta{min-height:32px;padding:0 3px 8px}
+ .chat-log{max-height:none!important;margin:9px 0;padding:10px;border-radius:11px}
+ .chat-log.active{gap:11px}.chat-message{font-size:11px;line-height:1.62}.chat-message.assistant{padding:10px}
+ .agent-activity-list{max-height:25dvh}.prompt-row{min-height:48px;margin-top:auto;padding:3px 4px 3px 8px}
+ .studio-chat-toggle{display:inline-flex}
+ .operator.docked{top:auto;left:10px;right:10px;bottom:10px;width:auto;height:auto}.operator.docked .prompt-row{min-width:0}
+}
+@media(max-width:420px){
+ .studio-header{padding:0 9px;gap:8px}.studio-brand{font-size:8px;gap:6px}.studio-brand-context{display:none}
+ .studio-chat-toggle{padding:7px 8px;font-size:7px}.studio-header-state{padding:6px 8px;font-size:7px}
+}
+@media(prefers-reduced-motion:reduce){.scene,.operator{transition:none!important}}
 </style>
 </head>
 <body>
@@ -773,6 +823,7 @@ button:focus-visible, input:focus-visible {
 <div class="studio-rail-divider"></div>
 <button type="button" class="studio-menu-action" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"><span>◷</span><span>PROJECT HISTORY</span></button>
 <button type="button" class="studio-menu-action" id="newMissionButton"><span>＋</span><span>NEW MISSION</span></button></nav>
+<button type="button" class="studio-chat-toggle" id="studioChatToggle" aria-expanded="false" aria-controls="operator">CHAT <span>↗</span></button>
 <button type="button" class="studio-header-state" id="headerOperatorState"><i></i><span>READY</span></button></header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
 
@@ -1399,6 +1450,16 @@ $("#commandForm").addEventListener("submit",async e=>{
  }
  finally{form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";input.focus();}
 });
+function setMobileChatExpanded(open){
+ const panel=$("#operator"),toggle=$("#studioChatToggle");
+ panel.classList.toggle("mobile-collapsed",!open);
+ toggle.setAttribute("aria-expanded",open?"true":"false");
+ toggle.innerHTML=open?'CLOSE <span>×</span>':'CHAT <span>↗</span>';
+}
+const mobileChatQuery=window.matchMedia("(max-width: 700px)");
+if(mobileChatQuery.matches)setMobileChatExpanded(false);
+mobileChatQuery.addEventListener?.("change",event=>setMobileChatExpanded(!event.matches));
+$("#studioChatToggle").addEventListener("click",()=>setMobileChatExpanded($("#operator").classList.contains("mobile-collapsed")));
 function setStudioMenu(open){
  const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
  menu.hidden=!open;backdrop.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
