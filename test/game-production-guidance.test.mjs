@@ -23,7 +23,7 @@ test('game production guidance defines a playable slice and honest verification 
     'deterministic timing',
     'real browser input',
     'gameplay_probe_artifact',
-    'A screenshot or clean render is not gameplay proof',
+    'a screenshot or clean render is not gameplay proof',
     'do not label the game gameplay-verified',
     'Do not claim production-scale content'
   ]) assert.ok(guidance.includes(phrase), 'missing guidance: ' + phrase);
