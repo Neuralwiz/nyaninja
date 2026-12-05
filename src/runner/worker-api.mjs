@@ -32,7 +32,7 @@ const MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES = 8 * 1024 * 1024;
 const MAX_PROJECT_BINARY_ASSET_IMPORT_FILES = 100;
 
 
-async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId) {
+export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId) {
   if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
   const assets = await projectCoordinator.listProjectAssets({ projectId });
   if (!Array.isArray(assets) || assets.length > MAX_PROJECT_BINARY_ASSET_IMPORT_FILES) {
