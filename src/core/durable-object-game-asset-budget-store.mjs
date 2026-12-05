@@ -65,9 +65,10 @@ export function createDurableObjectGameAssetBudgetStore({
         }
         const timestamp = now();
         if (!Number.isFinite(timestamp)) throw new Error('GAME_ASSET_BUDGET_CLOCK_INVALID');
-        expireUnknownReservations(record, timestamp);
+        const expired = expireUnknownReservations(record, timestamp);
         const existing = record.reservations[reservationId];
         if (existing) {
+          if (expired) storage.kv.put(KEY, record);
           result = { reserved: existing.status === 'reserved', duplicate: true, reason: null, budget: {
             budgetUsd: record.budgetUsd, spentUsd: record.spentUsd, reservedUsd: record.reservedUsd,
             remainingUsd: Math.max(0, record.budgetUsd - record.spentUsd - record.reservedUsd)
@@ -76,6 +77,7 @@ export function createDurableObjectGameAssetBudgetStore({
         }
         const remainingUsd = record.budgetUsd - record.spentUsd - record.reservedUsd;
         if (amountUsd > remainingUsd + 1e-9) {
+          if (expired) storage.kv.put(KEY, record);
           result = { reserved: false, duplicate: false, reason: 'GAME_ASSET_BUDGET_EXHAUSTED', budget: {
             budgetUsd: record.budgetUsd, spentUsd: record.spentUsd, reservedUsd: record.reservedUsd,
             remainingUsd: Math.max(0, remainingUsd)
@@ -83,10 +85,10 @@ export function createDurableObjectGameAssetBudgetStore({
           return;
         }
         record.reservations[reservationId] = {
-          amountUsd, status: 'reserved', createdAt: new Date().toISOString()
+          amountUsd, status: 'reserved', createdAt: new Date(timestamp).toISOString(),
+          createdAtMs: timestamp, expiresAt: new Date(timestamp + reservationTtlMs).toISOString()
         };
         record.reservedUsd = Math.round((record.reservedUsd + amountUsd) * 1e6) / 1e6;
-        storage.kv.put(KEY, record);
         result = { reserved: true, duplicate: false, reason: null, budget: {
           budgetUsd: record.budgetUsd, spentUsd: record.spentUsd, reservedUsd: record.reservedUsd,
           remainingUsd: Math.max(0, record.budgetUsd - record.spentUsd - record.reservedUsd)
