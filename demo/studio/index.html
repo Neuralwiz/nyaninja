@@ -985,7 +985,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
   await streamChat({
    message:"Inspect the current live game preview. Treat screenshots and runtime diagnostics as evidence, not proof that the game builds or plays correctly. "+(runtimeError?"The preview reported this runtime error: "+JSON.stringify(runtimeError)+". Diagnose and repair the actual source if the cause is clear. ":"Review the visual frame for concrete issues. " )+"Use workspace tools and exact current hashes, preserve existing work, and do not claim tests or gameplay verification. If no clear fix is justified, report the observed state honestly.",
    history:[],image:image||null,webSearch:false,
-   onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
+   onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
@@ -1020,6 +1020,62 @@ function runCommand(raw){const q=raw.toLowerCase();if(/reality|x.?ray|hitbox|col
 
 const chatHistory=[];
 let pendingScreenshot=null;
+let activeChatController=null,runProgressStartedAt=null,runProgressTimer=null;
+function normalizeChatSpacing(value){
+ return String(value??"").replace(/([.!?])(?=[A-ZÅÄÖ])/g,"$1 ").replace(/([,;:])(?=[A-ZÅÄÖ])/g,"$1 ");
+}
+function appendChatDelta(body,value){
+ let next=String(value??"");
+ const prior=body.textContent||"";
+ if(prior&&/[.!?]$/.test(prior)&&/^[A-ZÅÄÖ]/.test(next))next=" "+next;
+ body.textContent+=next;
+}
+function renderRunElapsed(){
+ if(!runProgressStartedAt)return;
+ const elapsed=Math.max(0,Math.floor((Date.now()-runProgressStartedAt)/1000));
+ const minutes=Math.floor(elapsed/60),seconds=String(elapsed%60).padStart(2,"0");
+ $("#runElapsed").textContent=minutes+":"+seconds;
+}
+function setRunProgressStep(step,state){
+ const order=["understand","build","verify","repair","finish"];
+ const target=order.indexOf(step);
+ for(const item of $("#runProgress").querySelectorAll("[data-run-step]")){
+  const index=order.indexOf(item.dataset.runStep);
+  item.dataset.state=index<target?"done":index===target?state:"";
+ }
+}
+function startRunProgress(){
+ const panel=$("#runProgress");panel.hidden=false;runProgressStartedAt=Date.now();
+ panel.querySelector("#runProgressTitle").textContent="NyaNinja arbetar med uppdraget";
+ setRunProgressStep("understand","active");renderRunElapsed();
+ clearInterval(runProgressTimer);runProgressTimer=setInterval(renderRunElapsed,1000);
+}
+function updateRunProgress(state,label){
+ if(!runProgressStartedAt||!state)return;
+ const phase=String(state.phase||"").toLowerCase();
+ let step="understand";
+ if(/build|workspace_write|workspace_saved|terminal|tool/.test(phase))step="build";
+ if(/browser|gameplay|asset_audit|verif/.test(phase))step="verify";
+ if(/repair/.test(phase))step="repair";
+ if(/answer|mission_run_completed/.test(phase))step="finish";
+ setRunProgressStep(step,state.tone==="error"?"failed":state.tone==="warning"?"active":"active");
+ if(typeof label==="string"&&label.trim())$("#runProgressTitle").textContent=label.slice(0,100);
+ renderRunElapsed();
+}
+function completeRunProgress(meta){
+ if(!runProgressStartedAt)return;
+ clearInterval(runProgressTimer);runProgressTimer=null;renderRunElapsed();
+ const outcome=meta?.projectOutcome?.status;
+ const state=outcome==="failed"||meta?.status==="failed"?"failed"
+  :outcome==="incomplete"||outcome==="not_run"||meta?.status==="cancelled"?"active":"done";
+ const last=state==="failed"?"verify":state==="active"?"verify":"finish";
+ setRunProgressStep(last,state);
+ $("#runProgressTitle").textContent=outcome==="failed"?"Spelet misslyckades"
+  :outcome==="passed"?"Spelet är byggt och speltestat"
+  :outcome==="incomplete"||outcome==="not_run"?"Arbetet avslutades · verifiering saknas"
+  :meta?.status==="cancelled"?"Körningen avbröts":"Uppdraget är klart";
+ runProgressStartedAt=null;
+}
 function addChatMessage(role,content,{image=null,streaming=false}={}){
  const log=$("#chatLog"),item=document.createElement("div"),speaker=document.createElement("span"),body=document.createElement("div");
  item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"DU":"NYANINJA";
