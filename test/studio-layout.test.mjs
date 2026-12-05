@@ -1,8 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { Script } from "node:vm";
 
 const html = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
+
+test("Studio inline JavaScript parses before it can ship to the browser", () => {
+  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
+    .filter(match => !/\bsrc\s*=/.test(match[1]))
+    .map(match => match[2].trim()).filter(Boolean);
+  assert.ok(scripts.length > 0, "expected an inline studio application script");
+  for (const source of scripts) assert.doesNotThrow(() => new Script(source, { filename: "demo/studio/index.html" }));
+});
 
 test("Studio has one explicit responsive layout normalization contract", () => {
   assert.match(html, /NyaNinja layout normalization — one responsive sizing contract/);
