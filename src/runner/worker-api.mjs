@@ -1141,7 +1141,16 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
   return projected.slice(-boundedLimit);
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, hasImage = false }) {
+export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = {}) {
+  const identity = typeof clientMessageId === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(clientMessageId)
+    ? clientMessageId
+    : typeof runId === 'string' && runId ? runId : null;
+  if (!identity || typeof message !== 'string') throw new Error('CHAT_MESSAGE_IDEMPOTENCY_INPUT_INVALID');
+  const digest = createHash('sha256').update(message).digest('hex').slice(0, 16);
+  return 'chat-message:' + identity + ':' + digest;
+}
+
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, hasImage = false, clientMessageId = null }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -1202,7 +1211,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   }
   if (!isNewMission && !resumed) {
     await append('mission.message_received', { message, ...(hasImage ? { imageAttached: true } : {}) },
-      'chat-message:' + runId);
+      chatMessageIdempotencyKey({ clientMessageId, message, runId }));
   }
   const history = missionHistoryFromEvents(priorEvents);
   if (resumed && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) history.pop();
@@ -1247,7 +1256,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       requestedMissionId: body.missionId,
       message: body.message.trim() || 'Inspect the attached screenshot.',
       runId, attemptId,
-      hasImage: images.length > 0
+      hasImage: images.length > 0,
+      clientMessageId: body.clientMessageId ?? null
     })
     : null;
   const missionId = missionContext?.missionId ?? null;
@@ -2723,6 +2733,7 @@ async function handleXaiChat(request, env) {
     }
   }
   if (body.missionId != null && (typeof body.missionId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(body.missionId))) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+  if (body.clientMessageId != null && (typeof body.clientMessageId !== 'string' || !/^[A-Za-z0-9_-]{16,80}$/.test(body.clientMessageId))) return response(400, { ok: false, error: 'CHAT_CLIENT_MESSAGE_ID_INVALID' });
   if (typeof body.message !== 'string' || body.message.length > 4000 || (!body.message.trim() && (!Array.isArray(body.images) || body.images.length === 0))) {
     return response(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
   }

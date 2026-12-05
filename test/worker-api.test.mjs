@@ -5,6 +5,7 @@ import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
+import { chatMessageIdempotencyKey } from '../src/runner/worker-api.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -1647,6 +1648,18 @@ test('failed and inconclusive build Browser Run events never receive a green sta
   assert.equal(buildArtifactStreamEvents({ type: 'build.browser_completed', status: 'inconclusive', screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'bad!' } }).length, 1);
 });
 
+
+test('chat message idempotency is stable across retries and distinct across intentional repeated turns', () => {
+  const clientMessageId = 'c0ffee1234567890-1234';
+  const first = chatMessageIdempotencyKey({ clientMessageId, message: 'Build the game', runId: 'run-a' });
+  const retry = chatMessageIdempotencyKey({ clientMessageId, message: 'Build the game', runId: 'run-b' });
+  const nextTurn = chatMessageIdempotencyKey({ clientMessageId: 'deadbeef12345678-1234', message: 'Build the game', runId: 'run-c' });
+  const edited = chatMessageIdempotencyKey({ clientMessageId, message: 'Build the game better', runId: 'run-d' });
+  assert.equal(first, retry);
+  assert.notEqual(first, nextTurn);
+  assert.notEqual(first, edited);
+  assert.throws(() => chatMessageIdempotencyKey({ clientMessageId: 'bad', message: 'x', runId: null }), /CHAT_MESSAGE_IDEMPOTENCY_INPUT_INVALID/);
+});
 
 test('project chat requires its owner key before creating a project session', async()=>{
  let modelCalls=0;

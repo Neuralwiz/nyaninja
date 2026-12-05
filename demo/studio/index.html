@@ -939,6 +939,7 @@ window.addEventListener("message",event=>{
 async function autoInspectPreview(image,revision,runtimeError=null){
  if(autoInspectBusy||previewInspectionRevision===revision)return;
  previewInspectionRevision=revision;autoInspectBusy=true;
+ const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
@@ -1171,8 +1172,8 @@ function chatHttpFailureCopy(code){
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
-async function streamChat({message,history,image,webSearch,onDelta,onStatus,onActivity,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
- const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId})});
+async function streamChat({message,history,image,webSearch,clientMessageId,onDelta,onStatus,onActivity,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
+ const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId,clientMessageId:clientMessageId||crypto.randomUUID()})});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}const code=detail.error||"CHAT_REQUEST_FAILED";throw new Error(detail.message||chatHttpFailureCopy(code));}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=0;
@@ -1535,6 +1536,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
+   clientMessageId,
    message:message||"Please inspect this screenshot and explain what you see.",
    history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
@@ -1598,6 +1600,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      }
     }
     await streamChat({
+     clientMessageId,
      message,
      history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,
      onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
