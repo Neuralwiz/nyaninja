@@ -9,6 +9,20 @@ const MAX_PACKAGE_JSON_BYTES = 64 * 1024;
 const MAX_BUILD_ARTIFACT_FILES = 100;
 const MAX_BUILD_ARTIFACT_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_BUILD_ARTIFACT_TOTAL_BYTES = 8 * 1024 * 1024;
+const MAX_STANDALONE_HTML_BYTES = 256 * 1024;
+
+function validateStandaloneHtml(html) {
+  if (typeof html !== 'string' || new TextEncoder().encode(html).byteLength > MAX_STANDALONE_HTML_BYTES ||
+      !/<html\\b/i.test(html) || !/<body\\b/i.test(html) || !/<\\/html\\s*>/i.test(html)) {
+    fail('BUILD_STANDALONE_HTML_INVALID');
+  }
+  const externalTagResource = /<(?:script|img|audio|video|source|iframe|link)\\b[^>]*\\b(?:src|href)\\s*=\\s*(["'])(?!data:|blob:|#)[^"']*\\1/i;
+  if (externalTagResource.test(html) || /@import\\s|url\\(\\s*(["']?)(?!data:|blob:|#)/i.test(html) ||
+      /\\b(?:fetch|XMLHttpRequest|WebSocket)\\s*\\(/i.test(html) ||
+      /\\bimport\\s*(?:\\(|["'{*])/i.test(html)) {
+    fail('BUILD_STANDALONE_HTML_EXTERNAL_DEPENDENCY');
+  }
+}
 const BUILD_OUTPUT_PATH = /^(?:dist|build)\/[A-Za-z0-9_@+.-][A-Za-z0-9_@+./-]*$/;
 
 const mediaTypeForBuildArtifact = path => ({
@@ -76,7 +90,29 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
   }
 
   const rawPackage = byPath.get('package.json');
-  if (typeof rawPackage !== 'string') fail('BUILD_PACKAGE_MANIFEST_MISSING');
+  if (typeof rawPackage !== 'string') {
+    const standaloneHtml = byPath.get('index.html');
+    validateStandaloneHtml(standaloneHtml);
+    const workspaceDigest = sha256(JSON.stringify(
+      [...byPath.entries()].sort(([left], [right]) => left.localeCompare(right))
+        .map(([path, content]) => ({ path, sha256: sha256(content) }))
+    ));
+    const input = {
+      schema: 'nyaninja/ninja-build-plan/v1',
+      mode: 'standalone_html',
+      packageName: null,
+      packageManager: 'standalone_html',
+      workspaceFileCount: files.length,
+      workspaceDigest,
+      dependencyInstallMode: 'not_required',
+      commands: []
+    };
+    return Object.freeze({
+      ...input,
+      digest: sha256(JSON.stringify(input)),
+      commands: Object.freeze([])
+    });
+  }
   if (new TextEncoder().encode(rawPackage).byteLength > MAX_PACKAGE_JSON_BYTES) fail('BUILD_PACKAGE_MANIFEST_TOO_LARGE');
 
   let manifest;
@@ -132,6 +168,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
   ));
   const input = {
     schema: 'nyaninja/ninja-build-plan/v1',
+    mode: 'npm',
     packageName: typeof manifest.name === 'string' ? manifest.name : null,
     packageManager: manifest.packageManager,
     workspaceFileCount: files.length,
@@ -192,14 +229,51 @@ export function classifyNinjaBuildFailure({ stdout = '', stderr = '', exitCode =
 export async function runNinjaBuildPlan({
   files, includeTests = true, workspaceRevision = null, executeCommand, emit = null
 } = {}) {
-  if (typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
   const plan = createNinjaBuildPlan({ files, includeTests });
+  if (plan.mode !== 'standalone_html' && typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
   const baseline = new Map(files.map(file => [file.path, file.sha256]));
   const stages = [];
   const notify = event => { try { emit?.(event); } catch {} };
   notify({ type: 'build.plan_ready', planDigest: plan.digest, revision: workspaceRevision,
     dependencyInstallMode: plan.dependencyInstallMode,
-    commands: plan.commands.map(command => command.id) });
+    commands: plan.mode === 'standalone_html' ? ['standalone_html'] : plan.commands.map(command => command.id) });
+
+  if (plan.mode === 'standalone_html') {
+    notify({ type: 'build.command_started', command: 'standalone_html', revision: workspaceRevision });
+    const hashesValid = files.every(file => typeof file.sha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(file.sha256) && sha256(file.content) === file.sha256);
+    const stage = {
+      id: 'standalone_html',
+      status: hashesValid ? 'passed' : 'inconclusive',
+      commandStatus: 'not_required',
+      workspaceIntegrityStatus: hashesValid ? 'verified' : 'unknown',
+      failure: null,
+      exitCode: hashesValid ? 0 : null,
+      stdout: hashesValid ? 'Self-contained HTML validated; no package installation or shell build required.' : '',
+      stderr: hashesValid ? '' : 'Workspace file hashes are incomplete or inconsistent.',
+      outputTruncated: false,
+      workspaceExportComplete: hashesValid,
+      sourceMutations: []
+    };
+    stages.push(stage);
+    notify({ type: 'build.command_completed', command: 'standalone_html', status: stage.status,
+      exitCode: stage.exitCode, sourceMutationCount: 0 });
+    return {
+      schema: 'nyaninja/project-build-result/v1',
+      mode: plan.mode,
+      planDigest: plan.digest,
+      workspaceRevision,
+      workspaceIntegrityStatus: stage.workspaceIntegrityStatus,
+      packageName: null,
+      status: hashesValid ? 'commands_passed' : 'inconclusive',
+      buildCommandStatus: hashesValid ? 'passed' : 'unknown',
+      stages,
+      artifactStatus: 'not_captured',
+      browserStatus: 'not_run',
+      gameplayStatus: 'not_run',
+      note: 'Standalone HTML was validated without npm. Artifact, browser and gameplay checks remain separate.'
+    };
+  }
 
   for (const command of plan.commands) {
     notify({ type: 'build.command_started', command: command.id, revision: workspaceRevision });
@@ -258,6 +332,7 @@ export async function runNinjaBuildPlan({
   ) ? 'verified' : stages.some(stage => stage.workspaceIntegrityStatus === 'failed') ? 'failed' : 'unknown';
   return {
     schema: 'nyaninja/project-build-result/v1',
+    mode: plan.mode,
     planDigest: plan.digest,
     workspaceRevision,
     workspaceIntegrityStatus,
