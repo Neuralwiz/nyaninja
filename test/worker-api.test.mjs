@@ -1631,7 +1631,7 @@ test('My Games exposes only the current owner-scoped playable workspace entrypoi
     revision: 8,
     updatedAt: '2026-12-05T08:00:00.000Z',
     fileCount: 2,
-    playable: true
+    launchable: true
   }]);
   assert.ok(calls.some(([name]) => name === 'getWorkspaceSnapshot'));
   assert.ok(calls.some(([name, input]) => name === 'readWorkspaceFile' && input.path === 'index.html'));
