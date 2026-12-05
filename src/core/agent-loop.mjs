@@ -200,7 +200,7 @@ export async function runAgent({
    if (typeof getWorkspaceRevision === 'function') {
     try {
      workspaceRevision = await getWorkspaceRevision({ runId, tool: tool.name, arguments: call.arguments });
-     if (!Number.isSafeInteger(workspaceRevision) || workspaceRevision < 0) throw new Error('WORKSPACE_REVISION_INVALID');
+     if (workspaceRevision !== null && (!Number.isSafeInteger(workspaceRevision) || workspaceRevision < 0)) throw new Error('WORKSPACE_REVISION_INVALID');
     } catch {
      const receipt = await record({
       kind: 'tool', name: tool.name, status: 'blocked', input: call.arguments,
@@ -214,7 +214,7 @@ export async function runAgent({
      continue;
     }
    }
-   const idempotencyMaterial = typeof getWorkspaceRevision === 'function'
+   const idempotencyMaterial = workspaceRevision !== null
     ? runId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
     : runId + ':' + tool.name + ':' + serializedArguments;
    const key='act_'+digest(idempotencyMaterial).slice(0,32);
