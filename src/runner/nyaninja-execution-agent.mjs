@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
+import { Buffer } from "node:buffer";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
@@ -68,7 +69,9 @@ const SYNC_WORKSPACE_SCRIPT = [
   "    if target.is_file() or target.is_symlink(): target.unlink(missing_ok=True)",
   "for value in data.get('removeBinary', []):",
   "    if not safe_path(value) or not value.startswith('public/assets/'): raise ValueError('unsafe binary remove path')",
-  "    target = (root / value).resolve()",
+  "    candidate = root / value",
+  "    if candidate.is_symlink(): raise ValueError('binary remove path is symlink')",
+  "    target = candidate.resolve()",
   "    if root not in target.parents: raise ValueError('binary remove path escaped workspace')",
   "    if target.is_file() or target.is_symlink(): target.unlink(missing_ok=True)",
   "for item in data.get('files', []):",
@@ -86,7 +89,9 @@ const SYNC_WORKSPACE_SCRIPT = [
   "    if not safe_path(value) or not value.startswith('public/assets/'): raise ValueError('unsafe binary asset path')",
   "    raw = base64.b64decode(item['contentBase64'], validate=True)",
   "    if hashlib.sha256(raw).hexdigest() != item['sha256']: raise ValueError('binary asset hash mismatch')",
-  "    target = (root / value).resolve()",
+  "    candidate = root / value",
+  "    if candidate.is_symlink(): raise ValueError('binary asset path is symlink')",
+  "    target = candidate.resolve()",
   "    if root not in target.parents: raise ValueError('binary asset path escaped workspace')",
   "    target.parent.mkdir(parents=True, exist_ok=True)",
   "    target.write_bytes(raw)",
