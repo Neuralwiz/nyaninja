@@ -22,9 +22,10 @@ export function createDurableObjectGameAssetBudgetStore({
   const expireUnknownReservations = (record, timestamp) => {
     let changed = false;
     for (const reservation of Object.values(record.reservations)) {
+      const createdAtMs = Number.isFinite(reservation?.createdAtMs)
+        ? reservation.createdAtMs : Date.parse(reservation?.createdAt ?? '');
       if (!reservation || reservation.status !== 'reserved' ||
-          !Number.isFinite(reservation.createdAtMs) ||
-          timestamp - reservation.createdAtMs < reservationTtlMs) continue;
+          !Number.isFinite(createdAtMs) || timestamp - createdAtMs < reservationTtlMs) continue;
       record.reservedUsd = Math.max(0, Math.round((record.reservedUsd - reservation.amountUsd) * 1e6) / 1e6);
       record.spentUsd = Math.round((record.spentUsd + reservation.amountUsd) * 1e6) / 1e6;
       reservation.status = 'settled';
