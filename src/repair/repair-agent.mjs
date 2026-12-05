@@ -254,7 +254,8 @@ export async function runRepairAgent({
   emit({ type: 'repair.model_completed', candidateCount: candidates.length });
   if (!candidates.length) throw new Error('REPAIR_AGENT_NO_HYPOTHESES');
 
-  const tempRoot = await mkdtemp(join(tmpdir(), 'nyaninja-agent-'));
+  const requiresLocalWorkspace = executor.requiresLocalWorkspace !== false;
+  const tempRoot = requiresLocalWorkspace ? await mkdtemp(join(tmpdir(), 'nyaninja-agent-')) : null;
   const results = [];
   const candidateIds = new Set();
   const evaluatedPatchDigests = new Map();
@@ -307,12 +308,14 @@ export async function runRepairAgent({
       }
       evaluatedPatchDigests.set(patchSha256, id);
 
-      const workspace = join(tempRoot, id);
-      for (const file of applied.files) {
-        const destination = resolve(workspace, file.path);
-        if (!inside(workspace, destination)) throw new Error('REPAIR_WRITE_PATH_ESCAPE');
-        await mkdir(dirname(destination), { recursive: true });
-        await writeFile(destination, file.content, { encoding: 'utf8', flag: 'wx' });
+      const workspace = tempRoot ? join(tempRoot, id) : null;
+      if (workspace) {
+        for (const file of applied.files) {
+          const destination = resolve(workspace, file.path);
+          if (!inside(workspace, destination)) throw new Error('REPAIR_WRITE_PATH_ESCAPE');
+          await mkdir(dirname(destination), { recursive: true });
+          await writeFile(destination, file.content, { encoding: 'utf8', flag: 'wx' });
+        }
       }
 
       let evaluation;
@@ -369,16 +372,19 @@ export async function runRepairAgent({
       // Run the unchanged snapshot through the same pinned executor/evaluator.
       // This is a bounded differential diagnostic, not a model-authored command.
       emit({ type: 'repair.baseline_diagnostic_started' });
-      const baselineWorkspace = join(tempRoot, '.diagnostics', 'baseline');
-      for (const file of baselineFiles) {
-        const destination = resolve(baselineWorkspace, file.path);
-        if (!inside(baselineWorkspace, destination)) throw new Error('REPAIR_BASELINE_WRITE_PATH_ESCAPE');
-        await mkdir(dirname(destination), { recursive: true });
-        await writeFile(destination, file.content, { encoding: 'utf8', flag: 'wx' });
+      const baselineWorkspace = tempRoot ? join(tempRoot, '.diagnostics', 'baseline') : null;
+      if (baselineWorkspace) {
+        for (const file of baselineFiles) {
+          const destination = resolve(baselineWorkspace, file.path);
+          if (!inside(baselineWorkspace, destination)) throw new Error('REPAIR_BASELINE_WRITE_PATH_ESCAPE');
+          await mkdir(dirname(destination), { recursive: true });
+          await writeFile(destination, file.content, { encoding: 'utf8', flag: 'wx' });
+        }
       }
       try {
         const evaluation = await executor.evaluate({
           workspacePath: baselineWorkspace,
+          workspaceFiles: baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 })),
           candidateId: 'baseline-diagnostic',
           evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
           baseline: {
@@ -509,7 +515,7 @@ export async function runRepairAgent({
       episodeJournal
     };
   } finally {
-    await rm(tempRoot, { recursive: true, force: true });
+    if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
   }
 }
 
