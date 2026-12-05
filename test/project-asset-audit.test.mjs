@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { auditProjectAssetUsage } from '../src/core/project-asset-audit.mjs';
+
+const assets = [
+  { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character' }
+];
+const workspaceFiles = [
+  { path: 'src/game.js', content: "const hero = new Image(); hero.src = '/assets/hero-main.png';" }
+];
+const artifactFiles = [
+  { path: 'dist/index.html' },
+  { path: 'dist/assets/hero-main.png' }
+];
+
+test('asset audit verifies source reference, packaged artifact and successful Browser Run resource load', () => {
+  const result = auditProjectAssetUsage({
+    assets, workspaceFiles, artifactFiles,
+    browserEvidence: {
+      status: 'inspected',
+      assetResources: ['https://preview.example/assets/hero-main.png?v=123'],
+      failedImages: [], resourceErrors: []
+    }
+  });
+  assert.equal(result.status, 'verified');
+  assert.equal(result.checked, 1);
+  assert.equal(result.verified, 1);
+  assert.deepEqual(result.items[0], {
+    assetId: 'hero-main',
+    path: 'public/assets/hero-main.png',
+    kind: 'character',
+    sourceReference: 'referenced',
+    sourceFiles: ['src/game.js'],
+    buildArtifact: 'present',
+    packagedPath: 'dist/assets/hero-main.png',
+    browserLoad: 'loaded',
+    status: 'verified'
+  });
+});
+
+test('asset audit fails when a stored asset is never referenced by project source', () => {
+  const result = auditProjectAssetUsage({
+    assets, workspaceFiles: [{ path: 'src/game.js', content: 'const hero = null;' }],
+    artifactFiles, browserEvidence: { status: 'inspected', assetResources: [] }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.items[0].status, 'unreferenced');
+});
+
+test('asset audit fails when a referenced asset is omitted from the compiled artifact', () => {
+  const result = auditProjectAssetUsage({
+    assets, workspaceFiles, artifactFiles: [{ path: 'dist/index.html' }],
+    browserEvidence: { status: 'inspected', assetResources: [] }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.items[0].status, 'missing_from_build');
+});
+
+test('asset audit fails when Browser Run reports the referenced image as failed', () => {
+  const result = auditProjectAssetUsage({
+    assets, workspaceFiles, artifactFiles,
+    browserEvidence: {
+      status: 'failed',
+      failedImages: ['https://preview.example/assets/hero-main.png'],
+      assetResources: [], resourceErrors: []
+    }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.items[0].browserLoad, 'failed');
+  assert.equal(result.items[0].status, 'browser_load_failed');
+});
+
+test('asset audit stays inconclusive when build or Browser Run evidence is unavailable', () => {
+  const noArtifact = auditProjectAssetUsage({ assets, workspaceFiles, artifactFiles: null, browserEvidence: null });
+  assert.equal(noArtifact.status, 'inconclusive');
+  assert.equal(noArtifact.items[0].buildArtifact, 'not_run');
+  assert.equal(noArtifact.items[0].browserLoad, 'not_run');
+
+  const noBrowserLoad = auditProjectAssetUsage({ assets, workspaceFiles, artifactFiles, browserEvidence: { status: 'inspected', assetResources: [] } });
+  assert.equal(noBrowserLoad.status, 'inconclusive');
+  assert.equal(noBrowserLoad.items[0].status, 'not_observed');
+});
+
+test('asset audit reports no work when a project has no registered binary assets', () => {
+  assert.deepEqual(auditProjectAssetUsage({ assets: [], workspaceFiles, artifactFiles }), {
+    status: 'not_applicable', checked: 0, items: []
+  });
+});
