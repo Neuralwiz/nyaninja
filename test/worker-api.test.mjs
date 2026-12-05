@@ -620,6 +620,19 @@ test('project chat history keeps attachment metadata but never returns raw image
   assert.doesNotMatch(JSON.stringify(messages), /data:image/);
 });
 
+test('project chat history ignores duplicate deliveries of the same journal event', () => {
+  const event = {
+    eventId: 'evt-duplicate',
+    type: 'mission.message_received',
+    occurredAt: '2026-12-05T10:00:00.000Z',
+    payload: { message: 'Inspect the project.' }
+  };
+  const messages = projectChatMessagesFromEvents([event, structuredClone(event)]);
+  assert.equal(messages.length, 1);
+  assert.equal(messages[0].id, 'evt-duplicate');
+  assert.equal(messages[0].content, 'Inspect the project.');
+});
+
 test('operator can advance mission understanding through the durable event stream', async () => {
   calls.length = 0;
   const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/missions/mission-1/understanding', {
