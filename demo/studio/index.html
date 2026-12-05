@@ -795,7 +795,7 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .studio-rail,.mission-library-list,.chat-log{overscroll-behavior:contain}
 @media(max-width:700px){
  .operator{bottom:9px;padding-bottom:max(10px,var(--studio-safe-bottom))}
- .operator.mobile-collapsed{padding-bottom:max(5px,var(--studio-safe-bottom))}
+ .operator.mobile-collapsed{bottom:max(9px,var(--studio-safe-bottom));padding-bottom:5px}
  .studio-rail button,.mission-library-close,.game-entry-launch{min-height:40px}
 }
 @media(prefers-reduced-motion:reduce){
@@ -1582,7 +1582,7 @@ $("#takeover").addEventListener("click",takeControl);$("#gameRoom").addEventList
 document.addEventListener("keydown",e=>{
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();wake();return;}
  if(e.key!=="Escape")return;
- if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioChatToggle").focus();return;}
+ if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#commandInput").focus();return;}
  if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#gameLibraryToggle").focus();return;}
  if(!$("#missionLibrary").hidden){setMissionLibraryOpen(false);$("#missionLibraryToggle").focus();return;}
  if(!$("#studioRail").hidden){setStudioMenu(false);return;}
