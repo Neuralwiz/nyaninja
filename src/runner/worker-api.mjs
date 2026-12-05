@@ -714,7 +714,7 @@ export function chatAgentPolicy() {
 }
 export function summarizeProjectOutcome(receipts, goal = '') {
   const rows = Array.isArray(receipts) ? receipts : [];
-  const gameRequired = /\\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\\s*defen[cs]e|spel(?:et|en|ar|a)?|plattformsspel|action\\s*rpg)\\b/i.test(String(goal));
+  const gameRequired = /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|spel(?:et|en|ar|a)?|plattformsspel|action\s*rpg)\b/i.test(String(goal));
   const builds = rows.filter(receipt => receipt?.kind === 'tool' && receipt.name === 'project_build' &&
     receipt.status === 'ok' && receipt.output?.schema === 'nyaninja/project-build-result/v1');
   if (!builds.length) return {
