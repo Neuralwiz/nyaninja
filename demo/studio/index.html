@@ -853,7 +853,7 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 <button type="button" class="studio-menu-action" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"><span>◷</span><span>PROJECT HISTORY</span></button>
 <button type="button" class="studio-menu-action" id="newMissionButton"><span>＋</span><span>NEW MISSION</span></button></nav>
 <button type="button" class="studio-chat-toggle" id="studioChatToggle" aria-expanded="false" aria-controls="operator">CHAT <span>↗</span></button>
-<button type="button" class="studio-header-state" id="headerOperatorState"><i></i><span>READY</span></button></header>
+<div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite"><i aria-hidden="true"></i><span>READY</span></div></header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
 
 <section class="room-view" id="realityRoom">
@@ -873,7 +873,7 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 <div class="mission-library-list" id="gameLibraryList"></div>
 <p class="mission-library-footnote">Starta öppnar den senast sparade spelversionen i den isolerade förhandsvisningen.</p>
 </section>
-<div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Beskriv vad du vill bygga, ändra eller undersöka…"><button class="send" type="submit">Skicka ↗</button></form></div></div>
+<div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" type="text" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" placeholder="Beskriv vad du vill bygga, ändra eller undersöka…"><button class="send" type="submit">Skicka ↗</button></form></div></div>
 <div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
 <script>
@@ -1444,9 +1444,9 @@ function startNewMission(){
  setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session redo · projektminnet följer med automatiskt.");
 }
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
-$("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#gameLibraryToggle").focus();});
+$("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#studioMenuToggle").focus();});
 $("#missionLibraryToggle").addEventListener("click",()=>setMissionLibraryOpen($("#missionLibrary").hidden));
-$("#missionLibraryClose").addEventListener("click",()=>{setMissionLibraryOpen(false);$("#missionLibraryToggle").focus();});
+$("#missionLibraryClose").addEventListener("click",()=>{setMissionLibraryOpen(false);$("#studioMenuToggle").focus();});
 $("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
 $("#newMissionButton").addEventListener("click",startNewMission);
 $("#commandForm").addEventListener("submit",async e=>{
@@ -1573,7 +1573,12 @@ $("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
 $("#studioRail").addEventListener("click",e=>{
  const b=e.target.closest("button[data-room]");
  if(b){setRoom(b.dataset.room);setStudioMenu(false);return;}
- if(e.target.closest("#gameLibraryToggle,#missionLibraryToggle,#newMissionButton"))setStudioMenu(false);
+ const action=e.target.closest("#gameLibraryToggle,#missionLibraryToggle,#newMissionButton");
+ if(!action)return;
+ setStudioMenu(false);
+ if(action.id==="gameLibraryToggle")$("#gameLibraryClose").focus();
+ else if(action.id==="missionLibraryToggle")$("#missionLibrarySearch").focus();
+ else{if(mobileChatQuery.matches)setMobileChatExpanded(true);$("#commandInput").focus();}
 });
 document.querySelectorAll("[data-command]").forEach(b=>b.addEventListener("click",()=>runCommand(b.dataset.command)));
 function takeControl(){docked=true;$("#operator").classList.add("docked");$("#operator").classList.remove("hidden");toast("Du har kontrollen · tryck Esc för att väcka NyaNinja");}
@@ -1582,9 +1587,9 @@ $("#takeover").addEventListener("click",takeControl);$("#gameRoom").addEventList
 document.addEventListener("keydown",e=>{
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();wake();return;}
  if(e.key!=="Escape")return;
- if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#commandInput").focus();return;}
- if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#gameLibraryToggle").focus();return;}
- if(!$("#missionLibrary").hidden){setMissionLibraryOpen(false);$("#missionLibraryToggle").focus();return;}
+ if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioChatToggle").focus();return;}
+ if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#studioMenuToggle").focus();return;}
+ if(!$("#missionLibrary").hidden){setMissionLibraryOpen(false);$("#studioMenuToggle").focus();return;}
  if(!$("#studioRail").hidden){setStudioMenu(false);return;}
  if(docked)wake();
 });
