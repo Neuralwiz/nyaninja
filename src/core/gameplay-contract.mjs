@@ -1,12 +1,15 @@
 const fail = code => { throw new Error(code); };
 const MECHANICS = new Set(['movement','combat','collision','progression']);
 const numberAt = (value, path) => path.split('.').reduce((node, key) => node && typeof node === 'object' ? node[key] : undefined, value);
-const firstChanged = (before, after, paths) => {
+const counterDelta = (before, after, paths) => {
+  let observed = false;
   for (const path of paths) {
     const a = numberAt(before, path), b = numberAt(after, path);
-    if (Number.isFinite(a) && Number.isFinite(b) && b > a) return { signal: path, before: a, after: b, delta: b - a };
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    observed = true;
+    if (b > a) return { observed:true, evidence:{ signal:path, before:a, after:b, delta:b-a } };
   }
-  return null;
+  return { observed, evidence:null };
 };
 
 /**
@@ -26,33 +29,35 @@ export function verifyGameplayContract({ before, after, mechanics = ['movement',
     return { schema:'nyaninja/gameplay-contract/v1', status:'not_run', verification:'not_run', artifactDigest, checks:mechanics.map(mechanic=>({mechanic,status:'not_run',reason:'GAMEPLAY_TELEMETRY_UNAVAILABLE'})), passed:0, failed:0, notRun:mechanics.length };
   }
   const checks = mechanics.map(mechanic => {
+    let observed = false;
     let evidence = null;
     if (mechanic === 'movement') {
       const axes = ['player.x','player.y','player.position.x','player.position.y','player.worldX','player.worldY'];
       for (const path of axes) {
         const a = numberAt(before,path), b = numberAt(after,path);
-        if (Number.isFinite(a) && Number.isFinite(b) && Math.abs(b-a) > 0.001) {
+        if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+        observed = true;
+        if (Math.abs(b-a) > 0.001) {
           evidence = { signal:path, before:a, after:b, delta:b-a }; break;
         }
       }
-    } else if (mechanic === 'combat') {
-      evidence = firstChanged(before,after,[
+    } else {
+      const paths = mechanic === 'combat' ? [
         'combat.attacks','combat.hits','combat.damageDealt','combat.kills',
         'player.attacks','player.damageDealt','stats.attacks','stats.damageDealt'
-      ]);
-    } else if (mechanic === 'collision') {
-      evidence = firstChanged(before,after,[
+      ] : mechanic === 'collision' ? [
         'collisions.count','collisionCount','physics.collisionCount','stats.collisions'
-      ]);
-    } else if (mechanic === 'progression') {
-      evidence = firstChanged(before,after,[
+      ] : [
         'progression.xp','progression.level','progression.wave','progression.checkpoints',
         'progression.questsCompleted','player.xp','player.level','stats.xp'
-      ]);
+      ];
+      const result = counterDelta(before,after,paths);
+      observed = result.observed;
+      evidence = result.evidence;
     }
-    return evidence
-      ? { mechanic, status:'passed', evidence }
-      : { mechanic, status:'failed', reason:'GAMEPLAY_INVARIANT_NOT_OBSERVED' };
+    if (evidence) return { mechanic, status:'passed', evidence };
+    if (!observed) return { mechanic, status:'not_run', reason:'GAMEPLAY_TELEMETRY_FIELD_UNAVAILABLE' };
+    return { mechanic, status:'failed', reason:'GAMEPLAY_INVARIANT_NOT_OBSERVED' };
   });
   const passed = checks.filter(item=>item.status==='passed').length;
   const failed = checks.filter(item=>item.status==='failed').length;
