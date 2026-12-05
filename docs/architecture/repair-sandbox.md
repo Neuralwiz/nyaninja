@@ -39,18 +39,15 @@ A fixed, owner-authenticated `/repair-sandbox/candidate-probe` endpoint exercise
 
 This is a real candidate-execution capability, but it is **not yet the live chat repair engine**. No production trusted evaluator registry or model-proposal adapter currently invokes `runRepairAgent` from the live chat flow. The live chat loop still uses its existing bounded diagnostic bridge until those trusted adapters and dependency preparation are wired.
 
-## Required next integration
+## Remaining live integration
 
-Before candidate evaluation is enabled, the adapter must:
+The sandbox executor and remote-snapshot seam exist, but the live chat loop does not yet invoke the standalone RepairAgent. The remaining work is:
 
-- accept only a complete, hash-verified immutable workspace snapshot and a bounded candidate patch set from the existing Repair Agent orchestration;
-- stage each candidate in a fresh, disposable path or container instance, never the interactive workspace;
-- expose a Worker-side executor adapter so `runRepairAgent` can use the Cloudflare sandbox without importing its local `fs`, `mkdtemp`, or `child_process` assumptions;
-- invoke only a pinned evaluator whose digest is checked by the Worker;
-- return bounded logs and artifact digests plus the sandbox boundary receipt;
-- fail closed on missing, incomplete, stale, or mismatched workspace/evaluator evidence;
-- keep candidate selection, Change Capsule creation, and mission-journal receipts on the existing repair control plane;
-- leave promotion and workspace writes behind the existing owner approval and CAS gates.
+- define a trusted evaluator registry with immutable evaluator source digests and project/language-specific frozen tests or holdouts;
+- add the model-proposal adapter that turns the current build/browser repair context into bounded RepairAgent hypotheses without reusing free-form shell commands;
+- connect the immutable project workspace snapshot and exact allowed write set to `runRepairAgent`, preserving the current workspace revision and baseline hashes;
+- append the resulting Change Capsule and Repair Episode to the existing mission journal, then expose the selected candidate as pending review only;
+- keep all candidate application behind existing owner approval and CAS checks; no automatic promotion.
 
 Dependency acquisition must be a separate trusted preparation phase. Candidate execution must not gain general network access merely to install dependencies. If dependencies cannot be prepared safely, evaluation is `not_run`, not a pass.
 
