@@ -90,13 +90,15 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   const workspaceItems = workspaceAssetFiles.map(file => {
     const webPath = file.path.slice(7);
     const sourceFiles = references.get(webPath)?.sourceFiles ?? [];
-    const failed = [...(browserEvidence?.failedImages ?? []), ...(browserEvidence?.resourceErrors ?? [])]
-      .some(value => includesAssetPath(value, webPath));
-    const loaded = (browserEvidence?.assetResources ?? []).some(value => includesAssetPath(value, webPath));
     const packaged = (artifactFiles ?? []).find(item =>
       item?.path === 'dist/' + webPath || item?.path === 'build/' + webPath ||
       (typeof item?.path === 'string' && item.path.endsWith('/' + webPath)) ||
       (typeof file.sha256 === 'string' && item?.sha256 === file.sha256)) ?? null;
+    const packagedWebPath = packaged?.path?.replace(/^(?:dist|build)\\//,'') ?? webPath;
+    const failed = [...(browserEvidence?.failedImages ?? []), ...(browserEvidence?.resourceErrors ?? [])]
+      .some(value => includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath));
+    const loaded = (browserEvidence?.assetResources ?? []).some(value =>
+      includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath));
     const browserLoad = failed ? 'failed' : loaded ? 'loaded' :
       ['inspected','failed'].includes(browserEvidence?.status) ? 'not_observed' : 'not_run';
     const buildArtifact = artifactFiles === null ? 'not_run' : packaged ? 'present' : 'missing';
