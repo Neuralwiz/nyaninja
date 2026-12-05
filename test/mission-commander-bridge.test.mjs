@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCommanderMissionBridge } from '../src/core/mission-commander-bridge.mjs';
+import { createCommanderMissionBridge, commitCommanderMissionPlan } from '../src/core/mission-commander-bridge.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 
@@ -99,3 +99,47 @@ test('Commander refuses terminal or unplanned mission states without dispatching
   assert.equal(result.reason, 'COMMANDER_MISSION_STATE_NOT_EXECUTABLE');
   assert.equal(f.calls.length, 0);
 });
+
+
+test('Commander commits the model plan through the authoritative Durable Object compiler', async () => {
+  let appended;
+  const coordinator = {
+    async appendMissionEvent(event) {
+      appended = event;
+      return {
+        created: true,
+        mission: {
+          state: 'planned',
+          planDigest: compiledPlan.planDigest,
+          compiledPlan
+        }
+      };
+    }
+  };
+  const result = await commitCommanderMissionPlan({
+    coordinator, projectId: 'project-1', missionId: 'mission-1',
+    runId: 'run-1',
+    plan: {
+      schema: 'nyaninja/mission-plan/v1',
+      projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1, tasks: [{ id: 'inspect' }]
+    }
+  });
+  assert.equal(appended.type, 'mission.plan_committed');
+  assert.equal(appended.actor.kind, 'operator');
+  assert.equal(appended.idempotencyKey, 'chat-plan:run-1');
+  assert.equal(result.planDigest, compiledPlan.planDigest);
+  assert.equal(result.taskCount, 1);
+  assert.equal(result.state, 'planned');
+});
+
+test('Commander plan commit rejects project or mission identity substitution', async () => {
+  let calls = 0;
+  await assert.rejects(commitCommanderMissionPlan({
+    coordinator: { appendMissionEvent: async () => { calls++; } },
+    projectId: 'project-1', missionId: 'mission-1', runId: 'run-1',
+    plan: { projectId: 'other-project', missionId: 'mission-1' }
+  }), /COMMANDER_PLAN_IDENTITY_MISMATCH/);
+  assert.equal(calls, 0);
+});
+
