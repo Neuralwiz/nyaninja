@@ -134,8 +134,9 @@ const COLLECT_WORKSPACE_SCRIPT = [
 
 
 const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
-  "import base64, hashlib, json, os, pathlib",
+  "import base64, hashlib, json, os, pathlib, sys",
   "workspace = pathlib.Path('/workspace').resolve()",
+  "data = json.load(sys.stdin)",
   "files, total, complete = [], 0, True",
   "max_files, max_file, max_total = 100, 2097152, 8388608",
   "for output_root in ('dist', 'build'):",
@@ -162,6 +163,15 @@ const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
   "                complete = False; continue",
   "            files.append({'path': rel, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw), 'contentBase64': base64.b64encode(raw).decode('ascii')})",
   "            total += len(raw)",
+  "if not files and data.get('allowStandaloneHtml') is True:",
+  "    path = workspace / 'index.html'",
+  "    if path.is_file() and not path.is_symlink():",
+  "        raw = path.read_bytes()",
+  "        if len(raw) <= max_file:",
+  "            files.append({'path': 'dist/index.html', 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw), 'contentBase64': base64.b64encode(raw).decode('ascii')})",
+  "            total += len(raw)",
+  "        else: complete = False",
+  "    else: complete = False",
   "print(json.dumps({'complete': complete, 'files': files}, separators=(',', ':')))"
 ].join("\n");
 
@@ -431,14 +441,14 @@ export class NyaNinjaExecutionAgent extends Agent {
     return execution;
   }
 
-  async captureBuildArtifactsSerial({ workspaceRevision, planDigest } = {}) {
+  async captureBuildArtifactsSerial({ workspaceRevision, planDigest, allowStandaloneHtml = false } = {}) {
     if (typeof planDigest !== "string" || !/^[a-f0-9]{64}$/.test(planDigest) ||
         (typeof workspaceRevision !== "string" && !Number.isSafeInteger(workspaceRevision))) {
       throw new Error("BUILD_ARTIFACT_BINDING_INVALID");
     }
     const container = await this.ensureContainer();
     const process = await container.exec(["python3", "-c", CAPTURE_BUILD_ARTIFACTS_SCRIPT], {
-      cwd: "/workspace"
+      cwd: "/workspace", stdin: byteStream({ allowStandaloneHtml: allowStandaloneHtml === true })
     });
     const output = await process.output();
     if (output.exitCode !== 0) throw new Error("BUILD_ARTIFACT_EXPORT_FAILED");
