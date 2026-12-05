@@ -2361,7 +2361,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           execute: async ({ assetId, kind, role, pathBase, prompt, aspectRatio = '1:1', resolution = '1k', quality = 'medium', expectedSha256 }, context) => {
             if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
             if (typeof pathBase !== 'string' || !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(pathBase) ||
-                pathBase.includes('\\\\') || pathBase.endsWith('/') ||
+                pathBase.includes('\\') || pathBase.endsWith('/') ||
                 pathBase.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
                 /\.(?:png|jpe?g|webp|avif)$/i.test(pathBase)) {
               throw new Error('PROJECT_ASSET_PATH_BASE_INVALID');
