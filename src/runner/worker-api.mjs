@@ -10,6 +10,7 @@ import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage } from '../core/chat-experience.mjs';
 import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
+import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
@@ -2164,6 +2165,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
 
   if (projectCoordinator && projectOwned) {
+    registry.register({
+      name: 'workspace_search',
+      description: 'Search source and configuration files in the current project workspace for an exact text or symbol. Returns bounded line excerpts with file hashes and line numbers. Use to find definitions, callers, tests and related code before editing.',
+      risk: 'read', version: '1.0.0',
+      capabilities: ["workspace.read"], effects: ["workspace.read"],
+      inputSchema: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', minLength: 1, maxLength: 160 },
+          pathPrefix: { type: 'string', maxLength: 120 },
+          maxResults: { type: 'integer', minimum: 1, maximum: 30 }
+        },
+        required: ['query'], additionalProperties: false
+      },
+      execute: async ({ query, pathPrefix = '', maxResults = 20 }) => searchProjectWorkspace({
+        files: await projectCoordinator.listWorkspaceFiles(),
+        readFile: input => projectCoordinator.readWorkspaceFile(input),
+        query, pathPrefix, maxResults
+      })
+    });
     registry.register({
       name: 'game_inspect_project',
       description: 'Inspect the existing game project before changing it. Maps entry points, framework/engine signals, npm scripts, asset inventory and gameplay-system code signals using bounded reads. Evidence-based orientation only; it does not run or verify gameplay.',
