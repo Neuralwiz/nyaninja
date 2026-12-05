@@ -11,7 +11,7 @@ Do not switch the interactive container to offline mode to obtain repair isolati
 
 ## Current implementation
 
-The repair sandbox currently exposes only `probeIsolation()`. It does not accept model-authored commands, candidate patches, shell strings, or arbitrary evaluator input.
+The repair sandbox exposes a fixed `probeIsolation()` check and an internal `evaluateCandidate()` Durable Object RPC. The candidate RPC accepts a complete hash-verified baseline/candidate snapshot, a trusted evaluator contract and bounded cases. It does not accept model-authored shell commands, command strings, arbitrary executable scripts, or evaluator source.
 
 The owner-authenticated endpoint is:
 
@@ -19,7 +19,7 @@ The owner-authenticated endpoint is:
 
 The Worker first verifies the existing project owner key, then addresses the dedicated sandbox Durable Object by that project ID.
 
-The fixed probe checks three independent properties inside Bubblewrap:
+The fixed infrastructure probe checks three independent properties inside Bubblewrap:
 
 1. A sentinel created in the outer container's `/tmp` is not visible inside the candidate namespace.
 2. The mounted `/workspace` is read-only.
@@ -27,13 +27,17 @@ The fixed probe checks three independent properties inside Bubblewrap:
 
 The probe reports `verified` only when all three checks are explicitly true. Missing output, failed setup, unavailable Bubblewrap, or any false check is not a pass. The Durable Object also refuses to reuse an already-running container unless its persisted network-policy marker confirms that it was started with the deny-egress policy.
 
-## Explicit non-goals
+## Candidate evaluation path
 
-This probe is not yet a candidate evaluator and must not be presented as one. No model-generated candidate code runs in this container today. The standalone `RepairAgent` still uses its local filesystem/Bubblewrap adapter; the live chat loop still uses the existing build/browser diagnostic bridge.
+`evaluateCandidate()` stages each candidate in a fresh `/tmp/nyaninja-repair-*` directory, verifies the baseline digest and exact file manifest, and mounts the staged source read-only into a new Bubblewrap namespace. It repeats the host-hidden, read-only-workspace and no-network checks before running a fixed Node candidate runner. CPU, memory, process-count, file-size, descriptor, wall-clock and output limits are applied. Optional frozen project test files run through Node's built-in test runner in the same isolated namespace.
 
-## Current live connection
+The evaluator module and its hidden cases remain in the Worker-side `createCloudflareRepairExecutor` adapter. The candidate process receives only the cases through a closed stdin pipe; it does not receive the evaluator module, Worker bindings, secrets or credentials. The Worker verifies the returned results against its pinned evaluator module and requires the sandbox boundary receipt before returning `completed`.
 
-The sandbox boundary is now a hard prerequisite for live repair decisions. This is a **preflight safety gate**, not proof that candidate code ran inside the repair sandbox. The existing chat agent may still inspect and propose edits through its normal workspace tools; the current implementation does not route candidate patches into the isolated container.
+`runRepairAgent` now accepts a complete `snapshotFiles` input and supports executors that do not require a local filesystem. The `createCloudflareRepairExecutor` adapter validates the full snapshot, evaluator digest, candidate manifest and file hashes before invoking the internal Durable Object RPC. The existing local Bubblewrap executor remains available for local/CI acceptance.
+
+A fixed, owner-authenticated `/repair-sandbox/candidate-probe` endpoint exercises this actual candidate execution path with a bundled addition function and fixed cases. It accepts no caller-supplied source or commands. Production E2E now requires this probe to pass, not merely the infrastructure boundary probe.
+
+This is a real candidate-execution capability, but it is **not yet the live chat repair engine**. No production trusted evaluator registry or model-proposal adapter currently invokes `runRepairAgent` from the live chat flow. The live chat loop still uses its existing bounded diagnostic bridge until those trusted adapters and dependency preparation are wired.
 
 ## Required next integration
 
@@ -52,4 +56,4 @@ Dependency acquisition must be a separate trusted preparation phase. Candidate e
 
 ## Production proof
 
-The live integration proof invokes the owner-authenticated probe against the deployed Cloudflare Durable Object and requires `sandbox.status === "verified"`. CI's static tests and Worker bundle check are not substitutes for that production boundary proof.
+The live integration proof invokes both owner-authenticated probes against the deployed Cloudflare Durable Object and requires `sandbox.status === "verified"` plus `candidateExecution === true`. CI's static tests and Worker bundle check are not substitutes for that production execution proof.
