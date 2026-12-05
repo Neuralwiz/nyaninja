@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac, createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution } from '../src/runner/worker-api.mjs';
