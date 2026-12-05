@@ -1986,6 +1986,9 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(editTool, /const createVariant = outputAssetId !== undefined/);
   assert.match(editTool, /expectedSha256: createVariant \? null : expectedSha256/);
   assert.match(source, /buildGameAssetAnimationSequence/);
+  assert.match(generationTool, /binding: \{/);
+  assert.match(generationTool, /gameObjectId/);
+  assert.match(source, /GAME_ASSET_SEQUENCE_BINDING_MISMATCH/);
   assert.match(source, /inspectRasterImage/);
   assert.match(source, /GAME_ASSET_SEQUENCE_SIZE_LIMIT/);
   assert.match(source, /editXaiGameImage\(/);
