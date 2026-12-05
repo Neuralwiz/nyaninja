@@ -2096,7 +2096,7 @@ test('mission activity writer persists mechanic-level gameplay and asset-audit e
   assert.match(source, /details\.assetAudit = \{/);
   assert.match(source, /mechanicResults: observation\.gameplayContract\?\.checks/);
   assert.match(source, /'build\.project_asset_audit_completed'/);
-  assert.match(source, /missingReferenceCount: event\.missingReferenceCount/);
+  assert.match(source, /missingReferenceCount: Number\.isSafeInteger\(event\.missingReferenceCount\)/);
   assert.match(source, /invalidAnimationBindingCount: \(assetAudit\.items/);
   assert.match(source, /details\.assetAudit = \{/);
 });
@@ -2118,7 +2118,7 @@ test('mission activity replay includes gameplay proof, asset identity and repair
     ]
   }}];
   const activity=projectChatActivityFromEvents(events,120,{runId:'run-proof',attemptId:'attempt-proof'});
-  assert.equal(activity.length,3);
+  assert.equal(activity.length,4);
   assert.equal(activity[0].details.gameObjectId,'hero');
   assert.equal(activity[1].details.passedMechanics,2);
   assert.deepEqual(activity[1].details.mechanicResults.map(item=>item.mechanic),['score','restart']);
