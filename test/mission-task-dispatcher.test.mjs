@@ -164,3 +164,34 @@ test('dispatcher requires an independent verifier and never promotes unverified 
   assert.equal(result.status, 'needs_verification');
   assert.equal(result.taskStates.inspect.verification.status, 'not_run');
 });
+
+test('owner permit is consumed immediately before an approval-gated tool executes', async () => {
+  const order = [];
+  const tools = registry({ execute: async () => { order.push('execute'); return { ok: true }; } });
+  const app = runtime();
+  const result = await app.runMissionTaskGraph({
+    compiledPlan: makePlan(undefined, { requiresApproval: true }),
+    toolRegistry: tools,
+    missionToolBindings: bindings,
+    consumeApproval: async input => {
+      assert.equal(input.task.id, 'inspect');
+      assert.equal(input.toolName, 'read_probe');
+      order.push('consume');
+    }
+  });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(order, ['consume', 'execute']);
+});
+
+test('approval-gated tool never executes if permit consumption fails', async () => {
+  let calls = 0;
+  const tools = registry({ execute: async () => { calls++; return { ok: true }; } });
+  const result = await runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(undefined, { requiresApproval: true }),
+    toolRegistry: tools,
+    missionToolBindings: bindings,
+    consumeApproval: async () => { throw new Error('OWNER_PERMIT_NOT_APPROVED'); }
+  });
+  assert.equal(result.status, 'unknown');
+  assert.equal(calls, 0);
+});
