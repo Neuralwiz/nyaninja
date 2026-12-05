@@ -924,7 +924,7 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
     <li data-run-step="finish">Sammanfattar resultatet</li>
   </ol>
 </section>
-<div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" type="text" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" placeholder="Beskriv vad du vill bygga, ändra eller undersöka…"><button class="cancel-run" id="cancelRun" type="button" hidden>Avbryt</button><button class="send" type="submit">Skicka ↗</button></form></div></div>
+<div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SKÄRMBILD REDO</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" type="text" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" placeholder="Beskriv vad du vill bygga, ändra eller undersöka…"><button class="cancel-run" id="cancelRun" type="button" hidden>Avbryt</button><button class="send" type="submit">Skicka ↗</button></form></div></div>
 <div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
 <script>
@@ -988,7 +988,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
+   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
@@ -1180,7 +1180,7 @@ function renderAgentActivity(assistant,payload){
  if(typeof details.toolPurpose==="string")detailParts.push(details.toolPurpose.slice(0,180));
  if(typeof details.stage==="string")detailParts.push("Steg: "+details.stage.slice(0,48));
  if(typeof details.status==="string")detailParts.push("Status: "+details.status.slice(0,64));
- if(typeof details.browserStatus==="string")detailParts.push("Browser Run: "+details.browserStatus.slice(0,48));
+ if(typeof details.browserStatus==="string")detailParts.push("Webbläsarkontroll: "+details.browserStatus.slice(0,48));
  if(typeof details.reason==="string")detailParts.push("Orsak: "+details.reason.slice(0,100));
  if(Number.isSafeInteger(details.fileCount))detailParts.push(details.fileCount+" filer berörda");
  if(Number.isSafeInteger(details.sourceMutationCount))detailParts.push(details.sourceMutationCount+" källändringar");
@@ -1226,9 +1226,13 @@ function renderAgentScreenshot(assistant,payload){
  if(!["image/png","image/jpeg","image/webp"].includes(mediaType)||typeof data!=="string"||
     data.length>3_000_000||!/^[A-Za-z0-9+/]*={0,2}$/.test(data))return;
  const figure=document.createElement("figure");figure.className="agent-screenshot";
- const image=document.createElement("img");image.alt="Screenshot captured by NyaNinja's browser";
+ const image=document.createElement("img");image.alt="Skärmbild från NyaNinjas webbläsarkontroll";
  image.loading="lazy";image.src="data:"+mediaType+";base64,"+data;
- const caption=document.createElement("figcaption");caption.textContent=String(payload.title||"Browser Run screenshot").slice(0,180);
+ const caption=document.createElement("figcaption");
+ const rawTitle=String(payload.title||"").slice(0,180);
+ caption.textContent=/this site can't be reached|webpage not available|site can't be reached/i.test(rawTitle)
+  ?"Webbläsaren kunde inte nå sidan · anslutningsfel, inte en spelbild"
+  :rawTitle&&rawTitle.toLowerCase()!=="browser run screenshot"?rawTitle:"Skärmbild från webbläsarkontroll";
  figure.append(image,caption);assistant.append(figure);
  $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
@@ -1253,28 +1257,28 @@ function setAttachment(dataUrl,name){
 }
 function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");}
 async function compressScreenshot(file){
- if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error("Use PNG, JPEG or WebP.");
+ if(!file||!/^image\/(png|jpeg|webp)$/.test(file.type))throw new Error("Använd PNG, JPEG eller WebP.");
  const bitmap=await createImageBitmap(file);const scale=Math.min(1,1600/Math.max(bitmap.width,bitmap.height));
  const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(bitmap.width*scale));canvas.height=Math.max(1,Math.round(bitmap.height*scale));
  const context=canvas.getContext("2d");context.drawImage(bitmap,0,0,canvas.width,canvas.height);bitmap.close();
  const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",.76));
- if(!blob)throw new Error("Could not process screenshot.");
- if(blob.size>800_000)throw new Error("Screenshot is too large after compression. Crop it and try again.");
- return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("Screenshot read failed."));reader.readAsDataURL(blob);});
+ if(!blob)throw new Error("Skärmbilden kunde inte bearbetas.");
+ if(blob.size>800_000)throw new Error("Skärmbilden är för stor. Beskär den och försök igen.");
+ return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error("Skärmbilden kunde inte läsas."));reader.readAsDataURL(blob);});
 }
 $("#removeAttachment").addEventListener("click",clearAttachment);
 $("#commandForm").addEventListener("paste",async e=>{
  const item=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith("image/"));
  if(!item)return;
  e.preventDefault();const file=item.getAsFile();if(!file)return;
- try{setAttachment(await compressScreenshot(file),"Clipboard screenshot");toast("Screenshot pasted into chat");}
+ try{setAttachment(await compressScreenshot(file),"Clipboard screenshot");toast("Skärmbilden klistrades in i chatten");}
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
 $("#commandForm").addEventListener("dragover",e=>{e.preventDefault();$("#commandForm").style.borderColor="#d58b68"});
 $("#commandForm").addEventListener("dragleave",()=>$("#commandForm").style.borderColor="");
 $("#commandForm").addEventListener("drop",async e=>{
  e.preventDefault();$("#commandForm").style.borderColor="";const file=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith("image/"));if(!file)return;
- try{setAttachment(await compressScreenshot(file),file.name);toast("Screenshot ready · attached to next message");}
+ try{setAttachment(await compressScreenshot(file),file.name);toast("Skärmbilden är bifogad till nästa meddelande");}
  catch(error){toast(error.message||"Screenshot could not be attached");}
 });
 
@@ -1282,7 +1286,7 @@ function chatHttpFailureCopy(code){
  const messages={
   CHAT_RATE_LIMITED:"Du har skickat många meddelanden på kort tid. Vänta en liten stund och försök igen.",
   CHAT_BUSY:"NyaNinja arbetar redan med andra förfrågningar. Försök igen om en liten stund.",
-  XAI_RATE_LIMITED:"Grok är tillfälligt överbelastad. Försök igen om en liten stund.",
+  XAI_RATE_LIMITED:"Modellen är tillfälligt överbelastad. Försök igen om en liten stund.",
   PROJECT_ACCESS_DENIED:"Projektets ägarverifiering kunde inte godkänna åtkomsten.",
   PROJECT_ACCESS_STORE_UNAVAILABLE:"Projektets ägarverifiering är tillfälligt otillgänglig.",
   XAI_API_KEY_NOT_CONFIGURED:"AI-anslutningen är inte konfigurerad just nu."
