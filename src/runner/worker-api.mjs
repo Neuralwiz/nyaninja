@@ -2421,7 +2421,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'mission_execute_committed',
-        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Actions requiring owner approval remain blocked until an approval flow exists.',
+        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Actions requiring owner approval pause with a durable action-bound permit; the owner must approve the exact action before execution.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.execute'],

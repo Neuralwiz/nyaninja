@@ -7,6 +7,14 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const clone = value => structuredClone(value);
 const fail = code => { throw new Error(code); };
 const MAX_RESULT_BYTES = 64 * 1024;
+const DEFINITIVE_OWNER_PERMIT_REJECTIONS = new Set([
+  'OWNER_PERMIT_NOT_FOUND',
+  'OWNER_PERMIT_OWNER_MISMATCH',
+  'OWNER_PERMIT_ACTION_MISMATCH',
+  'OWNER_PERMIT_NOT_APPROVED',
+  'OWNER_PERMIT_EXPIRED',
+  'OWNER_PERMIT_NOT_PENDING'
+]);
 
 function boundedRecord(value, code) {
   if (!isRecord(value) || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) fail(code);
@@ -129,16 +137,24 @@ export async function runMissionTaskGraph({
         emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest });
         return { taskId, claimed: true, status: 'completed', verification: verification.status };
       } catch (error) {
-        const reason = error?.message === 'MISSION_TASK_TIMEOUT' ? 'TASK_TIMEOUT_OUTCOME_UNKNOWN' : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
+        // A definitive permit rejection happens before the bound tool is called:
+        // record a terminal policy block, not an ambiguous external side effect.
+        // Transport/storage failures remain unknown because consumption may have committed.
+        const permitRejected = DEFINITIVE_OWNER_PERMIT_REJECTIONS.has(error?.message);
+        const reason = permitRejected ? error.message
+          : error?.message === 'MISSION_TASK_TIMEOUT' ? 'TASK_TIMEOUT_OUTCOME_UNKNOWN' : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
         try {
           await store.settleTask({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
             planDigest: compiledPlan.planDigest, taskId, claimId,
-            state: { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() }, now: now()
+            state: permitRejected
+              ? { status: 'failed', reason, observedAt: new Date(now()).toISOString() }
+              : { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() },
+            now: now()
           });
         } catch {}
-        emit({ type: 'mission.task_unknown', taskId, reason });
-        return { taskId, claimed: true, status: 'unknown', reason };
+        emit({ type: permitRejected ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
+        return { taskId, claimed: true, status: permitRejected ? 'blocked' : 'unknown', reason };
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abortFromParent);

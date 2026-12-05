@@ -192,6 +192,8 @@ test('approval-gated tool never executes if permit consumption fails', async () 
     missionToolBindings: bindings,
     consumeApproval: async () => { throw new Error('OWNER_PERMIT_NOT_APPROVED'); }
   });
-  assert.equal(result.status, 'unknown');
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.taskStates.inspect.status, 'failed');
+  assert.equal(result.reason, 'OWNER_PERMIT_NOT_APPROVED');
   assert.equal(calls, 0);
 });
