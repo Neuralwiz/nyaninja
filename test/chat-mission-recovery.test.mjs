@@ -47,7 +47,8 @@ test('a successful run does not resume for the same message',()=>{
  assert.deepEqual(resolveChatMissionRecovery([
   event('mission.accepted',null,{goal:'Build a site'}),
   event('mission.agent_run_started','run-stable'),
-  event('mission.agent_run_completed','run-stable',{status:'completed'})
+  event('mission.agent_run_completed','run-stable',{status:'completed'}),
+  event('mission.assistant_response','run-stable',{message:'The site is ready.'})
  ],'Build a site'),{status:'fresh',runId:null});
 });
 test('a newer attempt for the same run replaces its prior retryable state',()=>{
@@ -78,4 +79,12 @@ test('only the latest interrupted user turn is resumed',()=>{
   {seq:4,type:'mission.agent_run_started',payload:{runId:'current-run'}}
  ];
  assert.deepEqual(resolveChatMissionRecovery(rows,'Second task'),{status:'resume',runId:'current-run'});
+});
+
+test('a completed run without a persisted assistant response resumes to finish the same turn',()=>{
+ assert.deepEqual(resolveChatMissionRecovery([
+  {seq:1,type:'mission.accepted',payload:{goal:'Build a site'}},
+  {seq:2,type:'mission.agent_run_started',payload:{runId:'run-stable'}},
+  {seq:3,type:'mission.agent_run_completed',payload:{runId:'run-stable',status:'completed'}}
+ ],'Build a site'),{status:'resume',runId:'run-stable'});
 });

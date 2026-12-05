@@ -2530,15 +2530,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   await missionLeaseTail;
   if (missionLeaseLost) throw new Error('MISSION_RUN_LEASE_LOST');
-  if (projectCoordinator && missionId && missionRunStarted) {
-    const leaseStatus = result.status === 'cancelled' ? 'cancelled'
-      : result.status === 'failed' ? 'failed' : 'completed';
-    try {
-      await projectCoordinator.settleMissionRun({
-        missionId, runId, attemptId, status: leaseStatus, now: Date.now()
-      });
-    } catch {}
-  }
   let missionResponsePersisted = false;
   if (projectCoordinator && missionId && typeof result.answer === 'string' &&
       ['completed', 'completed_with_caveat', 'awaiting_approval', 'blocked'].includes(result.status)) {
@@ -2557,6 +2548,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     } catch {
       emit({ type: 'mission.response_persist_failed', missionId, runId });
     }
+  }
+  if (projectCoordinator && missionId && missionRunStarted) {
+    const leaseStatus = result.status === 'cancelled' ? 'cancelled'
+      : result.status === 'failed' ? 'failed'
+      : missionResponsePersisted ? 'completed' : 'unknown';
+    try {
+      await projectCoordinator.settleMissionRun({
+        missionId, runId, attemptId, status: leaseStatus, now: Date.now()
+      });
+    } catch {}
   }
   let workspaceSnapshot = null;
   if (projectCoordinator) {

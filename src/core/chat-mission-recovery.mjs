@@ -6,6 +6,7 @@
 export function resolveChatMissionRecovery(events, message) {
   const rows = Array.isArray(events) ? events : [];
   const runStates = new Map();
+  const responseRuns = new Set();
   let latestUserMessage = null;
   let latestUserSeq = -1;
 
@@ -28,10 +29,13 @@ export function resolveChatMissionRecovery(events, message) {
       runStates.set(runId, 'running');
     } else if (event?.type === 'mission.agent_run_completed' && typeof runId === 'string' && runId) {
       runStates.set(runId, typeof event.payload?.status === 'string' ? event.payload.status : 'unknown');
+    } else if (event?.type === 'mission.assistant_response' && typeof runId === 'string' && runId) {
+      responseRuns.add(runId);
     }
   }
-  const resumable = [...runStates].filter(([, status]) =>
-    status === 'running' || status === 'failed' || status === 'cancelled'
+  const resumable = [...runStates].filter(([runId, status]) =>
+    status === 'running' || status === 'failed' || status === 'cancelled' ||
+    (status === 'completed' && !responseRuns.has(runId))
   );
   if (resumable.length === 0) return { status: 'fresh', runId: null };
   if (resumable.length !== 1) return { status: 'blocked', reason: 'MISSION_MULTIPLE_INTERRUPTED_RUNS' };
