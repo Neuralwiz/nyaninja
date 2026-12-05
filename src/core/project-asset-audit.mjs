@@ -97,7 +97,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   for(const frames of animationGroups.values()){
     const indices=frames.map(frame=>frame.frameIndex);
     const ordered=[...indices].sort((a,b)=>a-b);
-    if(new Set(indices).size!==indices.length||indices.some(index=>index===null)||ordered.some((index,i)=>index!==ordered[0]+i)){
+    if(frames.length<2||ordered[0]!==0||new Set(indices).size!==indices.length||indices.some(index=>index===null)||ordered.some((index,i)=>index!==i)){
       for(const frame of frames){frame.status='invalid_animation_binding';}
     }
   }
