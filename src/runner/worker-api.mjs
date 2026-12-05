@@ -1330,13 +1330,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const evaluator = resolveTrustedRepairEvaluator({ snapshotFiles: workspaceFiles });
     if (evaluator.status !== 'available') return skip(evaluator.reason);
     const testSet = new Set(evaluator.testFiles);
+    const isNodeSource = path => /\.(?:mjs|cjs|js)$/i.test(path);
     const mentioned = (repairContext.suggestedInspectPaths ?? []).filter(path =>
-      workspaceFiles.some(file => file.path === path) && !testSet.has(path)
+      workspaceFiles.some(file => file.path === path) && !testSet.has(path) && isNodeSource(path)
     );
-    const fallback = workspaceFiles.filter(file => !testSet.has(file.path) &&
-      /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css)$/i.test(file.path)).slice(0, 12).map(file => file.path);
-    const inspectPaths = [...new Set(mentioned.length ? mentioned : fallback)].slice(0, 12);
-    if (!inspectPaths.length) return skip('NO_SAFE_SOURCE_PATHS_TO_INSPECT');
+    const fallback = workspaceFiles.filter(file => !testSet.has(file.path) && isNodeSource(file.path))
+      .slice(0, 12).map(file => file.path);
+    const proposedInspectPaths = [...new Set(mentioned.length ? mentioned : fallback)];
+    let inspectBytes = 0;
+    const inspectPaths = proposedInspectPaths.filter(path => {
+      const file = workspaceFiles.find(item => item.path === path);
+      if (!file) return false;
+      const bytes = new TextEncoder().encode(file.content).byteLength;
+      if (bytes > 64 * 1024 || inspectBytes + bytes > 192 * 1024) return false;
+      inspectBytes += bytes;
+      return true;
+    }).slice(0, 8);
+    if (!inspectPaths.length) return skip('NO_SAFE_NODE_SOURCE_PATHS_WITHIN_MODEL_BUDGET');
     const writablePaths = inspectPaths.filter(path => !testSet.has(path) && !isSensitiveProjectPath(path));
     if (!writablePaths.length) return skip('NO_AUTHORIZED_SOURCE_WRITE_PATHS');
     const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName(requestedProjectId);
