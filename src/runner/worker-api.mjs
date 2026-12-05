@@ -1159,6 +1159,7 @@ function chatAgentActivityFromEvent(event) {
       omittedCount: Number.isSafeInteger(event.omittedCount) ? Math.max(0, event.omittedCount) : 0,
       missingReferenceCount: Number.isSafeInteger(event.missingReferenceCount) ? Math.max(0, event.missingReferenceCount) : 0,
       unboundCount: Number.isSafeInteger(event.auditSummary?.unboundCount) ? Math.max(0, event.auditSummary.unboundCount) : 0,
+      gameObjectNotFoundCount: Number.isSafeInteger(event.auditSummary?.gameObjectNotFoundCount) ? Math.max(0, event.auditSummary.gameObjectNotFoundCount) : 0,
       unreferencedCount: Number.isSafeInteger(event.auditSummary?.unreferencedCount) ? Math.max(0, event.auditSummary.unreferencedCount) : 0,
       invalidAnimationBindingCount: Number.isSafeInteger(event.auditSummary?.invalidAnimationBindingCount) ? Math.max(0, event.auditSummary.invalidAnimationBindingCount) : 0,
       missingFromBuildCount: Number.isSafeInteger(event.auditSummary?.missingFromBuildCount) ? Math.max(0, event.auditSummary.missingFromBuildCount) : 0,
@@ -2132,6 +2133,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           missingReferenceCount: assetAudit.missingReferences?.length ?? 0,
           auditSummary: {
             unboundCount: (assetAudit.items ?? []).filter(item => item.binding === 'unbound').length,
+            gameObjectNotFoundCount: (assetAudit.items ?? []).filter(item => item.status === 'game_object_not_found').length,
             unreferencedCount: (assetAudit.items ?? []).filter(item => item.status === 'unreferenced').length,
             invalidAnimationBindingCount: (assetAudit.items ?? []).filter(item => item.status === 'invalid_animation_binding').length,
             missingFromBuildCount: (assetAudit.items ?? []).filter(item => item.status === 'missing_from_build').length,
