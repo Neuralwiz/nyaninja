@@ -2124,7 +2124,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             required: ["type"], additionalProperties: false
           }}
         },
-        required: ["steps"], additionalProperties: false
+        required: ["steps", "mechanics"], additionalProperties: false
       },
       execute: async ({ steps, mechanics }) => {
         if (!activeGameArtifact || activeGameArtifact.expiresAt <= Date.now()) {
