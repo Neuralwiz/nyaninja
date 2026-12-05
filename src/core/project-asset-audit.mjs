@@ -85,11 +85,20 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     };
   });
 
-  const hardFailure = items.some(item =>
+  const hardFailures = items.filter(item =>
     ['invalid_metadata', 'unreferenced', 'missing_from_build', 'browser_load_failed'].includes(item.status)
-  );
-  const status = hardFailure ? 'failed'
-    : items.every(item => item.status === 'verified') ? 'verified'
+  ).length;
+  const verified = items.filter(item => item.status === 'verified').length;
+  const status = hardFailures > 0 ? 'failed'
+    : verified === items.length ? 'verified'
       : 'inconclusive';
-  return { status, checked: items.length, verified: items.filter(item => item.status === 'verified').length, items };
+  return {
+    status,
+    checked: items.length,
+    verified,
+    failed: hardFailures,
+    inconclusive: items.length - verified - hardFailures,
+    items: items.slice(0, 100),
+    omittedCount: Math.max(0, items.length - 100)
+  };
 }
