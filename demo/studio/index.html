@@ -627,6 +627,7 @@ function updateAgentActivitySummary(assistant,restored=false){
 function renderAgentActivity(assistant,payload){
  const list=assistant?._activityList;if(!list||!payload||typeof payload.label!=="string")return;
  const label=payload.label.slice(0,220),kind=String(payload.kind||"activity").slice(0,80);
+ if(assistant._activityFeed)assistant._activityFeed.dataset.state="active";
  if(kind==="agent.model_waiting")return;
  const modelKinds=new Set(["agent.model_progress","agent.model_output_progress","agent.model_completed","agent.model_retry","agent.model_failed"]);
  if(kind==="agent.model_started")assistant._activeModelActivity=null;
