@@ -1267,7 +1267,8 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     const decoded = match ? decodeCanonicalBase64(match[2], CHAT_IMAGE_LIMIT) : { ok: false };
     if (!match || !decoded.ok) throw new Error('MISSION_ATTACHMENT_IMAGE_INVALID');
     const imageDigest = createHash('sha256').update(decoded.bytes).digest('hex');
-    attachmentId = createHash('sha256').update(missionId + ':' + effectiveRunId + ':' + imageDigest).digest('hex');
+    const messageDigest = createHash('sha256').update(message).digest('hex');
+    attachmentId = createHash('sha256').update(missionId + ':' + messageDigest + ':' + imageDigest).digest('hex');
     if (typeof projectCoordinator.putMissionAttachment !== 'function') throw new Error('MISSION_ATTACHMENT_STORE_UNAVAILABLE');
     await projectCoordinator.putMissionAttachment({
       projectId, missionId, attachmentId, contentType: 'image/' + match[1], bytes: decoded.bytes
