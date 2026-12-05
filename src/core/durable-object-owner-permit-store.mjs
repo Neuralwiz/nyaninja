@@ -16,7 +16,7 @@ function validateStorage(storage) {
 
 function validateIdentity(value, code, max = 160) {
   if (typeof value !== 'string' || !value.trim() || value.length > max ||
-      /[\\u0000-\\u001f\\u007f]/.test(value)) fail(code);
+      /[\u0000-\u001f\u007f]/.test(value)) fail(code);
   return value;
 }
 
