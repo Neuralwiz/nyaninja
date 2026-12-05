@@ -25,7 +25,7 @@ const makePlan = (context = { toolArguments: { query: 'status' } }, extra = {}) 
 });
 const allow = async () => ({ allowed: true, approved: true });
 const verify = async ({ resultDigest }) => ({ status: 'passed', resultDigest, verifier: 'independent-test-verifier' });
-function registry({ risk = 'read', approvalPolicy = 'never', capabilities = ['web.read'], execute = async ({ query }) => ({ answer: query }) } = {}) {
+function registry({ risk = 'read', approvalPolicy = 'never', capabilities = ['web.read'], outputSchema = null, execute = async ({ query }) => ({ answer: query }) } = {}) {
   const value = new ToolRegistry();
   value.register({
     name: 'read_probe', version: '1.0.0', description: 'Test read capability',
@@ -35,6 +35,7 @@ function registry({ risk = 'read', approvalPolicy = 'never', capabilities = ['we
       properties: { query: { type: 'string', minLength: 2, maxLength: 40 } },
       required: ['query'], additionalProperties: false
     },
+    ...(outputSchema ? { outputSchema } : {}),
     execute
   });
   return value;
@@ -105,6 +106,34 @@ test('dispatcher verifies the registered tool actually exposes the bound capabil
   });
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
+});
+
+test('dispatcher rejects tools whose full capability set exceeds the approved binding', async () => {
+  const result = await runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(),
+    toolRegistry: registry({ capabilities: ['web.read', 'files.write'] }),
+    missionToolBindings: bindings
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
+});
+
+test('dispatcher validates tool output against its registered output schema', async () => {
+  const tools = registry({
+    outputSchema: {
+      type: 'object',
+      properties: { answer: { type: 'string' } },
+      required: ['answer'],
+      additionalProperties: false
+    },
+    execute: async () => ({ answer: 'ok', leaked: 'unexpected' })
+  });
+  const result = await runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings
+  });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.taskStates.inspect.status, 'unknown');
+  assert.match(result.taskStates.inspect.reason, /TASK_EXECUTION_OUTCOME_UNKNOWN/);
 });
 
 test('always-approval tools cannot run without an explicit approval decision', async () => {
