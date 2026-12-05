@@ -94,7 +94,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       item?.path === 'dist/' + webPath || item?.path === 'build/' + webPath ||
       (typeof item?.path === 'string' && item.path.endsWith('/' + webPath)) ||
       (typeof file.sha256 === 'string' && item?.sha256 === file.sha256)) ?? null;
-    const packagedWebPath = packaged?.path?.replace(/^(?:dist|build)\\//,'') ?? webPath;
+    const packagedWebPath = packaged?.path?.startsWith('dist/') ? packaged.path.slice(5)
+      : packaged?.path?.startsWith('build/') ? packaged.path.slice(6) : webPath;
     const failed = [...(browserEvidence?.failedImages ?? []), ...(browserEvidence?.resourceErrors ?? [])]
       .some(value => includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath));
     const loaded = (browserEvidence?.assetResources ?? []).some(value =>
