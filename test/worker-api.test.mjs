@@ -1590,6 +1590,68 @@ test('project preview rejects missing or mismatched owner cookies before reading
 });
 
 
+test('My Games exposes only the current owner-scoped playable workspace entrypoint', async () => {
+  calls.length = 0;
+  const gameCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getWorkspaceSnapshot() {
+      calls.push(['getWorkspaceSnapshot']);
+      return {
+        revision: 8, fileCount: 2,
+        files: [{ path: 'index.html', updatedAt: '2026-12-05T08:00:00.000Z' }]
+      };
+    },
+    async readWorkspaceFile(input) {
+      calls.push(['readWorkspaceFile', input]);
+      return { content: '<!doctype html><title>Ashen Keep</title><main>game</main>', nextOffset: null };
+    }
+  };
+  const gameEnv = {
+    ...env,
+    REPAIR_COORDINATOR: { getByName(name) { calls.push(['getByName', name]); return gameCoordinator; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/games';
+  const denied = await handleRepairControlRequest(new Request('https://repair.example' + path), gameEnv);
+  assert.equal(denied.status, 401);
+  assert.equal(calls.some(([name]) => name === 'getWorkspaceSnapshot'), false);
+
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey }
+  }), gameEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.ok, true);
+  assert.equal(result.body.workspaceRevision, 8);
+  assert.deepEqual(result.body.games, [{
+    gameId: 'current-workspace',
+    title: 'Ashen Keep',
+    entrypoint: 'index.html',
+    revision: 8,
+    updatedAt: '2026-12-05T08:00:00.000Z',
+    fileCount: 2,
+    playable: true
+  }]);
+  assert.ok(calls.some(([name]) => name === 'getWorkspaceSnapshot'));
+  assert.ok(calls.some(([name, input]) => name === 'readWorkspaceFile' && input.path === 'index.html'));
+});
+
+test('My Games returns an empty list when the workspace has no playable entrypoint', async () => {
+  const gameCoordinator = {
+    ...stub,
+    async authorizeProjectAccess() { return { authorized: true }; },
+    async getWorkspaceSnapshot() { return { revision: 4, fileCount: 1, files: [{ path: 'README.md' }] }; }
+  };
+  const gameEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return gameCoordinator; } } };
+  const result = await parsed(await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/games',
+    { method: 'GET', headers: { 'x-nyaninja-project-key': projectAccessKey } }
+  ), gameEnv));
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.games, []);
+});
+
 test('Mission Library lists only bounded owner-scoped Mission projections', async () => {
   calls.length = 0;
   const missions = [
