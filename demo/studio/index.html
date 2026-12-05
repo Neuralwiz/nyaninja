@@ -438,6 +438,244 @@ button:focus-visible, input:focus-visible {
 .operator-mark[data-tone="warning"]{color:#dfb58c}
 .operator-mark[data-tone="error"]{color:#e0a09a}
 .operator-mark[data-tone="working"] .pulse{animation:statusPulse 1s ease-in-out infinite}
+
+/* NyaNinja conversation surface — editorial hierarchy, quiet contrast, clear live state. */
+:root {
+  --studio-ink: #090a0d;
+  --studio-glass: rgba(13, 14, 18, .88);
+  --studio-edge: rgba(236, 221, 211, .13);
+  --studio-copper: #d7a080;
+  --studio-copy: #e9e3de;
+  --studio-muted: #a19a96;
+}
+.operator {
+  width: min(820px, calc(100vw - 116px));
+  bottom: max(18px, var(--studio-safe-bottom));
+  gap: 0;
+}
+.prompt-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  overflow: visible;
+  padding: 12px;
+  border: 1px solid var(--studio-edge);
+  border-radius: 22px;
+  background: linear-gradient(155deg, rgba(20,19,22,.94), rgba(8,9,12,.91));
+  backdrop-filter: blur(30px) saturate(125%);
+  box-shadow: 0 28px 90px rgba(0,0,0,.52), 0 1px rgba(255,255,255,.07) inset;
+}
+.prompt-meta {
+  order: 0;
+  min-height: 34px;
+  padding: 0 3px 10px;
+  border-bottom: 1px solid rgba(255,255,255,.065);
+}
+.operator-mark {font-size:9px;letter-spacing:.16em;color:#d9b49e}
+.operator-mark .pulse {width:6px;height:6px}
+.prompt-actions {gap:6px}
+.mission-control {
+  border-radius: 8px;
+  border-color: rgba(255,255,255,.11);
+  background: rgba(255,255,255,.035);
+  color: #bcb3ad;
+  padding: 7px 10px;
+  font-size: 8px;
+  letter-spacing: .12em;
+}
+.chat-log {
+  order: 1;
+  display: none;
+  width: 100%;
+  max-height: min(46dvh, 480px);
+  margin: 10px 0 12px;
+  padding: 15px;
+  border: 1px solid rgba(255,255,255,.075);
+  border-radius: 16px;
+  background: linear-gradient(160deg, rgba(6,7,10,.64), rgba(13,13,17,.42));
+  box-shadow: inset 0 1px rgba(255,255,255,.025);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(218,190,173,.22) transparent;
+}
+.chat-log.active {gap: 16px}
+.chat-message {
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--studio-copy);
+  font-size: 13px;
+  line-height: 1.72;
+  animation: chatIn .2s ease-out;
+}
+.chat-message.user {
+  align-self: flex-end;
+  max-width: min(84%, 620px);
+  padding: 11px 14px;
+  border: 1px solid rgba(215,160,128,.19);
+  border-radius: 15px 15px 5px 15px;
+  background: linear-gradient(145deg, rgba(215,160,128,.13), rgba(215,160,128,.055));
+  color: #f0e7e0;
+  box-shadow: 0 8px 24px rgba(0,0,0,.14);
+}
+.chat-message.assistant {
+  align-self: stretch;
+  max-width: 100%;
+  padding: 13px 14px 14px;
+  border: 1px solid rgba(255,255,255,.085);
+  border-radius: 14px;
+  background: linear-gradient(145deg, rgba(255,255,255,.045), rgba(255,255,255,.014));
+  box-shadow: 0 9px 28px rgba(0,0,0,.12), inset 0 1px rgba(255,255,255,.025);
+}
+.chat-message .speaker {
+  display: block;
+  margin: 0 0 9px;
+  color: #d4a88e;
+  font: 8px var(--mono);
+  letter-spacing: .17em;
+}
+.chat-message .message-status {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  margin: 0 0 10px;
+  padding: 4px 9px;
+  border: 1px solid rgba(215,160,128,.16);
+  border-radius: 999px;
+  background: rgba(215,160,128,.055);
+  font: 8px var(--mono);
+  letter-spacing: .11em;
+}
+.chat-message .message-body {
+  color: #e7e1dc;
+  line-height: 1.78;
+  overflow-wrap: anywhere;
+}
+.agent-activity {
+  margin: 0 0 12px;
+  padding: 9px 11px;
+  border: 1px solid rgba(255,255,255,.075);
+  border-radius: 11px;
+  background: rgba(5,6,9,.36);
+}
+.agent-activity > summary {
+  min-height: 18px;
+  color: #c5a18b;
+  font-size: 8px;
+  letter-spacing: .12em;
+}
+.agent-activity > summary:before {flex:0 0 5px}
+.agent-activity-list {gap: 8px;max-height: 190px;margin-top: 10px}
+.agent-activity-item {
+  grid-template-columns: 7px minmax(0,1fr) auto;
+  gap: 8px;
+  color: #d2cbc5;
+  font-size: 10px;
+  line-height: 1.5;
+}
+.agent-activity-detail {color:#9e9690;font-size:9px;line-height:1.55}
+.agent-activity-path {
+  grid-column: 2 / 4;
+  width: fit-content;
+  max-width: 100%;
+  color: #c7a58f;
+  font: 9px var(--mono);
+  overflow-wrap: anywhere;
+}
+.prompt-row {
+  order: 2;
+  min-height: 54px;
+  padding: 5px 5px 5px 9px;
+  gap: 10px;
+  border: 1px solid rgba(255,255,255,.10);
+  border-radius: 13px;
+  background: rgba(4,5,8,.55);
+}
+.prompt-row:focus-within {border-color: rgba(215,160,128,.42);box-shadow:0 0 0 3px rgba(215,160,128,.055)}
+.prompt-row > span {color:#d5a184!important;opacity:.9}
+#commandInput {font-size:13px;color:#f2ece7}
+#commandInput::placeholder {color:#88817e}
+.send {
+  flex: 0 0 auto;
+  min-width: 76px;
+  min-height: 40px;
+  border: 1px solid rgba(255,222,204,.16);
+  border-radius: 10px;
+  background: linear-gradient(145deg,#d9a080,#c78362);
+  color: #1a100d;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .07em;
+}
+.send:hover {background:linear-gradient(145deg,#e7b394,#d18d6b)}
+.send:disabled {opacity:.55;cursor:wait}
+.chat-attachment {
+  order: 1;
+  margin: 0 0 10px;
+  border-radius: 11px;
+  background: rgba(215,160,128,.07);
+}
+.mission-library {
+  order: 1;
+  width: 100%;
+  max-height: min(38dvh, 360px);
+  margin: 10px 0;
+  border-color: rgba(255,255,255,.09);
+  border-radius: 14px;
+  background: rgba(7,8,11,.96);
+}
+.chat-receipt {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  border-radius: 7px;
+  letter-spacing: .06em;
+}
+.chat-sources a {font-size:9px}
+.browser-handoff,.agent-screenshot,.terminal-output {margin-top:12px}
+.toast {
+  max-width: calc(100vw - 32px);
+  text-align: center;
+  line-height: 1.5;
+  letter-spacing: .025em;
+}
+@media (max-width: 700px) {
+  .operator {width:calc(100vw - 74px);right:10px;left:auto;transform:none;bottom:max(10px,var(--studio-safe-bottom))}
+  .prompt-shell {padding:9px;border-radius:18px}
+  .prompt-meta {padding:0 2px 8px;min-height:30px}
+  .chat-log {max-height:min(42dvh,360px);padding:11px;margin:8px 0 9px;border-radius:13px}
+  .chat-log.active {gap:12px}
+  .chat-message {font-size:12px;line-height:1.65}
+  .chat-message.user {max-width:91%;padding:10px 12px}
+  .chat-message.assistant {padding:11px;border-radius:12px}
+  .agent-activity-list {max-height:150px}
+  .prompt-row {min-height:50px;padding:4px 4px 4px 8px}
+  .prompt-row input {font-size:12px}
+  .send {min-width:66px;min-height:38px;padding:8px 10px}
+}
+@media (max-width: 420px) {
+  .operator {width:calc(100vw - 60px);right:7px}
+  .prompt-shell {padding:8px;border-radius:16px}
+  .prompt-actions {gap:4px}
+  .mission-control {padding:6px 7px;font-size:7px}
+  .chat-log {max-height:min(40dvh,310px);padding:9px}
+  .chat-message.assistant {padding:10px}
+  .chat-message .speaker {font-size:7px}
+  .prompt-row {gap:6px}
+  .send {min-width:58px;font-size:9px}
+}
+@media (max-height: 620px) {
+  .operator {bottom:max(6px,var(--studio-safe-bottom))}
+  .chat-log {max-height:26dvh}
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-message {animation:none!important}
+  .prompt-shell,.prompt-row,.send {transition:none!important}
+}
+
 </style>
 </head>
 <body>
@@ -492,7 +730,7 @@ button:focus-visible, input:focus-visible {
 <section class="room-view" id="worldRoom"><div class="room-title">ROOM 04 / WORLD STUDIO</div><h2>Build a world with intent.</h2><p class="room-sub">A cohesive art direction, not a pile of disconnected assets.</p><div class="reality-grid"><div class="panel"><div class="panel-label">World composition</div><div class="xray" style="background:radial-gradient(ellipse at 50% 80%,#a14b2d,#21171f 55%,#0a0a0e)"><div style="position:absolute;left:43%;bottom:10%;width:90px;height:180px;background:linear-gradient(90deg,#21151a,#7b3b2d,#171219);clip-path:polygon(50% 0,90% 30%,100% 100%,0 100%,10% 30%)"></div></div></div><div class="panel"><div class="panel-label">Style coherence</div><div class="stat"><span>PALETTE</span><strong>Ember / Ash / Iron</strong></div><div class="stat"><span>LIGHTING</span><strong>Volumetric dusk</strong></div><div class="stat"><span>CAMERA</span><strong>Isometric 42°</strong></div><div class="stat"><span>ASSET STATUS</span><strong class="warn">Concept preview</strong></div></div></div><div class="room-actions"><button class="ghost" data-command="show game">Preview world</button></div></section>
 
 <div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark" id="operatorState" data-tone="ready"><i class="pulse"></i> READY</span><div class="prompt-actions"><button type="button" class="mission-control" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary">HISTORIK</button><button type="button" class="mission-control" id="newMissionButton">NYTT UPPDRAG</button></div></div><template id="agentActivityTemplate"><details class="agent-activity"><summary>LIVE ENGINEERING · WAITING FOR EVENTS</summary><ol class="agent-activity-list" aria-live="polite"></ol></details></template>
-<div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Ask NyaNinja… or paste/drop a screenshot"><button class="send" type="submit">Run ↗</button></form></div></div>
+<div class="chat-log" id="chatLog" aria-live="polite"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SCREENSHOT READY</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" autocomplete="off" placeholder="Beskriv vad du vill bygga, ändra eller undersöka…"><button class="send" type="submit">Skicka ↗</button></form></div></div>
 <div class="toast" id="toast"></div><div id="whisper" hidden></div><button id="takeover" hidden></button><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
 <script>
@@ -551,7 +789,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RETRYING";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
+   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
@@ -585,9 +823,9 @@ const chatHistory=[];
 let pendingScreenshot=null;
 function addChatMessage(role,content,{image=null,streaming=false}={}){
  const log=$("#chatLog"),item=document.createElement("div"),speaker=document.createElement("span"),body=document.createElement("div");
- item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"YOU":"NYANINJA · GROK 4.7";
+ item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"DU":"NYANINJA · OPERATOR";
  if(streaming){
-  const status=document.createElement("div");status.className="message-status";status.textContent="CONNECTING TO GROK";
+  const status=document.createElement("div");status.className="message-status";status.textContent="STARTAR UPPDRAGET";
   const template=$("#agentActivityTemplate");
   const feed=template?.content?.firstElementChild?.cloneNode(true)||document.createElement("details");
   feed.classList.add("agent-activity");feed.open=false;
@@ -621,7 +859,7 @@ function updateAgentActivitySummary(assistant,restored=false){
  if(restored&&assistant._activityFeed)assistant._activityFeed.dataset.state="restored";
  const latest=list.lastElementChild?.querySelector(".agent-activity-label")?.textContent;
  const state=assistant._activityFeed?.dataset.state||"active";
- summary.textContent=restored||state==="restored"?"SPARAD AKTIVITET · VISA DETALJER":state==="success"?"KLART · VISA ARBETSFÖRLOPP":state==="warning"?"AVSLUTAT MED FÖRBEHÅLL · VISA DETALJER":state==="error"?"STOPPAT · VISA DETALJER":"ARBETAR · "+(latest||"NyaNinja arbetar med uppdraget");
+ summary.textContent=restored||state==="restored"?"SPARAT ARBETSFLÖDE · VISA DETALJER":state==="success"?"KLART · VISA ARBETSFLÖDET":state==="warning"?"KLART MED FÖRBEHÅLL · VISA DETALJER":state==="error"?"STOPPAT · VISA ORSAK":"ARBETAR · "+(latest||"NyaNinja arbetar med uppdraget");
  if(latest)summary.title=latest;
 }
 function renderAgentActivity(assistant,payload){
@@ -660,15 +898,15 @@ function renderAgentActivity(assistant,payload){
  const details=payload.details||{},detailParts=[];
  if(typeof details.path==="string"&&details.path.trim()){assistant._activityPaths??=new Set();assistant._activityPaths.add(details.path.slice(0,240));}
  if(Number.isSafeInteger(details.missionCount)||Number.isSafeInteger(details.messageCount)){
-  detailParts.push((Number.isSafeInteger(details.missionCount)?details.missionCount:0)+" prior sessions · "+
-   (Number.isSafeInteger(details.messageCount)?details.messageCount:0)+" messages");
-  if(details.memoryBackfillComplete===false)detailParts.push("older mission history still indexing");
+  detailParts.push((Number.isSafeInteger(details.missionCount)?details.missionCount:0)+" tidigare uppdrag · "+
+   (Number.isSafeInteger(details.messageCount)?details.messageCount:0)+" meddelanden");
+  if(details.memoryBackfillComplete===false)detailParts.push("äldre projekthistorik indexeras fortfarande");
  }
  if(typeof details.model==="string")detailParts.push(details.model);
- if(typeof details.toolName==="string")detailParts.push(details.toolName);
+ if(typeof details.toolName==="string")detailParts.push("Verktyg: "+details.toolName);
  if(typeof details.toolPurpose==="string")detailParts.push(details.toolPurpose.slice(0,180));
  
- if(Number.isSafeInteger(details.exitCode))detailParts.push("exit "+details.exitCode);
+ if(Number.isSafeInteger(details.exitCode))detailParts.push("Avslutningskod "+details.exitCode);
  if(typeof details.diagnostic==="string"&&details.diagnostic)detailParts.push(details.diagnostic.slice(0,240));
  if(detailParts.length){const detail=document.createElement("small");detail.className="agent-activity-detail";detail.textContent=detailParts.join(" · ");item.append(detail);}
  if(typeof details.path==="string"&&details.path.trim()){const path=document.createElement("code");path.className="agent-activity-path";path.textContent=details.path.slice(0,240);item.append(path);}
@@ -803,7 +1041,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  const terminalTone=meta.status==="completed"?"success":meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning":"error";
  assistant._status.dataset.tone=terminalTone;
  assistant._status.textContent=recovered&&meta.status==="completed"?"ÅTERSTÄLLD · SVAR KLART":meta.status==="completed"?"SVAR KLART":meta.status==="completed_with_caveat"?"SVAR MED FÖRBEHÅLL":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET":meta.status==="blocked"?"STOPPAT · POLICY":"KÖRNINGEN MISSLYCKADES";
- assistant.querySelector(".speaker").textContent="NYANINJA · GROK 4.7";
+ assistant.querySelector(".speaker").textContent="NYANINJA · OPERATOR";
  if(Array.isArray(meta.sources)&&meta.sources.length){
   const links=document.createElement("div");links.className="chat-sources";
   for(const source of meta.sources){let url;try{url=new URL(source.url);}catch{continue;}if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
@@ -867,7 +1105,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
    }
   }catch(reconcileError){assistant._status.textContent="ÅTERHÄMTNING PAUSAD · JOURNALEN OTILLGÄNGLIG";assistant._status.dataset.tone="error";body.textContent="Projektjournalen kunde inte läsas. Ingen parallell körning startas eftersom det inte går att utesluta att verktyg redan har körts. ("+String(reconcileError?.message||error?.message||"UNKNOWN_ERROR")+")";}
  }
- finally{form.classList.remove("busy");send.disabled=false;send.textContent="Run ↗";if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;setOperatorState("READY","ready");}
+ finally{form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;setOperatorState("READY","ready");}
 }
 async function restoreChatSession({showError=false}={}){
  try{
@@ -994,7 +1232,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  const image=pendingScreenshot;clearAttachment();input.value="";
  const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
- form.classList.add("busy");send.disabled=true;send.textContent="Thinking…";setOperatorState("THINKING","working");
+ form.classList.add("busy");send.disabled=true;send.textContent="Arbetar…";setOperatorState("Analyserar uppdraget","working");
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
@@ -1013,7 +1251,7 @@ $("#commandForm").addEventListener("submit",async e=>{
   const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR"),failureCode=String(error?.code||"");
   const recoverable=error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|Failed to fetch|NetworkError|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason)||["AGENT_RUN_FAILED","XAI_UPSTREAM_FAILED","XAI_RATE_LIMITED","MODEL_TIMEOUT"].includes(failureCode);
   if(recoverable){
-   body.textContent="";assistant._status.textContent="RECOVERING · RECONCILING SAVED PROJECT";assistant._status.dataset.tone="warning";
+   body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · STÄMMER AV PROJEKTJOURNALEN";assistant._status.dataset.tone="warning";
    try{
     await new Promise(resolve=>setTimeout(resolve,250));
     const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
@@ -1065,7 +1303,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
      onActivity:payload=>renderAgentActivity(assistant,payload),
-     onReset:()=>{body.textContent="";assistant._status.textContent="RECOVERING · RECONNECTING";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
+     onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · ÅTERANSLUTER";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),
      onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
      onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
@@ -1080,19 +1318,19 @@ $("#commandForm").addEventListener("submit",async e=>{
      }
     });
    }catch(recoveryError){
-    assistant._status.dataset.tone="error";assistant._status.textContent="RECOVERY FAILED";
-    body.textContent="The stream was interrupted and automatic reconciliation also failed. Saved project files remain in the durable workspace; no successful recovery is being claimed. ("+String(recoveryError.message||recoveryError)+")";
+    assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERSTÄLLNINGEN MISSLYCKADES";
+    body.textContent="Anslutningen bröts och den automatiska avstämningen kunde inte slutföras. Sparade projektfiler ligger kvar i den beständiga arbetsytan, men körningen markeras inte som återställd. ("+String(recoveryError.message||recoveryError)+")";
    }
   }else{
-   assistant._status.dataset.tone="error";assistant._status.textContent="REQUEST FAILED";
-   body.textContent="The request could not complete: "+reason;
+   assistant._status.dataset.tone="error";assistant._status.textContent="FÖRFRÅGAN MISSLYCKADES";
+   body.textContent="Förfrågan kunde inte slutföras: "+reason;
   }
  }
- finally{form.classList.remove("busy");send.disabled=false;send.textContent="Send ↗";input.focus();}
+ finally{form.classList.remove("busy");send.disabled=false;send.textContent="Skicka ↗";input.focus();}
 });
 $("#studioRail").addEventListener("click",e=>{const b=e.target.closest("button[data-room]");if(b)setRoom(b.dataset.room)});
 document.querySelectorAll("[data-command]").forEach(b=>b.addEventListener("click",()=>runCommand(b.dataset.command)));
-function takeControl(){docked=true;$("#operator").classList.add("docked");$("#operator").classList.remove("hidden");toast("Control handed to you · press Esc to wake Ninja");}
+function takeControl(){docked=true;$("#operator").classList.add("docked");$("#operator").classList.remove("hidden");toast("Du har kontrollen · tryck Esc för att väcka NyaNinja");}
 function wake(){docked=false;$("#operator").classList.remove("docked","hidden");$("#commandInput").focus();}
 $("#takeover").addEventListener("click",takeControl);$("#gameRoom").addEventListener("click",e=>{if(e.target.closest("button"))return;takeControl()});
 document.addEventListener("keydown",e=>{if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();wake()}else if(e.key==="Escape"){wake()}else if(e.key==="Enter"&&docked){wake()}});

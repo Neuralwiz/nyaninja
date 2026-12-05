@@ -67,3 +67,16 @@ test("Studio exposes an owner-scoped Mission Library and an explicit new-session
   assert.doesNotMatch(html, /textContent="Återuppta körning"/);
   assert.match(html, /projektminnet följer med automatiskt/);
 });
+
+
+test("Studio conversation uses a premium contained card and a compact mobile composer", () => {
+  assert.match(html, /NyaNinja conversation surface — editorial hierarchy, quiet contrast, clear live state/);
+  assert.match(html, /linear-gradient\(155deg, rgba\(20,19,22,.94\), rgba\(8,9,12,.91\)\)/);
+  assert.match(html, /\.chat-message\.assistant \{/);
+  assert.match(html, /max-height: min\(46dvh, 480px\)/);
+  assert.match(html, /@media \(max-width: 420px\)/);
+  assert.match(html, /Beskriv vad du vill bygga, ändra eller undersöka/);
+  assert.match(html, /NYANINJA · OPERATOR/);
+  assert.match(html, /SPARAT ARBETSFLÖDE · VISA DETALJER/);
+  assert.match(html, /tidigare uppdrag/);
+});
