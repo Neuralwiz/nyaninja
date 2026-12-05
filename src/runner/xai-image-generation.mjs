@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 
 export const XAI_GAME_IMAGE_MODEL = 'grok-imagine-image-2.0';
 export const MAX_XAI_GAME_IMAGE_BYTES = 8 * 1024 * 1024;
@@ -82,15 +83,13 @@ export async function generateXaiGameImage({
   if (payload?.respect_moderation === false || image?.respect_moderation === false) {
     throw new Error('XAI_IMAGE_MODERATED');
   }
-  if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(image.b64_json)) {
-    throw new Error('XAI_IMAGE_BASE64_INVALID');
+  const decoded = decodeCanonicalBase64(image.b64_json, MAX_XAI_GAME_IMAGE_BYTES);
+  if (!decoded.ok) {
+    throw new Error(decoded.reason === 'too_large'
+      ? 'XAI_IMAGE_SIZE_OR_ENCODING_INVALID'
+      : 'XAI_IMAGE_BASE64_INVALID');
   }
-
-  const bytes = Buffer.from(image.b64_json, 'base64');
-  if (!bytes.length || bytes.byteLength > MAX_XAI_GAME_IMAGE_BYTES ||
-      bytes.toString('base64') !== image.b64_json) {
-    throw new Error('XAI_IMAGE_SIZE_OR_ENCODING_INVALID');
-  }
+  const bytes = decoded.bytes;
   const contentType = detectXaiImageContentType(bytes);
   if (typeof image.mime_type === 'string' && image.mime_type !== contentType) {
     throw new Error('XAI_IMAGE_MIME_SIGNATURE_MISMATCH');
