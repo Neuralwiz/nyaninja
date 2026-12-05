@@ -58,6 +58,22 @@ test('asset audit recognizes fingerprinted build outputs by exact content hash',
   assert.equal(result.status, 'verified');
 });
 
+test('asset audit rejects a syntactically valid binding whose game object does not exist in source', () => {
+  const result = auditProjectAssetUsage({
+    assets: [{ ...assets[0], binding: { gameObjectId: 'enemy' } }],
+    workspaceFiles,
+    artifactFiles,
+    browserEvidence: {
+      status: 'inspected',
+      assetResources: ['https://preview.example/assets/hero-main.png'],
+      failedImages: [], resourceErrors: []
+    }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.items[0].binding, 'game_object_not_found');
+  assert.equal(result.items[0].status, 'game_object_not_found');
+});
+
 test('asset audit fails when a stored asset is never referenced by project source', () => {
   const result = auditProjectAssetUsage({
     assets, workspaceFiles: [{ path: 'src/game.js', content: 'const hero = null;' }],
