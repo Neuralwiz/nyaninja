@@ -50,12 +50,19 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
     const sourceReferences = source.filter(file => file.content.includes(webPath) || file.content.includes(asset.path))
       .map(file => file.path).filter(path => typeof path === 'string').slice(0, 8);
-    const packagedPath = [...builtPaths].find(path =>
-      path === 'dist/' + webPath || path === 'build/' + webPath ||
-      path.endsWith('/' + webPath)
+    const packagedFile = (artifactFiles ?? []).find(file =>
+      file?.path === 'dist/' + webPath || file?.path === 'build/' + webPath ||
+      (typeof file?.path === 'string' && file.path.endsWith('/' + webPath)) ||
+      (typeof file?.sha256 === 'string' && file.sha256 === asset.sha256)
     ) ?? null;
-    const failed = failedResources.some(value => includesAssetPath(value, webPath));
-    const loaded = observedResources.some(value => includesAssetPath(value, webPath));
+    const packagedPath = packagedFile?.path ?? null;
+    const packagedWebPath = packagedPath?.replace(/^(?:dist|build)\\//, '') ?? webPath;
+    const failed = failedResources.some(value =>
+      includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath)
+    );
+    const loaded = observedResources.some(value =>
+      includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath)
+    );
     const browserLoad = failed ? 'failed' : loaded ? 'loaded'
       : browserStatus === 'inspected' || browserStatus === 'failed' ? 'not_observed' : 'not_run';
     const sourceReference = sourceReferences.length ? 'referenced' : 'unreferenced';
