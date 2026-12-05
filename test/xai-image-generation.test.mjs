@@ -56,6 +56,8 @@ test('Grok Imagine generation requests one bounded base64 image and returns veri
 test('image MIME type is detected from bytes rather than trusted from provider metadata', () => {
   assert.equal(detectXaiImageContentType(pngBytes), 'image/png');
   assert.equal(detectXaiImageContentType(Buffer.from([0xff,0xd8,0xff,0x00])), 'image/jpeg');
+  assert.equal(detectXaiImageContentType(Buffer.from('RIFF0000WEBP')), 'image/webp');
+  assert.equal(detectXaiImageContentType(Buffer.from('0000ftypavif0000')), 'image/avif');
   assert.throws(() => detectXaiImageContentType(Buffer.from('not-an-image')), /XAI_IMAGE_FORMAT_UNSUPPORTED/);
 });
 
