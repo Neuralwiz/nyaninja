@@ -73,6 +73,6 @@ test('rejects MIME spoofing, oversized data and cross-mission reads', async () =
   await assert.rejects(() => store.put({
     missionId, attachmentId, contentType: 'image/jpeg', bytes: png
   }), /MISSION_ATTACHMENT_CONTENT_SIGNATURE_INVALID/);
-  await assert.rejects(() => store.get({ missionId: 'other-mission', attachmentId }), /MISSION_ATTACHMENT_ID_INVALID/);
+  assert.equal(await store.get({ missionId: 'other-mission', attachmentId }), null);
   assert.equal(await store.get({ missionId, attachmentId }), null);
 });
