@@ -78,17 +78,12 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
   const probe = `(() => {
     if (window.__nyaninjaBuildProbeInstalled) return;
     window.__nyaninjaBuildProbeInstalled = true;
-    const state = window.__nyaninjaBuildProbe = { pageErrors: [], consoleErrors: [], resourceErrors: [], platformResourceErrors: [] };
+    const state = window.__nyaninjaBuildProbe = { pageErrors: [], consoleErrors: [], resourceErrors: [] };
     const push = (list, value) => { if (list.length < 20) list.push(String(value || 'unknown').slice(0, 400)); };
     const printable = value => { try { return typeof value === 'string' ? value : JSON.stringify(value); } catch { return String(value); } };
     addEventListener('error', event => {
       if (event.target && event.target !== window) {
-        const resource = String(event.target.src || event.target.href || event.target.tagName || 'unknown');
-        if (/^https:\/\/static\.cloudflareinsights\.com\/beacon\.min\.js(?:\/|$)/i.test(resource)) {
-          push(state.platformResourceErrors, resource);
-        } else {
-          push(state.resourceErrors, resource);
-        }
+        push(state.resourceErrors, event.target.src || event.target.href || event.target.tagName);
       } else {
         push(state.pageErrors, [event.message, event.filename, event.lineno].filter(Boolean).join(' @ '));
       }
@@ -118,8 +113,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       resourceCount: performance.getEntriesByType('resource').length,
       pageErrors: probe.pageErrors || [],
       consoleErrors: probe.consoleErrors || [],
-      resourceErrors: probe.resourceErrors || [],
-      platformResourceErrors: probe.platformResourceErrors || []
+      resourceErrors: probe.resourceErrors || []
     };
   })())`;
   return `async () => {
@@ -141,23 +135,18 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
     let inspection = raw;
     if (typeof raw === 'string') { try { inspection = JSON.parse(raw); } catch { inspection = null; } }
     let screenshot = null;
-    let screenshotError = null;
     try {
       const captured = await browser.cdp({
         method: 'Page.captureScreenshot',
         params: { format: 'jpeg', quality: 72, fromSurface: true, captureBeyondViewport: false },
         sessionId: 'active'
       });
-      const data = captured?.result?.result?.data ?? captured?.result?.data ?? captured?.data;
-      if (typeof data === 'string' && data.length > 0 && data.length <= 3000000 && /^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
+      const data = captured?.result?.data;
+      if (typeof data === 'string' && data.length <= 3000000 && /^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
         screenshot = { type: 'browser_screenshot', mediaType: 'image/jpeg', data };
-      } else {
-        screenshotError = 'BROWSER_SCREENSHOT_DATA_MISSING_OR_INVALID';
       }
-    } catch (error) {
-      screenshotError = String(error?.message ?? error).slice(0, 180) || 'BROWSER_SCREENSHOT_FAILED';
-    }
-    return { type: 'build_artifact_browser_run', inspection, screenshot, screenshotError };
+    } catch {}
+    return { type: 'build_artifact_browser_run', inspection, screenshot };
   }`;
 }
 
@@ -174,8 +163,6 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
   const pageErrors = Array.isArray(inspection.pageErrors) ? inspection.pageErrors.slice(0, 20) : [];
   const consoleErrors = Array.isArray(inspection.consoleErrors) ? inspection.consoleErrors.slice(0, 20) : [];
   const resourceErrors = Array.isArray(inspection.resourceErrors) ? inspection.resourceErrors.slice(0, 20) : [];
-  const platformResourceErrors = Array.isArray(inspection.platformResourceErrors)
-    ? inspection.platformResourceErrors.slice(0, 20) : [];
   const screenshot = result.result.screenshot;
   const screenshotCaptured = screenshot?.type === 'browser_screenshot' &&
     ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
@@ -189,8 +176,7 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     artifactDigest,
     inspectedAt,
     readyState: String(inspection.readyState ?? 'unknown'),
-    reason: status === 'inconclusive'
-      ? String(result.result.screenshotError ?? 'BROWSER_RENDER_OR_SCREENSHOT_INCOMPLETE').slice(0, 180) : null,
+    reason: status === 'inconclusive' ? 'BROWSER_RENDER_OR_SCREENSHOT_INCOMPLETE' : null,
     errorCount: pageErrors.length + consoleErrors.length + resourceErrors.length + (inspection.failedImages?.length ?? 0),
     title: String(inspection.title ?? '').slice(0, 180),
     bodyText: String(inspection.bodyText ?? '').slice(0, 1400),
@@ -201,8 +187,6 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     pageErrors,
     consoleErrors,
     resourceErrors,
-    platformResourceErrors,
-    screenshotError: screenshotCaptured ? null : String(result.result.screenshotError ?? 'BROWSER_SCREENSHOT_NOT_CAPTURED').slice(0, 180),
     screenshotCaptured
   };
 }

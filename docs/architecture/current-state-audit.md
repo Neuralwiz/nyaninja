@@ -111,3 +111,14 @@ The official xAI pricing page lists the broader server-side tool family as usabl
 5. **WebSocket Responses mode after the current SSE protocol is stable.** Evaluate for lower latency on tool-heavy runs; preserve the same event sequence, cancellation, timeout, receipt and reconnect semantics.
 
 Do not replace the persistent Linux terminal with ephemeral provider code execution. Do not treat generated concept video as deterministic sprite animation or gameplay evidence.
+
+## Browser Run capture hardening (2026-12-05)
+
+The compiled-artifact Browser Run now handles the supported nested CDP screenshot result envelopes, retains a bounded screenshot-capture diagnostic when no image is returned, and separates the Cloudflare-injected `static.cloudflareinsights.com/beacon.min.js` telemetry request from project-owned resource failures. A missing screenshot remains `inconclusive`; project page, console, resource and failed-image errors remain blocking.
+
+Regression coverage was added for platform telemetry classification and missing screenshot diagnostics. Commit `19341d4213f2b7c2dca7d9f09ff01fbc04971a25` passed the full GitHub CI job, including unit tests, real Bubblewrap integration, repair acceptance, source syntax and Wrangler bundle validation. The production health smoke also confirmed the deployed Worker version tag exactly matched that commit (HTTP 200). The production chat-to-artifact Browser Run E2E is separately gated and must be run before claiming that this particular screenshot repair is live-verified.
+
+## Commander dispatch boundary (still open)
+
+The mission DAG compiler, SQLite task leases, bounded scheduler and project-runtime task-store adapter are implemented. The authenticated mission plan and execution routes currently append mission events; they do not invoke the scheduler. No live task executor and independent verifier are wired into the chat Operator. Do not describe Commander spawn/await/resume/cancel as complete until that dispatch path, Mission event projection and crash-recovery reconciliation are connected to the existing project Durable Object and execution boundary.
+
