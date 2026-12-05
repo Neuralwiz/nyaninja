@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHmac } from 'node:crypto';
+import { createHmac, createHash } from 'node:crypto';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution } from '../src/runner/worker-api.mjs';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 import { chatMessageIdempotencyKey } from '../src/runner/worker-api.mjs';
 
@@ -1850,4 +1850,28 @@ test('owner permit read and approval require the project owner key and exact act
     body: JSON.stringify({ actionDigest })
   }), permitEnv));
   assert.equal(denied.status, 403);
+});
+
+
+test('R2 binary assets are integrity-checked and serialized for isolated execution', async () => {
+  const bytes = new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const projectId = 'a'.repeat(32);
+  const asset = { assetId: 'hero', path: 'public/assets/hero.png', objectKey: 'projects/test/hero', sha256, size: bytes.byteLength };
+  const coordinator = { async listProjectAssets(input) { assert.equal(input.projectId, projectId); return [asset]; } };
+  const bucket = { async get(key) {
+    assert.equal(key, asset.objectKey);
+    return { size: bytes.byteLength, customMetadata: { sha256, projectId }, async arrayBuffer() { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); } };
+  }};
+  const result = await loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId);
+  assert.deepEqual(result, [{ path: asset.path, sha256, contentBase64: Buffer.from(bytes).toString('base64') }]);
+});
+
+test('R2 binary asset hydration fails closed when the stored object hash does not match metadata', async () => {
+  const bytes = new Uint8Array([1,2,3,4]);
+  const projectId = 'a'.repeat(32);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const coordinator = { async listProjectAssets() { return [{ path: 'public/assets/a.png', objectKey: 'object', sha256, size: 4 }]; } };
+  const bucket = { async get() { return { size: 4, customMetadata: { sha256, projectId }, async arrayBuffer() { return new Uint8Array([4,3,2,1]).buffer; } }; } };
+  await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId), /PROJECT_BINARY_ASSET_HASH_MISMATCH/);
 });
