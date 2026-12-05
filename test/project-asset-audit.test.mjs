@@ -131,8 +131,10 @@ test('asset audit rejects duplicate frame indices in a bound animation sequence'
   assert.equal(result.items.every(item => item.status === 'invalid_animation_binding'), true);
 });
 
-test('asset audit reports no work when a project has no registered binary assets', () => {
-  assert.deepEqual(auditProjectAssetUsage({ assets: [], workspaceFiles, artifactFiles }), {
-    status: 'not_applicable', checked: 0, items: [], missingReferences: []
-  });
+test('asset audit reports missing references when a project has no registered binary assets', () => {
+  const empty=auditProjectAssetUsage({ assets: [], workspaceFiles:[{path:'src/game.js',content:'export const ready = true;'}], artifactFiles });
+  assert.equal(empty.status,'not_applicable');
+  const missing=auditProjectAssetUsage({ assets: [], workspaceFiles, artifactFiles });
+  assert.equal(missing.status,'failed');
+  assert.equal(missing.missingReferences[0].path,'public/assets/hero-main.png');
 });
