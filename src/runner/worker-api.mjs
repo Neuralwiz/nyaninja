@@ -2700,10 +2700,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
             }
             const generationNumber = ++gameAssetGenerationCalls;
-            const budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_EDIT_RESERVATION_USD);
+            let budgetReservation = null;
             emit({ type: 'workspace.asset_edit_started', assetId, path: existing.path,
-              generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
-              budgetReservationUsd: budgetReservation.amountUsd });
+              generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN });
             try {
               const object = await env.GAME_ASSETS.get(existing.objectKey);
               if (!object || object.size !== existing.size ||
@@ -2716,6 +2715,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                   createHash('sha256').update(sourceBytes).digest('hex') !== existing.sha256) {
                 throw new Error('PROJECT_ASSET_HASH_MISMATCH');
               }
+              budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_EDIT_RESERVATION_USD);
+              emit({ type: 'workspace.asset_budget_reservation_started',
+                budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
               const edited = await editXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt, sourceBytes,
                 sourceContentType: existing.contentType, aspectRatio, resolution, quality
@@ -2740,7 +2742,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 usage: edited.usage,
                 generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN } };
             } catch (error) {
-              await settleGameAssetSpend(budgetReservation, null, 'failed');
+              if (budgetReservation) await settleGameAssetSpend(budgetReservation, null, 'failed');
               emit({ type: 'workspace.asset_edit_failed', assetId,
                 code: String(error?.message ?? 'XAI_IMAGE_EDIT_FAILED').slice(0, 120) });
               throw error;
