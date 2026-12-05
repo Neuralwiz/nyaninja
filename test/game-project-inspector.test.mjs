@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { inspectGameProject } from '../src/core/game-project-inspector.mjs';
+function fixture(files){const reads=[];return{reads,readFile:async({path,maxChars})=>{reads.push(path);const content=files[path];return content===undefined?null:{path,content:content.slice(0,maxChars),sha256:'a'.repeat(64),version:1,nextOffset:content.length>maxChars?maxChars:null};}};}
+test('inspection identifies framework, entry points, scripts, assets and gameplay source signals',async()=>{
+ const files={'package.json':JSON.stringify({name:'ashen-vale',dependencies:{phaser:'^3.90.0'},scripts:{dev:'vite',build:'vite build',test:'vitest run'}}),'index.html':'<canvas id="game"></canvas><script type="module" src="/src/main.js"></script>','src/main.js':"import Phaser from 'phaser';\nnew Phaser.Game({});",'src/player.js':'function movePlayer() {}\nfunction jump() {}\nfunction attack() {}\nfunction applyDamage() {}','assets/hero.png':'metadata','assets/hero.glb':'metadata'};
+ const f=fixture(files),r=await inspectGameProject({files:Object.keys(files).map(path=>({path,sha256:'b'.repeat(64),version:2})),readFile:f.readFile});
+ assert.equal(r.project.name,'ashen-vale');assert.equal(r.project.engines[0].id,'phaser');assert.equal(r.project.engines[0].confidence,'high');
+ assert.deepEqual(r.entrypoints,['/src/main.js','index.html:canvas']);assert.deepEqual(r.gameplaySignals.filter(x=>x.status==='source_signal_found').map(x=>x.id).sort(),['combat','jump_or_traversal','movement']);
+ assert.equal(r.inventory.assetCount,2);assert.ok(f.reads.includes('src/player.js'));assert.ok(r.cautions.some(x=>x.includes('not proof')));
+});
+test('inspection bounds reads, skips generated/vendor folders and handles malformed manifests',async()=>{
+ const files={'package.json':'{bad json','node_modules/phaser/index.js':'must not read','dist/game.js':'must not read','src/game.js':'requestAnimationFrame(loop);'};
+ const f=fixture(files),r=await inspectGameProject({files:Object.keys(files).map(path=>({path})),readFile:f.readFile});
+ assert.equal(r.project.manifestStatus,'invalid_json');assert.equal(r.project.engines[0].id,'custom-canvas');
+ assert.equal(f.reads.includes('node_modules/phaser/index.js'),false);assert.equal(f.reads.includes('dist/game.js'),false);
+ assert.ok(r.inventory.fileCount<Object.keys(files).length);assert.ok(r.inventory.inspectedChars<=30000);
+});
+test('inspection reports unknown engine honestly when no engine signals exist',async()=>{
+ const files={'index.html':'<main>Prototype</main>','src/app.js':'export const title = "Game";'};
+ const f=fixture(files),r=await inspectGameProject({files:Object.keys(files).map(path=>({path})),readFile:f.readFile});
+ assert.equal(r.project.engines[0].id,'unknown');assert.equal(r.project.engines[0].confidence,'low');
+});
