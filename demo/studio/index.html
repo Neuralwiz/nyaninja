@@ -1175,13 +1175,9 @@ function renderAgentActivity(assistant,payload){
    (Number.isSafeInteger(details.messageCount)?details.messageCount:0)+" meddelanden");
   if(details.memoryBackfillComplete===false)detailParts.push("äldre projekthistorik indexeras fortfarande");
  }
- if(typeof details.model==="string")detailParts.push(details.model);
- if(typeof details.toolName==="string")detailParts.push("Verktyg: "+details.toolName);
  if(typeof details.toolPurpose==="string")detailParts.push(details.toolPurpose.slice(0,180));
- if(typeof details.stage==="string")detailParts.push("Steg: "+details.stage.slice(0,48));
- if(typeof details.status==="string")detailParts.push("Status: "+details.status.slice(0,64));
- if(typeof details.browserStatus==="string")detailParts.push("Webbläsarkontroll: "+details.browserStatus.slice(0,48));
- if(typeof details.reason==="string")detailParts.push("Orsak: "+details.reason.slice(0,100));
+ if(typeof details.stage==="string"){const stages={install:"installerar beroenden",build:"bygger",test:"testar",typecheck:"typkontroll",standalone_html:"fristående HTML"};detailParts.push("Steg: "+(stages[details.stage]||"kontroll"));}
+ if(typeof details.browserStatus==="string"){const states={inspected:"inspekterad",failed:"fel upptäckta",not_run:"inte körd",inconclusive:"otillräckliga bevis"};detailParts.push("Webbläsarkontroll: "+(states[details.browserStatus]||"pågår"));}
  if(Number.isSafeInteger(details.fileCount))detailParts.push(details.fileCount+" filer berörda");
  if(Number.isSafeInteger(details.sourceMutationCount))detailParts.push(details.sourceMutationCount+" källändringar");
  if(Number.isSafeInteger(details.errorCount)&&details.errorCount>0)detailParts.push(details.errorCount+" fel");
@@ -1190,7 +1186,6 @@ function renderAgentActivity(assistant,payload){
  if(Number.isSafeInteger(details.revision))detailParts.push("Revision "+details.revision);
  if(typeof details.artifactDigest==="string"&&/^[a-f0-9]{64}$/.test(details.artifactDigest))detailParts.push("Artifact "+details.artifactDigest.slice(0,12));
  if(Number.isSafeInteger(details.exitCode))detailParts.push("Avslutningskod "+details.exitCode);
- if(typeof details.diagnostic==="string"&&details.diagnostic)detailParts.push(details.diagnostic.slice(0,240));
  if(detailParts.length){const detail=document.createElement("small");detail.className="agent-activity-detail";detail.textContent=detailParts.join(" · ");item.append(detail);}
  if(typeof details.path==="string"&&details.path.trim()){const path=document.createElement("code");path.className="agent-activity-path";path.textContent=details.path.slice(0,240);item.append(path);}
  list.append(item);
