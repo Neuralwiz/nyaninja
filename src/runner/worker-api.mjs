@@ -1931,6 +1931,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             },
           browserStatus: browserEvidence.status,
           browserEvidence,
+          assetAudit,
           browserRun,
           preview: {
             status: 'available',
@@ -1961,7 +1962,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             fileCount: output.artifactManifest.files?.length ?? 0,
             files: output.artifactManifest.files?.slice(0, 20) ?? []
           } : null,
-          browserRun: safeBrowser
+          browserRun: safeBrowser,
+          assetAudit: output?.assetAudit ?? { status: 'not_run' }
         };
         const repairGuidance = output?.repairAgent?.reviewStatus === 'pending_review'
           ? 'The integrated RepairAgent selected a candidate and recorded its Change Capsule and Repair Episode in the project run journal. This is pending owner review only: do not apply it with workspace tools, do not claim the workspace is repaired, and present its hypothesis, patch and evidence.\\n'
