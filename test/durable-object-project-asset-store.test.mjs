@@ -72,3 +72,13 @@ test('rejects objects exceeding the hard byte limit before storage', async () =>
   await assert.rejects(()=>store.putAsset({assetId:'huge',kind:'prop',role:'Huge',path:'public/assets/huge.png',contentType:'image/png',bytes:huge}),/PROJECT_ASSET_SIZE_INVALID/);
   assert.equal(bucket.objects.size,0);
 });
+
+
+test('releases an old public path when an asset is moved to a new path', async () => {
+  const {store}=makeStore();
+  const first=await store.putAsset({assetId:'hero',kind:'character',role:'Hero',path:'public/assets/hero.png',contentType:'image/png',bytes:png});
+  await store.putAsset({assetId:'hero',kind:'character',role:'Hero',path:'public/assets/hero-v2.png',contentType:'image/png',bytes:new Uint8Array([...png,1]),expectedSha256:first.sha256});
+  assert.equal(await store.getAssetByPath({path:'public/assets/hero.png'}),null);
+  const next=await store.putAsset({assetId:'enemy',kind:'enemy',role:'Enemy',path:'public/assets/hero.png',contentType:'image/png',bytes:new Uint8Array([...png,2])});
+  assert.equal(next.path,'public/assets/hero.png');
+});

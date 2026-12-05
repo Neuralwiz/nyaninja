@@ -94,7 +94,7 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
       const exists = Boolean(current && !current.deleted);
       if ((exists ? current.sha256 : null) !== expectedSha256) fail('PROJECT_ASSET_CONCURRENT_MODIFICATION');
       const occupied = storage.kv.get(pathKey(path));
-      if (occupied && occupied.assetId !== assetId) fail('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
+      if (occupied && occupied.deleted !== true && occupied.assetId !== assetId) fail('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
 
       const existingObject = await bucket.head(objectKey);
       if (existingObject) {
@@ -114,7 +114,7 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
         const latestExists = Boolean(latest && !latest.deleted);
         if ((latestExists ? latest.sha256 : null) !== expectedSha256) fail('PROJECT_ASSET_CONCURRENT_MODIFICATION');
         const latestPathOwner = storage.kv.get(pathKey(path));
-        if (latestPathOwner && latestPathOwner.assetId !== assetId) fail('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
+        if (latestPathOwner && latestPathOwner.deleted !== true && latestPathOwner.assetId !== assetId) fail('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
         const meta = storage.kv.get(metaKey) ?? { revision: 0, assetCount: 0, totalBytes: 0 };
         const priorSize = latestExists ? latest.size : 0;
         if (!latestExists && meta.assetCount >= MAX_ASSETS) fail('PROJECT_ASSET_COUNT_LIMIT');
