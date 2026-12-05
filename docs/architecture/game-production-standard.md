@@ -73,3 +73,8 @@ The current per-execution hydration ceiling is 8 MiB across at most 100 binary a
 ### Workers Builds release gate
 
 The production Worker is connected to Cloudflare Workers Builds on the repository's `main` branch. The build command installs the pinned Wrangler major, runs the complete `npm test` suite, then runs `node --check` over every `.mjs` file under `src/`, `scripts/` and `test/`. Only after those commands pass does the deploy command publish with the commit SHA as the Worker version tag. Pull-request previews are disabled to keep production releases on the single mainline. This gate does not install Bubblewrap or replace the separate required production sandbox proof; it is a unit-test, syntax and deploy gate, not a claim that every live integration was exercised.
+
+
+### Grok Imagine raster generation
+
+When the Worker has both `XAI_API_KEY` and the private `GAME_ASSETS` R2 binding, the game tool registry exposes `game_asset_generate`. It calls xAI's `POST /v1/images/generations` with `grok-imagine-image-2.0`, requests one base64 result, validates the actual image signature and size, then stores it through the existing project asset store with a stable ID and CAS hash. Defaults are 1K and medium quality; the tool never batches images and reports provider usage when returned. It generates still raster images only—not sprite animation, audio or 3D models. See the [xAI image generation guide](https://docs.grok.com/developers/model-capabilities/images/generation) for the current model parameters.
