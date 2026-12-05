@@ -2847,6 +2847,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 bytes: edited.bytes, expectedSha256: createVariant ? null : expectedSha256
               });
               emit({ type: 'workspace.asset_edit_completed', assetId: targetId, sourceAssetId: assetId, path: result.path,
+                gameObjectId: existing.binding?.gameObjectId ?? null, animationState: existing.binding?.animationState ?? null,
+                sequenceId: existing.binding?.sequenceId ?? null, frameIndex: existing.binding?.frameIndex ?? null,
                 sha256: result.sha256, version: result.version, usage: edited.usage,
                 generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN });
               return { ...result, sourceAssetId: assetId, model: edited.model, revisedPrompt: edited.revisedPrompt,
@@ -2895,7 +2897,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const result = await projectCoordinator.putProjectAsset({
             projectId, assetId, kind, role, path, binding, contentType, bytes: new Uint8Array(bytes), expectedSha256
           });
-          emit({ type: 'workspace.asset_upload_completed', assetId, path, sha256: result.sha256, version: result.version });
+          emit({ type: 'workspace.asset_upload_completed', assetId, path, gameObjectId: binding.gameObjectId,
+            animationState: binding.animationState ?? null, sequenceId: binding.sequenceId ?? null,
+            frameIndex: binding.frameIndex ?? null, sha256: result.sha256, version: result.version });
           return result;
         }
       });
