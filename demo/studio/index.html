@@ -924,7 +924,10 @@ function renderAgentActivity(assistant,payload){
  const list=assistant?._activityList;if(!list||!payload||typeof payload.label!=="string")return;
  const label=payload.label.slice(0,220),kind=String(payload.kind||"activity").slice(0,80);
  if(assistant._activityFeed)assistant._activityFeed.dataset.state="active";
- if(kind==="model_waiting"||kind==="agent.model_waiting")return;
+ if(kind==="model_waiting"||kind==="agent.model_waiting"){
+  if(assistant._activitySummary){assistant._activitySummary.textContent="TÄNKER · INVÄNTAR MODELLSVAR";assistant._activitySummary.title="Modellsvaret har ännu inte kommit. Inga verktygsåtgärder rapporteras som startade.";}
+  return;
+ }
  const modelStarted=kind==="model_started"||kind==="agent.model_started";
  const modelKinds=new Set(["model_progress","model_output_progress","model_completed","model_retry","model_failed","agent.model_progress","agent.model_output_progress","agent.model_completed","agent.model_retry","agent.model_failed"]);
  if(modelStarted)assistant._activeModelActivity=null;
