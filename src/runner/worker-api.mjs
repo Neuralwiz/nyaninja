@@ -1019,6 +1019,8 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'agent.cancelled', 'agent.run_budget_exhausted',
   'workspace.snapshot_started', 'workspace.snapshot_ready', 'workspace.snapshot_unknown',
   'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
+  'workspace.asset_generation_started', 'workspace.asset_generation_completed', 'workspace.asset_generation_failed',
+  'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
   'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
@@ -1052,7 +1054,7 @@ function chatAgentActivityFromEvent(event) {
     ? stageCandidate : null;
   const details = {};
   const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
-    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted'];
+    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'generationNumber', 'generationLimit'];
   for (const key of numericFields) if (Number.isSafeInteger(event[key])) details[key] = event[key];
   if (toolName) details.toolName = toolName;
   if (safeToolNames.length) details.toolNames = safeToolNames;
@@ -1114,6 +1116,12 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.write_started': label = 'Skriver projektfil'; break;
     case 'workspace.write_completed': label = 'Projektfil sparad'; tone = 'success'; break;
     case 'workspace.append_started': label = 'Uppdaterar projektfil'; break;
+    case 'workspace.asset_generation_started': label = 'Skapar ny spelgrafik'; break;
+    case 'workspace.asset_generation_completed': label = 'Ny spelgrafik sparad som versionshanterad asset'; tone = 'success'; break;
+    case 'workspace.asset_generation_failed': label = 'Bildgenereringen misslyckades'; tone = 'error'; break;
+    case 'workspace.asset_edit_started': label = 'Bearbetar befintlig spelgrafik med visuell referens'; break;
+    case 'workspace.asset_edit_completed': label = 'Referensbaserad grafikvariant sparad · tidigare version bevarad'; tone = 'success'; break;
+    case 'workspace.asset_edit_failed': label = 'Bearbetning av spelgrafik misslyckades'; tone = 'error'; break;
     case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;
     case 'execution.terminal_started': label = 'Kör kommando i isolerad Linux-miljö'; break;
     case 'execution.terminal_output':
