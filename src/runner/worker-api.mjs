@@ -1031,6 +1031,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.artifact_preview_completed', 'build.project_build_completed',
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
   'gameplay.probe_started', 'gameplay.probe_completed',
+  'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
   'project.memory_loaded', 'project.memory_unavailable'
 ]);
 
@@ -1056,7 +1057,7 @@ function chatAgentActivityFromEvent(event) {
     ? stageCandidate : null;
   const details = {};
   const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
-    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'generationNumber', 'generationLimit'];
+    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'generationNumber', 'generationLimit', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics'];
   for (const key of ['budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd']) {
     if (typeof event[key] === 'number' && Number.isFinite(event[key]) && event[key] >= 0) details[key] = Math.round(event[key] * 1e6) / 1e6;
   }
@@ -1066,6 +1067,10 @@ function chatAgentActivityFromEvent(event) {
   if (safeToolNames.length) details.toolNames = safeToolNames;
   if (toolPurpose) details.toolPurpose = toolPurpose;
   if (typeof event.path === 'string' && isProjectWorkspacePath(event.path)) details.path = event.path.slice(0, 240);
+  for (const key of ['assetId','gameObjectId','animationState','sequenceId']) {
+    const value = safeChatActivityText(event[key], 64);
+    if (value) details[key] = value;
+  }
   const provider = safeChatActivityText(event.provider, 48);
   const model = safeChatActivityText(event.model, 80);
   const status = safeChatActivityText(event.status, 64);
@@ -1181,9 +1186,23 @@ function chatAgentActivityFromEvent(event) {
     case 'build.browser_completed': label = 'Browser Run-inspektionen av kompilerad artifact avslutad'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
     case 'gameplay.probe_started': label = 'Testar spelets kontroller i den byggda artifacten'; break;
     case 'gameplay.probe_completed':
-      label = event.status === 'failed' ? 'Gameplay-proben hittade runtime-fel' : event.status === 'observed' ? 'Gameplay-input utförd · jämför före/efter-bilder' : 'Gameplay-proben kunde inte köras';
-      tone = event.status === 'failed' ? 'error' : 'warning';
+      label = event.status === 'passed' ? 'Gameplay-kontrakt verifierad · ' + String(event.passedMechanics ?? 0) + ' mekaniker'
+        : event.status === 'failed' ? 'Gameplay-verifieringen hittade ett mekanikfel'
+        : 'Gameplay-verifieringen saknar tillräcklig telemetri';
+      tone = event.status === 'passed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
+    case 'repair.context_ready': label = 'Reparationsunderlag kopplat till samma uppdrag'; break;
+    case 'repair.action_decided':
+      label = event.action === 'chat_agent_repair' ? 'Startar verifierad reparationsloop' : 'Reparationsloop spärrad · granskar evidenskrav';
+      tone = event.action === 'chat_agent_repair' ? 'warning' : 'error';
+      break;
+    case 'repair.agent_started': label = 'RepairAgent analyserar fel mot fryst testsvit'; break;
+    case 'repair.agent_completed':
+      label = event.reviewStatus === 'pending_review' ? 'Reparationskandidat journalförd för ägargranskning' : 'RepairAgent avslutade utan godkänd kandidat';
+      tone = event.reviewStatus === 'pending_review' ? 'success' : 'warning';
+      break;
+    case 'repair.agent_failed': label = 'RepairAgent misslyckades'; tone = 'error'; break;
+    case 'repair.agent_skipped': label = 'RepairAgent kunde inte starta med tillgänglig evidens'; tone = 'warning'; break;
   }
   return { activityType: type, label: label.slice(0, 220), tone, details };
 }
@@ -1203,7 +1222,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
         'reason', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
-        'canvasCount', 'artifactDigest', 'browserStatus', 'elapsedMs']) {
+        'canvasCount', 'artifactDigest', 'browserStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
         const value = item.details?.[key];
         if (typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value)) {
           details[key] = typeof value === 'string' ? value.slice(0, key === 'toolPurpose' ? 180 : 120) : value;
@@ -2138,7 +2157,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           browserRun = { status: "error", error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? "")) ? String(error.message) : "GAMEPLAY_BROWSER_PROBE_FAILED" };
         }
         const observation = summarizeArtifactGameplayProbe(browserRun, activeGameArtifact.artifactDigest, Date.now(), mechanics);
-        emit({ type: "gameplay.probe_completed", status: observation.status, verification: observation.verification, artifactDigest: observation.artifactDigest, actionsExecuted: observation.actionsExecuted ?? 0, visualFrameChanged: observation.visualFrameChanged === true, reason: observation.reason ?? null });
+        emit({ type: "gameplay.probe_completed", status: observation.status, verification: observation.verification, artifactDigest: observation.artifactDigest, actionsExecuted: observation.actionsExecuted ?? 0, visualFrameChanged: observation.visualFrameChanged === true, passedMechanics: observation.gameplayContract?.passed ?? 0, failedMechanics: observation.gameplayContract?.failed ?? 0, notRunMechanics: observation.gameplayContract?.notRun ?? mechanics.length, reason: observation.reason ?? null });
         let repairDecision = { action:'none', reason:'GAMEPLAY_NOT_FAILED' };
         let repairAgent = { status:'not_run', reason:'GAMEPLAY_NOT_FAILED', reviewStatus:'not_available' };
         if (observation.status === 'failed') {
@@ -2840,7 +2859,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
       registry.register({
         name: 'game_asset_upload',
-        description: 'Upload a real binary game asset to the project’s private Cloudflare R2 asset store. Accepts PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2. Requires exact MIME magic bytes, a safe public/assets path and CAS expectedSha256 (null only for a new ID). Subsequent terminal_exec and project_build executions automatically hydrate indexed binary assets into the isolated Linux workspace under public/assets/. This upload stores and versions the asset; it does not generate artwork or prove that the game references it in build output.',
+        description: 'Upload a real binary game asset to the project’s private Cloudflare R2 asset store. Every upload must include binding.gameObjectId and animation frames must also include animationState, sequenceId and frameIndex. Accepts PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2. Requires exact MIME magic bytes, a safe public/assets path and CAS expectedSha256 (null only for a new ID). Subsequent terminal_exec and project_build executions automatically hydrate indexed binary assets into the isolated Linux workspace under public/assets/. This upload stores and versions the asset; it does not generate artwork or prove that the game references it in build output.',
         risk: 'write', version: '1.0.0',
         capabilities: ["workspace.write"], effects: ["workspace.write"],
         inputSchema: {
@@ -2849,15 +2868,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             assetId: { type: 'string', minLength: 2, maxLength: 64 },
             kind: { type: 'string', enum: ['character','enemy','environment','tileset','prop','vfx','ui','portrait','icon','background','audio','model','font','video'] },
             role: { type: 'string', minLength: 1, maxLength: 180 },
+            binding: { type: 'object', properties: { gameObjectId: { type: 'string', minLength: 2, maxLength: 64 }, animationState: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' }, sequenceId: { type: 'string', minLength: 2, maxLength: 64 }, frameIndex: { type: 'integer', minimum: 0, maximum: 63 } }, required: ['gameObjectId'], additionalProperties: false },
             path: { type: 'string', minLength: 1, maxLength: 220 },
             contentType: { type: 'string', enum: ['image/png','image/jpeg','image/webp','image/avif','model/gltf-binary','audio/mpeg','audio/ogg','audio/wav','video/mp4','font/woff2'] },
             contentBase64: { type: 'string', minLength: 1, maxLength: 11200000 },
             expectedSha256: { type: ['string','null'] }
           },
-          required: ['assetId','kind','role','path','contentType','contentBase64','expectedSha256'],
+          required: ['assetId','kind','role','binding','path','contentType','contentBase64','expectedSha256'],
           additionalProperties: false
         },
-        execute: async ({ assetId, kind, role, path, contentType, contentBase64, expectedSha256 }) => {
+        execute: async ({ assetId, kind, role, binding, path, contentType, contentBase64, expectedSha256 }) => {
           const textFiles = await projectCoordinator.listWorkspaceFiles();
           if (Array.isArray(textFiles) && textFiles.some(file => file?.path === path)) {
             throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
@@ -2869,7 +2889,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const bytes = decoded.bytes;
           emit({ type: 'workspace.asset_upload_started', assetId, path, size: bytes.byteLength });
           const result = await projectCoordinator.putProjectAsset({
-            projectId, assetId, kind, role, path, contentType, bytes: new Uint8Array(bytes), expectedSha256
+            projectId, assetId, kind, role, path, binding, contentType, bytes: new Uint8Array(bytes), expectedSha256
           });
           emit({ type: 'workspace.asset_upload_completed', assetId, path, sha256: result.sha256, version: result.version });
           return result;
