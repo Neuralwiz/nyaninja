@@ -76,7 +76,8 @@ test('Cloudflare executor supports frozen project-test evaluation without claimi
   assert.equal(result.status, 'completed');
   assert.equal(result.testsPassed, true);
   assert.equal(result.sandbox.verificationMode, 'pinned-project-test-suite');
-  assert.equal(result.sandbox.holdoutPassed, null);
+  assert.equal(Object.hasOwn(result.sandbox, 'holdoutPassed'), false);
+  assert.equal(Object.hasOwn(result.sandbox, 'holdoutTotal'), false);
   assert.equal(result.sandbox.testSuite.passed, true);
 });
 

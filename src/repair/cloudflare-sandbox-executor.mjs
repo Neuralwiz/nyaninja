@@ -172,9 +172,13 @@ export function createCloudflareRepairExecutor({
           : !projectTestsPassed ? 'PROJECT_TEST_SUITE_FAILED' : null,
         sandbox: {
           ...execution.sandbox,
-          verificationMode: projectTestsMode ? 'pinned-project-test-suite' : 'hidden-holdout',
-          holdoutPassed: projectTestsMode ? null : (holdoutComplete ? verification.passedCases : null),
-          holdoutTotal: projectTestsMode ? null : (holdoutComplete ? verification.totalCases : null),
+          ...(projectTestsMode
+            ? { verificationMode: 'pinned-project-test-suite' }
+            : {
+                verificationMode: 'hidden-holdout',
+                holdoutPassed: holdoutComplete ? verification.passedCases : null,
+                holdoutTotal: holdoutComplete ? verification.totalCases : null
+              }),
           holdoutFailures: verification.failures ?? []
         }
       };
