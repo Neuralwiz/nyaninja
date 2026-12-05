@@ -109,3 +109,12 @@ test('deterministic permit creation is idempotent across retries', async () => {
     permitId, now: 2000
   }), /OWNER_PERMIT_ID_COLLISION/);
 });
+
+test('permit approval is scoped to the exact mission as well as the project owner', async () => {
+  const store = createDurableObjectOwnerPermitStore({ storage: mockStorage() });
+  const permit = await store.create({ ...identity, action, now: 1000 });
+  await assert.rejects(() => store.approve({
+    ...identity, missionId: 'different-mission', permitId: permit.permitId,
+    actionDigest: permit.actionDigest, approvedBy: 'project-owner', now: 2000
+  }), /OWNER_PERMIT_OWNER_MISMATCH/);
+});
