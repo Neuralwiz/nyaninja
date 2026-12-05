@@ -1712,6 +1712,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'build.plan_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
+        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
+        const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
+        emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
         const result = await runNinjaBuildPlan({
           files: snapshot.files,
           includeTests,
@@ -1721,7 +1724,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             command,
             cwd: '/workspace',
             timeoutSeconds: 300
-          }, snapshot, await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId))
+          }, snapshot, binaryAssets)
         });
         emit({
           type: 'build.plan_completed',
