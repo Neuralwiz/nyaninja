@@ -8,7 +8,7 @@ import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 const profile = [{ id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' }];
 const bindings = [{
   capabilityId: 'research', capabilityVersion: '1',
-  toolName: 'read_probe', toolVersion: '1.0.0', permissions: ['web.read']
+  toolName: 'read_probe', toolVersion: '1.0.0', permissions: ['web.read'], toolCapabilities: ['web.read']
 }];
 const makePlan = (context = { toolArguments: { query: 'status' } }, extra = {}) => compileMissionPlan({
   plan: {
@@ -25,11 +25,11 @@ const makePlan = (context = { toolArguments: { query: 'status' } }, extra = {}) 
 });
 const allow = async () => ({ allowed: true, approved: true });
 const verify = async ({ resultDigest }) => ({ status: 'passed', resultDigest, verifier: 'independent-test-verifier' });
-function registry({ risk = 'read', approvalPolicy = 'never', execute = async ({ query }) => ({ answer: query }) } = {}) {
+function registry({ risk = 'read', approvalPolicy = 'never', capabilities = ['web.read'], execute = async ({ query }) => ({ answer: query }) } = {}) {
   const value = new ToolRegistry();
   value.register({
     name: 'read_probe', version: '1.0.0', description: 'Test read capability',
-    risk, approvalPolicy, capabilities: ['web.read'], effects: ['network.read'],
+    risk, approvalPolicy, capabilities, effects: ['network.read'],
     inputSchema: {
       type: 'object',
       properties: { query: { type: 'string', minLength: 2, maxLength: 40 } },
@@ -96,6 +96,15 @@ test('dispatcher refuses a tool version or risk that differs from trusted capabi
   });
   assert.equal(stale.status, 'blocked');
   assert.equal(stale.reason, 'MISSION_BOUND_TOOL_VERSION_MISMATCH');
+});
+
+test('dispatcher verifies the registered tool actually exposes the bound capability', async () => {
+  const result = await runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: registry({ capabilities: ['web.fetch'] }),
+    missionToolBindings: bindings
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
 });
 
 test('always-approval tools cannot run without an explicit approval decision', async () => {
