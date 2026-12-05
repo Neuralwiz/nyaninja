@@ -19,13 +19,25 @@ test("Studio has one explicit responsive layout normalization contract", () => {
   assert.match(html, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
-test("Studio uses a compact accessible icon rail instead of a text sidebar", () => {
-  assert.match(html, /id="studioRail" aria-label="Studio navigation"/);
+test("Studio navigation lives in an accessible top header with a dismissible side menu", () => {
+  assert.match(html, /id="studioHeader"/);
+  assert.match(html, /id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail"/);
+  assert.match(html, /id="studioRail" aria-label="Studio navigation" hidden/);
+  assert.match(html, /id="studioMenuBackdrop"/);
+  assert.match(html, /id="headerOperatorState"/);
+  assert.match(html, /id="missionLibraryToggle"/);
+  assert.match(html, /id="newMissionButton"/);
+  assert.match(html, /function setStudioMenu/);
   for (const room of ["game", "code", "reality", "world"]) {
     assert.match(html, new RegExp('data-room="' + room + '"'));
   }
   assert.match(html, /aria-current="page"/);
   assert.match(html, /\.studio-rail button:focus-visible/);
+  assert.match(html, /\.studio-header\{/);
+  assert.match(html, /\.studio-menu-backdrop/);
+  assert.match(html, /\.operator\{top:62px;bottom:0/);
+  assert.match(html, /\.chat-log\{flex:1 1 auto;min-height:0;max-height:none!important/);
+  assert.match(html, /\.studio:has\(#chatLog.active\) \.identity/);
 });
 
 test("Chat exposes a live engineering activity timeline backed by streamed activity events", () => {
