@@ -2355,6 +2355,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           additionalProperties: false
         },
         execute: async ({ assetId, kind, role, path, contentType, contentBase64, expectedSha256 }) => {
+          const textFiles = await projectCoordinator.listWorkspaceFiles();
+          if (Array.isArray(textFiles) && textFiles.some(file => file?.path === path)) {
+            throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
+          }
           if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(contentBase64)) throw new Error('PROJECT_ASSET_BASE64_INVALID');
           const bytes = Buffer.from(contentBase64, 'base64');
           if (!bytes.length || bytes.byteLength > 8 * 1024 * 1024 || bytes.toString('base64') !== contentBase64) {
