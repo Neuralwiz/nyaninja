@@ -33,6 +33,8 @@ const stub = {
   async appendMissionEvent(command) { calls.push(['appendMissionEvent', command]); return { created: true, event: { seq: 1 }, mission: { missionId: command.missionId, state: 'accepted' } }; },
   async getMission(query) { calls.push(['getMission', query]); return { missionId: query.missionId, state: 'accepted' }; },
   async listMissionEvents(query) { calls.push(['listMissionEvents', query]); return [{ seq: 1 }]; },
+  async putMissionAttachment(input) { calls.push(['putMissionAttachment', input]); return { attachmentId: input.attachmentId }; },
+  async getMissionAttachment(input) { calls.push(['getMissionAttachment', input]); return null; },
   async listWorkspaceFiles() { calls.push(['listWorkspaceFiles']); return [{ path: 'index.html', sha256: 'a'.repeat(64), version: 1 }]; },
   async readWorkspaceFile(input) { calls.push(['readWorkspaceFile', input]); return { path: input.path, sha256: 'a'.repeat(64), content: '<main>game</main>', version: 1 }; },
   async writeWorkspaceFile(input) { calls.push(['writeWorkspaceFile', input]); return { path: input.path, sha256: 'b'.repeat(64), version: 1, created: true }; },
