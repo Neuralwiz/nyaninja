@@ -1322,7 +1322,7 @@ async function loadGameLibrary(){
   if(!response.ok)throw new Error("GAME_LIBRARY_REQUEST_FAILED");
   const payload=await response.json();
   if(payload?.ok!==true||!Array.isArray(payload.games))throw new Error("GAME_LIBRARY_RESPONSE_INVALID");
-  gameLibraryItems=payload.games.filter(game=>game&&game.playable===true&&Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html");
+  gameLibraryItems=payload.games.filter(game=>game&&game.launchable===true&&Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html");
   $("#gameLibraryStatus").textContent=gameLibraryItems.length
    ?gameLibraryItems.length+" STARTBART SPEL · AKTUELL PROJEKTVERSION"
    :"INGA STARTBARA SPEL I ARBETSYTAN";
