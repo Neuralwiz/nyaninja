@@ -30,7 +30,7 @@ test("repair sandbox boundary probe requires host isolation, read-only workspace
   assert.match(agent, /workspaceReadOnly === true/);
   assert.match(agent, /networkBlocked === true/);
   assert.match(agent, /probeIsolation\(\)/);
-  assert.doesNotMatch(agent, /async evaluateCandidate\(/);
+  assert.match(agent, /async evaluateCandidate\(/);\n  assert.match(agent, /--unshare-net/);\n  assert.match(agent, /--ro-bind", workspaceRoot, "\/workspace"/);\n  assert.match(agent, /--cpu=10/);\n  assert.match(agent, /--nproc=64/);\n  assert.match(agent, /REPAIR_SANDBOX_BASELINE_DIGEST_MISMATCH/);\n  assert.match(agent, /REPAIR_SANDBOX_CANDIDATE_MANIFEST_MISMATCH/);\n  assert.match(agent, /CANDIDATE_RUNNER_SOURCE/);\n  assert.doesNotMatch(agent, /async evaluateCandidate\(\{[^}]*command/);
 });
 
 test("container image includes Bubblewrap for the isolated namespace probe", () => {
