@@ -1,0 +1,36 @@
+import { RunJournal } from '../core/journal.mjs';
+import { createNyaNinjaRuntime } from '../core/runtime.mjs';
+import { createRemoteDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
+import { createRemoteDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
+import { createRemoteDurableObjectMissionTaskStore } from '../core/mission-task-scheduler.mjs';
+
+/**
+ * Compose a project runtime over its RepairCoordinator's SQLite journal.
+ * Hydration is mandatory before the runtime can append, preventing a restart
+ * from resetting the hash-chain tip to GENESIS.
+ */
+export async function createProjectNyaNinjaRuntime({
+  runId,
+  coordinator,
+  ...runtimeOptions
+} = {}) {
+  if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
+  const store = createRemoteDurableObjectJournalStore({ coordinator });
+  const idempotency = createRemoteDurableObjectAgentIdempotencyStore({ coordinator });
+  const missionTaskStore = ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask'].every(method => typeof coordinator?.[method] === 'function')
+    ? createRemoteDurableObjectMissionTaskStore({ coordinator })
+    : null;
+  const journal = new RunJournal({
+    runId,
+    store,
+    now: runtimeOptions.now ?? (() => new Date())
+  });
+  await journal.hydrate();
+  return createNyaNinjaRuntime({
+    ...runtimeOptions,
+    runId,
+    journal,
+    idempotency,
+    missionTaskStore
+  });
+}

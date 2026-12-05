@@ -1,0 +1,292 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
+import { reduceMission, isMissionTerminal } from '../src/core/mission-state.mjs';
+
+let clock = 0;
+const time = () => new Date(Date.UTC(2026, 0, 1, 0, 0, clock++)).toISOString();
+function event(current, type, payload = {}) {
+  return {
+    schema: 'nyaninja/mission-event/v1',
+    eventId: 'event-' + (current?.missionId || 'mission-1') + '-' + ((current?.lastSeq || 0) + 1),
+    actor: { kind: 'operator', id: 'operator-test' },
+    correlationId: 'correlation-' + (current?.missionId || 'mission-1'),
+    causationId: null,
+    idempotencyKey: null,
+    missionId: current?.missionId || 'mission-1',
+    projectId: current?.projectId || 'project-1',
+    type,
+    seq: (current?.lastSeq || 0) + 1,
+    expectedVersion: current?.version || 0,
+    occurredAt: time(),
+    payload
+  };
+}
+function start() {
+  return reduceMission(null, event(null, 'mission.accepted', { goal: 'Build a website' }));
+}
+function compiledPlanFor(missionId = 'mission-1', projectId = 'project-1') {
+  const tasks = [{ id: 'research' }];
+  const canonicalPlan = {
+    schema: 'nyaninja/mission-plan/v1',
+    missionId,
+    projectId,
+    maxParallelism: 1,
+    tasks
+  };
+  return {
+    ...canonicalPlan,
+    topologicalOrder: ['research'],
+    planDigest: createHash('sha256').update(canonicalJson(canonicalPlan)).digest('hex')
+  };
+}
+function apply(current, type, payload = {}) {
+  if (type === 'mission.plan_committed' && !payload.compiledPlan) {
+    const compiledPlan = compiledPlanFor(current.missionId, current.projectId);
+    payload = {
+      compiledPlan,
+      planDigest: compiledPlan.planDigest,
+      capabilityProfileDigest: 'a'.repeat(64)
+    };
+  }
+  if (type === 'mission.execution_started' && !payload.planDigest) {
+    payload = { planDigest: current.planDigest };
+  }
+  return reduceMission(current, event(current, type, payload));
+}
+function planned() {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  return apply(m, 'mission.plan_committed');
+}
+
+test('mission lifecycle advances only through valid states', () => {
+  let m = planned();
+  assert.equal(m.state, 'planned');
+  m = apply(m, 'mission.execution_started');
+  m = apply(m, 'mission.verification_started');
+  m = apply(m, 'mission.completed');
+  assert.equal(m.state, 'completed');
+  assert.equal(isMissionTerminal(m.state), true);
+  assert.throws(() => apply(m, 'mission.message_received', { message: 'hello' }), /MISSION_TERMINAL/);
+});
+
+test('chat messages append without interrupting an executing mission', () => {
+  let m = apply(planned(), 'mission.execution_started');
+  const before = m.state;
+  m = apply(m, 'mission.message_received', { message: 'What is happening?' });
+  assert.equal(m.state, before);
+  assert.equal(m.messageCount, 1);
+  assert.equal(m.version, 5);
+});
+
+test('assistant responses are durable mission events without completing the mission', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.message_received', { message: 'Add a boss fight.' });
+  m = apply(m, 'mission.assistant_response', {
+    message: 'I will first define the boss encounter and its attack phases.',
+    runId: 'chat-run-1',
+    status: 'completed'
+  });
+  assert.equal(m.state, 'understanding');
+  assert.equal(m.messageCount, 1);
+  assert.equal(m.responseCount, 1);
+  assert.equal(m.lastEventType, 'mission.assistant_response');
+});
+
+test('assistant response event rejects missing run identity or unsupported status', () => {
+  const m = apply(start(), 'mission.understanding_started');
+  assert.throws(() => apply(m, 'mission.assistant_response', {
+    message: 'Response without run identity',
+    status: 'completed'
+  }), /MISSION_PAYLOAD_RUNID_INVALID/);
+  assert.throws(() => apply(m, 'mission.assistant_response', {
+    message: 'Response with unknown outcome',
+    runId: 'chat-run-2',
+    status: 'verified'
+  }), /MISSION_RESPONSE_STATUS_INVALID/);
+});
+
+test('pause and resume preserve the prior mission state', () => {
+  let m = apply(planned(), 'mission.execution_started');
+  m = apply(m, 'mission.pause_requested');
+  assert.equal(m.state, 'paused');
+  m = apply(m, 'mission.resume_requested');
+  assert.equal(m.state, 'executing');
+});
+
+test('approval grant resumes only after a permit reference is supplied', () => {
+  let m = apply(planned(), 'mission.approval_required', { reason: 'Production publish' });
+  assert.equal(m.state, 'waiting_for_approval');
+  assert.throws(() => apply(m, 'mission.approval_granted', {}), /PERMITID/);
+  m = apply(m, 'mission.approval_granted', { permitId: 'permit-123' });
+  assert.equal(m.state, 'planned');
+});
+
+test('approval denial pauses and does not resume the protected action', () => {
+  let m = apply(planned(), 'mission.approval_required', { reason: 'Production publish' });
+  m = apply(m, 'mission.approval_denied', { reason: 'Owner denied' });
+  assert.equal(m.state, 'paused');
+  m = apply(m, 'mission.resume_requested');
+  assert.equal(m.state, 'planned');
+});
+
+test('optimistic version and sequence checks reject stale concurrent events', () => {
+  const m = start();
+  const stale = { ...event(m, 'mission.understanding_started'), expectedVersion: 0 };
+  assert.throws(() => reduceMission(m, stale), /MISSION_VERSION_CONFLICT/);
+  const gap = { ...event(m, 'mission.understanding_started'), seq: 4 };
+  assert.throws(() => reduceMission(m, gap), /MISSION_SEQUENCE_CONFLICT/);
+});
+
+test('ambiguous execution enters reconciliation rather than blind replay', () => {
+  let m = apply(planned(), 'mission.execution_started');
+  m = apply(m, 'mission.reconciliation_required', { reason: 'Worker lost after tool start' });
+  assert.equal(m.state, 'needs_reconciliation');
+  m = apply(m, 'mission.reconciled', { resolvedState: 'paused' });
+  assert.equal(m.state, 'paused');
+});
+
+test('mission cannot be created without its accepted event', () => {
+  assert.throws(() => reduceMission(null, event(null, 'mission.execution_started')), /MISSION_MUST_START_WITH_ACCEPTED/);
+});
+
+test('waiting for input resumes only after an explicit satisfaction event', () => {
+  let m = apply(planned(), 'mission.input_required', { reason: 'Need API credentials configured by owner' });
+  assert.equal(m.state, 'waiting_for_input');
+  m = apply(m, 'mission.message_received', { message: 'Here is context, but not the requested secret.' });
+  assert.equal(m.state, 'waiting_for_input');
+  m = apply(m, 'mission.input_satisfied', { messageId: 'message-7' });
+  assert.equal(m.state, 'planned');
+});
+
+test('pausing while awaiting approval cannot bypass the approval gate', () => {
+  let m = apply(planned(), 'mission.approval_required', { reason: 'External publish' });
+  m = apply(m, 'mission.pause_requested');
+  assert.equal(m.state, 'paused');
+  m = apply(m, 'mission.resume_requested');
+  assert.equal(m.state, 'waiting_for_approval');
+});
+
+test('plan commit requires a digest-bound compiled plan for this exact mission and project', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  assert.throws(() => reduceMission(m, event(m, 'mission.plan_committed', {})), /MISSION_COMPILED_PLAN_INVALID/);
+  const wrongIdentity = compiledPlanFor('another-mission', m.projectId);
+  assert.throws(() => reduceMission(m, event(m, 'mission.plan_committed', {
+    compiledPlan: wrongIdentity,
+    planDigest: wrongIdentity.planDigest,
+    capabilityProfileDigest: 'a'.repeat(64)
+  })), /MISSION_COMPILED_PLAN_INVALID/);
+  const compiledPlan = compiledPlanFor(m.missionId, m.projectId);
+  assert.throws(() => apply(m, 'mission.plan_committed', {
+    compiledPlan,
+    planDigest: 'b'.repeat(64),
+    capabilityProfileDigest: 'a'.repeat(64)
+  }), /MISSION_PLAN_DIGEST_MISMATCH/);
+  const committed = apply(m, 'mission.plan_committed', {
+    compiledPlan,
+    planDigest: compiledPlan.planDigest,
+    capabilityProfileDigest: 'a'.repeat(64)
+  });
+  assert.equal(committed.planDigest, compiledPlan.planDigest);
+  assert.equal(committed.state, 'planned');
+});
+
+test('execution cannot start without the exact committed plan digest', () => {
+  let m = planned();
+  assert.throws(() => apply(m, 'mission.execution_started', { planDigest: 'b'.repeat(64) }),
+    /MISSION_EXECUTION_PLAN_DIGEST_MISMATCH/);
+  m = apply(m, 'mission.execution_started', { planDigest: m.planDigest });
+  assert.equal(m.state, 'executing');
+});
+
+
+test('chat agent run lifecycle is recorded without pretending the mission was executed or verified', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'chat-run-42' });
+  assert.equal(m.state, 'understanding');
+  assert.equal(m.agentRunCount, 1);
+  assert.deepEqual(m.lastAgentRun, {
+    runId: 'chat-run-42', status: 'running', receiptCount: 0, receiptDigest: null
+  });
+  m = apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-42', status: 'completed_with_caveat',
+    receiptCount: 3, receiptDigest: 'a'.repeat(64)
+  });
+  assert.equal(m.state, 'understanding');
+  assert.equal(m.agentRunCount, 1);
+  assert.deepEqual(m.lastAgentRun, {
+    runId: 'chat-run-42', status: 'completed_with_caveat',
+    receiptCount: 3, receiptDigest: 'a'.repeat(64)
+  });
+});
+
+test('durable agent activity is ordered, attempt-bound and does not advance mission state', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'chat-run-44', attemptId: 'attempt-44' });
+  const stateBeforeActivity = m.state;
+  m = apply(m, 'mission.agent_activity', {
+    runId: 'chat-run-44',
+    attemptId: 'attempt-44',
+    firstActivityIndex: 1,
+    lastActivityIndex: 3,
+    items: [
+      { index: 1, activityType: 'agent.model_started', label: 'Grok analyserar nästa steg', tone: 'working', details: { step: 1 } },
+      { index: 2, activityType: 'agent.tool_started', label: 'Startar verktyg: search_web', tone: 'working', details: { toolName: 'search_web' } },
+      { index: 3, activityType: 'project.memory_loaded', label: 'Projektminne laddat · 2 tidigare sessioner · historikindex fylls fortfarande på', tone: 'warning', details: { missionCount: 2, messageCount: 5, revision: 17, fileCount: 3, memoryBackfillComplete: false } }
+    ]
+  });
+  assert.equal(m.state, stateBeforeActivity);
+  assert.equal(m.lastAgentRun.activityCount, 3);
+  assert.equal(m.version, 4);
+
+  m = apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-44', attemptId: 'attempt-44', status: 'completed',
+    receiptCount: 1, receiptDigest: 'a'.repeat(64)
+  });
+  assert.equal(m.lastAgentRun.activityCount, 3);
+  assert.equal(m.lastAgentRun.attemptId, 'attempt-44');
+});
+
+test('agent activity rejects an old attempt, sequence gaps and writes after completion', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'chat-run-45', attemptId: 'attempt-current' });
+  const batch = {
+    runId: 'chat-run-45', firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{ index: 1, activityType: 'agent.step_started', label: 'Nästa steg', tone: 'working', details: {} }]
+  };
+  assert.throws(() => apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-old' }), /MISSION_ACTIVITY_RUN_MISMATCH/);
+  assert.throws(() => apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-current', firstActivityIndex: 2, lastActivityIndex: 2 }), /MISSION_ACTIVITY_SEQUENCE_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    ...batch, attemptId: 'attempt-current',
+    items: [{ index: 1, activityType: 'execution.terminal_output', label: 'Command finished', tone: 'success', details: { stdout: 'secret terminal output' } }]
+  }), /MISSION_ACTIVITY_DETAIL_UNSUPPORTED/);
+  m = apply(m, 'mission.agent_activity', { ...batch, attemptId: 'attempt-current' });
+  m = apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-45', attemptId: 'attempt-current', status: 'completed',
+    receiptCount: 0, receiptDigest: 'b'.repeat(64)
+  });
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    ...batch, attemptId: 'attempt-current', firstActivityIndex: 2, lastActivityIndex: 2,
+    items: [{ index: 2, activityType: 'agent.step_started', label: 'Late event', tone: 'working', details: {} }]
+  }), /MISSION_ACTIVITY_RUN_MISMATCH/);
+});
+
+test('agent run completion rejects invalid receipt evidence and unrecognized status', () => {
+  const m = apply(apply(start(), 'mission.understanding_started'), 'mission.agent_run_started', { runId: 'chat-run-43' });
+  assert.throws(() => apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-43', status: 'verified', receiptCount: 0, receiptDigest: 'a'.repeat(64)
+  }), /MISSION_AGENT_RUN_STATUS_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-43', status: 'failed', receiptCount: -1, receiptDigest: 'a'.repeat(64)
+  }), /MISSION_AGENT_RUN_RECEIPT_COUNT_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_run_completed', {
+    runId: 'chat-run-43', status: 'failed', receiptCount: 0, receiptDigest: 'bad'
+  }), /MISSION_AGENT_RUN_RECEIPT_DIGEST_INVALID/);
+});

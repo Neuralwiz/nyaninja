@@ -1,0 +1,167 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { analyzeRepairFailure, FAILURE_INTELLIGENCE_SCHEMA } from '../src/repair/failure-intelligence.mjs';
+
+const patchA = 'a'.repeat(64);
+const patchB = 'b'.repeat(64);
+
+test('failure fingerprints are deterministic and ignore candidate identifiers and ordering', () => {
+  const first = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      id: 'model-preferred',
+      patchSha256: patchB,
+      files: [{ path: 'src/route.mjs' }],
+      eligible: false,
+      evaluation: {
+        status: 'failed',
+        errorCode: 'PROJECT_TEST_SUITE_FAILED',
+        sandbox: { testSuite: { passed: false, exitCode: 1, errorCode: 'ASSERTION_FAILED' } }
+      }
+    }]
+  });
+  const second = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      id: 'different-model-id',
+      patchSha256: patchA,
+      files: [{ path: 'src/route.mjs' }],
+      eligible: false,
+      evaluation: {
+        status: 'failed',
+        errorCode: 'PROJECT_TEST_SUITE_FAILED',
+        sandbox: { testSuite: { passed: false, exitCode: 1, errorCode: 'ASSERTION_FAILED' } }
+      }
+    }]
+  });
+  assert.equal(first.schema, FAILURE_INTELLIGENCE_SCHEMA);
+  assert.equal(first.fingerprint, second.fingerprint);
+  assert.deepEqual(first.families, ['project_test_regression']);
+  assert.notDeepEqual(first.candidatePatchDigests, second.candidatePatchDigests);
+  assert.equal(first.fingerprint, second.fingerprint, 'different patch artifacts with the same observed failure should share a failure fingerprint');
+});
+
+test('holdout regression produces an unconfirmed hypothesis and a falsifiable reproduction experiment', () => {
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      id: 'candidate',
+      patchSha256: patchB,
+      eligible: false,
+      evaluation: {
+        status: 'failed',
+        evaluatorTrusted: true,
+        sandbox: { holdoutPassed: 8, holdoutTotal: 10, holdoutFailures: ['route-edge-case', 'empty-input'] }
+      }
+    }]
+  });
+  assert.deepEqual(result.families, ['holdout_regression']);
+  assert.equal(result.rootCause, 'unknown');
+  assert.equal(result.confidence, 'not_estimated');
+  assert.equal(result.hypotheses[0].status, 'unconfirmed');
+  assert.equal(result.hypotheses[0].id, 'candidate_breaks_hidden_scenario');
+  assert.equal(result.nextExperiment.kind, 'holdout_failure_reproduction');
+  assert.equal(result.experimentPlan.status, 'selected');
+  assert.equal(result.experimentPlan.selected.executionStatus, 'planned_not_run');
+  assert.equal(result.experimentPlan.selected.executionReason, 'NO_TRUSTED_DIAGNOSTIC_EXECUTOR');
+  assert.match(result.nextExperiment.expectedIfTrue, /baseline passes/);
+});
+
+test('missing evaluator evidence is not misclassified as an explicit trust failure', () => {
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      id: 'candidate',
+      patchSha256: patchA,
+      evaluation: { status: 'unknown', evaluatorTrusted: null, errorCode: 'EXECUTOR_UNAVAILABLE' }
+    }]
+  });
+  assert.equal(result.families.includes('evaluator_trust'), false);
+  assert.equal(result.rootCause, 'unknown');
+  assert.equal(result.evidenceCompleteness, 'incomplete');
+});
+
+test('unclassified failures recommend evidence collection rather than inventing a root cause', () => {
+  const result = analyzeRepairFailure({ status: 'no_candidate', candidates: [] });
+  assert.deepEqual(result.families, ['insufficient_evidence']);
+  assert.equal(result.hypotheses[0].id, 'unknown_failure_cause');
+  assert.equal(result.nextExperiment.kind, 'collect_missing_evidence');
+  assert.equal(result.rootCause, 'unknown');
+});
+
+test('execution timeout and sandbox boundary failures remain distinct diagnostic families', () => {
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [
+      {
+        id: 'timeout',
+        patchSha256: patchA,
+        evaluation: { status: 'timeout', sandbox: { candidateTimedOut: true } }
+      },
+      {
+        id: 'boundary',
+        patchSha256: patchB,
+        evaluation: { status: 'failed', sandbox: { boundaryProbe: {
+          hostHidden: true, workspaceReadOnly: false, networkBlocked: true
+        } } }
+      }
+    ]
+  });
+  assert.deepEqual(result.families, ['execution_timeout', 'sandbox_boundary']);
+  assert.equal(result.hypotheses.length, 2);
+});
+
+
+test('different normalized holdout case identities produce different fingerprints', () => {
+  const analyze = caseId => analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      patchSha256: patchA,
+      evaluation: {
+        status: 'failed',
+        sandbox: { holdoutPassed: 1, holdoutTotal: 2, holdoutFailures: [{ caseId, reason: 'INVARIANT_BROKEN' }] }
+      }
+    }]
+  });
+  assert.notEqual(analyze('route-empty-input').fingerprint, analyze('route-encoded-segment').fingerprint);
+});
+
+
+test('baseline differential distinguishes candidate-specific regressions from pre-existing baseline failures', () => {
+  const candidate = [{
+    id: 'candidate',
+    patchSha256: patchA,
+    eligible: false,
+    evaluation: {
+      status: 'failed',
+      exitCode: 1,
+      testsPassed: false,
+      evaluatorTrusted: true,
+      evaluatorSha256: patchB,
+      errorCode: 'HIDDEN_HOLDOUT_FAILED',
+      sandbox: { holdoutPassed: 8, holdoutTotal: 10, holdoutFailures: [{ caseId: 'empty-input', reason: 'ASSERTION_FAILED' }] }
+    }
+  }];
+  const baseline = {
+    status: 'completed', exitCode: 0, testsPassed: true,
+    evaluatorTrusted: true, evaluatorSha256: patchB
+  };
+  const differential = analyzeRepairFailure({ status: 'no_candidate', candidates: candidate, baselineDiagnostic: baseline });
+  assert.equal(differential.baselineComparison.status, 'baseline_passes_candidate_failed');
+  assert.ok(differential.hypotheses[0].supportingSignals.includes('BASELINE_PASSES_CANDIDATE_FAILS'));
+
+  const preExisting = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: candidate,
+    baselineDiagnostic: { ...baseline, testsPassed: false, exitCode: 1 }
+  });
+  assert.equal(preExisting.baselineComparison.status, 'baseline_also_fails');
+  assert.equal(preExisting.hypotheses[0].baselineComparison.status, 'baseline_also_fails');
+
+  const unknown = analyzeRepairFailure({
+    status: 'no_candidate', candidates: candidate,
+    baselineDiagnostic: { status: 'unknown', evaluatorTrusted: false }
+  });
+  assert.equal(unknown.baselineComparison.status, 'inconclusive');
+  assert.equal(unknown.rootCause, 'unknown');
+});

@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { chatAgentPolicy } from '../src/runner/worker-api.mjs';
+
+const workerSource = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+
+test('chat agent is outcome-driven and adapts when evidence changes the best route', () => {
+  assert.match(workerSource, /infer the smallest useful plan, execute it rather than stopping at the plan/);
+  assert.match(workerSource, /observe → decide → act → inspect → adapt/);
+  assert.match(workerSource, /choose a materially different safe recovery path/);
+  assert.match(workerSource, /never claim an operation without its actual result/);
+});
+
+test('chat agent has broad bounded project autonomy with explicit approval boundaries', () => {
+  assert.match(workerSource, /Do not ask for approval for every routine local action/);
+  assert.match(workerSource, /external, irreversible, financial, account-security or production-publication boundaries/);
+  assert.match(workerSource, /Continue independently through ordinary reversible project-local steps within the available authorization/);
+});
+
+test('chat agent uses the real Linux, build, browser and web capabilities when they materially help', () => {
+  for (const phrase of [
+    'Use terminal_exec for real repository inspection',
+    'project_build automatically resolves declared npm dependencies',
+    'use browser_execute for actual website navigation',
+    'use search_web for current external facts',
+    'Use workspace_list_files and workspace_read_file before modifying an existing project'
+  ]) {
+    assert.ok(workerSource.includes(phrase), 'missing operating guidance: ' + phrase);
+  }
+});
+
+test('agent loop does not emit periodic model-wait telemetry into the durable activity journal', async () => {
+  const source = await readFile(new URL('../src/core/agent-loop.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /agent\.model_waiting/);
+  assert.doesNotMatch(source, /modelHeartbeat|setInterval/);
+});
+
+test('production chat policy has a long but bounded tool budget', () => {
+  const policy = chatAgentPolicy();
+  assert.equal(policy.maxSteps, 60);
+  assert.equal(policy.maxToolCalls, 120);
+  assert.equal(policy.maxCallsPerStep, 6);
+  assert.equal(policy.maxRunMs, 600_000);
+  assert.equal(policy.modelTimeoutMs, 180_000);
+  assert.equal(policy.toolTimeoutMs, 360_000);
+  assert.equal(policy.maxToolInputChars, 56_000);
+});

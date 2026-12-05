@@ -1,0 +1,189 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { createRunnerBridge, memoryRunnerStore } from '../src/runner/runner-bridge.mjs';
+
+const digest = value => createHash('sha256').update(value).digest('hex');
+const key = Buffer.alloc(32, 7);
+const base = () => ({
+  runId: 'run-1',
+  projectId: 'project-1',
+  missionId: 'mission-1',
+  idempotencyKey: 'repair:project-1:abc123',
+  source: { repository: 'Neuralwiz/nyaninja', commitSha: 'a'.repeat(40) },
+  task: { kind: 'source-repair', instructions: 'Repair the failing route parser.', allowedWritePaths: ['src/repair/fixtures'] },
+  evaluator: { id: 'frozen-unit-suite', sha256: digest('frozen-evaluator'), argv: ['node', '--test', 'test/repair.test.mjs'] }
+});
+const result = (job, overrides = {}) => ({
+  status: 'completed', executed: true, sourceCommitSha: job.source.commitSha,
+  evaluatorSha256: job.evaluator.sha256, workspaceSnapshotDigest: job.workspaceSnapshot?.manifestSha256 ?? null, argv: [...job.evaluator.argv], exitCode: 0,
+  startedAt: '2026-12-03T10:00:00.000Z', finishedAt: '2026-12-03T10:00:04.000Z',
+  artifactDigest: digest('candidate-artifact'), logsDigest: digest('runner-logs'), ...overrides
+});
+const bridge = (options = {}) => createRunnerBridge({
+  store: options.store ?? memoryRunnerStore(), signingKey: key,
+  now: options.now ?? (() => new Date('2026-12-03T10:00:10.000Z')),
+  leaseMs: 30_000
+});
+
+test('enqueue is idempotent and rejects a reused key with different work', async () => {
+  const runner = bridge();
+  const first = await runner.enqueue(base());
+  const duplicate = await runner.enqueue(base());
+  assert.equal(first.created, true);
+  assert.equal(duplicate.created, false);
+  assert.equal(first.job.jobId, duplicate.job.jobId);
+  await assert.rejects(() => runner.enqueue({ ...base(), task: { ...base().task, instructions: 'Different task' } }), /RUNNER_IDEMPOTENCY_CONFLICT/);
+});
+
+test('claim grants a job-scoped capability and persists only its digest', async () => {
+  const runner = bridge();
+  const { job } = await runner.enqueue(base());
+  const claimed = await runner.claimNext({ runnerId: 'ephemeral-runner-1', supportedKinds: ['source-repair'] });
+  assert.equal(claimed.job.jobId, job.jobId);
+  assert.equal(claimed.capability.scope.sourceCommitSha, job.source.commitSha);
+  assert.equal(claimed.job.lease.tokenDigest, digest(claimed.capability.token));
+  assert.equal(claimed.job.lease.tokenDigest.includes(claimed.capability.token), false);
+  assert.equal(await runner.claimNext({ runnerId: 'ephemeral-runner-2' }), null);
+});
+
+test('write scope rejects protected workflow and security paths before queueing', async () => {
+  const runner = bridge();
+  await assert.rejects(() => runner.enqueue({
+    ...base(), task: { ...base().task, allowedWritePaths: ['.github/workflows'] }
+  }), /RUNNER_WRITE_SCOPE_DENIED/);
+});
+
+test('runner snapshot access is lease-bound and result receipts bind the exact project revision', async () => {
+  const runner = bridge();
+  const workspaceSnapshot = {
+    snapshotId: 'b'.repeat(32), revision: 7, manifestSha256: digest('workspace-revision-7')
+  };
+  await runner.enqueue({ ...base(), workspaceSnapshot });
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  assert.deepEqual(claim.capability.scope.workspaceSnapshot, workspaceSnapshot);
+  assert.deepEqual(await runner.authorizeWorkspaceSnapshot({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token
+  }), workspaceSnapshot);
+  await assert.rejects(() => runner.authorizeWorkspaceSnapshot({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: 'x'.repeat(48)
+  }), /RUNNER_LEASE_DENIED/);
+  await assert.rejects(() => runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job, { workspaceSnapshotDigest: digest('wrong-workspace') })
+  }), /RUNNER_RESULT_WORKSPACE_SNAPSHOT_MISMATCH/);
+  const submitted = await runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  assert.equal(submitted.runnerReceipt.workspaceSnapshotDigest, workspaceSnapshot.manifestSha256);
+});
+
+test('lease expiry allows a bounded retry but rejects late results', async () => {
+  let clock = new Date('2026-12-03T10:00:10.000Z');
+  const runner = bridge({ now: () => clock });
+  await runner.enqueue(base());
+  const first = await runner.claimNext({ runnerId: 'runner-a' });
+  clock = new Date('2026-12-03T10:00:41.000Z');
+  await assert.rejects(() => runner.submitResult({
+    jobId: first.job.jobId, runnerId: 'runner-a', leaseToken: first.capability.token,
+    result: result(first.job)
+  }), /RUNNER_LEASE_EXPIRED/);
+  const retry = await runner.claimNext({ runnerId: 'runner-b' });
+  assert.equal(retry.job.attempt, 2);
+});
+
+test('expired jobs beyond the attempt budget are moved to reconciliation', async () => {
+  let clock = new Date('2026-12-03T10:00:10.000Z');
+  const runner = bridge({ now: () => clock });
+  await runner.enqueue(base());
+  const first = await runner.claimNext({ runnerId: 'runner-a' });
+  clock = new Date('2026-12-03T10:00:41.000Z');
+  const second = await runner.claimNext({ runnerId: 'runner-b' });
+  assert.equal(second.job.attempt, 2);
+  clock = new Date('2026-12-03T10:01:12.000Z');
+  assert.equal(await runner.claimNext({ runnerId: 'runner-c' }), null);
+  const job = await runner.getJob(first.job.jobId);
+  assert.equal(job.state, 'needs_reconciliation');
+  assert.equal(job.lease, null);
+});
+
+test('result receipt binds source, evaluator and artifact and is signed by the bridge', async () => {
+  const runner = bridge();
+  await runner.enqueue(base());
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  const updated = await runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  assert.equal(updated.state, 'result_submitted');
+  assert.equal(runner.verifyReceipt(updated.runnerReceipt), true);
+  assert.equal(runner.verifyReceipt({ ...updated.runnerReceipt, resultDigest: digest('tampered') }), false);
+  assert.equal(updated.runnerReceipt.sourceCommitSha, claim.job.source.commitSha);
+});
+
+test('runner cannot verify its own result; independent verifier must close the job', async () => {
+  const runner = bridge();
+  await runner.enqueue(base());
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  const submitted = await runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  await assert.rejects(() => runner.beginVerification({ jobId: claim.job.jobId, verifierId: 'runner-a' }), /RUNNER_VERIFIER_NOT_INDEPENDENT/);
+  await runner.beginVerification({ jobId: claim.job.jobId, verifierId: 'holdout-verifier' });
+  const completed = await runner.completeVerification({
+    jobId: claim.job.jobId, verifierId: 'holdout-verifier', status: 'passed',
+    evaluatorSha256: claim.job.evaluator.sha256, evidenceDigest: digest('independent-checks')
+  });
+  assert.equal(completed.state, 'completed');
+  assert.equal(completed.runnerReceipt.signature, submitted.runnerReceipt.signature);
+});
+
+test('verification cannot pass without an artifact or with a different evaluator', async () => {
+  const runner = bridge();
+  await runner.enqueue(base());
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  await runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job, { artifactDigest: null })
+  });
+  await runner.beginVerification({ jobId: claim.job.jobId, verifierId: 'verifier-b' });
+  await assert.rejects(() => runner.completeVerification({
+    jobId: claim.job.jobId, verifierId: 'verifier-b', status: 'passed',
+    evaluatorSha256: digest('wrong'), evidenceDigest: digest('checks')
+  }), /RUNNER_VERIFIER_EVALUATOR_MISMATCH/);
+  await assert.rejects(() => runner.completeVerification({
+    jobId: claim.job.jobId, verifierId: 'verifier-b', status: 'passed',
+    evaluatorSha256: claim.job.evaluator.sha256, evidenceDigest: digest('checks')
+  }), /RUNNER_PASS_WITHOUT_ARTIFACT/);
+});
+
+test('parallel claims use atomic compare-and-swap and never hand out the same lease', async () => {
+  const runner = bridge();
+  await runner.enqueue(base());
+  const claims = await Promise.all([
+    runner.claimNext({ runnerId: 'runner-a' }),
+    runner.claimNext({ runnerId: 'runner-b' })
+  ]);
+  assert.equal(claims.filter(Boolean).length, 1);
+});
+
+test('result must execute the exact pinned evaluator argv and completed requires exit zero', async () => {
+  const runner = bridge();
+  await runner.enqueue(base());
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  await assert.rejects(() => runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job, { argv: ['node', '-e', 'process.exit(0)'] })
+  }), /RUNNER_RESULT_ARGV_MISMATCH/);
+  await assert.rejects(() => runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job, { exitCode: 2 })
+  }), /RUNNER_COMPLETED_WITH_NONZERO_EXIT/);
+  const accepted = await runner.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  assert.equal(accepted.state, 'result_submitted');
+});

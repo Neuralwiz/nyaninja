@@ -1,0 +1,11 @@
+node_modules/
+.nyaninja/
+.nyaninja-work/
+coverage/
+artifacts/
+*.log
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*

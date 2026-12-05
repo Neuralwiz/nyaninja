@@ -1,0 +1,173 @@
+{
+  "schema": "nyaninja/game-quality-reference/v1",
+  "id": "vowrot-greybox-0b19795",
+  "purpose": "A concrete quality reference extracted from the user's existing VOWROT project. This is a benchmark and source of design lessons, not a genre template, game clone, asset pack, or universal set of mechanics.",
+  "source": {
+    "repository": "Neuralwiz/vowrot",
+    "commit": "0b19795a14debd1e4a47ce83d4ee1ee480e5807a",
+    "branch": "master",
+    "files": [
+      "VOWROT.md",
+      "CORRUPTION.md",
+      "CONFESSOR.md",
+      "assets/tokens/vowrot.tokens.json",
+      "godot/project.godot",
+      "godot/scenes/main.tscn",
+      "godot/scripts/arena.gd",
+      "godot/scripts/player.gd",
+      "godot/scripts/kneeler.gd",
+      "godot/scripts/confessor.gd",
+      "godot/scripts/hitstop.gd",
+      "godot/scripts/sfx.gd",
+      "godot/scripts/hud.gd",
+      "tools/pipeline/build_assets.py"
+    ]
+  },
+  "implementationStatus": {
+    "classification": "playable_greybox_reference",
+    "engine": "Godot 4.7",
+    "renderer": "GL Compatibility",
+    "scene": "godot/scenes/main.tscn",
+    "caveat": "The project identifies itself as a greybox milestone. Its repository contains a playable arena, combat actors, a boss implementation, HUD/corruption systems, art assets and headless harness modes, but this record does not certify the full eight-room design as complete or a release build as shipped."
+  },
+  "measuredDesignAnchors": {
+    "simulation": {
+      "targetFps": 60,
+      "physicsTicksPerSecond": 60
+    },
+    "camera": {
+      "pitchDegrees": 42,
+      "playerScreenHeightPercent": 9,
+      "finisherPunchPercent": 3
+    },
+    "combat": {
+      "inputBufferMs": 200,
+      "chainResetMs": 900,
+      "chain": [
+        {
+          "id": "hit1",
+          "windupMs": 130,
+          "activeMs": 80,
+          "recoveryMs": 220,
+          "hitstopMs": 40
+        },
+        {
+          "id": "hit2",
+          "windupMs": 110,
+          "activeMs": 90,
+          "recoveryMs": 240,
+          "hitstopMs": 50
+        },
+        {
+          "id": "sentence",
+          "windupMs": 220,
+          "activeMs": 120,
+          "recoveryMs": 420,
+          "hitstopMs": 90
+        }
+      ],
+      "dash": {
+        "totalMs": 320,
+        "iframeStartMs": 60,
+        "iframeEndMs": 240,
+        "cooldownMs": 1600
+      },
+      "burst": {
+        "windupMs": 180,
+        "hitstopMs": 120,
+        "cooldownMs": 9000
+      }
+    },
+    "visual": {
+      "palette": {
+        "baseStoneDark": "#2A2E33",
+        "baseStoneWarm": "#3D3A34",
+        "sacredLight": "#E8B266",
+        "contamination": "#7A1F3D",
+        "echoWhite": "#DCE3E0",
+        "ink": "#171A1D",
+        "parchment": "#9A8B6F"
+      },
+      "forbidden": [
+        "cyan",
+        "teal",
+        "neon green",
+        "saturated purple magic",
+        "lens flare",
+        "bloom > 0.3",
+        "glowing floor decals"
+      ],
+      "rules": [
+        "Large forms and silhouette before micro-detail",
+        "Gameplay-distance readability and clear player/enemy separation",
+        "Diegetic light sources; restrained accent colour",
+        "Camera motion is exceptional and communicates a deliberate event"
+      ]
+    },
+    "audio": {
+      "principles": [
+        "Distinct hit classes have distinct sound signatures",
+        "Telegraphs are audible before dangerous actions",
+        "A dedicated drift bus has one stable meaning",
+        "Hit and miss feedback must be perceptually different"
+      ],
+      "implementation": "Procedural WebAudio-like synthesis is not assumed; VOWROT uses Godot AudioStreamWAV recipes and a pooled AudioStreamPlayer implementation."
+    },
+    "designPrinciples": [
+      "Mechanics express the game's central fantasy, not generic genre convention",
+      "Player commitment and recovery are deliberate and measurable",
+      "Enemy attacks communicate danger through readable anticipation",
+      "Power changes carry legible consequences",
+      "Boss phases transform the meaning of previously learned player mechanics",
+      "Accessibility/readability rules are explicit and testable"
+    ]
+  },
+  "assetPipeline": {
+    "sourceArt": "assets/source/",
+    "tokens": "assets/tokens/vowrot.tokens.json",
+    "generatedRuntimeAssets": "godot/assets/",
+    "processor": "tools/pipeline/build_assets.py",
+    "observedTechniques": [
+      "alpha keying and despill",
+      "silhouette cleanup and rim separation",
+      "sprite pose extraction",
+      "ground-contact pivot alignment",
+      "layer separation for dynamic HUD fill",
+      "contrast and squint/readability measurements"
+    ],
+    "caveat": "This pipeline is a reference for deterministic asset preparation and validation, not a reusable genre-specific asset library."
+  },
+  "qualityDimensions": [
+    "gameplay responsiveness and intentional commitment",
+    "mechanic depth and coherent player fantasy",
+    "visual identity, composition, material and silhouette readability",
+    "animation anticipation, impact, recovery and state clarity",
+    "audio feedback and telegraph semantics",
+    "level/encounter composition and meaningful spatial progression",
+    "stability, performance and reproducible behavior",
+    "accessibility and fair communication of risk",
+    "originality and fidelity to the user's requested experience"
+  ],
+  "evaluationPolicy": {
+    "mode": "reference_floor_not_template",
+    "universalRule": "Every new game derives its own design contract and required evidence from the user's brief. VOWROT's concrete values are comparative anchors only; they must not be copied into unrelated genres.",
+    "minimumEvidence": [
+      "exact source and built-artifact digests",
+      "engine import/build and runtime launch result",
+      "input-to-state response measurements",
+      "representative complete gameplay loop or explicitly scoped playable slice",
+      "event-bound screenshots or frames from the actual runtime",
+      "authoritative engine-state and collision evidence where the engine exposes it",
+      "audio/animation event evidence where required by the design",
+      "independent visual critique with concrete findings",
+      "repair and retest receipts for every blocking finding"
+    ],
+    "verdictRules": [
+      "Missing execution or observations remain not_run/incomplete, never pass.",
+      "A screenshot alone cannot prove responsiveness, collision correctness, or game completion.",
+      "A passing engine test cannot prove visual quality or artistic coherence.",
+      "A visual model opinion cannot override failed deterministic checks.",
+      "A VOWROT-level comparison requires matched gameplay context and a documented criterion-by-criterion comparison; no uncalibrated single numeric score can certify equivalence."
+    ]
+  }
+}
