@@ -7,9 +7,9 @@ A durable chat Mission can successfully load its workspace and complete a first 
 ## Changes in this slice
 
 - Normalize provider progress events at the agent boundary. Provider lifecycle events become `agent.model_progress`; text deltas become a non-content `agent.model_output_progress` signal. The UI never receives private reasoning text.
-- Emit a bounded 15-second `agent.model_waiting` heartbeat while a model request is pending. It is activity telemetry, not evidence that the model has made semantic progress.
-- Give `MODEL_TIMEOUT` its own retry budget (`maxModelTimeoutRetries`, default 1) instead of consuming the generic transient retry count.
-- On the single timeout recovery attempt, add an explicit compact continuation instruction: re-evaluate the current supplied conversation and completed tool outputs, take one concrete next step, and do not repeat completed actions.
+- Keep elapsed-time heartbeats out of the Mission activity journal. Transport heartbeats may keep the SSE connection alive, but the agent loop no longer emits a new `agent.model_waiting` event every 15 seconds.
+- Give `MODEL_TIMEOUT` its own retry budget (`maxModelTimeoutRetries`, production chat policy 1) instead of consuming the generic transient retry count. Production chat uses a 180-second model window and a 600-second total run budget.
+- On the single timeout recovery attempt, preserve the current message/tool-receipt context and explicitly treat existing durable receipts as authoritative. Never assume that no earlier tool call was accepted; never repeat an acknowledged action.
 - Report the actual timeout retry limit to Studio so its counter is truthful.
 
 ## Safety and recovery invariants
@@ -31,7 +31,7 @@ The Live Engineering feed should distinguish:
 6. tool execution and its receipt,
 7. build, artifact, browser and gameplay verification.
 
-The design direction is a quiet, premium engineering timeline: one active step with elapsed time and a compact progress rail; completed steps collapse into a readable receipt history; warnings identify the recovery action; failed verification stays visibly distinct from successful execution. Keep the actual game preview as the visual centre when an artifact exists. Do not turn the chat into a noisy terminal or claim that a spinner proves progress.
+The implementation uses a quiet, premium engineering timeline: one collapsed summary row shows the current meaningful action; the model lifecycle is coalesced by its streamed phase key, and expanded details show only meaningful activity receipts. Elapsed-time heartbeats are not rendered or persisted as activity. Completed work, warnings and failures remain distinct. Keep the actual game preview as the visual centre when an artifact exists. Do not turn the chat into a noisy terminal or claim that a spinner proves progress.
 
 ## Remaining work
 
