@@ -1746,6 +1746,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
     : null;
   let activeGameArtifact = null;
+  const projectBuildResults = new Map();
+  let projectBuildAttempts = 0;
+  const MAX_PROJECT_BUILD_ATTEMPTS = 4;
   registry.register({
     name: 'search_web',
     description: 'Search the public web for current information and return a concise summary with source URLs. Use only when current facts or external sources materially help.',
@@ -1875,10 +1878,33 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         additionalProperties: false
       },
       execute: async ({ includeTests = true } = {}) => {
-        activeGameArtifact = null;
         emit({ type: 'build.plan_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
+        const buildKey = String(snapshot.revision) + ':' + String(includeTests);
+        const priorBuild = projectBuildResults.get(buildKey);
+        if (priorBuild) {
+          emit({ type: 'build.project_build_reused', revision: snapshot.revision, status: priorBuild.status });
+          return { ...priorBuild, reusedForUnchangedRevision: true };
+        }
+        if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS) {
+          emit({ type: 'build.project_build_limit_reached', revision: snapshot.revision, attempts: projectBuildAttempts });
+          return {
+            schema: 'nyaninja/project-build-result/v1',
+            mode: 'blocked',
+            workspaceRevision: snapshot.revision,
+            status: 'blocked',
+            workspaceIntegrityStatus: 'unknown',
+            buildCommandStatus: 'not_run',
+            artifactStatus: 'not_captured',
+            browserStatus: 'not_run',
+            gameplayStatus: 'not_run',
+            reason: 'PROJECT_BUILD_ATTEMPT_LIMIT',
+            attempts: projectBuildAttempts
+          };
+        }
+        projectBuildAttempts += 1;
+        activeGameArtifact = null;
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
@@ -1921,7 +1947,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const repairAgent = repairDecision.action === 'chat_agent_repair'
             ? await runIntegratedRepair({ snapshot, repairContext })
             : { status: 'not_run', reason: repairDecision.reason, reviewStatus: 'not_available' };
-          return { ...result, repairContext, repairDecision, repairAgent };
+          const failedBuild = { ...result, repairContext, repairDecision, repairAgent };
+          projectBuildResults.set(buildKey, failedBuild);
+          return failedBuild;
         }
         emit({ type: 'build.artifact_capture_started', revision: snapshot.revision, planDigest: result.planDigest });
         let artifactCapture;
@@ -2078,7 +2106,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const repairAgent = repairDecision.action === 'chat_agent_repair'
           ? await runIntegratedRepair({ snapshot, repairContext })
           : { status: 'not_run', reason: repairDecision.reason, reviewStatus: 'not_available' };
-        return {
+        const completedBuild = {
           ...result,
           repairContext,
           repairDecision,
@@ -2103,6 +2131,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             note: 'This preview serves index.html from the durable source workspace, not the captured build output.'
           }
         };
+        projectBuildResults.set(buildKey, completedBuild);
+        return completedBuild;
       },
       toModelOutput: ({ output }) => {
         const screenshot = output?.browserRun?.result?.screenshot;
