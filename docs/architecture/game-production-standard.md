@@ -15,3 +15,12 @@ Implementation quality includes coherent visual direction, readable silhouettes,
 The agent should build/test and inspect the exact current preview or built artifact when those capabilities are available. It should exercise the defining mechanic, restart and a success/failure transition with real browser input where supported. Render inspection is not gameplay proof; unavailable interaction testing must be reported as unverified.
 
 This standard does not imply production-scale content, a real asset factory, multiplayer, durable game saves, full 3D or complete genre support. Those require implementation and independent evidence in their own right.
+
+## Cursor-style project understanding
+
+For a persistent game workspace, the agent has two bounded read-only navigation tools:
+
+- `game_inspect_project` maps likely engine/framework signals, entry points, npm scripts, source-file counts, asset types and gameplay-related code signals.
+- `workspace_search` performs literal text/symbol search across bounded text-file reads and returns file paths, line numbers, excerpts, hashes and versions.
+
+The intended sequence is inspect → search relevant symbols/tests → read exact files and callers → make hash-guarded incremental edits → build/test → inspect the current artifact → exercise gameplay input where available → repair concrete failures. Search and source signatures are navigation evidence only; they do not prove a feature works. If execution or gameplay verification is unavailable, the agent must say so.

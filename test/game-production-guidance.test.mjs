@@ -27,3 +27,11 @@ test('game production guidance defines a playable slice and honest verification 
     'Do not claim production-scale content'
   ]) assert.ok(guidance.includes(phrase), 'missing guidance: ' + phrase);
 });
+
+test('game workflow explicitly uses project mapping and targeted source search before edits', () => {
+ const guidance = gameProductionGuidance();
+ assert.ok(guidance.includes('call game_inspect_project'));
+ assert.ok(guidance.includes('Use workspace_search'));
+ assert.ok(guidance.includes('player update loop'));
+ assert.ok(guidance.includes('smallest coherent set of files'));
+});
