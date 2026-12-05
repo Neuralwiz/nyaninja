@@ -39,6 +39,26 @@ function validBinding(binding) {
       (typeof binding.animationState === 'string' && typeof binding.sequenceId === 'string' && Number.isSafeInteger(binding.frameIndex))));
 }
 
+function sourceGameObjectIds(files) {
+  const ids = new Set();
+  for (const file of files) {
+    const code = typeof file?.content === 'string' ? file.content : '';
+    for (const match of code.matchAll(/\\b(?:const|let|var|class)\\s+([A-Za-z_$][\\w$]*)/g)) {
+      if (ID.test(match[1])) ids.add(match[1]);
+    }
+    for (const match of code.matchAll(/\\b(?:gameObjectId|objectId|entityId|id)\\s*:\\s*(['"])([a-z0-9][a-z0-9._-]{1,63})\\1/g)) {
+      if (ID.test(match[2])) ids.add(match[2]);
+    }
+    for (const match of code.matchAll(/\\b(?:createGameObject|registerGameObject|addGameObject|createEntity|registerEntity|addEntity)\\s*\\(\\s*(['"])([a-z0-9][a-z0-9._-]{1,63})\\1/g)) {
+      if (ID.test(match[2])) ids.add(match[2]);
+    }
+    for (const match of code.matchAll(/(?:^|[,{])\\s*([a-z0-9][a-z0-9._-]{1,63})\\s*:\\s*\\{/gm)) {
+      if (ID.test(match[1])) ids.add(match[1]);
+    }
+  }
+  return ids;
+}
+
 /**
  * Cross-checks registered assets, stable game-object/animation bindings, source
  * references, packaged build files and Browser Run resource observations.
@@ -51,7 +71,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   if (!assets.length && !workspaceFiles.length) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
-  const references = sourceAssetReferences(source);
+  const references = sourceAssetReferences(source);\n  const declaredGameObjects = sourceGameObjectIds(source);
   const workspaceAssetFiles = workspaceFiles.filter(file => typeof file?.path === 'string' &&
     /^public\/assets\/.+\.(?:svg|png|jpe?g|webp|avif|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)$/i.test(file.path));
   const workspaceAssetPaths = new Set(workspaceAssetFiles.map(file => file.path.slice(7)));
@@ -64,7 +84,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
     registered.set(webPath,asset);
     const sourceReferences = references.get(webPath)?.sourceFiles ?? [];
-    const binding = validBinding(asset.binding) ? 'bound' : 'unbound';
+    const binding = !validBinding(asset.binding) ? 'unbound'\n      : declaredGameObjects.has(asset.binding.gameObjectId) ? 'bound' : 'game_object_not_found';
     const packagedFile = (artifactFiles??[]).find(file=>
       file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
       (typeof file?.path==='string'&&file.path.endsWith('/'+webPath))||
@@ -79,7 +99,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       ['inspected','failed'].includes(browserEvidence?.status)?'not_observed':'not_run';
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
-    const status=failed?'browser_load_failed':binding==='unbound'?'unbound':
+    const status=failed?'browser_load_failed':binding==='unbound'?'unbound':binding==='game_object_not_found'?'game_object_not_found':
       !sourceReferences.length?'unreferenced':artifactFiles!==null&&!packagedPath?'missing_from_build':
       artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
     return {assetId:asset.assetId,path:asset.path,kind:asset.kind,binding,gameObjectId:asset.binding?.gameObjectId??null,
@@ -127,7 +147,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       for(const frame of frames){frame.status='invalid_animation_binding';}
     }
   }
-  const hardFailures=items.filter(item=>['invalid_metadata','unbound','unreferenced','missing_from_build','browser_load_failed','invalid_animation_binding'].includes(item.status)).length+missingReferences.length;
+  const hardFailures=items.filter(item=>['invalid_metadata','unbound','game_object_not_found','unreferenced','missing_from_build','browser_load_failed','invalid_animation_binding'].includes(item.status)).length+missingReferences.length;
   const verified=items.filter(item=>item.status==='verified').length;
   const inconclusive=items.length-verified-(hardFailures-missingReferences.length);
   const status=hardFailures?'failed':verified===items.length&&!missingReferences.length?'verified':'inconclusive';
