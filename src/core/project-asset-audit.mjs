@@ -62,7 +62,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const buildArtifact = !artifactAvailable ? 'not_run' : packagedPath ? 'present' : 'missing';
     const status = failed ? 'browser_load_failed'
       : !sourceReferences.length ? 'unreferenced'
-      : !packagedPath ? 'missing_from_build'
+      : artifactAvailable && !packagedPath ? 'missing_from_build'
+      : !artifactAvailable ? 'not_observed'
       : loaded ? 'verified'
       : 'not_observed';
     return {
@@ -78,10 +79,11 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     };
   });
 
-  const statuses = new Set(items.map(item => item.status));
-  const status = statuses.size === 1 && statuses.has('verified') ? 'verified'
-    : items.every(item => item.status === 'unreferenced' || item.status === 'missing_from_build' || item.status === 'browser_load_failed')
-      ? 'failed'
+  const hardFailure = items.some(item =>
+    ['invalid_metadata', 'unreferenced', 'missing_from_build', 'browser_load_failed'].includes(item.status)
+  );
+  const status = hardFailure ? 'failed'
+    : items.every(item => item.status === 'verified') ? 'verified'
       : 'inconclusive';
   return { status, checked: items.length, verified: items.filter(item => item.status === 'verified').length, items };
 }
