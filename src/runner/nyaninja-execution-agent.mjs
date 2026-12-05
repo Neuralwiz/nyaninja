@@ -20,6 +20,9 @@ const BUILD_ARTIFACT_TOKEN_TTL_MS = 15 * 60 * 1000;
 const MAX_WORKSPACE_BYTES = 4 * 1024 * 1024;
 const MAX_WORKSPACE_FILES = 300;
 const MAX_WORKSPACE_FILE_BYTES = 256 * 1024;
+const MAX_BINARY_ASSET_IMPORT_BYTES = 8 * 1024 * 1024;
+const MAX_BINARY_ASSET_IMPORT_FILES = 100;
+const BINARY_ASSET_SYNC_PATHS_KEY = "nyaninja:terminal:binary-asset-paths:v1";
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
@@ -50,7 +53,7 @@ function artifactCapabilityPayload(token, secret, projectId, executionNamespaceI
 
 
 const SYNC_WORKSPACE_SCRIPT = [
-  "import hashlib, json, pathlib, sys",
+  "import base64, hashlib, json, pathlib, sys",
   "root = pathlib.Path('/workspace').resolve()",
   "data = json.load(sys.stdin)",
   "def safe_path(value):",
@@ -62,6 +65,11 @@ const SYNC_WORKSPACE_SCRIPT = [
   "    target = (root / value).resolve()",
   "    if root not in target.parents: raise ValueError('remove path escaped workspace')",
   "    if target.is_file() or target.is_symlink(): target.unlink(missing_ok=True)",
+  "for value in data.get('removeBinary', []):",
+  "    if not safe_path(value) or not value.startswith('public/assets/'): raise ValueError('unsafe binary remove path')",
+  "    target = (root / value).resolve()",
+  "    if root not in target.parents: raise ValueError('binary remove path escaped workspace')",
+  "    if target.is_file() or target.is_symlink(): target.unlink(missing_ok=True)",
   "for item in data.get('files', []):",
   "    value, content = item['path'], item['content']",
   "    if not safe_path(value): raise ValueError('unsafe write path')",
@@ -72,12 +80,23 @@ const SYNC_WORKSPACE_SCRIPT = [
   "    if root not in target.parents: raise ValueError('write path escaped workspace')",
   "    target.parent.mkdir(parents=True, exist_ok=True)",
   "    target.write_bytes(raw)",
-  "print(json.dumps({'written': len(data.get('files', [])), 'removed': len(data.get('remove', []))}))"
+  "for item in data.get('binaryAssets', []):",
+  "    value = item['path']",
+  "    if not safe_path(value) or not value.startswith('public/assets/'): raise ValueError('unsafe binary asset path')",
+  "    raw = base64.b64decode(item['contentBase64'], validate=True)",
+  "    if hashlib.sha256(raw).hexdigest() != item['sha256']: raise ValueError('binary asset hash mismatch')",
+  "    target = (root / value).resolve()",
+  "    if root not in target.parents: raise ValueError('binary asset path escaped workspace')",
+  "    target.parent.mkdir(parents=True, exist_ok=True)",
+  "    target.write_bytes(raw)",
+  "print(json.dumps({'written': len(data.get('files', [])), 'removed': len(data.get('remove', [])), 'binaryWritten': len(data.get('binaryAssets', [])), 'binaryRemoved': len(data.get('removeBinary', []))}))"
 ].join("\n");
 
 const COLLECT_WORKSPACE_SCRIPT = [
-  "import hashlib, json, os, pathlib",
+  "import hashlib, json, os, pathlib, sys",
   "root = pathlib.Path('/workspace').resolve()",
+  "data = json.load(sys.stdin)",
+  "excluded_binary_paths = set(data.get('excludePaths', []))",
   "allowed_roots = set(" + JSON.stringify(PROJECT_WORKSPACE_ROOTS) + ")",
   "allowed_files = set(" + JSON.stringify(PROJECT_WORKSPACE_ROOT_FILES) + ")",
   "excluded = {'.git', 'node_modules', '.cache', '.next', 'dist', 'build', '.venv', 'venv', '__pycache__', '.wrangler', '.turbo'}",
@@ -90,6 +109,7 @@ const COLLECT_WORKSPACE_SCRIPT = [
   "        if path.is_symlink() or not path.is_file(): continue",
   "        rel = path.relative_to(root).as_posix()",
   "        parts = rel.split('/')",
+  "        if rel in excluded_binary_paths: continue",
   "        if parts[0] not in allowed_roots and rel not in allowed_files: continue",
   "        if any(part.startswith('.') or part in excluded for part in parts): continue",
   "        lower = name.lower()",
@@ -247,11 +267,12 @@ export class NyaNinjaExecutionAgent extends Agent {
     return container;
   }
 
-  async importWorkspace(container, snapshot) {
+  async importWorkspace(container, snapshot, binaryAssets = []) {
     if (!snapshot) return { imported: 0, revision: null };
     if (snapshot.schema !== "nyaninja/project-execution-snapshot/v1" ||
         !Array.isArray(snapshot.files) || snapshot.files.length > MAX_WORKSPACE_FILES ||
-        !Number.isSafeInteger(snapshot.totalBytes) || snapshot.totalBytes > MAX_WORKSPACE_BYTES) {
+        !Number.isSafeInteger(snapshot.totalBytes) || snapshot.totalBytes > MAX_WORKSPACE_BYTES ||
+        !Array.isArray(binaryAssets) || binaryAssets.length > MAX_BINARY_ASSET_IMPORT_FILES) {
       throw new Error("WORKSPACE_SNAPSHOT_INVALID");
     }
     let total = 0;
