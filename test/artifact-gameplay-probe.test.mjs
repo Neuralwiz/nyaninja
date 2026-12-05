@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
+
+const digest='a'.repeat(64);
+const shot={type:'browser_screenshot',mediaType:'image/jpeg',data:'aGVsbG8='};
+const before={title:'Game',canvasCount:1,bodyText:'',pageErrors:[],consoleErrors:[],resourceErrors:[],failedImages:[],
+  gameplayState:{player:{x:0,y:0},combat:{attacks:0},collisions:{count:0},progression:{xp:0}}};
+const after={...before,gameplayState:{player:{x:2,y:0},combat:{attacks:1},collisions:{count:1},progression:{xp:10}}};
+const result={status:'completed',result:{type:'artifact_gameplay_probe',initialInspection:before,finalInspection:after,
+  initialScreenshot:shot,finalScreenshot:shot,actionTrace:[{type:'press',key:'ArrowRight',executed:true}]}};
+
+test('gameplay probe binds source telemetry to a signed artifact and verifies the requested mechanics',()=>{
+  const code=buildArtifactGameplayProbeCode('https://preview.example/game/index.html',[{type:'press',key:'ArrowRight'}]);
+  assert.match(code,/__NYANINJA_GAMEPLAY__/);
+  const observation=summarizeArtifactGameplayProbe(result,digest,123,['movement','combat','collision','progression']);
+  assert.equal(observation.status,'passed');
+  assert.equal(observation.verification,'passed');
+  assert.equal(observation.scope,'signed-artifact-gameplay-contract');
+  assert.equal(observation.gameplayContract.passed,4);
+  assert.equal(observation.artifactDigest,digest);
+});
+
+test('missing gameplay telemetry remains not_run rather than a false pass',()=>{
+  const noTelemetry={...result,result:{...result.result,initialInspection:{...before,gameplayState:null},finalInspection:{...after,gameplayState:null}}};
+  const observation=summarizeArtifactGameplayProbe(noTelemetry,digest,123,['movement']);
+  assert.equal(observation.status,'not_run');
+  assert.equal(observation.verification,'not_run');
+});
+
+test('a state delta without complete browser evidence cannot be promoted to gameplay passed',()=>{
+  const incomplete={...result,result:{...result.result,finalScreenshot:null}};
+  const observation=summarizeArtifactGameplayProbe(incomplete,digest,123,['movement']);
+  assert.equal(observation.status,'not_run');
+  assert.equal(observation.gameplayContract.status,'not_run');
+});
