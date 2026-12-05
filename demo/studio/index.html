@@ -1344,7 +1344,9 @@ function setGameLibraryOpen(open){
 }
 function startSavedGame(game){
  if(!game||game.launchable!==true||!Number.isSafeInteger(game.revision)||game.revision<1)return;
- setGameLibraryOpen(false);setStudioMenu(false);setRoom("game");
+ setGameLibraryOpen(false);setStudioMenu(false);
+ if(mobileChatQuery.matches)setMobileChatExpanded(false);
+ setRoom("game");
  $("#projectPreview").classList.add("active");
  showProjectPreview(game.revision);
  toast("Startar "+String(game.title||"spelet").slice(0,48)+" · sparad revision "+game.revision);
