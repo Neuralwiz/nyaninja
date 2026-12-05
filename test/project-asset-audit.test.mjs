@@ -29,6 +29,11 @@ test('asset audit verifies source reference, packaged artifact and successful Br
     assetId: 'hero-main',
     path: 'public/assets/hero-main.png',
     kind: 'character',
+    binding: 'bound',
+    gameObjectId: 'hero',
+    animationState: 'idle',
+    sequenceId: 'hero-idle',
+    frameIndex: 0,
     sourceReference: 'referenced',
     sourceFiles: ['src/game.js'],
     buildArtifact: 'present',
@@ -128,6 +133,6 @@ test('asset audit rejects duplicate frame indices in a bound animation sequence'
 
 test('asset audit reports no work when a project has no registered binary assets', () => {
   assert.deepEqual(auditProjectAssetUsage({ assets: [], workspaceFiles, artifactFiles }), {
-    status: 'not_applicable', checked: 0, items: []
+    status: 'not_applicable', checked: 0, items: [], missingReferences: []
   });
 });
