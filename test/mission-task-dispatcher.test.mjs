@@ -66,29 +66,36 @@ test('runtime dispatches compiled mission tasks through an exact trusted ToolReg
   assert.equal(result.taskStates.inspect.verification.status, 'passed');
 });
 
-test('model-authored task context cannot choose a tool name or bypass the bound argument schema', async () => {
+test('model-authored context cannot select a tool and invalid arguments are blocked before leasing', async () => {
   let calls = 0;
-  const tools = registry({ execute: async () => { calls++; return { ok: true }; } });
-  await assert.rejects(runtime().runMissionTaskGraph({
+  const tools = registry({ execute: async ({ query }) => { calls++; return { answer: query }; } });
+  const result = await runtime().runMissionTaskGraph({
     compiledPlan: makePlan({ toolName: 'dangerous', toolArguments: { query: 'status' } }),
     toolRegistry: tools, missionToolBindings: bindings
-  }), /MISSION_TOOL_ARGUMENTS_REQUIRED/);
-  await assert.rejects(runtime().runMissionTaskGraph({
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls, 1);
+  const invalid = await runtime().runMissionTaskGraph({
     compiledPlan: makePlan({ toolArguments: { query: 'x', extra: true } }),
     toolRegistry: tools, missionToolBindings: bindings
-  }), /MISSION_TOOL_ARGUMENTS_INVALID/);
-  assert.equal(calls, 0);
+  });
+  assert.equal(invalid.status, 'blocked');
+  assert.equal(invalid.reason, 'MISSION_TOOL_ARGUMENTS_INVALID');
+  assert.equal(calls, 1);
 });
 
 test('dispatcher refuses a tool version or risk that differs from trusted capability binding', async () => {
-  const tools = registry({ risk: 'write' });
-  await assert.rejects(runtime().runMissionTaskGraph({
-    compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings
-  }), /MISSION_BOUND_TOOL_RISK_EXCEEDS_TASK/);
+  const tooPowerful = await runtime().runMissionTaskGraph({
+    compiledPlan: makePlan(), toolRegistry: registry({ risk: 'write' }), missionToolBindings: bindings
+  });
+  assert.equal(tooPowerful.status, 'blocked');
+  assert.equal(tooPowerful.reason, 'MISSION_BOUND_TOOL_RISK_EXCEEDS_TASK');
   const staleBinding = [{ ...bindings[0], toolVersion: '0.9.0' }];
-  await assert.rejects(runtime().runMissionTaskGraph({
+  const stale = await runtime().runMissionTaskGraph({
     compiledPlan: makePlan(), toolRegistry: registry(), missionToolBindings: staleBinding
-  }), /MISSION_BOUND_TOOL_VERSION_MISMATCH/);
+  });
+  assert.equal(stale.status, 'blocked');
+  assert.equal(stale.reason, 'MISSION_BOUND_TOOL_VERSION_MISMATCH');
 });
 
 test('always-approval tools cannot run without an explicit approval decision', async () => {
