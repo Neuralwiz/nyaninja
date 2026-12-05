@@ -98,6 +98,34 @@ test('approved permits are reported expired before the UI offers continuation', 
   }), /OWNER_PERMIT_EXPIRED/);
 });
 
+test('retries from the same owner return the original approval without a second transition', async () => {
+  const storage = mockStorage();
+  const store = createDurableObjectOwnerPermitStore({ storage });
+  const permit = await store.create({ ...identity, action, now: 1000 });
+  const first = await store.approve({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest,
+    approvedBy: 'owner-session-1', now: 2000
+  });
+  const retry = await store.approve({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest,
+    approvedBy: 'owner-session-1', now: 2500
+  });
+  assert.deepEqual(retry, first);
+  await assert.rejects(() => store.approve({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest,
+    approvedBy: 'different-owner-session', now: 2600
+  }), /OWNER_PERMIT_NOT_PENDING/);
+  const consumed = await store.consume({
+    permitId: permit.permitId, ...identity, action,
+    actionDigest: permit.actionDigest, now: 3000
+  });
+  assert.equal(consumed.status, 'consumed');
+  await assert.rejects(() => store.approve({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest,
+    approvedBy: 'owner-session-1', now: 3100
+  }), /OWNER_PERMIT_NOT_PENDING/);
+});
+
 test('simultaneous approval attempts cannot both transition the permit', async () => {
   const store = createDurableObjectOwnerPermitStore({ storage: mockStorage() });
   const permit = await store.create({ ...identity, action, now: 1000 });

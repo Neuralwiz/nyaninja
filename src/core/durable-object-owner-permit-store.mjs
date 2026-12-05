@@ -134,8 +134,16 @@ export function createDurableObjectOwnerPermitStore({
         const permit = validatePermit(row.permit);
         if (permit.projectId !== projectId || permit.missionId !== missionId || permit.ownerId !== ownerId) fail('OWNER_PERMIT_OWNER_MISMATCH');
         if (permit.actionDigest !== actionDigest) fail('OWNER_PERMIT_ACTION_MISMATCH');
-        if (permit.status !== 'pending') fail('OWNER_PERMIT_NOT_PENDING');
         if (Date.parse(permit.expiresAt) <= now) fail('OWNER_PERMIT_EXPIRED');
+        // HTTP retries and double-clicks from the same authenticated owner are
+        // safe: return the original approval without advancing the durable version.
+        // A different identity cannot silently take over an existing approval.
+        if (permit.status === 'approved') {
+          if (permit.approvedBy !== approvedBy) fail('OWNER_PERMIT_NOT_PENDING');
+          result = permit;
+          return;
+        }
+        if (permit.status !== 'pending') fail('OWNER_PERMIT_NOT_PENDING');
         const updated = {
           ...permit, status: 'approved', approvedAt: new Date(now).toISOString(),
           approvedBy
