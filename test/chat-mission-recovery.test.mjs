@@ -6,7 +6,8 @@ test('fresh mission starts a new run when no run is in flight',()=>{
  assert.deepEqual(resolveChatMissionRecovery([
   event('mission.accepted',null,{goal:'Build a site'}),
   event('mission.agent_run_started','run-1'),
-  event('mission.agent_run_completed','run-1',{status:'completed'})
+  event('mission.agent_run_completed','run-1',{status:'completed'}),
+  event('mission.assistant_response','run-1',{message:'The site is ready.'})
  ],'Add a contact page'),{status:'fresh',runId:null});
 });
 test('same interrupted user message resumes with the original run ID',()=>{
@@ -67,7 +68,8 @@ test('an older interrupted run does not poison recovery after a later user turn'
   {seq:3,type:'mission.agent_run_completed',payload:{runId:'old-run',status:'failed'}},
   {seq:4,type:'mission.message_received',payload:{message:'Second task'}},
   {seq:5,type:'mission.agent_run_started',payload:{runId:'new-run'}},
-  {seq:6,type:'mission.agent_run_completed',payload:{runId:'new-run',status:'completed'}}
+  {seq:6,type:'mission.agent_run_completed',payload:{runId:'new-run',status:'completed'}},
+  {seq:7,type:'mission.assistant_response',payload:{runId:'new-run',message:'Second task done'}}
  ];
  assert.deepEqual(resolveChatMissionRecovery(rows,'Second task'),{status:'fresh',runId:null});
 });
