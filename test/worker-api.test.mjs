@@ -595,6 +595,9 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
     runId: 'run-activity', attemptId: 'attempt-activity'
   });
   assert.equal(activity.length, 2);
+  assert.equal(activity[0].id, 'activity-event:1');
+  assert.equal(activity[1].id, 'activity-event:3');
+  assert.equal(activity[0].occurredAt, '2026-12-04T10:03:00.000Z');
   assert.equal(activity[0].details.toolName, 'terminal_exec');
   assert.equal(activity[0].details.elapsedMs, 30000);
   assert.equal(activity[0].details.stage, 'execution');
