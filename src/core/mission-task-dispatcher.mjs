@@ -65,7 +65,8 @@ export function createMissionTaskDispatcher({
     if (task.permissions.some(permission => !binding.permissions.has(permission))) {
       fail('MISSION_TOOL_PERMISSION_BINDING_MISMATCH');
     }
-    if ([...binding.toolCapabilities].some(capability => !tool.capabilities.includes(capability))) {
+    if (tool.capabilities.length !== binding.toolCapabilities.size ||
+        tool.capabilities.some(capability => !binding.toolCapabilities.has(capability))) {
       fail('MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
     }
     return { binding, tool };
@@ -88,6 +89,10 @@ export function createMissionTaskDispatcher({
       capability: structuredClone(task.capability)
     });
     if (!isRecord(output)) fail('MISSION_TOOL_OUTPUT_INVALID');
+    if (tool.outputSchema) {
+      const outputValidation = validateToolArguments(tool.outputSchema, output);
+      if (!outputValidation.ok) fail('MISSION_TOOL_OUTPUT_SCHEMA_INVALID:' + outputValidation.code + ':' + outputValidation.path);
+    }
     return output;
   };
 
