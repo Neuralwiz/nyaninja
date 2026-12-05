@@ -1301,6 +1301,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
    onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
    onActivity:payload=>renderAgentActivity(assistant,payload),
+   onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · SYNKAR KVITTERADE ÅTGÄRDER";assistant._status.dataset.tone="warning";setOperatorState("SYNKRONISERAR","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
    onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
@@ -1599,17 +1600,13 @@ $("#commandForm").addEventListener("submit",async e=>{
      onDelta:text=>{body.textContent+=text;$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");},
      onActivity:payload=>renderAgentActivity(assistant,payload),
+     onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
      onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · ÅTERANSLUTER";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),
      onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
      onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
      onDone:meta=>{
-      if(typeof meta.answer==="string")body.textContent=meta.answer;
-      const ok=meta.status==="completed";
-      assistant._status.dataset.tone=ok?"success":"error";
-      assistant._status.textContent=ok?"RECOVERED · CURRENT STATE RECONCILED":"RECOVERY INCOMPLETE";
-      if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
-      if(meta.persistence){const receipt=document.createElement("span");receipt.className="chat-receipt";receipt.textContent=meta.persistence==="durable"?"PROJECT FILES + JOURNAL · DURABLE":"SESSION MEMORY · NOT DURABLE";assistant.append(receipt);}
+      finishChatResponse(assistant,body,meta,{recovered:true});
       chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
      }
     });
