@@ -67,7 +67,7 @@ Binary media must not be encoded into the SQLite text workspace. The optional \`
 
 The binary asset store accepts signature-checked PNG, JPEG, WebP, AVIF, GLB, MP3, OGG, WAV, MP4 and WOFF2 files, each up to 24 MiB, with a 512 MiB per-project indexed-byte quota. It rejects MIME spoofing, unsafe paths, path collisions, stale replacements and corrupt objects. Old content-addressed objects are retained when an asset is replaced; no destructive garbage collection is performed.
 
-When the binding exists, the Operator exposes `game_asset_list` and `game_asset_upload`; when `XAI_API_KEY` is configured, it also exposes `game_asset_generate`. These are agent tools, not public upload/list/download HTTP endpoints. The private preview-file route can serve registered files under `public/assets/` without making the bucket public. Games should reference these paths relatively (for example `assets/hero.png`) in the preview.
+When the binding exists, the Operator exposes `game_asset_list`, `game_asset_upload` and the read-only `game_asset_sequence` descriptor builder; when `XAI_API_KEY` is configured, it also exposes paid `game_asset_generate` and `game_asset_edit` tools. These are agent tools, not public upload/list/download HTTP endpoints. The private preview-file route can serve registered files under `public/assets/` without making the bucket public. Games should reference these paths relatively (for example `assets/hero.png`) in the preview.
 
 **Deployment prerequisite:** the production Worker is currently configured with the `GAME_ASSETS` binding to `nyaninja-game-assets`; the bucket remains private. Deployments to other environments must provision their own R2 bucket and binding before binary tools become available.
 
