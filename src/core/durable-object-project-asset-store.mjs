@@ -32,7 +32,22 @@ function validateAssetPath(path, contentType) {
   if (!TYPES[contentType]?.ext.includes(extension)) fail('PROJECT_ASSET_EXTENSION_MISMATCH');
   return path;
 }
-function validateMetadata({ assetId, kind, role, path, contentType, bytes }) {
+function validateBinding(binding) {
+  if (binding === undefined || binding === null) return null;
+  if (!binding || typeof binding !== 'object' || Array.isArray(binding) ||
+      Object.keys(binding).some(key => !['gameObjectId','animationState','sequenceId','frameIndex'].includes(key)) ||
+      typeof binding.gameObjectId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(binding.gameObjectId)) {
+    fail('PROJECT_ASSET_BINDING_INVALID');
+  }
+  const animated = binding.animationState !== undefined || binding.sequenceId !== undefined || binding.frameIndex !== undefined;
+  if (animated && (typeof binding.animationState !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(binding.animationState) ||
+      typeof binding.sequenceId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(binding.sequenceId) ||
+      !Number.isSafeInteger(binding.frameIndex) || binding.frameIndex < 0 || binding.frameIndex >= 64)) {
+    fail('PROJECT_ASSET_ANIMATION_BINDING_INVALID');
+  }
+  return structuredClone(binding);
+}
+function validateMetadata({ assetId, kind, role, path, contentType, bytes, binding }) {
   if (typeof assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) fail('PROJECT_ASSET_ID_INVALID');
   if (!KINDS.has(kind)) fail('PROJECT_ASSET_KIND_INVALID');
   if (typeof role !== 'string' || !role.trim() || role.length > 180) fail('PROJECT_ASSET_ROLE_INVALID');
@@ -82,9 +97,9 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
       if (!indexed || indexed.deleted === true || typeof indexed.assetId !== 'string') return null;
       return this.getAsset({ assetId: indexed.assetId });
     },
-    async putAsset({ assetId, kind, role, path, contentType, bytes, expectedSha256 = null } = {}) {
+    async putAsset({ assetId, kind, role, path, contentType, bytes, binding = null, expectedSha256 = null } = {}) {
       validateBucket(bucket);
-      validateMetadata({ assetId, kind, role, path, contentType, bytes });
+      validateMetadata({ assetId, kind, role, path, contentType, bytes, binding });
       if (expectedSha256 !== null && (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256))) {
         fail('PROJECT_ASSET_EXPECTED_HASH_INVALID');
       }
@@ -122,7 +137,7 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
         const version = (latest?.version ?? 0) + 1;
         const now = new Date().toISOString();
         const row = {
-          schema: 'nyaninja/project-asset/v1', assetId, projectId, kind, role, path,
+          schema: 'nyaninja/project-asset/v1', assetId, projectId, kind, role, path, binding: validateBinding(binding),
           format: TYPES[contentType].ext[0], contentType, size: bytes.byteLength,
           sha256: digest, objectKey, version, updatedAt: now, deleted: false
         };

@@ -43,7 +43,7 @@ export function createBuildRepairContext({
   const failedStages = (buildResult.stages ?? []).filter(
     stage => stage.status === 'failed' || stage.status === 'inconclusive'
   );
-  const hasBrowserIssues = browserObservations && (
+  const hasAssetIssues = assetAudit && assetAudit.status === 'failed';\n  const hasGameplayIssues = gameplayEvidence && gameplayEvidence.status === 'failed';\n  const hasBrowserIssues = browserObservations && (
     browserObservations.status === 'failed' ||
     browserObservations.consoleErrors?.length ||
     browserObservations.pageErrors?.length ||
@@ -51,7 +51,7 @@ export function createBuildRepairContext({
     browserObservations.failedImages?.length
   );
 
-  if (!failedStages.length && !hasBrowserIssues && buildResult.status === 'commands_passed') {
+  if (!failedStages.length && !hasBrowserIssues && !hasAssetIssues && !hasGameplayIssues && buildResult.status === 'commands_passed') {
     return null; // nothing to repair
   }
 
@@ -80,6 +80,17 @@ export function createBuildRepairContext({
       screenshotDigest: browserObservations.screenshotDigest ?? null
     });
   }
+
+  if (hasAssetIssues) diagnostics.push({
+    source:'asset_audit', status:'failed',
+    missingReferences:(assetAudit.missingReferences??[]).slice(0,20),
+    items:(assetAudit.items??[]).filter(item=>item.status!=='verified').slice(0,30)
+  });
+  if (hasGameplayIssues) diagnostics.push({
+    source:'gameplay', status:'failed',
+    artifactDigest:gameplayEvidence.artifactDigest??null,
+    checks:(gameplayEvidence.checks??[]).slice(0,8)
+  });
 
   const workspaceDigest = sha256(JSON.stringify(
     workspaceFiles
@@ -146,7 +157,7 @@ export function decideRepairAction(context) {
   const hasHardFailure = context.diagnostics.some(
     d => d.source === 'build' && d.status === 'failed'
   );
-  const hasBrowserIssue = context.diagnostics.some(d => d.source === 'browser');
+  const hasBrowserIssue = context.diagnostics.some(d => ['browser','asset_audit','gameplay'].includes(d.source));
 
   if (hasHardFailure) {
     return {

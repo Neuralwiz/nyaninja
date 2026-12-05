@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash } from "node:crypto";\nimport { verifyGameplayContract } from '../../core/gameplay-contract.mjs';
 
 export const GAMEPLAY_KEYS = Object.freeze({
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", virtualKeyCode: 37 },
@@ -66,8 +66,8 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     "JSON.stringify((() => {",
     "const probe = window.__nyaninjaGameplayProbe || {};",
     "const canvases = [...document.querySelectorAll(\"canvas\")].slice(0, 8).map(canvas => { const rect = canvas.getBoundingClientRect(); return { width: canvas.width, height: canvas.height, visible: rect.width > 0 && rect.height > 0 }; });",
-    "const images = [...document.images];",
-    "return { readyState: document.readyState, title: document.title || \"\", bodyText: (document.body?.innerText || \"\").slice(0, 1200), url: location.href, canvasCount: document.querySelectorAll(\"canvas\").length, canvases, imageCount: images.length, failedImages: images.filter(image => image.complete && image.naturalWidth === 0).slice(0, 8).map(image => image.currentSrc || image.src), pageErrors: probe.pageErrors || [], consoleErrors: probe.consoleErrors || [], resourceErrors: probe.resourceErrors || [] };",
+    "const images = [...document.images]; const gameplayApi = window.__NYANINJA_GAMEPLAY__; let gameplayState = null; try { const state = typeof gameplayApi?.snapshot === 'function' ? gameplayApi.snapshot() : typeof gameplayApi?.getState === 'function' ? gameplayApi.getState() : gameplayApi?.state; if (state && typeof state === 'object') gameplayState = JSON.parse(JSON.stringify(state)); } catch {}",
+    "return { readyState: document.readyState, title: document.title || \"\", bodyText: (document.body?.innerText || \"\").slice(0, 1200), url: location.href, canvasCount: document.querySelectorAll(\"canvas\").length, canvases, imageCount: images.length, failedImages: images.filter(image => image.complete && image.naturalWidth === 0).slice(0, 8).map(image => image.currentSrc || image.src), pageErrors: probe.pageErrors || [], consoleErrors: probe.consoleErrors || [], resourceErrors: probe.resourceErrors || [], gameplayState };",
     "})())"
   ].join("");
   return [
@@ -91,7 +91,7 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     "}"
   ].join("\\n");
 }
-export function summarizeArtifactGameplayProbe(result, artifactDigest, inspectedAt = Date.now()) {
+export function summarizeArtifactGameplayProbe(result, artifactDigest, inspectedAt = Date.now(), mechanics = null) {
   const validDigest = SHA256.test(artifactDigest ?? "");
   const raw = result?.status === "completed" && result.result?.type === "artifact_gameplay_probe" ? result.result : null;
   if (!validDigest || !raw || !raw.initialInspection || !raw.finalInspection || !Array.isArray(raw.actionTrace) || raw.actionTrace.length < 1) {
@@ -108,12 +108,16 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const actionsExecuted = raw.actionTrace.filter(action => action?.executed === true).length;
   const inputsExecuted = raw.actionTrace.filter(action => action?.type === "press" && action?.executed === true).length;
   const evidenceComplete = inputsExecuted > 0 && Boolean(initialScreenshotSha256 && finalScreenshotSha256);
-  const status = errors.length ? "failed" : evidenceComplete ? "observed" : "not_run";
+  const gameplayContract = Array.isArray(mechanics) && mechanics.length
+    ? verifyGameplayContract({ before: initial.gameplayState, after: final.gameplayState, mechanics, artifactDigest })
+    : null;
+  const status = errors.length ? "failed" : gameplayContract ? gameplayContract.status
+    : evidenceComplete ? "observed" : "not_run";
   return {
     schema: "nyaninja/artifact-gameplay-observation/v1",
     status,
     ...(!errors.length && !evidenceComplete ? { reason: "GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE" } : {}),
-    verification: "not_run",
+    verification: gameplayContract?.verification ?? "not_run",\n    gameplayContract,
     scope: "bounded-browser-input-observation-not-gameplay-contract-proof",
     artifactDigest, inspectedAt,
     initial: { title: String(initial.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(initial.canvasCount) ? initial.canvasCount : 0, canvases: Array.isArray(initial.canvases) ? initial.canvases.slice(0, 8) : [], bodyText: String(initial.bodyText ?? "").slice(0, 1200), screenshotSha256: initialScreenshotSha256 },

@@ -4,6 +4,7 @@ import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.m
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
+import { verifyGameplayContract } from '../core/gameplay-contract.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
@@ -150,7 +151,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       const rect = canvas.getBoundingClientRect();
       return { width: canvas.width, height: canvas.height, visible: rect.width > 0 && rect.height > 0 };
     });
-    const images = [...document.images];
+    const images = [...document.images];\n    const gameplayApi = window.__NYANINJA_GAMEPLAY__;\n    let gameplayState = null;\n    try { const state = typeof gameplayApi?.snapshot === 'function' ? gameplayApi.snapshot() : typeof gameplayApi?.getState === 'function' ? gameplayApi.getState() : gameplayApi?.state; if (state && typeof state === 'object') gameplayState = JSON.parse(JSON.stringify(state)); } catch {}
     return {
       readyState: document.readyState,
       title: document.title || '',
@@ -2105,13 +2106,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: "gameplay_probe_artifact",
-      description: "Exercise the exact latest signed build artifact with a bounded real Browser Run input sequence. Use game_inspect_project and workspace_search first to discover the actual controls, then build the project. This tool reloads that exact artifact, sends only allowlisted keyboard inputs, captures before/after screenshots and runtime errors, and returns an action trace bound to the artifact digest. It reports observed or failed, never gameplay-passed: compare the screenshots and source-backed expected mechanic yourself, then make another repair/build/probe iteration. It is not a full Playwright assertion suite.",
+      description: "Exercise the exact latest signed build artifact with a bounded real Browser Run input sequence. The game must expose window.__NYANINJA_GAMEPLAY__.snapshot() (or getState/state) with player position, combat counters, collision counters and progression counters; the verifier compares before/after state for the requested mechanics and never treats screenshots alone as gameplay proof. Use game_inspect_project and workspace_search first to discover the actual controls, then build the project. This tool reloads that exact artifact, sends only allowlisted keyboard inputs, captures before/after screenshots and runtime errors, and returns an action trace bound to the artifact digest. It reports observed or failed, never gameplay-passed: compare the screenshots and source-backed expected mechanic yourself, then make another repair/build/probe iteration. It is not a full Playwright assertion suite.",
       risk: "write", version: "1.0.0",
       capabilities: ["browser.inspect","browser.interact"], effects: ["browser","network"],
       inputSchema: {
         type: "object",
         properties: {
-          steps: { type: "array", minItems: 1, maxItems: 20, items: {
+          mechanics: { type: 'array', minItems: 1, maxItems: 4, uniqueItems: true, items: { type: 'string', enum: ['movement','combat','collision','progression'] } },\n          steps: { type: "array", minItems: 1, maxItems: 20, items: {
             type: "object",
             properties: {
               type: { type: "string", enum: ["press", "wait"] },
@@ -2123,7 +2124,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         },
         required: ["steps"], additionalProperties: false
       },
-      execute: async ({ steps }) => {
+      execute: async ({ steps, mechanics = ['movement','combat','collision','progression'] }) => {
         if (!activeGameArtifact || activeGameArtifact.expiresAt <= Date.now()) {
           return { schema: "nyaninja/artifact-gameplay-observation/v1", status: "not_run", verification: "not_run", reason: "LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE" };
         }
@@ -2134,7 +2135,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         } catch (error) {
           browserRun = { status: "error", error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? "")) ? String(error.message) : "GAMEPLAY_BROWSER_PROBE_FAILED" };
         }
-        const observation = summarizeArtifactGameplayProbe(browserRun, activeGameArtifact.artifactDigest);
+        const observation = summarizeArtifactGameplayProbe(browserRun, activeGameArtifact.artifactDigest, Date.now(), mechanics);
         emit({ type: "gameplay.probe_completed", status: observation.status, verification: observation.verification, artifactDigest: observation.artifactDigest, actionsExecuted: observation.actionsExecuted ?? 0, visualFrameChanged: observation.visualFrameChanged === true, reason: observation.reason ?? null });
         return { ...observation, initialScreenshot: browserRun?.result?.initialScreenshot ?? null, finalScreenshot: browserRun?.result?.finalScreenshot ?? null };
       },
@@ -2573,7 +2574,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
         registry.register({
           name: 'game_asset_generate',
-          description: 'Generate one original raster game asset with xAI Grok Imagine Image 2.0 and store the verified PNG/JPEG/WebP/AVIF bytes directly in this project’s private R2 asset store. This is a paid provider call; automatically spends from the durable project asset budget (USD 5 default, configurable with GAME_ASSET_BUDGET_USD); each call reserves up to USD 0.08 before contacting xAI and reconciles provider-reported usage. No per-image owner prompt is required. A secondary 48-attempt per-run ceiling prevents runaway loops. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.',
+          description: 'Generate one original raster game asset with xAI Grok Imagine Image 2.0 and store the verified PNG/JPEG/WebP/AVIF bytes directly in this project’s private R2 asset store. Every generated asset must include a stable binding.gameObjectId; animation frames additionally include animationState, sequenceId and frameIndex. This is a paid provider call; automatically spends from the durable project asset budget (USD 5 default, configurable with GAME_ASSET_BUDGET_USD); each call reserves up to USD 0.08 before contacting xAI and reconciles provider-reported usage. No per-image owner prompt is required. A secondary 48-attempt per-run ceiling prevents runaway loops. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.',
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -2589,10 +2590,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               quality: { type: 'string', enum: ['low','medium','auto'] },
               expectedSha256: { type: ['string','null'] }
             },
-            required: ['assetId','kind','role','pathBase','prompt','expectedSha256'],
+            required: ['assetId','kind','role','binding','pathBase','prompt','expectedSha256'],
             additionalProperties: false
           },
-          execute: async ({ assetId, kind, role, pathBase, prompt, aspectRatio = '1:1', resolution = '1k', quality = 'medium', expectedSha256 }, context) => {
+          execute: async ({ assetId, kind, role, binding, pathBase, prompt, aspectRatio = '1:1', resolution = '1k', quality = 'medium', expectedSha256 }, context) => {
             if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
             if (typeof pathBase !== 'string' || !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(pathBase) ||
                 pathBase.includes('\\') || pathBase.endsWith('/') ||

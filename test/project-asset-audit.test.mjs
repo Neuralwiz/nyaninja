@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { auditProjectAssetUsage } from '../src/core/project-asset-audit.mjs';
 
 const assets = [
-  { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character', sha256: 'a'.repeat(64) }
+  { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character', sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero', animationState: 'idle', sequenceId: 'hero-idle', frameIndex: 0 } }
 ];
 const workspaceFiles = [
   { path: 'src/game.js', content: "const hero = new Image(); hero.src = '/assets/hero-main.png';" }
@@ -94,6 +94,36 @@ test('asset audit stays inconclusive when build or Browser Run evidence is unava
   const noBrowserLoad = auditProjectAssetUsage({ assets, workspaceFiles, artifactFiles, browserEvidence: { status: 'inspected', assetResources: [] } });
   assert.equal(noBrowserLoad.status, 'inconclusive');
   assert.equal(noBrowserLoad.items[0].status, 'not_observed');
+});
+
+test('asset audit detects missing source references and refuses unbound generated images', () => {
+  const missing = auditProjectAssetUsage({
+    assets, workspaceFiles: [{ path: 'src/game.js', content: "const enemy = '/assets/missing-enemy.png';" }],
+    artifactFiles, browserEvidence: { status: 'inspected', assetResources: [] }
+  });
+  assert.equal(missing.status, 'failed');
+  assert.equal(missing.missingReferences[0].path, 'public/assets/missing-enemy.png');
+
+  const unbound = auditProjectAssetUsage({
+    assets: [{ ...assets[0], binding: null }], workspaceFiles, artifactFiles,
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/hero-main.png'] }
+  });
+  assert.equal(unbound.status, 'failed');
+  assert.equal(unbound.items[0].status, 'unbound');
+});
+
+test('asset audit rejects duplicate frame indices in a bound animation sequence', () => {
+  const result = auditProjectAssetUsage({
+    assets: [
+      assets[0],
+      { ...assets[0], assetId: 'hero-frame-two', path: 'public/assets/hero-frame-two.png', binding: { ...assets[0].binding, frameIndex: 0 } }
+    ],
+    workspaceFiles: [{ path: 'src/game.js', content: "hero.src='/assets/hero-main.png'; next.src='/assets/hero-frame-two.png';" }],
+    artifactFiles: [{ path: 'dist/assets/hero-main.png' }, { path: 'dist/assets/hero-frame-two.png' }],
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/hero-main.png','https://preview.example/assets/hero-frame-two.png'] }
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.items.every(item => item.status === 'invalid_animation_binding'), true);
 });
 
 test('asset audit reports no work when a project has no registered binary assets', () => {

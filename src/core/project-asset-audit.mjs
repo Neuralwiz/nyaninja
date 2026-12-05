@@ -1,104 +1,108 @@
 const WEB_PATH_PREFIX = 'public/';
-
+const ASSET_EXT = /\.(?:png|jpe?g|webp|avif|svg|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)(?:[?#]|$)/i;
+const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 function assetWebPath(path) {
-  return typeof path === 'string' && path.startsWith(WEB_PATH_PREFIX)
-    ? path.slice(WEB_PATH_PREFIX.length)
-    : null;
+  return typeof path === 'string' && path.startsWith(WEB_PATH_PREFIX) ? path.slice(WEB_PATH_PREFIX.length) : null;
 }
-
 function resourcePath(value) {
   if (typeof value !== 'string' || value.length > 4096) return null;
-  try {
-    return decodeURIComponent(new URL(value, 'https://nyaninja.invalid').pathname).replace(/^\/+/, '');
-  } catch {
-    return null;
-  }
+  try { return decodeURIComponent(new URL(value, 'https://nyaninja.invalid').pathname).replace(/^\/+/, ''); }
+  catch { return null; }
 }
-
 function includesAssetPath(value, webPath) {
   const path = resourcePath(value);
   return Boolean(path && (path === webPath || path.endsWith('/' + webPath)));
 }
+function sourceAssetReferences(files) {
+  const found = new Map();
+  const pattern = /(?:public\/)?assets\/[A-Za-z0-9._/-]+\.(?:png|jpe?g|webp|avif|svg|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)(?:[?#][^\s"'\x60)]*)?/gi;
+  for (const file of files) {
+    const content = typeof file?.content === 'string' ? file.content : '';
+    for (const match of content.matchAll(pattern)) {
+      const raw = match[0].replace(/[),;]+$/,'').split(/[?#]/,1)[0];
+      const webPath = raw.startsWith('public/') ? raw.slice(7) : raw;
+      if (webPath.startsWith('assets/') && !webPath.split('/').some(part=>!part||part==='.'||part==='..')) {
+        const row = found.get(webPath) ?? { path:'public/'+webPath, sourceFiles:[] };
+        if (typeof file.path === 'string' && !row.sourceFiles.includes(file.path) && row.sourceFiles.length < 8) row.sourceFiles.push(file.path);
+        found.set(webPath,row);
+      }
+    }
+  }
+  return found;
+}
+function validBinding(binding) {
+  return Boolean(binding && typeof binding === 'object' && !Array.isArray(binding) &&
+    typeof binding.gameObjectId === 'string' && ID.test(binding.gameObjectId) &&
+    (binding.animationState === undefined || (typeof binding.animationState === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(binding.animationState))) &&
+    (binding.sequenceId === undefined || (typeof binding.sequenceId === 'string' && ID.test(binding.sequenceId))) &&
+    (binding.frameIndex === undefined || (Number.isSafeInteger(binding.frameIndex) && binding.frameIndex >= 0 && binding.frameIndex < 64)) &&
+    ((binding.animationState === undefined && binding.sequenceId === undefined && binding.frameIndex === undefined) ||
+      (typeof binding.animationState === 'string' && typeof binding.sequenceId === 'string' && Number.isSafeInteger(binding.frameIndex))));
+}
 
 /**
- * Audits binary project assets against source references, captured build files,
- * and actual Browser Run resource observations. Missing observations stay unknown.
+ * Cross-checks registered assets, stable game-object/animation bindings, source
+ * references, packaged build files and Browser Run resource observations.
+ * Unbound, orphaned, missing and unused assets fail closed before delivery.
  */
 export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artifactFiles = null, browserEvidence = null } = {}) {
   if (!Array.isArray(assets) || !Array.isArray(workspaceFiles) || (artifactFiles !== null && !Array.isArray(artifactFiles))) {
     throw new Error('PROJECT_ASSET_AUDIT_INPUT_INVALID');
   }
-  if (!assets.length) return { status: 'not_applicable', checked: 0, items: [] };
-
-  const source = workspaceFiles.map(file => ({
-    path: file?.path,
-    content: typeof file?.content === 'string' ? file.content : ''
-  }));
-  const artifactAvailable = Array.isArray(artifactFiles);
-  const browserStatus = browserEvidence?.status;
-  const observedResources = Array.isArray(browserEvidence?.assetResources) ? browserEvidence.assetResources : [];
-  const failedResources = [
-    ...(Array.isArray(browserEvidence?.failedImages) ? browserEvidence.failedImages : []),
-    ...(Array.isArray(browserEvidence?.resourceErrors) ? browserEvidence.resourceErrors : [])
-  ];
-
+  if (!assets.length && !workspaceFiles.length) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
+  const source = workspaceFiles.map(file=>({path:file?.path,content:typeof file?.content==='string'?file.content:''}));
+  const references = sourceAssetReferences(source);
+  const registered = new Map();
   const items = assets.map(asset => {
     const webPath = assetWebPath(asset?.path);
-    if (!webPath || webPath.split('/').some(part => !part || part === '.' || part === '..')) {
-      return { assetId: asset?.assetId ?? null, status: 'invalid_metadata', sourceReference: 'unknown', buildArtifact: 'unknown', browserLoad: 'unknown' };
+    if (!webPath || webPath.split('/').some(part=>!part||part==='.'||part==='..')) {
+      return { assetId:asset?.assetId??null,status:'invalid_metadata',sourceReference:'unknown',buildArtifact:'unknown',browserLoad:'unknown' };
     }
-    const sourceReferences = source.filter(file => file.content.includes(webPath) || file.content.includes(asset.path))
-      .map(file => file.path).filter(path => typeof path === 'string').slice(0, 8);
-    const packagedFile = (artifactFiles ?? []).find(file =>
-      file?.path === 'dist/' + webPath || file?.path === 'build/' + webPath ||
-      (typeof file?.path === 'string' && file.path.endsWith('/' + webPath)) ||
-      (typeof file?.sha256 === 'string' && file.sha256 === asset.sha256)
-    ) ?? null;
-    const packagedPath = packagedFile?.path ?? null;
-    const packagedWebPath = packagedPath?.replace(/^(?:dist|build)\//, '') ?? webPath;
-    const failed = failedResources.some(value =>
-      includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath)
-    );
-    const loaded = observedResources.some(value =>
-      includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath)
-    );
-    const browserLoad = failed ? 'failed' : loaded ? 'loaded'
-      : browserStatus === 'inspected' || browserStatus === 'failed' ? 'not_observed' : 'not_run';
-    const sourceReference = sourceReferences.length ? 'referenced' : 'unreferenced';
-    const buildArtifact = !artifactAvailable ? 'not_run' : packagedPath ? 'present' : 'missing';
-    const status = failed ? 'browser_load_failed'
-      : !sourceReferences.length ? 'unreferenced'
-      : artifactAvailable && !packagedPath ? 'missing_from_build'
-      : !artifactAvailable ? 'not_observed'
-      : loaded ? 'verified'
-      : 'not_observed';
-    return {
-      assetId: asset.assetId,
-      path: asset.path,
-      kind: asset.kind,
-      sourceReference,
-      sourceFiles: sourceReferences,
-      buildArtifact,
-      packagedPath,
-      browserLoad,
-      status
-    };
+    registered.set(webPath,asset);
+    const sourceReferences = source.filter(file=>file.content.includes(webPath)||file.content.includes(asset.path))
+      .map(file=>file.path).filter(path=>typeof path==='string').slice(0,8);
+    const binding = validBinding(asset.binding) ? 'bound' : 'unbound';
+    const packagedFile = (artifactFiles??[]).find(file=>
+      file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
+      (typeof file?.path==='string'&&file.path.endsWith('/'+webPath))||
+      (typeof file?.sha256==='string'&&file.sha256===asset.sha256))??null;
+    const packagedPath=packagedFile?.path??null;
+    const packagedWebPath=packagedPath?.replace(/^(?:dist|build)\//,'')??webPath;
+    const failed=[...(browserEvidence?.failedImages??[]),...(browserEvidence?.resourceErrors??[])].some(value=>
+      includesAssetPath(value,webPath)||includesAssetPath(value,packagedWebPath));
+    const loaded=(browserEvidence?.assetResources??[]).some(value=>
+      includesAssetPath(value,webPath)||includesAssetPath(value,packagedWebPath));
+    const browserLoad=failed?'failed':loaded?'loaded':
+      ['inspected','failed'].includes(browserEvidence?.status)?'not_observed':'not_run';
+    const sourceReference=sourceReferences.length?'referenced':'unreferenced';
+    const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
+    const status=failed?'browser_load_failed':binding==='unbound'?'unbound':
+      !sourceReferences.length?'unreferenced':artifactFiles!==null&&!packagedPath?'missing_from_build':
+      artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
+    return {assetId:asset.assetId,path:asset.path,kind:asset.kind,binding,gameObjectId:asset.binding?.gameObjectId??null,
+      animationState:asset.binding?.animationState??null,sequenceId:asset.binding?.sequenceId??null,
+      frameIndex:asset.binding?.frameIndex??null,sourceReference,sourceFiles:sourceReferences,
+      buildArtifact,packagedPath,browserLoad,status};
   });
-
-  const hardFailures = items.filter(item =>
-    ['invalid_metadata', 'unreferenced', 'missing_from_build', 'browser_load_failed'].includes(item.status)
-  ).length;
-  const verified = items.filter(item => item.status === 'verified').length;
-  const status = hardFailures > 0 ? 'failed'
-    : verified === items.length ? 'verified'
-      : 'inconclusive';
-  return {
-    status,
-    checked: items.length,
-    verified,
-    failed: hardFailures,
-    inconclusive: items.length - verified - hardFailures,
-    items: items.slice(0, 100),
-    omittedCount: Math.max(0, items.length - 100)
-  };
+  const missingReferences=[...references.entries()].filter(([path])=>!registered.has(path)).map(([path,row])=>({
+    path:row.path,sourceFiles:row.sourceFiles,status:'missing_asset'
+  })).slice(0,100);
+  const animationGroups=new Map();
+  for(const item of items){
+    if(item.binding!=='bound'||!item.sequenceId)continue;
+    const key=item.gameObjectId+':'+item.animationState+':'+item.sequenceId;
+    const frames=animationGroups.get(key)??[];frames.push(item);animationGroups.set(key,frames);
+  }
+  for(const frames of animationGroups.values()){
+    const indices=frames.map(frame=>frame.frameIndex);
+    if(new Set(indices).size!==indices.length||indices.some(index=>index===null)){
+      for(const frame of frames){frame.status='invalid_animation_binding';}
+    }
+  }
+  const hardFailures=items.filter(item=>['invalid_metadata','unbound','unreferenced','missing_from_build','browser_load_failed','invalid_animation_binding'].includes(item.status)).length+missingReferences.length;
+  const verified=items.filter(item=>item.status==='verified').length;
+  const inconclusive=items.length-verified-(hardFailures-missingReferences.length);
+  const status=hardFailures?'failed':verified===items.length&&!missingReferences.length?'verified':'inconclusive';
+  return {status,checked:items.length,verified,failed:hardFailures,inconclusive:Math.max(0,inconclusive),
+    items:items.slice(0,100),missingReferences,omittedCount:Math.max(0,items.length-100)};
 }
