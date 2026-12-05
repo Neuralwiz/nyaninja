@@ -56,6 +56,9 @@ function sourceGameObjectIds(files) {
       if (ID.test(match[1])) ids.add(match[1]);
     }
   }
+    for (const match of code.matchAll(/\b([a-z0-9][a-z0-9._-]{1,63})\s*\.\s*(?:src|sprite|position|worldX|worldY|x|y)\b/g)) {
+      if (ID.test(match[1])) ids.add(match[1]);
+    }
   return ids;
 }
 
@@ -101,8 +104,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       ['inspected','failed'].includes(browserEvidence?.status)?'not_observed':'not_run';
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
-    const status=failed?'browser_load_failed':binding==='unbound'?'unbound':binding==='game_object_not_found'?'game_object_not_found':
-      !sourceReferences.length?'unreferenced':artifactFiles!==null&&!packagedPath?'missing_from_build':
+    const status=failed?'browser_load_failed':binding==='unbound'?'unbound':
+      !sourceReferences.length?'unreferenced':binding==='game_object_not_found'?'game_object_not_found':artifactFiles!==null&&!packagedPath?'missing_from_build':
       artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
     return {assetId:asset.assetId,path:asset.path,kind:asset.kind,binding,gameObjectId:asset.binding?.gameObjectId??null,
       animationState:asset.binding?.animationState??null,sequenceId:asset.binding?.sequenceId??null,
