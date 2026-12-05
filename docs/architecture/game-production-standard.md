@@ -61,3 +61,10 @@ When the binding exists, the Operator exposes \`game_asset_list\` and \`game_ass
 **Deployment prerequisite:** R2 must first be enabled for the Cloudflare account and a bucket created. Then add the \`GAME_ASSETS\` R2 binding to \`wrangler.jsonc\` and to the Worker environment allowlist. The repository intentionally does not point at a guessed or nonexistent bucket. If the binding is absent, binary upload and delivery remain unavailable and return an explicit configuration status.
 
 **Remaining integration boundary:** this slice stores, versions and serves binary assets in the live project preview. It does not yet hydrate R2 objects into the isolated Linux build snapshot or signed production build artifact, nor does it call an image-generation provider. Those are the next required steps before claiming end-to-end binary Asset Studio production.
+
+
+### R2 binary assets in isolated builds
+
+The Worker binds the private `nyaninja-game-assets` R2 bucket as `GAME_ASSETS`. Before each project terminal or structured build command, the Worker loads the project's indexed binary assets, verifies the R2 object size, project metadata and SHA-256, then passes a bounded base64 payload to the isolated Linux execution Durable Object. The execution agent writes these bytes under their validated `public/assets/` paths before running the command. Binary paths are tracked separately from text workspace sync, so PNG/WebP/GLB/audio files are never decoded as UTF-8 or written into the text journal. Stale previously hydrated binary paths are removed on the next import.
+
+The current per-execution hydration ceiling is 8 MiB across at most 100 binary assets. A project exceeding that ceiling fails explicitly with `PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED`; assets are not silently omitted. Build output capture continues to hash and sign actual files emitted under `dist/` or `build/`, including binary files, subject to the existing artifact limits (100 files, 2 MiB per file, 8 MiB total). This connects R2 source assets to real builds, but does not itself generate artwork; the agent must still create/import actual binary source files via the registered asset tool.
