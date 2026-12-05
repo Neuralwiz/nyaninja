@@ -1861,6 +1861,9 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /name: 'game_asset_edit'/);
   assert.match(source, /editXaiGameImage\(/);
   assert.match(source, /PROJECT_ASSET_EDIT_SOURCE_UNSUPPORTED/);
+  assert.match(source, /PROJECT_ASSET_EDIT_FORMAT_CHANGED/);
+  assert.match(source, /workspace\.asset_edit_started/);
+  assert.match(source, /workspace\.asset_edit_failed/);
   assert.match(source, /workspace\.asset_edit_completed/);
   assert.match(source, /expectedSha256/);
   assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 8/);
