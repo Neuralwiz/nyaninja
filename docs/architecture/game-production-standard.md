@@ -47,7 +47,7 @@ The Operator exposes the read-only \`game_validate_assets\` tool for owned durab
 
 The manifest is project data, not a second registry. The normal project workspace remains authoritative, so writes continue to use its existing compare-and-swap hashes, version history and project revision. Assets under \`public/assets/\` are included in the ordinary project build output when the project's build system copies public files.
 
-This remains a narrow production slice: it stores, versions, previews and hydrates supported binary assets, but it does not generate imagery by itself, assess artistic quality, guarantee that a game references each asset, or verify animation timing and visual quality in a browser. Those require a real generation provider and game-specific visual/runtime checks; they must not be simulated or reported as complete.
+The binary asset path now includes a real still-image generation provider and a bounded evidence audit. The audit checks source references, exact packaged asset paths in the signed build manifest, and resource loads observed by Browser Run. It verifies asset delivery, not artistic merit, image composition, animation timing, or gameplay quality; those remain separate checks and must not be reported as complete.
 
 
 ## Private binary asset storage (R2 vertical slice)
@@ -60,7 +60,7 @@ When the binding exists, the Operator exposes \`game_asset_list\` and \`game_ass
 
 **Deployment prerequisite:** R2 must first be enabled for the Cloudflare account and a bucket created. Then add the \`GAME_ASSETS\` R2 binding to \`wrangler.jsonc\` and to the Worker environment allowlist. The repository intentionally does not point at a guessed or nonexistent bucket. If the binding is absent, binary upload and delivery remain unavailable and return an explicit configuration status.
 
-**Remaining integration boundary:** the build path now hydrates verified R2 objects into Linux and captures signed build outputs. The remaining major gap is an actual image/art asset generation provider plus automated quality checks and proof that generated assets are referenced correctly by the game.
+**Remaining integration boundary:** generated still images are stored and hydrated into Linux builds, and the asset audit can prove source reference, build packaging and Browser Run resource loading when those observations exist. It does not rate artistic quality, guarantee a sprite sheet/animation pipeline, or prove that a rendered image is aesthetically correct.
 
 
 ### R2 binary assets in isolated builds
@@ -78,3 +78,8 @@ The production Worker is connected to Cloudflare Workers Builds on the repositor
 ### Grok Imagine raster generation
 
 When the Worker has both `XAI_API_KEY` and the private `GAME_ASSETS` R2 binding, the game tool registry exposes `game_asset_generate`. It calls xAI's `POST /v1/images/generations` with `grok-imagine-image-2.0`, requests one base64 result, validates the actual image signature and size, then stores it through the existing project asset store with a stable ID and CAS hash. Defaults are 1K and medium quality; the tool never batches images and reports provider usage when returned. It generates still raster images only—not sprite animation, audio or 3D models. See the [xAI image generation guide](https://docs.grok.com/developers/model-capabilities/images/generation) for the current model parameters.
+
+
+### Asset usage evidence audit
+
+After the exact compiled artifact is opened in Browser Run, `project_build` audits each registered binary asset against three independent observations: a reference in the frozen project source, a matching path in the signed build-artifact manifest, and a matching resource URL observed by the browser. The browser probe records image/media/font resources and failed image loads. Each asset is reported as `verified`, `unreferenced`, `missing_from_build`, `browser_load_failed` or `not_observed`; the aggregate remains `inconclusive` whenever evidence is missing. A missing artifact or unobserved browser resource is never treated as success. This is delivery verification, not subjective art-quality scoring or gameplay verification.
