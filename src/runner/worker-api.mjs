@@ -2414,7 +2414,70 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         inputSchema: {
           type: 'object',
           properties: {
-            name: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}      if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
+            name: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' },
+            fps: { type: 'integer', minimum: 1, maximum: 24 },
+            loop: { type: 'boolean' },
+            frames: {
+              type: 'array', minItems: 2, maxItems: 64,
+              items: {
+                type: 'object',
+                properties: {
+                  assetId: { type: 'string', minLength: 2, maxLength: 64 },
+                  expectedSha256: { type: 'string', minLength: 64, maxLength: 64 }
+                },
+                required: ['assetId','expectedSha256'],
+                additionalProperties: false
+              }
+            }
+          },
+          required: ['name','frames'],
+          additionalProperties: false
+        },
+        execute: async ({ name, fps = 8, loop = true, frames }) => {
+          if (!Array.isArray(frames) || frames.length < 2 || frames.length > 64) {
+            throw new Error('GAME_ASSET_SEQUENCE_FRAME_COUNT_INVALID');
+          }
+          const seen = new Set();
+          const verified = [];
+          let totalBytes = 0;
+          for (const frame of frames) {
+            if (!frame || typeof frame.assetId !== 'string' ||
+                !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(frame.assetId) ||
+                typeof frame.expectedSha256 !== 'string' ||
+                !/^[a-f0-9]{64}$/.test(frame.expectedSha256) || seen.has(frame.assetId)) {
+              throw new Error('GAME_ASSET_SEQUENCE_FRAME_INVALID');
+            }
+            seen.add(frame.assetId);
+            const asset = await projectCoordinator.getProjectAsset({ projectId, assetId: frame.assetId });
+            if (!asset || asset.sha256 !== frame.expectedSha256) throw new Error('GAME_ASSET_CAS_CONFLICT');
+            if (!['image/png','image/jpeg','image/webp'].includes(asset.contentType) ||
+                !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 4 * 1024 * 1024 ||
+                typeof asset.objectKey !== 'string') {
+              throw new Error('GAME_ASSET_SEQUENCE_FRAME_UNSUPPORTED');
+            }
+            totalBytes += asset.size;
+            if (totalBytes > 16 * 1024 * 1024) throw new Error('GAME_ASSET_SEQUENCE_SIZE_LIMIT');
+            const object = await env.GAME_ASSETS.get(asset.objectKey);
+            if (!object || object.size !== asset.size ||
+                object.customMetadata?.sha256 !== asset.sha256 ||
+                object.customMetadata?.projectId !== projectId) {
+              throw new Error('PROJECT_ASSET_OBJECT_INTEGRITY_FAILED');
+            }
+            const bytes = new Uint8Array(await object.arrayBuffer());
+            if (bytes.byteLength !== asset.size ||
+                createHash('sha256').update(bytes).digest('hex') !== asset.sha256) {
+              throw new Error('PROJECT_ASSET_HASH_MISMATCH');
+            }
+            verified.push({
+              assetId: asset.assetId, path: asset.path, sha256: asset.sha256,
+              contentType: asset.contentType, dimensions: inspectRasterImage(bytes, asset.contentType),
+              expectedSha256: frame.expectedSha256
+            });
+          }
+          return buildGameAssetAnimationSequence({ assets: verified, name, fps, loop });
+        }
+      });
+      if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
         registry.register({
           name: 'game_asset_generate',
           description: 'Generate one original raster game asset with xAI Grok Imagine Image 2.0 and store the verified PNG/JPEG/WebP/AVIF bytes directly in this project’s private R2 asset store. This is a paid provider call; at most 8 generation attempts are allowed per agent run (failed attempts count). Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.',
