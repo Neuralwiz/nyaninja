@@ -2278,6 +2278,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
 
   let missionExecutionReady = false;
+  const authorizeChatTool = async ({ tool }) => {
+    const capabilities = new Set(tool.capabilities ?? []);
+    const requiresAll = values => values.every(value => capabilities.has(value));
+    if (requiresAll(MISSION_TOOL_CAPABILITIES) && projectCoordinator && projectOwned && missionId) return { allowed: true };
+    if (requiresAll(MISSION_EXECUTION_TOOL_CAPABILITIES) && missionExecutionReady) return { allowed: true };
+    if (requiresAll(['web.search']) && tool.risk === 'read') return { allowed: true };
+    const executionCapabilities = new Set([...EXECUTION_TOOL_CAPABILITIES, ...WORKSPACE_TOOL_CAPABILITIES]);
+    if (executionAgent && projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => executionCapabilities.has(value))) {
+      return { allowed: true };
+    }
+    const workspaceCapabilities = new Set(WORKSPACE_TOOL_CAPABILITIES);
+    if (projectCoordinator && projectOwned && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.has(value))) {
+      return { allowed: true };
+    }
+    return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
+  };
   if (projectCoordinator && projectOwned && missionId) {
     const executionBindings = optionalMissionBindings(env, 'MISSION_TOOL_BINDINGS_JSON');
     const verifierBindings = optionalMissionBindings(env, 'MISSION_TASK_VERIFIER_BINDINGS_JSON');
@@ -2400,22 +2416,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(projectCoordinator && projectOwned && missionId ? MISSION_TOOL_CAPABILITIES : []),
       ...(missionExecutionReady ? MISSION_EXECUTION_TOOL_CAPABILITIES : [])
     ],
-    authorizeTool: async ({ tool }) => {
-      const capabilities = new Set(tool.capabilities ?? []);
-      const requiresAll = values => values.every(value => capabilities.has(value));
-      if (requiresAll(MISSION_TOOL_CAPABILITIES) && projectCoordinator && projectOwned && missionId) return { allowed: true };
-      if (requiresAll(MISSION_EXECUTION_TOOL_CAPABILITIES) && missionExecutionReady) return { allowed: true };
-      if (requiresAll(['web.search']) && tool.risk === 'read') return { allowed: true };
-      const executionCapabilities = new Set([...EXECUTION_TOOL_CAPABILITIES, ...WORKSPACE_TOOL_CAPABILITIES]);
-      if (executionAgent && projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => executionCapabilities.has(value))) {
-        return { allowed: true };
-      }
-      const workspaceCapabilities = new Set(WORKSPACE_TOOL_CAPABILITIES);
-      if (projectCoordinator && projectOwned && capabilities.size > 0 && [...capabilities].every(value => workspaceCapabilities.has(value))) {
-        return { allowed: true };
-      }
-      return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
-    },
+    authorizeTool: authorizeChatTool,
     answerPolicy: chatAnswerPolicy(),
     policy: chatAgentPolicy(),
     onEvent: emit, signal
