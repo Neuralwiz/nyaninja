@@ -1823,7 +1823,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'project_build',
-      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before the build, it automatically installs declared project dependencies with a no-save, no-lockfile npm install inside the isolated Linux container; no global packages or Worker secrets are exposed. Projects without declared dependencies skip installation. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary and page/console/resource errors, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification.',
+      description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot, requires an npm package.json build script, runs only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before the build, it automatically installs declared project dependencies with a no-save, no-lockfile npm install inside the isolated Linux container; no global packages or Worker secrets are exposed. Projects without declared dependencies skip installation. Small dependency-free games can use a self-contained root index.html; that path skips npm and captures the exact HTML as a signed artifact. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary and page/console/resource errors, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification.',
       risk: 'write',
       version: '1.0.0',
       capabilities: ["project.build","workspace.read","artifact.create"],
@@ -1887,7 +1887,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         try {
           artifactCapture = await executionAgent.captureBuildArtifacts({
             workspaceRevision: snapshot.revision,
-            planDigest: result.planDigest
+            planDigest: result.planDigest,
+            allowStandaloneHtml: result.mode === 'standalone_html'
           });
         } catch (error) {
           artifactCapture = {
