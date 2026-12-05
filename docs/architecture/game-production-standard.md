@@ -47,6 +47,17 @@ The Operator exposes the read-only \`game_validate_assets\` tool for owned durab
 
 The manifest is project data, not a second registry. The normal project workspace remains authoritative, so writes continue to use its existing compare-and-swap hashes, version history and project revision. Assets under \`public/assets/\` are included in the ordinary project build output when the project's build system copies public files.
 
+### Reference-led raster animation frames
+
+The existing private R2 asset inventory can now be used as an ordered animation source without introducing a second registry:
+
+- `game_asset_edit` can preserve its source asset and create a distinct frame asset when both `outputAssetId` and `outputPathBase` are supplied. The source hash is checked before the paid edit; the new frame is created with create-only semantics, so an existing ID/path is never silently replaced.
+- `game_asset_sequence` accepts 2–64 existing PNG/JPEG/WebP asset IDs and their exact hashes in playback order. It re-reads each private R2 object, checks project metadata and SHA-256, parses image dimensions from the binary header, and requires every frame to have identical dimensions.
+- The returned `nyaninja/game-asset-animation-sequence/v1` descriptor contains relative public asset URLs, frame order, dimensions, FPS, frame duration, total duration and loop behavior. The game agent must wire this descriptor into the actual game update/render loop and verify it in Browser Run.
+- Sequence construction is read-only and has no provider cost. It is bounded to 64 frames and 16 MiB total source bytes; the shared eight-call image-generation/edit budget still applies to creating the frames.
+
+This is a verified ordered-frame pipeline, not automatic sprite-atlas packing, motion synthesis or proof of animation quality. It reuses the existing R2 inventory and source project code; it does not add another asset registry.
+
 The binary asset path now includes a real still-image generation provider and a bounded evidence audit. The audit checks source references, exact packaged asset paths in the signed build manifest, and resource loads observed by Browser Run. It verifies asset delivery, not artistic merit, image composition, animation timing, or gameplay quality; those remain separate checks and must not be reported as complete.
 
 
