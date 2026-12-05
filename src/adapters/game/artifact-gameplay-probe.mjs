@@ -109,18 +109,21 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const actionsExecuted = raw.actionTrace.filter(action => action?.executed === true).length;
   const inputsExecuted = raw.actionTrace.filter(action => action?.type === "press" && action?.executed === true).length;
   const evidenceComplete = inputsExecuted > 0 && Boolean(initialScreenshotSha256 && finalScreenshotSha256);
-  const gameplayContract = Array.isArray(mechanics) && mechanics.length
+  let gameplayContract = Array.isArray(mechanics) && mechanics.length
     ? verifyGameplayContract({ before: initial.gameplayState, after: final.gameplayState, mechanics, artifactDigest })
     : null;
+  if (gameplayContract && !evidenceComplete && gameplayContract.status === 'passed') {
+    gameplayContract = { ...gameplayContract, status:'not_run', verification:'not_run', reason:'GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE' };
+  }
   const status = errors.length ? "failed" : gameplayContract ? gameplayContract.status
     : evidenceComplete ? "observed" : "not_run";
   return {
     schema: "nyaninja/artifact-gameplay-observation/v1",
     status,
     ...(!errors.length && !evidenceComplete ? { reason: "GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE" } : {}),
-    verification: gameplayContract?.verification ?? "not_run",
+    verification: gameplayContract ? status : "not_run",
     gameplayContract,
-    scope: "bounded-browser-input-observation-not-gameplay-contract-proof",
+    scope: gameplayContract ? "signed-artifact-gameplay-contract" : "bounded-browser-input-observation-not-gameplay-contract-proof",
     artifactDigest, inspectedAt,
     initial: { title: String(initial.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(initial.canvasCount) ? initial.canvasCount : 0, canvases: Array.isArray(initial.canvases) ? initial.canvases.slice(0, 8) : [], bodyText: String(initial.bodyText ?? "").slice(0, 1200), screenshotSha256: initialScreenshotSha256 },
     final: { title: String(final.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(final.canvasCount) ? final.canvasCount : 0, canvases: Array.isArray(final.canvases) ? final.canvases.slice(0, 8) : [], bodyText: String(final.bodyText ?? "").slice(0, 1200), screenshotSha256: finalScreenshotSha256 },
