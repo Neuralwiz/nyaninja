@@ -1159,11 +1159,17 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     if (Date.parse(priorLease.leaseExpiresAt) > Date.now()) {
       throw new Error('MISSION_RUN_ALREADY_ACTIVE');
     }
-    if (!latestPriorUser || latestPriorUser.content !== message) {
-      throw new Error('MISSION_RECOVERY_REQUIRED');
+    const priorRunHasDurableResponse = priorEvents.some(event =>
+      event?.type === 'mission.assistant_response' &&
+      (event.payload?.runId === priorLease.runId || event.causationId === priorLease.runId)
+    );
+    if (!priorRunHasDurableResponse) {
+      if (!latestPriorUser || latestPriorUser.content !== message) {
+        throw new Error('MISSION_RECOVERY_REQUIRED');
+      }
+      effectiveRunId = priorLease.runId;
+      resumed = true;
     }
-    effectiveRunId = priorLease.runId;
-    resumed = true;
   }
 
   if (isNewMission) {

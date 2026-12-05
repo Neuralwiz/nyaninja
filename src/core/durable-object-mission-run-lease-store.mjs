@@ -40,9 +40,6 @@ export function createDurableObjectMissionRunLeaseStore({
             : { claimed: false, reason: 'MISSION_RUN_ALREADY_ACTIVE', leaseExpiresAt: prior.leaseExpiresAt };
           return;
         }
-        if (prior?.status === 'running' && prior.runId !== input.runId) {
-          fail('MISSION_RUN_RECOVERY_ID_MISMATCH');
-        }
         const leaseExpiresAt = new Date(input.now + leaseMs).toISOString();
         storage.kv.put(key, {
           schema: 'nyaninja/mission-run-lease/v1',
