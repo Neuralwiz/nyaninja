@@ -31,7 +31,7 @@ test('builds ordered runtime-ready frame sequence with stable hashes and relativ
   assert.equal(sequence.frameCount,2);
   assert.equal(sequence.frameDurationMs,100);
   assert.equal(sequence.durationMs,200);
-  assert.deepEqual(sequence.frames.map(frame=>frame.src),['/assets/hero-idle-01.png','/assets/hero-idle-02.png']);
+  assert.deepEqual(sequence.frames.map(frame=>frame.src),['assets/hero-idle-01.png','assets/hero-idle-02.png']);
   assert.deepEqual(sequence.frames.map(frame=>frame.index),[0,1]);
 });
 test('rejects stale hashes, duplicate frames, mismatched dimensions and invalid timing', () => {
@@ -48,4 +48,22 @@ test('rejects unsupported image signatures and malformed dimensions', () => {
   const invalid=png(0,128);
   assert.throws(()=>inspectRasterImage(invalid,'image/png'),/GAME_ASSET_IMAGE_DIMENSIONS_INVALID/);
   assert.throws(()=>inspectRasterImage(png(10,10),'image/avif'),/GAME_ASSET_IMAGE_FORMAT_UNSUPPORTED/);
+});
+
+
+test('frame URLs resolve under both project preview and signed artifact base paths', () => {
+  const a=asset('hero-idle-01','hero-idle-01.png',png(96,128));
+  const b=asset('hero-idle-02','hero-idle-02.png',png(96,128));
+  const sequence=buildGameAssetAnimationSequence({assets:[a,b]});
+  const bases=[
+    'https://studio.example/v1/projects/project-1/preview-file/',
+    'https://studio.example/v1/projects/project-1/artifacts/digest/token/dist/'
+  ];
+  for (const base of bases) {
+    assert.deepEqual(sequence.frames.map(frame=>new URL(frame.src,base).pathname),[
+      new URL('assets/hero-idle-01.png',base).pathname,
+      new URL('assets/hero-idle-02.png',base).pathname
+    ]);
+    assert.ok(sequence.frames.every(frame=>new URL(frame.src,base).pathname.startsWith(new URL(base).pathname)));
+  }
 });
