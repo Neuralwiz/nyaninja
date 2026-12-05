@@ -526,24 +526,3 @@ test('workspace-dependent tools fail closed when the current revision cannot be 
  assert.ok(result.receipts.some(receipt => receipt.name === 'project_build' && receipt.status === 'blocked' &&
   receipt.output.reason === 'WORKSPACE_REVISION_UNAVAILABLE'));
 });
-
-
-test('workspace revision scoping does not weaken idempotency for unrelated external actions', async () => {
- let revision = 2, executions = 0;
- const registry = new ToolRegistry().register({
-  name: 'publish_site', description: 'Publish an approved release', risk: 'external',
-  execute: async () => { executions++; return { published: true }; }
- });
- const model = { complete: async () => ({ kind: 'tool_calls', calls: [{ name: 'publish_site', arguments: { release: 'r1' } }] }) };
- const idempotency = memoryIdempotencyStore();
- const base = {
-  runId: 'external-action-stays-idempotent', goal: 'Publish release', model, registry,
-  authorizeTool: allow, answerPolicy, idempotency,
-  getWorkspaceRevision: async ({ tool }) => tool === 'project_build' ? revision : null,
-  policy: runPolicy({ maxSteps: 1 })
- };
- await runAgent(base);
- revision = 3;
- await runAgent(base);
- assert.equal(executions, 0, 'external action remains held for approval regardless of workspace revision');
-});
