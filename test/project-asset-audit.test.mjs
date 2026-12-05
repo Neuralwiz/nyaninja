@@ -120,8 +120,8 @@ test('asset audit detects missing source references and refuses unbound generate
 test('asset audit rejects duplicate frame indices in a bound animation sequence', () => {
   const result = auditProjectAssetUsage({
     assets: [
-      assets[0],
-      { ...assets[0], assetId: 'hero-frame-two', path: 'public/assets/hero-frame-two.png', binding: { ...assets[0].binding, frameIndex: 0 } }
+      { ...assets[0], binding: { gameObjectId:'hero', animationState:'idle', sequenceId:'hero-idle', frameIndex:0 } },
+      { ...assets[0], assetId: 'hero-frame-two', path: 'public/assets/hero-frame-two.png', binding: { gameObjectId:'hero', animationState:'idle', sequenceId:'hero-idle', frameIndex:0 } }
     ],
     workspaceFiles: [{ path: 'src/game.js', content: "hero.src='/assets/hero-main.png'; next.src='/assets/hero-frame-two.png';" }],
     artifactFiles: [{ path: 'dist/assets/hero-main.png' }, { path: 'dist/assets/hero-frame-two.png' }],
@@ -152,7 +152,7 @@ test('asset manifest membership alone does not count as a runtime source referen
 
 test('asset audit rejects an animation sequence that contains only one frame', () => {
   const result=auditProjectAssetUsage({
-    assets,
+    assets:[{...assets[0],binding:{gameObjectId:'hero',animationState:'idle',sequenceId:'hero-idle',frameIndex:0}}],
     workspaceFiles,
     artifactFiles,
     browserEvidence:{status:'inspected',assetResources:['https://preview.example/assets/hero-main.png']}
