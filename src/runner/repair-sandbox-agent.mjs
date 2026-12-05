@@ -34,7 +34,7 @@ const MAX_EVALUATION_OUTPUT_BYTES = 256 * 1024;
 const sha256 = value => createHash("sha256").update(value).digest("hex");
 const GENERATED_CANDIDATE_PATH = /(^|\\/)(?:node_modules|\\.git|\\.wrangler|\\.next|coverage|dist|build|\\.cache)(?:\\/|$)/i;
 const safeRelativePath = value => typeof value === "string" && value.length <= 512 &&
-  !value.startsWith("/") && !value.includes("\\\\") &&
+  !value.startsWith("/") && !value.includes(String.fromCharCode(92)) &&
   normalizeProjectPath(value) === value && !isSensitiveProjectPath(value) &&
   !GENERATED_CANDIDATE_PATH.test(value);
 
