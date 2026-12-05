@@ -1181,11 +1181,11 @@ function renderAgentActivity(assistant,payload){
  if(Number.isSafeInteger(details.fileCount))detailParts.push(details.fileCount+" filer berörda");
  if(Number.isSafeInteger(details.sourceMutationCount))detailParts.push(details.sourceMutationCount+" källändringar");
  if(Number.isSafeInteger(details.errorCount)&&details.errorCount>0)detailParts.push(details.errorCount+" fel");
- if(Number.isSafeInteger(details.canvasCount))detailParts.push(details.canvasCount+" canvas-element");
+ if(Number.isSafeInteger(details.canvasCount))detailParts.push(details.canvasCount+" spelplaner");
  if(Number.isSafeInteger(details.elapsedMs)&&details.elapsedMs>=0)detailParts.push("Tid: "+(details.elapsedMs>=1000?(details.elapsedMs/1000).toFixed(1)+" s":details.elapsedMs+" ms"));
  if(Number.isSafeInteger(details.revision))detailParts.push("Revision "+details.revision);
  if(typeof details.artifactDigest==="string"&&/^[a-f0-9]{64}$/.test(details.artifactDigest))detailParts.push("Artifact "+details.artifactDigest.slice(0,12));
- if(Number.isSafeInteger(details.exitCode))detailParts.push("Avslutningskod "+details.exitCode);
+ 
  if(detailParts.length){const detail=document.createElement("small");detail.className="agent-activity-detail";detail.textContent=detailParts.join(" · ");item.append(detail);}
  if(typeof details.path==="string"&&details.path.trim()){const path=document.createElement("code");path.className="agent-activity-path";path.textContent=details.path.slice(0,240);item.append(path);}
  list.append(item);
@@ -1751,7 +1751,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
      onActivity:payload=>renderAgentActivity(assistant,payload),
      onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
-     onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · ÅTERANSLUTER";assistant._status.dataset.tone="warning";setOperatorState("RECONNECTING","warning");},
+     onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · ÅTERANSLUTER";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),
      onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
      onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
