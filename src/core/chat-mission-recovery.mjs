@@ -21,6 +21,7 @@ export function resolveChatMissionRecovery(events, message) {
       if (Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
     } else if (event?.type === 'mission.message_received' && typeof event.payload?.message === 'string') {
       latestUserMessage = event.payload.message;
+      latestUserIndex = index;
       if (Number.isSafeInteger(event.seq)) latestUserSeq = event.seq;
     }
   }
