@@ -34,7 +34,6 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     path: file?.path,
     content: typeof file?.content === 'string' ? file.content : ''
   }));
-  const builtPaths = new Set((artifactFiles ?? []).map(file => file?.path).filter(path => typeof path === 'string'));
   const artifactAvailable = Array.isArray(artifactFiles);
   const browserStatus = browserEvidence?.status;
   const observedResources = Array.isArray(browserEvidence?.assetResources) ? browserEvidence.assetResources : [];
@@ -56,7 +55,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       (typeof file?.sha256 === 'string' && file.sha256 === asset.sha256)
     ) ?? null;
     const packagedPath = packagedFile?.path ?? null;
-    const packagedWebPath = packagedPath?.replace(/^(?:dist|build)\\//, '') ?? webPath;
+    const packagedWebPath = packagedPath?.replace(/^(?:dist|build)\//, '') ?? webPath;
     const failed = failedResources.some(value =>
       includesAssetPath(value, webPath) || includesAssetPath(value, packagedWebPath)
     );
