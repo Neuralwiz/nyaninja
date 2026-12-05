@@ -698,8 +698,8 @@ async function searchWebWithXai(apiKey, query, signal) {
   return { answer: responseText(result).slice(0, 6000), sources: webSources(result) };
 }
 export function chatAgentPolicy({ message = '' } = {}) {
-  const quickArcade = /\\b(?:snake|pong|breakout|tetris|flappy\\s*bird|pac[- ]?man)\\b/i.test(String(message)) &&
-    /\\b(?:create|make|build|generate|skapa|bygg|gör|programmera)\\b/i.test(String(message));
+  const quickArcade = /\b(?:snake|pong|breakout|tetris|flappy\s*bird|pac[- ]?man)\b/i.test(String(message)) &&
+    /\b(?:create|make|build|generate|skapa|bygg|gör|programmera)\b/i.test(String(message));
   return runPolicy({
     maxSteps: quickArcade ? 36 : 60,
     maxToolCalls: quickArcade ? 56 : 120,
