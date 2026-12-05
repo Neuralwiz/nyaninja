@@ -143,10 +143,15 @@ export function createCloudflareRepairExecutor({
         (execution.sandbox?.testSuite?.passed === true &&
          execution.sandbox?.testSuite?.exitCode === 0 &&
          execution.sandbox?.testSuite?.errorCode == null);
+      const holdoutComplete = Number.isInteger(verification.passedCases) &&
+        Number.isInteger(verification.totalCases) && verification.totalCases === cases.length &&
+        verification.passedCases >= 0 && verification.passedCases <= verification.totalCases;
+      const holdoutPassed = holdoutComplete && verification.passed === true &&
+        verification.passedCases === verification.totalCases;
       const boundary = execution.sandbox?.boundaryProbe;
       const boundaryPassed = boundary?.hostHidden === true &&
         boundary?.workspaceReadOnly === true && boundary?.networkBlocked === true;
-      const passed = verification.passed && projectTestsPassed && boundaryPassed;
+      const passed = holdoutPassed && projectTestsPassed && boundaryPassed;
       return {
         status: passed ? 'completed' : 'failed',
         exitCode: passed ? 0 : 1,
@@ -155,12 +160,13 @@ export function createCloudflareRepairExecutor({
         artifactDigest: execution.artifactDigest ?? null,
         logsDigest: execution.logsDigest ?? null,
         errorCode: !boundaryPassed ? 'REPAIR_SANDBOX_BOUNDARY_NOT_PROVEN'
-          : !verification.passed ? (verification.reason ?? 'HIDDEN_HOLDOUT_FAILED')
+          : !holdoutComplete ? 'HOLDOUT_EVIDENCE_INCOMPLETE'
+          : !holdoutPassed ? (verification.reason ?? 'HIDDEN_HOLDOUT_FAILED')
           : !projectTestsPassed ? 'PROJECT_TEST_SUITE_FAILED' : null,
         sandbox: {
           ...execution.sandbox,
-          holdoutPassed: verification.passedCases ?? null,
-          holdoutTotal: verification.totalCases ?? null,
+          holdoutPassed: holdoutComplete ? verification.passedCases : null,
+          holdoutTotal: holdoutComplete ? verification.totalCases : null,
           holdoutFailures: verification.failures ?? []
         }
       };
