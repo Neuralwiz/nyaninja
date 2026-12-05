@@ -1,5 +1,4 @@
 const WEB_PATH_PREFIX = 'public/';
-const ASSET_EXT = /\.(?:png|jpe?g|webp|avif|svg|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)(?:[?#]|$)/i;
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 function assetWebPath(path) {
   return typeof path === 'string' && path.startsWith(WEB_PATH_PREFIX) ? path.slice(WEB_PATH_PREFIX.length) : null;
@@ -50,7 +49,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     throw new Error('PROJECT_ASSET_AUDIT_INPUT_INVALID');
   }
   if (!assets.length && !workspaceFiles.length) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
-  const source = workspaceFiles.map(file=>({path:file?.path,content:typeof file?.content==='string'?file.content:''}));
+  const source = workspaceFiles.filter(file=>typeof file?.path==='string' && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
+    .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
   const references = sourceAssetReferences(source);
   const registered = new Map();
   const items = assets.map(asset => {
