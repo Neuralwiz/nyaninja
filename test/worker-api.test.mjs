@@ -1858,6 +1858,11 @@ test('owner permit read and approval require the project owner key and exact act
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);
+  assert.match(source, /name: 'game_asset_edit'/);
+  assert.match(source, /editXaiGameImage\(/);
+  assert.match(source, /PROJECT_ASSET_EDIT_SOURCE_UNSUPPORTED/);
+  assert.match(source, /workspace\.asset_edit_completed/);
+  assert.match(source, /expectedSha256/);
   assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 8/);
   assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
   assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN \}/);
