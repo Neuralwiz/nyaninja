@@ -92,7 +92,7 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /\/games/);
   assert.match(html, /function loadGameLibrary/);
   assert.match(html, /function startSavedGame/);
-  assert.match(html, /game\.playable===true/);
+  assert.match(html, /game\\.launchable===true/);
   assert.match(html, /showProjectPreview\(game\.revision\)/);
   assert.match(html, /id="closeProjectPreview"/);
   assert.match(html, /function closeProjectPreview/);
