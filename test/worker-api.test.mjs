@@ -1883,10 +1883,14 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /workspace\.asset_edit_failed/);
   assert.match(source, /workspace\.asset_edit_completed/);
   assert.match(source, /expectedSha256/);
-  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 8/);
+  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 48/);
+  assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
+  assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
+  assert.match(source, /name: 'game_asset_budget'/);
+  assert.match(source, /GAME_ASSET_BUDGET_EXHAUSTED/);
   assert.match(source, /PROJECT_ASSET_GENERATION_RUN_LIMIT/);
   assert.match(source, /generationBudget: \{ used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN \}/);
-  assert.match(source, /failed attempts count/);
+  assert.match(source, /durable project asset budget/);
   assert.match(source, /manifest-backed SVG\/text assets only/);
   assert.match(source, /typeof env\.XAI_API_KEY === 'string'/);
   assert.match(source, /generateXaiGameImage\(/);
