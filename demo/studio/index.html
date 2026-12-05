@@ -777,6 +777,9 @@ button:focus-visible, input:focus-visible {
 @media(prefers-reduced-motion:reduce){.scene,.operator{transition:none!important}}
 
 /* Game library shares the existing compact project shelf surface. */
+.preview-exit{position:absolute;z-index:5;top:18px;left:18px;padding:9px 12px;border:1px solid #ffffff24;border-radius:10px;background:rgba(9,10,13,.82);color:#e8ddd5;font:9px var(--mono);letter-spacing:.1em;cursor:pointer;backdrop-filter:blur(16px)}
+.preview-exit:hover{border-color:#d58b6870;color:#f0b18f}
+@media(max-width:700px){.preview-exit{top:12px;left:12px;padding:8px 10px}}
 .game-library{border-color:#d58b6830;background:linear-gradient(145deg,rgba(24,18,17,.96),rgba(8,9,12,.96))}
 .game-library .mission-library-heading strong{color:#e5a17e}
 .game-entry{display:flex;align-items:center;justify-content:space-between;gap:14px}
@@ -793,6 +796,7 @@ button:focus-visible, input:focus-visible {
   <div class="ambient-orbit orbit-one"></div><div class="ambient-orbit orbit-two"></div>
   <div class="project-preview" id="projectPreview" aria-label="Live project preview">
     <iframe id="projectPreviewFrame" title="NyaNinja game preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+    <button type="button" class="preview-exit" id="closeProjectPreview">← STUDIO</button>
     <div class="preview-state" id="previewState" data-tone="working">PROJECT PREVIEW · LOADING</div>
   </div>
   <div class="identity">
@@ -869,6 +873,10 @@ function setOperatorState(label,tone="working"){
  if(state.lastChild)state.lastChild.textContent=" "+text;
  const header=$("#headerOperatorState");if(header){header.dataset.tone=state.dataset.tone;header.querySelector("span").textContent=text;}
 }
+function closeProjectPreview(){
+ $("#projectPreview").classList.remove("active");$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);
+}
+$("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 function showProjectPreview(revision){
  if(!Number.isSafeInteger(revision)||revision<1)return;
  if(previewRevision===revision&&$("#projectPreview").classList.contains("active"))return;
@@ -1328,7 +1336,7 @@ async function loadGameLibrary(){
 function setGameLibraryOpen(open){
  const panel=$("#gameLibrary"),toggle=$("#gameLibraryToggle");
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
- if(open){setMissionLibraryOpen(false);loadGameLibrary();$("#gameLibraryStatus").focus?.();}
+ if(open){setMissionLibraryOpen(false);loadGameLibrary();}
 }
 function startSavedGame(game){
  if(!game||game.playable!==true||!Number.isSafeInteger(game.revision)||game.revision<1)return;
