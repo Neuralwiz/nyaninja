@@ -22,7 +22,7 @@ test("Studio has one explicit responsive layout normalization contract", () => {
 test("Studio navigation lives in an accessible top header with a dismissible side menu", () => {
   assert.match(html, /id="studioHeader"/);
   assert.match(html, /id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail"/);
-  assert.match(html, /id="studioRail" aria-label="Studio navigation" hidden/);
+  assert.match(html, /id="studioRail" aria-label="Studionavigering" hidden/);
   assert.match(html, /id="studioMenuBackdrop"/);
   assert.match(html, /id="headerOperatorState"/);
   assert.match(html, /id="missionLibraryToggle"/);
@@ -70,8 +70,8 @@ test("Chat exposes a live engineering activity timeline backed by streamed activ
   assert.match(html, /"model_progress","model_output_progress","model_completed"/);
   assert.match(html, /assistant\._activityFeed\.dataset\.state="active"/);
   assert.match(html, /SPARAT ARBETSFLÖDE · VISA DETALJER/);
-  assert.match(html, /"Orsak: "\+details\.reason\.slice\(0,100\)/);
-  assert.match(html, /"Browser Run: "\+details\.browserStatus\.slice\(0,48\)/);
+  assert.doesNotMatch(html, /"Orsak: "\+details\.reason\.slice\(0,100\)/);
+  assert.match(html, /"Webbläsarkontroll: "\+details\.browserStatus\.slice\(0,48\)/);
   assert.match(html, /details\.sourceMutationCount\+" källändringar"/);
   assert.match(html, /details\.elapsedMs\/1000\)\.toFixed\(1\)/);
   assert.match(html, /details\.artifactDigest\.slice\(0,12\)/);
@@ -174,7 +174,8 @@ test("Studio conversation uses a premium contained card and a compact mobile com
   assert.match(html, /max-height: min\(46dvh, 480px\)/);
   assert.match(html, /@media \(max-width: 420px\)/);
   assert.match(html, /Beskriv vad du vill bygga, ändra eller undersöka/);
-  assert.match(html, /NYANINJA · OPERATOR/);
+  assert.match(html, /speaker\.textContent=role==="user"\?"DU":"NYANINJA"/);
+  assert.doesNotMatch(html, /NYANINJA · OPERATOR/);
   assert.match(html, /SPARAT ARBETSFLÖDE · VISA DETALJER/);
   assert.match(html, /tidigare uppdrag/);
 });
