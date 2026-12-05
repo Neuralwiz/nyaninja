@@ -1867,6 +1867,15 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /pathBase\.includes\('\\\\'\)/);
 });
 
+test('project build wires source, signed-artifact and Browser Run evidence into asset audit', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /auditProjectAssetUsage\(/);
+  assert.match(source, /assetResources: performance\.getEntriesByType\('resource'\)/);
+  assert.match(source, /build\.project_asset_audit_completed/);
+  assert.match(source, /assetAudit,/);
+  assert.match(source, /assetAudit: output\?\.assetAudit/);
+});
+
 test('R2 binary assets are integrity-checked and serialized for isolated execution', async () => {
   const bytes = new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
