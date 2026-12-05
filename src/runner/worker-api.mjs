@@ -1232,7 +1232,7 @@ export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = 
   return 'chat-message:' + identity + ':' + digest;
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, hasImage = false, clientMessageId = null }) {
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, hasImage = false, clientMessageId = null, images = [] }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -1255,6 +1255,30 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
 
   let effectiveRunId = recovery.runId ?? runId;
   let resumed = recovery.status === 'resume';
+  const latestMatchingUserEvent = [...priorEvents].reverse().find(event =>
+    (event?.type === 'mission.accepted' && event.payload?.goal === message) ||
+    (event?.type === 'mission.message_received' && event.payload?.message === message)
+  );
+  let attachmentId = typeof latestMatchingUserEvent?.payload?.attachmentId === 'string'
+    ? latestMatchingUserEvent.payload.attachmentId : null;
+  let persistedImage = null;
+  if (images.length > 0) {
+    const match = CHAT_IMAGE.exec(images[0]);
+    const decoded = match ? decodeCanonicalBase64(match[2], CHAT_IMAGE_LIMIT) : { ok: false };
+    if (!match || !decoded.ok) throw new Error('MISSION_ATTACHMENT_IMAGE_INVALID');
+    const imageDigest = createHash('sha256').update(decoded.bytes).digest('hex');
+    attachmentId = createHash('sha256').update(missionId + ':' + effectiveRunId + ':' + imageDigest).digest('hex');
+    if (typeof projectCoordinator.putMissionAttachment !== 'function') throw new Error('MISSION_ATTACHMENT_STORE_UNAVAILABLE');
+    await projectCoordinator.putMissionAttachment({
+      projectId, missionId, attachmentId, contentType: 'image/' + match[1], bytes: decoded.bytes
+    });
+    persistedImage = images[0];
+  } else if (attachmentId) {
+    if (typeof projectCoordinator.getMissionAttachment !== 'function') throw new Error('MISSION_ATTACHMENT_STORE_UNAVAILABLE');
+    const stored = await projectCoordinator.getMissionAttachment({ projectId, missionId, attachmentId });
+    if (!stored || !(stored.bytes instanceof Uint8Array)) throw new Error('MISSION_ATTACHMENT_MISSING');
+    persistedImage = 'data:' + stored.contentType + ';base64,' + Buffer.from(stored.bytes).toString('base64');
+  }
   const priorLease = !isNewMission && typeof projectCoordinator.getMissionRunLease === 'function'
     ? await projectCoordinator.getMissionRunLease({ missionId }) : null;
   const latestPriorUser = [...missionHistoryFromEvents(priorEvents)].reverse().find(item => item.role === 'user');
@@ -1284,7 +1308,10 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   }
 
   if (isNewMission) {
-    await append('mission.accepted', { goal: message, ...(hasImage ? { imageAttached: true } : {}) },
+    await append('mission.accepted', {
+      goal: message,
+      ...(persistedImage ? { imageAttached: true, attachmentId } : {})
+    },
       'chat-accepted:' + missionId, missionId);
     current = { state: 'accepted' };
   }
@@ -1292,7 +1319,10 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     await append('mission.understanding_started', {}, 'chat-understanding:' + missionId, missionId);
   }
   if (!isNewMission && !resumed) {
-    await append('mission.message_received', { message, ...(hasImage ? { imageAttached: true } : {}) },
+    await append('mission.message_received', {
+      message,
+      ...(persistedImage ? { imageAttached: true, attachmentId } : {})
+    },
       chatMessageIdempotencyKey({ clientMessageId, message, runId }));
   }
   const history = missionHistoryFromEvents(priorEvents);
@@ -1302,7 +1332,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     missionId, runId: effectiveRunId, attemptId, now: Date.now()
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
-  return { missionId, history, runId: effectiveRunId, resumed };
+  return { missionId, history, runId: effectiveRunId, resumed, images: persistedImage ? [persistedImage] : [] };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
   return projectCoordinator.appendMissionEvent({
@@ -1339,9 +1369,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       message: body.message.trim() || 'Inspect the attached screenshot.',
       runId, attemptId,
       hasImage: images.length > 0,
-      clientMessageId: body.clientMessageId ?? null
+      clientMessageId: body.clientMessageId ?? null,
+      images
     })
     : null;
+  if (missionContext?.images?.length) images = missionContext.images;
   const missionId = missionContext?.missionId ?? null;
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
