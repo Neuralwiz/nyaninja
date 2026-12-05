@@ -1156,14 +1156,22 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     ? await projectCoordinator.getMissionRunLease({ missionId }) : null;
   const latestPriorUser = [...missionHistoryFromEvents(priorEvents)].reverse().find(item => item.role === 'user');
   if (!resumed && priorLease?.status === 'running') {
-    if (Date.parse(priorLease.leaseExpiresAt) > Date.now()) {
-      throw new Error('MISSION_RUN_ALREADY_ACTIVE');
-    }
     const priorRunHasDurableResponse = priorEvents.some(event =>
       event?.type === 'mission.assistant_response' &&
       (event.payload?.runId === priorLease.runId || event.causationId === priorLease.runId)
     );
-    if (!priorRunHasDurableResponse) {
+    if (priorRunHasDurableResponse) {
+      if (Date.parse(priorLease.leaseExpiresAt) > Date.now()) {
+        const settled = await projectCoordinator.settleMissionRun({
+          missionId, runId: priorLease.runId, attemptId: priorLease.attemptId,
+          status: 'completed', now: Date.now()
+        });
+        if (!settled?.settled) throw new Error('MISSION_RUN_ALREADY_ACTIVE');
+      }
+    } else {
+      if (Date.parse(priorLease.leaseExpiresAt) > Date.now()) {
+        throw new Error('MISSION_RUN_ALREADY_ACTIVE');
+      }
       if (!latestPriorUser || latestPriorUser.content !== message) {
         throw new Error('MISSION_RECOVERY_REQUIRED');
       }
