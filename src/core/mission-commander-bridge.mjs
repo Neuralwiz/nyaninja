@@ -1,4 +1,5 @@
 import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+import { validateToolArguments } from './tool-registry.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
@@ -33,6 +34,79 @@ export async function commitCommanderMissionPlan({
     planDigest: mission.planDigest,
     taskCount: mission.compiledPlan.tasks.length,
     state: mission.state
+  };
+}
+
+/**
+ * Build a fail-closed verifier adapter from separately configured, read-only tools.
+ * Verifier tools are never selected by the model: the binding is operator-owned and
+ * the verifier must be distinct from the task's executor.
+ */
+export function createRegistryMissionVerifier({ registry, verifierBindings, executionBindings } = {}) {
+  if (typeof registry?.get !== 'function') fail('MISSION_VERIFIER_REGISTRY_REQUIRED');
+  if (!Array.isArray(verifierBindings) || verifierBindings.length === 0 || verifierBindings.length > 64) {
+    fail('MISSION_VERIFIER_BINDINGS_REQUIRED');
+  }
+  const executors = new Map((Array.isArray(executionBindings) ? executionBindings : []).map(binding => [
+    binding.capabilityId + '@' + binding.capabilityVersion, binding.toolName
+  ]));
+  const verifiers = new Map();
+  for (const binding of verifierBindings) {
+    if (!isRecord(binding) ||
+        typeof binding.capabilityId !== 'string' || !/^[a-z][a-z0-9._-]{1,63}$/.test(binding.capabilityId) ||
+        typeof binding.capabilityVersion !== 'string' || !binding.capabilityVersion.trim() ||
+        typeof binding.toolName !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(binding.toolName) ||
+        typeof binding.toolVersion !== 'string' || !binding.toolVersion.trim() ||
+        !Array.isArray(binding.toolCapabilities) || binding.toolCapabilities.length < 1 ||
+        binding.toolCapabilities.some(value => typeof value !== 'string' || !/^[a-z][a-z0-9._:-]{1,95}$/.test(value)) ||
+        new Set(binding.toolCapabilities).size !== binding.toolCapabilities.length) {
+      fail('MISSION_VERIFIER_BINDING_INVALID');
+    }
+    const key = binding.capabilityId + '@' + binding.capabilityVersion;
+    if (verifiers.has(key)) fail('MISSION_VERIFIER_BINDING_DUPLICATE');
+    verifiers.set(key, Object.freeze({
+      toolName: binding.toolName,
+      toolVersion: binding.toolVersion,
+      toolCapabilities: new Set(binding.toolCapabilities)
+    }));
+  }
+
+  return async ({ task, result, resultDigest, missionId, projectId, planDigest, signal }) => {
+    const key = task?.capability?.id + '@' + task?.capability?.version;
+    const binding = verifiers.get(key);
+    const notRun = reason => ({ status: 'not_run', resultDigest, reason });
+    if (!binding) return notRun('MISSION_VERIFIER_NOT_BOUND');
+    if (executors.get(key) === binding.toolName) return notRun('MISSION_VERIFIER_NOT_INDEPENDENT');
+    const tool = registry.get(binding.toolName);
+    if (!tool || tool.availability !== true) return notRun('MISSION_VERIFIER_UNAVAILABLE');
+    if (tool.version !== binding.toolVersion) return notRun('MISSION_VERIFIER_VERSION_MISMATCH');
+    if (tool.risk !== 'read' || tool.approvalPolicy === 'always') return notRun('MISSION_VERIFIER_RISK_INVALID');
+    if (tool.capabilities.length !== binding.toolCapabilities.size ||
+        tool.capabilities.some(capability => !binding.toolCapabilities.has(capability))) {
+      return notRun('MISSION_VERIFIER_CAPABILITY_MISMATCH');
+    }
+    const input = {
+      task: structuredClone(task),
+      result: structuredClone(result),
+      resultDigest,
+      missionId, projectId, planDigest
+    };
+    const validation = validateToolArguments(tool.inputSchema, input);
+    if (!validation.ok) return notRun('MISSION_VERIFIER_INPUT_CONTRACT_INVALID');
+    const output = await tool.execute(input, {
+      signal,
+      idempotencyKey: 'verify_' + resultDigest.slice(0, 40),
+      missionId, projectId, planDigest,
+      taskId: task.id,
+      capability: structuredClone(task.capability)
+    });
+    if (!isRecord(output) || !['passed', 'failed', 'not_run'].includes(output.status) ||
+        output.resultDigest !== resultDigest) return notRun('MISSION_VERIFIER_OUTPUT_INVALID');
+    if (tool.outputSchema) {
+      const outputValidation = validateToolArguments(tool.outputSchema, output);
+      if (!outputValidation.ok) return notRun('MISSION_VERIFIER_OUTPUT_CONTRACT_INVALID');
+    }
+    return output;
   };
 }
 
