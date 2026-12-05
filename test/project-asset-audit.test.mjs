@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { auditProjectAssetUsage } from '../src/core/project-asset-audit.mjs';
 
 const assets = [
-  { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character', sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero', animationState: 'idle', sequenceId: 'hero-idle', frameIndex: 0 } }
+  { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character', sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero' } }
 ];
 const workspaceFiles = [
   { path: 'src/game.js', content: "const hero = new Image(); hero.src = '/assets/hero-main.png';" }
@@ -31,9 +31,9 @@ test('asset audit verifies source reference, packaged artifact and successful Br
     kind: 'character',
     binding: 'bound',
     gameObjectId: 'hero',
-    animationState: 'idle',
-    sequenceId: 'hero-idle',
-    frameIndex: 0,
+    animationState: null,
+    sequenceId: null,
+    frameIndex: null,
     sourceReference: 'referenced',
     sourceFiles: ['src/game.js'],
     buildArtifact: 'present',
@@ -148,4 +148,15 @@ test('asset manifest membership alone does not count as a runtime source referen
   });
   assert.equal(result.status,'failed');
   assert.equal(result.items[0].status,'unreferenced');
+});
+
+test('asset audit rejects an animation sequence that contains only one frame', () => {
+  const result=auditProjectAssetUsage({
+    assets,
+    workspaceFiles,
+    artifactFiles,
+    browserEvidence:{status:'inspected',assetResources:['https://preview.example/assets/hero-main.png']}
+  });
+  assert.equal(result.status,'failed');
+  assert.equal(result.items[0].status,'invalid_animation_binding');
 });
