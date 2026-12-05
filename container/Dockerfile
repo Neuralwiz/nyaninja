@@ -8,7 +8,7 @@ ENV npm_config_audit=false
 RUN apt-get update && apt-get install -y --no-install-recommends \
     python3 python3-pip python3-venv bubblewrap \
     git git-lfs curl wget ca-certificates jq ripgrep fd-find \
-    procps zip unzip xz-utils build-essential make openssh-client \
+    procps util-linux zip unzip xz-utils build-essential make openssh-client \
     && git lfs install --system \
     && rm -rf /var/lib/apt/lists/*
 
