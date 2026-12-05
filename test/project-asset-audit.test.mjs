@@ -160,3 +160,30 @@ test('asset audit rejects an animation sequence that contains only one frame', (
   assert.equal(result.status,'failed');
   assert.equal(result.items[0].status,'invalid_animation_binding');
 });
+
+test('asset audit recognizes referenced workspace SVG assets without treating them as missing R2 assets', () => {
+  const result=auditProjectAssetUsage({
+    assets:[],
+    workspaceFiles:[
+      {path:'src/game.js',content:"background.src='/assets/crypt-ruins.svg';"},
+      {path:'public/assets/crypt-ruins.svg',content:'<svg></svg>',sha256:'c'.repeat(64)}
+    ],
+    artifactFiles:[{path:'dist/assets/crypt-ruins.svg',sha256:'c'.repeat(64)}],
+    browserEvidence:{status:'inspected',assetResources:['https://preview.example/assets/crypt-ruins.svg']}
+  });
+  assert.equal(result.status,'verified');
+  assert.equal(result.missingReferences.length,0);
+  assert.equal(result.items[0].kind,'workspace_asset');
+  assert.equal(result.items[0].status,'verified');
+});
+
+test('asset audit detects unused text workspace artwork before delivery', () => {
+  const result=auditProjectAssetUsage({
+    assets:[],
+    workspaceFiles:[{path:'public/assets/unused-prop.svg',content:'<svg></svg>',sha256:'d'.repeat(64)}],
+    artifactFiles:[{path:'dist/assets/unused-prop.svg',sha256:'d'.repeat(64)}],
+    browserEvidence:{status:'inspected',assetResources:[]}
+  });
+  assert.equal(result.status,'failed');
+  assert.equal(result.items[0].status,'unreferenced');
+});
