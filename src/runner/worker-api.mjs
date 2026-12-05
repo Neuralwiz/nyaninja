@@ -4,6 +4,7 @@ import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.m
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
+import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -2405,6 +2406,26 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         capabilities: ["workspace.read"], effects: ["workspace.read"],
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => projectCoordinator.listProjectAssets({ projectId })
+      });
+      registry.register({
+        name: 'game_asset_animation_runtime',
+        description: 'Return the self-contained, deterministic sprite animation controller source for this project. It supports idle, walk, attack, hit and death states, run/walk and hurt/hit aliases, deterministic delta-time updates, looping and one-shot sequences, action priority and completion callbacks. Write the returned source into the project and connect it to the existing gameplay state/events; this tool does not modify project files itself.',
+        risk: 'read', version: '1.0.0',
+        capabilities: ["workspace.read"], effects: ["workspace.read"],
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: async () => ({
+          runtimeVersion: 'nyaninja/sprite-animator/v1',
+          states: ['idle','walk','attack','hit','death'],
+          aliases: { run: 'walk', hurt: 'hit' },
+          source: 'export const createGameSpriteAnimator = ' + createGameSpriteAnimator.toString() + ';',
+          usage: {
+            create: 'const animator = createGameSpriteAnimator({ animations });',
+            transition: "animator.setState('walk');",
+            tick: 'animator.update(deltaMs);',
+            render: 'drawSprite(animator.getFrame().src);',
+            completion: 'Pass onComplete to return a completed one-shot action to locomotion.'
+          }
+        })
       });
       registry.register({
         name: 'game_asset_sequence',
