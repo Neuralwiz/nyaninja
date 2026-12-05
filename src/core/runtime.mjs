@@ -1,6 +1,7 @@
 import { memoryJournalStore, RunJournal } from './journal.mjs';
 import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
+import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
@@ -31,13 +32,29 @@ export function createNyaNinjaRuntime({
     journal: sharedJournal,
     patternEngine,
     subNinja,
-    runMissionTaskGraph: input => executeMissionTaskGraph({
-      ...input,
-      store: input?.store ?? missionTaskStore,
-      executeTask: input?.executeTask ?? executeMissionTask,
-      verifyTask: input?.verifyTask ?? verifyMissionTask,
-      authorizeTask: input?.authorizeTask ?? authorizeMissionTask
-    }),
+    runMissionTaskGraph: input => {
+      const storeForRun = input?.store ?? missionTaskStore;
+      const verifier = input?.verifyTask ?? verifyMissionTask;
+      const authorizer = input?.authorizeTask ?? authorizeMissionTask;
+      if (input?.toolRegistry) {
+        const dispatcher = createMissionTaskDispatcher({
+          registry: input.toolRegistry,
+          bindings: input.missionToolBindings,
+          authorizeTask: authorizer,
+          verifyTask: verifier,
+          now: input.now,
+          ownerId: input.ownerId ?? 'commander'
+        });
+        return dispatcher.run({ ...input, store: storeForRun });
+      }
+      return executeMissionTaskGraph({
+        ...input,
+        store: storeForRun,
+        executeTask: input?.executeTask ?? executeMissionTask,
+        verifyTask: verifier,
+        authorizeTask: authorizer
+      });
+    },
     runAgent: input => runAgent({
       ...input,
       runId: input?.runId ?? runId,
