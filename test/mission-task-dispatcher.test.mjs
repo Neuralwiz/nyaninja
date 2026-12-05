@@ -167,7 +167,7 @@ test('dispatcher requires an independent verifier and never promotes unverified 
 
 test('owner permit is consumed immediately before an approval-gated tool executes', async () => {
   const order = [];
-  const tools = registry({ execute: async () => { order.push('execute'); return { ok: true }; } });
+  const tools = registry({ approvalPolicy: 'always', execute: async () => { order.push('execute'); return { ok: true }; } });
   const app = runtime();
   const result = await app.runMissionTaskGraph({
     compiledPlan: makePlan(undefined, { requiresApproval: true }),
@@ -185,7 +185,7 @@ test('owner permit is consumed immediately before an approval-gated tool execute
 
 test('approval-gated tool never executes if permit consumption fails', async () => {
   let calls = 0;
-  const tools = registry({ execute: async () => { calls++; return { ok: true }; } });
+  const tools = registry({ approvalPolicy: 'always', execute: async () => { calls++; return { ok: true }; } });
   const result = await runtime().runMissionTaskGraph({
     compiledPlan: makePlan(undefined, { requiresApproval: true }),
     toolRegistry: tools,

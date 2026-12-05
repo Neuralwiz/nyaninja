@@ -72,7 +72,7 @@ export function createDurableObjectOwnerPermitStore({
         now + maxLifetimeMs
       );
       if (expiresAtMs <= now) fail('OWNER_PERMIT_EXPIRY_INVALID');
-      const permit = {
+      let permit = {
         schema: 'nyaninja/owner-permit/v1',
         permitId: input.permitId ?? randomUUID(),
         projectId, missionId, ownerId, action, actionDigest,
