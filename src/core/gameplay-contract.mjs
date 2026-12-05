@@ -1,13 +1,6 @@
 const fail = code => { throw new Error(code); };
 const MECHANICS = new Set(['movement','combat','collision','progression']);
 const numberAt = (value, path) => path.split('.').reduce((node, key) => node && typeof node === 'object' ? node[key] : undefined, value);
-const firstNumber = (value, paths) => {
-  for (const path of paths) {
-    const found = numberAt(value, path);
-    if (Number.isFinite(found)) return found;
-  }
-  return null;
-};
 const firstChanged = (before, after, paths) => {
   for (const path of paths) {
     const a = numberAt(before, path), b = numberAt(after, path);
