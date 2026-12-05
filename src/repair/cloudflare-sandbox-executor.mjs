@@ -1,4 +1,7 @@
 import { sha256 } from './change-capsule.mjs';
+import { isSensitiveProjectPath, normalizeProjectPath } from '../policy/write-scope.mjs';
+
+const GENERATED_PATH = /(^|\\/)(?:node_modules|\\.git|\\.wrangler|\\.next|coverage|dist|build|\\.cache)(?:\\/|$)/i;
 
 const MAX_FILES = 500;
 const MAX_FILE_BYTES = 256 * 1024;
@@ -12,8 +15,8 @@ function validateFiles(files, label) {
   let total = 0;
   for (const file of files) {
     if (!file || typeof file.path !== 'string' || file.path.startsWith('/') ||
-        file.path.includes('\\\\') || file.path.split('/').some(part =>
-          !part || part === '.' || part === '..' || part.startsWith('.')) ||
+        file.path.includes('\\\\') || normalizeProjectPath(file.path) !== file.path ||
+        isSensitiveProjectPath(file.path) || GENERATED_PATH.test(file.path) ||
         typeof file.content !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '')) {
       throw new Error('CLOUDFLARE_REPAIR_' + label + '_FILE_INVALID');
     }
@@ -82,7 +85,6 @@ export function createCloudflareRepairExecutor({
       const candidateFiles = validateFiles(candidate?.files, 'CANDIDATE');
       const baselineDigest = sha256(JSON.stringify(
         baselineFiles.map(({ path, sha256: digest }) => ({ path, sha256: digest }))
-          .sort((a, b) => a.path.localeCompare(b.path))
       ));
       if (baselineDigest !== baseline.digest) throw new Error('CLOUDFLARE_REPAIR_BASELINE_DIGEST_MISMATCH');
 
