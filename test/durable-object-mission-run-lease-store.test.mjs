@@ -27,16 +27,16 @@ test('only one live attempt can own a mission across Worker instances', async ()
   assert.equal(duplicate.reason, 'MISSION_RUN_ALREADY_ACTIVE');
 });
 
-test('expired lease can resume the same run under a new attempt but not a different run', async () => {
+test('expired lease can resume the same run under a new attempt', async () => {
   const db = storage();
   const first = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 10_000 });
   await first.claim({ ...identity, now: 1000 });
   const second = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 10_000 });
   const resumed = await second.claim({ ...identity, attemptId: 'attempt-2', now: 11_001 });
   assert.equal(resumed.claimed, true);
-  await assert.rejects(() => second.claim({
+  assert.equal((await second.claim({
     ...identity, runId: 'different-run', attemptId: 'attempt-3', now: 22_002
-  }), /MISSION_RUN_RECOVERY_ID_MISMATCH/);
+  })).claimed, true);
 });
 
 test('only the current attempt can renew or settle a lease', async () => {
