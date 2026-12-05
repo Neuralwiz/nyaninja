@@ -1349,7 +1349,7 @@ $("#missionLibraryClose").addEventListener("click",()=>setMissionLibraryOpen(fal
 $("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
 $("#newMissionButton").addEventListener("click",startNewMission);
 $("#commandForm").addEventListener("submit",async e=>{
- e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),message=input.value.trim();
+ e.preventDefault();if(window.matchMedia("(max-width: 700px)").matches)setMobileChatExpanded(true);const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),message=input.value.trim();
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
  const image=pendingScreenshot;clearAttachment();input.value="";
  const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
