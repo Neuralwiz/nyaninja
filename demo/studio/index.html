@@ -945,14 +945,14 @@ $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 function showProjectPreview(revision){
  if(!Number.isSafeInteger(revision)||revision<1)return;
  if(previewRevision===revision&&$("#projectPreview").classList.contains("active"))return;
- previewRevision=revision;$("#projectPreview").classList.add("active");setPreviewState("STARTING PREVIEW · REVISION "+revision);
+ previewRevision=revision;$("#projectPreview").classList.add("active");setPreviewState("STARTAR FÖRHANDSVISNING · REVISION "+revision);
  const frame=$("#projectPreviewFrame");frame.src="/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision;
 }
 window.addEventListener("message",event=>{
  const frame=$("#projectPreviewFrame");
  if(event.source!==frame.contentWindow||!event.data||typeof event.data.type!=="string")return;
  if(event.data.type==="nyaninja.preview.ready"){
-  setPreviewState(event.data.hasCanvas?"CAPTURING LIVE FRAME":"PREVIEW OPEN · NO CANVAS DETECTED",event.data.hasCanvas?"working":"warning");
+  setPreviewState(event.data.hasCanvas?"HÄMTAR LIVEBILD":"FÖRHANDSVISNING ÖPPEN · INGEN SPELPLAN",event.data.hasCanvas?"working":"warning");
  }else if(event.data.type==="nyaninja.preview.runtime_error"){
   pendingRuntimeError={
    kind:String(event.data.kind||"runtime_error").slice(0,80),
@@ -961,7 +961,7 @@ window.addEventListener("message",event=>{
    line:Number.isInteger(event.data.line)?event.data.line:null,
    column:Number.isInteger(event.data.column)?event.data.column:null
   };
-  setPreviewState("RUNTIME ERROR · AUTO-RECOVERY", "warning");
+  setPreviewState("KÖRFEL · AUTOMATISK ÅTERHÄMTNING", "warning");
   clearTimeout(runtimeErrorTimer);
   frame.contentWindow.postMessage({type:"nyaninja.preview.capture"},"*");
   runtimeErrorTimer=setTimeout(()=>{
@@ -969,12 +969,12 @@ window.addEventListener("message",event=>{
   },1600);
  }else if(event.data.type==="nyaninja.preview.screenshot"){
   if(typeof event.data.image!=="string"||!event.data.image.startsWith("data:image/jpeg;base64,")||event.data.image.length>900_000)return;
-  setPreviewState("LIVE FRAME CAPTURED · ANALYSING", "success");
+  setPreviewState("LIVEBILD HÄMTAD · ANALYSERAR", "success");
   clearTimeout(runtimeErrorTimer);clearTimeout(previewCaptureTimer);
   const runtimeError=pendingRuntimeError;pendingRuntimeError=null;
   previewCaptureTimer=setTimeout(()=>autoInspectPreview(event.data.image,previewRevision,runtimeError),220);
  }else if(event.data.type==="nyaninja.preview.capture_failed"){
-  setPreviewState("SCREENSHOT CAPTURE FAILED","error");
+  setPreviewState("KUNDE INTE HÄMTA SKÄRMBILD","error");
  }
 });
 async function autoInspectPreview(image,revision,runtimeError=null){
@@ -997,11 +997,11 @@ async function autoInspectPreview(image,revision,runtimeError=null){
     const ok=meta.status==="completed";
     const tone=!ok?"error":runtimeError?"warning":"success";
     assistant._status.dataset.tone=tone;
-    assistant._status.textContent=!ok?"VISUAL REVIEW INTERRUPTED":runtimeError?"RUNTIME ERROR REVIEWED":"VISUAL REVIEW COMPLETE";
+    assistant._status.textContent=!ok?"VISUELL KONTROLL AVBRUTEN":runtimeError?"RUNTIME ERROR REVIEWED":"VISUAL REVIEW COMPLETE";
     if(Number.isSafeInteger(meta.workspaceRevision)&&meta.workspaceRevision>revision&&meta.hasPreview){
-     setPreviewState("SOURCE UPDATED · RELOADING PREVIEW","working");
+     setPreviewState("KÄLLKOD UPPDATERAD · LADDAR OM","working");
      showProjectPreview(meta.workspaceRevision);
-    }else setPreviewState(!ok?"VISUAL REVIEW NEEDS ATTENTION":runtimeError?"RUNTIME ISSUE NEEDS FURTHER WORK":"VISUAL REVIEW COMPLETE · NO NEW SOURCE REVISION",tone);
+    }else setPreviewState(!ok?"VISUELL KONTROLL KRÄVER ÅTGÄRD":runtimeError?"KÖRFEL · BEHÖVER ÅTGÄRDAS":"VISUELL KONTROLL KLAR · INGA NYA KÄLLÄNDRINGAR",tone);
     chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
    }
   });
