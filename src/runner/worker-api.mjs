@@ -15,6 +15,7 @@ import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs'
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
+import { commitCommanderMissionPlan } from '../core/mission-commander-bridge.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -535,6 +536,7 @@ const CHAT_IMAGE = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/
 const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
   'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete'
 ]);
+const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
 const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
   'process.execute', 'project.build', 'artifact.create',
   'browser.inspect', 'browser.interact', 'browser.handoff',
@@ -2231,6 +2233,40 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
 
+  if (projectCoordinator && projectOwned && missionId) {
+    registry.register({
+      name: 'mission_commit_plan',
+      description: 'Commit a bounded multi-step mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. The server recompiles the plan against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
+      risk: 'write',
+      version: '1.0.0',
+      capabilities: ['mission.plan.commit'],
+      effects: ['mission.plan'],
+      inputSchema: {
+        type: 'object',
+        properties: { plan: { type: 'object' } },
+        required: ['plan'],
+        additionalProperties: false
+      },
+      execute: async ({ plan }) => {
+        emit({ type: 'mission.plan_commit_started' });
+        const committed = await commitCommanderMissionPlan({
+          coordinator: projectCoordinator,
+          projectId,
+          missionId,
+          plan,
+          runId
+        });
+        emit({
+          type: 'mission.plan_commit_completed',
+          planDigest: committed.planDigest,
+          taskCount: committed.taskCount,
+          created: committed.created
+        });
+        return committed;
+      }
+    });
+  }
+
   const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192 });
   const history = [
     { role: 'system', content: [
@@ -2275,11 +2311,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     toolCapabilities: [
       'web.search',
       ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
-      ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES : [])
+      ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES : []),
+      ...(projectCoordinator && projectOwned && missionId ? MISSION_TOOL_CAPABILITIES : [])
     ],
     authorizeTool: async ({ tool }) => {
       const capabilities = new Set(tool.capabilities ?? []);
       const requiresAll = values => values.every(value => capabilities.has(value));
+      if (requiresAll(MISSION_TOOL_CAPABILITIES) && projectCoordinator && projectOwned && missionId) return { allowed: true };
       if (requiresAll(['web.search']) && tool.risk === 'read') return { allowed: true };
       const executionCapabilities = new Set([...EXECUTION_TOOL_CAPABILITIES, ...WORKSPACE_TOOL_CAPABILITIES]);
       if (executionAgent && projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => executionCapabilities.has(value))) {
