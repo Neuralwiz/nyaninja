@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import {
   generateXaiGameImage,
+  editXaiGameImage,
   detectXaiImageContentType,
   MAX_XAI_GAME_IMAGE_BYTES,
   XAI_GAME_IMAGE_MODEL
@@ -105,5 +106,47 @@ test('generation validates prompt and model controls before making a provider re
   await assert.rejects(() => generateXaiGameImage({ apiKey: 'key', prompt: 'test', aspectRatio: '8:7', fetchImpl }), /XAI_IMAGE_ASPECT_RATIO_INVALID/);
   await assert.rejects(() => generateXaiGameImage({ apiKey: 'key', prompt: 'test', resolution: '4k', fetchImpl }), /XAI_IMAGE_RESOLUTION_INVALID/);
   await assert.rejects(() => generateXaiGameImage({ apiKey: 'key', prompt: 'test', quality: 'ultra', fetchImpl }), /XAI_IMAGE_QUALITY_INVALID/);
+  assert.equal(calls, 0);
+});
+
+test('Grok Imagine editing sends the verified reference image and returns a new verified image', async () => {
+  let request;
+  const result = await editXaiGameImage({
+    apiKey: 'test-secret',
+    prompt: 'Keep the same hero identity, armor silhouette, palette and painterly lighting; create a clean side-facing combat pose',
+    sourceBytes: pngBytes,
+    sourceContentType: 'image/png',
+    aspectRatio: 'auto',
+    resolution: '1k',
+    quality: 'medium',
+    fetchImpl: async (url, init) => {
+      request = { url, init, body: JSON.parse(init.body) };
+      return responseFor({
+        model: XAI_GAME_IMAGE_MODEL,
+        data: [{ b64_json: pngBytes.toString('base64'), mime_type: 'image/png', revised_prompt: 'same hero, new pose' }],
+        usage: { cost_in_usd_ticks: 600000000 }
+      });
+    }
+  });
+  assert.equal(request.url, 'https://api.x.ai/v1/images/edits');
+  assert.equal(request.body.model, XAI_GAME_IMAGE_MODEL);
+  assert.equal(request.body.image.type, 'image_url');
+  assert.equal(request.body.image.url, 'data:image/png;base64,' + pngBytes.toString('base64'));
+  assert.equal(request.body.n, 1);
+  assert.equal(result.contentType, 'image/png');
+  assert.deepEqual(Buffer.from(result.bytes), pngBytes);
+  assert.equal(result.revisedPrompt, 'same hero, new pose');
+  assert.equal(result.usage.costUsd, 0.06);
+});
+
+test('image editing rejects unsupported, spoofed or oversized reference assets before network calls', async () => {
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return responseFor({}); };
+  await assert.rejects(() => editXaiGameImage({
+    apiKey: 'key', prompt: 'edit', sourceBytes: pngBytes, sourceContentType: 'image/avif', fetchImpl
+  }), /XAI_IMAGE_REFERENCE_FORMAT_INVALID/);
+  await assert.rejects(() => editXaiGameImage({
+    apiKey: 'key', prompt: 'edit', sourceBytes: Buffer.alloc(4 * 1024 * 1024 + 1), sourceContentType: 'image/png', fetchImpl
+  }), /XAI_IMAGE_REFERENCE_SIZE_INVALID/);
   assert.equal(calls, 0);
 });
