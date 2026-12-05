@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCommanderMissionBridge, commitCommanderMissionPlan } from '../src/core/mission-commander-bridge.mjs';
+import { createCommanderMissionBridge, commitCommanderMissionPlan, createRegistryMissionVerifier } from '../src/core/mission-commander-bridge.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 
@@ -141,5 +141,80 @@ test('Commander plan commit rejects project or mission identity substitution', a
     plan: { projectId: 'other-project', missionId: 'mission-1' }
   }), /COMMANDER_PLAN_IDENTITY_MISMATCH/);
   assert.equal(calls, 0);
+});
+
+
+
+test('mission verifier uses a distinct, exact-version, read-only registered tool and binds the result digest', async () => {
+  const tools = new ToolRegistry();
+  tools.register({
+    name: 'read_probe', version: '1.0.0', description: 'Executor',
+    risk: 'read', capabilities: ['web.read'], effects: ['network.read'],
+    inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'], additionalProperties: false },
+    execute: async () => ({ answer: 'ok' })
+  });
+  let verifierInput;
+  tools.register({
+    name: 'verify_probe', version: '2.0.0', description: 'Independent verifier',
+    risk: 'read', capabilities: ['mission.verify'], effects: ['verification.read'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'object' }, result: { type: 'object' },
+        resultDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        missionId: { type: 'string' }, projectId: { type: 'string' }, planDigest: { type: 'string' }
+      },
+      required: ['task', 'result', 'resultDigest', 'missionId', 'projectId', 'planDigest'],
+      additionalProperties: false
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['passed', 'failed', 'not_run'] },
+        resultDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        verifier: { type: 'string' }
+      },
+      required: ['status', 'resultDigest', 'verifier'],
+      additionalProperties: false
+    },
+    execute: async input => {
+      verifierInput = input;
+      return { status: 'passed', resultDigest: input.resultDigest, verifier: 'verify_probe@2.0.0' };
+    }
+  });
+  const verify = createRegistryMissionVerifier({
+    registry: tools,
+    executionBindings: bindings,
+    verifierBindings: [{
+      capabilityId: 'research', capabilityVersion: '1',
+      toolName: 'verify_probe', toolVersion: '2.0.0', toolCapabilities: ['mission.verify']
+    }]
+  });
+  const result = await verify({
+    task: compiledPlan.tasks[0], result: { answer: 'status' },
+    resultDigest: 'a'.repeat(64), missionId: 'mission-1',
+    projectId: 'project-1', planDigest: compiledPlan.planDigest
+  });
+  assert.equal(result.status, 'passed');
+  assert.equal(result.resultDigest, 'a'.repeat(64));
+  assert.equal(verifierInput.task.id, 'inspect');
+});
+
+test('mission verifier fails closed when configured to reuse the task executor', async () => {
+  const verify = createRegistryMissionVerifier({
+    registry,
+    executionBindings: bindings,
+    verifierBindings: [{
+      capabilityId: 'research', capabilityVersion: '1',
+      toolName: 'read_probe', toolVersion: '1.0.0', toolCapabilities: ['web.read']
+    }]
+  });
+  const result = await verify({
+    task: compiledPlan.tasks[0], result: { answer: 'status' },
+    resultDigest: 'b'.repeat(64), missionId: 'mission-1',
+    projectId: 'project-1', planDigest: compiledPlan.planDigest
+  });
+  assert.equal(result.status, 'not_run');
+  assert.equal(result.reason, 'MISSION_VERIFIER_NOT_INDEPENDENT');
 });
 
