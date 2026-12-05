@@ -1327,6 +1327,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (workspaceFiles.reduce((sum, file) => sum + new TextEncoder().encode(file.content).byteLength, 0) > 12 * 1024 * 1024) {
       return skip('REPAIR_SNAPSHOT_TOO_LARGE');
     }
+    const testPathPattern = /^(?:test|tests|__tests__)\/.+\.(?:test|spec)\.(?:mjs|cjs|js)$/i;
+    const generatedPathPattern = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(\/|$)/i;
+    const snapshotTestCount = snapshot.files.filter(file =>
+      typeof file?.path === 'string' && testPathPattern.test(file.path) && !generatedPathPattern.test(file.path)
+    ).length;
+    const includedTestCount = workspaceFiles.filter(file =>
+      testPathPattern.test(file.path) && !generatedPathPattern.test(file.path)
+    ).length;
+    if (snapshotTestCount !== includedTestCount) return skip('FROZEN_TEST_SNAPSHOT_INCOMPLETE');
     const evaluator = resolveTrustedRepairEvaluator({ snapshotFiles: workspaceFiles });
     if (evaluator.status !== 'available') return skip(evaluator.reason);
     const testSet = new Set(evaluator.testFiles);

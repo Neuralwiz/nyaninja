@@ -10,8 +10,9 @@ export function resolveTrustedRepairEvaluator({ snapshotFiles } = {}) {
   const byPath = new Map(snapshotFiles.map(file => [file?.path, file]));
   const testFiles = [...byPath.keys()]
     .filter(path => typeof path === 'string' && TEST_PATH.test(path) && !GENERATED_PATH.test(path))
-    .sort().slice(0, 40);
+    .sort();
   if (!testFiles.length) return { status: 'unavailable', reason: 'NO_FROZEN_NODE_TEST_FILES' };
+  if (testFiles.length > 40) return { status: 'unavailable', reason: 'FROZEN_TEST_SUITE_TOO_LARGE' };
   if (testFiles.some(path => typeof byPath.get(path)?.content !== 'string' ||
       typeof byPath.get(path)?.sha256 !== 'string')) {
     return { status: 'unavailable', reason: 'FROZEN_TEST_SNAPSHOT_INCOMPLETE' };

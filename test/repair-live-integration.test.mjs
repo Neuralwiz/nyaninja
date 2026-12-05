@@ -17,6 +17,10 @@ test('trusted evaluator registry selects only frozen baseline Node tests', () =>
   assert.equal(result.verification, 'pinned-project-tests-only');
   assert.match(result.sha256, /^[a-f0-9]{64}$/);
   assert.equal(resolveTrustedRepairEvaluator({ snapshotFiles: [files[0]] }).reason, 'NO_FROZEN_NODE_TEST_FILES');
+  const oversizedSuite = Array.from({ length: 41 }, (_, index) => ({
+    path: `test/case-${index}.test.mjs`, content: '', sha256: sha256('')
+  }));
+  assert.equal(resolveTrustedRepairEvaluator({ snapshotFiles: oversizedSuite }).reason, 'FROZEN_TEST_SUITE_TOO_LARGE');
 });
 
 test('xAI repair proposal adapter uses the live model without tools or shell execution', async () => {
