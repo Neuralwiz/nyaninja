@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Buffer } from "node:buffer";
+import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
@@ -308,13 +309,13 @@ export class NyaNinjaExecutionAgent extends Agent {
     const validatedBinaryAssets = binaryAssets.map(asset => {
       if (!asset || typeof asset.path !== "string" || !asset.path.startsWith("public/assets/") ||
           !safeWorkspacePath(asset.path) || typeof asset.sha256 !== "string" ||
-          !/^[a-f0-9]{64}$/.test(asset.sha256) || typeof asset.contentBase64 !== "string" ||
-          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(asset.contentBase64)) {
+          !/^[a-f0-9]{64}$/.test(asset.sha256) || typeof asset.contentBase64 !== "string") {
         throw new Error("WORKSPACE_BINARY_ASSET_INVALID");
       }
-      const bytes = Buffer.from(asset.contentBase64, "base64");
-      if (!bytes.length || bytes.toString("base64") !== asset.contentBase64 ||
-          createHash("sha256").update(bytes).digest("hex") !== asset.sha256 || currentPaths.has(asset.path)) {
+      const decoded = decodeCanonicalBase64(asset.contentBase64, MAX_BINARY_ASSET_IMPORT_BYTES);
+      if (!decoded.ok) throw new Error("WORKSPACE_BINARY_ASSET_BASE64_INVALID");
+      const bytes = Buffer.from(decoded.bytes);
+      if (createHash("sha256").update(bytes).digest("hex") !== asset.sha256 || currentPaths.has(asset.path)) {
         throw new Error("WORKSPACE_BINARY_ASSET_HASH_OR_PATH_INVALID");
       }
       binaryTotal += bytes.byteLength;
