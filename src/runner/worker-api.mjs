@@ -1142,6 +1142,25 @@ function chatAgentActivityFromEvent(event) {
   if (typeof event.backfillComplete === 'boolean') details.memoryBackfillComplete = event.backfillComplete;
   if (typeof event.visualFrameChanged === 'boolean') details.visualFrameChanged = event.visualFrameChanged;
   if (typeof event.verification === 'string') details.verification = safeChatActivityText(event.verification, 48);
+  if (Array.isArray(event.mechanicResults)) {
+    details.mechanicResults = event.mechanicResults
+      .filter(item => item && ['movement','combat','collision','progression','score','restart'].includes(item.mechanic) &&
+        ['passed','failed','not_run'].includes(item.status))
+      .slice(0, 6)
+      .map(item => ({ mechanic: item.mechanic, status: item.status,
+        reason: typeof item.reason === 'string' && /^[A-Z0-9_.:-]{1,100}$/.test(item.reason) ? item.reason : null }));
+  }
+  if (event.assetAudit && typeof event.assetAudit === 'object') {
+    const audit = event.assetAudit;
+    if (['verified','failed','not_run','not_applicable'].includes(audit.status)) {
+      details.assetAudit = {
+        status: audit.status,
+        missingCount: Number.isSafeInteger(audit.missingCount) ? Math.max(0, audit.missingCount) : 0,
+        unusedCount: Number.isSafeInteger(audit.unusedCount) ? Math.max(0, audit.unusedCount) : 0,
+        invalidCount: Number.isSafeInteger(audit.invalidCount) ? Math.max(0, audit.invalidCount) : 0
+      };
+    }
+  }
   if (typeof event.exitCode === 'number' && Number.isSafeInteger(event.exitCode)) {
     if (typeof event.stdout === 'string') details.stdoutBytes = event.stdout.length;
     if (typeof event.stderr === 'string') details.stderrBytes = event.stderr.length;
@@ -2269,7 +2288,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           browserRun = { status: "error", error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? "")) ? String(error.message) : "GAMEPLAY_BROWSER_PROBE_FAILED" };
         }
         const observation = summarizeArtifactGameplayProbe(browserRun, activeGameArtifact.artifactDigest, Date.now(), mechanics);
-        emit({ type: "gameplay.probe_completed", status: observation.status, verification: observation.verification, artifactDigest: observation.artifactDigest, actionsExecuted: observation.actionsExecuted ?? 0, visualFrameChanged: observation.visualFrameChanged === true, passedMechanics: observation.gameplayContract?.passed ?? 0, failedMechanics: observation.gameplayContract?.failed ?? 0, notRunMechanics: observation.gameplayContract?.notRun ?? mechanics.length, reason: observation.reason ?? null });
+        emit({ type: "gameplay.probe_completed", status: observation.status, verification: observation.verification, artifactDigest: observation.artifactDigest, actionsExecuted: observation.actionsExecuted ?? 0, visualFrameChanged: observation.visualFrameChanged === true, passedMechanics: observation.gameplayContract?.passed ?? 0, failedMechanics: observation.gameplayContract?.failed ?? 0, notRunMechanics: observation.gameplayContract?.notRun ?? mechanics.length, mechanicResults: observation.gameplayContract?.checks ?? [], reason: observation.reason ?? null });
         let repairDecision = { action:'none', reason:'GAMEPLAY_NOT_FAILED' };
         let repairAgent = { status:'not_run', reason:'GAMEPLAY_NOT_FAILED', reviewStatus:'not_available' };
         if (observation.status === 'failed') {
