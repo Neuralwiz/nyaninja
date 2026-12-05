@@ -14,7 +14,7 @@ export function detectXaiImageContentType(bytes) {
   if (value.length >= 3 && value[0] === 0xff && value[1] === 0xd8 && value[2] === 0xff) return 'image/jpeg';
   if (value.length >= 12 && value.toString('ascii', 0, 4) === 'RIFF' && value.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
   if (value.length >= 16 && value.toString('ascii', 4, 8) === 'ftyp' &&
-      /avif|avis/.test(value.toString('ascii', 8, Math.min(value.length, 64)))) return 'image/avif';
+      ['avif', 'avis'].includes(value.toString('ascii', 8, 12))) return 'image/avif';
   throw new Error('XAI_IMAGE_FORMAT_UNSUPPORTED');
 }
 
