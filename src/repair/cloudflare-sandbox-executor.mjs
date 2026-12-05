@@ -15,7 +15,7 @@ function validateFiles(files, label) {
   let total = 0;
   for (const file of files) {
     if (!file || typeof file.path !== 'string' || file.path.startsWith('/') ||
-        file.path.includes('\\\\') || normalizeProjectPath(file.path) !== file.path ||
+        file.path.includes(String.fromCharCode(92)) || normalizeProjectPath(file.path) !== file.path ||
         isSensitiveProjectPath(file.path) || GENERATED_PATH.test(file.path) ||
         typeof file.content !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '')) {
       throw new Error('CLOUDFLARE_REPAIR_' + label + '_FILE_INVALID');
