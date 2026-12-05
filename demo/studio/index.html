@@ -721,6 +721,10 @@ button:focus-visible, input:focus-visible {
 }
 @media(max-width:420px){.studio-header-state{padding:6px 8px;font-size:7px}.prompt-context{display:none}.chat-log{padding-inline:7px}.chat-message.assistant{padding:10px}}
 @media(prefers-reduced-motion:reduce){.studio-menu-toggle span,.studio-rail button{transition:none}}
+
+/* Menu labels are inline in the expanded panel, not hover-only rail tooltips. */
+.studio-rail button span{position:static;left:auto;top:auto;transform:none;padding:0;border:0;border-radius:0;background:transparent;color:inherit;font:inherit;letter-spacing:inherit;white-space:normal;opacity:1;pointer-events:auto}
+.studio-rail button:hover span,.studio-rail button:focus-visible span{transform:none}
 </style>
 </head>
 <body>
