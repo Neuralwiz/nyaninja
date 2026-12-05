@@ -1310,6 +1310,24 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
           details[key] = typeof value === 'string' ? value.slice(0, key === 'toolPurpose' ? 180 : 120) : value;
         }
       }
+      if (Array.isArray(item.details?.mechanicResults)) {
+        details.mechanicResults = item.details.mechanicResults
+          .filter(value => value && ['movement','combat','collision','progression','score','restart'].includes(value.mechanic) &&
+            ['passed','failed','not_run'].includes(value.status))
+          .slice(0, 6)
+          .map(value => ({ mechanic: value.mechanic, status: value.status,
+            reason: typeof value.reason === 'string' ? value.reason.slice(0, 100) : null }));
+      }
+      if (item.details?.assetAudit && typeof item.details.assetAudit === 'object') {
+        const audit = item.details.assetAudit;
+        if (['verified','failed','not_run','not_applicable'].includes(audit.status)) {
+          details.assetAudit = { status: audit.status };
+          for (const key of ['checked','verified','failed','omittedCount','missingReferenceCount','unboundCount',
+            'gameObjectNotFoundCount','unreferencedCount','invalidAnimationBindingCount','missingFromBuildCount','browserLoadFailureCount']) {
+            if (Number.isSafeInteger(audit[key]) && audit[key] >= 0) details.assetAudit[key] = audit[key];
+          }
+        }
+      }
       projected.push({
         id: String(event.eventId ?? 'activity-' + String(event.seq ?? projected.length)) + ':' + item.index,
         kind: item.activityType,
