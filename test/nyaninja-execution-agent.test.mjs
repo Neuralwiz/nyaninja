@@ -75,8 +75,8 @@ test('terminal and project workspace share a content-addressed sync bridge', asy
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   const coordinator = await read('../src/runner/repair-coordinator.mjs');
   const api = await read('../src/runner/worker-api.mjs');
-  assert.match(agent, /importWorkspace\(container, snapshot\)/);
-  assert.match(agent, /collectWorkspace\(container\)/);
+  assert.match(agent, /importWorkspace\(container, snapshot, binaryAssets = \[\]\)/);
+  assert.match(agent, /collectWorkspace\(container, excludedBinaryPaths = \[\]\)/);
   assert.match(agent, /WORKSPACE_SYNC_PATHS_KEY/);
   assert.match(agent, /WORKSPACE_SNAPSHOT_HASH_OR_SIZE_INVALID/);
   assert.match(coordinator, /getWorkspaceExecutionSnapshot\(\)/);
