@@ -808,8 +808,9 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .operator,.prompt-shell,.chat-log,.chat-message,.prompt-row{min-width:0;max-width:100%}
 .chat-message{overflow-wrap:anywhere}
 @media(min-width:701px){
- .operator{max-width:min(400px,100vw)}
- .operator.docked{width:min(400px,calc(100vw - 24px));max-width:calc(100vw - 24px)}
+ /* Keep the chat column exactly aligned with the space reserved beside the game canvas. */
+ .operator{left:auto;right:0;width:var(--operator-panel-width);max-width:var(--operator-panel-width);transform:none}
+ .operator.docked{left:auto;right:22px;width:min(400px,calc(100vw - 44px));max-width:calc(100vw - 44px)}
 }
 </style>
 </head>
@@ -1606,10 +1607,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),
      onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
      onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-     onDone:meta=>{
-      finishChatResponse(assistant,body,meta,{recovered:true});
-      chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
-     }
+     onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
     });
    }catch(recoveryError){
     assistant._status.dataset.tone="error";assistant._status.textContent="ÅTERSTÄLLNINGEN MISSLYCKADES";

@@ -40,6 +40,12 @@ test("Studio navigation lives in an accessible top header with a dismissible sid
   assert.match(html, /\.studio:has\(#chatLog.active\) \.identity/);
 });
 
+test("Desktop Operator width matches the exact space reserved beside the game canvas", () => {
+  assert.match(html, /\.operator\{left:auto;right:0;width:var\(--operator-panel-width\);max-width:var\(--operator-panel-width\);transform:none\}/);
+  assert.match(html, /\.scene\{inset:0 var\(--operator-panel-width\) 0 0/);
+  assert.match(html, /\.room-view\{inset:0 var\(--operator-panel-width\) 0 0/);
+});
+
 test("Studio keeps the game canvas visible beside a dedicated Operator workspace", () => {
   assert.match(html, /--operator-panel-width:clamp\(320px,29vw,400px\)/);
   assert.match(html, /\.studio\{width:100%;max-width:100%;min-width:0\}/);

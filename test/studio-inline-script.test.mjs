@@ -22,3 +22,10 @@ test('image-backed interrupted missions fail closed until the original image is 
   assert.match(html, /pendingRun\.imageAttached/);
   assert.match(html, /Originalbilden sparas inte i chattjournalen/);
 });
+
+test('recovered stream completion does not append the same assistant reply twice to chat context', () => {
+  const recovered = html.slice(html.indexOf('onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})') - 160,
+    html.indexOf('onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})') + 180);
+  assert.match(recovered, /finishChatResponse/);
+  assert.doesNotMatch(recovered, /chatHistory\.push/);
+});
