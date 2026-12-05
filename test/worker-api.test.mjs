@@ -2059,3 +2059,23 @@ test('R2 binary asset hydration fails closed when the stored object hash does no
   const bucket = { async get() { return { size: 4, customMetadata: { sha256, projectId }, async arrayBuffer() { return new Uint8Array([4,3,2,1]).buffer; } }; } };
   await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId), /PROJECT_BINARY_ASSET_HASH_MISMATCH/);
 });
+
+test('mission activity replay includes gameplay proof, asset identity and repair decisions', () => {
+  const events=[{eventId:'mission-proof',type:'mission.agent_activity',payload:{
+    runId:'run-proof',attemptId:'attempt-proof',firstActivityIndex:1,lastActivityIndex:3,
+    items:[
+      {index:1,activityType:'workspace.asset_generation_completed',label:'Ny spelgrafik sparad',tone:'success',
+        details:{assetId:'hero-idle',gameObjectId:'hero',animationState:'idle'}},
+      {index:2,activityType:'gameplay.probe_completed',label:'Gameplay-kontrakt verifierad',tone:'success',
+        details:{artifactDigest:'a'.repeat(64),passedMechanics:1,failedMechanics:0,notRunMechanics:0}},
+      {index:3,activityType:'repair.action_decided',label:'Startar verifierad reparationsloop',tone:'warning',
+        details:{action:'chat_agent_repair',reason:'BROWSER_ISSUES'}}
+    ]
+  }}];
+  const activity=projectChatActivityFromEvents(events,120,{runId:'run-proof',attemptId:'attempt-proof'});
+  assert.equal(activity.length,3);
+  assert.equal(activity[0].details.gameObjectId,'hero');
+  assert.equal(activity[1].details.passedMechanics,1);
+  assert.equal(activity[2].details.action,'chat_agent_repair');
+  assert.doesNotMatch(JSON.stringify(activity),/raw terminal|private token/);
+});
