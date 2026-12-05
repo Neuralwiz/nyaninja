@@ -44,6 +44,7 @@ export function createCloudflareRepairExecutor({
   evaluatorId,
   evaluatorSha256,
   evaluatorSource,
+  evaluatorModule,
   timeoutMs = 30_000
 } = {}) {
   if (!sandbox || typeof sandbox.evaluateCandidate !== 'function') {
@@ -52,7 +53,10 @@ export function createCloudflareRepairExecutor({
   if (typeof evaluatorId !== 'string' || !evaluatorId ||
       typeof evaluatorSource !== 'string' ||
       !/^[a-f0-9]{64}$/.test(evaluatorSha256 ?? '') ||
-      sha256(evaluatorSource) !== evaluatorSha256) {
+      sha256(evaluatorSource) !== evaluatorSha256 ||
+      typeof evaluatorModule?.createCases !== 'function' ||
+      typeof evaluatorModule?.verifyResults !== 'function' ||
+      !evaluatorModule.candidateContract || typeof evaluatorModule.candidateContract !== 'object') {
     throw new Error('CLOUDFLARE_REPAIR_EVALUATOR_NOT_PINNED');
   }
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) {
@@ -88,20 +92,78 @@ export function createCloudflareRepairExecutor({
       ));
       if (baselineDigest !== baseline.digest) throw new Error('CLOUDFLARE_REPAIR_BASELINE_DIGEST_MISMATCH');
 
-      return await sandbox.evaluateCandidate({
+      const contract = evaluatorModule.candidateContract;
+      const validPath = value => typeof value === 'string' && normalizeProjectPath(value) === value &&
+        !isSensitiveProjectPath(value) && !GENERATED_PATH.test(value);
+      const testFiles = contract.testFiles ?? [];
+      if (!validPath(contract.file) ||
+          typeof contract.exportName !== 'string' || !/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(contract.exportName) ||
+          !Array.isArray(testFiles) || testFiles.length > 100 ||
+          new Set(testFiles).size !== testFiles.length || testFiles.some(path => !validPath(path)) ||
+          (contract.frozenIntrinsics != null && typeof contract.frozenIntrinsics !== 'boolean') ||
+          !candidateFiles.some(file => file.path === contract.file) ||
+          testFiles.some(path => !candidateFiles.some(file => file.path === path))) {
+        throw new Error('CLOUDFLARE_REPAIR_EVALUATOR_CONTRACT_INVALID');
+      }
+      const cases = await evaluatorModule.createCases();
+      if (!Array.isArray(cases) || !cases.length || cases.length > 2000 ||
+          cases.some(item => !item || !Array.isArray(item.args))) {
+        throw new Error('CLOUDFLARE_REPAIR_EVALUATOR_CASES_INVALID');
+      }
+      const casesJson = JSON.stringify(cases);
+      if (new TextEncoder().encode(casesJson).byteLength > 1024 * 1024) {
+        throw new Error('CLOUDFLARE_REPAIR_EVALUATOR_CASES_TOO_LARGE');
+      }
+      const execution = await sandbox.evaluateCandidate({
         candidateId,
-        baseline: {
-          digest: baselineDigest,
-          files: baselineFiles
-        },
+        baseline: { digest: baselineDigest, files: baselineFiles },
         candidate: { files: candidateFiles },
-        evaluator: {
-          id: evaluatorId,
-          sha256: evaluatorSha256,
-          source: evaluatorSource
-        },
+        contract,
+        cases,
         timeoutMs
       });
+      if (execution?.status !== 'completed' || !Array.isArray(execution.results) ||
+          execution.results.length !== cases.length) {
+        return {
+          status: execution?.status ?? 'unknown',
+          exitCode: Number.isInteger(execution?.exitCode) ? execution.exitCode : null,
+          testsPassed: false,
+          evaluatorSha256,
+          artifactDigest: execution?.artifactDigest ?? null,
+          logsDigest: execution?.logsDigest ?? null,
+          errorCode: execution?.errorCode ?? 'CLOUDFLARE_REPAIR_EXECUTION_INCOMPLETE',
+          sandbox: execution?.sandbox ?? null
+        };
+      }
+      const verification = await evaluatorModule.verifyResults(cases, execution.results);
+      if (!verification || typeof verification.passed !== 'boolean') {
+        throw new Error('CLOUDFLARE_REPAIR_EVALUATOR_RESULT_INVALID');
+      }
+      const projectTestsPassed = testFiles.length === 0 ||
+        (execution.sandbox?.testSuite?.passed === true &&
+         execution.sandbox?.testSuite?.exitCode === 0 &&
+         execution.sandbox?.testSuite?.errorCode == null);
+      const boundary = execution.sandbox?.boundaryProbe;
+      const boundaryPassed = boundary?.hostHidden === true &&
+        boundary?.workspaceReadOnly === true && boundary?.networkBlocked === true;
+      const passed = verification.passed && projectTestsPassed && boundaryPassed;
+      return {
+        status: passed ? 'completed' : 'failed',
+        exitCode: passed ? 0 : 1,
+        testsPassed: passed,
+        evaluatorSha256,
+        artifactDigest: execution.artifactDigest ?? null,
+        logsDigest: execution.logsDigest ?? null,
+        errorCode: !boundaryPassed ? 'REPAIR_SANDBOX_BOUNDARY_NOT_PROVEN'
+          : !verification.passed ? (verification.reason ?? 'HIDDEN_HOLDOUT_FAILED')
+          : !projectTestsPassed ? 'PROJECT_TEST_SUITE_FAILED' : null,
+        sandbox: {
+          ...execution.sandbox,
+          holdoutPassed: verification.passedCases ?? null,
+          holdoutTotal: verification.totalCases ?? null,
+          holdoutFailures: verification.failures ?? []
+        }
+      };
     }
   });
 }
