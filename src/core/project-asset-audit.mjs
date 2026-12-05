@@ -1,0 +1,83 @@
+const WEB_PATH_PREFIX = 'public/';
+
+function assetWebPath(path) {
+  return typeof path === 'string' && path.startsWith(WEB_PATH_PREFIX)
+    ? path.slice(WEB_PATH_PREFIX.length)
+    : null;
+}
+
+function resourcePath(value) {
+  if (typeof value !== 'string' || value.length > 4096) return null;
+  try {
+    return decodeURIComponent(new URL(value, 'https://nyaninja.invalid').pathname).replace(/^\/+/, '');
+  } catch {
+    return null;
+  }
+}
+
+function includesAssetPath(value, webPath) {
+  const path = resourcePath(value);
+  return Boolean(path && (path === webPath || path.endsWith('/' + webPath)));
+}
+
+/**
+ * Audits binary project assets against source references, captured build files,
+ * and actual Browser Run resource observations. Missing observations stay unknown.
+ */
+export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artifactFiles = [], browserEvidence = null } = {}) {
+  if (!Array.isArray(assets) || !Array.isArray(workspaceFiles) || !Array.isArray(artifactFiles)) {
+    throw new Error('PROJECT_ASSET_AUDIT_INPUT_INVALID');
+  }
+  if (!assets.length) return { status: 'not_applicable', checked: 0, items: [] };
+
+  const source = workspaceFiles.map(file => ({
+    path: file?.path,
+    content: typeof file?.content === 'string' ? file.content : ''
+  }));
+  const builtPaths = new Set(artifactFiles.map(file => file?.path).filter(path => typeof path === 'string'));
+  const browserStatus = browserEvidence?.status;
+  const observedResources = Array.isArray(browserEvidence?.assetResources) ? browserEvidence.assetResources : [];
+  const failedResources = Array.isArray(browserEvidence?.failedImages) ? browserEvidence.failedImages : [];
+
+  const items = assets.map(asset => {
+    const webPath = assetWebPath(asset?.path);
+    if (!webPath || webPath.split('/').some(part => !part || part === '.' || part === '..')) {
+      return { assetId: asset?.assetId ?? null, status: 'invalid_metadata', sourceReference: 'unknown', buildArtifact: 'unknown', browserLoad: 'unknown' };
+    }
+    const sourceReferences = source.filter(file => file.content.includes(webPath) || file.content.includes(asset.path))
+      .map(file => file.path).filter(path => typeof path === 'string').slice(0, 8);
+    const packagedPath = [...builtPaths].find(path =>
+      path === 'dist/' + webPath || path === 'build/' + webPath ||
+      path.endsWith('/' + webPath)
+    ) ?? null;
+    const failed = failedResources.some(value => includesAssetPath(value, webPath));
+    const loaded = observedResources.some(value => includesAssetPath(value, webPath));
+    const browserLoad = failed ? 'failed' : loaded ? 'loaded'
+      : browserStatus === 'inspected' || browserStatus === 'failed' ? 'not_observed' : 'not_run';
+    const sourceReference = sourceReferences.length ? 'referenced' : 'unreferenced';
+    const buildArtifact = packagedPath ? 'present' : 'missing';
+    const status = failed ? 'browser_load_failed'
+      : !sourceReferences.length ? 'unreferenced'
+      : !packagedPath ? 'missing_from_build'
+      : loaded ? 'verified'
+      : 'not_observed';
+    return {
+      assetId: asset.assetId,
+      path: asset.path,
+      kind: asset.kind,
+      sourceReference,
+      sourceFiles: sourceReferences,
+      buildArtifact,
+      packagedPath,
+      browserLoad,
+      status
+    };
+  });
+
+  const statuses = new Set(items.map(item => item.status));
+  const status = statuses.size === 1 && statuses.has('verified') ? 'verified'
+    : items.every(item => item.status === 'unreferenced' || item.status === 'missing_from_build' || item.status === 'browser_load_failed')
+      ? 'failed'
+      : 'inconclusive';
+  return { status, checked: items.length, verified: items.filter(item => item.status === 'verified').length, items };
+}
