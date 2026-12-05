@@ -5,7 +5,7 @@ import { Buffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 import { chatMessageIdempotencyKey } from '../src/runner/worker-api.mjs';
 
@@ -2078,4 +2078,43 @@ test('mission activity replay includes gameplay proof, asset identity and repair
   assert.equal(activity[1].details.passedMechanics,1);
   assert.equal(activity[2].details.action,'chat_agent_repair');
   assert.doesNotMatch(JSON.stringify(activity),/raw terminal|private token/);
+});
+
+
+test('project outcome never reports a failed build as ready even when the tool call itself returned normally', () => {
+  const outcome = summarizeProjectOutcome([{
+    kind:'tool', name:'project_build', status:'ok',
+    output:{schema:'nyaninja/project-build-result/v1',status:'failed',workspaceIntegrityStatus:'unknown'}
+  }], 'Skapa ett enkelt Snake-spel');
+  assert.equal(outcome.status,'failed');
+  assert.equal(outcome.gameRequired,true);
+});
+
+test('game outcome stays incomplete until a gameplay probe passes against the exact built artifact', () => {
+  const digest='d'.repeat(64);
+  const build={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
+    workspaceIntegrityStatus:'verified',artifactStatus:'captured',
+    artifactPreview:{status:'available'},browserStatus:'inspected',
+    artifactManifest:{artifactDigest:digest},assetAudit:{status:'not_applicable'}};
+  const receipt={kind:'tool',name:'project_build',status:'ok',output:build};
+  assert.equal(summarizeProjectOutcome([receipt],'Skapa ett Snake-spel').status,'incomplete');
+  const staleProbe={kind:'tool',name:'gameplay_probe_artifact',status:'ok',
+    output:{status:'passed',verification:'passed',artifactDigest:'e'.repeat(64)}};
+  assert.equal(summarizeProjectOutcome([receipt,staleProbe],'Skapa ett Snake-spel').status,'incomplete');
+  const probe={kind:'tool',name:'gameplay_probe_artifact',status:'ok',
+    output:{status:'passed',verification:'passed',artifactDigest:digest}};
+  const outcome=summarizeProjectOutcome([receipt,probe],'Skapa ett Snake-spel');
+  assert.equal(outcome.status,'passed');
+  assert.equal(outcome.gameplayStatus,'passed');
+});
+
+test('non-game project builds do not require a gameplay probe, but still require artifact and browser evidence', () => {
+  const output={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
+    workspaceIntegrityStatus:'verified',artifactStatus:'captured',
+    artifactPreview:{status:'available'},browserStatus:'inspected',
+    artifactManifest:{artifactDigest:'f'.repeat(64)},assetAudit:{status:'verified'}};
+  const outcome=summarizeProjectOutcome([{kind:'tool',name:'project_build',status:'ok',output}],
+    'Build a simple static website');
+  assert.equal(outcome.status,'passed');
+  assert.equal(outcome.gameplayStatus,'not_required');
 });
