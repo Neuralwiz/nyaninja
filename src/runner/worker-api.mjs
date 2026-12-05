@@ -793,7 +793,11 @@ function missionHistoryFromEvents(events) {
 /** A minimal, owner-scoped conversation projection; never returns raw mission events. */
 export function projectChatMessagesFromEvents(events, limit = 80) {
   const messages = [];
+  const seenEventIds = new Set();
   for (const event of Array.isArray(events) ? events : []) {
+    const eventId = typeof event?.eventId === 'string' ? event.eventId : null;
+    if (eventId && seenEventIds.has(eventId)) continue;
+    if (eventId) seenEventIds.add(eventId);
     const payload = event?.payload ?? {};
     if (event?.type === 'mission.accepted' && typeof payload.goal === 'string') {
       messages.push({
