@@ -782,7 +782,7 @@ button:focus-visible, input:focus-visible {
 @media(max-width:700px){.preview-exit{top:12px;left:12px;padding:8px 10px}}
 .game-library{border-color:#d58b6830;background:linear-gradient(145deg,rgba(24,18,17,.96),rgba(8,9,12,.96))}
 .game-library .mission-library-heading strong{color:#e5a17e}
-.game-entry{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.game-entry{display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:14px}
 .game-entry-copy{display:flex;flex-direction:column;gap:5px;min-width:0;text-align:left}
 .game-entry-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#f0e8e2;font-size:12px}
 .game-entry-meta{color:#969096;font:8px var(--mono);letter-spacing:.08em}
@@ -1336,7 +1336,11 @@ async function loadGameLibrary(){
 function setGameLibraryOpen(open){
  const panel=$("#gameLibrary"),toggle=$("#gameLibraryToggle");
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
- if(open){setMissionLibraryOpen(false);loadGameLibrary();}
+ if(open){
+  setMissionLibraryOpen(false);
+  if(mobileChatQuery.matches)setMobileChatExpanded(true);
+  loadGameLibrary();
+ }
 }
 function startSavedGame(game){
  if(!game||game.launchable!==true||!Number.isSafeInteger(game.revision)||game.revision<1)return;
@@ -1394,7 +1398,11 @@ async function loadMissionLibrary(force=false){
 function setMissionLibraryOpen(open){
  const panel=$("#missionLibrary"),toggle=$("#missionLibraryToggle");
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
- if(open){setGameLibraryOpen(false);loadMissionLibrary(true);$("#missionLibrarySearch").focus();}
+ if(open){
+  setGameLibraryOpen(false);
+  if(mobileChatQuery.matches)setMobileChatExpanded(true);
+  loadMissionLibrary(true);$("#missionLibrarySearch").focus();
+ }
 }
 async function openSavedMission(missionId){
  const form=$("#commandForm");if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
