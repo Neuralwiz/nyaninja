@@ -33,7 +33,7 @@ test("Chat exposes a live engineering activity timeline backed by streamed activ
   assert.match(html, /event==="activity"/);
   assert.match(html, /function renderAgentActivity/);
   assert.match(html, /ARBETAR · /);
-  assert.match(html, /if\(kind==="agent\.model_waiting"\)return/);
+  assert.match(html, /if\(kind==="model_waiting"\|\|kind==="agent\.model_waiting"\)return/);
   assert.match(html, /assistant\._activeModelActivity=item/);
   assert.match(html, /kind==="model_started"\|\|kind==="agent\.model_started"/);
   assert.match(html, /"model_progress","model_output_progress","model_completed"/);
