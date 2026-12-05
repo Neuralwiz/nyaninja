@@ -840,6 +840,116 @@ test('first durable chat turn creates and starts a Mission in the existing proje
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('durable project chat stores image attachments before journaling and forwards the stored reference to vision', async () => {
+  const originalFetch = globalThis.fetch;
+  const missionEvents = [];
+  const attachmentWrites = [];
+  let modelRequestBody = null;
+  const missionId = 'studio-mission-image';
+  const projectId = '9'.repeat(32);
+  const image = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l3sAAAAASUVORK5CYII=';
+  const missionStub = {
+    ...stub,
+    async getMission() { return null; },
+    async listMissionEvents() { return []; },
+    async putMissionAttachment(input) {
+      attachmentWrites.push(input);
+      return { sha256: createHash('sha256').update(input.bytes).digest('hex') };
+    },
+    async appendMissionEvent(command) {
+      missionEvents.push(command);
+      return { created: true, event: { seq: missionEvents.length }, mission: { missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async (_url, init) => {
+    modelRequestBody = JSON.parse(init.body);
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'I inspected the uploaded reference.' }] }]
+    } }) + '\\n\\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.112', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Use this image as the visual reference.', images: [image], projectId, missionId, webSearch: false })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(attachmentWrites.length, 1);
+    assert.equal(attachmentWrites[0].projectId, projectId);
+    assert.equal(attachmentWrites[0].missionId, missionId);
+    assert.equal(attachmentWrites[0].contentType, 'image/png');
+    assert.ok(attachmentWrites[0].bytes instanceof Uint8Array);
+    const accepted = missionEvents.find(event => event.type === 'mission.accepted');
+    assert.equal(accepted.payload.imageAttached, true);
+    assert.equal(accepted.payload.attachmentId.length, 64);
+    assert.equal(JSON.stringify(modelRequestBody.input).includes(image), true);
+    assert.match(stream, /missionResponsePersisted/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('resumed durable chat reloads its mission image from private attachment storage', async () => {
+  const originalFetch = globalThis.fetch;
+  let modelRequestBody = null;
+  const missionId = 'studio-mission-image-resume';
+  const projectId = '8'.repeat(32);
+  const runId = 'chat-original-run';
+  const attachmentId = 'd'.repeat(64);
+  const pngBytes = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,0]);
+  let attachmentReads = 0;
+  const missionEvents = [
+    { type: 'mission.accepted', seq: 1, payload: { goal: 'Inspect this image and improve the game.', imageAttached: true, attachmentId } },
+    { type: 'mission.understanding_started', seq: 2, payload: {} },
+    { type: 'mission.agent_run_started', seq: 3, payload: { runId } }
+  ];
+  const missionStub = {
+    ...stub,
+    async getMission() { return { missionId, projectId, state: 'understanding' }; },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async getMissionAttachment(input) {
+      attachmentReads++;
+      assert.deepEqual(input, { projectId, missionId, attachmentId });
+      return { contentType: 'image/png', bytes: pngBytes, sha256: createHash('sha256').update(pngBytes).digest('hex') };
+    },
+    async appendMissionEvent(command) {
+      missionEvents.push({ type: command.type, seq: missionEvents.length + 1, payload: command.payload, causationId: command.causationId });
+      return { created: true, event: { seq: missionEvents.length }, mission: { missionId, state: 'understanding' } };
+    }
+  };
+  globalThis.fetch = async (_url, init) => {
+    modelRequestBody = JSON.parse(init.body);
+    return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: {
+      model: 'grok-4.7',
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'I resumed the visual analysis.' }] }]
+    } }) + '\\n\\n', { headers: { 'content-type': 'text/event-stream' } });
+  };
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+    };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.113', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Inspect this image and improve the game.', projectId, missionId, webSearch: false })
+    });
+    const response = await handleRepairControlRequest(req, chatEnv);
+    const stream = await response.text();
+    assert.equal(response.status, 200);
+    assert.equal(attachmentReads, 1);
+    const modelInput = JSON.stringify(modelRequestBody.input);
+    assert.match(modelInput, /data:image\\/png;base64,/);
+    assert.match(modelInput, /Inspect this image and improve the game/);
+    assert.match(stream, /"resumed":true/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('public chat runs the durable agent, invokes web search and forwards screenshots to vision', async () => {
   const originalFetch = globalThis.fetch;
   const callsToXai = [];
