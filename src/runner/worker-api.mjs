@@ -966,6 +966,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
   'build.artifact_preview_completed', 'build.project_build_completed',
   'build.browser_started', 'build.browser_completed',
+  'gameplay.probe_started', 'gameplay.probe_completed',
   'project.memory_loaded', 'project.memory_unavailable'
 ]);
 
@@ -991,7 +992,7 @@ function chatAgentActivityFromEvent(event) {
     ? stageCandidate : null;
   const details = {};
   const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
-    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs'];
+    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted'];
   for (const key of numericFields) if (Number.isSafeInteger(event[key])) details[key] = event[key];
   if (toolName) details.toolName = toolName;
   if (safeToolNames.length) details.toolNames = safeToolNames;
@@ -1008,6 +1009,8 @@ function chatAgentActivityFromEvent(event) {
   if (stage) details.stage = stage;
   if (reason) details.reason = reason;
   if (typeof event.backfillComplete === 'boolean') details.memoryBackfillComplete = event.backfillComplete;
+  if (typeof event.visualFrameChanged === 'boolean') details.visualFrameChanged = event.visualFrameChanged;
+  if (typeof event.verification === 'string') details.verification = safeChatActivityText(event.verification, 48);
   if (typeof event.exitCode === 'number' && Number.isSafeInteger(event.exitCode)) {
     if (typeof event.stdout === 'string') details.stdoutBytes = event.stdout.length;
     if (typeof event.stderr === 'string') details.stderrBytes = event.stderr.length;
@@ -1094,6 +1097,11 @@ function chatAgentActivityFromEvent(event) {
       break;
     case 'build.browser_started': label = 'Öppnar kompilerad artifact i Browser Run'; break;
     case 'build.browser_completed': label = 'Browser Run-inspektionen av kompilerad artifact avslutad'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
+    case 'gameplay.probe_started': label = 'Testar spelets kontroller i den byggda artifacten'; break;
+    case 'gameplay.probe_completed':
+      label = event.status === 'failed' ? 'Gameplay-proben hittade runtime-fel' : event.status === 'observed' ? 'Gameplay-input utförd · jämför före/efter-bilder' : 'Gameplay-proben kunde inte köras';
+      tone = event.status === 'failed' ? 'error' : 'warning';
+      break;
   }
   return { activityType: type, label: label.slice(0, 220), tone, details };
 }
