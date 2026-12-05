@@ -1186,6 +1186,7 @@ async function streamChat({message,history,image,webSearch,onDelta,onStatus,onAc
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="activity")onActivity?.(payload);
+  else if(event==="approval_required")onApprovalRequired?.(payload);
   else if(event==="session"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
     activeMissionId=payload.missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
