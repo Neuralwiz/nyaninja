@@ -2477,7 +2477,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               throw new Error('GAME_ASSET_SEQUENCE_FRAME_UNSUPPORTED');
             }
             totalBytes += asset.size;
-            if (totalBytes > 16 * 1024 * 1024) throw new Error('GAME_ASSET_SEQUENCE_SIZE_LIMIT');
+            if (totalBytes > MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES) throw new Error('GAME_ASSET_SEQUENCE_SIZE_LIMIT');
             const object = await env.GAME_ASSETS.get(asset.objectKey);
             if (!object || object.size !== asset.size ||
                 object.customMetadata?.sha256 !== asset.sha256 ||
