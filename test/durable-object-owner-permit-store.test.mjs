@@ -83,6 +83,21 @@ test('expired permits cannot be approved or consumed', async () => {
   assert.equal((await store.get({ permitId: permit.permitId, ...identity, now: 2000 })).status, 'expired');
 });
 
+test('approved permits are reported expired before the UI offers continuation', async () => {
+  const store = createDurableObjectOwnerPermitStore({ storage: mockStorage() });
+  const permit = await store.create({ ...identity, action, now: 1000, expiresAt: 5000 });
+  await store.approve({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest,
+    approvedBy: 'owner-session-1', now: 2000
+  });
+  assert.equal((await store.get({ permitId: permit.permitId, ...identity, now: 4999 })).status, 'approved');
+  assert.equal((await store.get({ permitId: permit.permitId, ...identity, now: 5000 })).status, 'expired');
+  await assert.rejects(() => store.consume({
+    permitId: permit.permitId, ...identity, action,
+    actionDigest: permit.actionDigest, now: 5000
+  }), /OWNER_PERMIT_EXPIRED/);
+});
+
 test('simultaneous approval attempts cannot both transition the permit', async () => {
   const store = createDurableObjectOwnerPermitStore({ storage: mockStorage() });
   const permit = await store.create({ ...identity, action, now: 1000 });

@@ -103,7 +103,7 @@ export function createDurableObjectOwnerPermitStore({
       const permit = validatePermit(row.permit);
       if (permit.projectId !== projectId || permit.ownerId !== ownerId) return null;
       const result = clone(permit);
-      if (result.status === 'pending' && Date.parse(result.expiresAt) <= now) result.status = 'expired';
+      if (['pending', 'approved'].includes(result.status) && Date.parse(result.expiresAt) <= now) result.status = 'expired';
       return result;
     },
 
