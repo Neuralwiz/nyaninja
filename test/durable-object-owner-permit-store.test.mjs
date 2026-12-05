@@ -133,3 +133,21 @@ test('permit approval is scoped to the exact mission as well as the project owne
     actionDigest: permit.actionDigest, approvedBy: 'project-owner', now: 2000
   }), /OWNER_PERMIT_OWNER_MISMATCH/);
 });
+
+test('expired approval is reissued as pending under the same permit ID', async () => {
+  const store = createDurableObjectOwnerPermitStore({ storage: mockStorage() });
+  const first = await store.create({ ...identity, action, now: 1000, expiresAt: 2000 });
+  await store.approve({
+    permitId: first.permitId, ...identity, actionDigest: first.actionDigest,
+    approvedBy: 'owner-session-1', now: 1500
+  });
+  const renewed = await store.create({ ...identity, action, now: 2000 });
+  assert.equal(renewed.permitId, first.permitId);
+  assert.equal(renewed.status, 'pending');
+  assert.equal(renewed.renewalCount, 1);
+  assert.equal(renewed.approvedAt, null);
+  await assert.rejects(() => store.consume({
+    permitId: renewed.permitId, ...identity, action,
+    actionDigest: renewed.actionDigest, now: 2001
+  }), /OWNER_PERMIT_NOT_APPROVED/);
+});

@@ -86,10 +86,26 @@ export function createDurableObjectOwnerPermitStore({
         const prior = storage.kv.get(key);
         if (prior !== undefined) {
           const existing = validatePermit(prior.permit);
-          if (existing.projectId !== projectId || existing.missionId !== missionId ||
+          if (!Number.isSafeInteger(prior.version) || prior.version < 1 ||
+              existing.projectId !== projectId || existing.missionId !== missionId ||
               existing.ownerId !== ownerId || existing.actionDigest !== actionDigest ||
               canonicalJson(existing.action) !== canonicalJson(action)) fail('OWNER_PERMIT_ID_COLLISION');
-          permit = existing;
+          const expired = ['pending', 'approved', 'expired'].includes(existing.status) &&
+            Date.parse(existing.expiresAt) <= now;
+          if (!expired) {
+            permit = existing;
+            return;
+          }
+          // Re-open the same immutable action under its stable permit ID, but
+          // erase the old approval so an expired approval can never execute.
+          permit = {
+            ...existing, status: 'pending', createdAt: new Date(now).toISOString(),
+            expiresAt: new Date(expiresAtMs).toISOString(),
+            approvedAt: null, approvedBy: null, consumedAt: null,
+            previousExpiresAt: existing.expiresAt,
+            renewalCount: (Number.isSafeInteger(existing.renewalCount) ? existing.renewalCount : 0) + 1
+          };
+          storage.kv.put(key, { version: prior.version + 1, permit });
           return;
         }
         storage.kv.put(key, { version: 1, permit });
