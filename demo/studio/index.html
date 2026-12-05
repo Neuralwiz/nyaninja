@@ -1349,7 +1349,7 @@ function renderOwnerApproval(assistant,payload){
  assistant._ownerApprovalIds??=new Set();if(assistant._ownerApprovalIds.has(payload.permitId))return;assistant._ownerApprovalIds.add(payload.permitId);
  const card=document.createElement("section");card.className="chat-receipt";card.style.display="block";card.style.marginTop="12px";card.style.padding="12px";card.style.border="1px solid rgba(255,157,92,.42)";card.style.borderRadius="12px";
  const heading=document.createElement("strong");heading.textContent="ÄGARGODKÄNNANDE KRÄVS";
- const summary=document.createElement("p");summary.textContent="Åtgärd: "+String(payload.toolName||"skyddat verktyg")+" · uppgift "+String(payload.taskId||"").slice(0,100);
+ const summary=document.createElement("p");summary.textContent=typeof payload.summary==="string"&&payload.summary?payload.summary:"Åtgärd: "+String(payload.toolName||"skyddat verktyg")+" · uppgift "+String(payload.taskId||"").slice(0,100);
  const digest=document.createElement("code");digest.textContent="SHA-256 · "+payload.actionDigest.slice(0,16)+"…";
  const detail=document.createElement("pre");detail.style.whiteSpace="pre-wrap";detail.style.overflowWrap="anywhere";detail.style.fontSize="11px";detail.style.maxHeight="180px";detail.style.overflow="auto";detail.textContent="Hämtar exakt åtgärdsunderlag…";
  const button=document.createElement("button");button.type="button";button.className="send";button.textContent="Godkänn och fortsätt";button.disabled=true;

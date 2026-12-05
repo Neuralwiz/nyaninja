@@ -1,7 +1,9 @@
 const NAME=/^[a-z][a-z0-9_]{1,63}$/;
 const RISKS=new Set(['read','write','external']);
 const APPROVAL_POLICIES=new Set(['never','policy','always']);
-const IDEMPOTENCY_MODES=new Set(['required']);
+// per_call: observations and live-page actions are keyed by call order, so a repeated identical
+// call executes again instead of replaying a stale result; crash replay still maps call N to call N.
+const IDEMPOTENCY_MODES=new Set(['required','per_call']);
 const TOKEN=/^[a-z][a-z0-9._:-]{1,95}$/;
 const FORBIDDEN_KEYS=new Set(['__proto__','prototype','constructor']);
 const own=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);

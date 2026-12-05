@@ -1554,8 +1554,8 @@ test('chat answer policy requires captured artifact and completed Browser Run re
     }
   };
   const browserReceipt = {
-    kind: 'tool', name: 'browser_execute', status: 'ok',
-    output: { status: 'completed', result: { title: 'Built game' } }
+    kind: 'tool', name: 'browser_snapshot', status: 'ok',
+    output: { status: 'ok', snapshot: { url: 'https://example.com/', title: 'Built game' }, screenshot: { delivered: false } }
   };
   assert.deepEqual(await policy.validate('I captured the build artifacts.', [buildReceipt]), {
     ok: true, violations: []

@@ -41,7 +41,8 @@ test('Cloudflare Worker declares Browser Run, Worker Loader and project-scoped c
 test('chat wires Linux, browser and user-only handoff tools without exposing Live View URLs to the model', async () => {
   const source = await read('../src/runner/worker-api.mjs');
   assert.match(source, /name: 'terminal_exec'/);
-  assert.match(source, /name: 'browser_execute'/);
+  assert.match(source, /createBrowserTools\(\{ runBrowser, emit \}\)/);
+  assert.doesNotMatch(source, /name: 'browser_execute'|sovereign_chess/);
   assert.match(source, /name: 'browser_handoff'/);
   assert.match(source, /type: 'browser\.handoff'/);
   assert.match(source, /return \{ handoffRequired: true, pageUrl: target\.pageUrl, title: target\.title, reason \}/);
@@ -126,18 +127,6 @@ test('browser screenshots are routed to Grok vision and rendered in the chat str
  assert.match(loop,/tool\.toReceiptOutput/);
  assert.match(ui,/onScreenshot:payload=>renderAgentScreenshot/);
  assert.match(ui,/function renderAgentScreenshot/);
-});
-
-
-test('browser agent exposes the full Cloudflare CDP reference and screenshot return contract to Grok', async () => {
-  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
-  const registry = await read('../src/core/tool-registry.mjs');
-  assert.match(agent, /async getBrowserToolDescription\(\)/);
-  assert.match(agent, /timeoutMs: 120_000/);
-  assert.match(api, /description: await executionAgent\.getBrowserToolDescription\(\)/);
-  assert.match(registry, /description:tool\.description\.slice\(0,24000\)/);
-  assert.match(agent, /browser_screenshot/);
 });
 
 
@@ -273,82 +262,6 @@ test('chat agent has a larger bounded action horizon and outcome-driven tool rec
 });
 
 
-test('SovereignChess Browser Agent tools launch, watch, inspect and stop a guest-only Railway match', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
-  const sovereign = await read('../src/runner/nyaninja-execution-agent.mjs');
-  assert.match(api, /name: 'sovereign_chess_start_match'/);
-  assert.match(api, /name: 'sovereign_chess_match_status'/);
-  assert.match(api, /name: 'sovereign_chess_stop_match'/);
-  assert.match(api, /mission: 'browser_agent_pvp'/);
-  assert.match(api, /practice_only: true/);
-  assert.match(api, /rated: false/);
-  assert.match(api, /\/api\/pvp\/lab\/launch/);
-  assert.match(api, /browser\.handoff/);
-  assert.match(api, /getBrowserLiveView\(\)/);
-  assert.match(api, /login_required/);
-  assert.match(api, /sovereignchess-production\.up\.railway\.app/);
-  assert.doesNotMatch(api, /SOVEREIGN_USER|SOVEREIGN_PASS|PlaybotLab1/);
-  assert.match(sovereign, /this\.browser\.liveView\(\{ mode: "tab" \}\)/);
-});
-
-
-test('Cloudflare Browser CDP page commands always target the active tab session', async () => {
-  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
-  assert.match(agent, /Page\.navigate.*sessionId: 'active'/);
-  assert.match(agent, /Runtime\.evaluate.*sessionId: 'active'/);
-  assert.match(agent, /Page\.captureScreenshot.*sessionId: 'active'/);
-  assert.match(api, /Runtime\.evaluate[\s\S]{0,180}sessionId: "active"/);
-  assert.match(api, /Page\.navigate[\s\S]{0,180}sessionId: "active"/);
-});
-
-
-test('SovereignChess Browser Run helpers use the active CDP session and valid job identifiers', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
-  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
-  assert.match(api, /Runtime\.evaluate[\s\S]{0,180}sessionId: "active"/);
-  assert.match(api, /Page\.navigate[\s\S]{0,180}sessionId: "active"/);
-  assert.match(api, /jobId\.length !== 16/);
-  assert.match(agent, /async arrow function: async \(\) =>/);
-  assert.match(agent, /Page\.captureScreenshot[\s\S]{0,140}sessionId: 'active'/);
-});
-
-
-test('Sovereign Browser Agent registration leaves worker-api module structurally complete', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
-  assert.match(api, /name: 'sovereign_chess_start_match'/);
-  assert.match(api, /name: 'sovereign_chess_match_status'/);
-  assert.match(api, /name: 'sovereign_chess_stop_match'/);
-  assert.match(api, /export function publicRepairControlEnvironment/);
-  assert.doesNotMatch(api.slice(api.indexOf('export function publicRepairControlEnvironment')), /SOVEREIGN_JOB_ID_INVALID/);
-});
-
-
-test('SovereignChess tools are authorized only with the persistent execution session and claims require match receipts', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
-  assert.match(api, /'game.match.create'/);
-  assert.match(api, /'game.match.read'/);
-  assert.match(api, /'game.match.stop'/);
-  assert.match(api, /capabilities: \["game.match.create","browser.interact"\]/);
-  assert.match(api, /capabilities: \["game.match.read","browser.inspect"\]/);
-  assert.match(api, /capabilities: \["game.match.stop","browser.interact"\]/);
-  assert.match(api, /When the user explicitly asks to start or watch a SovereignChess test match/);
-  assert.match(api, /sovereignMatchEvidence/);
-  assert.match(api, /UNVERIFIED_SOVEREIGN_MATCH_CLAIM/);
-  assert.match(api, /receipt\.output\?\.status === 'started'/);
-});
-
-
-test('Sovereign match status and stop tools return owner-safe job projections', async () => {
-  const api = await read('../src/runner/worker-api.mjs');
-  assert.match(api, /const safeJob = jobResponse\.ok/);
-  assert.match(api, /const safeEvents = Array\.isArray\(events\.events\)/);
-  assert.match(api, /job\.job_id, mission: job\.mission, status: job\.status/);
-  assert.doesNotMatch(api, /return \{ jobHttp: jobResponse\.status, eventsHttp: eventResponse\.status, job, events \}/);
-  assert.match(api, /SOVEREIGN_ROOM_URL_ORIGIN_INVALID/);
-});
-
-
 test('successful build output is captured as a bounded project-scoped content-addressed artifact', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   const build = await read('../src/build/ninja-build-plan.mjs');
@@ -386,4 +299,16 @@ test('project_build attaches structured repair evidence on build failures and Br
   assert.match(api, /repairGuidance/);
   assert.match(bridge, /failedImages\?\.length/);
   assert.match(bridge, /action: 'chat_agent_repair'/);
+});
+
+test('typed web-agent tools replace model-written browser code and target the active tab', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const tools = await read('../src/adapters/browser/browser-tools.mjs');
+  const page = await read('../src/adapters/browser/page-agent.mjs');
+  assert.doesNotMatch(agent, /getBrowserToolDescription|async arrow function/);
+  assert.match(tools, /name: 'browser_snapshot'/);
+  assert.match(tools, /name: 'browser_act'/);
+  for (const method of ['Runtime.evaluate', 'Page.navigate', 'Page.captureScreenshot', 'Input.dispatchMouseEvent', 'Input.insertText', 'Input.dispatchKeyEvent']) {
+    assert.match(page, new RegExp("method: '" + method.replace('.', '\\.') + "', sessionId: 'active'"));
+  }
 });

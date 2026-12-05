@@ -22,7 +22,7 @@ test('chat agent uses the real Linux, build, browser and web capabilities when t
   for (const phrase of [
     'Use terminal_exec for real repository inspection',
     'project_build automatically resolves declared npm dependencies',
-    'use browser_execute for actual website navigation',
+    'use browser_snapshot and browser_act for actual website navigation',
     'use search_web for current external facts',
     'Use workspace_list_files and workspace_read_file before modifying an existing project'
   ]) {

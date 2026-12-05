@@ -217,7 +217,9 @@ export async function runAgent({
    const idempotencyMaterial = workspaceRevision !== null
     ? runId + ':' + tool.name + ':workspace-revision:' + workspaceRevision + ':' + serializedArguments
     : runId + ':' + tool.name + ':' + serializedArguments;
-   const key='act_'+digest(idempotencyMaterial).slice(0,32);
+   const callScope = tool.idempotency === 'per_call' ? ':call:' + toolCalls : '';
+   const idempotencyMaterialScoped = idempotencyMaterial + callScope;
+   const key='act_'+digest(idempotencyMaterialScoped).slice(0,32);
    let prior=await idempotency.get(key);
    if(prior) {
     if(prior.status==='started') {
