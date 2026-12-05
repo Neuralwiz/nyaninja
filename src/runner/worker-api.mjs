@@ -1,6 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage } from './xai-image-generation.mjs';
+import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -2443,11 +2444,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           if (Array.isArray(textFiles) && textFiles.some(file => file?.path === path)) {
             throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
           }
-          if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(contentBase64)) throw new Error('PROJECT_ASSET_BASE64_INVALID');
-          const bytes = Buffer.from(contentBase64, 'base64');
-          if (!bytes.length || bytes.byteLength > 8 * 1024 * 1024 || bytes.toString('base64') !== contentBase64) {
-            throw new Error('PROJECT_ASSET_SIZE_OR_ENCODING_INVALID');
-          }
+          const decoded = decodeCanonicalBase64(contentBase64, 8 * 1024 * 1024);
+          if (!decoded.ok) throw new Error(decoded.reason === 'too_large'
+            ? 'PROJECT_ASSET_SIZE_OR_ENCODING_INVALID'
+            : 'PROJECT_ASSET_BASE64_INVALID');
+          const bytes = decoded.bytes;
           emit({ type: 'workspace.asset_upload_started', assetId, path, size: bytes.byteLength });
           const result = await projectCoordinator.putProjectAsset({
             projectId, assetId, kind, role, path, contentType, bytes: new Uint8Array(bytes), expectedSha256
