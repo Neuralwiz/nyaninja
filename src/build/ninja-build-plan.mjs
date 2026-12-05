@@ -16,8 +16,8 @@ function validateStandaloneHtml(html) {
       !/<html\\b/i.test(html) || !/<body\\b/i.test(html) || !/<\\/html\\s*>/i.test(html)) {
     fail('BUILD_STANDALONE_HTML_INVALID');
   }
-  const externalTagResource = /<(?:script|img|audio|video|source|iframe|link)\\b[^>]*\\b(?:src|href)\\s*=\\s*(["'])(?!data:|blob:|#)[^"']*\\1/i;
-  if (externalTagResource.test(html) || /@import\\s|url\\(\\s*(["']?)(?!data:|blob:|#)/i.test(html) ||
+  const externalTagResource = /<(?:script|img|audio|video|source|iframe|link)\\b[^>]*\\b(?:src|href)\\s*=\\s*(['"])(?!data:|blob:|#)[^'\"]*\\1/i;
+  if (externalTagResource.test(html) || /@import\\s|url\\(\\s*(['"]?)(?!data:|blob:|#)/i.test(html) ||
       /\\b(?:fetch|XMLHttpRequest|WebSocket)\\s*\\(/i.test(html) ||
       /\\bimport\\s*(?:\\(|["'{*])/i.test(html)) {
     fail('BUILD_STANDALONE_HTML_EXTERNAL_DEPENDENCY');
