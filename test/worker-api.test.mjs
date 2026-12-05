@@ -4,6 +4,7 @@ import { createHmac } from 'node:crypto';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents } from '../src/runner/worker-api.mjs';
+import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 
 const operatorToken = 'operator-secret-' + 'o'.repeat(40);
 const runnerToken = 'runner-secret-' + 'r'.repeat(40);
@@ -1458,6 +1459,50 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   assert.match(code, /unhandledrejection/);
   assert.match(code, /canvasCount/);
   assert.throws(() => buildArtifactBrowserRunCode('javascript:alert(1)'), /BUILD_ARTIFACT_BROWSER_URL_INVALID/);
+});
+
+
+test('gameplay probe generates only bounded allowlisted keyboard actions against the signed artifact', () => {
+  const url = 'https://studio.example/v1/projects/' + 'a'.repeat(32) + '/artifacts/' + 'b'.repeat(64) + '/capability/dist/index.html';
+  const code = buildArtifactGameplayProbeCode(url, [
+    { type: 'press', key: 'ArrowRight', durationMs: 400 },
+    { type: 'press', key: 'Space', durationMs: 120 },
+    { type: 'wait', durationMs: 300 }
+  ]);
+  assert.match(code, /Page\.navigate/);
+  assert.match(code, /Input\.dispatchKeyEvent/);
+  assert.match(code, /initialScreenshot/);
+  assert.match(code, /finalScreenshot/);
+  assert.match(code, /unhandledrejection/);
+  assert.throws(() => buildArtifactGameplayProbeCode('javascript:alert(1)', [{ type: 'wait' }]), /BUILD_GAMEPLAY_PROBE_URL_INVALID/);
+  assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'press', key: 'KeyP' }]), /BUILD_GAMEPLAY_PROBE_STEP_INVALID/);
+  assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'press', key: 'Space', durationMs: 5000 }]), /BUILD_GAMEPLAY_PROBE_DURATION_INVALID/);
+  assert.throws(() => buildArtifactGameplayProbeCode(url, Array.from({ length: 21 }, () => ({ type: 'wait' }))), /BUILD_GAMEPLAY_PROBE_STEPS_INVALID/);
+});
+
+test('gameplay observation remains observed, never passed, and binds before/after screenshots to the artifact', () => {
+  const artifactDigest = 'c'.repeat(64);
+  const screenshot = data => ({ type: 'browser_screenshot', mediaType: 'image/jpeg', data: Buffer.from(data).toString('base64') });
+  const result = summarizeArtifactGameplayProbe({
+    status: 'completed',
+    result: {
+      type: 'artifact_gameplay_probe',
+      initialInspection: { title: 'Game', canvasCount: 1, canvases: [], bodyText: 'Start', pageErrors: [], resourceErrors: [], failedImages: [] },
+      finalInspection: { title: 'Game', canvasCount: 1, canvases: [], bodyText: 'Playing', pageErrors: [], resourceErrors: [], failedImages: [] },
+      actionTrace: [{ index: 0, type: 'press', key: 'Space', executed: true }],
+      initialScreenshot: screenshot('before'),
+      finalScreenshot: screenshot('after')
+    }
+  }, artifactDigest, 123);
+  assert.equal(result.status, 'observed');
+  assert.equal(result.verification, 'not_run');
+  assert.equal(result.artifactDigest, artifactDigest);
+  assert.equal(result.actionsExecuted, 1);
+  assert.equal(result.visualFrameChanged, true);
+  assert.notEqual(result.initial.screenshotSha256, result.final.screenshotSha256);
+  const missing = summarizeArtifactGameplayProbe({ status: 'error' }, artifactDigest, 124);
+  assert.equal(missing.status, 'not_run');
+  assert.equal(missing.verification, 'not_run');
 });
 
 test('artifact Browser Run evidence distinguishes inspected, failed and inconclusive from gameplay proof', () => {

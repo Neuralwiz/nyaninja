@@ -1,0 +1,119 @@
+import { createHash } from "node:crypto";
+
+export const GAMEPLAY_KEYS = Object.freeze({
+  ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", virtualKeyCode: 37 },
+  ArrowUp: { key: "ArrowUp", code: "ArrowUp", virtualKeyCode: 38 },
+  ArrowRight: { key: "ArrowRight", code: "ArrowRight", virtualKeyCode: 39 },
+  ArrowDown: { key: "ArrowDown", code: "ArrowDown", virtualKeyCode: 40 },
+  Space: { key: " ", code: "Space", virtualKeyCode: 32 },
+  Enter: { key: "Enter", code: "Enter", virtualKeyCode: 13 },
+  Escape: { key: "Escape", code: "Escape", virtualKeyCode: 27 },
+  ShiftLeft: { key: "Shift", code: "ShiftLeft", virtualKeyCode: 16 },
+  KeyW: { key: "w", code: "KeyW", virtualKeyCode: 87 },
+  KeyA: { key: "a", code: "KeyA", virtualKeyCode: 65 },
+  KeyS: { key: "s", code: "KeyS", virtualKeyCode: 83 },
+  KeyD: { key: "d", code: "KeyD", virtualKeyCode: 68 },
+  KeyE: { key: "e", code: "KeyE", virtualKeyCode: 69 },
+  KeyQ: { key: "q", code: "KeyQ", virtualKeyCode: 81 },
+  KeyR: { key: "r", code: "KeyR", virtualKeyCode: 82 },
+  KeyF: { key: "f", code: "KeyF", virtualKeyCode: 70 },
+  Digit1: { key: "1", code: "Digit1", virtualKeyCode: 49 },
+  Digit2: { key: "2", code: "Digit2", virtualKeyCode: 50 },
+  Digit3: { key: "3", code: "Digit3", virtualKeyCode: 51 },
+  Digit4: { key: "4", code: "Digit4", virtualKeyCode: 52 }
+});
+const SHA256 = /^[a-f0-9]{64}$/;
+
+export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
+  let target;
+  try {
+    const url = new URL(artifactUrl);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || artifactUrl.length > 4096) throw new Error("invalid");
+    target = url.toString();
+  } catch { throw new Error("BUILD_GAMEPLAY_PROBE_URL_INVALID"); }
+  if (!Array.isArray(steps) || steps.length < 1 || steps.length > 20) throw new Error("BUILD_GAMEPLAY_PROBE_STEPS_INVALID");
+  let totalMs = 0;
+  const actions = steps.map(step => {
+    if (!step || typeof step !== "object" || Array.isArray(step)) throw new Error("BUILD_GAMEPLAY_PROBE_STEP_INVALID");
+    if (step.type === "press" && Object.hasOwn(GAMEPLAY_KEYS, step.key)) {
+      const durationMs = step.durationMs ?? 180;
+      if (!Number.isSafeInteger(durationMs) || durationMs < 40 || durationMs > 1200) throw new Error("BUILD_GAMEPLAY_PROBE_DURATION_INVALID");
+      totalMs += durationMs + 120;
+      return { type: "press", key: step.key, ...GAMEPLAY_KEYS[step.key], durationMs };
+    }
+    if (step.type === "wait") {
+      const durationMs = step.durationMs ?? 250;
+      if (!Number.isSafeInteger(durationMs) || durationMs < 0 || durationMs > 2500) throw new Error("BUILD_GAMEPLAY_PROBE_DURATION_INVALID");
+      totalMs += durationMs;
+      return { type: "wait", durationMs };
+    }
+    throw new Error("BUILD_GAMEPLAY_PROBE_STEP_INVALID");
+  });
+  if (totalMs > 20_000) throw new Error("BUILD_GAMEPLAY_PROBE_BUDGET_EXCEEDED");
+  const installProbe = [
+    "(() => {",
+    "if (window.__nyaninjaGameplayProbeInstalled) return;",
+    "window.__nyaninjaGameplayProbeInstalled = true;",
+    "const state = window.__nyaninjaGameplayProbe = { pageErrors: [], consoleErrors: [], resourceErrors: [] };",
+    "const push = (list, value) => { if (list.length < 20) list.push(String(value || \"unknown\").slice(0, 400)); };",
+    "addEventListener(\"error\", event => { if (event.target && event.target !== window) push(state.resourceErrors, event.target.src || event.target.href || event.target.tagName); else push(state.pageErrors, [event.message, event.filename, event.lineno].filter(Boolean).join(\" @ \")); }, true);",
+    "addEventListener(\"unhandledrejection\", event => push(state.pageErrors, event.reason?.stack || event.reason));",
+    "const originalError = console.error; console.error = function(...args) { push(state.consoleErrors, args.join(\" \")); return originalError.apply(this, args); };",
+    "})();"
+  ].join("");
+  const inspectExpression = [
+    "JSON.stringify((() => {",
+    "const probe = window.__nyaninjaGameplayProbe || {};",
+    "const canvases = [...document.querySelectorAll(\"canvas\")].slice(0, 8).map(canvas => { const rect = canvas.getBoundingClientRect(); return { width: canvas.width, height: canvas.height, visible: rect.width > 0 && rect.height > 0 }; });",
+    "const images = [...document.images];",
+    "return { readyState: document.readyState, title: document.title || \"\", bodyText: (document.body?.innerText || \"\").slice(0, 1200), url: location.href, canvasCount: document.querySelectorAll(\"canvas\").length, canvases, imageCount: images.length, failedImages: images.filter(image => image.complete && image.naturalWidth === 0).slice(0, 8).map(image => image.currentSrc || image.src), pageErrors: probe.pageErrors || [], consoleErrors: probe.consoleErrors || [], resourceErrors: probe.resourceErrors || [] };",
+    "})())"
+  ].join("");
+  return [
+    "async () => {",
+    "const call = (method, params = {}, timeoutMs = 10000) => browser.cdp({ method, params, sessionId: \"active\", timeoutMs });",
+    "const delay = ms => new Promise(resolve => setTimeout(resolve, ms));",
+    "await call(\"Page.enable\"); await call(\"Runtime.enable\");",
+    "await call(\"Page.addScriptToEvaluateOnNewDocument\", { source: " + JSON.stringify(installProbe) + " });",
+    "await call(\"Page.navigate\", { url: " + JSON.stringify(target) + " }, 30000); await delay(1200);",
+    "const inspect = async () => { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(inspectExpression) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (typeof value !== \"string\") throw new Error(\"GAMEPLAY_PROBE_INSPECTION_UNAVAILABLE\"); try { return JSON.parse(value); } catch { throw new Error(\"GAMEPLAY_PROBE_INSPECTION_INVALID\"); } };",
+    "const screenshot = async () => { const response = await call(\"Page.captureScreenshot\", { format: \"jpeg\", quality: 62, fromSurface: true, captureBeyondViewport: false }); const data = response?.result?.data; if (typeof data !== \"string\" || data.length > 2400000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null; return { type: \"browser_screenshot\", mediaType: \"image/jpeg\", data }; };",
+    "const actions = " + JSON.stringify(actions) + "; const initialInspection = await inspect(); const initialScreenshot = await screenshot(); const actionTrace = [];",
+    "for (let index = 0; index < actions.length; index++) { const action = actions[index]; if (action.type === \"wait\") { await delay(action.durationMs); actionTrace.push({ index, type: \"wait\", durationMs: action.durationMs, executed: true }); continue; }",
+    "const key = action.key === \"Space\" ? \" \" : action.key;",
+    "await call(\"Input.dispatchKeyEvent\", { type: \"keyDown\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); await delay(action.durationMs);",
+    "await call(\"Input.dispatchKeyEvent\", { type: \"keyUp\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); await delay(120);",
+    "actionTrace.push({ index, type: \"press\", key: action.key, durationMs: action.durationMs, executed: true }); }",
+    "const finalInspection = await inspect(); const finalScreenshot = await screenshot();",
+    "return { type: \"artifact_gameplay_probe\", initialInspection, finalInspection, actionTrace, initialScreenshot, finalScreenshot };",
+    "}"
+  ].join("\\n");
+}
+export function summarizeArtifactGameplayProbe(result, artifactDigest, inspectedAt = Date.now()) {
+  const validDigest = SHA256.test(artifactDigest ?? "");
+  const raw = result?.status === "completed" && result.result?.type === "artifact_gameplay_probe" ? result.result : null;
+  if (!validDigest || !raw || !raw.initialInspection || !raw.finalInspection || !Array.isArray(raw.actionTrace) || raw.actionTrace.length < 1) {
+    return { schema: "nyaninja/artifact-gameplay-observation/v1", status: "not_run", verification: "not_run", artifactDigest: validDigest ? artifactDigest : null, reason: result?.error ? String(result.error).slice(0, 180) : "GAMEPLAY_PROBE_EVIDENCE_UNAVAILABLE", inspectedAt };
+  }
+  const screenshotDigest = screenshot => {
+    if (screenshot?.type !== "browser_screenshot" || screenshot.mediaType !== "image/jpeg" || typeof screenshot.data !== "string" || screenshot.data.length > 2400000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) return null;
+    return createHash("sha256").update(Buffer.from(screenshot.data, "base64")).digest("hex");
+  };
+  const initialScreenshotSha256 = screenshotDigest(raw.initialScreenshot);
+  const finalScreenshotSha256 = screenshotDigest(raw.finalScreenshot);
+  const initial = raw.initialInspection, final = raw.finalInspection;
+  const errors = [...(Array.isArray(final.pageErrors) ? final.pageErrors : []), ...(Array.isArray(final.resourceErrors) ? final.resourceErrors : []), ...(Array.isArray(final.failedImages) ? final.failedImages : [])].slice(0, 30);
+  const actionsExecuted = raw.actionTrace.filter(action => action?.executed === true).length;
+  return {
+    schema: "nyaninja/artifact-gameplay-observation/v1",
+    status: errors.length ? "failed" : "observed",
+    verification: "not_run",
+    scope: "bounded-browser-input-observation-not-gameplay-contract-proof",
+    artifactDigest, inspectedAt,
+    initial: { title: String(initial.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(initial.canvasCount) ? initial.canvasCount : 0, canvases: Array.isArray(initial.canvases) ? initial.canvases.slice(0, 8) : [], bodyText: String(initial.bodyText ?? "").slice(0, 1200), screenshotSha256: initialScreenshotSha256 },
+    final: { title: String(final.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(final.canvasCount) ? final.canvasCount : 0, canvases: Array.isArray(final.canvases) ? final.canvases.slice(0, 8) : [], bodyText: String(final.bodyText ?? "").slice(0, 1200), screenshotSha256: finalScreenshotSha256 },
+    actionTrace: raw.actionTrace.slice(0, 20), actionsExecuted,
+    visualFrameChanged: Boolean(initialScreenshotSha256 && finalScreenshotSha256 && initialScreenshotSha256 !== finalScreenshotSha256),
+    screenshotCaptured: Boolean(initialScreenshotSha256 && finalScreenshotSha256), errors
+  };
+}

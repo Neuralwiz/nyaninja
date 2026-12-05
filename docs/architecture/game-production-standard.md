@@ -24,3 +24,10 @@ For a persistent game workspace, the agent has two bounded read-only navigation 
 - `workspace_search` performs literal text/symbol search across bounded text-file reads and returns file paths, line numbers, excerpts, hashes and versions.
 
 The intended sequence is inspect → search relevant symbols/tests → read exact files and callers → make hash-guarded incremental edits → build/test → inspect the current artifact → exercise gameplay input where available → repair concrete failures. Search and source signatures are navigation evidence only; they do not prove a feature works. If execution or gameplay verification is unavailable, the agent must say so.
+
+
+## Artifact gameplay observation
+
+After a successful build, the chat runtime retains the exact signed artifact URL and digest for the current mission. `gameplay_probe_artifact` reloads that artifact in the persistent Browser Run, dispatches a bounded sequence of allowlisted keyboard inputs, and records before/after screenshots, canvas/DOM observations, runtime errors and the executed input trace. The action sequence is chosen from the controls discovered in source; it is not guessed by the tool. A new build invalidates the previous probe target, and the short-lived artifact capability must still be valid.
+
+The observation status is only `observed`, `failed`, or `not_run`. `observed` means the browser executed the requested input sequence and returned bounded observations; it does not mean that movement, combat, collisions, progression, restart or a win condition worked. The agent must compare the evidence with the game contract, inspect source-backed state where available, repair concrete defects, and repeat build → probe. Full gameplay verification still requires a game-specific assertion contract and an independent evaluator.

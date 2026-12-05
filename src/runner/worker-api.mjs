@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
+import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -1522,6 +1523,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const executionAgent = executionNamespaceId && env.NYANINJA_EXECUTION
     ? env.NYANINJA_EXECUTION.getByName(executionNamespaceId)
     : null;
+  let activeGameArtifact = null;
   registry.register({
     name: 'search_web',
     description: 'Search the public web for current information and return a concise summary with source URLs. Use only when current facts or external sources materially help.',
@@ -1649,6 +1651,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         additionalProperties: false
       },
       execute: async ({ includeTests = true } = {}) => {
+        activeGameArtifact = null;
         emit({ type: 'build.plan_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
@@ -1731,6 +1734,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             capability: artifactCapability
           })
           : null;
+        activeGameArtifact = artifactPreview ? { url: artifactPreview.url, artifactDigest: artifactCapture.manifest.artifactDigest, expiresAt: artifactPreview.expiresAt } : null;
         const hasHtmlEntrypoint = artifactCapture.manifest?.files?.some(file =>
           file.path === 'dist/index.html' || file.path === 'build/index.html'
         ) === true;
@@ -1904,6 +1908,61 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
     });
   }
+
+  if (executionAgent && projectCoordinator) {
+    registry.register({
+      name: "gameplay_probe_artifact",
+      description: "Exercise the exact latest signed build artifact with a bounded real Browser Run input sequence. Use game_inspect_project and workspace_search first to discover the actual controls, then build the project. This tool reloads that exact artifact, sends only allowlisted keyboard inputs, captures before/after screenshots and runtime errors, and returns an action trace bound to the artifact digest. It reports observed or failed, never gameplay-passed: compare the screenshots and source-backed expected mechanic yourself, then make another repair/build/probe iteration. It is not a full Playwright assertion suite.",
+      risk: "write", version: "1.0.0",
+      capabilities: ["browser.inspect","browser.interact"], effects: ["browser","network"],
+      inputSchema: {
+        type: "object",
+        properties: {
+          steps: { type: "array", minItems: 1, maxItems: 20, items: {
+            type: "object",
+            properties: {
+              type: { type: "string", enum: ["press", "wait"] },
+              key: { type: "string", enum: Object.keys(GAMEPLAY_KEYS) },
+              durationMs: { type: "integer", minimum: 0, maximum: 2500 }
+            },
+            required: ["type"], additionalProperties: false
+          }}
+        },
+        required: ["steps"], additionalProperties: false
+      },
+      execute: async ({ steps }) => {
+        if (!activeGameArtifact || activeGameArtifact.expiresAt <= Date.now()) {
+          return { schema: "nyaninja/artifact-gameplay-observation/v1", status: "not_run", verification: "not_run", reason: "LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE" };
+        }
+        emit({ type: "gameplay.probe_started", artifactDigest: activeGameArtifact.artifactDigest, stepCount: steps.length });
+        let browserRun;
+        try {
+          browserRun = await executionAgent.executeBrowser({ code: buildArtifactGameplayProbeCode(activeGameArtifact.url, steps) });
+        } catch (error) {
+          browserRun = { status: "error", error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? "")) ? String(error.message) : "GAMEPLAY_BROWSER_PROBE_FAILED" };
+        }
+        const observation = summarizeArtifactGameplayProbe(browserRun, activeGameArtifact.artifactDigest);
+        emit({ type: "gameplay.probe_completed", status: observation.status, verification: observation.verification, artifactDigest: observation.artifactDigest, actionsExecuted: observation.actionsExecuted ?? 0, visualFrameChanged: observation.visualFrameChanged === true, reason: observation.reason ?? null });
+        return { ...observation, initialScreenshot: browserRun?.result?.initialScreenshot ?? null, finalScreenshot: browserRun?.result?.finalScreenshot ?? null };
+      },
+      toModelOutput: ({ output }) => {
+        const images = [["Initial frame before input", output?.initialScreenshot], ["Final frame after input sequence", output?.finalScreenshot]]
+          .filter(([, shot]) => shot?.type === "browser_screenshot" && shot.mediaType === "image/jpeg" && typeof shot.data === "string" && shot.data.length > 0 && shot.data.length <= 2400000);
+        const { initialScreenshot: _initial, finalScreenshot: _final, ...summary } = output ?? {};
+        const content = [{ type: "input_text", text: "This is a bounded real-browser gameplay observation, not a pass/fail gameplay proof. Compare the before/after frames against the requested mechanic and the source-derived controls.\n" + JSON.stringify(summary).slice(0, 9000) }];
+        for (const [label, shot] of images) { content.push({ type: "input_text", text: label }); content.push({ type: "input_image", image_url: "data:image/jpeg;base64," + shot.data }); }
+        return content;
+      },
+      toReceiptOutput: ({ output }) => {
+        const { initialScreenshot, finalScreenshot, ...summary } = output ?? {};
+        return { ...summary,
+          initialScreenshot: initialScreenshot?.data ? { mediaType: initialScreenshot.mediaType, sha256: summary.initial?.screenshotSha256 ?? null, contentStoredInChat: true } : null,
+          finalScreenshot: finalScreenshot?.data ? { mediaType: finalScreenshot.mediaType, sha256: summary.final?.screenshotSha256 ?? null, contentStoredInChat: true } : null
+        };
+      }
+    });
+  }
+
   if (executionAgent) {
     registry.register({
       name: 'browser_execute',
