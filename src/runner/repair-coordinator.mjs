@@ -47,11 +47,13 @@ export class RepairCoordinator extends DurableObject {
     this.projectWorkspaceStore = createDurableObjectProjectWorkspaceStore({ storage: ctx.storage, prefix: 'nyaninja:workspace:' });
     this.storage = ctx.storage;
     this.assetBucket = env.GAME_ASSETS;
-    const configuredAssetBudget = Number(env.GAME_ASSET_BUDGET_USD ?? 5);
+    const configuredAssetBudget = env.GAME_ASSET_BUDGET_USD == null
+      ? 5 : Number(env.GAME_ASSET_BUDGET_USD);
+    if (!Number.isFinite(configuredAssetBudget) || configuredAssetBudget < 0 || configuredAssetBudget > 1000) {
+      throw new Error('GAME_ASSET_BUDGET_CONFIG_INVALID');
+    }
     this.gameAssetBudgetStore = createDurableObjectGameAssetBudgetStore({
-      storage: ctx.storage,
-      budgetUsd: Number.isFinite(configuredAssetBudget) && configuredAssetBudget > 0 && configuredAssetBudget <= 1000
-        ? configuredAssetBudget : 5
+      storage: ctx.storage, budgetUsd: configuredAssetBudget
     });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
     this.missionStore = createDurableObjectMissionStore({
