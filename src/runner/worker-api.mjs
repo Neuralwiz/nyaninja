@@ -917,6 +917,11 @@ export function sourcesReadFromReceipts(receipts) {
 }
 const HANDOFF_WAIT_MS = 270_000;
 const HANDOFF_POLL_MS = 2_000;
+const ASSET_FAILURE_TEXT = Object.freeze({
+  PROJECT_ASSET_GENERATION_RUN_LIMIT: 'bildgränsen för körningen är nådd', XAI_IMAGE_PROMPT_INVALID: 'beskrivningen var för lång',
+  GAME_ASSET_BUDGET_EXCEEDED: 'bildbudgeten är slut', XAI_IMAGE_MODERATED: 'bildtjänsten avvisade motivet', XAI_IMAGE_TIMEOUT: 'bildtjänsten svarade inte i tid',
+  PROJECT_ASSET_PATH_ALREADY_CLAIMED: 'sökvägen används redan'
+});
 export function swedishToolLabel(name) {
   const tool = String(name ?? '');
   return TOOL_LABELS[tool] ?? (tool.startsWith('game_asset') ? 'Skapar och binder spelgrafik'
@@ -973,7 +978,11 @@ export function summarizeProjectOutcome(receipts, goal = '') {
   };
   // Only the newest build attempt is authoritative. Falling back to an older
   // successful artifact after a newer failed build can expose stale code as READY.
-  const buildIndex = buildIndexes[buildIndexes.length - 1];
+  // A call refused by the attempt limit never built anything, so the newest real attempt stays
+  // authoritative (a failed attempt still invalidates); later edits are caught as changedAfterBuild.
+  const realBuilds = buildIndexes.filter(index => !(rows[index].status === 'ok' && rows[index].output?.mode === 'blocked' &&
+    rows[index].output?.reason === 'PROJECT_BUILD_ATTEMPT_LIMIT'));
+  const buildIndex = realBuilds.length ? realBuilds[realBuilds.length - 1] : buildIndexes[buildIndexes.length - 1];
   const buildReceipt = rows[buildIndex];
   if (buildReceipt.status !== 'ok' || buildReceipt.output?.schema !== 'nyaninja/project-build-result/v1') {
     return {
@@ -1549,7 +1558,7 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.asset_set_started': label = 'Skapar ' + String(Number.isSafeInteger(event.count) ? event.count : 0) + ' bilder i samma stil'; break;
     case 'workspace.asset_set_item_started': label = 'Skapar bild ' + String(Number.isSafeInteger(event.index) ? event.index : '?') + '/' + String(Number.isSafeInteger(event.count) ? event.count : '?') + (safeChatActivityText(event.assetId, 48) ? ' · ' + safeChatActivityText(event.assetId, 48) : ''); break;
     case 'workspace.asset_set_item_completed': label = 'Bild ' + (Number.isSafeInteger(event.index) && Number.isSafeInteger(event.count) ? event.index + '/' + event.count + ' ' : '') + 'klar · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs') + (Number.isFinite(event.elapsedMs) ? ' · ' + Math.max(1, Math.round(event.elapsedMs / 1000)) + ' s' : ''); tone = 'success'; break;
-    case 'workspace.asset_set_item_failed': label = 'Bilden misslyckades · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'error'; break;
+    case 'workspace.asset_set_item_failed': label = 'Bilden misslyckades · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs') + (ASSET_FAILURE_TEXT[String(event.reason ?? '').split(':')[0]] ? ' · ' + ASSET_FAILURE_TEXT[String(event.reason).split(':')[0]] : ''); tone = 'error'; break;
     case 'workspace.asset_set_item_skipped': label = 'Bilden hoppades över'; tone = 'warning'; break;
     case 'workspace.asset_set_completed':
       label = 'Bilderna klara · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
@@ -2025,7 +2034,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   // The durable project budget is the primary spend guard; this is only a secondary runaway-call ceiling.
-  const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 6;
+  // Per-run image cap. Sets run up to six images; the USD budget gate remains the real spend limit.
+  const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12;
   const MAX_GAME_ASSET_GENERATION_RESERVATION_USD = 0.08;
   const MAX_GAME_ASSET_EDIT_RESERVATION_USD = 0.09;
   let gameAssetGenerationCalls = 0;
@@ -3192,7 +3202,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => {
           if (typeof projectCoordinator?.getGameAssetBudget !== 'function') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
-          return projectCoordinator.getGameAssetBudget();
+          const budget = await projectCoordinator.getGameAssetBudget();
+          return { ...budget, imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls), imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN };
         }
       });
       registry.register({

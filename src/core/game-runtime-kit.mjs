@@ -563,8 +563,13 @@ export function installNyaKit(root) {
       contactSheet() { return contactSheet(); }
     };
     root.__NYANINJA_GAMEPLAY__ = api;
+    harnessApi = api;
     return api;
   }
+  // The playtester reads the kit's own contract, so a game that later replaces
+  // window.__NYANINJA_GAMEPLAY__ cannot drop render telemetry or screen coordinates.
+  let harnessApi = null;
+  function harness() { return harnessApi; }
   /** Overlay every loaded sprite on a checkerboard: the asset QA frame the playtest photographs. */
   function contactSheet(show = true) {
     if (!doc) return null;
@@ -589,7 +594,7 @@ export function installNyaKit(root) {
 
   const NyaKit = {
     version: '1.0.0', rng, loadSprite, loadAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
-    particles, lighting, fog, juice, sfx, unlockAudio, contract, toClient, contactSheet, measureReadability, readability: readabilityReport,
+    particles, lighting, fog, juice, sfx, unlockAudio, contract, harness, toClient, contactSheet, measureReadability, readability: readabilityReport,
     qa: () => ({ sprites: qaRows.slice(), issues: qaRows.flatMap(q => q.issues.map(issue => q.id + ':' + issue)) }),
     _telemetry: telemetry, _removeBackground: removeBackground, _alphaBounds: alphaBounds
   };

@@ -65,3 +65,11 @@ test('the readability scenario measures in the page and switches to phone size t
   assert.match(code, /readability: s\.render\.readability && s\.render\.readability\.measuring/, 'readability is only carried while measuring');
   assert.throws(() => buildPlaytestScenarioCode(URL_, 'readability', [{ op: 'viewport', width: 99999, height: 10 }]), /VIEWPORT_INVALID/);
 });
+
+test('playtest reads the kit harness first, so a game that replaces the contract keeps telemetry', async () => {
+  const { buildPlaytestScenarioCode } = await import('../src/adapters/game/artifact-playtest.mjs');
+  const { gameRuntimeKitSource } = await import('../src/core/game-runtime-kit.mjs');
+  const code = buildPlaytestScenarioCode('https://example.test/index.html', 'attack', [{ op: 'arrange', name: 'near_enemy' }, { op: 'snap', label: 'x' }], { navigate: true });
+  assert.match(code, /NyaKit\.harness \? window\.NyaKit\.harness\(\)/);
+  assert.match(gameRuntimeKitSource(), /harnessApi = api/);
+});

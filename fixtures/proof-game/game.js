@@ -7,6 +7,8 @@
   const ctx = canvas.getContext('2d');
   const W = canvas.width, H = canvas.height;
   const BROKEN = new URLSearchParams(location.search).get('broken') === '1';
+  // ?overwrite=1: the game replaces the kit contract with a bare one afterwards (seen in a live run).
+  const OVERWRITE = new URLSearchParams(location.search).get('overwrite') === '1';
   const paint = (draw, w = 96, h = 120, bg = '#ff00ff') => {
     const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
     g.fillStyle = bg; g.fillRect(0, 0, w, h); draw(g, w, h); return c.toDataURL('image/png');
@@ -147,4 +149,5 @@
       return false;
     }
   });
+  if (OVERWRITE) { const kitApi = window.__NYANINJA_GAMEPLAY__; window.__NYANINJA_GAMEPLAY__ = { snapshot: () => { const raw = kitApi.snapshot(); delete raw.render; for (const e of raw.enemies || []) delete e.screen; return raw; } }; }
 })();

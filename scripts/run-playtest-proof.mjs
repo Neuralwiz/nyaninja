@@ -14,6 +14,7 @@ import { runArtifactPlaytest } from '../src/adapters/game/artifact-playtest.mjs'
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const broken = args.includes('--broken');
+const overwrite = args.includes('--overwrite');
 const outDir = resolve(args.includes('--out') ? args[args.indexOf('--out') + 1] : resolve(ROOT, 'artifacts/playtest-proof'));
 const externalUrl = args.includes('--url') ? args[args.indexOf('--url') + 1] : null;
 const promptFile = args.includes('--prompt') ? args[args.indexOf('--prompt') + 1] : null;
@@ -31,7 +32,7 @@ const server = createServer(async (req, res) => {
   } catch { res.writeHead(404); res.end(); }
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const url = externalUrl ?? 'http://127.0.0.1:' + server.address().port + '/index.html' + (broken ? '?broken=1' : '');
+const url = externalUrl ?? 'http://127.0.0.1:' + server.address().port + '/index.html' + (broken ? '?broken=1' : overwrite ? '?overwrite=1' : '');
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--autoplay-policy=no-user-gesture-required'] });
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const session = await page.context().newCDPSession(page);

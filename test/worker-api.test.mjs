@@ -2291,7 +2291,7 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /workspace\.asset_edit_failed/);
   assert.match(source, /workspace\.asset_edit_completed/);
   assert.match(source, /expectedSha256/);
-  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 6/);
+  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
   assert.match(source, /name: 'game_asset_budget'/);
@@ -2837,4 +2837,17 @@ test('game outcome follows the playtest claim ledger and goes stale after edits'
   assert.equal(stale.reason, 'PROJECT_CHANGED_AFTER_BUILD');
   assert.equal(stale.claimLedgerStale, true);
   assert.equal(repairWouldRun(null), false);
+});
+
+test('a refused build after the attempt limit does not hide the last real build and its ledger', async () => {
+  const { summarizeProjectOutcome: summarize } = await import('../src/runner/worker-api.mjs');
+  const digest = 'c'.repeat(64);
+  const real = { kind: 'tool', name: 'project_build', status: 'ok', output: {
+    schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
+    artifactPreview: { status: 'available', url: 'https://repair.example/v1/projects/' + previewProjectId + '/artifacts/' + digest + '/capability/dist/index.html' },
+    browserStatus: 'inspected', artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' } } };
+  const refused = { kind: 'tool', name: 'project_build', status: 'ok', output: { schema: 'nyaninja/project-build-result/v1', mode: 'blocked', status: 'blocked', reason: 'PROJECT_BUILD_ATTEMPT_LIMIT' } };
+  const outcome = summarize([real, refused], 'Skapa ett Breakout-spel');
+  assert.notEqual(outcome.reason, 'LATEST_PROJECT_BUILD_UNAVAILABLE');
+  assert.equal(outcome.artifactDigest, digest);
 });
