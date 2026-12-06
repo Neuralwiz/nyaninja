@@ -591,6 +591,7 @@ test('agent resumes from the last durable step checkpoint without replaying comm
  assert.equal(firstCalls,1);
  assert.ok(secondMessages.some(message=>message.role==='tool'&&message.toolCallId==='checkpoint-tool-1'&&/persisted output/.test(JSON.stringify(message.content))));
  assert.equal(secondMessages.filter(message=>message.role==='user'&&message.content==='Resume from the safe checkpoint').length,1);
+ assert.equal(checkpointRows.has('checkpoint-resume'),false,'a completed run releases its checkpoint storage');
 });
 
 test('agent checkpoint refuses a different goal instead of restoring unrelated work', async () => {
