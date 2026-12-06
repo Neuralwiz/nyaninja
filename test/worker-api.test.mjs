@@ -2454,6 +2454,8 @@ test('game outcome stays incomplete until a gameplay probe passes against the ex
     artifactManifest:{artifactDigest:digest},assetAudit:{status:'not_applicable'}};
   const receipt={kind:'tool',name:'project_build',status:'ok',output:build};
   assert.equal(summarizeProjectOutcome([receipt],'Skapa ett Snake-spel').status,'incomplete');
+  assert.equal(summarizeProjectOutcome([receipt],'Create a standalone Canvas RPG').gameRequired,true);
+  assert.equal(summarizeProjectOutcome([receipt],'Create a standalone Canvas RPG').status,'incomplete');
   assert.match(summarizeProjectOutcome([receipt],'Skapa ett Snake-spel').artifactPreviewUrl, /\/artifacts\//);
   const staleProbe={kind:'tool',name:'gameplay_probe_artifact',status:'ok',
     output:{status:'passed',verification:'passed',artifactDigest:'e'.repeat(64)}};
@@ -2515,6 +2517,7 @@ test('game requests use calibrated reasoning effort instead of default high deli
   assert.equal(chatReasoningEffort({ message: 'Gör ett pong-spel' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'fortsätt göra klart spelet' }), 'medium');
+  assert.equal(chatReasoningEffort({ message: 'Build a standalone action-RPG' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Explain how DNS works' }), null);
 });
 
