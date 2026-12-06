@@ -38,6 +38,22 @@ test('project intelligence derives capabilities and exact commands from observed
   assert.match(result.profileDigest, /^[a-f0-9]{64}$/);
 });
 
+test('project intelligence records lockfiles and declared runtime requirements as evidence', async () => {
+  const f = fixture({
+    'package.json': JSON.stringify({
+      packageManager: 'npm@11.6.2',
+      engines: { node: '>=22.16', npm: '>=11' },
+      scripts: { build: 'vite build' }
+    }),
+    'package-lock.json': JSON.stringify({ lockfileVersion: 3, packages: {} }),
+    'src/main.mjs': 'export {}'
+  });
+  const result = await inspectProjectIntelligence(f);
+  assert.deepEqual(result.lockfiles.map(item => item.ecosystem), ['npm']);
+  assert.ok(result.lockfiles[0].sha256);
+  assert.deepEqual(result.toolchains.map(item => item.value), ['npm@11.6.2', 'node >=22.16', 'npm >=11']);
+});
+
 test('project intelligence is deterministic regardless of input file order', async () => {
   const entries = {
     'go.mod': 'module example.test/app\n\ngo 1.24\n',
