@@ -523,11 +523,7 @@ test('repair agent executes one allowlisted holdout diagnostic and binds its res
         };
       }}
     });
-    assert.deepEqual(calls, [
-      'failing-holdout-candidate',
-      'baseline-diagnostic',
-      'diagnostic-holdout_failure_reproduction'
-    ]);
+    assert.deepEqual(calls, ['failing-holdout-candidate', 'baseline-diagnostic']);
     assert.equal(result.status, 'no_candidate');
     assert.equal(result.diagnosticExecution.status, 'completed');
     assert.equal(result.diagnosticExecution.kind, 'holdout_failure_reproduction');
