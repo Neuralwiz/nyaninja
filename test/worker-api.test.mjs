@@ -1605,6 +1605,8 @@ test('gameplay probe generates only bounded allowlisted keyboard actions against
   assert.doesNotMatch(code, /captureScreenshot/);
   assert.match(code, /unhandledrejection/);
   assert.match(code, /waitForArtifactReady/);
+  assert.match(code, /visibleControls/);
+  assert.match(code, /gameSurfaces/);
   assert.match(code, /GAMEPLAY_PROBE_DOCUMENT_NOT_READY/);
   assert.match(code, /finally \{ await call/);
   assert.throws(() => buildArtifactGameplayProbeCode(url, [{ type: 'wait', durationMs: 200 }]), /BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED/);
@@ -1621,8 +1623,8 @@ test('gameplay observation remains observed, never passed, and binds before/afte
     status: 'completed',
     result: {
       type: 'artifact_gameplay_probe',
-      initialInspection: { title: 'Game', canvasCount: 1, canvases: [], bodyText: 'Start', pageErrors: [], resourceErrors: [], failedImages: [] },
-      finalInspection: { title: 'Game', canvasCount: 1, canvases: [], bodyText: 'Playing', pageErrors: [], resourceErrors: [], failedImages: [] },
+      initialInspection: { title: 'Game', canvasCount: 1, canvases: [], visibleControls: [{tag:'button',label:'Restart',disabled:false}], gameSurfaces: [{tag:'canvas',width:640,height:480}], bodyText: 'Start', pageErrors: [], resourceErrors: [], failedImages: [] },
+      finalInspection: { title: 'Game', canvasCount: 1, canvases: [], visibleControls: [{tag:'button',label:'Restart',disabled:false}], gameSurfaces: [{tag:'canvas',width:640,height:480}], bodyText: 'Playing', pageErrors: [], resourceErrors: [], failedImages: [] },
       actionTrace: [{ index: 0, type: 'press', key: 'Space', executed: true }],
       initialScreenshot: screenshot('before'),
       finalScreenshot: screenshot('after')
@@ -1634,6 +1636,8 @@ test('gameplay observation remains observed, never passed, and binds before/afte
   assert.equal(result.actionsExecuted, 1);
   assert.equal(result.inputsExecuted, 1);
   assert.equal(result.visualFrameChanged, true);
+  assert.equal(result.initial.visibleControls[0].label, 'Restart');
+  assert.equal(result.final.gameSurfaces[0].width, 640);
   const incomplete = summarizeArtifactGameplayProbe({
     status: 'completed',
     result: {
