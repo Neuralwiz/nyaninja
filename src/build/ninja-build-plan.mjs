@@ -180,7 +180,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
     .some(name => isRecord(manifest[name]) && Object.keys(manifest[name]).length > 0);
   // Prefer npm ci when a verified lockfile is present. Legacy projects without a lockfile
   // remain buildable, but are explicitly marked as non-reproducible.
-  const dependencyInstall = hasDependencies || packageLock ? {
+  const dependencyInstall = hasDependencies ? {
     id: 'install',
     argv: packageLock
       ? ['npm', 'ci', '--no-audit', '--no-fund']
@@ -209,9 +209,9 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
     packageManager: manifest.packageManager,
     workspaceFileCount: files.length,
     workspaceDigest,
-    dependencyInstallMode: packageLock ? 'lockfile_pinned' : hasDependencies ? 'manifest_only' : 'not_required',
+    dependencyInstallMode: packageLock && hasDependencies ? 'lockfile_pinned' : hasDependencies ? 'manifest_only' : 'not_required',
     lockfileDigest: packageLock ? sha256(rawPackageLock) : null,
-    reproducibility: packageLock ? 'lockfile_pinned' : hasDependencies ? 'manifest_only' : 'not_applicable',
+    reproducibility: packageLock && hasDependencies ? 'lockfile_pinned' : hasDependencies ? 'manifest_only' : 'not_applicable',
     commands
   };
   return Object.freeze({
