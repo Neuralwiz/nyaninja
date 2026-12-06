@@ -213,8 +213,8 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
 /** Convert only a validated fixed argv tuple into the terminal API's command string. */
 export function ninjaBuildCommand(argv) {
   const commands = new Map([
-    ['install', 'npm install --no-save --package-lock=false --no-audit --no-fund'],
-    ['install', 'npm ci --no-audit --no-fund'],
+    ['install-manifest', 'npm install --no-save --package-lock=false --no-audit --no-fund'],
+    ['install-lockfile', 'npm ci --no-audit --no-fund'],
     ['build', 'npm run build'],
     ['test', 'npm test'],
     ['typecheck', 'npm run typecheck']
