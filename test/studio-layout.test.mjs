@@ -233,5 +233,5 @@ test("Studio separates its stylesheet and keeps the transcript and progress acce
 test("The primary workspace never changes modes from an accidental background click", () => {
   assert.doesNotMatch(html, /\$\("#gameRoom"\)\.addEventListener\("click"/);
   assert.doesNotMatch(html, /takeControl|function wake|\.operator\.docked/);
-  assert.match(html, /if\(e\.metaKey\|\|e\.ctrlKey\)&&e\.key\.toLowerCase\(\)==="k"\)\{e\.preventDefault\(\);if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\);\$\("#commandInput"\)\.focus\(\)/);
+  assert.match(html, /if\(\(e\.metaKey\|\|e\.ctrlKey\)&&e\.key\.toLowerCase\(\)==="k"\)\{e\.preventDefault\(\);if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\);\$\("#commandInput"\)\.focus\(\)/);
 });
