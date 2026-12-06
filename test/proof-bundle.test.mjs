@@ -363,6 +363,15 @@ test('CLI inspection never reports VERIFIED and returns INCOMPLETE (4)', () => {
     const replayWithoutReceipt = spawnSync(process.execPath, [script, archivePath, '--trust-config', trustPath, '--phase', 'replay', '--json'], { encoding: 'utf8' });
     assert.equal(replayWithoutReceipt.status, 4, replayWithoutReceipt.stderr);
     assert.match(JSON.parse(replayWithoutReceipt.stdout).message, /--inspect-receipt/);
+    const originalReceipt = readFileSync(inspectReceiptPath, 'utf8');
+    const tamperedReceiptPath = join(directory, 'tampered-inspect-receipt.json');
+    const tamperedReceipt = JSON.parse(originalReceipt);
+    tamperedReceipt.adapterConformance = 'verified';
+    writeFileSync(tamperedReceiptPath, JSON.stringify(tamperedReceipt));
+    const replayWithTamperedReceipt = spawnSync(process.execPath, [script, archivePath, '--trust-config', trustPath, '--phase', 'replay', '--inspect-receipt', tamperedReceiptPath, '--json'], { encoding: 'utf8' });
+    assert.equal(replayWithTamperedReceipt.status, 4, replayWithTamperedReceipt.stderr);
+    assert.match(JSON.parse(replayWithTamperedReceipt.stdout).message, /untrusted, or bound to another root digest/);
+
     const replayWithReceipt = spawnSync(process.execPath, [script, archivePath, '--trust-config', trustPath, '--phase', 'replay', '--inspect-receipt', inspectReceiptPath, '--json'], { encoding: 'utf8' });
     assert.equal(replayWithReceipt.status, 4, replayWithReceipt.stderr);
     assert.ok(['PROOF_REPLAY_GIT_UNAVAILABLE', 'PROOF_REPLAY_SOURCE_COMMIT_MISMATCH'].includes(JSON.parse(replayWithReceipt.stdout).code));
