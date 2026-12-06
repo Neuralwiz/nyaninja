@@ -47,9 +47,11 @@ function validateBinding(binding) {
   }
   return structuredClone(binding);
 }
-function validateMetadata({ assetId, kind, role, path, contentType, bytes, binding }) {
+function validateMetadata({ assetId, kind, role, path, contentType, bytes, binding, scope }) {
   if (typeof assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) fail('PROJECT_ASSET_ID_INVALID');
   if (!KINDS.has(kind)) fail('PROJECT_ASSET_KIND_INVALID');
+  if (!['game','product'].includes(scope)) fail('PROJECT_ASSET_SCOPE_INVALID');
+  if (scope === 'product' && binding != null) fail('PROJECT_PRODUCT_ASSET_BINDING_INVALID');
   if (typeof role !== 'string' || !role.trim() || role.length > 180) fail('PROJECT_ASSET_ROLE_INVALID');
   if (!Object.hasOwn(TYPES, contentType)) fail('PROJECT_ASSET_CONTENT_TYPE_UNSUPPORTED');
   if (!(bytes instanceof Uint8Array) || bytes.byteLength < 1 || bytes.byteLength > MAX_ASSET_BYTES) fail('PROJECT_ASSET_SIZE_INVALID');
@@ -97,9 +99,9 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
       if (!indexed || indexed.deleted === true || typeof indexed.assetId !== 'string') return null;
       return this.getAsset({ assetId: indexed.assetId });
     },
-    async putAsset({ assetId, kind, role, path, contentType, bytes, binding = null, expectedSha256 = null } = {}) {
+    async putAsset({ assetId, kind, role, path, contentType, bytes, binding = null, scope = 'game', expectedSha256 = null } = {}) {
       validateBucket(bucket);
-      validateMetadata({ assetId, kind, role, path, contentType, bytes, binding });
+      validateMetadata({ assetId, kind, role, path, contentType, bytes, binding, scope });
       if (expectedSha256 !== null && (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256))) {
         fail('PROJECT_ASSET_EXPECTED_HASH_INVALID');
       }
@@ -108,6 +110,7 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
       const current = storage.kv.get(assetKey(assetId));
       const exists = Boolean(current && !current.deleted);
       if ((exists ? current.sha256 : null) !== expectedSha256) fail('PROJECT_ASSET_CONCURRENT_MODIFICATION');
+      if (exists && (current.scope ?? 'game') !== scope) fail('PROJECT_ASSET_SCOPE_IMMUTABLE');
       const occupied = storage.kv.get(pathKey(path));
       if (occupied && occupied.deleted !== true && occupied.assetId !== assetId) fail('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
 
@@ -128,6 +131,7 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
         const latest = storage.kv.get(assetKey(assetId));
         const latestExists = Boolean(latest && !latest.deleted);
         if ((latestExists ? latest.sha256 : null) !== expectedSha256) fail('PROJECT_ASSET_CONCURRENT_MODIFICATION');
+        if (latestExists && (latest.scope ?? 'game') !== scope) fail('PROJECT_ASSET_SCOPE_IMMUTABLE');
         const latestPathOwner = storage.kv.get(pathKey(path));
         if (latestPathOwner && latestPathOwner.deleted !== true && latestPathOwner.assetId !== assetId) fail('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
         const meta = storage.kv.get(metaKey) ?? { revision: 0, assetCount: 0, totalBytes: 0 };
@@ -137,7 +141,7 @@ export function createDurableObjectProjectAssetStore({ storage, bucket, projectI
         const version = (latest?.version ?? 0) + 1;
         const now = new Date().toISOString();
         const row = {
-          schema: 'nyaninja/project-asset/v1', assetId, projectId, kind, role, path, binding: validateBinding(binding),
+          schema: 'nyaninja/project-asset/v1', assetId, projectId, scope, kind, role, path, binding: validateBinding(binding),
           format: TYPES[contentType].ext[0], contentType, size: bytes.byteLength,
           sha256: digest, objectKey, version, updatedAt: now, deleted: false
         };

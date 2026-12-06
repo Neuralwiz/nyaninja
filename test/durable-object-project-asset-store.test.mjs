@@ -106,3 +106,37 @@ test('persists validated game-object and animation-frame bindings', async () => 
     contentType:'image/png',bytes:png,binding:{gameObjectId:'iron-warden',animationState:'walk'}
   }),/PROJECT_ASSET_ANIMATION_BINDING_INVALID/);
 });
+
+test('stores product visuals in the same R2 project asset store without game-object bindings', async () => {
+  const {store}=makeStore();
+  const row=await store.putAsset({
+    assetId:'landing-hero',scope:'product',kind:'background',role:'Website hero visual',
+    path:'public/assets/landing-hero.png',contentType:'image/png',bytes:png
+  });
+  assert.equal(row.scope,'product');
+  assert.equal(row.binding,null);
+  assert.equal((await store.getAsset({assetId:'landing-hero'})).scope,'product');
+  assert.equal((await store.getAssetByPath({path:'public/assets/landing-hero.png'})).scope,'product');
+  await assert.rejects(()=>store.putAsset({
+    assetId:'bad-product-asset',scope:'product',kind:'icon',role:'Invalid game binding',
+    path:'public/assets/bad-product-asset.png',contentType:'image/png',bytes:png,
+    binding:{gameObjectId:'hero'}
+  }),/PROJECT_PRODUCT_ASSET_BINDING_INVALID/);
+  await assert.rejects(()=>store.putAsset({
+    assetId:'bad-scope',scope:'web',kind:'icon',role:'Invalid scope',
+    path:'public/assets/bad-scope.png',contentType:'image/png',bytes:png
+  }),/PROJECT_ASSET_SCOPE_INVALID/);
+});
+
+test('asset scope cannot be silently changed during a compare-and-swap update', async () => {
+  const {store}=makeStore();
+  const first=await store.putAsset({
+    assetId:'shared-id',scope:'product',kind:'icon',role:'Product icon',
+    path:'public/assets/shared-id.png',contentType:'image/png',bytes:png
+  });
+  await assert.rejects(()=>store.putAsset({
+    assetId:'shared-id',scope:'game',kind:'prop',role:'Reclassified asset',
+    path:'public/assets/shared-id.png',contentType:'image/png',bytes:new Uint8Array([...png,1]),
+    expectedSha256:first.sha256,binding:{gameObjectId:'hero'}
+  }),/PROJECT_ASSET_SCOPE_IMMUTABLE/);
+});

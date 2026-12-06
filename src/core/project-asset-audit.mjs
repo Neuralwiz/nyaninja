@@ -88,8 +88,10 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
     registered.set(webPath,asset);
     const sourceReferences = references.get(webPath)?.sourceFiles ?? [];
-    const binding = !validBinding(asset.binding) ? 'unbound'
-      : declaredGameObjects.has(asset.binding.gameObjectId) ? 'bound' : 'game_object_not_found';
+    const scope = asset.scope === 'product' ? 'product' : 'game';
+    const binding = scope === 'product' ? 'not_applicable'
+      : !validBinding(asset.binding) ? 'unbound'
+        : declaredGameObjects.has(asset.binding.gameObjectId) ? 'bound' : 'game_object_not_found';
     const packagedFile = (artifactFiles??[]).find(file=>
       file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
       (typeof file?.path==='string'&&file.path.endsWith('/'+webPath))||
@@ -104,10 +106,10 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       ['inspected','failed'].includes(browserEvidence?.status)?'not_observed':'not_run';
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
-    const status=failed?'browser_load_failed':binding==='unbound'?'unbound':
-      !sourceReferences.length?'unreferenced':binding==='game_object_not_found'?'game_object_not_found':artifactFiles!==null&&!packagedPath?'missing_from_build':
+    const status=failed?'browser_load_failed':scope === 'game' && binding==='unbound'?'unbound':
+      !sourceReferences.length?'unreferenced':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':artifactFiles!==null&&!packagedPath?'missing_from_build':
       artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
-    return {assetId:asset.assetId,path:asset.path,kind:asset.kind,binding,gameObjectId:asset.binding?.gameObjectId??null,
+    return {assetId:asset.assetId,path:asset.path,kind:asset.kind,...(scope === 'product' ? { scope } : {}),binding,gameObjectId:asset.binding?.gameObjectId??null,
       animationState:asset.binding?.animationState??null,sequenceId:asset.binding?.sequenceId??null,
       frameIndex:asset.binding?.frameIndex??null,sourceReference,sourceFiles:sourceReferences,
       buildArtifact,packagedPath,browserLoad,status};

@@ -203,3 +203,23 @@ test('asset audit detects unused text workspace artwork before delivery', () => 
   assert.equal(result.status,'failed');
   assert.equal(result.items[0].status,'unreferenced');
 });
+
+test('asset audit verifies product-scoped visuals without inventing game-object bindings', () => {
+  const result = auditProjectAssetUsage({
+    assets: [{
+      assetId: 'landing-hero', scope: 'product', path: 'public/assets/landing-hero.png',
+      kind: 'background', sha256: 'e'.repeat(64), binding: null
+    }],
+    workspaceFiles: [{ path: 'src/site.js', content: "hero.src = '/assets/landing-hero.png';" }],
+    artifactFiles: [{ path: 'dist/index.html' }, { path: 'dist/assets/landing-hero.png', sha256: 'e'.repeat(64) }],
+    browserEvidence: {
+      status: 'inspected',
+      assetResources: ['https://preview.example/assets/landing-hero.png'],
+      failedImages: [], resourceErrors: []
+    }
+  });
+  assert.equal(result.status, 'verified');
+  assert.equal(result.items[0].scope, 'product');
+  assert.equal(result.items[0].binding, 'not_applicable');
+  assert.equal(result.items[0].status, 'verified');
+});

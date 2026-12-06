@@ -38,7 +38,7 @@ This map separates **useful design knowledge** from **verified integration**. A 
 | Checkpoint and continuity | NinjaBuild | Not implemented | Durable mission checkpoints in Operator, not separate engine |
 | Product inventory and quality eval | Planka | Not implemented | ProductTwin, golden journeys and visual eval contracts |
 | Product experience engineering | Existing Operator + Mission Core + Browser Run | Partial: source-level product discovery, compiled-artifact viewport observations and semantic hints | Keep design reasoning, visual review, implementation and repair in the same mission; add generic product-asset binding and journey evidence |
-| Product asset pipeline | Ninja Asset Studio / Vault concepts | Not implemented | Assets are content-addressed build artifacts in same graph |
+| Product asset pipeline | Existing NyaNinja R2 project asset store + Asset Studio generation | Partial: explicit game/product scopes, product upload/generation, build hydration and reference/build/browser audit with scope isolation | Extend product-specific editing/variants and broader media formats without a second registry |
 | Deployment and rollback | Ninja/Cloudflare deployment paths | Not connected | Explicit approval, immutable artifact, post-deploy verification |
 
 ## Maturity vocabulary
@@ -80,4 +80,4 @@ This inventory is a design baseline. Each row must gain an exact source path, co
 
 The existing chat Operator now exposes `workspace_analyze_product_experience`, a bounded SHA-256-checked source inspection tool. It discovers product surface and design/accessibility signals without choosing a framework, template or visual style. The existing `project_build` Browser Run additionally observes the exact signed artifact at representative phone, tablet and desktop viewports and reports horizontal-overflow and semantic/accessibility hints. The same agent turn receives those observations with the screenshot for grounded visual review and repair.
 
-This is a partial capability, not a claim of world-class autonomous product delivery. The source analyzer cannot prove runtime behavior or aesthetics; the viewport scan does not certify WCAG or verify every user journey. The existing R2 asset pipeline remains game-oriented, so a generic product-asset contract is still required rather than inventing game-object bindings for web assets.
+This is a partial capability, not a claim of world-class autonomous product delivery. The source analyzer cannot prove runtime behavior or aesthetics; the viewport scan does not certify WCAG or verify every user journey. The shared R2 asset store now distinguishes game and product scopes. Product assets have no game-object binding and flow through the same build hydration and asset audit; product-specific editing and richer media formats remain incomplete.
