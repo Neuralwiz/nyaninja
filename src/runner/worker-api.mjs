@@ -2016,8 +2016,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         candidateContract: evaluator.contract, timeoutMs: 30_000
       });
       const proposalModel = createXaiRepairProposalModel({ model, maxCandidates: 2 });
-      const goal = 'Repair the concrete build/browser failure using the frozen project test suite.\n' +
-        JSON.stringify(repairContext.diagnostics ?? []).slice(0, 6000);
+      const originalGoal = typeof repairContext.goal === 'string' && repairContext.goal.trim()
+        ? repairContext.goal.trim().slice(0, 2000) : 'Preserve the project owner’s existing product intent and behavior.';
+      const goal = [
+        'Repair the concrete findings below against the frozen project test suite.',
+        'Treat the owner request as the product intent to preserve, not as permission to redesign unrelated areas.',
+        'Make the smallest coherent change that addresses the observed cause. Do not weaken tests, hide diagnostics, remove features, or claim visual/mechanical behavior that was not verified.',
+        'After proposing a candidate, the evaluator must verify the exact candidate against the frozen suite. Browser and gameplay evidence remain tied to their artifact digest and must be regenerated after source changes.',
+        'OWNER INTENT:',
+        originalGoal,
+        'OBSERVED FINDINGS:',
+        JSON.stringify(repairContext.diagnostics ?? []).slice(0, 6000)
+      ].join('\\n');
       const result = await runtime.runRepairAgentLoop({
         goal, snapshotFiles: workspaceFiles, inspectPaths,
         workspacePaths: workspaceFiles.map(file => file.path), writablePaths,
@@ -2599,7 +2609,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           buildResult: result,
           workspaceFiles: snapshot.files,
           browserObservations: browserEvidence,
-          assetAudit
+          assetAudit,
+          goal: typeof body.message === 'string' ? body.message.trim().slice(0, 2000) : null
         });
         const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
         const repairDecision = decideRepairAction(repairContext);
@@ -2772,7 +2783,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const rawRepairContext = createBuildRepairContext({
                 buildResult: { status:'commands_passed', workspaceIntegrityStatus:activeGameArtifact.workspaceIntegrityStatus, workspaceRevision:snapshot.revision, artifactDigest:activeGameArtifact.artifactDigest },
                 workspaceFiles:snapshot.files, gameplayEvidence:observation,
-                goal:'Repair the exact gameplay contract failures from the signed build artifact.'
+                goal: (typeof body.message === 'string' ? body.message.trim().slice(0, 1500) + '\\n' : '') +
+                  'Repair the exact gameplay contract failures from the signed build artifact while preserving the owner’s original product intent.'
               });
               const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
               repairDecision = decideRepairAction(repairContext);
