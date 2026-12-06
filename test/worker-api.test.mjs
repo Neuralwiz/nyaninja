@@ -1025,7 +1025,7 @@ test('public chat runs the durable agent, invokes web search and forwards screen
       } }) + '\n\n'
     ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   };
-  journalRows.clear(); idempotencyRows.clear();
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
   try {
     const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
     const req = new Request('https://repair.example/api/chat', {
@@ -1154,7 +1154,7 @@ test('chat agent can call the persistent project workspace through its normal to
       } }) + '\n\n'
     ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   };
-  calls.length = 0; journalRows.clear(); idempotencyRows.clear();
+  calls.length = 0; journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
   try {
     const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
     const projectId = 'c'.repeat(32);
@@ -1203,7 +1203,7 @@ test('chat writes generated source into the durable workspace with a live saved 
       } }) + '\n\n'
     ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   };
-  calls.length = 0; journalRows.clear(); idempotencyRows.clear();
+  calls.length = 0; journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
   try {
     const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
     const projectId = 'd'.repeat(32);
@@ -2552,7 +2552,7 @@ test('public chat reads a web page with web_read, fences it for the model and st
       } }) + '\n\n'
     ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   };
-  journalRows.clear(); idempotencyRows.clear();
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
   try {
     const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
     const req = new Request('https://repair.example/api/chat', {
@@ -2599,7 +2599,7 @@ test('public chat streams the mission plan live and never hides open steps in th
     }
     return completed([{ type: 'message', content: [{ type: 'output_text', text: 'Här är läget.' }] }]);
   };
-  journalRows.clear(); idempotencyRows.clear();
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
   try {
     const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
     const req = new Request('https://repair.example/api/chat', {
@@ -2635,7 +2635,7 @@ test('research answers are source-checked: an invented price is sent back, then 
     if (xaiCalls.length === 1) return completed([{ type: 'function_call', call_id: 'read-1', name: 'web_read', arguments: JSON.stringify({ url: 'https://docs.example/godot-4-5' }) }]);
     return completed([{ type: 'message', content: [{ type: 'output_text', text: invented }] }]);
   };
-  journalRows.clear(); idempotencyRows.clear();
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
   try {
     const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
     const req = new Request('https://repair.example/api/chat', {
@@ -2682,7 +2682,7 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     if (xaiCalls.length === 1) return completed([{ type: 'function_call', call_id: 'handoff-1', name: 'browser_handoff', arguments: JSON.stringify({ reason: 'Banken kräver BankID-inloggning.' }) }]);
     return completed([{ type: 'message', content: [{ type: 'output_text', text: 'Tack! Jag fortsatte efter inloggningen.' }] }]);
   };
-  journalRows.clear(); idempotencyRows.clear();
+  journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
   try {
     const chatEnv = {
       ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
