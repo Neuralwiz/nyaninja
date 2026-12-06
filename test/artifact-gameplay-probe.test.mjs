@@ -52,7 +52,7 @@ test('gameplay probe can click the real restart control and inspect intermediate
     result:{type:'artifact_gameplay_probe',initialInspection:initial,finalInspection:restarted,
       stateTrace:[{index:0,gameplayState:collected.gameplayState},{index:2,gameplayState:restarted.gameplayState}],
       initialScreenshot:shot,finalScreenshot:shot,
-      actionTrace:[{type:'press',key:'ArrowRight',executed:true},{type:'click',target:'restart',executed:true}]}
+      actionTrace:[{index:0,type:'press',key:'ArrowRight',executed:true},{index:1,type:'click',target:'restart',executed:true}]}
   },digest,123,['movement','collision','score','restart']);
   assert.equal(observed.status,'passed');
   assert.equal(observed.gameplayContract.passed,4);
