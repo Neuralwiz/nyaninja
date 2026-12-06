@@ -4411,11 +4411,11 @@ async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
   if (contentType === 'application/octet-stream') return response(415, { ok: false, error: 'PROJECT_PREVIEW_FILE_TYPE_UNSUPPORTED' });
   const previewFileBase = '/v1/projects/' + encodeURIComponent(projectId) +
     '/preview-file/' + capabilityToken + '/';
-  if (contentType === 'text/css') {
+  if (contentType.startsWith('text/css')) {
     content = content
       .replace(/url\((\s*["']?)\/(?!\/)/gi, (_match, prefix) => 'url(' + prefix + previewFileBase)
       .replace(/(@import\s+["'])\/(?!\/)/gi, (_match, prefix) => prefix + previewFileBase);
-  } else if (contentType === 'text/html') {
+  } else if (contentType.startsWith('text/html')) {
     content = content.replace(/((?:src|href|poster)\s*=\s*["'])\/(?!\/)/gi,
       (_match, prefix) => prefix + previewFileBase);
   }
