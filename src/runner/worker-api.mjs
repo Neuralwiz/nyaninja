@@ -1113,7 +1113,9 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.snapshot_started', 'workspace.snapshot_ready', 'workspace.snapshot_unknown',
   'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
   'workspace.asset_generation_started', 'workspace.asset_generation_completed', 'workspace.asset_generation_failed',
-  'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed', 'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
+  'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed',
+  'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_failed', 'workspace.asset_set_completed',
+  'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
   'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
@@ -1250,6 +1252,14 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.asset_edit_started': label = 'Bearbetar befintlig spelgrafik med visuell referens'; break;
     case 'workspace.asset_edit_completed': label = 'Referensbaserad grafikvariant sparad · tidigare version bevarad'; tone = 'success'; break;
     case 'workspace.asset_edit_failed': label = 'Bearbetning av spelgrafik misslyckades'; tone = 'error'; break;
+    case 'workspace.asset_set_started': label = 'Förbereder sammanhängande asset-serie · ' + String(Number.isSafeInteger(event.count) ? event.count : 0) + ' delar'; break;
+    case 'workspace.asset_set_item_started': label = 'Skapar asset ' + String(Number.isSafeInteger(event.index) ? event.index : '?') + '/' + String(Number.isSafeInteger(event.count) ? event.count : '?') + (safeChatActivityText(event.assetId, 48) ? ' · ' + safeChatActivityText(event.assetId, 48) : ''); break;
+    case 'workspace.asset_set_item_completed': label = 'Asset sparad · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'success'; break;
+    case 'workspace.asset_set_item_failed': label = 'Asset misslyckades · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'error'; break;
+    case 'workspace.asset_set_completed':
+      label = 'Asset-serie klar · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
+      tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
+      break;
     case 'workspace.asset_budget_reservation_started': label = 'Reserverar projektbudget för spelgrafik'; break;
     case 'workspace.asset_budget_updated': label = 'Spelgrafikens projektbudget uppdaterad'; tone = 'success'; break;
     case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;

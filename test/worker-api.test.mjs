@@ -2047,6 +2047,9 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);
   assert.match(source, /registry\.register\(createGameAssetSetTool/);
+  assert.match(source, /workspace\.asset_set_item_started/);
+  assert.match(source, /workspace\.asset_set_item_completed/);
+  assert.match(source, /workspace\.asset_set_completed/);
   assert.match(source, /createGameAssetSetTool/);
   assert.match(source, /outputKind/);
   assert.match(source, /outputRole/);
