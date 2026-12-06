@@ -49,6 +49,63 @@ test('browser failed images are retained as repair evidence even without console
   assert.equal(decideRepairAction(context).action, 'chat_agent_repair');
 });
 
+test('responsive overflow and accessibility signals enter the same hash-bound repair loop', () => {
+  const common = {
+    buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', workspaceRevision: 9, stages: [] },
+    workspaceFiles,
+    sandboxBoundary: { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } }
+  };
+  const digest = 'd'.repeat(64);
+  const responsive = createBuildRepairContext({
+    ...common,
+    browserObservations: {
+      status: 'inspected', artifactDigest: digest, responsiveStatus: 'issues_found',
+      responsiveCoverage: { status: 'partial', discoveredBreakpointCount: 4, testedWidthCount: 7 },
+      viewportAudits: [
+        { profile: 'mobile', width: 390, height: 844, horizontalOverflow: true, documentWidth: 512, breakpoint: 480, edge: 'above' },
+        { profile: 'desktop', width: 1440, height: 900, horizontalOverflow: false }
+      ],
+      consoleErrors: [], pageErrors: [], resourceErrors: [], failedImages: []
+    },
+    goal: 'Keep the original navigation and make the page usable on phones.'
+  });
+  assert.equal(responsive.artifactDigest, digest);
+  assert.equal(responsive.goal, 'Keep the original navigation and make the page usable on phones.');
+  assert.equal(responsive.diagnostics[0].source, 'responsive');
+  assert.deepEqual(responsive.diagnostics[0].overflowingViewports, [
+    { profile: 'mobile', width: 390, height: 844, documentWidth: 512, breakpoint: 480, edge: 'above' }
+  ]);
+  assert.equal(responsive.diagnostics[0].coverage.status, 'partial');
+  assert.equal(decideRepairAction(responsive).action, 'chat_agent_repair');
+
+  const accessibility = createBuildRepairContext({
+    ...common,
+    browserObservations: {
+      status: 'inspected', artifactDigest: digest, accessibilityStatus: 'issues_found',
+      semantics: { unnamedControlCount: 2, imagesMissingAlt: 1, h1Count: 0, viewportMetaPresent: true },
+      consoleErrors: [], pageErrors: [], resourceErrors: [], failedImages: []
+    }
+  });
+  assert.equal(accessibility.diagnostics[0].source, 'accessibility');
+  assert.deepEqual(accessibility.diagnostics[0].signals, {
+    unnamedControlCount: 2, imagesMissingAlt: 1, h1Count: 0, viewportMetaPresent: true
+  });
+  assert.equal(decideRepairAction(accessibility).action, 'chat_agent_repair');
+});
+
+test('inconclusive responsive and accessibility evidence never creates repair diagnostics', () => {
+  const context = createBuildRepairContext({
+    buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', stages: [] },
+    workspaceFiles,
+    browserObservations: {
+      status: 'inspected', responsiveStatus: 'inconclusive', accessibilityStatus: 'inconclusive',
+      responsiveCoverage: { status: 'unavailable' }, semantics: null,
+      consoleErrors: [], pageErrors: [], resourceErrors: [], failedImages: []
+    }
+  });
+  assert.equal(context, null);
+});
+
 test('missing or incomplete sandbox evidence blocks live repair', () => {
   const context = createBuildRepairContext({
     buildResult: { status: 'failed', workspaceIntegrityStatus: 'verified', stages: [{ id: 'build', status: 'failed', exitCode: 1 }] },
