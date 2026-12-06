@@ -84,6 +84,8 @@ export class RepairCoordinator extends DurableObject {
   completeVerification(input) { return this.bridge.completeVerification(input); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
+  issueProjectPreviewCapability(input) { return this.projectOwnerAccessStore.issuePreviewCapability(input); }
+  authorizeProjectPreviewCapability(input) { return this.projectOwnerAccessStore.authorizePreviewCapability(input); }
   createWorkspaceExecutionSnapshot() { return this.projectWorkspaceStore.createExecutionSnapshot(); }
   async readWorkspaceExecutionSnapshotForRunner(input) {
     const binding = await this.bridge.authorizeWorkspaceSnapshot(input);
