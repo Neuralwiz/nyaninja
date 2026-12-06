@@ -146,7 +146,53 @@ test('asset set rejects duplicate identities, invalid paths and forward referenc
 });
 
 test('asset set input schema bounds the batch and forbids untrusted extra fields', () => {
-  assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.maxItems, 3);
+  assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.maxItems, 6);
   assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.minItems, 2);
   assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.additionalProperties, false);
+});
+
+test('asset set locks a style bible, keys sprites on magenta, makes tiles seamless and runs three at a time', async () => {
+  const calls = [], events = [];
+  let active = 0, maxActive = 0;
+  const tool = createGameAssetSetTool({
+    async generateAsset(input) {
+      calls.push(input); active++; maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, 10)); active--;
+      return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 900, model: 'image-model' };
+    },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset() { return null; },
+    emit: event => events.push(event)
+  });
+  const styleBible = { styleId: 'ashen-v1', palette: ['#1b1d22', '#8a3b1f', '#d9a441'], camera: '3/4 top-down, subject facing right', lighting: 'warm ember key light from upper left' };
+  const result = await tool.execute({
+    artDirection: 'Painterly dark fantasy, muted iron and ember palette, dramatic rim light',
+    styleBible,
+    assets: [asset('hero01'), asset('ghoul01', { kind: 'enemy', binding: { gameObjectId: 'ghoul' }, pathBase: 'public/assets/enemies/ghoul' }),
+      asset('ashfloor', { kind: 'tileset', role: 'floor tile', binding: { gameObjectId: 'floor' }, pathBase: 'public/assets/tiles/ashfloor', prompt: 'Cracked ash stone floor texture' }),
+      asset('sword01', { kind: 'prop', role: 'loot sword', binding: { gameObjectId: 'sword' }, pathBase: 'public/assets/items/sword' })]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.created, 4);
+  assert.equal(maxActive, 3);
+  assert.deepEqual(result.styleBible, styleBible);
+  for (const call of calls) assert.match(call.prompt, /STYLE BIBLE ashen-v1[\s\S]*#8a3b1f[\s\S]*3\/4 top-down/);
+  assert.match(calls.find(call => call.assetId === 'hero01').prompt, /pure magenta \(#FF00FF\)/);
+  const tile = calls.find(call => call.assetId === 'ashfloor').prompt;
+  assert.match(tile, /SEAMLESS TILE/);
+  assert.doesNotMatch(tile, /magenta/);
+  const done = events.filter(event => event.type === 'workspace.asset_set_item_completed');
+  assert.equal(done.length, 4);
+  assert.ok(done.every(event => Number.isFinite(event.elapsedMs) && event.path));
+});
+
+test('asset set rejects a malformed style bible before spending budget', async () => {
+  let generated = 0;
+  const tool = createGameAssetSetTool({ async generateAsset() { generated++; }, async editAsset() {}, async getAsset() { return null; } });
+  await assert.rejects(tool.execute({
+    artDirection: 'Painterly dark fantasy, muted iron and ember palette',
+    styleBible: { styleId: 'x1', palette: ['red', 'blue', 'green'], camera: 'side view', lighting: 'flat light' },
+    assets: [asset('hero01'), asset('hero02')]
+  }));
+  assert.equal(generated, 0);
 });

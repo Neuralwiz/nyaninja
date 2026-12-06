@@ -1,0 +1,90 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { evaluateClaimLedger } from '../src/core/game-claim-ledger.mjs';
+import {
+  createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, latestBuildLedger,
+  playtestStatusLabel, createGameRuntimeKitTool
+} from '../src/runner/game-proof-integration.mjs';
+import { GAME_RUNTIME_KIT_PATH } from '../src/core/game-runtime-kit.mjs';
+
+const GOAL = 'Skapa ett action-RPG med WASD-rörelse, attacker, fiender som jagar dig, loot, inventarie, en boss och omstart när du dör.';
+const recorded = name => JSON.parse(readFileSync(new URL('../fixtures/proof-game/recorded-run-' + name + '.json', import.meta.url), 'utf8'));
+const ledgerFor = name => { const { claims, run } = recorded(name); return evaluateClaimLedger({ claims, run, artifactDigest: 'a'.repeat(64) }); };
+const write = path => ({ kind: 'tool', status: 'ok', name: 'workspace_write_file', output: { path } });
+const build = ledger => ({ kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', claimLedger: ledger } });
+
+test('finish guard ignores non-game goals and turns without writes', () => {
+  assert.equal(createGameFinishGuard({ goal: 'Vad är huvudstaden i Norge?', buildsRemaining: () => 3 }), null);
+  const guard = createGameFinishGuard({ goal: GOAL, buildsRemaining: () => 3 });
+  assert.equal(typeof guard, 'function');
+  assert.equal(guard([]), null);
+});
+
+test('finish guard demands a build, a closing rebuild and one repair pass, then lets go', () => {
+  let remaining = 3;
+  const guard = createGameFinishGuard({ goal: GOAL, buildsRemaining: () => remaining });
+  assert.equal(guard([write('index.html')]).reason, 'GAME_NEVER_BUILT');
+  const broken = ledgerFor('broken');
+  assert.equal(guard([write('index.html'), build(broken), write('game.js')]).reason, 'GAME_CHANGED_AFTER_BUILD');
+  const nudge = guard([write('index.html'), build(broken)]);
+  assert.equal(nudge.reason, 'GAME_CLAIMS_UNPROVEN');
+  assert.match(nudge.message, /melee_attack|enemy_kill/);
+  assert.equal(guard([write('index.html'), build(broken)]), null, 'repair nudge fires only once');
+  remaining = 0;
+  assert.equal(guard([write('index.html')]), null, 'never blocks finishing when no builds remain');
+});
+
+test('latestBuildLedger flags edits after the last build', () => {
+  const ok = ledgerFor('ok');
+  assert.equal(latestBuildLedger([write('a'), build(ok)]).changedAfter, false);
+  assert.equal(latestBuildLedger([build(ok), write('a')]).changedAfter, true);
+  assert.equal(latestBuildLedger([write('a')]).index, -1);
+});
+
+test('answer policy rejects claims the ledger refutes and appends the protocol', async () => {
+  const base = { validate: async () => ({ ok: true, violations: [] }), strip: text => text };
+  const policy = withGameLedgerAnswerPolicy(base);
+  const receipts = [write('index.html'), build(ledgerFor('broken'))];
+  const verdict = await policy.validate('Klart! Du kan attackera och döda fiender, och bossen fungerar.', receipts);
+  assert.equal(verdict.ok, false);
+  assert.ok(verdict.violations.some(item => /UNPROVEN_GAME_CLAIM/.test(item)));
+  const fine = await policy.validate('Rörelsen fungerar. Attacker träffar inte ännu.', receipts);
+  assert.notEqual(fine.ok, false);
+  const answer = appendLedgerToAnswer('Här är spelet.', receipts);
+  assert.match(answer, /Speltestarens protokoll/);
+  assert.equal(appendLedgerToAnswer('Hej', [write('a')]), 'Hej');
+});
+
+test('playtest status labels are plain Swedish', () => {
+  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_started', claimCount: 9 }), /Speltestaren spelar bygget · 9/);
+  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_scenario_started', scenario: 'boss', index: 3, count: 8 }), /möter bossen · 3\/8/);
+  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_completed', summary: { proven: 5, total: 7 } }), /5 av 7/);
+  assert.equal(playtestStatusLabel({ type: 'other' }), null);
+});
+
+test('runtime kit tool writes through the hashed workspace path and is idempotent', async () => {
+  const files = new Map();
+  const writes = [];
+  const projectCoordinator = {
+    async readWorkspaceFile({ path }) { return files.get(path) ?? null; },
+    async writeWorkspaceFile(input) {
+      writes.push(input);
+      const { createHash } = await import('node:crypto');
+      const sha256 = createHash('sha256').update(input.content, 'utf8').digest('hex');
+      files.set(input.path, { path: input.path, sha256, version: writes.length });
+      return { sha256, version: writes.length };
+    }
+  };
+  const tool = createGameRuntimeKitTool({ projectCoordinator });
+  assert.deepEqual(tool.capabilities, ['workspace.write']);
+  const first = await tool.execute({});
+  assert.equal(first.path, GAME_RUNTIME_KIT_PATH);
+  assert.equal(writes[0].mode, 'create');
+  assert.equal(writes[0].expectedSha256, null);
+  assert.match(writes[0].content, /NyaKit/);
+  const second = await tool.execute({});
+  assert.equal(second.unchanged, true);
+  assert.equal(writes.length, 1);
+  assert.match(first.usage.contract, /NyaKit\.contract/);
+});

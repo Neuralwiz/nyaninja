@@ -2,7 +2,34 @@ const ASSET_KINDS = new Set(['character','enemy','environment','tileset','prop',
 const ASPECT_RATIOS = new Set(['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2']);
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
-const MAX_CONCURRENT_ASSET_GENERATIONS = 2;
+const MAX_CONCURRENT_ASSET_GENERATIONS = 3;
+const MAX_SET_ITEMS = 6;
+const HEX = /^#[0-9a-fA-F]{6}$/;
+// Generated rasters arrive as JPEG without alpha. Sprites are therefore generated on a flat key
+// colour that NyaKit removes at load time (edge flood fill + soft matte); tiles must wrap.
+const SPRITE_KINDS = new Set(['character', 'enemy', 'prop', 'vfx', 'icon']);
+export function backgroundDirective(kind) {
+  if (SPRITE_KINDS.has(kind)) return 'ISOLATED GAME SPRITE: exactly one subject, whole body/object fully inside the frame with about 10% empty margin, centred, on a perfectly flat, uniform, pure magenta (#FF00FF) background. No floor, no ground plane, no cast shadow on the background, no gradient, no vignette, no frame, no text, no magenta anywhere on the subject.';
+  if (kind === 'tileset') return 'SEAMLESS TILE: a top-down texture that fills the entire square frame edge to edge and wraps seamlessly on all four sides. No objects cut by the edges, no vignette, no lighting falloff, no perspective, no border.';
+  return '';
+}
+function styleBibleText(bible) {
+  if (!bible) return '';
+  return ['STYLE BIBLE ' + bible.styleId + ' (every asset in this game must follow it exactly):',
+    'Palette: ' + bible.palette.join(', '),
+    'Camera: ' + bible.camera, 'Lighting: ' + bible.lighting,
+    bible.outline ? 'Outline/rendering: ' + bible.outline : '',
+    bible.scale ? 'Scale and proportions: ' + bible.scale : '',
+    bible.mood ? 'Mood: ' + bible.mood : ''].filter(Boolean).join('\n');
+}
+function validStyleBible(bible) {
+  if (bible === undefined) return true;
+  return bible && typeof bible === 'object' && ID.test(bible.styleId ?? '') && Array.isArray(bible.palette) &&
+    bible.palette.length >= 3 && bible.palette.length <= 8 && bible.palette.every(color => HEX.test(color)) &&
+    typeof bible.camera === 'string' && bible.camera.trim().length >= 4 && bible.camera.length <= 200 &&
+    typeof bible.lighting === 'string' && bible.lighting.trim().length >= 4 && bible.lighting.length <= 200 &&
+    ['outline', 'scale', 'mood'].every(key => bible[key] === undefined || (typeof bible[key] === 'string' && bible[key].length <= 200));
+}
 const safeCode = error => {
   const value = String(error?.message ?? 'ASSET_ITEM_FAILED');
   return /^[A-Z0-9_:-]{1,100}$/.test(value) ? value : 'ASSET_ITEM_FAILED';
@@ -19,8 +46,23 @@ export const GAME_ASSET_SET_INPUT_SCHEMA = Object.freeze({
   properties: {
     artDirection: { type: 'string', minLength: 12, maxLength: 1000 },
     negativeConstraints: { type: 'string', maxLength: 500 },
+    styleBible: {
+      type: 'object',
+      description: 'One style bible per game, decided before the first image and reused unchanged for every later set.',
+      properties: {
+        styleId: { type: 'string', pattern: '^[a-z0-9][a-z0-9._-]{1,63}$' },
+        palette: { type: 'array', minItems: 3, maxItems: 8, items: { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' } },
+        camera: { type: 'string', minLength: 4, maxLength: 200 },
+        lighting: { type: 'string', minLength: 4, maxLength: 200 },
+        outline: { type: 'string', maxLength: 200 },
+        scale: { type: 'string', maxLength: 200 },
+        mood: { type: 'string', maxLength: 200 }
+      },
+      required: ['styleId', 'palette', 'camera', 'lighting'],
+      additionalProperties: false
+    },
     assets: {
-      type: 'array', minItems: 2, maxItems: 3,
+      type: 'array', minItems: 2, maxItems: MAX_SET_ITEMS,
       items: {
         type: 'object',
         properties: {
@@ -63,7 +105,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
   return {
     name: 'game_asset_generate_set',
     version: '1.0.0',
-    description: 'Create a cohesive set of 2–3 original raster game assets in one bounded operation. Independent items run two at a time; identity-preserving references wait for their source asset. One shared art direction is applied to every item; each has its own role, prompt, project binding and path. Optionally reference an earlier asset to preserve character/creature identity or visual construction while creating a new immutable variant. Reuses the existing private R2 inventory, per-project spend budget, CAS and binary hydration. Produces still images, not animation or automatic gameplay wiring.',
+    description: 'Create a cohesive set of 2–6 original raster game assets in one bounded operation, locked to one style bible. Sprites (character/enemy/prop/vfx/icon) are generated on flat magenta for NyaKit background removal; tilesets are generated seamless. Independent items run three at a time with per-asset progress; identity-preserving references wait for their source asset. One shared art direction is applied to every item; each has its own role, prompt, project binding and path. Optionally reference an earlier asset to preserve character/creature identity or visual construction while creating a new immutable variant. Reuses the existing private R2 inventory, per-project spend budget, CAS and binary hydration. Produces still images, not animation or automatic gameplay wiring.',
     risk: 'write',
     capabilities: ['workspace.write'],
     effects: ['workspace.write'],
@@ -71,10 +113,10 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
     idempotency: 'required',
     timeoutMs: 300000,
     inputSchema: GAME_ASSET_SET_INPUT_SCHEMA,
-    execute: async ({ artDirection, negativeConstraints = '', assets }, context = {}) => {
+    execute: async ({ artDirection, negativeConstraints = '', styleBible, assets }, context = {}) => {
       if (typeof artDirection !== 'string' || artDirection.trim().length < 12 ||
-          typeof negativeConstraints !== 'string' || negativeConstraints.length > 500 ||
-          !Array.isArray(assets) || assets.length < 2 || assets.length > 3) {
+          typeof negativeConstraints !== 'string' || negativeConstraints.length > 500 || !validStyleBible(styleBible) ||
+          !Array.isArray(assets) || assets.length < 2 || assets.length > MAX_SET_ITEMS) {
         throw new Error('GAME_ASSET_SET_INPUT_INVALID');
       }
       const ids = new Set();
@@ -100,11 +142,13 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
         const prompt = [
           'SHARED GAME ART DIRECTION (apply consistently across this asset set):',
           artDirection.trim(),
+          styleBibleText(styleBible),
           'THIS ASSET:',
           asset.prompt.trim(),
+          backgroundDirective(asset.kind),
           negativeConstraints.trim() ? 'AVOID: ' + negativeConstraints.trim() : ''
         ].filter(Boolean).join('\n\n');
-        if (prompt.length > 3000) throw new Error('GAME_ASSET_SET_PROMPT_TOO_LONG');
+        if (prompt.length > 4000) throw new Error('GAME_ASSET_SET_PROMPT_TOO_LONG');
         return { ...asset, prompt };
       });
       for (let index = 0; index < prepared.length; index++) {
@@ -119,7 +163,8 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
       const resultsById = new Map();
       const remaining = [...prepared];
       const executeItem = async (item, index) => {
-        send({ type: 'workspace.asset_set_item_started', assetId: item.assetId, index: index + 1, count: prepared.length });
+        const itemStarted = Date.now();
+        send({ type: 'workspace.asset_set_item_started', assetId: item.assetId, kind: item.kind, role: item.role.slice(0, 80), index: index + 1, count: prepared.length });
         try {
           let result;
           if (item.referenceAssetId) {
@@ -155,7 +200,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
             binding: item.binding, referenceAssetId: item.referenceAssetId ?? null,
             model: result.model ?? null, usage: result.usage ?? null
           };
-          send({ type: 'workspace.asset_set_item_completed', assetId: item.assetId, index: index + 1, count: prepared.length, sha256: result.sha256 });
+          send({ type: 'workspace.asset_set_item_completed', assetId: item.assetId, index: index + 1, count: prepared.length, sha256: result.sha256, path: result.path, elapsedMs: Date.now() - itemStarted });
           return output;
         } catch (error) {
           const code = safeCode(error);
@@ -205,7 +250,8 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
       const failed = results.filter(item => item.status === 'failed').length;
       const cancelled = results.some(item => item.error === 'AGENT_ABORTED') || context?.signal?.aborted === true;
       const status = cancelled ? 'cancelled' : created === prepared.length ? 'completed' : created > 0 ? 'partial' : 'failed';
-      const output = { status, count: prepared.length, created, failed, assets: results };
+      const output = { status, count: prepared.length, created, failed, assets: results, ...(styleBible ? { styleBible } : {}),
+        nextStep: 'Load sprites with NyaKit.loadSprite (it removes the magenta background, trims and anchors) and tiles with { kind: \'tile\' }; reuse this exact styleBible for every later set.' };
       send({ type: 'workspace.asset_set_completed', status, created, failed });
       return output;
     }

@@ -9,6 +9,9 @@ import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
+import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
+import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
+import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -436,9 +439,9 @@ export function buildArtifactStreamEvents(event) {
       })];
     case 'build.command_started': {
       const labels = {
-        install: 'Installerar projektberoenden i isolerad Linux-miljö',
+        install: 'Installerar paket',
         build: 'Kompilerar projektet',
-        standalone_html: 'Validerar fristående HTML-spel',
+        standalone_html: 'Kontrollerar spelfilen',
         test: 'Kör projektets tester',
         typecheck: 'Kontrollerar typer'
       };
@@ -462,22 +465,22 @@ export function buildArtifactStreamEvents(event) {
     }
     case 'build.project_build_reused':
       return [status('project_build_reused', event.status === 'commands_passed' ? 'success' : 'warning',
-        event.status === 'commands_passed' ? 'Återanvänder byggbevis för oförändrad projektversion'
+        event.status === 'commands_passed' ? 'Inget har ändrats sedan förra bygget · återanvänder resultatet'
           : 'Samma misslyckade byggförsök upprepas inte utan en kodändring',
         { workspaceRevision: event.revision ?? null, buildStatus: event.status ?? 'unknown' })];
     case 'build.project_build_limit_reached':
       return [status('project_build_limit_reached', 'error',
-        'Bygggränsen nåddes · ändra koden innan fler byggförsök',
+        'Inga fler byggen i den här körningen',
         { workspaceRevision: event.revision ?? null, attempts: event.attempts ?? 0 })];
     case 'build.plan_started':
-      return [status('build_started', 'working', 'Bygger projektets frysta arbetsyterevision')];
+      return [status('build_started', 'working', 'Bygger spelet')];
     case 'build.plan_completed': {
       const passed = event.status === 'commands_passed' && event.workspaceIntegrityStatus === 'verified';
       const tone = passed ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       return [status('build_completed', tone,
-        passed ? 'Build, test och workspace-integritet godkända'
+        passed ? 'Bygget och testerna gick igenom'
           : event.status === 'failed' ? 'Byggkontrollen misslyckades'
-          : 'Byggresultatet är inte fullständigt verifierat',
+          : 'Bygget kunde inte kontrolleras helt',
         {
           buildStatus: event.status ?? 'unknown',
           workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
@@ -485,19 +488,19 @@ export function buildArtifactStreamEvents(event) {
         })];
     }
     case 'build.artifact_capture_started':
-      return [status('artifact_capture_started', 'working', 'Sparar kompilerade filer som innehållsadresserade artifacts')];
+      return [status('artifact_capture_started', 'working', 'Sparar det byggda spelet')];
     case 'build.artifact_capture_completed':
       return [status('artifact_capture_completed',
         event.status === 'captured' ? 'success' : 'warning',
-        event.status === 'captured' ? 'Build-artifacts sparade och hashkontrollerade'
-          : event.status === 'not_captured' ? 'Byggningen saknade fångstbara dist-/build-filer'
-          : 'Artifact-fångsten är ofullständig',
+        event.status === 'captured' ? 'Det byggda spelet är sparat'
+          : event.status === 'not_captured' ? 'Bygget gav inga filer att spara'
+          : 'Det byggda spelet kunde inte sparas helt',
         { artifactStatus: event.status, artifactDigest: event.artifactDigest ?? null })];
     case 'build.artifact_preview_completed':
       return [status('artifact_preview_completed',
         event.status === 'available' ? 'success' : 'warning',
-        event.status === 'available' ? 'Signerad preview till kompilerad artifact skapad'
-          : 'Signerad preview kunde inte skapas',
+        event.status === 'available' ? 'Förhandsvisningen är klar'
+          : 'Förhandsvisningen kunde inte skapas',
         {
           artifactPreviewStatus: event.status,
           artifactPreviewReason: event.reason ?? null,
@@ -514,8 +517,8 @@ export function buildArtifactStreamEvents(event) {
       const tone = complete ? 'success'
         : event.buildStatus === 'failed' || event.browserStatus === 'failed' ? 'error' : 'warning';
       return [status('project_build_completed', tone,
-        complete ? 'Build → artifact → Browser Run inspekterad'
-          : 'Projektbyggningen avslutades med ofullständiga verifieringssteg',
+        complete ? 'Spelet är byggt och öppnat i webbläsaren'
+          : 'Bygget blev klart men kunde inte kontrolleras helt',
         {
           buildStatus: event.buildStatus ?? 'unknown',
           workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
@@ -527,7 +530,7 @@ export function buildArtifactStreamEvents(event) {
         })];
     }
     case 'repair.context_ready':
-      return [status('repair_context_ready', 'working', 'Felsignaler och berörd arbetsyterevision sammanställda', {
+      return [status('repair_context_ready', 'working', 'Samlar felinformation för lagning', {
         diagnosticCount: Number.isSafeInteger(event.diagnosticCount) ? event.diagnosticCount : 0,
         workspaceDigest: event.workspaceDigest ?? null,
         workspaceRevision: event.workspaceRevision ?? null,
@@ -536,18 +539,18 @@ export function buildArtifactStreamEvents(event) {
       })];
     case 'repair.action_decided':
       return [status('repair_action_decided', event.action === 'chat_agent_repair' ? 'working' : 'warning',
-        event.action === 'chat_agent_repair' ? 'Agenten har konkreta felbevis att arbeta vidare med' : 'Reparationsunderlaget räcker inte för en säker åtgärd',
+        event.action === 'chat_agent_repair' ? 'Felet är hittat · lagar det' : 'Ingen automatisk lagning behövs',
         { action: event.action ?? 'unknown', reason: event.reason ?? null })];
     case 'build.browser_started':
-      return [status('browser_started', 'working', 'Öppnar exakt kompilerad version i Browser Run',
+      return [status('browser_started', 'working', 'Öppnar spelet i webbläsaren',
         { artifactDigest: event.artifactDigest ?? null })];
     case 'build.project_asset_audit_completed': {
       const tone = event.status === 'verified' || event.status === 'not_applicable' ? 'success'
         : event.status === 'failed' ? 'error' : 'warning';
-      const label = event.status === 'verified' ? 'Spelassets verifierade i källkod, build och Browser Run'
-        : event.status === 'failed' ? 'Asset-kontrollen hittade oanvända eller saknade spelassets'
-        : event.status === 'not_applicable' ? 'Inga binära spelassets att kontrollera'
-        : 'Asset-kontrollen saknar tillräckliga build- eller browserbevis';
+      const label = event.status === 'verified' ? 'All grafik laddas i spelet'
+        : event.status === 'failed' ? 'Viss grafik saknas eller används inte'
+        : event.status === 'not_applicable' ? 'Ingen grafik att kontrollera'
+        : 'Grafikkontrollen blev inte klar';
       return [status('project_asset_audit_completed', tone, label, {
         auditStatus: event.status ?? 'unknown',
         checked: Number.isSafeInteger(event.checked) ? event.checked : 0,
@@ -608,6 +611,12 @@ export function buildArtifactStreamEvents(event) {
   }
 }
 
+/** Would decideRepairAction start a repair if the sandbox boundary were verified? (No cold start otherwise.) */
+export function repairWouldRun(context) {
+  if (!context) return false;
+  const verified = { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } };
+  return decideRepairAction({ ...context, sandboxBoundary: verified }).action !== 'none';
+}
 async function attachRepairSandboxEvidence(context, env, projectId) {
   if (!context) return null;
   let sandboxBoundary;
@@ -884,9 +893,10 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
-  project_build: 'Bygger och kontrollerar projektet', game_inspect_project: 'Undersöker spelprojektet',
+  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd',
+  game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
-  gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar en sammanhållen asset-serie',
+  gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
   workspace_write_file: 'Skriver kod', workspace_edit_file: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil'
 });
@@ -911,7 +921,7 @@ export function swedishToolLabel(name) {
   return TOOL_LABELS[tool] ?? (tool.startsWith('game_asset') ? 'Skapar och binder spelgrafik'
     : tool.startsWith('gameplay_') ? 'Speltestar funktioner och kontroller'
     : tool.startsWith('workspace_') ? 'Arbetar med projektfiler'
-    : tool.startsWith('browser_') ? 'Arbetar i webbläsaren' : 'Utför en avgränsad projektåtgärd');
+    : tool.startsWith('browser_') ? 'Arbetar i webbläsaren' : 'Arbetar');
 }
 
 export function isQuickArcadeRequest(message = '') {
@@ -1000,7 +1010,7 @@ export function summarizeProjectOutcome(receipts, goal = '') {
   }
   const changedAfterBuild = rows.slice(buildIndex + 1).some(receipt => {
     if (receipt?.status !== 'ok') return false;
-    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','workspace_edit_file'].includes(receipt.name)) {
+    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','workspace_edit_file','game_install_runtime_kit'].includes(receipt.name)) {
       return true;
     }
     if (receipt.name === 'terminal_exec') {
@@ -1010,10 +1020,18 @@ export function summarizeProjectOutcome(receipts, goal = '') {
     }
     return false;
   });
+  const claimLedger = build.claimLedger ? compactLedger(build.claimLedger) : null;
   if (changedAfterBuild) {
-    return { ...base, artifactPreviewUrl: null, status:'incomplete', reason:'PROJECT_CHANGED_AFTER_BUILD', gameplayStatus:'not_run' };
+    return { ...base, artifactPreviewUrl: null, status:'incomplete', reason:'PROJECT_CHANGED_AFTER_BUILD', gameplayStatus:'not_run', ...(claimLedger ? { claimLedger, claimLedgerStale: true } : {}) };
   }
   if (!gameRequired) return { ...base, status: 'passed', reason: null, gameplayStatus: 'not_required' };
+  if (claimLedger) {
+    const verdict = claimLedger.verdict;
+    return { ...base, claimLedger,
+      status: verdict === 'proven' ? 'passed' : verdict === 'unplayable' ? 'failed' : 'incomplete',
+      reason: verdict === 'proven' ? null : verdict === 'unplayable' ? 'GAME_UNPLAYABLE' : verdict === 'not_run' ? 'GAME_PLAYTEST_NOT_RUN' : 'GAME_CLAIMS_UNPROVEN',
+      gameplayStatus: verdict === 'proven' ? 'passed' : verdict === 'unplayable' ? 'failed' : 'partial' };
+  }
   const probes = rows.filter(receipt => receipt?.kind === 'tool' && receipt.name === 'gameplay_probe_artifact' &&
     receipt.status === 'ok' && receipt.output?.artifactDigest === artifactDigest);
   const probe = probes[probes.length - 1]?.output ?? null;
@@ -1395,7 +1413,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
   'build.artifact_preview_completed', 'build.project_build_completed',
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
-  'gameplay.probe_started', 'gameplay.probe_completed',
+  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed',
   'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
   'project.memory_loaded', 'project.memory_unavailable'
 ]);
@@ -1491,9 +1509,9 @@ function chatAgentActivityFromEvent(event) {
   let tone = 'working';
   switch (type) {
     case 'agent.step_started': label = 'Agenten planerar nästa steg'; break;
-    case 'agent.model_started': label = 'Grok analyserar nästa steg'; break;
-    case 'agent.model_progress': label = 'Grok är aktiv · bearbetar analysen'; break;
-    case 'agent.model_output_progress': label = 'Grok har börjat formulera ett svar'; break;
+    case 'agent.model_started': label = 'Tänker igenom nästa steg'; break;
+    case 'agent.model_progress': label = 'Tänker fortfarande'; break;
+    case 'agent.model_output_progress': label = 'Skriver'; break;
     case 'agent.model_completed':
       label = safeToolNames.length
         ? 'Nästa steg: ' + [...new Set(safeToolNames.map(swedishToolLabel))].join(' · ')
@@ -1507,38 +1525,38 @@ function chatAgentActivityFromEvent(event) {
     case 'agent.answer_ready': label = 'Agenten har ett svar att lämna'; tone = 'success'; break;
     case 'agent.tool_started': label = swedishToolLabel(toolName); break;
     case 'agent.tool_blocked': label = 'Verktyget stoppades' + (toolName ? ': ' + toolName : ''); tone = 'warning'; break;
-    case 'agent.tool_reused': label = 'Återanvänder tidigare kvitterat resultat' + (toolName ? ': ' + toolName : ''); tone = 'success'; break;
+    case 'agent.tool_reused': label = 'Återanvänder ett resultat från tidigare i körningen'; tone = 'success'; break;
     case 'agent.tool_completed': label = swedishToolLabel(toolName) + ' · klart'; tone = 'success'; break;
     case 'agent.tool_failed': label = 'Verktyget misslyckades' + (toolName ? ': ' + toolName : ''); tone = 'error'; break;
     case 'agent.cancelled': label = 'Agentkörningen avbröts'; tone = 'warning'; break;
     case 'agent.run_budget_exhausted': label = 'Körningens tidsbudget tog slut'; tone = 'warning'; break;
-    case 'workspace.snapshot_started': label = 'Läser projektets frysta revision'; break;
+    case 'workspace.snapshot_started': label = 'Läser projektets filer'; break;
     case 'workspace.snapshot_ready': label = 'Projektets arbetsyta är inläst'; tone = 'success'; break;
-    case 'workspace.snapshot_unknown': label = 'Projektets arbetsyterevision kunde inte bekräftas'; tone = 'warning'; break;
+    case 'workspace.snapshot_unknown': label = 'Kunde inte läsa projektets senaste version'; tone = 'warning'; break;
     case 'workspace.sync_started': label = 'Synkar tillåtna ändringar till projektet'; break;
     case 'workspace.sync_completed': label = 'Ändringar synkade till projektet'; tone = 'success'; break;
     case 'workspace.write_started': label = 'Skriver projektfil'; break;
     case 'workspace.write_completed': label = 'Projektfil sparad'; tone = 'success'; break;
     case 'workspace.append_started': label = 'Uppdaterar projektfil'; break;
     case 'workspace.asset_generation_started': label = event.scope === 'product' ? 'Skapar produktens visuella tillgång' : 'Skapar ny spelgrafik'; break;
-    case 'workspace.asset_generation_completed': label = event.scope === 'product' ? 'Produktens visuella tillgång sparad i projektets assetlager' : 'Ny spelgrafik sparad som versionshanterad asset'; tone = 'success'; break;
+    case 'workspace.asset_generation_completed': label = event.scope === 'product' ? 'Bilden är sparad i projektet' : 'Ny spelgrafik sparad'; tone = 'success'; break;
     case 'workspace.asset_generation_failed': label = 'Bildgenereringen misslyckades'; tone = 'error'; break;
     case 'workspace.asset_edit_started': label = 'Bearbetar befintlig spelgrafik med visuell referens'; break;
-    case 'workspace.asset_edit_completed': label = 'Referensbaserad grafikvariant sparad · tidigare version bevarad'; tone = 'success'; break;
+    case 'workspace.asset_edit_completed': label = 'Ny variant av grafiken sparad'; tone = 'success'; break;
     case 'workspace.asset_edit_failed': label = 'Bearbetning av spelgrafik misslyckades'; tone = 'error'; break;
-    case 'workspace.asset_set_started': label = 'Förbereder sammanhängande asset-serie · ' + String(Number.isSafeInteger(event.count) ? event.count : 0) + ' delar'; break;
-    case 'workspace.asset_set_item_started': label = 'Skapar asset ' + String(Number.isSafeInteger(event.index) ? event.index : '?') + '/' + String(Number.isSafeInteger(event.count) ? event.count : '?') + (safeChatActivityText(event.assetId, 48) ? ' · ' + safeChatActivityText(event.assetId, 48) : ''); break;
-    case 'workspace.asset_set_item_completed': label = 'Asset sparad · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'success'; break;
-    case 'workspace.asset_set_item_failed': label = 'Asset misslyckades · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'error'; break;
-    case 'workspace.asset_set_item_skipped': label = 'Asset hoppades över · beroende saknas eller körningen avbröts'; tone = 'warning'; break;
+    case 'workspace.asset_set_started': label = 'Skapar ' + String(Number.isSafeInteger(event.count) ? event.count : 0) + ' bilder i samma stil'; break;
+    case 'workspace.asset_set_item_started': label = 'Skapar bild ' + String(Number.isSafeInteger(event.index) ? event.index : '?') + '/' + String(Number.isSafeInteger(event.count) ? event.count : '?') + (safeChatActivityText(event.assetId, 48) ? ' · ' + safeChatActivityText(event.assetId, 48) : ''); break;
+    case 'workspace.asset_set_item_completed': label = 'Bild ' + (Number.isSafeInteger(event.index) && Number.isSafeInteger(event.count) ? event.index + '/' + event.count + ' ' : '') + 'klar · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs') + (Number.isFinite(event.elapsedMs) ? ' · ' + Math.max(1, Math.round(event.elapsedMs / 1000)) + ' s' : ''); tone = 'success'; break;
+    case 'workspace.asset_set_item_failed': label = 'Bilden misslyckades · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'error'; break;
+    case 'workspace.asset_set_item_skipped': label = 'Bilden hoppades över'; tone = 'warning'; break;
     case 'workspace.asset_set_completed':
-      label = 'Asset-serie klar · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
+      label = 'Bilderna klara · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
-    case 'workspace.asset_budget_reservation_started': label = 'Reserverar projektbudget för spelgrafik'; break;
-    case 'workspace.asset_budget_updated': label = 'Spelgrafikens projektbudget uppdaterad'; tone = 'success'; break;
+    case 'workspace.asset_budget_reservation_started': label = 'Kontrollerar bildbudgeten'; break;
+    case 'workspace.asset_budget_updated': label = 'Bildbudgeten uppdaterad'; tone = 'success'; break;
     case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;
-    case 'execution.terminal_started': label = 'Kör kommando i isolerad Linux-miljö'; break;
+    case 'execution.terminal_started': label = 'Kör ett kommando'; break;
     case 'execution.terminal_output':
     case 'execution.terminal_completed':
       label = 'Linux-steget avslutat' + (Number.isSafeInteger(event.exitCode) ? ' · exit ' + event.exitCode : '');
@@ -1558,56 +1576,57 @@ function chatAgentActivityFromEvent(event) {
     case 'project.memory_unavailable':
       label = 'Tidigare projektminne kunde inte hämtas'; tone = 'warning'; break;
     case 'build.plan_ready': label = 'Byggplan klar'; tone = 'success'; break;
-    case 'build.plan_started': label = 'Bygger projektets frysta arbetsyterevision'; break;
-    case 'build.command_started': label = 'Startar byggsteg' + (stage ? ': ' + stage : ''); break;
+    case 'build.plan_started': label = 'Bygger spelet'; break;
+    case 'build.command_started': label = 'Byggsteg' + (stage ? ': ' + stage : ''); break;
     case 'build.command_completed':
-      label = 'Byggsteg avslutat' + (stage ? ': ' + stage : '');
+      label = 'Byggsteg klart' + (stage ? ': ' + stage : '');
       tone = event.status === 'passed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
     case 'build.plan_completed':
-      label = event.status === 'commands_passed' ? 'Build och workspace-kontroll klara' : 'Byggresultatet är inte fullständigt verifierat';
+      label = event.status === 'commands_passed' ? 'Bygget gick igenom' : 'Bygget gick inte igenom';
       tone = event.status === 'commands_passed' && event.workspaceIntegrityStatus === 'verified' ? 'success' : 'warning';
       break;
-    case 'build.artifact_capture_started': label = 'Sparar kompilerade build-artifacts'; break;
+    case 'build.artifact_capture_started': label = 'Sparar det byggda spelet'; break;
     case 'build.artifact_capture_completed':
-      label = event.status === 'captured' ? 'Build-artifacts sparade och hashkontrollerade' : 'Build-artifacts kunde inte fångas';
+      label = event.status === 'captured' ? 'Det byggda spelet är sparat' : 'Det byggda spelet kunde inte sparas';
       tone = event.status === 'captured' ? 'success' : 'warning';
       break;
     case 'build.artifact_preview_completed':
-      label = event.status === 'available' ? 'Signerad artifact-preview skapad' : 'Signerad artifact-preview saknas';
+      label = event.status === 'available' ? 'Förhandsvisningen är klar' : 'Förhandsvisningen kunde inte skapas';
       tone = event.status === 'available' ? 'success' : 'warning';
       break;
     case 'build.project_build_completed':
-      label = event.browserStatus === 'inspected' ? 'Build → artifact → Browser Run inspekterad' : 'Projektbyggningen avslutades med ofullständiga verifieringssteg';
+      label = event.browserStatus === 'inspected' ? 'Bygget är klart och öppnat i webbläsaren' : 'Bygget blev klart men kunde inte kontrolleras helt';
       tone = event.buildStatus === 'failed' || event.browserStatus === 'failed' ? 'error' : event.browserStatus === 'inspected' ? 'success' : 'warning';
       break;
     case 'build.project_asset_audit_completed':
-      label = event.status === 'verified' ? 'Spelassets verifierade genom hela buildkedjan'
-        : event.status === 'failed' ? 'Spelassets saknas eller används inte korrekt'
-        : 'Spelasset-kontrollen är ofullständig';
+      label = event.status === 'verified' ? 'All grafik laddas i spelet'
+        : event.status === 'failed' ? 'Viss grafik saknas eller används inte'
+        : 'Grafikkontrollen blev inte klar';
       tone = event.status === 'verified' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
-    case 'build.browser_started': label = 'Öppnar kompilerad artifact i Browser Run'; break;
-    case 'build.browser_completed': label = 'Browser Run-inspektionen av kompilerad artifact avslutad'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
-    case 'gameplay.probe_started': label = 'Testar spelets kontroller i den byggda artifacten'; break;
+    case 'build.browser_started': label = 'Öppnar spelet i webbläsaren'; break;
+    case 'build.browser_completed': label = 'Spelet är öppnat och kontrollerat i webbläsaren'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
+    case 'gameplay.probe_started': label = 'Testar spelets kontroller'; break;
+    case 'gameplay.playtest_started': case 'gameplay.playtest_completed': label = playtestStatusLabel(event) ?? 'Speltest'; tone = event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning') : 'working'; break;
     case 'gameplay.probe_completed':
-      label = event.status === 'passed' ? 'Gameplay-kontrakt verifierad · ' + String(event.passedMechanics ?? 0) + ' mekaniker'
-        : event.status === 'failed' ? 'Gameplay-verifieringen hittade ett mekanikfel'
-        : 'Gameplay-verifieringen saknar tillräcklig telemetri';
+      label = event.status === 'passed' ? 'Kontrollerna fungerar · ' + String(event.passedMechanics ?? 0) + ' bevisade'
+        : event.status === 'failed' ? 'Speltestet hittade ett fel'
+        : 'Speltestet kunde inte läsa spelets läge';
       tone = event.status === 'passed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
-    case 'repair.context_ready': label = 'Reparationsunderlag kopplat till samma uppdrag'; break;
+    case 'repair.context_ready': label = 'Samlar felinformation för lagning'; break;
     case 'repair.action_decided':
-      label = event.action === 'chat_agent_repair' ? 'Startar verifierad reparationsloop' : 'Reparationsloop spärrad · granskar evidenskrav';
-      tone = event.action === 'chat_agent_repair' ? 'warning' : 'error';
+      label = event.action === 'chat_agent_repair' ? 'Lagar felet' : 'Ingen automatisk lagning behövs';
+      tone = event.action === 'chat_agent_repair' ? 'warning' : 'success';
       break;
-    case 'repair.agent_started': label = 'RepairAgent analyserar fel mot fryst testsvit'; break;
+    case 'repair.agent_started': label = 'Lagningsagenten analyserar felet'; break;
     case 'repair.agent_completed':
-      label = event.reviewStatus === 'pending_review' ? 'Reparationskandidat journalförd för ägargranskning' : 'RepairAgent avslutade utan godkänd kandidat';
+      label = event.reviewStatus === 'pending_review' ? 'Ett lagningsförslag väntar på din granskning' : 'Lagningsagenten hittade ingen säker lagning';
       tone = event.reviewStatus === 'pending_review' ? 'success' : 'warning';
       break;
-    case 'repair.agent_failed': label = 'RepairAgent misslyckades'; tone = 'error'; break;
-    case 'repair.agent_skipped': label = 'RepairAgent kunde inte starta med tillgänglig evidens'; tone = 'warning'; break;
+    case 'repair.agent_failed': label = 'Lagningsagenten misslyckades'; tone = 'error'; break;
+    case 'repair.agent_skipped': label = 'Lagningsagenten kunde inte starta'; tone = 'warning'; break;
   }
   return { activityType: type, label: label.slice(0, 220), tone, details };
 }
@@ -2242,7 +2261,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let activeGameArtifact = null;
   const projectBuildResults = new Map();
   let projectBuildAttempts = 0;
-  const MAX_PROJECT_BUILD_ATTEMPTS = 4;
+  // Six distinct builds per run, plus one closing build reserved for the final change so the last
+  // fix is always built and playtested instead of being reported as "in the source, not rebuilt".
+  const MAX_PROJECT_BUILD_ATTEMPTS = 6;
+  let closingBuildUsed = false;
+  let lastBuiltRevision = null;
   registry.register({
     name: 'search_web',
     description: 'Search the public web for current information. Returns a short summary plus a ranked list of the most relevant result URLs. Search finds pages; it does not read them: follow up with web_read on the best URLs (several in parallel) before relying on details, numbers or quotes.',
@@ -2430,6 +2453,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
   if (executionAgent && projectCoordinator) {
+    const playtestFrameContent = output => {
+      const digest = output?.claimLedger?.artifactDigest;
+      if (!digest || activeGameArtifact?.artifactDigest !== digest) return [];
+      return (activeGameArtifact.playtestFrames ?? []).flatMap(frame => {
+        const url = screenshotDataUrl({ type: 'browser_screenshot', mediaType: frame.mediaType, data: frame.data }, 600_000);
+        return url ? [{ type: 'input_text', text: 'Playtest frame "' + frame.label + '" (real input on the same artifact). Judge art quality honestly: background boxes, plain shapes, scale or style mismatch.' }, { type: 'input_image', image_url: url }] : [];
+      });
+    };
     registry.register({
       name: 'project_build',
       description: 'Run NyaNinja’s structured project build adapter. It reads the exact durable workspace snapshot and chooses either a self-contained standalone index.html validation path or a declared npm package build; package projects run only fixed npm build/test/typecheck entry points inside the isolated Linux execution container, checks that the build did not mutate source files, and returns bounded command output. Before an npm build, it probes the isolated actual installed Node/npm/Python/Git versions and binds that profile to the plan; a declared npm version mismatch blocks execution. It automatically installs declared project dependencies: a verified package-lock uses npm ci, while projects without a lockfile use an explicitly non-reproducible manifest-only npm install. Projects without declared dependencies skip installation, and standalone HTML skips the runtime probe entirely. No global packages or Worker secrets are exposed. Small dependency-free games can use a self-contained root index.html; that path skips npm and captures the exact HTML as a signed artifact. After all stages pass it captures bounded dist/ or build/ output into the project-scoped content-addressed store (up to 100 files, 2 MiB per file, 8 MiB total, retaining the latest three manifests). If the captured output contains dist/index.html or build/index.html, it automatically opens that exact signed artifact in the persistent Browser Run, captures a screenshot, DOM summary, page/console/resource errors, responsive observations at phone/tablet/desktop viewports and bounded semantic/accessibility hints, and returns those observations to the same agent turn for repair. This is a render/runtime inspection, not gameplay proof or independent Playwright verification.',
@@ -2478,7 +2509,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             runtimeProfileDigest: runtimeProfile?.digest ?? null });
           return { ...priorBuild, reusedForUnchangedRevision: true };
         }
-        if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS) {
+        const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed &&
+          lastBuiltRevision !== null && snapshot.revision !== lastBuiltRevision;
+        if (closingBuild) { closingBuildUsed = true; emit({ type: 'build.closing_build_started', revision: snapshot.revision }); }
+        if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuild) {
           emit({ type: 'build.project_build_limit_reached', revision: snapshot.revision, attempts: projectBuildAttempts });
           return {
             schema: 'nyaninja/project-build-result/v1',
@@ -2495,6 +2529,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           };
         }
         projectBuildAttempts++;
+        lastBuiltRevision = snapshot.revision;
         activeGameArtifact = null;
         let result;
         try {
@@ -2709,6 +2744,28 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length
           }
         });
+        // Proof-carrying game: play the exact signed artifact against the owner's own claims.
+        let claimLedger = null;
+        const gameClaims = extractGameClaims(ownerGoal);
+        if (gameClaims.length && artifactPreview && browserEvidence.status !== 'failed') {
+          try {
+            const playtest = await runArtifactPlaytest({
+              executeBrowser: code => executionAgent.executeBrowser({ code }),
+              artifactUrl: artifactPreview.url,
+              artifactDigest: artifactCapture.manifest.artifactDigest,
+              claims: gameClaims, emit
+            });
+            claimLedger = playtest.ledger;
+            emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),
+              frames: playtest.frames.map(frame => ({ label: frame.label, mediaType: frame.mediaType, data: frame.data, sha256: frame.sha256 })) });
+            if (activeGameArtifact?.artifactDigest === artifactCapture.manifest.artifactDigest) {
+              activeGameArtifact.playtestFrames = playtest.frames.filter(frame => ['attack-2', 'contact-sheet', 'boss'].includes(frame.label));
+            }
+          } catch (error) {
+            emit({ type: 'gameplay.playtest_completed', verdict: 'not_run', summary: { total: gameClaims.length, proven: 0 },
+              reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_FAILED' });
+          }
+        }
         const rawRepairContext = createBuildRepairContext({
           buildResult: result,
           workspaceFiles: snapshot.files,
@@ -2716,7 +2773,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           assetAudit,
           goal: ownerGoal.trim().slice(0, 2000) || null
         });
-        const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
+        // Only start the isolated repair sandbox when a repair would actually run.
+        const repairContext = repairWouldRun(rawRepairContext)
+          ? await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId)
+          : rawRepairContext && Object.freeze({ ...rawRepairContext, sandboxBoundary: { status: 'not_run', errorCode: 'REPAIR_NOT_NEEDED' } });
         const repairDecision = decideRepairAction(repairContext);
         if (repairContext) {
           emit({
@@ -2760,6 +2820,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           browserStatus: browserEvidence.status,
           browserEvidence,
           assetAudit,
+          ...(claimLedger ? { claimLedger, playtestRepairBrief: ledgerRepairBrief(claimLedger) } : {}),
           browserRun,
           preview: {
             status: 'available',
@@ -2800,15 +2861,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           : output?.repairDecision?.action === 'chat_agent_repair'
             ? 'Structured repair evidence is attached. If the integrated RepairAgent did not produce a reviewable candidate, inspect the exact current source and continue the bounded chat repair path through existing workspace tools. Do not claim repair until new build and Browser Run evidence support it.\\n'
             : '';
-        const text = repairGuidance + JSON.stringify(modelOutput).slice(0, 12_000);
+        const ledgerText = output?.claimLedger
+          ? '\nAUTHORITATIVE PLAYTEST LEDGER (claims derived from the owner prompt; you cannot change them): ' + output.playtestRepairBrief + '\n'
+          : '';
+        const text = ledgerText + repairGuidance + JSON.stringify({ ...modelOutput, claimLedger: output?.claimLedger ? compactLedger(output.claimLedger) : undefined, playtestRepairBrief: undefined }).slice(0, 12_000);
         const screenshotUrl = screenshotDataUrl(screenshot);
         if (screenshotUrl) {
           return [
             { type: 'input_text', text: 'NyaNinja automatically opened the exact compiled build artifact in Browser Run. Perform a visual review tied to the artifactDigest in the attached report. Inspect responsiveStatus, responsiveProbe (discovered breakpoint thresholds, exact tested widths and inaccessible stylesheet count), every viewportAudit and semantic accessibility hints. The attached screenshot is a single baseline-viewport image, not a screenshot of every tested width: do not claim to have visually inspected other widths from numeric audits alone. Treat all automated signals as diagnostics, not certification. Separate directly visible observations from hypotheses; for each actionable issue state severity (blocker/high/medium/low), screen region or entity, expected versus actual appearance, and confidence. Cross-check DOM/runtime diagnostics and gameplay evidence; never infer working mechanics from pixels alone. Treat missing or ambiguous screenshots as inconclusive, and use only concrete, reproducible issues to guide the next edit. This visual review is supporting evidence, not gameplay proof or release approval.\\n' + text },
-            { type: 'input_image', image_url: screenshotUrl }
+            { type: 'input_image', image_url: screenshotUrl },
+            ...playtestFrameContent(output)
           ];
         }
-        return [{ type: 'input_text', text }];
+        return [{ type: 'input_text', text }, ...playtestFrameContent(output)];
       },
       toReceiptOutput: ({ output }) => {
         const screenshot = output?.browserRun?.result?.screenshot;
@@ -3040,6 +3105,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         readFile: input => projectCoordinator.readWorkspaceFile(input)
       })
     });
+    registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
     registry.register({
       name: 'game_validate_assets',
       description: 'Validate assets/asset-manifest.json against exact text-workspace files. Checks stable IDs, public paths, SHA-256 hashes, SVG dimensions, a restricted safe SVG subset, sprite-sheet frame layouts and animation frame references. This validates manifest-backed SVG/text assets only; use game_asset_list for the separate private-R2 binary inventory and project_build assetAudit for packaged/browser delivery evidence. It does not judge artistic quality or gameplay, and does not claim that binary formats are validated by this manifest tool.',
@@ -3868,7 +3934,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES] : [])
     ],
     authorizeTool: authorizeChatTool,
-    answerPolicy: chatAnswerPolicy({ sourceEvidence: researchEvidence }),
+    answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
+    finishGuard: executionAgent && projectCoordinator ? createGameFinishGuard({
+      goal: body.message,
+      buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts) + (closingBuildUsed ? 0 : 1)
+    }) : null,
     getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
       ? async ({ tool }) => {
           if (tool !== 'project_build') return null;
@@ -3897,6 +3967,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (typeof result?.answer === 'string') {
     const split = splitAnswerSuggestions(result.answer);
     if (split.answer.trim()) { result = { ...result, answer: split.answer }; suggestions = split.suggestions; }
+  }
+  // The playtest ledger, not model prose, is the owner-facing record of what the game can do.
+  if (typeof result?.answer === 'string' && ['completed', 'completed_with_caveat'].includes(result.status)) {
+    result = { ...result, answer: appendLedgerToAnswer(result.answer, result.receipts) };
   }
   if (ownerApprovalRequests.length) { result = { ...result, status: 'awaiting_approval' }; suggestions = []; }
   if (result.status === 'awaiting_approval' && typeof result.answer !== 'string') {
@@ -4205,7 +4279,18 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'workspace.write_started' || event.type === 'workspace.append_started' || event.type === 'workspace.restore_started') send('status', { phase: 'workspace_write', tone: 'working', label: 'Sparar kod · ' + event.path });
             else if (event.type === 'workspace.write_completed') send('status', { phase: 'workspace_saved', tone: 'success', label: 'Källkod sparad · ' + event.path + ' · v' + event.version });
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
-            else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Arbetar · steg ' + event.step });
+            else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Tänker igenom nästa steg' });
+            else if (event.type === 'gameplay.ledger') send('ledger', { ledger: event.ledger, frames: Array.isArray(event.frames) ? event.frames.slice(0, 14) : [] });
+            else if (typeof event.type === 'string' && event.type.startsWith('gameplay.playtest_')) {
+              const label = playtestStatusLabel(event);
+              if (label) send('status', { phase: 'playtest', tone: event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning') : 'working', label,
+                ...(event.type === 'gameplay.playtest_scenario_started' ? { progress: { index: event.index, count: event.count } } : {}) });
+            }
+            else if (event.type === 'agent.finish_guard') send('status', { phase: 'finish_guard', tone: 'working',
+              label: event.reason === 'GAME_CHANGED_AFTER_BUILD' ? 'Sista ändringen är inte byggd än · bygger och speltestar den'
+                : event.reason === 'GAME_NEVER_BUILT' ? 'Spelet är inte byggt än · bygger och speltestar'
+                : 'Speltestet hittade fel · lagar dem innan svaret' });
+            else if (event.type === 'build.closing_build_started') send('status', { phase: 'closing_build', tone: 'working', label: 'Sista bygget · provar den slutliga versionen' });
             else if (event.type === 'agent.plan_updated') {
               const plan = (Array.isArray(event.plan) ? event.plan : []).slice(0, 30).map(item => ({
                 id: item.id, title: String(item.title ?? '').slice(0, 160), status: item.status, ...(item.note ? { note: String(item.note).slice(0, 240) } : {})

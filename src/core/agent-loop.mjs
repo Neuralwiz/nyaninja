@@ -71,14 +71,14 @@ function compactToolMessage(message,limit) {
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
- missionMemory=false,checkpointStore=null,checkpointKey=runId
+ missionMemory=false,checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
     typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
- let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
+ let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,finishGuardContinuations=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null;
@@ -273,6 +273,20 @@ export async function runAgent({
      '\nContinue working on them now. If a step cannot or should not be done, mark it blocked or skipped with a short reason using update_plan, then give the final answer.'});
     lastStepStart=messages.length;
     continue;
+   }
+   // Domain finish guard (e.g. "the last change was never built and playtested"): one bounded,
+   // receipt-based nudge back into the same loop, never a second agent.
+   if(typeof finishGuard==='function'&&!forceFinal&&finishGuardContinuations<maxFinishGuardContinuations&&step<policy.maxSteps&&remainingRunMs()>60_000) {
+    let nudge=null; try{nudge=await finishGuard(allReceipts,{step,continuation:finishGuardContinuations});}catch{nudge=null;}
+    if(nudge&&typeof nudge.message==='string'&&nudge.message.trim()) {
+     finishGuardContinuations++;
+     await record({kind:'mission',name:'finish_guard',status:'ok',input:{step},output:{reason:String(nudge.reason||'FINISH_GUARD').slice(0,80),continuation:finishGuardContinuations}});
+     emit({type:'agent.finish_guard',step,reason:String(nudge.reason||'FINISH_GUARD').slice(0,80)});
+     messages.push({role:'assistant',content:response.text});
+     messages.push({role:'system',content:'NOT FINISHED: '+nudge.message.slice(0,2000)});
+     lastStepStart=messages.length;
+     continue;
+    }
    }
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
    if(first?.ok){await clearCheckpoint();emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}

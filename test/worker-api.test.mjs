@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHmac, createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
+import { readFileSync as readFileSyncSafe } from 'node:fs';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
@@ -1849,7 +1850,7 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
 test('build artifact stream emits ordered build, capture, Browser Run and screenshot events', () => {
   assert.deepEqual(buildArtifactStreamEvents({ type: 'build.plan_started' })[0], {
     name: 'status',
-    data: { phase: 'build_started', tone: 'working', label: 'Bygger projektets frysta arbetsyterevision' }
+    data: { phase: 'build_started', tone: 'working', label: 'Bygger spelet' }
   });
   const planReady = buildArtifactStreamEvents({
     type: 'build.plan_ready',
@@ -2812,4 +2813,28 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     assert.ok(missionEvents.some(event => event.type === 'mission.message_received' && event.payload.message === 'klar' && event.actor.kind === 'owner'));
     assert.match(streamed, /Tack! Jag fortsatte efter inloggningen\./);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('game outcome follows the playtest claim ledger and goes stale after edits', async () => {
+  const { summarizeProjectOutcome: summarize, repairWouldRun } = await import('../src/runner/worker-api.mjs');
+  const { evaluateClaimLedger } = await import('../src/core/game-claim-ledger.mjs');
+  const digest = 'f'.repeat(64);
+  const fixture = name => JSON.parse(require_('../fixtures/proof-game/recorded-run-' + name + '.json'));
+  function require_(rel) { return readFileSyncSafe(new URL(rel, import.meta.url)); }
+  const ledger = name => { const { claims, run } = fixture(name); return evaluateClaimLedger({ claims, run, artifactDigest: digest }); };
+  const build = claimLedger => ({ kind: 'tool', name: 'project_build', status: 'ok', output: {
+    schema: 'nyaninja/project-build-result/v1', status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
+    artifactPreview: { status: 'available', url: 'https://repair.example/v1/projects/' + previewProjectId + '/artifacts/' + digest + '/capability/dist/index.html' },
+    browserStatus: 'inspected', artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'not_applicable' }, claimLedger } });
+  const goal = 'Skapa ett action-RPG med attacker, loot och en boss';
+  const ok = summarize([build(ledger('ok'))], goal);
+  assert.equal(ok.status, 'passed');
+  assert.equal(ok.gameplayStatus, 'passed');
+  const broken = summarize([build(ledger('broken'))], goal);
+  assert.equal(broken.status, 'incomplete');
+  assert.equal(broken.reason, 'GAME_CLAIMS_UNPROVEN');
+  const stale = summarize([build(ledger('ok')), { kind: 'tool', name: 'game_install_runtime_kit', status: 'ok', output: {} }], goal);
+  assert.equal(stale.reason, 'PROJECT_CHANGED_AFTER_BUILD');
+  assert.equal(stale.claimLedgerStale, true);
+  assert.equal(repairWouldRun(null), false);
 });

@@ -654,3 +654,16 @@ test('oversized checkpoint context disables recovery without falsely failing the
  assert.equal(executions,1);
  assert.ok(events.some(event=>event.type==='agent.checkpoint_unavailable'&&event.reason==='CHECKPOINT_PAYLOAD_TOO_LARGE'));
 });
+
+test('finish guard sends the model back to work a bounded number of times',async()=>{
+ const events=[];let turn=0;const seen=[];
+ const model={complete:async({messages}={})=>{turn++;seen.push(JSON.stringify(messages??[]));return {kind:'final',text:'Done '+turn};}};
+ let guardCalls=0;
+ const finishGuard=()=>{guardCalls++;return {reason:'GAME_NEVER_BUILT',message:'Build first.'};};
+ const result=await runAgent({runId:'finish-guard',goal:'Make a game',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,finishGuard,maxFinishGuardContinuations:2,onEvent:event=>events.push(event)});
+ assert.equal(result.status,'completed');
+ assert.equal(guardCalls,2);
+ assert.equal(turn,3);
+ assert.equal(events.filter(event=>event.type==='agent.finish_guard').length,2);
+ assert.ok(result.receipts.some(receipt=>receipt.kind==='finish_guard'||receipt.name==='finish_guard'));
+});
