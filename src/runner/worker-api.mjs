@@ -1560,11 +1560,47 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
         'reason', 'action', 'reviewStatus', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
-        'canvasCount', 'artifactDigest', 'browserStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
+        'canvasCount', 'artifactDigest', 'browserStatus', 'responsiveStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
         const value = item.details?.[key];
         if (typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value)) {
           details[key] = typeof value === 'string' ? value.slice(0, key === 'toolPurpose' ? 180 : 120) : value;
         }
+      }
+      if (item.details?.responsiveCoverage && typeof item.details.responsiveCoverage === 'object') {
+        const coverage = item.details.responsiveCoverage;
+        if (['observed', 'partial', 'unavailable'].includes(coverage.status)) {
+          details.responsiveCoverage = { status: coverage.status };
+          for (const key of ['discoveredBreakpointCount', 'testedWidthCount', 'inaccessibleStylesheets']) {
+            if (Number.isSafeInteger(coverage[key]) && coverage[key] >= 0) details.responsiveCoverage[key] = coverage[key];
+          }
+        }
+      }
+      if (item.details?.responsiveProbe && typeof item.details.responsiveProbe === 'object') {
+        const probe = item.details.responsiveProbe;
+        if (probe.source === 'rendered-stylesheet-media-queries') {
+          details.responsiveProbe = {
+            source: probe.source,
+            discoveredBreakpoints: Array.isArray(probe.discoveredBreakpoints)
+              ? probe.discoveredBreakpoints.filter(value => Number.isSafeInteger(value) && value >= 320 && value <= 1920).slice(0, 40) : [],
+            testedWidths: Array.isArray(probe.testedWidths)
+              ? probe.testedWidths.filter(value => Number.isSafeInteger(value) && value >= 320 && value <= 1920).slice(0, 9) : [],
+            inaccessibleStylesheets: Number.isSafeInteger(probe.inaccessibleStylesheets) && probe.inaccessibleStylesheets >= 0
+              ? probe.inaccessibleStylesheets : null
+          };
+        }
+      }
+      if (Array.isArray(item.details?.viewportAudits)) {
+        details.viewportAudits = item.details.viewportAudits.slice(0, 9).filter(sample =>
+          sample && Number.isSafeInteger(sample.width) && Number.isSafeInteger(sample.height) &&
+          typeof sample.horizontalOverflow === 'boolean'
+        ).map(sample => ({
+          profile: typeof sample.profile === 'string' ? sample.profile.slice(0, 48) : 'unknown',
+          width: sample.width, height: sample.height,
+          horizontalOverflow: sample.horizontalOverflow,
+          ...(Number.isSafeInteger(sample.documentWidth) ? { documentWidth: sample.documentWidth } : {}),
+          ...(Number.isSafeInteger(sample.breakpoint) ? { breakpoint: sample.breakpoint } : {}),
+          ...(sample.edge === 'below' || sample.edge === 'above' ? { edge: sample.edge } : {})
+        }));
       }
       if (Array.isArray(item.details?.mechanicResults)) {
         details.mechanicResults = item.details.mechanicResults
