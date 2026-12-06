@@ -67,6 +67,14 @@ function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'c
   const runtime = {
     async runMissionTaskGraph(input) {
       calls.push(input);
+      if (nextResult?.status === 'awaiting_approval' && input.compiledPlan?.tasks?.[0]) {
+        await input.authorizeTask({
+          task: structuredClone(input.compiledPlan.tasks[0]),
+          missionId: input.compiledPlan.missionId,
+          projectId: input.compiledPlan.projectId,
+          planDigest: input.compiledPlan.planDigest
+        });
+      }
       return nextResult;
     }
   };
