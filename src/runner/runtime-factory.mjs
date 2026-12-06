@@ -18,7 +18,12 @@ export async function createProjectNyaNinjaRuntime({
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const store = createRemoteDurableObjectJournalStore({ coordinator });
   const idempotency = createRemoteDurableObjectAgentIdempotencyStore({ coordinator });
-  const agentCheckpointStore = createRemoteDurableObjectAgentCheckpointStore({ coordinator });
+  const checkpointCoordinatorReady = [
+    'getAgentCheckpoint', 'saveAgentCheckpoint', 'clearAgentCheckpoint'
+  ].every(method => typeof coordinator?.[method] === 'function');
+  const agentCheckpointStore = checkpointCoordinatorReady
+    ? createRemoteDurableObjectAgentCheckpointStore({ coordinator })
+    : null;
   const missionTaskStore = ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask'].every(method => typeof coordinator?.[method] === 'function')
     ? createRemoteDurableObjectMissionTaskStore({ coordinator })
     : null;
