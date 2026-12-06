@@ -149,7 +149,7 @@ test('always-approval tools cannot run without an explicit approval decision', a
   const tools = registry({ approvalPolicy: 'always', execute: async () => { calls++; return { ok: true }; } });
   const result = await runtime({ authorizeMissionTask: async () => ({ allowed: true, approved: false }) })
     .runMissionTaskGraph({ compiledPlan: makePlan(), toolRegistry: tools, missionToolBindings: bindings });
-  assert.equal(result.status, 'blocked');
+  assert.equal(result.status, 'awaiting_approval');
   assert.equal(result.reason, 'OWNER_APPROVAL_REQUIRED');
   assert.equal(calls, 0);
 });
