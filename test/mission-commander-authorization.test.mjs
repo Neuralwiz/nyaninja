@@ -70,7 +70,7 @@ test('mission approval binds the actual task arguments and consumes the exact sa
   assert.equal(consumed.length, 1);
   assert.equal(consumed[0].permitId, created[0].permitId);
   assert.deepEqual(consumed[0].action, created[0].action);
-  assert.equal(consumed[0].actionDigest, created[0].actionDigest);
+  assert.equal(consumed[0].actionDigest, createHash('sha256').update(canonicalJson(created[0].action)).digest('hex'));
 });
 
 test('mission approval is not minted when the existing chat policy denies the tool', async () => {
