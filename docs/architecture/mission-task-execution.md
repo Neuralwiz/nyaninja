@@ -37,7 +37,7 @@ The in-memory adapter exists only for deterministic tests and local simulations.
 
 ## Safety and correctness rules
 
-1. **Authorization precedes claiming and execution.** A task whose trusted capability profile requires owner approval is held unless the authorization adapter explicitly returns both `allowed: true` and `approved: true`.
+1. **Authorization precedes claiming and execution.** A task requiring approval from its compiled capability profile, the selected tool's approval policy, or its external/destructive effects is held before a task lease is claimed. The scheduler treats the explicit `OWNER_APPROVAL_REQUIRED` result as an approval pause even when the compiled task itself did not carry `requiresApproval`. Other policy denials remain blocked, not mislabeled as approval requests.
 2. **Parallelism is enforced by storage.** The compiled plan's maximum is checked atomically, not merely by one scheduler process.
 3. **Dependencies require independent verification.** `completed` without `verification.status = passed` does not unlock dependent work.
 4. **Ambiguous outcomes fail closed.** Executor errors, timeouts and expired leases become `unknown`; no blind retry is attempted.
@@ -54,13 +54,13 @@ The in-memory adapter exists only for deterministic tests and local simulations.
 - `executeMissionTask`: dispatches to the already-authorized runner/executor.
 - `verifyMissionTask`: evaluates the exact result digest independently.
 
-The project composition path is connected: `RepairCoordinator` owns the SQLite adapter and exposes its three task-store operations; `createProjectNyaNinjaRuntime` installs the remote adapter into the same Operator runtime. This is durable storage wiring, not yet a Worker route that dispatches arbitrary Commander task graphs.
+The project composition and Commander chat dispatch paths are connected. `RepairCoordinator` owns the SQLite task store and exposes its three task-store operations; `createProjectNyaNinjaRuntime` installs the remote adapter into the same Operator runtime. When all trusted bindings are configured, the Worker registers `mission_commit_plan` and `mission_execute_committed`. The latter calls `createCommanderMissionBridge`, which loads only the committed plan from the project Durable Object and runs it through the same runtime, registry dispatcher, durable task store and independent verifier. This is a conditional chat/Commander execution path, not a general production Runner Bridge executor.
 
 These adapters are intentionally explicit. The scheduler itself does not create permissions, run shell commands, decide that a result is trustworthy, promote a candidate, or deploy a project.
 
 ## Observable events
 
-The scheduler emits structured events for readiness, authorization holds, claim contention, task start, task completion and unknown outcomes. A caller can forward these into the existing Live Engineering stream. They are operational events, not proof receipts.
+The scheduler emits structured events for readiness, authorization holds, claim contention, task start, task completion and unknown outcomes. The Worker forwards these into the Live Engineering stream; the shared runtime also records bounded mission task events in its hash-chained RunJournal. Task state itself remains in the per-project Durable Object task store. These are operational events, not independent proof receipts.
 
 ## Current maturity boundary
 
@@ -76,13 +76,15 @@ Implemented and locally tested:
 - Unknown outcome quarantine and no-blind-replay behavior.
 - Plan digest tamper rejection.
 
-Not yet implemented by this slice:
+Current integration boundaries:
 
-- Worker/Commander dispatch wiring for arbitrary missions.
-- Production task executor binding to the provisioned Linux runner.
-- A deployed independent verifier service.
-- Durable task event projection into the Mission event stream.
-- End-to-end mission pause/resume/cancel coordination across active runner processes.
-- Artifact production, promotion, rollback or deployment.
+- **Commander chat dispatch is implemented conditionally.** It is enabled only when the project is durable/owned and all three trusted configuration surfaces are present: `MISSION_CAPABILITY_PROFILES_JSON` for server-side plan compilation, `MISSION_TOOL_BINDINGS_JSON` for executor bindings, and `MISSION_TASK_VERIFIER_BINDINGS_JSON` for separate read-only verifier bindings. Missing bindings keep the Commander plan/execute tools unavailable; the system must not silently substitute model-selected tools or a self-verifier.
+- **Approval identity is now shared.** The same canonical action (tool/version, exact arguments, project, mission, plan digest, task and capability) is used to create and consume an owner permit. Browser authorization receives the task's actual arguments. A tool-level approval requirement is surfaced as `awaiting_approval`, even if the plan profile did not independently mark that task as approval-required.
+- The standalone `/missions/:id/execution` control endpoint records a lifecycle event; it is not itself a task dispatcher. Actual task execution currently enters through the configured Commander chat bridge.
+- The Runner Bridge has durable leases, snapshots and signed receipts, but a production task executor binding to the provisioned Linux runner is not yet established.
+- The verifier is a separately bound read-only tool in the current Worker registry, not a separately deployed verifier service with independent credentials/host.
+- Task state is durable in the task store and operational events are journaled, but a complete projection of task events into the Mission event stream is not yet implemented.
+- End-to-end pause/resume/cancel coordination across active runner processes remains incomplete.
+- Artifact production, candidate promotion, rollback and deployment are separate workflows; task DAG completion alone does not authorize them.
 
-The existence of this scheduler must not be reported as proof that these later capabilities are deployed.
+The scheduler and conditional Commander bridge must not be reported as proof that the Runner Bridge, external verifier service, or full production lifecycle is deployed.
