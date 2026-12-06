@@ -7,7 +7,7 @@ NyaNinja creates and improves complete web products through the existing Operato
 ## Operating loop
 
 1. Discover the actual workspace, project metadata, declared commands and integrity using `workspace_analyze_project`.
-2. Discover source-level product evidence using `workspace_analyze_product_experience`: page and route hints, stylesheets, visual assets, reusable CSS tokens, responsive rules, typography, semantics, forms, accessible-name hints, image alternatives, focus states and reduced-motion support.
+2. Discover source-level product evidence using `workspace_analyze_product_experience`: page and route hints across HTML, JSX and TSX source, stylesheets, visual assets, reusable CSS tokens, responsive rules, typography, semantics, forms, explicit accessible-name hints and label associations, image alternatives, focus states and reduced-motion support.
 3. Form a task-specific product brief from the user's goal, audience, content and constraints. The model chooses the visual direction; deterministic discovery does not prescribe a framework, template, palette, page structure or component library.
 4. Inspect the relevant source and existing project conventions before editing. Implement real navigation, state, forms and requested product flows rather than a static mockup.
 5. Run `project_build` against the exact durable workspace snapshot. The existing build adapter captures a content-addressed artifact and opens the signed artifact in the existing Browser Run.
