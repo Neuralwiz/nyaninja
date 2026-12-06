@@ -23,6 +23,16 @@ test('planner deterministically prefers falsifiable read-only diagnostics over b
   assert.equal(first.ranking.length, 2);
 });
 
+test('planner never spends a higher-risk experiment when a falsifiable lower-risk probe exists', () => {
+  const hypotheses = [
+    { ...hypothesis('expensive', 'controlled_probe', 'controlled_write', 'Observed change.', 'No change.'), supportingSignals: ['A', 'B', 'C', 'D', 'E'] },
+    hypothesis('safe', 'read_probe', 'read_only', 'Digest mismatch.', 'Digests match.')
+  ];
+  const result = selectRepairExperiment({ hypotheses });
+  assert.equal(result.selected.kind, 'read_probe');
+  assert.equal(result.ranking[0].risk, 'read_only');
+});
+
 test('planner skips already attempted experiment kinds and reports inconclusive when exhausted', () => {
   const hypotheses = [
     hypothesis('one', 'read_probe', 'read_only', 'A', 'B'),
