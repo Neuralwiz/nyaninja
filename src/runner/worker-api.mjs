@@ -540,6 +540,7 @@ export function buildArtifactStreamEvents(event) {
         canvasCount: Number.isSafeInteger(event.canvasCount) ? event.canvasCount : 0,
         errorCount: Number.isSafeInteger(event.errorCount) ? event.errorCount : 0,
         responsiveStatus: event.responsiveStatus ?? 'inconclusive',
+        responsiveCoverage: event.responsiveCoverage ?? { status: 'unavailable' },
         accessibilityStatus: event.accessibilityStatus ?? 'inconclusive',
         visualReviewStatus: event.visualReviewStatus ?? 'model_review_required',
         viewportAudits: Array.isArray(event.viewportAudits) ? event.viewportAudits.slice(0, 9) : [],
