@@ -1,4 +1,7 @@
 import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
 import { validateToolArguments } from './tool-registry.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -108,6 +111,103 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     }
     return output;
   };
+}
+
+function commanderApprovalAction({ task, toolName, toolVersion, arguments: args, missionId, projectId, planDigest } = {}) {
+  if (!isRecord(task) || typeof task.id !== 'string' || !task.id.trim() ||
+      typeof toolName !== 'string' || !toolName.trim() ||
+      typeof toolVersion !== 'string' || !toolVersion.trim() ||
+      typeof missionId !== 'string' || !missionId.trim() ||
+      typeof projectId !== 'string' || !projectId.trim() ||
+      typeof planDigest !== 'string' || !/^[a-f0-9]{64}$/.test(planDigest) ||
+      !isRecord(task.capability) || !isRecord(args)) fail('COMMANDER_APPROVAL_ACTION_INVALID');
+  return {
+    kind: 'mission.tool.execute', toolName, toolVersion,
+    arguments: structuredClone(args), projectId, missionId, planDigest,
+    taskId: task.id, capability: structuredClone(task.capability)
+  };
+}
+
+function commanderPermitId({ projectId, missionId, ownerId, action }) {
+  return 'p_' + createHash('sha256')
+    .update(canonicalJson({ projectId, missionId, ownerId, action }))
+    .digest('hex').slice(0, 48);
+}
+
+/**
+ * Shared authorization/permit adapters for Mission task dispatch.
+ * The exact same canonical action is used when the permit is created and consumed.
+ */
+export function createCommanderMissionTaskAdapters({
+  coordinator, registry, bindings, authorizeTool, ownerId = null, onApprovalRequest = null
+} = {}) {
+  if (typeof coordinator?.createOwnerPermit !== 'function' ||
+      typeof coordinator?.consumeOwnerPermit !== 'function') fail('COMMANDER_PERMIT_COORDINATOR_REQUIRED');
+  if (typeof registry?.get !== 'function') fail('COMMANDER_TOOL_REGISTRY_REQUIRED');
+  if (!Array.isArray(bindings) || bindings.length === 0 || bindings.length > 64) fail('COMMANDER_TOOL_BINDINGS_REQUIRED');
+  if (typeof authorizeTool !== 'function') fail('COMMANDER_TOOL_AUTHORIZER_REQUIRED');
+  if (onApprovalRequest != null && typeof onApprovalRequest !== 'function') fail('COMMANDER_APPROVAL_CALLBACK_INVALID');
+
+  const resolve = task => {
+    const binding = bindings.find(item =>
+      item?.capabilityId === task?.capability?.id &&
+      item?.capabilityVersion === task?.capability?.version
+    );
+    const tool = binding ? registry.get(binding.toolName) : null;
+    if (!tool || tool.availability !== true) return null;
+    return tool;
+  };
+
+  const authorizeTask = async ({ task, missionId, projectId, planDigest } = {}) => {
+    const tool = resolve(task);
+    if (!tool) return { allowed: false, approved: false, reason: 'MISSION_TOOL_BINDING_UNAVAILABLE' };
+    const args = task.context?.toolArguments ?? {};
+    const decision = await authorizeTool({
+      tool, arguments: structuredClone(args), task: structuredClone(task),
+      missionId, projectId, planDigest
+    });
+    if (!decision?.allowed) return decision ?? { allowed: false, approved: false, reason: 'TASK_POLICY_DENIED' };
+    const requiresOwnerApproval = task.requiresApproval === true ||
+      tool.approvalPolicy === 'always' || tool.risk === 'external' ||
+      tool.effects?.includes('network.write') || tool.effects?.includes('workspace.delete');
+    if (!requiresOwnerApproval) return { allowed: true, approved: true };
+
+    const permitOwnerId = ownerId ?? projectId;
+    const action = commanderApprovalAction({
+      task, toolName: tool.name, toolVersion: tool.version,
+      arguments: args, missionId, projectId, planDigest
+    });
+    const permitId = commanderPermitId({ projectId, missionId, ownerId: permitOwnerId, action });
+    const permit = await coordinator.createOwnerPermit({
+      permitId, projectId, missionId, ownerId: permitOwnerId, action
+    });
+    if (permit?.status === 'approved') return { allowed: true, approved: true, permitId };
+    if (!['pending', 'approved'].includes(permit?.status)) {
+      return { allowed: false, approved: false, reason: 'OWNER_PERMIT_NOT_PENDING', permitId };
+    }
+    const approvalRequest = {
+      taskId: task.id, permitId, actionDigest: permit.actionDigest,
+      toolName: tool.name, expiresAt: permit.expiresAt, status: permit.status
+    };
+    try { onApprovalRequest?.(approvalRequest); } catch {}
+    return { allowed: false, approved: false, reason: 'OWNER_APPROVAL_REQUIRED', permitId };
+  };
+
+  const consumeApproval = async ({
+    task, toolName, toolVersion, arguments: args, missionId, projectId, planDigest
+  } = {}) => {
+    const permitOwnerId = ownerId ?? projectId;
+    const action = commanderApprovalAction({
+      task, toolName, toolVersion, arguments: args, missionId, projectId, planDigest
+    });
+    const permitId = commanderPermitId({ projectId, missionId, ownerId: permitOwnerId, action });
+    await coordinator.consumeOwnerPermit({
+      permitId, projectId, missionId, ownerId: permitOwnerId, action,
+      actionDigest: createHash('sha256').update(canonicalJson(action)).digest('hex')
+    });
+  };
+
+  return Object.freeze({ authorizeTask, consumeApproval });
 }
 
 /**
