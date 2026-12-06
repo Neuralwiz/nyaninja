@@ -1,0 +1,89 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { inspectProjectIntelligence } from '../src/core/project-intelligence.mjs';
+
+const sha = value => createHash('sha256').update(value).digest('hex');
+function fixture(entries) {
+  const files = Object.entries(entries).map(([path, content]) => ({
+    path, size: Buffer.byteLength(content), sha256: sha(content), version: 1
+  }));
+  return {
+    files,
+    readFile: async ({ path }) => {
+      const content = entries[path];
+      return content === undefined ? null : { content, sha256: sha(content), nextOffset: null };
+    }
+  };
+}
+
+test('project intelligence derives capabilities and exact commands from observed manifests', async () => {
+  const f = fixture({
+    'package.json': JSON.stringify({
+      scripts: { test: 'vitest run', build: 'vite build', lint: 'eslint .' },
+      dependencies: { react: '^19.0.0', vite: '^6.0.0' },
+      devDependencies: { '@playwright/test': '^1.0.0' }
+    }),
+    'src/main.tsx': 'export {}',
+    '.github/workflows/ci.yml': 'steps:\n  - run: npm ci\n  - run: npm test\n  - run: npm run build\n',
+    'README.md': '# Project\n\n```bash\nnpm run test\nnpm run build\n```'
+  });
+  const result = await inspectProjectIntelligence(f);
+  assert.equal(result.status, 'inspected');
+  assert.deepEqual(result.ecosystems.map(item => item.id), ['javascript-runtime']);
+  assert.deepEqual(result.frameworks, ['playwright', 'react', 'vite']);
+  assert.ok(result.commands.some(item => item.command === 'vitest run' && item.source === 'package.json'));
+  assert.ok(result.commands.some(item => item.command === 'npm ci' && item.confidence === 'observed-in-ci'));
+  assert.ok(result.commands.every(item => item.execution === 'requires_sandbox_and_policy_review'));
+  assert.match(result.profileDigest, /^[a-f0-9]{64}$/);
+});
+
+test('project intelligence is deterministic regardless of input file order', async () => {
+  const entries = {
+    'go.mod': 'module example.test/app\n\ngo 1.24\n',
+    'Makefile': 'test:\n\tgo test ./...\nbuild:\n\tgo build ./...\n',
+    'cmd/app/main.go': 'package main'
+  };
+  const f = fixture(entries);
+  const a = await inspectProjectIntelligence(f);
+  const b = await inspectProjectIntelligence({ ...f, files: [...f.files].reverse() });
+  assert.equal(a.profileDigest, b.profileDigest);
+  assert.deepEqual(a.commands, b.commands);
+  assert.equal(a.ecosystems[0].id, 'go-toolchain');
+});
+
+test('project intelligence does not execute or trust commands and reports unknown structures honestly', async () => {
+  const f = fixture({
+    'README.md': '# Unknown project\n\n```bash\nrm -rf /\n```',
+    'src/main.odd': 'opaque source'
+  });
+  const result = await inspectProjectIntelligence(f);
+  assert.equal(result.status, 'inspected');
+  assert.equal(result.ecosystems.length, 0);
+  assert.equal(result.commands.length, 0);
+  assert.ok(result.limitations.some(item => item.includes('unknown')));
+});
+
+test('project intelligence excludes sensitive and generated metadata and rejects hash mismatch', async () => {
+  const f = fixture({
+    '.env': 'SECRET=never-read',
+    'node_modules/pkg/package.json': '{"scripts":{"test":"evil"}}',
+    'package.json': '{"scripts":{"test":"safe"}}'
+  });
+  const result = await inspectProjectIntelligence(f);
+  assert.deepEqual(result.commands.map(item => item.command), ['safe']);
+  const broken = {
+    files: [{ path: 'package.json', size: 2, sha256: 'a'.repeat(64) }],
+    readFile: async () => ({ content: '{}', sha256: 'b'.repeat(64) })
+  };
+  const incomplete = await inspectProjectIntelligence(broken);
+  assert.equal(incomplete.status, 'incomplete');
+  assert.ok(incomplete.evidence.some(item => item.kind === 'integrity-mismatch'));
+});
+
+test('project intelligence applies deterministic inspection bounds', async () => {
+  const f = fixture({ 'package.json': '{"scripts":{"test":"node --test"}}' });
+  await assert.rejects(() => inspectProjectIntelligence({ ...f, maxFiles: 5001 }), /PROJECT_INTELLIGENCE_INPUT_INVALID/);
+  const partial = await inspectProjectIntelligence({ ...f, maxBytes: 1024 });
+  assert.equal(partial.status, 'inspected');
+});
