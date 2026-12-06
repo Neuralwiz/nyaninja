@@ -2823,7 +2823,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             required: ['assetId','expectedSha256','prompt'],
             additionalProperties: false
           },
-          execute: async ({ assetId, expectedSha256, outputAssetId, outputPathBase, outputKind, outputRole, binding, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium' }) => {
+          execute: async ({ assetId, expectedSha256, outputAssetId, outputPathBase, outputKind, outputRole, binding, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium' }, context) => {
             if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
             if (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256)) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
@@ -2894,7 +2894,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
               const edited = await editXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt, sourceBytes,
-                sourceContentType: existing.contentType, aspectRatio, resolution, quality
+                sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal
               });
               await settleGameAssetSpend(budgetReservation, edited.usage, 'completed');
               if (edited.contentType !== existing.contentType) {

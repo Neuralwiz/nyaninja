@@ -36,3 +36,20 @@ test('game workflow explicitly uses project mapping and targeted source search b
  assert.ok(guidance.includes('player update loop'));
  assert.ok(guidance.includes('smallest coherent set of files'));
 });
+
+
+test('asset production guidance prefers cohesive asset sets and checks every partial result', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'prefer game_asset_generate_set',
+    'rather than making a long chain of isolated calls',
+    'one shared, specific artDirection',
+    'Use referenceAssetId only when',
+    'per-item created/failed/not_run status',
+    'never treat partial success as a complete set',
+    'do not build a sequence until all intended frames exist',
+    'After building, inspect the actual rendered artifact',
+    'the delivery audit proves references, packaging and browser loads, not subjective artistic quality'
+  ]) assert.ok(guidance.includes(phrase), 'missing asset workflow guidance: ' + phrase);
+  assert.ok(!guidance.includes('one image per call'), 'stale single-image-only instruction remains');
+});

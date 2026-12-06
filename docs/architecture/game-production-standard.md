@@ -35,7 +35,7 @@ The observation status is only `observed`, `failed`, or `not_run`. `observed` me
 
 ## First-party game asset contract (SVG vertical slice)
 
-The project workspace currently stores bounded UTF-8 text files, not arbitrary binary uploads. The first implemented asset path therefore uses standalone, browser-native SVG files rather than claiming that a raster or 3D generator exists.
+The text workspace stores bounded UTF-8 source files; binary assets use the separate private R2 inventory described below. Standalone browser-native SVG files remain useful for lightweight vector assets, but raster generation and binary asset storage are also implemented.
 
 A game project may keep one source-of-truth manifest at \`assets/asset-manifest.json\`:
 
@@ -54,7 +54,7 @@ The existing private R2 asset inventory can now be used as an ordered animation 
 - `game_asset_edit` can preserve its source asset and create a distinct frame asset when both `outputAssetId` and `outputPathBase` are supplied. The source hash is checked before the paid edit; the new frame is created with create-only semantics, so an existing ID/path is never silently replaced.
 - `game_asset_sequence` accepts 2–64 existing PNG/JPEG/WebP asset IDs and their exact hashes in playback order. It re-reads each private R2 object, checks project metadata and SHA-256, parses image dimensions from the binary header, and requires every frame to have identical dimensions.
 - The returned `nyaninja/game-asset-animation-sequence/v1` descriptor contains relative public asset URLs, frame order, dimensions, FPS, frame duration, total duration and loop behavior. The game agent must wire this descriptor into the actual game update/render loop and verify it in Browser Run.
-- Sequence construction is read-only and has no provider cost. It is bounded to 64 frames and 16 MiB total source bytes; the shared eight-call image-generation/edit budget still applies to creating the frames.
+- Sequence construction is read-only and has no provider cost. It is bounded to 64 frames and 16 MiB total source bytes. Creating frames uses the durable project-wide USD spend budget (USD 5 default, configurable with `GAME_ASSET_BUDGET_USD`) and a secondary 48-generation/edit-call ceiling per Operator run; each generation/edit reserves its configured upper bound and reconciles provider-reported usage when available.
 
 This is a verified ordered-frame pipeline, not automatic sprite-atlas packing, motion synthesis or proof of animation quality. It reuses the existing R2 inventory and source project code; it does not add another asset registry.
 
@@ -90,7 +90,7 @@ The production Worker is connected to Cloudflare Workers Builds on the repositor
 
 ### Grok Imagine raster generation
 
-When the Worker has both `XAI_API_KEY` and the private `GAME_ASSETS` R2 binding, the game tool registry exposes `game_asset_generate`. It calls xAI's `POST /v1/images/generations` with `grok-imagine-image-2.0`, requests one base64 result, validates the actual image signature and size, then stores it through the existing project asset store with a stable ID and CAS hash. Defaults are 1K and medium quality; the tool never batches images and reports provider usage when returned. It generates still raster images only—not sprite animation, audio or 3D models. See the [xAI image generation guide](https://docs.grok.com/developers/model-capabilities/images/generation) for the current model parameters.
+When the Worker has both `XAI_API_KEY` and the private `GAME_ASSETS` R2 binding, the game tool registry exposes `game_asset_generate`, `game_asset_generate_set` and `game_asset_edit`. Each `game_asset_generate` call invokes xAI's `POST /v1/images/generations` with `grok-imagine-image-2.0`, requests one base64 image, validates the actual image signature and size, then stores it through the existing project asset store with a stable ID and CAS hash. `game_asset_generate_set` orchestrates two or three such individual generation/edit calls sequentially under one shared art-direction brief; it is not a provider-side batch request. Defaults are 1K and medium quality, and provider usage is reported when returned. These tools create still raster images only—not motion, sprite atlases, audio or 3D models. See the [xAI image generation guide](https://docs.grok.com/developers/model-capabilities/images/generation) for the current model parameters.
 
 
 ### Asset usage evidence audit

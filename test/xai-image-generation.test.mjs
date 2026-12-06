@@ -139,6 +139,21 @@ test('Grok Imagine editing sends the verified reference image and returns a new 
   assert.equal(result.usage.costUsd, 0.06);
 });
 
+test('image editing forwards the caller abort signal to the provider request', async () => {
+  const controller = new AbortController();
+  controller.abort(new Error('MISSION_CANCELLED'));
+  let receivedSignal;
+  await editXaiGameImage({
+    apiKey: 'key', prompt: 'edit', sourceBytes: pngBytes, sourceContentType: 'image/png',
+    signal: controller.signal,
+    fetchImpl: async (_url, init) => {
+      receivedSignal = init.signal;
+      return responseFor({ data: [{ b64_json: pngBytes.toString('base64'), mime_type: 'image/png' }] });
+    }
+  });
+  assert.equal(receivedSignal.aborted, true);
+});
+
 test('image editing rejects unsupported, spoofed or oversized reference assets before network calls', async () => {
   let calls = 0;
   const fetchImpl = async () => { calls++; return responseFor({}); };
