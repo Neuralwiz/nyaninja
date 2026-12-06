@@ -781,6 +781,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     try {
       const attemptRepairContext = {
         ...(input.repairContext ?? {}),
+        attemptedExperimentKinds: attempts
+          .filter(item => item.diagnosticExecution && item.diagnosticExecution.status !== 'not_run')
+          .map(item => item.diagnosticExecution.kind).filter(Boolean),
         repairEvidenceGraph: previousFailure?.failureIntelligence?.evidenceGraph ?? initialEvidenceGraph,
         ...(previousFailure ? {
           failureIntelligence: previousFailure.failureIntelligence ?? input.repairContext?.failureIntelligence ?? null,
@@ -830,7 +833,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     const candidateSummaries = (result.candidates ?? []).map(summarizeRepairCandidate);
     const failureIntelligence = result.status === 'candidate_selected_pending_review'
       ? null
-      : analyzeRepairFailure({
+      : result.failureIntelligence ?? analyzeRepairFailure({
           status: result.status, candidates: candidateSummaries, baselineDiagnostic: result.baselineDiagnostic,
           repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
           attemptedExperimentKinds: attempts.map(item => item.failureIntelligence?.experimentPlan?.selected?.kind).filter(Boolean),
@@ -845,6 +848,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
     attempts.push({
       attempt, status: result.status, failureSignature: signature, failureIntelligence, progress,
+      diagnosticExecution: result.diagnosticExecution ?? null,
       evidenceGraph: failureIntelligence?.evidenceGraph ?? initialEvidenceGraph,
       selectedCandidateId: result.selectedCandidateId ?? null,
       capsuleSha256: result.capsule?.capsuleSha256 ?? null,
@@ -874,6 +878,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     previousFailure = {
       attempt, status: result.status, failureSignature: signature, progress,
       failureIntelligence,
+      diagnosticExecution: result.diagnosticExecution ?? null,
       candidates: candidateSummaries
     };
     if (progress === 'no_progress') { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
@@ -894,6 +899,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       failureSignature: item.failureSignature ?? null,
       progress: item.progress ?? 'unknown',
       failureIntelligence: item.failureIntelligence ?? null,
+      diagnosticExecution: item.diagnosticExecution ?? null,
       evidenceGraph: item.evidenceGraph ?? item.failureIntelligence?.evidenceGraph ?? initialEvidenceGraph,
       repairEpisodeId: item.repairEpisodeId ?? null,
       repairEpisodeSha256: item.repairEpisodeSha256 ?? null,
@@ -977,6 +983,8 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     capsuleJournal,
     repairLoop: { ...loopEvidence, attempts },
     repairEvidenceGraph: attempts.at(-1)?.evidenceGraph ?? initialEvidenceGraph,
+    failureIntelligence: attempts.at(-1)?.failureIntelligence ?? null,
+    diagnosticExecution: attempts.at(-1)?.diagnosticExecution ?? null,
     repairLoopJournal
   };
 }
