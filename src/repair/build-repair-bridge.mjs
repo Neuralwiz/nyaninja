@@ -47,6 +47,8 @@ export function createBuildRepairContext({
   );
   const hasAssetIssues = assetAudit && assetAudit.status === 'failed';
   const hasGameplayIssues = gameplayEvidence && gameplayEvidence.status === 'failed';
+  const gameplayChecks = Array.isArray(gameplayEvidence?.gameplayContract?.checks)
+    ? gameplayEvidence.gameplayContract.checks : (Array.isArray(gameplayEvidence?.checks) ? gameplayEvidence.checks : []);
   const gameplayArtifactDigest = hasGameplayIssues && /^[a-f0-9]{64}$/.test(gameplayEvidence.artifactDigest ?? '')
     ? gameplayEvidence.artifactDigest : null;
   const buildArtifactDigest = /^[a-f0-9]{64}$/.test(buildResult.artifactDigest ?? '') ? buildResult.artifactDigest : null;
@@ -96,7 +98,7 @@ export function createBuildRepairContext({
   if (hasGameplayIssues) diagnostics.push({
     source:'gameplay', status:'failed',
     artifactDigest:gameplayArtifactDigest,
-    checks:(gameplayEvidence.checks??[]).slice(0,8).map(check => ({ mechanic:check?.mechanic ?? 'unknown', status:check?.status ?? 'unknown' }))
+    checks:gameplayChecks.slice(0,8).map(check => ({ mechanic:check?.mechanic ?? 'unknown', status:check?.status ?? 'unknown' }))
   });
 
   const workspaceDigest = sha256(JSON.stringify(
@@ -117,7 +119,7 @@ export function createBuildRepairContext({
     artifactDigest: buildArtifactDigest,
     failureEvidence: hasGameplayIssues ? {
       source: 'gameplay', artifactDigest: gameplayArtifactDigest,
-      mechanics: (gameplayEvidence.checks ?? []).slice(0, 8).map(check => ({ mechanic: check?.mechanic ?? 'unknown', status: check?.status ?? 'unknown' }))
+      mechanics: gameplayChecks.slice(0, 8).map(check => ({ mechanic: check?.mechanic ?? 'unknown', status: check?.status ?? 'unknown' }))
     } : null,
     workspaceFileCount: workspaceFiles.length,
     diagnostics,
