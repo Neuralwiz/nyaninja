@@ -1,3 +1,4 @@
+import { momentFindings } from './game-moments.mjs';
 /**
  * Proof-carrying games: the feature-claim ledger.
  *
@@ -46,16 +47,18 @@ export const CLAIM_CATALOGUE = Object.freeze([
   { id: 'raster_visuals', label: 'Riktiga sprites, inga platshållarformer', match: /\b(assets?|grafik|sprites?|riktiga|placeholder|platshållar\w*|detaljerad|snygg\w*|graphics)/i, scenario: 'global' },
   { id: 'sprite_alpha', label: 'Sprites har genomskinlig bakgrund', match: /\b(assets?|sprites?|grafik|riktiga spelassets)/i, scenario: 'global' },
   { id: 'animation', label: 'Animationer syns (gång, attack)', match: /\b(animation\w*|animera\w*|animated)/i, scenario: 'global' },
-  { id: 'asset_readability', label: 'Grafiken syns tydligt i spelet, även på mobil', match: /\b(assets?|grafik|sprites?|riktiga|detaljerad|snygg\w*|graphics|mobil\w*|telefon|phone|mobile|läsbar\w*|tydlig\w*)/i, scenario: 'readability' }
+  { id: 'asset_readability', label: 'Grafiken syns tydligt i spelet, även på mobil', match: /\b(assets?|grafik|sprites?|riktiga|detaljerad|snygg\w*|graphics|mobil\w*|telefon|phone|mobile|läsbar\w*|tydlig\w*)/i, scenario: 'readability' },
+  { id: 'big_moments', label: 'De stora stunderna (stor vinst, bonus) håller studionivå', match: /\b(slot\w*|casino|kasino|big ?win\w*|stor\w* vinst\w*|storvinst\w*|free ?spins?|frispel\w*|bonus\w*|jackpot\w*|pragmatic|studionivå|wow)/i, scenario: 'moments' }
 ]);
 
-const GAME_WORDS = /\b(game|gameplay|spel(?:et|en|ar|a)?|rpg|rollspel|platformer|plattformsspel|roguelike|snake|arcade|shooter)\b/i;
+const GAME_WORDS = /\b(game|gameplay|spel(?:et|en|ar|a)?|rpg|rollspel|platformer|plattformsspel|roguelike|snake|arcade|shooter|slot\w*|slotspel\w*|casinospel\w*)\b/i;
 
 /**
  * Derive the claims the owner asked for, plus the ones the project itself implies.
  * Deterministic from the owner's words and objective project facts; the model cannot add or drop rows.
  * facts.hasGeneratedArt: the project holds generated or uploaded game images (or a locked art bible),
  * so the owner never has to say "graphics" for them to be shown as sprites, cut out and readable on a phone.
+ * facts.usesMoments: the project loads NyaMoments, so its big moments are held to MOMENT_RULES.
  */
 const ART_CLAIMS = Object.freeze(['raster_visuals', 'sprite_alpha', 'asset_readability']);
 export function extractGameClaims(goal = '', facts = {}) {
@@ -79,6 +82,10 @@ export function extractGameClaims(goal = '', facts = {}) {
       const entry = CLAIM_CATALOGUE.find(item => item.id === id);
       rows.push({ id, label: entry.label, scenario: entry.scenario, source: 'project' });
     }
+  }
+  if (facts?.usesMoments === true && !has('big_moments')) {
+    const entry = CLAIM_CATALOGUE.find(item => item.id === 'big_moments');
+    rows.push({ id: entry.id, label: entry.label, scenario: entry.scenario, source: 'project' });
   }
   return rows.slice(0, 24);
 }
@@ -119,12 +126,19 @@ export const PLAYTEST_SCENARIOS = Object.freeze({
   readability: [{ op: 'measure', on: true }, { op: 'wait', ms: 1500 }, { op: 'snap', label: 'desktop' },
     { op: 'viewport', width: 390, height: 844, mobile: true }, { op: 'wait', ms: 1800 }, { op: 'snap', label: 'phone' }, { op: 'shot', label: 'phone' },
     { op: 'viewport', reset: true }, { op: 'wait', ms: 500 }, { op: 'measure', on: false }],
+  // The game's own NyaMoments, rehearsed through the same code paths at desktop and phone size:
+  // full sequences for pacing and frame times, one tapped big win for skip latency.
+  moments: [{ op: 'rehearse', label: 'desktop', names: ['bigWin', 'bonusIntro', 'multiplier', 'clusterBurst'], shotAtMs: 2600, shot: 'moment-desktop' },
+    { op: 'rehearse', label: 'skip', names: ['bigWin'], tapAfterMs: 1400 },
+    { op: 'viewport', width: 390, height: 844, mobile: true }, { op: 'wait', ms: 700 },
+    { op: 'rehearse', label: 'phone', names: ['bigWin', 'bonusIntro'], shotAtMs: 2600, shot: 'moment-phone' },
+    { op: 'viewport', reset: true }, { op: 'wait', ms: 300 }, { op: 'snap', label: 'after' }],
   pause: [{ op: 'snap', label: 'before' }, { op: 'control', name: 'pause', ms: 80 }, { op: 'wait', ms: 300 }, { op: 'snap', label: 'paused' }, { op: 'shot', label: 'pause' }, { op: 'control', name: 'pause', ms: 80 }, { op: 'wait', ms: 300 }, { op: 'snap', label: 'resumed' }],
   death: [{ op: 'arrange', name: 'low_hp' }, { op: 'arrange', name: 'near_enemy' }, { op: 'snap', label: 'before' }, { op: 'waitUntil', paths: ['scene', 'game.state'], equals: ['dead', 'gameover', 'game_over', 'död'], ms: 6000 }, { op: 'snap', label: 'after' }, { op: 'shot', label: 'death' }],
   restart: [{ op: 'snap', label: 'before' }, { op: 'mouse', target: 'restart' }, { op: 'wait', ms: 300 }, { op: 'control', name: 'restart', ms: 90 }, { op: 'wait', ms: 700 }, { op: 'snap', label: 'after' }, { op: 'shot', label: 'restart' }]
 });
 /** Fixed scenario order: destructive scenarios (death, restart) run last. */
-export const SCENARIO_ORDER = Object.freeze(['boot', 'move', 'chase', 'attack', 'kill', 'pickup', 'inventory', 'equip', 'area', 'boss', 'readability', 'pause', 'death', 'restart']);
+export const SCENARIO_ORDER = Object.freeze(['boot', 'move', 'chase', 'attack', 'kill', 'pickup', 'inventory', 'equip', 'area', 'boss', 'readability', 'moments', 'pause', 'death', 'restart']);
 
 /**
  * When is a figure readable in a real game? Heuristics, stated openly: the player must be at least
@@ -394,6 +408,18 @@ function evaluateClaim(claim, run) {
       return bad.length ? failed('global', 'SPRITE_BACKGROUND_NOT_REMOVED', { sprites: bad.map(item => item.id + ':' + (item.issues ?? []).join('|')).slice(0, 8) })
         : proven('global', { signal: 'render.assets', after: sprites.length + ' sprites med alfa' });
     }
+    case 'big_moments': {
+      const rehearsals = sc('moments')?.moments ?? null;
+      const rows = rehearsals ? Object.values(rehearsals).flat().filter(row => row && typeof row === 'object') : [];
+      if (!rehearsals || (sc('moments')?.trace ?? []).some(item => /^rehearse:[a-z]+:unavailable$/.test(item)) && !rows.length) return missing('MOMENTS_RUNTIME_MISSING', ['NyaMoments (game_install_moments)']);
+      if (!rows.length) return notRun('moments', 'MOMENTS_NOT_REHEARSED');
+      const phoneRows = (rehearsals.phone ?? []).length;
+      if (!phoneRows) return notRun('moments', 'PHONE_VIEWPORT_NOT_MEASURED');
+      // The 'skip' rehearsal was tapped for real by the playtester: its big win must have jumped to the final amount.
+      const findings = momentFindings({ moments: Object.entries(rehearsals).flatMap(([label, list]) => (Array.isArray(list) ? list : []).filter(row => row && typeof row === 'object').map(row => label === 'skip' && row.name === 'bigWin' ? { ...row, expectSkip: true } : row)) });
+      return findings.issues.length ? failed('moments', 'MOMENTS_BELOW_BAR', { issues: findings.issues.slice(0, 8), fixes: findings.fixes, measured: findings.summary })
+        : proven('moments', { signal: '__NYANINJA_MOMENTS__', after: findings.summary, moments: rows.length });
+    }
     case 'asset_readability': {
       const view = label => (sc('readability')?.snaps ?? []).find(item => item?.label === label)?.state?.render?.readability ?? null;
       const findings = readabilityFindings({ desktop: view('desktop'), phone: view('phone') });
@@ -479,6 +505,9 @@ const REASON_TEXT = {
   ONLY_ONE_ANIMATION_STATE_SHOWN: 'bara ett animationsläge syntes',
   ASSETS_HARD_TO_READ: 'några figurer är för små, för stora eller smälter in i bakgrunden',
   PHONE_VIEWPORT_NOT_MEASURED: 'mobilstorleken gick inte att mäta',
+  MOMENTS_RUNTIME_MISSING: 'spelet laddar inte NyaMoments',
+  MOMENTS_NOT_REHEARSED: 'stunderna gick inte att spela upp i testet',
+  MOMENTS_BELOW_BAR: 'stunderna håller inte måttet (tempo, text, hopp-över eller bildflyt)',
   PLAYER_STATE_MISSING_AFTER_START: 'spelet startade inte till ett spelbart läge',
   PAGE_ERRORS: 'sidan gav fel vid start',
   CONTRACT_FIELD_MISSING: 'funktionen finns inte i spelets tillstånd',
@@ -535,7 +564,8 @@ const CLAIM_WORDS = {
   boss: /\bboss\w*\b/i, boss_patterns: /\b(attackmönster|mönster|patterns?|faser)\b/i, pause_menu: /\b(paus\w*|pause)\b/i,
   death: /(?:^|[^\p{L}])(?:dö|dör|död|death|game over)(?![\p{L}])/iu, restart: /\b(omstart|starta om|börja om|restart)\b/i, score: /\b(poäng|score)\b/i,
   audio: /\b(ljud\w*|sound|sfx)\b/i, raster_visuals: /\b(sprites?|grafik|assets?)\b/i, sprite_alpha: /\b(genomskinlig\w*|transparen\w*|alfa)\b/i,
-  animation: /\b(animation\w*|animerad\w*)\b/i, asset_readability: /\b(tydlig\w*|läsbar\w*|syns bra|readab\w*|lätt att se)\b/i
+  animation: /\b(animation\w*|animerad\w*)\b/i, asset_readability: /\b(tydlig\w*|läsbar\w*|syns bra|readab\w*|lätt att se)\b/i,
+  big_moments: /\b(big ?win|mega ?win|epic ?win|stor\w* vinst\w*|bonus-?intro\w*|studionivå|pragmatic)\b/i
 };
 const NEGATION = /\b(inte|ej|saknas|saknar|misslyck\w*|kunde inte|återstår|obevisad\w*|ofullständig\w*|oklart|ej bevisad|inte bevisad\w*|not|failed|missing|unproven|fungerar inte|kvar att|nästa steg|borde|bör|planerad|ännu)\b|❌|✗|⚠/i;
 /** Sentences that present an unproven ledger feature as working. */

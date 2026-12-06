@@ -22,10 +22,11 @@ export const PLAYTEST_KEYS = Object.freeze({
   Tab: { key: 'Tab', code: 'Tab', virtualKeyCode: 9 },
   Digit5: { key: '5', code: 'Digit5', virtualKeyCode: 53 }
 });
-const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'phone', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
+const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'phone', 'moment-phone', 'moment-desktop', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
 const MAX_FRAMES = 14;
 const SHA256 = /^[a-f0-9]{64}$/;
 const safeLabel = value => /^[a-z0-9-]{1,32}$/.test(value);
+export const REHEARSABLE_MOMENTS = Object.freeze(['bigWin', 'bonusIntro', 'clusterBurst', 'scatterTease', 'multiplier']);
 
 export const ASSET_SCENARIO = Object.freeze([{ op: 'contactSheet', show: true }, { op: 'wait', ms: 150 }, { op: 'shot', label: 'contact-sheet' }, { op: 'contactSheet', show: false }, { op: 'snap', label: 'assets' }]);
 
@@ -54,7 +55,11 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     if (op.op === 'shot' && !safeLabel(op.label)) throw new Error('PLAYTEST_SHOT_LABEL_INVALID');
     if (op.op === 'viewport' && op.reset !== true && !(Number.isSafeInteger(op.width) && op.width >= 320 && op.width <= 1920 &&
       Number.isSafeInteger(op.height) && op.height >= 480 && op.height <= 1400)) throw new Error('PLAYTEST_VIEWPORT_INVALID');
-    if (!['key', 'control', 'mouse', 'arrange', 'wait', 'snap', 'shot', 'repeat', 'waitUntil', 'start', 'contactSheet', 'measure', 'viewport'].includes(op.op)) throw new Error('PLAYTEST_OP_INVALID');
+    if (op.op === 'rehearse' && !(safeLabel(op.label) && Array.isArray(op.names) && op.names.length >= 1 && op.names.length <= 6 &&
+      op.names.every(name => REHEARSABLE_MOMENTS.includes(name)) && (op.shot == null || safeLabel(op.shot)) &&
+      (op.tapAfterMs == null || (Number.isSafeInteger(op.tapAfterMs) && op.tapAfterMs >= 100 && op.tapAfterMs <= 10000 && op.shot == null)) &&
+      (op.shotAtMs == null || (Number.isSafeInteger(op.shotAtMs) && op.shotAtMs >= 100 && op.shotAtMs <= 20000)))) throw new Error('PLAYTEST_REHEARSE_INVALID');
+    if (!['key', 'control', 'mouse', 'arrange', 'wait', 'snap', 'shot', 'repeat', 'waitUntil', 'start', 'contactSheet', 'measure', 'viewport', 'rehearse'].includes(op.op)) throw new Error('PLAYTEST_OP_INVALID');
   });
   validateOps(ops);
   const installProbe = "(() => { if (window.__nyaPlaytest) return; const st = window.__nyaPlaytest = { pageErrors: [], consoleErrors: [], resourceErrors: [] }; const push = (l, v) => { if (l.length < 20) l.push(String(v || 'unknown').slice(0, 300)); };" +
@@ -70,6 +75,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     'const read = async () => { const v = await evalValue(' + JSON.stringify(PAGE_PRUNE) + '); try { return typeof v === "string" ? JSON.parse(v) : { contract: false }; } catch { return { contract: false }; } };',
     'let START_PENDING = false;',
     'const out = { type: "playtest_scenario", scenario: ' + JSON.stringify(scenarioId) + ', snaps: [], shots: [], trace: [], arrangeResults: {}, arranged: false, contract: false, controls: null };',
+    'const evalAwait = async (expression, timeoutMs) => { const r = await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, timeoutMs); return r?.result?.result?.value ?? r?.result?.value ?? null; };',
     navigate ? [
       'await call("Page.enable"); await call("Runtime.enable");',
       'await call("Page.addScriptToEvaluateOnNewDocument", { source: ' + JSON.stringify(installProbe) + ' });',
@@ -109,6 +115,8 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     ' else if (op.op === "waitUntil") { const end = Date.now() + op.ms; while (Date.now() < end) { const s = (last = await read()).state; const v = op.paths.map(p => at(s, p)).find(x => x !== undefined); if (op.equals.includes(String(v).toLowerCase())) break; await delay(250); } }',
     ' else if (op.op === "measure") { const v = await evalValue("(() => { try { return Boolean(window.NyaKit && window.NyaKit.measureReadability && window.NyaKit.measureReadability(" + (op.on ? "true" : "false") + ") === " + (op.on ? "true" : "false") + "); } catch (e) { return false; } })()"); out.trace.push("measure:" + (op.on ? "on" : "off") + (v ? "" : ":unavailable")); }',
     ' else if (op.op === "viewport") { if (op.reset) await call("Emulation.clearDeviceMetricsOverride"); else await call("Emulation.setDeviceMetricsOverride", { width: op.width, height: op.height, deviceScaleFactor: 2, mobile: op.mobile === true }); out.trace.push("viewport:" + (op.reset ? "reset" : op.width + "x" + op.height)); }',
+    // rehearse: the page's own NyaMoments plays its moments; a frame is taken mid-sequence; the telemetry rows come back.
+    ' else if (op.op === "rehearse") { const ok = await evalValue("(() => { const m = window.__NYANINJA_MOMENTS__; if (!m || typeof m.rehearse !== \\"function\\") return false; window.__nyaRehearsal = Promise.resolve(m.rehearse(" + JSON.stringify(op.names) + ", {})).then(rows => JSON.stringify((rows || []).slice(0, 12))).catch(e => JSON.stringify([{ name: \\"rehearse\\", error: String(e && e.message || e).slice(0, 120) }])); return true; })()"); if (!ok) { out.trace.push("rehearse:" + op.label + ":unavailable"); continue; } if (op.shot) { await delay(op.shotAtMs || 1500); await run([{ op: "shot", label: op.shot }]); } if (op.tapAfterMs) { await delay(op.tapAfterMs); const vp = await viewport(); await click(vp.w / 2, vp.h / 2); out.trace.push("tap:" + op.label); } const v = await evalAwait("window.__nyaRehearsal", 60000); let rows = []; try { rows = JSON.parse(v || "[]"); } catch {} (out.moments = out.moments || {})[op.label] = Array.isArray(rows) ? rows : []; out.trace.push("rehearse:" + op.label + ":" + (Array.isArray(rows) ? rows.length : 0)); }',
     ' else if (op.op === "contactSheet") { await evalValue("(() => { const g = (window.NyaKit && window.NyaKit.harness ? window.NyaKit.harness() : null) || window.__NYANINJA_GAMEPLAY__; try { if (window.NyaKit && window.NyaKit.contactSheet) window.NyaKit.contactSheet(" + (op.show ? "true" : "false") + "); else if (g && g.contactSheet && " + (op.show ? "true" : "false") + ") g.contactSheet(); } catch (e) {} return true; })()"); }',
     ' else if (op.op === "shot") { const v = await viewport(); const shot = await call("Page.captureScreenshot", { format: "jpeg", quality: 55, fromSurface: true, captureBeyondViewport: false, clip: { x: 0, y: 0, width: v.w, height: v.h, scale: Math.min(1, 640 / Math.max(1, v.w)) } }, 15000); const data = shot?.data ?? shot?.result?.data; if (typeof data === "string" && data.length > 100) { await evalValue("(window.__nyaShots = window.__nyaShots || {})[" + JSON.stringify(op.label) + "] = " + JSON.stringify(data) + ", true"); out.shots.push(op.label); } }',
     '} };',
@@ -168,6 +176,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         snaps: (raw.snaps ?? []).slice(0, 12).map(snap => ({ label: String(snap?.label ?? '').slice(0, 32), state: snap?.state && typeof snap.state === 'object' ? snap.state : null })),
         shots: (raw.shots ?? []).filter(safeLabel).map(label => ({ label, sha256: null })),
         arranged: raw.arranged === true, arrangeResults: raw.arrangeResults ?? {}, trace: (raw.trace ?? []).slice(0, 60).map(String),
+        ...(raw.moments && typeof raw.moments === 'object' ? { moments: Object.fromEntries(Object.entries(raw.moments).filter(([label, rows]) => safeLabel(label) && Array.isArray(rows)).slice(0, 4).map(([label, rows]) => [label, rows.slice(0, 12)])) } : {}),
         ...(raw.error ? { error: raw.error } : {})
       };
     }

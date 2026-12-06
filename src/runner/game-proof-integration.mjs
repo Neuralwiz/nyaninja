@@ -7,8 +7,9 @@
 import { extractGameClaims, unprovenClaimsInAnswer, ledgerAnswerSection } from '../core/game-claim-ledger.mjs';
 import { createHash } from 'node:crypto';
 import { gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH, GAME_RUNTIME_KIT_VERSION } from '../core/game-runtime-kit.mjs';
+import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../core/game-moments.mjs';
 
-const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'workspace_edit_file', 'game_install_runtime_kit']);
+const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'workspace_edit_file', 'game_install_runtime_kit', 'game_install_moments']);
 const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
 const mutated = receipt => {
   if (!isOkTool(receipt)) return false;
@@ -112,7 +113,7 @@ export function appendLedgerToAnswer(answer, receipts) {
 const SCENARIO_TEXT = {
   boot: 'startar spelet', move: 'går runt med WASD', chase: 'ser om fienderna jagar', attack: 'attackerar en fiende', kill: 'försöker besegra en fiende',
   pickup: 'plockar upp loot', inventory: 'öppnar inventariet', equip: 'tar på utrustning', area: 'går till nästa område', boss: 'möter bossen',
-  pause: 'pausar spelet', assets: 'granskar grafiken', death: 'låter spelaren dö', restart: 'startar om'
+  pause: 'pausar spelet', assets: 'granskar grafiken', readability: 'mäter grafiken på dator och mobil', moments: 'spelar upp de stora stunderna', death: 'låter spelaren dö', restart: 'startar om'
 };
 export function playtestStatusLabel(event) {
   if (event?.type === 'gameplay.playtest_started') return 'Speltestaren spelar bygget · ' + (event.claimCount ?? 0) + ' funktioner att bevisa';
@@ -144,6 +145,38 @@ export function createGameRuntimeKitTool({ projectCoordinator, emit = () => {} }
         usage: kitUsage(path)
       };
     }
+  };
+}
+
+/** Install NyaMoments (big win, bonus intro, cluster, tease, multiplier, count-up) through the same hashed write path. */
+export function createGameMomentsTool({ projectCoordinator, emit = () => {} }) {
+  return {
+    name: 'game_install_moments',
+    description: 'Install or update NyaMoments (' + GAME_MOMENTS_VERSION + ') as ' + GAME_MOMENTS_PATH + ' (or a given folder). NyaMoments draws the memorable moments of a slot or arcade game on its own overlay, with studio timing built in: tiered big win (BIG → MEGA → EPIC → LEGENDARY) that counts to the exact amount, free-spins intro, cluster burst, scatter tease, flying multiplier, symbol land and win count-up; tap always skips, turbo halves, reduced motion is respected, and every moment records telemetry the playtester measures. Required for every slot game and for any game with big reward moments.',
+    risk: 'write', version: '1.0.0',
+    capabilities: ['workspace.write'], effects: ['workspace.write'],
+    inputSchema: { type: 'object', properties: { directory: { type: 'string', pattern: '^(?:[A-Za-z0-9_-]+/){0,3}$', maxLength: 80 } }, additionalProperties: false },
+    execute: async ({ directory = '' } = {}) => {
+      const path = (directory || '') + GAME_MOMENTS_PATH;
+      const content = gameMomentsSource();
+      let current = null;
+      try { current = await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 200 }); } catch { current = null; }
+      const digest = createHash('sha256').update(content, 'utf8').digest('hex');
+      if (current?.sha256 === digest) return { path, sha256: digest, version: GAME_MOMENTS_VERSION, unchanged: true, usage: momentsUsage(path) };
+      emit({ type: 'workspace.write_started', path, mode: current?.sha256 ? 'replace' : 'create' });
+      const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode: current?.sha256 ? 'replace' : 'create', expectedSha256: current?.sha256 ?? null });
+      emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
+      return { path, sha256: result.sha256, version: GAME_MOMENTS_VERSION, usage: momentsUsage(path) };
+    }
+  };
+}
+
+function momentsUsage(path) {
+  return {
+    load: '<script src="' + path + '"></script> after nyaninja-kit.js and before the game script.',
+    configure: "NyaMoments.configure({ locale: 'sv-SE', currency: 'kr', stage: boardElement, tiers: [{ id: 'big', label: 'BIG WIN', x: 10, color: '#ffcf3f' }, ...], labels: { freeSpins: 'FREE SPINS', tapToStart: 'TAP TO START' } }) — set turbo: true when the player turns turbo on. Keep tier labels short (phone titles must stay ≥ 34 px).",
+    moments: "await NyaMoments.bigWin({ amount: settledWin, bet }) when settledWin/bet reaches the first tier (returns null below it; then use NyaMoments.winCountUp(el, { to: settledWin, bet })). await NyaMoments.bonusIntro({ count: spins }). NyaMoments.clusterBurst(cellsOrRects), NyaMoments.scatterTease(reelOrRect) while the last reel lingers, NyaMoments.multiplier(fromEl, toEl, { value }), NyaMoments.symbolLand(cells, { heavy }). Targets may be DOM elements or viewport rects.",
+    rules: 'Always pass the exact settled win from the round result (never an animation-side value). Do not start the next spin while NyaMoments.busy is true. Never block pointer events above the overlay. The playtester rehearses the moments at desktop and 390 × 844 and checks pacing, skip latency, title size, frame times and that the final amount equals the win.'
   };
 }
 
