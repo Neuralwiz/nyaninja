@@ -8,5 +8,21 @@
   },
   "verifiers": {
     "nyaninja-independent-repair-verifier/v1": "REPLACE_WITH_LOCALLY_PINNED_VERIFIER_SHA256"
+  },
+  "adapterConformance": {
+    "nyaninja/bubblewrap-repair-adapter": {
+      "adapterId": "nyaninja/bubblewrap-repair-adapter",
+      "adapterVersion": "1.0.0",
+      "adapterSourceId": "nyaninja/bubblewrap-repair-adapter-source-v1",
+      "adapterSourceSha256": "REPLACE_WITH_OUT_OF_BAND_SHA256",
+      "runnerId": "bubblewrap-linux-userns-v1",
+      "runnerSha256": "REPLACE_WITH_OUT_OF_BAND_SHA256",
+      "evaluatorId": "nyaninja/core-adapter-conformance-v1",
+      "evaluatorSha256": "REPLACE_WITH_OUT_OF_BAND_SHA256",
+      "probeSuiteId": "nyaninja/bubblewrap-isolation-probes-v1",
+      "probeSuiteSha256": "REPLACE_WITH_OUT_OF_BAND_SHA256",
+      "environmentId": "nyaninja/bubblewrap-linux-userns-environment-v1",
+      "environmentDigest": "REPLACE_WITH_OUT_OF_BAND_SHA256"
+    }
   }
 }
