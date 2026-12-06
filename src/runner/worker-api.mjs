@@ -1786,6 +1786,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     : null;
   if (missionContext?.images?.length) images = missionContext.images;
   const missionId = missionContext?.missionId ?? null;
+  const ownerGoal = (Array.isArray(missionContext?.history)
+    ? missionContext.history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content
+    : null) || (typeof body.message === 'string' ? body.message : '');
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
   let missionRunStarted = false;
@@ -2610,7 +2613,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           workspaceFiles: snapshot.files,
           browserObservations: browserEvidence,
           assetAudit,
-          goal: typeof body.message === 'string' ? body.message.trim().slice(0, 2000) : null
+          goal: ownerGoal.trim().slice(0, 2000) || null
         });
         const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
         const repairDecision = decideRepairAction(repairContext);
@@ -2783,7 +2786,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const rawRepairContext = createBuildRepairContext({
                 buildResult: { status:'commands_passed', workspaceIntegrityStatus:activeGameArtifact.workspaceIntegrityStatus, workspaceRevision:snapshot.revision, artifactDigest:activeGameArtifact.artifactDigest },
                 workspaceFiles:snapshot.files, gameplayEvidence:observation,
-                goal: (typeof body.message === 'string' ? body.message.trim().slice(0, 1500) + '\\n' : '') +
+                goal: (ownerGoal.trim().slice(0, 1500) ? ownerGoal.trim().slice(0, 1500) + '\\n' : '') +
                   'Repair the exact gameplay contract failures from the signed build artifact while preserving the owner’s original product intent.'
               });
               const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
