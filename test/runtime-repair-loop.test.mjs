@@ -20,6 +20,7 @@ test('runtime exposes the bounded repair loop through the same Pattern Engine an
       inspectPaths: ['src/value.mjs'],
       writablePaths: ['src'],
       evaluator: { id: 'runtime-evaluator', sha256: evaluatorSha256 },
+      repairContext: { failureEvidence: { source: 'gameplay', artifactDigest: 'a'.repeat(64), mechanics: [{ mechanic: 'combat', status: 'failed' }] } },
       model: {
         provider: 'test',
         model: 'test-model',
@@ -61,6 +62,7 @@ test('runtime exposes the bounded repair loop through the same Pattern Engine an
     assert.equal(loopReceipt.input.attempts[0].repairEpisodeSha256.length, 64);
     assert.equal(result.capsule.identity.projectId, 'project-runtime-1');
     assert.equal(result.capsule.identity.missionId, 'mission-runtime-1');
+    assert.deepEqual(result.capsule.failureEvidence, { source: 'gameplay', artifactDigest: 'a'.repeat(64), mechanics: [{ mechanic: 'combat', status: 'failed' }] });
     assert.equal(result.capsule.environment.execution, 'runtime-test-sandbox');
     assert.equal(result.capsule.environment.repairLoop.attempts.length, 1);
     assert.equal(verifyChangeCapsule(result.capsule), true);
