@@ -9,6 +9,7 @@ import { appendRepairEpisode, createRepairEpisode } from './repair-episode.mjs';
 import { analyzeRepairFailure } from './failure-intelligence.mjs';
 import { inspectRepairPatchIntegrity } from './repair-integrity-guard.mjs';
 import { buildRepairEvidenceGraph } from './evidence-graph.mjs';
+import { executeRepairDiagnostic } from './diagnostic-executor.mjs';
 
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const MAX_FILE_BYTES = 256 * 1024;
@@ -462,20 +463,27 @@ export async function runRepairAgent({
     emit({ type: 'repair.selection_completed', selectedCandidateId: selection.selectedCandidate?.id ?? null, candidateCount: results.length, eligibleCount: results.filter(candidate => candidate.eligible === true).length });
     const selected = selection.selectedCandidate;
     let baselineDiagnostic = null;
-    if (!selected && results.some(candidate => candidate.evaluation && candidate.evaluation.status !== 'not_run')) {
-      // Run the unchanged snapshot through the same pinned executor/evaluator.
-      // This is a bounded differential diagnostic, not a model-authored command.
-      emit({ type: 'repair.baseline_diagnostic_started' });
-      const baselineWorkspace = tempRoot ? join(tempRoot, '.diagnostics', 'baseline') : null;
-      if (baselineWorkspace) {
-        for (const file of baselineFiles) {
-          const destination = resolve(baselineWorkspace, file.path);
-          if (!inside(baselineWorkspace, destination)) throw new Error('REPAIR_BASELINE_WRITE_PATH_ESCAPE');
-          await mkdir(dirname(destination), { recursive: true });
-          await writeFile(destination, file.content, { encoding: 'utf8', flag: 'wx' });
-        }
+    let baselineWorkspace = null;
+    let baselineWorkspaceReady = false;
+    const materializeBaselineWorkspace = async () => {
+      if (!tempRoot) return null;
+      if (baselineWorkspaceReady) return baselineWorkspace;
+      baselineWorkspace = join(tempRoot, '.diagnostics', 'baseline');
+      for (const file of baselineFiles) {
+        const destination = resolve(baselineWorkspace, file.path);
+        if (!inside(baselineWorkspace, destination)) throw new Error('REPAIR_BASELINE_WRITE_PATH_ESCAPE');
+        await mkdir(dirname(destination), { recursive: true });
+        await writeFile(destination, file.content, { encoding: 'utf8', flag: 'wx' });
       }
+      baselineWorkspaceReady = true;
+      return baselineWorkspace;
+    };
+    if (!selected && results.some(candidate => candidate.evaluation && candidate.evaluation.status !== 'not_run')) {
+      // The unchanged snapshot is first evaluated with the same pinned evaluator.
+      // This remains separate from candidate eligibility and never promotes a patch.
+      emit({ type: 'repair.baseline_diagnostic_started' });
       try {
+        await materializeBaselineWorkspace();
         const evaluation = await executor.evaluate({
           workspacePath: baselineWorkspace,
           workspaceFiles: baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 })),
@@ -497,6 +505,58 @@ export async function runRepairAgent({
         }, evaluator.sha256, baselineDigest);
         emit({ type: 'repair.baseline_diagnostic_completed', status: baselineDiagnostic.status, testsPassed: false, errorCode: baselineDiagnostic.errorCode });
       }
+    }
+
+    let failureIntelligence = null;
+    let diagnosticExecution = { status: 'not_run', reason: selected ? 'CANDIDATE_SELECTED' : 'NO_DIAGNOSTIC_PLAN' };
+    if (!selected) {
+      const identity = {
+        artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null,
+        sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
+        workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null
+      };
+      const failureInput = {
+        status: 'no_candidate',
+        candidates: results.map(summarizeRepairCandidate),
+        baselineDiagnostic,
+        repairEvidence: {
+          diagnostics: repairContext?.diagnostics ?? [],
+          failureEvidence: repairContext?.failureEvidence ?? null
+        },
+        identity,
+        attemptedExperimentKinds: repairContext?.attemptedExperimentKinds ?? []
+      };
+      const initialFailureIntelligence = analyzeRepairFailure(failureInput);
+      const plan = initialFailureIntelligence.experimentPlan?.selected;
+      if (plan) {
+        emit({ type: 'repair.diagnostic_started', kind: plan.kind, hypothesisId: plan.hypothesisId });
+        await materializeBaselineWorkspace();
+        diagnosticExecution = await executeRepairDiagnostic({
+          plan,
+          executor,
+          evaluator,
+          baselineFiles,
+          baselineDigest,
+          baselineWorkspacePath: baselineWorkspace,
+          baselineDiagnostic,
+          candidates: results,
+          identity,
+          signal
+        });
+        emit({
+          type: 'repair.diagnostic_completed',
+          kind: plan.kind,
+          status: diagnosticExecution.status,
+          outcome: diagnosticExecution.outcome ?? null,
+          reason: diagnosticExecution.reason ?? null,
+          evidenceSha256: diagnosticExecution.evidenceSha256 ?? null
+        });
+      }
+      failureIntelligence = analyzeRepairFailure({
+        ...failureInput,
+        diagnosticResults: diagnosticExecution.status === 'completed' || diagnosticExecution.status === 'inconclusive'
+          ? [diagnosticExecution] : []
+      });
     }
     emit({ type: 'repair.capsule_started' });
     const capsule = createChangeCapsule({
@@ -537,7 +597,9 @@ export async function runRepairAgent({
           logsDigest: baselineDiagnostic.logsDigest,
           errorCode: baselineDiagnostic.errorCode,
           sandbox: baselineDiagnostic.sandbox
-        } : { status: 'not_run' }
+        } : { status: 'not_run' },
+        diagnosticExecution,
+        failureIntelligence
       },
       decision: {
         status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
@@ -607,6 +669,8 @@ export async function runRepairAgent({
       patternLearning,
       strategyContext,
       baselineDiagnostic,
+      failureIntelligence,
+      diagnosticExecution,
       repairEpisode,
       capsuleJournal,
       episodeJournal
