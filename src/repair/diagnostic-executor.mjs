@@ -1,0 +1,248 @@
+import { canonicalJson, sha256 } from './change-capsule.mjs';
+
+export const REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA = 'nyaninja/trusted-diagnostic-execution/v1';
+export const REPAIR_DIAGNOSTIC_OPERATIONS = Object.freeze({
+  executor_health_probe: Object.freeze({ mode: 'baseline_evaluator', risk: 'read_only', budgetMs: 30000 }),
+  verify_evaluator_binding: Object.freeze({ mode: 'baseline_evaluator', risk: 'read_only', budgetMs: 30000 }),
+  repeat_boundary_probe: Object.freeze({ mode: 'baseline_evaluator', risk: 'read_only', budgetMs: 30000 }),
+  rebind_runtime_evidence: Object.freeze({ mode: 'runtime_adapter', risk: 'read_only', budgetMs: 45000 }),
+  reproduce_external_failure: Object.freeze({ mode: 'runtime_adapter', risk: 'bounded_execution', budgetMs: 60000 }),
+  bounded_reproduction: Object.freeze({ mode: 'baseline_evaluator', risk: 'bounded_execution', budgetMs: 45000 }),
+  holdout_failure_reproduction: Object.freeze({ mode: 'baseline_evaluator', risk: 'bounded_execution', budgetMs: 45000 }),
+  project_test_reproduction: Object.freeze({ mode: 'baseline_evaluator', risk: 'bounded_execution', budgetMs: 45000 }),
+  repeatability_check: Object.freeze({ mode: 'baseline_evaluator', risk: 'bounded_execution', budgetMs: 45000 }),
+  collect_missing_evidence: Object.freeze({ mode: 'runtime_adapter', risk: 'read_only', budgetMs: 30000 })
+});
+
+const DIGEST = /^[a-f0-9]{64}$/;
+const COMMIT = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i;
+const clean = (value, max = 160) => typeof value === 'string'
+  ? value.replace(/[\\u0000-\\u001f\\u007f]/g, ' ').trim().slice(0, max)
+  : null;
+
+function normalizedEvaluation(evaluation, evaluatorSha256) {
+  const sandbox = evaluation?.sandbox ?? {};
+  const holdoutFailures = Array.isArray(sandbox.holdoutFailures)
+    ? sandbox.holdoutFailures.slice(0, 100).map(item => typeof item === 'string'
+      ? clean(item)
+      : clean(item?.caseId ?? item?.testId ?? item?.id ?? item?.code))
+    : [];
+  const boundary = sandbox.boundaryProbe ?? null;
+  const testSuite = sandbox.projectTestSuite ?? sandbox.testSuite ?? null;
+  return {
+    status: evaluation?.status ?? 'unknown',
+    exitCode: Number.isInteger(evaluation?.exitCode) ? evaluation.exitCode : null,
+    testsPassed: evaluation?.testsPassed === true,
+    evaluatorSha256: evaluation?.evaluatorSha256 ?? null,
+    evaluatorTrusted: evaluation?.evaluatorSha256 === evaluatorSha256,
+    artifactDigest: DIGEST.test(evaluation?.artifactDigest ?? '') ? evaluation.artifactDigest : null,
+    logsDigest: DIGEST.test(evaluation?.logsDigest ?? '') ? evaluation.logsDigest : null,
+    errorCode: clean(evaluation?.errorCode),
+    holdout: Number.isInteger(sandbox.holdoutPassed) && Number.isInteger(sandbox.holdoutTotal)
+      ? { passed: sandbox.holdoutPassed, total: sandbox.holdoutTotal, failures: holdoutFailures }
+      : null,
+    projectTestSuite: testSuite ? {
+      passed: testSuite.passed === true,
+      exitCode: Number.isInteger(testSuite.exitCode) ? testSuite.exitCode : null,
+      errorCode: clean(testSuite.errorCode)
+    } : null,
+    boundary: boundary ? {
+      hostHidden: boundary.hostHidden === true,
+      workspaceReadOnly: boundary.workspaceReadOnly === true,
+      networkBlocked: boundary.networkBlocked === true
+    } : null
+  };
+}
+
+function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
+  const trusted = diagnostic.status === 'completed' && diagnostic.evaluatorTrusted &&
+    Number.isInteger(diagnostic.exitCode);
+  if (!trusted) return 'inconclusive';
+  if (kind === 'executor_health_probe') {
+    return diagnostic.status === 'completed' ? 'supports_hypothesis' : 'refutes_hypothesis';
+  }
+  if (kind === 'verify_evaluator_binding') {
+    return diagnostic.evaluatorTrusted ? 'refutes_hypothesis' : 'supports_hypothesis';
+  }
+  if (kind === 'repeat_boundary_probe') {
+    const boundary = diagnostic.boundary;
+    return boundary && boundary.hostHidden && boundary.workspaceReadOnly && boundary.networkBlocked
+      ? 'refutes_hypothesis' : 'supports_hypothesis';
+  }
+  if (kind === 'holdout_failure_reproduction') {
+    const candidateFailures = candidates.flatMap(candidate =>
+      (candidate.evaluation?.sandbox?.holdoutFailures ?? []).map(item =>
+        typeof item === 'string' ? item : item?.caseId ?? item?.testId ?? item?.id ?? item?.code
+      ).filter(Boolean));
+    const baselineFailures = diagnostic.holdout?.failures ?? baselineDiagnostic?.sandbox?.holdoutFailures ?? [];
+    const baselineFailureSet = new Set(baselineFailures.map(item =>
+      typeof item === 'string' ? item : item?.caseId ?? item?.testId ?? item?.id ?? item?.code
+    ).filter(Boolean));
+    return candidateFailures.some(id => !baselineFailureSet.has(id)) &&
+      diagnostic.holdout?.passed >= diagnostic.holdout?.total
+      ? 'supports_hypothesis'
+      : 'inconclusive';
+  }
+  if (kind === 'project_test_reproduction') {
+    const candidateFailed = candidates.some(candidate =>
+      candidate.evaluation?.sandbox?.projectTestSuite?.passed === false ||
+      candidate.evaluation?.sandbox?.testSuite?.passed === false
+    );
+    return candidateFailed && diagnostic.projectTestSuite?.passed === true
+      ? 'supports_hypothesis' : 'inconclusive';
+  }
+  if (kind === 'repeatability_check') {
+    const prior = baselineDiagnostic ?? {};
+    const changed = prior.status !== diagnostic.status ||
+      prior.exitCode !== diagnostic.exitCode ||
+      prior.artifactDigest !== diagnostic.artifactDigest ||
+      prior.logsDigest !== diagnostic.logsDigest;
+    return changed ? 'supports_hypothesis' : 'refutes_hypothesis';
+  }
+  if (kind === 'bounded_reproduction') {
+    const priorTimedOut = baselineDiagnostic?.status === 'timeout' || baselineDiagnostic?.errorCode === 'TIMEOUT';
+    const repeatedTimedOut = diagnostic.status === 'timeout' || diagnostic.errorCode === 'TIMEOUT';
+    return priorTimedOut && repeatedTimedOut ? 'supports_hypothesis' : 'inconclusive';
+  }
+  return 'inconclusive';
+}
+
+/**
+ * Execute one allowlisted diagnostic through the existing trusted executor.
+ * No model-authored command, shell string, path, or write request is accepted.
+ */
+export async function executeRepairDiagnostic({
+  plan, executor, evaluator, baselineFiles, baselineDigest, baselineDiagnostic = null,
+  candidates = [], identity = {}, signal
+} = {}) {
+  const kind = plan?.kind;
+  const operation = REPAIR_DIAGNOSTIC_OPERATIONS[kind];
+  if (!operation || plan?.falsifiable !== true || !plan?.hypothesisId) {
+    return Object.freeze({
+      schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: 'not_run',
+      reason: 'DIAGNOSTIC_PLAN_NOT_ALLOWLISTED', kind: clean(kind, 80), hypothesisId: clean(plan?.hypothesisId, 100)
+    });
+  }
+  if (signal?.aborted) return Object.freeze({
+    schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: 'not_run',
+    reason: 'OWNER_CANCELLED', kind, hypothesisId: plan.hypothesisId
+  });
+  if (!Array.isArray(baselineFiles) || !baselineFiles.length || !DIGEST.test(baselineDigest ?? '') ||
+      !DIGEST.test(evaluator?.sha256 ?? '')) {
+    return Object.freeze({
+      schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: 'not_run',
+      reason: 'TRUSTED_DIAGNOSTIC_BASELINE_INVALID', kind, hypothesisId: plan.hypothesisId
+    });
+  }
+
+  const boundIdentity = {
+    artifactDigest: DIGEST.test(identity.artifactDigest ?? '') ? identity.artifactDigest : null,
+    sourceCommitSha: COMMIT.test(identity.sourceCommitSha ?? '') ? identity.sourceCommitSha.toLowerCase() : null,
+    workspaceRevision: Number.isSafeInteger(identity.workspaceRevision) && identity.workspaceRevision >= 0
+      ? identity.workspaceRevision : null
+  };
+  let evidence;
+  let executionSource;
+  try {
+    if (operation.mode === 'runtime_adapter') {
+      if (typeof executor?.diagnose !== 'function' ||
+          !executor.diagnosticAdapter?.id || !DIGEST.test(executor.diagnosticAdapter?.sha256 ?? '') ||
+          executor.diagnosticAdapter.enforcesDeadline !== true) {
+        return Object.freeze({
+          schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: 'not_run',
+          reason: 'TRUSTED_RUNTIME_DIAGNOSTIC_ADAPTER_UNAVAILABLE',
+          kind, hypothesisId: plan.hypothesisId, operationId: kind, risk: operation.risk,
+          budgetMs: operation.budgetMs, baselineDigest, identity: boundIdentity
+        });
+      }
+      const result = await executor.diagnose({
+        schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA,
+        operationId: kind,
+        adapter: { id: executor.diagnosticAdapter.id, sha256: executor.diagnosticAdapter.sha256 },
+        budgetMs: operation.budgetMs,
+        risk: operation.risk,
+        baseline: {
+          digest: baselineDigest,
+          files: baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 }))
+        },
+        evaluator: { id: evaluator.id, sha256: evaluator.sha256 },
+        identity: boundIdentity,
+        candidates: candidates.map(candidate => ({
+          id: candidate.id, patchSha256: candidate.patchSha256 ?? null,
+          eligible: candidate.eligible === true, evaluation: candidate.evaluation ?? null
+        })),
+        signal
+      });
+      if (result?.adapterId !== executor.diagnosticAdapter.id ||
+          result?.adapterSha256 !== executor.diagnosticAdapter.sha256 ||
+          result?.operationId !== kind || result?.baselineDigest !== baselineDigest ||
+          result?.evaluatorSha256 !== evaluator.sha256 ||
+          canonicalJson(result?.identity ?? null) !== canonicalJson(boundIdentity) ||
+          !['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(result?.outcome) ||
+          !result?.evidence || typeof result.evidence !== 'object' || Array.isArray(result.evidence)) {
+        return Object.freeze({
+          schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: 'unknown',
+          reason: 'TRUSTED_RUNTIME_DIAGNOSTIC_RECEIPT_INVALID',
+          kind, hypothesisId: plan.hypothesisId, operationId: kind,
+          adapterId: executor.diagnosticAdapter.id, adapterSha256: executor.diagnosticAdapter.sha256,
+          baselineDigest, identity: boundIdentity
+        });
+      }
+      evidence = {
+        adapterId: executor.diagnosticAdapter.id,
+        adapterSha256: executor.diagnosticAdapter.sha256,
+        operationId: kind,
+        outcome: result.outcome,
+        detail: result.evidence
+      };
+      executionSource = 'pinned_runtime_diagnostic_adapter';
+    } else {
+      if (typeof executor?.evaluate !== 'function') throw new Error('TRUSTED_EVALUATOR_UNAVAILABLE');
+      const files = baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 }));
+      const evaluation = await executor.evaluate({
+        workspacePath: null,
+        workspaceFiles: files,
+        candidateId: 'diagnostic-' + kind,
+        evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
+        baseline: { digest: baselineDigest, files },
+        candidate: { files },
+        diagnostic: { schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, operationId: kind, budgetMs: operation.budgetMs },
+        signal
+      });
+      const normalized = normalizedEvaluation(evaluation, evaluator.sha256);
+      const outcome = outcomeFor(kind, normalized, baselineDiagnostic, candidates);
+      evidence = { operationId: kind, outcome, evaluation: normalized };
+      executionSource = 'pinned_baseline_evaluator';
+    }
+  } catch (error) {
+    return Object.freeze({
+      schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: signal?.aborted ? 'not_run' : 'unknown',
+      reason: clean(error?.code ?? error?.message ?? error?.name ?? 'TRUSTED_DIAGNOSTIC_EXECUTION_FAILED'),
+      kind, hypothesisId: plan.hypothesisId, operationId: kind,
+      risk: operation.risk, budgetMs: operation.budgetMs,
+      baselineDigest, identity: boundIdentity
+    });
+  }
+
+  const evidenceSha256 = sha256(canonicalJson(evidence));
+  const outcome = evidence.outcome;
+  const observation = {
+    source: 'trusted_repair_diagnostic',
+    kind,
+    status: 'passed',
+    code: 'DIAGNOSTIC_' + outcome.toUpperCase(),
+    summary: 'Trusted diagnostic completed: ' + outcome,
+    artifactDigest: boundIdentity.artifactDigest,
+    sourceCommitSha: boundIdentity.sourceCommitSha,
+    workspaceRevision: boundIdentity.workspaceRevision
+  };
+  return Object.freeze({
+    schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA,
+    status: outcome === 'inconclusive' ? 'inconclusive' : 'completed',
+    executionStatus: 'completed',
+    kind, hypothesisId: plan.hypothesisId,
+    operationId: kind, risk: operation.risk, budgetMs: operation.budgetMs,
+    executionSource, baselineDigest, identity: boundIdentity,
+    outcome, evidence, evidenceSha256, observation
+  });
+}
