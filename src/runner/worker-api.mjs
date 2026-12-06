@@ -2431,15 +2431,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
         let result;
         try {
-          emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
-          const runtimeProbeResult = await executionAgent.executeTerminal({
-            command: 'node --version && npm --version && python3 --version && git --version',
-            cwd: '/workspace',
-            timeoutSeconds: 30
-          }, snapshot, binaryAssets);
-          const runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
-          emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
-            profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
+          let runtimeProfile = null;
+          if (snapshot.files.some(file => file.path === 'package.json')) {
+            emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
+            const runtimeProbeResult = await executionAgent.executeTerminal({
+              command: 'node --version && npm --version && python3 --version && git --version',
+              cwd: '/workspace',
+              timeoutSeconds: 30
+            }, snapshot, binaryAssets);
+            runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
+            emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
+              profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
+          } else {
+            emit({ type: 'build.runtime_probe_skipped', revision: snapshot.revision, reason: 'NO_PACKAGE_MANIFEST' });
+          }
           result = await runNinjaBuildPlan({
             files: snapshot.files,
             includeTests,
