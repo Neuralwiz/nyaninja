@@ -55,6 +55,16 @@ test('planner refuses malformed or missing experiment definitions', () => {
   assert.equal(result.selected, null);
 });
 
+test('planner refuses to select experiments without distinct predicted outcomes', () => {
+  const result = selectRepairExperiment({ hypotheses: [
+    hypothesis('vague', 'vague_probe', 'read_only', 'The check may fail.', 'The check may fail.')
+  ] });
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.reason, 'NO_VALID_FALSIFIABLE_EXPERIMENT');
+  assert.equal(result.selected, null);
+  assert.deepEqual(result.ranking, []);
+});
+
 test('planner rejects oversized or malformed experiment history', () => {
   assert.throws(() => selectRepairExperiment({ hypotheses: Array(13).fill({}) }), /REPAIR_EXPERIMENT_HYPOTHESES_INVALID/);
   assert.throws(() => selectRepairExperiment({ attemptedKinds: [1] }), /REPAIR_EXPERIMENT_HISTORY_INVALID/);
