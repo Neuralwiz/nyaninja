@@ -4050,7 +4050,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   });
     // Close the loop deterministically: never stop a game mission on source the playtester never saw.
     const buildTool = executionAgent && projectCoordinator ? registry.get('project_build') : null;
-    if (buildTool && !signal?.aborted && ['completed', 'completed_with_caveat', 'blocked'].includes(result?.status) &&
+    // A failed model (e.g. spent xAI credits) needs no model for this: build + playtest are deterministic.
+    if (buildTool && !signal?.aborted && ['completed', 'completed_with_caveat', 'blocked', 'failed'].includes(result?.status) &&
         needsClosingRetest(result.receipts, body.message)) {
       emit({ type: 'build.closing_retest_started' });
       closingRetestRequested = true;
@@ -4084,7 +4085,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (split.answer.trim()) { result = { ...result, answer: split.answer }; suggestions = split.suggestions; }
   }
   // The playtest ledger, not model prose, is the owner-facing record of what the game can do.
-  if (typeof result?.answer === 'string' && ['completed', 'completed_with_caveat'].includes(result.status)) {
+  if (typeof result?.answer === 'string' && (['completed', 'completed_with_caveat'].includes(result.status) ||
+      (Array.isArray(result.receipts) && result.receipts.some(receipt => receipt?.closingRetest === true)))) {
     result = { ...result, answer: appendLedgerToAnswer(result.answer, result.receipts) };
   }
   if (ownerApprovalRequests.length) { result = { ...result, status: 'awaiting_approval' }; suggestions = []; }

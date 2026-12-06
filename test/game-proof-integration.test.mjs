@@ -121,6 +121,8 @@ test('the reserved closing build belongs to the run, not the model', () => {
   assert.match(source, /buildsRemaining: \(\) => Math\.max\(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts\)\n/);
   assert.match(source, /needsClosingRetest\(result\.receipts, body\.message\)/);
   assert.match(source, /closingRetestReceipt\(output\)/);
+  assert.match(source, /\['completed', 'completed_with_caveat', 'blocked', 'failed'\]\.includes\(result\?\.status\) &&\n\s+needsClosingRetest/);
+  assert.match(source, /result\.receipts\.some\(receipt => receipt\?\.closingRetest === true\)/);
   // The retest runs inside the mission lease, before activity capture closes.
   assert.ok(source.indexOf('closingRetestReceipt(output)') < source.indexOf('if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);'));
 });
