@@ -247,7 +247,8 @@ test('trusted diagnostic outcomes update only the targeted hypothesis and remain
       evidenceSha256: patchB,
       observation: {
         source: 'trusted_repair_diagnostic',
-        status: 'passed',
+        status: 'unknown',
+        executionStatus: 'completed',
         code: 'DIAGNOSTIC_SUPPORTS_HYPOTHESIS',
         artifactDigest: identity.artifactDigest,
         sourceCommitSha: identity.sourceCommitSha,
