@@ -65,3 +65,33 @@ test('Cloudflare repair executor fails closed on unpinned evaluators, stale snap
     candidate: { files: baselineFiles }
   }), /BASELINE_FILE_INVALID|SENSITIVE_PATH_DENIED/);
 });
+
+
+test('Cloudflare repair executor exposes only a fully pinned deadline-enforcing runtime diagnostic adapter', () => {
+  const evaluatorSource = 'export const candidateContract = {};';
+  const evaluatorModule = {
+    candidateContract: { file: 'src/app.mjs', exportName: 'app', testFiles: [] },
+    createCases: async () => [{ args: [] }],
+    verifyResults: async () => ({ passed: true, passedCases: 1, totalCases: 1, failures: [] })
+  };
+  const diagnosticAdapter = { id: 'browser-run-v1', sha256: sha('browser-adapter'), enforcesDeadline: true };
+  const diagnose = async input => ({ operationId: input.operationId });
+  const executor = createCloudflareRepairExecutor({
+    sandbox: { evaluateCandidate: async () => ({}) },
+    evaluatorId: 'pinned', evaluatorSha256: sha(evaluatorSource),
+    evaluatorSource, evaluatorModule, diagnosticAdapter, diagnose
+  });
+  assert.deepEqual(executor.diagnosticAdapter, diagnosticAdapter);
+  assert.equal(executor.diagnose, diagnose);
+  assert.throws(() => createCloudflareRepairExecutor({
+    sandbox: { evaluateCandidate: async () => ({}) },
+    evaluatorId: 'pinned', evaluatorSha256: sha(evaluatorSource),
+    evaluatorSource, evaluatorModule, diagnosticAdapter
+  }), /DIAGNOSTIC_ADAPTER_INVALID/);
+  assert.throws(() => createCloudflareRepairExecutor({
+    sandbox: { evaluateCandidate: async () => ({}) },
+    evaluatorId: 'pinned', evaluatorSha256: sha(evaluatorSource),
+    evaluatorSource, evaluatorModule,
+    diagnosticAdapter: { ...diagnosticAdapter, enforcesDeadline: false }, diagnose
+  }), /DIAGNOSTIC_ADAPTER_INVALID/);
+});

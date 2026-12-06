@@ -87,6 +87,10 @@ export function createBuildRepairContext({
   if (hasBrowserIssues) {
     diagnostics.push({
       source: 'browser',
+      status: browserObservations.status === 'failed' ? 'failed' : 'unknown',
+      artifactDigest: observedArtifactDigest,
+      workspaceRevision: Number.isSafeInteger(buildResult.workspaceRevision) ? buildResult.workspaceRevision : null,
+      summary: 'Browser Run observations for the exact compiled project artifact.',
       consoleErrors: (browserObservations.consoleErrors ?? []).slice(0, 20),
       pageErrors: (browserObservations.pageErrors ?? []).slice(0, 10),
       resourceErrors: (browserObservations.resourceErrors ?? []).slice(0, 10),
@@ -102,6 +106,7 @@ export function createBuildRepairContext({
       source: 'responsive',
       status: 'failed',
       artifactDigest: observedArtifactDigest,
+      workspaceRevision: Number.isSafeInteger(buildResult.workspaceRevision) ? buildResult.workspaceRevision : null,
       responsiveStatus: 'issues_found',
       coverage: browserObservations.responsiveCoverage && typeof browserObservations.responsiveCoverage === 'object'
         ? {
@@ -130,6 +135,7 @@ export function createBuildRepairContext({
       source: 'accessibility',
       status: 'failed',
       artifactDigest: observedArtifactDigest,
+      workspaceRevision: Number.isSafeInteger(buildResult.workspaceRevision) ? buildResult.workspaceRevision : null,
       accessibilityStatus: 'issues_found',
       signals: {
         unnamedControlCount: Number.isSafeInteger(semantics.unnamedControlCount) ? semantics.unnamedControlCount : 0,

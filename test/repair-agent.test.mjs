@@ -498,6 +498,7 @@ test('repair agent executes one allowlisted holdout diagnostic and binds its res
       inspectPaths: ['src/value.mjs'],
       writablePaths: ['src'],
       evaluator: { id: 'trusted-diagnostic-contract', sha256: evaluatorSha, command: ['frozen-check'] },
+      repairContext: { artifactDigest: sha('browser-artifact'), workspaceRevision: 9, diagnostics: [], failureEvidence: null },
       model: { propose: async ({ files }) => ({ candidates: [{
         id: 'failing-holdout-candidate',
         hypothesis: 'Candidate may break one holdout scenario',
@@ -532,6 +533,8 @@ test('repair agent executes one allowlisted holdout diagnostic and binds its res
     assert.equal(result.capsule.environment.failureIntelligenceInput.status, 'no_candidate');
     assert.ok(result.capsule.environment.failureIntelligenceInput.attemptedExperimentKinds.includes('holdout_failure_reproduction'));
     assert.deepEqual(result.capsule.environment.failureIntelligenceInput.identity, result.diagnosticExecution.identity);
+    assert.equal(result.diagnosticExecution.identity.artifactDigest, sha('browser-artifact'));
+    assert.equal(result.diagnosticExecution.identity.workspaceRevision, 9);
     assert.equal(result.capsule.environment.failureIntelligenceInput.repairEvidence.failureEvidence, null);
     assert.equal(result.repairEpisode.diagnosticExecution.evidenceSha256, result.diagnosticExecution.evidenceSha256);
     const hypothesis = result.failureIntelligence.hypotheses.find(item => item.id === 'candidate_breaks_hidden_scenario');

@@ -7,6 +7,8 @@ on:
       - ".github/workflows/self-repair-proof.yml"
       - "src/repair/bubblewrap-executor.mjs"
       - "src/repair/diagnostic-executor.mjs"
+      - "src/adapters/browser/repair-diagnostics.mjs"
+      - "test/browser-repair-diagnostics.test.mjs"
       - "test/diagnostic-executor.test.mjs"
       - "test/repair-agent.test.mjs"
       - "test/bubblewrap-executor.test.mjs"
