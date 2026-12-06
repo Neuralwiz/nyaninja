@@ -161,6 +161,14 @@ export async function runAgent({
   checkpointVersion=saved.version;
   checkpointSequence=sequence;
  };
+ const clearCheckpoint=async()=>{
+  if(!checkpointStore||checkpointVersion<1)return;
+  try {
+   const result=await checkpointStore.clear({runId:checkpointKey,expectedVersion:checkpointVersion});
+   if(result?.cleared){checkpointVersion=0;checkpointSequence=0;}
+   else emit({type:'agent.checkpoint_cleanup_deferred'});
+  } catch { emit({type:'agent.checkpoint_cleanup_deferred'}); }
+ };
  // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
  const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
  const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}),...(mission?[planTool]:[])];
@@ -266,7 +274,7 @@ export async function runAgent({
     continue;
    }
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
-   if(first?.ok){emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}
+   if(first?.ok){await clearCheckpoint();emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}
    emit({type:'agent.answer_repair_started',step,violations:(first?.violations||[]).slice(0,8)});
    let repair=null;
    try {
@@ -292,6 +300,7 @@ export async function runAgent({
    let second={ok:false}; if(candidate){try{second=await answerPolicy.validate(candidate,allReceipts);}catch{second={ok:false,violations:['ANSWER_POLICY_FAILED']};}}
    let safeAnswer=candidate||response.text;
    if(!second?.ok){try{safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,second?.violations||first?.violations||[]);}catch{safeAnswer='Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.';}}
+   await clearCheckpoint();
    emit({type:'agent.answer_ready'});
    return {status:'completed_with_caveat',answer:withRemainingPlan(String(safeAnswer||'Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.')),receipts:allReceipts,journal,...(mission?{mission}:{})};
   }
