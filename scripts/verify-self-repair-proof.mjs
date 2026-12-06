@@ -7,6 +7,7 @@ import { createBubblewrapRepairExecutor } from '../src/repair/bubblewrap-executo
 import { ROUTE_SEGMENT_EVALUATOR_ID } from '../src/repair/route-segment-evaluator.mjs';
 import { canonicalJson, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { analyzeRepairFailure } from '../src/repair/failure-intelligence.mjs';
+import { verifyRepairDiagnosticReceipt } from '../src/repair/diagnostic-executor.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGET = 'src/repair/fixtures/route-segment.mjs';
@@ -35,7 +36,14 @@ function verifyExportedJournal(entries, runId) {
 
 function verifyAttemptBaselineDiagnostic(attempt) {
   const capsule = attempt.capsule;
-  if (!capsule || attempt.status === 'candidate_selected_pending_review') return;
+  if (!capsule) return;
+  const diagnosticExecution = attempt.diagnosticExecution ?? { status: 'not_run' };
+  if (!verifyRepairDiagnosticReceipt(diagnosticExecution) ||
+      canonicalJson(capsule.environment?.diagnosticExecution ?? { status: 'not_run' }) !== canonicalJson(diagnosticExecution) ||
+      canonicalJson(capsule.environment?.failureIntelligence ?? null) !== canonicalJson(attempt.failureIntelligence ?? null)) {
+    throw new Error('INDEPENDENT_DIAGNOSTIC_RECEIPT_BINDING_INVALID');
+  }
+  if (attempt.status === 'candidate_selected_pending_review') return;
   const diagnostic = capsule.environment?.baselineDiagnostic ?? { status: 'not_run' };
   if (diagnostic.status !== 'not_run') {
     if (diagnostic.baselineDigest !== capsule.baseline.sourceSha256 ||
