@@ -4,6 +4,7 @@ import { createHmac, createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
@@ -1991,8 +1992,8 @@ test('owner permit read and approval require the project owner key and exact act
   }), permitEnv));
   assert.equal(approved.status, 200);
   assert.equal(approved.body.permit.status, 'approved');
-  assert.equal(permitCalls[1][1].missionId, 'mission-approval');
-  assert.equal(permitCalls[1][1].actionDigest, actionDigest);
+  assert.equal(permitCalls[2][1].missionId, 'mission-approval');
+  assert.equal(permitCalls[2][1].actionDigest, actionDigest);
   const denied = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base + '/approve', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': 'c'.repeat(64) },
@@ -2005,14 +2006,13 @@ test('owner permit read and approval require the project owner key and exact act
 test('owner approval applies only the exact repair candidate through workspace CAS', async () => {
   const permitId = 'repair_' + 'f'.repeat(48);
   const patch = [{ path: 'src/game.js', expectedSha256: 'a'.repeat(64), find: 'old()', replace: 'new()' }];
-  const patchSha256 = createHash('sha256').update(JSON.stringify(patch)).digest('hex');
+  const patchSha256 = createHash('sha256').update(canonicalJson(patch)).digest('hex');
   const action = {
     schema: 'nyaninja/repair-candidate-apply/v1', kind: 'repair.candidate.apply',
     projectId: previewProjectId, missionId: 'mission-repair-apply',
     capsuleSha256: 'b'.repeat(64), candidateId: 'candidate-1',
     baselineSha256: 'c'.repeat(64), workspaceRevision: 7, patchSha256, patch
   };
-  const { canonicalJson } = await import('../src/core/journal.mjs');
   const actionDigest = createHash('sha256').update(canonicalJson(action)).digest('hex');
   const calls = [];
   let permit = { permitId, projectId: previewProjectId, missionId: action.missionId,
