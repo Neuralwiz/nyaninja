@@ -807,6 +807,10 @@ export function chatAnswerPolicy() {
     receipt?.kind === 'tool' && receipt.status === 'ok' && receipt.name === 'project_build' &&
     receipt.output?.schema === 'nyaninja/project-build-result/v1'
   );
+  // A passed gameplay contract on the signed artifact is real play-testing evidence.
+  const gameplayPassed = receipts => (Array.isArray(receipts) ? receipts : []).some(receipt =>
+    receipt?.kind === 'tool' && receipt.name === 'gameplay_probe_artifact' && receipt.status === 'ok' &&
+    receipt.output?.verification === 'passed' && /^[a-f0-9]{64}$/.test(receipt.output?.artifactDigest ?? ''));
   const browserRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' && (
       (['browser_snapshot', 'browser_act'].includes(receipt.name) && receipt.output?.status === 'ok') ||
@@ -826,6 +830,7 @@ export function chatAnswerPolicy() {
     const commands = terminalRuns(receipts).map(receipt => receipt.input.command);
     if (['ran', 'executed', 'kört'].includes(verb)) return commands.length > 0 ||
       builds.some(receipt => Array.isArray(receipt.output.stages) && receipt.output.stages.some(stage => stage.status === 'passed'));
+    if (['tested', 'testat'].includes(verb) && gameplayPassed(receipts)) return true;
     if (['tested', 'testat'].includes(verb)) return commands.some(command =>
       /\b(test|tests|check|verify|lint|typecheck|playwright|vitest|jest|pytest)\b/i.test(command)) ||
       builds.some(receipt => receipt.output.stages?.some(stage => stage.id === 'test' && stage.status === 'passed'));
@@ -3443,7 +3448,7 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'agent.answer_repair_started') send('status', {
               phase: 'answer_repair_started', tone: 'warning',
               label: 'Kontrollerar att svaret stämmer med utförda åtgärder',
-              violations: (Array.isArray(event.violations) ? event.violations : []).map(String).filter(value => /^[A-Z0-9_:-]{1,80}$/.test(value)).slice(0, 8)
+              violations: (Array.isArray(event.violations) ? event.violations : []).map(String).filter(value => /^[A-Z0-9_]{1,60}(?::[A-Za-zÅÄÖåäö]{1,20})?$/.test(value)).slice(0, 8)
             });
             else if (event.type === 'agent.answer_repair_completed') send('status', {
               phase: 'answer_repair_completed', tone: 'success',
@@ -3469,6 +3474,7 @@ async function handleXaiChat(request, env) {
               phase: 'model_failed', tone: 'error',
               label: event.reason === 'MODEL_TIMEOUT' ? 'Grok hann inte svara inom tidsgränsen'
                 : event.reason === 'XAI_RATE_LIMITED' ? 'Grok är tillfälligt överbelastad'
+                : event.reason === 'XAI_CREDITS_EXHAUSTED' ? 'xAI-krediterna är slut eller utgiftsgränsen är nådd'
                 : 'AI-motorn kunde inte slutföra förfrågan',
               reason: event.reason ?? null, providerStatus: event.providerStatus ?? null, providerMessage: event.providerMessage ?? null
             });

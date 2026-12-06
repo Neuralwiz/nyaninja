@@ -129,3 +129,18 @@ test('xAI adapter sends a configured reasoning effort and drops it once if the p
   assert.equal(bodies[1].reasoning, undefined);
   assert.equal(result.telemetry.reasoningEffort, 'default');
 });
+
+test('spent xAI credits are named as such, are not retried and do not leak the team id', async () => {
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    fetchImpl: async () => new Response(JSON.stringify({ code: 'Some resource has been exhausted',
+      error: 'Your team 73925d2e-c5c5-4570-9d47-3b7ea2fb7894 has either used all available credits or reached its monthly spending limit.' }),
+      { status: 403, headers: { 'content-type': 'application/json' } })
+  });
+  await assert.rejects(model.complete({ messages: [{ role: 'user', content: 'hej' }], tools: [] }), error => {
+    assert.equal(error.code, 'XAI_CREDITS_EXHAUSTED');
+    assert.equal(error.retryable, false);
+    assert.doesNotMatch(error.providerMessage, /73925d2e/);
+    return true;
+  });
+});

@@ -119,8 +119,12 @@ function providerError(response, payload) {
       : status === 429 ? 'XAI_RATE_LIMITED'
       : status === 408 || status === 409 || status === 425 || status >= 500
         ? 'XAI_UPSTREAM_UNAVAILABLE' : 'XAI_UPSTREAM_FAILED';
-  const error = new Error(code);
-  error.code = code;
+  const rawMessage = payload?.error?.message ?? payload?.message ?? (typeof payload?.error === 'string' ? payload.error : null);
+  // Spent credits / spending limit is an account state, not a key problem; name it so the owner knows what to fix.
+  const creditsExhausted = typeof rawMessage === 'string' && /credits|spending limit/i.test(rawMessage) && [402, 403, 429].includes(status);
+  const finalCode = creditsExhausted ? 'XAI_CREDITS_EXHAUSTED' : code;
+  const error = new Error(finalCode);
+  error.code = finalCode;
   error.status = status || null;
   error.retryable = ['XAI_RATE_LIMITED', 'XAI_UPSTREAM_UNAVAILABLE'].includes(code);
   error.retryAfterMs = retryAfterMs(response);
@@ -129,8 +133,9 @@ function providerError(response, payload) {
     error.providerCode = providerCode;
   }
   // A short, sanitized provider explanation is kept for diagnosis (never request content or keys).
-  const message = payload?.error?.message ?? payload?.message ?? (typeof payload?.error === 'string' ? payload.error : null);
-  if (typeof message === 'string') error.providerMessage = message.replace(/[A-Za-z0-9+/=_-]{40,}/g, '[…]').replace(/\s+/g, ' ').slice(0, 240);
+  if (typeof rawMessage === 'string') error.providerMessage = rawMessage
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '[id]')
+    .replace(/[A-Za-z0-9+/=_-]{40,}/g, '[…]').replace(/\s+/g, ' ').slice(0, 240);
   const requestId = response.headers?.get?.('x-request-id') ?? response.headers?.get?.('request-id');
   if (typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(requestId)) error.requestId = requestId;
   return error;

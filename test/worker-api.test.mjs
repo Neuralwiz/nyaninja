@@ -2187,3 +2187,10 @@ test('paid image tools are only offered for simple arcade games when the user as
   const source = await (await import('node:fs/promises')).readFile(new URL('../src/runner/xai-image-generation.mjs', import.meta.url), 'utf8');
   assert.match(source, /AbortSignal\.any\(\[signal, AbortSignal\.timeout\(IMAGE_TIMEOUT_MS\)\]\)/);
 });
+
+test('a passed gameplay contract on the signed artifact supports a "speltestat" claim; an observation does not', async () => {
+  const policy = chatAnswerPolicy();
+  const probe = verification => ({ kind: 'tool', name: 'gameplay_probe_artifact', status: 'ok', output: { verification, artifactDigest: 'd'.repeat(64) } });
+  assert.equal((await policy.validate('Jag har testat spelet i webbläsaren.', [probe('passed')])).ok, true);
+  assert.equal((await policy.validate('Jag har testat spelet i webbläsaren.', [probe('not_run')])).ok, false);
+});
