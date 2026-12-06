@@ -12,3 +12,12 @@
 10. Preserve user data, journals, checkpoints and migration state unless an explicit reviewed migration says otherwise.
 11. No placeholder capabilities, decorative status, duplicate engines or speculative abstractions without a working vertical slice.
 12. Report exact commit SHA, checks run, checks not run, and whether CI/runtime/browser/deployment evidence exists.
+
+## Deploying (Cloudflare)
+
+- `wrangler.jsonc` top level is **production**: Worker `nyaninja-repair-control`, custom domain `nyaninja.cryptchat.chat` (declared in config), `workers_dev` off. Never rename it or rewrite its Durable Object migrations; project state lives there.
+- `env.staging` is **staging**: Worker `nyaninja-staging` at `https://nyaninja-staging.planka.workers.dev`, own Durable Objects and R2 bucket `nyaninja-game-assets-staging`, no containers. Test there, not against production.
+- Normal production path: push to `main` → NyaNinja CI → the *Promote to production* workflow fast-forwards the `production` branch → Cloudflare Workers Builds deploys `production`. Do not deploy production by hand in normal work.
+- The only manual path (staging, or a production emergency) is `node scripts/deploy.mjs --env staging|production`. It refuses a dirty tree, anything but exact `origin/main`, failing tests, and a target that already runs a commit HEAD does not contain. Never run `wrangler deploy` directly; concurrent manual deploys from stale checkouts have overwritten newer production versions.
+- Every version is tagged with its commit; `GET /health` returns `version.tag`. Roll back with `wrangler rollback` to a listed version id and report it.
+- `POST /api/chat` is limited to 10 requests/min per IP and other `POST /v1/*` to 120/min per IP (Workers rate-limiting bindings).

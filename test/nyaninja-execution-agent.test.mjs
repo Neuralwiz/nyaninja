@@ -317,3 +317,17 @@ test('typed web-agent tools replace model-written browser code and target the ac
     assert.match(page, new RegExp("method: '" + method.replace('.', '\\.') + "', sessionId: 'active'"));
   }
 });
+
+test('production config pins the custom domain and a separate staging worker with its own state', async () => {
+  const config = JSON.parse(await read('../wrangler.jsonc'));
+  assert.equal(config.name, 'nyaninja-repair-control');
+  assert.equal(config.workers_dev, false);
+  assert.deepEqual(config.routes, [{ pattern: 'nyaninja.cryptchat.chat', custom_domain: true }]);
+  assert.deepEqual(config.migrations.map(item => item.tag), ['v1', 'v2', 'v3']);
+  const staging = config.env.staging;
+  assert.equal(staging.name, 'nyaninja-staging');
+  assert.deepEqual(staging.routes, []);
+  assert.ok(staging.r2_buckets.every(item => item.bucket_name !== 'nyaninja-game-assets'));
+  const ids = [...config.ratelimits, ...staging.ratelimits].map(item => item.namespace_id);
+  assert.equal(new Set(ids).size, ids.length);
+});
