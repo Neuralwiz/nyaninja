@@ -2332,6 +2332,40 @@ test('mission activity replay includes gameplay proof, asset identity and repair
 });
 
 
+test('mission activity replay preserves bounded responsive proof without leaking arbitrary fields', () => {
+  const events = [{ eventId: 'responsive-proof', type: 'mission.agent_activity', payload: {
+    runId: 'run-responsive', attemptId: 'attempt-responsive',
+    items: [{ index: 1, activityType: 'build.browser_completed', label: 'Browser Run klar', tone: 'success',
+      details: {
+        artifactDigest: 'a'.repeat(64), responsiveStatus: 'no_overflow_observed',
+        responsiveCoverage: { status: 'partial', discoveredBreakpointCount: 4, testedWidthCount: 7,
+          inaccessibleStylesheets: 1, privateToken: 'do-not-copy' },
+        responsiveProbe: { source: 'rendered-stylesheet-media-queries',
+          discoveredBreakpoints: [480, 768, 1024, 1280, -1, 'secret'],
+          testedWidths: [390, 479, 481, 768, 1023, 1025, 1440, 9000],
+          inaccessibleStylesheets: 1, rawCss: 'private css' },
+        viewportAudits: [
+          { profile: 'mobile', width: 390, height: 844, horizontalOverflow: false, documentWidth: 390 },
+          { profile: 'unknown', width: 768, height: 1024, horizontalOverflow: null },
+          { profile: 'breakpoint-below-768', width: 767, height: 1024, horizontalOverflow: false, breakpoint: 768, edge: 'below' }
+        ]
+      } }]
+  } }];
+  const activity = projectChatActivityFromEvents(events, 120, {
+    runId: 'run-responsive', attemptId: 'attempt-responsive'
+  });
+  assert.equal(activity.length, 1);
+  assert.equal(activity[0].details.responsiveStatus, 'no_overflow_observed');
+  assert.deepEqual(activity[0].details.responsiveCoverage, {
+    status: 'partial', discoveredBreakpointCount: 4, testedWidthCount: 7, inaccessibleStylesheets: 1
+  });
+  assert.deepEqual(activity[0].details.responsiveProbe.discoveredBreakpoints, [480, 768, 1024, 1280]);
+  assert.deepEqual(activity[0].details.responsiveProbe.testedWidths, [390, 479, 481, 768, 1023, 1025]);
+  assert.equal(activity[0].details.viewportAudits.length, 2);
+  assert.equal(activity[0].details.viewportAudits[1].edge, 'below');
+  assert.doesNotMatch(JSON.stringify(activity), /do-not-copy|private css|secret/);
+});
+
 test('project outcome never reports a failed build as ready even when the tool call itself returned normally', () => {
   const outcome = summarizeProjectOutcome([{
     kind:'tool', name:'project_build', status:'ok',
