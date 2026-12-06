@@ -55,21 +55,22 @@ function normalizedEvaluation(evaluation, evaluatorSha256) {
 }
 
 function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
-  const trusted = diagnostic.status === 'completed' && diagnostic.evaluatorTrusted &&
-    Number.isInteger(diagnostic.exitCode);
+  const trusted = diagnostic.evaluatorTrusted && ['completed', 'failed', 'timeout'].includes(diagnostic.status);
   if (!trusted) return 'inconclusive';
   if (kind === 'executor_health_probe') {
-    return diagnostic.status === 'completed' ? 'supports_hypothesis' : 'refutes_hypothesis';
+    return diagnostic.status === 'completed' ? 'refutes_hypothesis' : 'supports_hypothesis';
   }
   if (kind === 'verify_evaluator_binding') {
     return diagnostic.evaluatorTrusted ? 'refutes_hypothesis' : 'supports_hypothesis';
   }
   if (kind === 'repeat_boundary_probe') {
+    if (diagnostic.status !== 'completed') return 'inconclusive';
     const boundary = diagnostic.boundary;
     return boundary && boundary.hostHidden && boundary.workspaceReadOnly && boundary.networkBlocked
       ? 'refutes_hypothesis' : 'supports_hypothesis';
   }
   if (kind === 'holdout_failure_reproduction') {
+    if (diagnostic.status !== 'completed') return 'inconclusive';
     const candidateFailures = candidates.flatMap(candidate =>
       (candidate.evaluation?.sandbox?.holdoutFailures ?? []).map(item =>
         typeof item === 'string' ? item : item?.caseId ?? item?.testId ?? item?.id ?? item?.code
@@ -84,6 +85,7 @@ function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
       : 'inconclusive';
   }
   if (kind === 'project_test_reproduction') {
+    if (diagnostic.status !== 'completed') return 'inconclusive';
     const candidateFailed = candidates.some(candidate =>
       candidate.evaluation?.sandbox?.projectTestSuite?.passed === false ||
       candidate.evaluation?.sandbox?.testSuite?.passed === false
@@ -92,6 +94,7 @@ function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
       ? 'supports_hypothesis' : 'inconclusive';
   }
   if (kind === 'repeatability_check') {
+    if (diagnostic.status !== 'completed') return 'inconclusive';
     const prior = baselineDiagnostic ?? {};
     const changed = prior.status !== diagnostic.status ||
       prior.exitCode !== diagnostic.exitCode ||
@@ -102,7 +105,8 @@ function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
   if (kind === 'bounded_reproduction') {
     const priorTimedOut = baselineDiagnostic?.status === 'timeout' || baselineDiagnostic?.errorCode === 'TIMEOUT';
     const repeatedTimedOut = diagnostic.status === 'timeout' || diagnostic.errorCode === 'TIMEOUT';
-    return priorTimedOut && repeatedTimedOut ? 'supports_hypothesis' : 'inconclusive';
+    return priorTimedOut && repeatedTimedOut ? 'supports_hypothesis' :
+      priorTimedOut && !repeatedTimedOut ? 'refutes_hypothesis' : 'inconclusive';
   }
   return 'inconclusive';
 }
