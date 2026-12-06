@@ -130,11 +130,14 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const preRestartSnapshots = restartAction
     ? stateTrace.filter(item => Number.isSafeInteger(item?.index) && item.index < restartAction.index)
     : [];
+  const postRestartObservation = restartAction
+    ? stateTrace.find(item => item?.index === restartAction.index && item?.gameplayState && typeof item.gameplayState === 'object')
+    : null;
   const contractSnapshots = Array.isArray(mechanics) && mechanics.includes('restart')
     ? preRestartSnapshots.map(item => item?.gameplayState).filter(Boolean)
     : stateTrace.map(item => item?.gameplayState).filter(Boolean);
   let gameplayContract = Array.isArray(mechanics) && mechanics.length
-    ? verifyGameplayContract({ before: initial.gameplayState, after: final.gameplayState, snapshots: contractSnapshots, mechanics, artifactDigest })
+    ? verifyGameplayContract({ before: initial.gameplayState, after: final.gameplayState, restartAfter: postRestartObservation?.gameplayState ?? null, snapshots: contractSnapshots, mechanics, artifactDigest })
     : null;
   if (gameplayContract && !evidenceComplete && gameplayContract.status === 'passed') {
     gameplayContract = { ...gameplayContract, status:'not_run', verification:'not_run', reason:'GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE' };
