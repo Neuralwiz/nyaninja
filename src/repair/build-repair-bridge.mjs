@@ -51,13 +51,19 @@ export function createBuildRepairContext({
     ? gameplayEvidence.gameplayContract.checks : (Array.isArray(gameplayEvidence?.checks) ? gameplayEvidence.checks : []);
   const gameplayArtifactDigest = hasGameplayIssues && /^[a-f0-9]{64}$/.test(gameplayEvidence.artifactDigest ?? '')
     ? gameplayEvidence.artifactDigest : null;
-  const buildArtifactDigest = /^[a-f0-9]{64}$/.test(buildResult.artifactDigest ?? '') ? buildResult.artifactDigest : null;
+  const observedArtifactDigest = /^[a-f0-9]{64}$/.test(browserObservations?.artifactDigest ?? '')
+    ? browserObservations.artifactDigest : null;
+  const buildArtifactDigest = /^[a-f0-9]{64}$/.test(buildResult.artifactDigest ?? '')
+    ? buildResult.artifactDigest : observedArtifactDigest;
+  const hasResponsiveIssues = browserObservations?.responsiveStatus === 'issues_found';
+  const hasAccessibilityIssues = browserObservations?.accessibilityStatus === 'issues_found';
   const hasBrowserIssues = browserObservations && (
     browserObservations.status === 'failed' ||
     browserObservations.consoleErrors?.length ||
     browserObservations.pageErrors?.length ||
     browserObservations.resourceErrors?.length ||
-    browserObservations.failedImages?.length
+    browserObservations.failedImages?.length ||
+    hasResponsiveIssues || hasAccessibilityIssues
   );
 
   if (!failedStages.length && !hasBrowserIssues && !hasAssetIssues && !hasGameplayIssues && buildResult.status === 'commands_passed') {
@@ -87,6 +93,50 @@ export function createBuildRepairContext({
       failedImages: (browserObservations.failedImages ?? []).slice(0, 10),
       browserStatus: browserObservations.status ?? 'unknown',
       screenshotDigest: browserObservations.screenshotDigest ?? null
+    });
+  }
+
+  if (hasResponsiveIssues) {
+    const audits = Array.isArray(browserObservations.viewportAudits) ? browserObservations.viewportAudits : [];
+    diagnostics.push({
+      source: 'responsive',
+      status: 'failed',
+      artifactDigest: observedArtifactDigest,
+      responsiveStatus: 'issues_found',
+      coverage: browserObservations.responsiveCoverage && typeof browserObservations.responsiveCoverage === 'object'
+        ? {
+            status: ['observed', 'partial', 'unavailable'].includes(browserObservations.responsiveCoverage.status)
+              ? browserObservations.responsiveCoverage.status : 'unavailable',
+            discoveredBreakpointCount: Number.isSafeInteger(browserObservations.responsiveCoverage.discoveredBreakpointCount)
+              ? browserObservations.responsiveCoverage.discoveredBreakpointCount : 0,
+            testedWidthCount: Number.isSafeInteger(browserObservations.responsiveCoverage.testedWidthCount)
+              ? browserObservations.responsiveCoverage.testedWidthCount : 0
+          }
+        : { status: 'unavailable', discoveredBreakpointCount: 0, testedWidthCount: 0 },
+      overflowingViewports: audits.filter(item => item?.horizontalOverflow === true).slice(0, 9).map(item => ({
+        profile: typeof item.profile === 'string' ? item.profile.slice(0, 48) : 'unknown',
+        width: Number.isSafeInteger(item.width) ? item.width : null,
+        height: Number.isSafeInteger(item.height) ? item.height : null,
+        documentWidth: Number.isSafeInteger(item.documentWidth) ? item.documentWidth : null,
+        breakpoint: Number.isSafeInteger(item.breakpoint) ? item.breakpoint : null,
+        edge: item.edge === 'below' || item.edge === 'above' ? item.edge : null
+      }))
+    });
+  }
+  if (hasAccessibilityIssues) {
+    const semantics = browserObservations.semantics && typeof browserObservations.semantics === 'object'
+      ? browserObservations.semantics : {};
+    diagnostics.push({
+      source: 'accessibility',
+      status: 'failed',
+      artifactDigest: observedArtifactDigest,
+      accessibilityStatus: 'issues_found',
+      signals: {
+        unnamedControlCount: Number.isSafeInteger(semantics.unnamedControlCount) ? semantics.unnamedControlCount : 0,
+        imagesMissingAlt: Number.isSafeInteger(semantics.imagesMissingAlt) ? semantics.imagesMissingAlt : 0,
+        h1Count: Number.isSafeInteger(semantics.h1Count) ? semantics.h1Count : null,
+        viewportMetaPresent: semantics.viewportMetaPresent === true
+      }
     });
   }
 
@@ -176,7 +226,9 @@ export function decideRepairAction(context) {
       context.failureEvidence.artifactDigest !== context.artifactDigest)) {
     return { action: 'none', reason: 'GAMEPLAY_ARTIFACT_IDENTITY_UNVERIFIED' };
   }
-  const hasBrowserIssue = context.diagnostics.some(d => ['browser','asset_audit','gameplay'].includes(d.source));
+  const hasBrowserIssue = context.diagnostics.some(d =>
+    ['browser', 'responsive', 'accessibility', 'asset_audit', 'gameplay'].includes(d.source)
+  );
 
   if (hasHardFailure) {
     return {
