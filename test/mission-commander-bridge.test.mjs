@@ -35,24 +35,45 @@ function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'c
     projectId: 'project-1', missionId: 'mission-1', state,
     compiledPlan: plan, planDigest: plan?.planDigest
   };
+  const permits = new Map();
   const coordinator = {
     async getMission() { return structuredClone(mission); },
+    async listMissionEvents() { return structuredClone(events); },
+    async getOwnerPermit({ permitId }) {
+      const permit = permits.get(permitId);
+      return permit ? structuredClone(permit) : null;
+    },
     async appendMissionEvent(event) {
       events.push(structuredClone(event));
       if (event.type === 'mission.execution_started') mission.state = 'executing';
+      if (event.type === 'mission.approval_required') {
+        mission.state = 'waiting_for_approval';
+        mission.waitingReason = event.payload.reason;
+        mission.resumeState = 'executing';
+      }
+      if (event.type === 'mission.approval_granted') {
+        mission.state = mission.resumeState ?? 'executing';
+        mission.resumeState = null;
+        mission.waitingReason = null;
+      }
+      if (event.type === 'mission.approval_denied') mission.state = 'paused';
       if (event.type === 'mission.verification_started') mission.state = 'verifying';
       if (event.type === 'mission.completed') mission.state = 'completed';
       return { created: true };
     }
   };
   const calls = [];
+  let nextResult = result;
   const runtime = {
     async runMissionTaskGraph(input) {
       calls.push(input);
-      return result;
+      return nextResult;
     }
   };
-  return { coordinator, runtime, events, calls };
+  return {
+    coordinator, runtime, events, calls, permits,
+    setResult(value) { nextResult = value; }
+  };
 }
 const adapters = {
   authorizeTask: async () => ({ allowed: true, approved: true }),
@@ -78,6 +99,54 @@ test('Commander never marks a mission complete when task verification is pending
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
   assert.equal(result.status, 'needs_verification');
   assert.deepEqual(f.events.map(event => event.type), ['mission.execution_started']);
+});
+
+test('Commander persists an approval pause and resumes the same committed mission after the exact permit is approved', async () => {
+  const f = fixture({ result: {
+    status: 'awaiting_approval', taskId: 'inspect', reason: 'OWNER_APPROVAL_REQUIRED'
+  } });
+  const permit = {
+    permitId: 'p_1234567890123456',
+    projectId: 'project-1',
+    missionId: 'mission-1',
+    ownerId: 'project-1',
+    actionDigest: 'a'.repeat(64),
+    status: 'pending',
+    expiresAt: '2026-12-07T00:00:00.000Z'
+  };
+  f.permits.set(permit.permitId, permit);
+  const bridge = createCommanderMissionBridge({
+    ...f, registry, bindings,
+    authorizeTask: async () => ({
+      allowed: false, approved: false, reason: 'OWNER_APPROVAL_REQUIRED',
+      permitId: permit.permitId
+    }),
+    verifyTask: async () => ({ status: 'passed' })
+  });
+
+  const paused = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(paused.status, 'awaiting_approval');
+  assert.equal(f.events.at(-1).type, 'mission.approval_required');
+  assert.equal(f.events.at(-1).payload.permitId, permit.permitId);
+  assert.equal(f.events.at(-1).payload.actionDigest, permit.actionDigest);
+  assert.equal((await f.coordinator.getMission({ projectId: 'project-1', missionId: 'mission-1' })).state, 'waiting_for_approval');
+
+  f.permits.set(permit.permitId, { ...permit, status: 'approved' });
+  f.setResult({ status: 'completed' });
+  const resumed = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+
+  assert.equal(resumed.status, 'completed');
+  assert.equal(f.calls.length, 2);
+  assert.equal(f.calls[0].compiledPlan.planDigest, compiledPlan.planDigest);
+  assert.equal(f.calls[1].compiledPlan.planDigest, compiledPlan.planDigest);
+  assert.equal(f.events.find(event => event.type === 'mission.approval_granted').payload.permitId, permit.permitId);
+  assert.deepEqual(f.events.map(event => event.type), [
+    'mission.execution_started',
+    'mission.approval_required',
+    'mission.approval_granted',
+    'mission.verification_started',
+    'mission.completed'
+  ]);
 });
 
 test('Commander rejects invalid committed plans before invoking the runtime', async () => {
