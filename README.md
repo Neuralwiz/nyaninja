@@ -173,3 +173,7 @@ The existing Runner Bridge is now exposed through a standalone authenticated Clo
 - `RepairCoordinator` now owns the Durable Object task store and exposes scoped get/claim/settle RPCs; `createProjectNyaNinjaRuntime` connects the Operator to that same project store through a remote adapter.
 
 This is an executable orchestration core with a Durable Object storage adapter and deterministic tests. It is **not yet wired to a live Commander/Worker task dispatcher or a provisioned production runner**. The executor, authorization and independent verifier must be supplied by trusted runtime composition; the scheduler does not grant capabilities, execute arbitrary shell commands itself, promote code or deploy projects. See [Verified Mission Task Execution](docs/architecture/mission-task-execution.md).
+
+## Releasing
+
+`main` auto-deploys **staging** (`https://nyaninja-staging.planka.workers.dev`). Production (`nyaninja.cryptchat.chat`) is built by Cloudflare Workers Builds only from the `production` branch. Release with `node scripts/deploy.mjs` (tests, staging check, fast-forward `production`, production `/health` check). Details and rollback: [AGENTS.md](AGENTS.md#deploying-cloudflare).

@@ -1,5 +1,7 @@
 name: Promote to production
 
+# A push to main alone never reaches production: it deploys staging only. Promotion is explicit:
+# `node scripts/deploy.mjs`, a manual run of this workflow, or a main commit whose message contains [promote].
 # Production is the `production` branch. Cloudflare Workers Builds deploys
 # that branch; nothing else reaches the live Worker. This workflow is the only
 # writer of `production`: it fast-forwards it to a main commit after that exact
@@ -30,7 +32,8 @@ jobs:
     name: Fast-forward production to a verified main commit
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' &&
+       contains(github.event.workflow_run.head_commit.message, '[promote]'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
