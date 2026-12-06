@@ -1860,6 +1860,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (result?.renewed !== true) missionLeaseLost = true;
     }).catch(() => { missionLeaseLost = true; });
   };
+  // Agent/tool calls can be quiet for minutes. Renew independently of emitted
+  // activity so a healthy in-flight request does not look abandoned.
+  const missionLeaseHeartbeat = projectCoordinator && missionId && missionRunStarted
+    ? setInterval(renewMissionLease, 30_000) : null;
   const emit = event => {
     renewMissionLease();
     try { liveEmit(event); } catch {}
@@ -3780,8 +3784,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     onEvent: emit, signal
   });
   } finally {
+    if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
     await flushAgentActivity();
     await activityWriteTail;
+    await missionLeaseTail;
     if (activityPersistError) {
       liveEmit({ type: 'mission.activity_persist_failed', reason: activityPersistError });
     }
