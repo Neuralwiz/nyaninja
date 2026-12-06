@@ -51,9 +51,33 @@ test('score and restart can be proven from intermediate snapshots even when rest
   assert.deepEqual(result.checks.map(item=>item.status),['passed','passed','passed','passed']);
 });
 
-test('restart is failed when a visible counter exists but the restart action does not change it',()=>{
-  const state={game:{restartCount:0}};
-  const result=verifyGameplayContract({before:state,after:state,mechanics:['restart'],artifactDigest:digest});
+test('restart requires both an incremented restart counter and a gameplay value restored after changing',()=>{
+  const before={game:{restartCount:0},score:{value:0},player:{x:0,y:0}};
+  const during={game:{restartCount:0},score:{value:3},player:{x:4,y:0}};
+  const after={game:{restartCount:1},score:{value:0},player:{x:0,y:0}};
+  const result=verifyGameplayContract({
+    before,after,snapshots:[during],mechanics:['restart'],artifactDigest:digest
+  });
+  assert.equal(result.status,'passed');
+  assert.equal(result.checks[0].evidence.signal,'game.restartCount');
+  assert.equal(result.checks[0].evidence.resetSignal,'score.value');
+});
+
+test('restart counter increment alone cannot prove that the game actually restarted',()=>{
+  const before={game:{restartCount:0},score:{value:0},player:{x:0,y:0}};
+  const during={game:{restartCount:0},score:{value:3},player:{x:4,y:0}};
+  const after={game:{restartCount:1},score:{value:3},player:{x:4,y:0}};
+  const result=verifyGameplayContract({
+    before,after,snapshots:[during],mechanics:['restart'],artifactDigest:digest
+  });
   assert.equal(result.status,'failed');
-  assert.equal(result.checks[0].reason,'GAMEPLAY_INVARIANT_NOT_OBSERVED');
+  assert.equal(result.checks[0].reason,'GAMEPLAY_RESTART_STATE_NOT_RESET');
+});
+
+test('restart stays not_run when no resettable gameplay telemetry is exposed',()=>{
+  const before={game:{restartCount:0}};
+  const after={game:{restartCount:1}};
+  const result=verifyGameplayContract({before,after,mechanics:['restart'],artifactDigest:digest});
+  assert.equal(result.status,'not_run');
+  assert.equal(result.checks[0].reason,'GAMEPLAY_RESTART_RESET_TELEMETRY_UNAVAILABLE');
 });
