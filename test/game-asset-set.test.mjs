@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { createGameAssetSetTool, GAME_ASSET_SET_INPUT_SCHEMA } from '../src/core/game-asset-set.mjs';
 
-const hash = value => String(value).repeat(64).slice(0,64);
+const hash = value => createHash('sha256').update(String(value)).digest('hex');
 const asset = (assetId, overrides = {}) => ({
   assetId, kind: 'character', role: 'hero base sprite',
   binding: { gameObjectId: 'hero' },

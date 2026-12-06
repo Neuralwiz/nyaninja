@@ -2046,7 +2046,7 @@ test('owner approval applies only the exact repair candidate through workspace C
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);
-  assert.match(source, /name: 'game_asset_generate_set'/);
+  assert.match(source, /registry\.register\(createGameAssetSetTool/);
   assert.match(source, /createGameAssetSetTool/);
   assert.match(source, /outputKind/);
   assert.match(source, /outputRole/);
