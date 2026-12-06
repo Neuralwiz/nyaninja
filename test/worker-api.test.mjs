@@ -2214,12 +2214,14 @@ test('simple arcade requests use low reasoning effort; other requests keep the m
   assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), null);
 });
 
-test('paid image tools are only offered for simple arcade games when the user asks for art', async () => {
-  const { isQuickArcadeRequest, wantsGameArt } = await import('../src/runner/worker-api.mjs');
+test('paid game asset tools are available to the Operator without a user art request', async () => {
+  const { isQuickArcadeRequest, shouldOfferGameAssetTools } = await import('../src/runner/worker-api.mjs');
   assert.equal(isQuickArcadeRequest('Skapa ett enkelt Snake-spel med poängräknare och restart-knapp'), true);
-  assert.equal(wantsGameArt('Skapa ett enkelt Snake-spel med poängräknare och restart-knapp'), false);
-  assert.equal(wantsGameArt('Skapa ett Snake-spel med egna sprites'), true);
-  assert.equal(wantsGameArt('Gör Pong med tecknad grafik'), true);
+  assert.equal(shouldOfferGameAssetTools('configured-provider-key'), true);
+  assert.equal(shouldOfferGameAssetTools('   '), false);
+  assert.equal(shouldOfferGameAssetTools(undefined), false);
+  const guidance = await (await import('node:fs/promises')).readFile(new URL('../src/core/game-production-guidance.mjs', import.meta.url), 'utf8');
+  assert.match(guidance, /do not ask the owner to approve each image or interrupt a game-creation run/);
   const source = await (await import('node:fs/promises')).readFile(new URL('../src/runner/xai-image-generation.mjs', import.meta.url), 'utf8');
   assert.match(source, /AbortSignal\.any\(\[signal, AbortSignal\.timeout\(IMAGE_TIMEOUT_MS\)\]\)/);
 });
