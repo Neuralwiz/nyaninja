@@ -79,10 +79,12 @@ export async function runMissionTaskGraph({
       let authorization;
       try { authorization = await authorizeTask({ task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest }); }
       catch { authorization = { allowed: false, reason: 'TASK_AUTHORIZATION_UNAVAILABLE' }; }
+      const awaitingApproval = authorization?.reason === 'OWNER_APPROVAL_REQUIRED' ||
+        (task.requiresApproval === true && authorization?.allowed === true && authorization?.approved !== true);
       if (!authorization?.allowed || (task.requiresApproval && authorization.approved !== true)) {
-        const reason = task.requiresApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
-        emit({ type: 'mission.task_authorization_blocked', taskId, reason });
-        return { taskId, claimed: false, status: task.requiresApproval ? 'awaiting_approval' : 'blocked', reason };
+        const reason = awaitingApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
+        emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason });
+        return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
       }
       const claim = await store.claimTask({
         missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
