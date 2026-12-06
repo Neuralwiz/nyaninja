@@ -125,6 +125,32 @@ test('approval grant resumes only after a permit reference is supplied', () => {
   assert.equal(m.state, 'planned');
 });
 
+test('mission projection retains exact pending approval identity and clears only its matching permit', () => {
+  let m = planned();
+  m = apply(m, 'mission.approval_required', {
+    reason: 'Production publish',
+    permitId: 'permit-123',
+    taskId: 'publish',
+    actionDigest: 'b'.repeat(64),
+    planDigest: m.planDigest,
+    expiresAt: '2026-01-02T00:00:00.000Z',
+    toolName: 'publish_site'
+  });
+  assert.equal(m.state, 'waiting_for_approval');
+  assert.deepEqual(m.pendingApproval, {
+    permitId: 'permit-123',
+    taskId: 'publish',
+    actionDigest: 'b'.repeat(64),
+    planDigest: m.planDigest,
+    toolName: 'publish_site',
+    expiresAt: '2026-01-02T00:00:00.000Z'
+  });
+  assert.throws(() => apply(m, 'mission.approval_granted', { permitId: 'another-permit' }), /PERMIT_MISMATCH/);
+  m = apply(m, 'mission.approval_granted', { permitId: 'permit-123' });
+  assert.equal(m.pendingApproval, null);
+  assert.equal(m.state, 'planned');
+});
+
 test('approval denial pauses and does not resume the protected action', () => {
   let m = apply(planned(), 'mission.approval_required', { reason: 'Production publish' });
   m = apply(m, 'mission.approval_denied', { reason: 'Owner denied' });
