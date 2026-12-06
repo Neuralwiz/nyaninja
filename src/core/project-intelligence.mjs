@@ -117,9 +117,9 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
       if (typeof parsed.sdk?.version === 'string') addEvidence(evidence, 'toolchain-version', path, '.NET SDK version declared: ' + parsed.sdk.version);
     } else if (name.endsWith('.sln')) {
       addManifest('dotnet-solution', path, 'Visual Studio solution file');
-      const projects = [...source.matchAll(/^Project\\("[^\\"]+"\\)\\s*=\\s*"([^\\"]+)"\\s*,\\s*"([^\\"]+\\.(?:csproj|fsproj|vbproj))"/gmi)];
+      const projects = [...source.matchAll(/^Project\("[^"]+"\)\s*=\s*"([^"]+)"\s*,\s*"([^"]+\.(?:csproj|fsproj|vbproj))"/gmi)];
       for (const match of projects) {
-        const projectPath = match[2].replace(/\\\\/g, '/');
+        const projectPath = match[2].replace(/\\/g, '/');
         addEvidence(evidence, 'project-reference', path, 'Solution references ' + match[1] + ' at ' + projectPath +
           (inventory.some(item => item.path.toLowerCase() === projectPath.toLowerCase()) ? ' (present in inventory)' : ' (not present in inventory)'));
       }

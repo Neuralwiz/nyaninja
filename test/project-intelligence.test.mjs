@@ -88,9 +88,9 @@ test('project intelligence discovers .NET solutions and SDK selection from actua
     'src/App/App.csproj': '<Project />',
     'MySolution.sln': [
       'Microsoft Visual Studio Solution File, Format Version 12.00',
-      'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\\\\App\\\\App.csproj", "{00000000-0000-0000-0000-000000000001}"',
+      'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\\App\\App.csproj", "{00000000-0000-0000-0000-000000000001}"',
       'EndProject'
-    ].join('\\n')
+    ].join('\n')
   });
   const result = await inspectProjectIntelligence(f);
   assert.equal(result.status, 'inspected');
