@@ -17,7 +17,7 @@ const counterDelta = (before, after, paths) => {
  * The game must expose window.__NYANINJA_GAMEPLAY__.snapshot() (or getState/state).
  * Browser input and screenshots alone are never interpreted as gameplay success.
  */
-export function verifyGameplayContract({ before, after, snapshots = [], mechanics = ['movement','combat','collision','progression'], artifactDigest } = {}) {
+export function verifyGameplayContract({ before, after, restartAfter = null, snapshots = [], mechanics = ['movement','combat','collision','progression'], artifactDigest } = {}) {
   if (!Array.isArray(mechanics) || mechanics.length < 1 || mechanics.length > 6 ||
       mechanics.some(item => !MECHANICS.has(item)) || new Set(mechanics).size !== mechanics.length) {
     fail('GAMEPLAY_CONTRACT_MECHANICS_INVALID');
@@ -56,7 +56,8 @@ export function verifyGameplayContract({ before, after, snapshots = [], mechanic
       const counter = counterDelta(before, after, counterPaths);
       observed ||= counter.observed;
       const resetSignals = resetPaths.map(path => {
-        const initial = numberAt(before, path), final = numberAt(after, path);
+        const restartState = restartAfter && typeof restartAfter === 'object' && !Array.isArray(restartAfter) ? restartAfter : after;
+        const initial = numberAt(before, path), final = numberAt(restartState, path);
         if (initial === undefined || final === undefined || initial === null || final === null ||
             typeof initial !== typeof final || !['number','string','boolean'].includes(typeof initial)) return null;
         // Restart evidence must come from snapshots captured before the restart action.
