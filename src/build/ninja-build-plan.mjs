@@ -101,7 +101,7 @@ export function validateNinjaBuildArtifactBundle(bundle) {
  * executable commands are fixed npm entry points. Project lifecycle scripts
  * still run as untrusted project code inside NyaNinja's isolated container.
  */
-export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
+export function createNinjaBuildPlan({ files, includeTests = true, runtimeProfile = null } = {}) {
   if (!Array.isArray(files) || files.length > MAX_FILES) fail('BUILD_WORKSPACE_INVALID');
   const byPath = new Map();
   for (const file of files) {
@@ -148,6 +148,22 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
   if (typeof manifest.packageManager !== 'string') fail('BUILD_PACKAGE_MANAGER_UNDECLARED');
   if (!/^npm@\d+(?:\.\d+){0,2}(?:[-+][A-Za-z0-9.-]+)?$/.test(manifest.packageManager)) {
     fail('BUILD_PACKAGE_MANAGER_UNSUPPORTED');
+  }
+  if (runtimeProfile != null) {
+    if (!isRecord(runtimeProfile) || runtimeProfile.schema !== 'nyaninja/runtime-capability-profile/v1' ||
+        runtimeProfile.status !== 'verified' || !isRecord(runtimeProfile.tools) ||
+        typeof runtimeProfile.digest !== 'string' || !/^[a-f0-9]{64}$/.test(runtimeProfile.digest)) {
+      fail('BUILD_RUNTIME_PROFILE_INVALID');
+    }
+    const { digest, ...profileBody } = runtimeProfile;
+    if (sha256(JSON.stringify(profileBody)) !== digest) fail('BUILD_RUNTIME_PROFILE_DIGEST_MISMATCH');
+    const node = runtimeProfile.tools.node, npm = runtimeProfile.tools.npm;
+    if (!isRecord(node) || node.status !== 'available' || !/^v?\d+\.\d+\.\d+$/.test(node.version ?? '') ||
+        !isRecord(npm) || npm.status !== 'available' || !/^\d+\.\d+\.\d+$/.test(npm.version ?? '')) {
+      fail('BUILD_RUNTIME_REQUIRED_TOOL_MISSING');
+    }
+    const declaredNpmVersion = manifest.packageManager.match(/^npm@(\d+(?:\.\d+){0,2})/i)?.[1];
+    if (declaredNpmVersion && declaredNpmVersion !== npm.version) fail('BUILD_RUNTIME_PACKAGE_MANAGER_MISMATCH');
   }
   if (byPath.has('pnpm-lock.yaml') || byPath.has('yarn.lock') ||
       byPath.has('bun.lock') || byPath.has('bun.lockb')) {
@@ -211,6 +227,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
     workspaceDigest,
     dependencyInstallMode: packageLock && hasDependencies ? 'lockfile_pinned' : hasDependencies ? 'manifest_only' : 'not_required',
     lockfileDigest: packageLock ? sha256(rawPackageLock) : null,
+    runtimeProfileDigest: runtimeProfile?.digest ?? null,
     reproducibility: packageLock && hasDependencies ? 'lockfile_pinned' : hasDependencies ? 'manifest_only' : 'not_applicable',
     commands
   };
