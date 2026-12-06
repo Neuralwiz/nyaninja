@@ -64,6 +64,15 @@ test('a paused run says it waits for approval and is never reported as finished'
   assert.match(complete, /meta\?\.status==="blocked"/);
 });
 
+test('Studio consumes server heartbeats and visibly distinguishes active from stale execution', () => {
+  assert.match(source, /else if\(event===\"heartbeat\"\)onHeartbeat\?\.\(payload\)/);
+  assert.match(source, /onHeartbeat:\(\)=>noteRunHeartbeat\(\)/);
+  assert.match(source, /function noteRunHeartbeat\(\)/);
+  assert.match(source, /age>35_000\?\"stale\":\"active\"/);
+  assert.match(html, /id=\"runHeartbeat\" class=\"run-heartbeat\"/);
+  assert.match(html, /run-heartbeat\[data-state=\"stale\"\]/);
+});
+
 test('the stream is released as soon as the final answer arrives', () => {
   assert.match(source, /if\(finished\)\{reader\.cancel\(\)\.catch\(\(\)=>\{\}\);return;\}/);
 });
