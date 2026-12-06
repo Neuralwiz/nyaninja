@@ -2494,6 +2494,7 @@ test('project writes after a successful build invalidate its ready artifact unti
   ],'Skapa ett Snake-spel');
   assert.equal(outcome.status,'incomplete');
   assert.equal(outcome.reason,'PROJECT_CHANGED_AFTER_BUILD');
+  assert.equal(outcome.artifactPreviewUrl,null);
   assert.equal(outcome.gameplayStatus,'not_run');
 });
 
