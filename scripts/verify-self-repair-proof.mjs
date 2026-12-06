@@ -301,6 +301,7 @@ async function main() {
       failureIntelligence: attempt.failureIntelligence ?? null,
       repairEpisodeId: attempt.repairEpisodeId ?? null,
       repairEpisodeSha256: attempt.repairEpisodeSha256 ?? null,
+      capsuleJournalStatus: attempt.capsuleJournalStatus ?? 'not_connected',
       episodeJournalStatus: attempt.episodeJournalStatus ?? 'not_connected',
       candidateOutcomes: (attempt.candidates ?? []).map(candidate => ({
         patchSha256: candidate.patchSha256 ?? null,
