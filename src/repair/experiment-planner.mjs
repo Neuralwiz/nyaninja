@@ -33,7 +33,10 @@ export function selectRepairExperiment({ hypotheses = [], attemptedKinds = [] } 
 
   const attempted = [...new Set(attemptedKinds)].sort();
   const normalized = hypotheses.map(normalizeExperiment).filter(Boolean);
-  const ranking = normalized.filter(item => !attempted.includes(item.kind)).map(item => ({
+  const remaining = normalized.filter(item => !attempted.includes(item.kind));
+  // An experiment without two distinct predicted outcomes cannot discriminate
+  // between hypotheses. Keep it visible as a rejected plan, never selectable.
+  const ranking = remaining.filter(item => item.falsifiable).map(item => ({
     ...item,
     score: (item.falsifiable ? 100 : 0) +
       Math.min(item.supportingSignalCount, 5) * 5 -
@@ -47,7 +50,9 @@ export function selectRepairExperiment({ hypotheses = [], attemptedKinds = [] } 
   if (!ranking.length) return Object.freeze({
     schema: 'nyaninja/repair-experiment-plan/v1',
     status: 'inconclusive',
-    reason: normalized.length ? 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED' : 'NO_VALID_FALSIFIABLE_EXPERIMENT',
+    reason: remaining.length === 0 && normalized.length > 0
+      ? 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED'
+      : 'NO_VALID_FALSIFIABLE_EXPERIMENT',
     selected: null, ranking: [], attemptedKinds: attempted
   });
 
