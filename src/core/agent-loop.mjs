@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
+import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,missionBrief,openSteps,planText,remainingPlanText} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
  let text; try{text=JSON.stringify(boundedPayload(value,limit));}catch{text='[unserializable output]';}
@@ -46,8 +47,21 @@ export function memoryIdempotencyStore() {
   async update(key,value){if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');rows.set(key,structuredClone(value));}
  };
 }
-export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250}={}) {
- return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs};
+export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250,
+ stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000}={}) {
+ return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
+  stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars};
+}
+/** Keep a tool result usable after compaction: bounded text, images dropped. */
+function compactToolMessage(message,limit) {
+ if(message?.role!=='tool')return message;
+ const content=message.content;
+ if(typeof content==='string')return content.length>limit?{...message,content:content.slice(0,limit)+'…[compacted]'}:message;
+ if(Array.isArray(content)){
+  const text=content.filter(part=>part?.type==='input_text').map(part=>String(part.text??'')).join('\n');
+  return {...message,content:text.length>limit?text.slice(0,limit)+'…[compacted]':text};
+ }
+ return message;
 }
 /**
  * Provider-neutral think → tool → verify → continue loop.
@@ -55,7 +69,8 @@ export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunM
  */
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
- journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null
+ journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
+ missionMemory=false
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -76,9 +91,40 @@ export async function runAgent({
  const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
  const emit=event=>{try{onEvent?.(event);}catch{}};
  const remainingRunMs=()=>Math.max(0,policy.maxRunMs-(now()-started));
+ // Long-mission working memory (opt-in): plan, findings, stall and early-quit guards, context rebase.
+ let mission=missionMemory?createMissionMemory({goal}):null;
+ const baseMessages=[...messages];
+ let lastStepStart=messages.length,stalled=0,openPlanContinuations=0,forceFinal=null,timeNoteSent=false;
+ const planTool={...UPDATE_PLAN_TOOL,capabilities:[],effects:[],approvalPolicy:'policy',idempotency:'per_call'};
+ const toolsForModel=()=>forceFinal?[]:[...registry.listForModel({capabilities:toolCapabilities}),...(mission?[planTool]:[])];
+ const withRemainingPlan=text=>mission?String(text??'')+remainingPlanText(mission):text;
  for(let step=1;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
+  if(mission) {
+   const stepsLeft=policy.maxSteps-step;
+   if(stepsLeft===policy.budgetNoteStepsLeft&&policy.maxSteps>policy.budgetNoteStepsLeft*2)
+    messages.push({role:'system',content:'BUDGET NOTE: '+stepsLeft+' steps remain. Prioritise the open plan steps that matter most, record findings, and leave room to answer.'});
+   if(!timeNoteSent&&remainingRunMs()<policy.maxRunMs*0.15){
+    timeNoteSent=true;
+    messages.push({role:'system',content:'TIME NOTE: under 15% of the run time remains. Finish the current step, record findings with update_plan, then answer.'});
+   }
+   if(step===policy.maxSteps&&!forceFinal){
+    forceFinal='LAST_STEP';
+    messages.push({role:'system',content:'FINAL STEP: tools are no longer available. Answer now: what was achieved (with evidence), what is still open, and the next concrete step.'});
+   }
+   const size=contextChars(messages);
+   if(size>policy.maxContextChars&&lastStepStart>baseMessages.length) {
+    const recent=messages.slice(lastStepStart).map(message=>compactToolMessage(message,policy.rebasedToolChars));
+    const brief=missionBrief(mission,allReceipts,{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,elapsedMs:now()-started});
+    messages.length=0;
+    messages.push(...baseMessages,{role:'system',content:brief},...recent);
+    lastStepStart=baseMessages.length+1;
+    const after=contextChars(messages);
+    await record({kind:'context',name:'rebase',status:'ok',input:{step},output:{reason:'CONTEXT_LIMIT',beforeChars:size,afterChars:after,planSteps:mission.plan.length,findings:mission.findings.length}});
+    emit({type:'agent.context_rebased',step,beforeChars:size,afterChars:after});
+   }
+  }
   emit({type:'agent.step_started',step});
   emit({type:'agent.model_started',step,provider:model.provider??null,model:model.model??null});
   const modelStartedAt=new Date(now()).toISOString(); let response,modelError=null;
@@ -90,7 +136,7 @@ export async function runAgent({
     const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
     let outputStarted=false;
     response=await withTimeout((innerSignal,touch)=>model.complete({
-     runId,step,messages,tools:registry.listForModel({capabilities:toolCapabilities}),signal:innerSignal,
+     runId,step,messages,tools:toolsForModel(),signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
       if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
@@ -141,8 +187,19 @@ export async function runAgent({
   await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
   emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
   if(response?.kind==='final'&&typeof response.text==='string') {
+   const open=mission?openSteps(mission):[];
+   if(open.length&&!forceFinal&&openPlanContinuations<policy.maxOpenPlanContinuations&&step<policy.maxSteps) {
+    openPlanContinuations++;
+    await record({kind:'mission',name:'continue_open_plan',status:'ok',input:{step},output:{openSteps:open.length,continuation:openPlanContinuations}});
+    emit({type:'agent.plan_continuation',step,openSteps:open.length});
+    messages.push({role:'assistant',content:response.text});
+    messages.push({role:'system',content:'NOT FINISHED: your plan still has '+open.length+' open step(s):\n'+open.map(item=>'- '+item.id+'. '+item.title+' ('+item.status+')').join('\n')+
+     '\nContinue working on them now. If a step cannot or should not be done, mark it blocked or skipped with a short reason using update_plan, then give the final answer.'});
+    lastStepStart=messages.length;
+    continue;
+   }
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
-   if(first?.ok){emit({type:'agent.answer_ready'});return {status:'completed',answer:response.text,receipts:allReceipts,journal};}
+   if(first?.ok){emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}
    emit({type:'agent.answer_repair_started',step,violations:(first?.violations||[]).slice(0,8)});
    let repair=null;
    try {
@@ -169,13 +226,20 @@ export async function runAgent({
    let safeAnswer=candidate||response.text;
    if(!second?.ok){try{safeAnswer=await answerPolicy.strip(safeAnswer,allReceipts,second?.violations||first?.violations||[]);}catch{safeAnswer='Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.';}}
    emit({type:'agent.answer_ready'});
-   return {status:'completed_with_caveat',answer:String(safeAnswer||'Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.'),receipts:allReceipts,journal};
+   return {status:'completed_with_caveat',answer:withRemainingPlan(String(safeAnswer||'Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.')),receipts:allReceipts,journal,...(mission?{mission}:{})};
   }
   if(response?.kind!=='tool_calls'||!Array.isArray(response.calls)||response.calls.length>policy.maxCallsPerStep) {
    await record({kind:'model',name:'protocol',status:'blocked',input:{step},output:{reason:'MODEL_RESPONSE_INVALID'}});
    return {status:'blocked',reason:'MODEL_RESPONSE_INVALID',receipts:allReceipts,journal};
   }
+  if(forceFinal) {
+   await record({kind:'mission',name:'forced_answer',status:'blocked',input:{step},output:{reason:forceFinal}});
+   emit({type:'agent.forced_answer_ignored',step,reason:forceFinal});
+   return {status:'blocked',reason:forceFinal==='LAST_STEP'?'STEP_BUDGET':forceFinal,receipts:allReceipts,journal,...(mission?{mission}:{})};
+  }
   const callsWithIds=response.calls.map((call,index)=>({...call,id:typeof call?.id==='string'&&call.id?call.id:'local-'+step+'-'+(index+1)}));
+  lastStepStart=messages.length;
+  const receiptsBeforeStep=allReceipts.length;
   messages.push({role:'assistant',content:'',toolCalls:callsWithIds.map(call=>({id:call.id,name:call.name,arguments:call.arguments}))});
   // Read tools marked concurrency:'parallel' start immediately and overlap; their receipts are
   // still written one at a time (intact hash chain) when they settle. Any other call first waits
@@ -183,6 +247,22 @@ export async function runAgent({
   const pending=[];
   const drain=async()=>{let first=null;while(pending.length){const outcome=await pending.shift()();if(outcome&&!first)first=outcome;}return first;};
   for(const call of callsWithIds) {
+   if(mission&&call?.name==='update_plan') {
+    {const early=await drain();if(early)return early;}
+    const validation=isPlainObject(call.arguments)?validateToolArguments(UPDATE_PLAN_TOOL.inputSchema,call.arguments):{ok:false,reason:'ARGUMENTS_MUST_BE_OBJECT'};
+    if(!validation.ok) {
+     const receipt=await record({kind:'mission',name:'update_plan',status:'blocked',input:{step},output:{reason:'PLAN_ARGUMENTS_INVALID',violation:validation}});
+     messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'blocked',error:'PLAN_ARGUMENTS_INVALID',violation:validation,receipt:receipt.id})});
+     continue;
+    }
+    const applied=applyPlanUpdate(mission,call.arguments,{knownReceiptIds:new Set(allReceipts.map(receipt=>receipt.id))});
+    mission=applied.memory;
+    const open=openSteps(mission).length;
+    const receipt=await record({kind:'mission',name:'update_plan',status:'ok',input:{step},output:{goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,corrections:applied.corrections}});
+    messages.push({role:'tool',name:'update_plan',toolCallId:call.id,content:bounded({status:'ok',receipt:receipt.id,openSteps:open,findings:mission.findings.length,corrections:applied.corrections})});
+    emit({type:'agent.plan_updated',step,goal:mission.goal,plan:mission.plan,findings:mission.findings.length,nextStep:mission.nextStep,openSteps:open});
+    continue;
+   }
    toolCalls++; if(toolCalls>policy.maxToolCalls){await drain();return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};}
    const tool=registry.get(call?.name);
    if(tool?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
@@ -357,6 +437,19 @@ export async function runAgent({
    const outcome=await settle();if(outcome)return outcome;
   }
   {const early=await drain();if(early)return early;}
+  if(mission) {
+   const progressed=allReceipts.slice(receiptsBeforeStep).some(receipt=>receipt.kind==='tool'&&receipt.status==='ok');
+   stalled=progressed?0:stalled+1;
+   if(stalled===policy.stallNoteAfter) {
+    emit({type:'agent.stall_detected',step,stalledSteps:stalled});
+    await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled}});
+    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without a successful tool result. Do not repeat what failed. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+planText(mission)});
+   } else if(stalled>=policy.stallStopAfter&&!forceFinal) {
+    forceFinal='STALLED';
+    emit({type:'agent.stall_stop',step,stalledSteps:stalled});
+    messages.push({role:'system',content:'STOP: '+stalled+' steps without progress. Tools are no longer available. Answer now with what is established (cite evidence), what blocked you, and what the owner could do or provide to unblock it.'});
+   }
+  }
  }
- return {status:'blocked',reason:'STEP_BUDGET',receipts:allReceipts,journal};
+ return {status:'blocked',reason:'STEP_BUDGET',receipts:allReceipts,journal,...(mission?{mission}:{})};
 }

@@ -738,10 +738,12 @@ export function chatReasoningEffort({ message = '' } = {}) {
 export function chatAgentPolicy({ message = '' } = {}) {
   const quickArcade = isQuickArcadeRequest(message);
   return runPolicy({
-    maxSteps: quickArcade ? 36 : 60,
-    maxToolCalls: quickArcade ? 56 : 120,
+    // Long missions (80–100 steps) are held together by mission working memory: plan,
+    // findings, stall and early-quit guards and context rebase (src/core/mission-memory.mjs).
+    maxSteps: quickArcade ? 36 : 100,
+    maxToolCalls: quickArcade ? 56 : 300,
     maxCallsPerStep: 6,
-    maxRunMs: quickArcade ? 300_000 : 600_000,
+    maxRunMs: quickArcade ? 300_000 : 1_200_000,
     // Short arcade requests should not inherit the long-form agent's retry budget.
     // Hard cap per model call; a silent stream is cut after the idle limit instead.
     modelTimeoutMs: quickArcade ? 240_000 : 300_000,
@@ -3372,6 +3374,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'Conversation first: answer ordinary questions naturally and directly; do not invoke an agent workflow or call tools unless the user request genuinely needs external information or action.',
       'For substantial tasks, infer the smallest useful plan, execute it rather than stopping at the plan, and adapt when real tool output changes the best route. Work in an observe → decide → act → inspect → adapt loop.',
       'Use terminal_exec for real repository inspection, file operations, builds and tests; project_build automatically resolves declared npm dependencies inside the isolated Linux container before building, without global installation or source-manifest mutation; use browser_snapshot and browser_act for actual website navigation, interaction and screenshots; use search_web for current external facts. Inspect before editing and verify meaningful results.',
+      'Long missions: for any task that needs more than a few steps, call update_plan first with a concrete step plan (one step in_progress), update it as steps finish, and record established findings with the receipt ids that prove them. It is free and survives context compaction. Work the plan to the end; you cannot finish while steps are open, so complete them or mark them blocked/skipped with a reason. If several steps in a row fail, change approach instead of repeating.',
       'Research like a senior analyst: break the question into the facts you need; search_web to find candidate pages; then call web_read on the 3-6 best primary sources in the same step — those calls really run concurrently (official docs, original reporting, papers, filings, changelogs) rather than trusting search summaries; page long documents with offset or jump with find; cross-check important claims across at least two independent sources and say plainly when sources disagree or are missing; prefer the newest dated source for anything that changes. Use browser_act and browser_read only when a page needs JavaScript, login or interaction. In the answer, state findings with their source URLs and dates, and never present unread pages or search snippets as verified.',
       'After a tool failure, use its exact bounded diagnostic to identify the cause. Do not blindly repeat the same failed action; choose a materially different safe recovery path or explain the blocker. Continue independently through ordinary reversible project-local steps within the available authorization.',
       'When project_build exposes a concrete failure, it may run the integrated RepairAgent against the exact frozen workspace snapshot using a Worker-pinned evaluator and the isolated repair sandbox. If it returns pending_review, present the Change Capsule and candidate evidence; do not apply that candidate with ordinary workspace tools. If no trusted evaluator applies or evidence is incomplete, continue the existing bounded chat repair path and state the limitation. For an explicit fix/repair request, and whenever project_build or Browser Run exposes a concrete failure, run a bounded autonomous repair cycle: reproduce or isolate the failure; inspect the exact affected source and relevant tests; identify a root cause before editing; make the smallest coherent patch using current SHA/CAS values; run the narrowest relevant tests, then project_build with tests; inspect the exact built artifact in Browser Run when available; feed the new diagnostics into the next iteration. Continue for up to three meaningful repair iterations while evidence improves. Stop on repeated/no-progress failures, unknown execution outcomes, missing independent verification, protected-path conflicts or approval boundaries. Never weaken or rewrite tests merely to obtain green, never call not_run/unknown a pass, never promote/publish automatically, and report the exact remaining gap.',
@@ -3408,6 +3411,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
+    missionMemory: true,
     toolCapabilities: [
       'web.search',
       'web.read',
@@ -3738,6 +3742,17 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'workspace.write_completed') send('status', { phase: 'workspace_saved', tone: 'success', label: 'Källkod sparad · ' + event.path + ' · v' + event.version });
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Arbetar · steg ' + event.step });
+            else if (event.type === 'agent.plan_updated') {
+              const plan = (Array.isArray(event.plan) ? event.plan : []).slice(0, 30).map(item => ({
+                id: item.id, title: String(item.title ?? '').slice(0, 160), status: item.status, ...(item.note ? { note: String(item.note).slice(0, 240) } : {})
+              }));
+              send('plan', { step: event.step, goal: String(event.goal ?? '').slice(0, 600), plan, findings: event.findings ?? 0, nextStep: String(event.nextStep ?? '').slice(0, 300), openSteps: event.openSteps ?? 0 });
+              send('status', { phase: 'plan_updated', tone: 'working', label: 'Plan uppdaterad · ' + plan.filter(item => item.status === 'done').length + ' av ' + plan.length + ' steg klara' });
+            }
+            else if (event.type === 'agent.plan_continuation') send('status', { phase: 'plan_continuation', tone: 'working', label: 'Planen har ' + event.openSteps + ' öppna steg · fortsätter arbetet' });
+            else if (event.type === 'agent.stall_detected') send('status', { phase: 'stall_detected', tone: 'warning', label: 'Inga framsteg på ' + event.stalledSteps + ' steg · byter angreppssätt' });
+            else if (event.type === 'agent.stall_stop') send('status', { phase: 'stall_stop', tone: 'warning', label: 'Fastnat · sammanfattar läget och vad som blockerar' });
+            else if (event.type === 'agent.context_rebased') send('status', { phase: 'context_rebased', tone: 'working', label: 'Komprimerar arbetsminnet · plan, fynd och kvitton behålls' });
             else if (event.type === 'browser.handoff') send('handoff', { url: event.url, pageUrl: event.pageUrl, title: event.title, reason: event.reason });
             else if (event.type === 'workspace.snapshot_started') send('status', { phase: 'workspace_snapshot', tone: 'working', label: 'Läser projektets gemensamma arbetsyta' });
             else if (event.type === 'workspace.snapshot_ready') send('status', { phase: 'workspace_snapshot_ready', tone: 'working', label: 'Arbetsyta redo · ' + event.fileCount + ' filer · revision ' + event.revision });

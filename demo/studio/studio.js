@@ -61,7 +61,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    history:[],image:image||null,webSearch:false,
    onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");setOperatorState(label,state.tone||"working");},
-   onActivity:payload=>renderAgentActivity(assistant,payload),
+   onActivity:payload=>renderAgentActivity(assistant,payload),onPlan:payload=>renderMissionPlan(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
    onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
@@ -284,6 +284,31 @@ function renderAgentActivity(assistant,payload){
  if(assistant._activitySummary)updateAgentActivitySummary(assistant);
  $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
+function renderMissionPlan(assistant,payload){
+ if(!assistant||!payload||!Array.isArray(payload.plan))return;
+ const steps=payload.plan.filter(item=>item&&typeof item.title==="string"&&item.title.trim()).slice(0,30);
+ let panel=assistant._missionPlan;
+ if(!panel){
+  panel=document.createElement("details");panel.className="mission-plan";panel.open=true;
+  const summary=document.createElement("summary"),list=document.createElement("ol"),next=document.createElement("p");
+  next.className="mission-plan-next";panel.append(summary,list,next);
+  assistant._missionPlan=panel;assistant._missionPlanSummary=summary;assistant._missionPlanList=list;assistant._missionPlanNext=next;
+  const body=assistant.querySelector(".message-body");assistant.insertBefore(panel,assistant._activityFeed||body||null);
+ }
+ const done=steps.filter(item=>item.status==="done").length;
+ assistant._missionPlanSummary.textContent="Plan · "+done+" av "+steps.length+" klara"+(payload.findings?" · "+payload.findings+" fynd":"");
+ const labels={pending:"väntar",in_progress:"pågår",done:"klart",blocked:"blockerat",skipped:"hoppas över"};
+ assistant._missionPlanList.replaceChildren(...steps.map(item=>{
+  const li=document.createElement("li");li.dataset.status=["pending","in_progress","done","blocked","skipped"].includes(item.status)?item.status:"pending";
+  const title=document.createElement("span");title.className="mission-plan-title";title.textContent=item.title.slice(0,160);
+  li.append(title);li.setAttribute("aria-label",item.title.slice(0,160)+", "+(labels[li.dataset.status]||"väntar"));
+  if(item.note){const note=document.createElement("small");note.textContent=String(item.note).slice(0,240);li.append(note);}
+  return li;
+ }));
+ const next=String(payload.nextStep||"").trim();
+ assistant._missionPlanNext.textContent=next?"Nästa: "+next.slice(0,300):"";assistant._missionPlanNext.hidden=!next;
+ $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
+}
 function renderTerminalOutput(assistant,payload){
  const stdout=typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"";
  const stderr=typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"";
@@ -378,7 +403,7 @@ function chatHttpFailureCopy(code){
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,onDelta,onStatus,onActivity,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,onDelta,onStatus,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}const code=detail.error||"CHAT_REQUEST_FAILED";throw new Error(detail.message||chatHttpFailureCopy(code));}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -395,6 +420,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="activity")onActivity?.(payload);
+  else if(event==="plan")onPlan?.(payload);
   else if(event==="approval_required")onApprovalRequired?.(payload);
   else if(event==="session"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
@@ -577,7 +603,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
   await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,signal,
    onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
-   onActivity:payload=>renderAgentActivity(assistant,payload),
+   onActivity:payload=>renderAgentActivity(assistant,payload),onPlan:payload=>renderMissionPlan(assistant,payload),
    onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · SYNKAR KVITTERADE ÅTGÄRDER";assistant._status.dataset.tone="warning";setOperatorState("SYNKRONISERAR","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
@@ -821,7 +847,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
    onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
    onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
-   onActivity:payload=>renderAgentActivity(assistant,payload),
+   onActivity:payload=>renderAgentActivity(assistant,payload),onPlan:payload=>renderMissionPlan(assistant,payload),
    onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
    onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERANSLUTER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
    onHandoff:payload=>renderBrowserHandoff(assistant,payload),
@@ -891,7 +917,7 @@ $("#commandForm").addEventListener("submit",async e=>{
      history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,
      onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
      onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
-     onActivity:payload=>renderAgentActivity(assistant,payload),
+     onActivity:payload=>renderAgentActivity(assistant,payload),onPlan:payload=>renderMissionPlan(assistant,payload),
      onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
      onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · ÅTERANSLUTER";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
      onHandoff:payload=>renderBrowserHandoff(assistant,payload),

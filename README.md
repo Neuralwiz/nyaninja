@@ -26,7 +26,18 @@ One Operator, two complementary paths over the same receipts and source list:
 - **X search.** `x_search` uses xAI's X search for real-time posts and threads, returned as claims to verify against primary sources.
 - **Truthful answers.** Read pages are streamed to Studio as cited sources. The done event carries `sourcesRead` (every page actually read via `web_read`/`browser_read`, deduplicated, max 40, never search hits), shown folded as "Lästa källor (N)"; answers over 2 500 characters offer "Ladda ner rapport (.md)" with the answer and source list. The answer-truth fallback lists the sources actually read.
 
-Ideas adopted from Serpent's Mission Core (research method, sources-read list, report download, X search); its long-mission working memory, stall guard and context rebase are candidates for the next step.
+### Long missions (80–100 steps)
+
+Chat runs enable mission working memory (`src/core/mission-memory.mjs`, opt-in `missionMemory` in `runAgent`), adapted from Serpent's Mission Core:
+
+- **`update_plan`** is loop-native and free (no tool budget): up to 30 plan steps (pending / in_progress / done / blocked / skipped, one in progress), up to 40 findings that may only cite receipt ids that exist, a next step and a goal. Every update is journaled (`kind: mission`) and streamed to Studio as a live checklist.
+- **No early quit.** A final answer while steps are open is sent back (at most twice) to continue or mark them blocked/skipped. If steps are still open after that, the answer ends with a visible "Återstående plan", which the next turn's history carries, so "fortsätt" resumes from there.
+- **Stall guard.** 3 steps in a row without a successful tool result → change-approach notice with the plan; 6 → tools are withdrawn and the agent must answer with what is established and what blocks it.
+- **Context rebase.** When the transcript exceeds `maxContextChars` (240 000 by default) it is replaced by the owner messages, a mission brief (goal, plan, findings, progress and a digest of the last 60 receipts with ids) and the last step's bounded tool results. A `context` receipt records it; tool-call pairing is preserved.
+- **Budget notes** at 10 steps left and under 15% run time; the final step withdraws tools and asks for an honest answer.
+- Chat budget for ordinary requests: 100 steps, 300 tool calls, 20 minutes (quick arcade games keep 36 / 56 / 5 minutes). The Worker CPU limit (`cpu_ms` 30 000) is unchanged; model and network waits do not count against it.
+
+Ideas adopted from Serpent's Mission Core: research method, sources-read list, report download, X search, working memory, stall and early-quit guards, context rebase.
 
 Live verification of these tools in production is `not_run` while the xAI account has no credits; run the *Live production E2E* workflow after topping up.
 

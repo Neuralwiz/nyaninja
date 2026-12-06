@@ -38,10 +38,10 @@ test('agent loop does not emit periodic model-wait telemetry into the durable ac
 
 test('production chat policy has a long but bounded tool budget', () => {
   const policy = chatAgentPolicy();
-  assert.equal(policy.maxSteps, 60);
-  assert.equal(policy.maxToolCalls, 120);
+  assert.equal(policy.maxSteps, 100);
+  assert.equal(policy.maxToolCalls, 300);
   assert.equal(policy.maxCallsPerStep, 6);
-  assert.equal(policy.maxRunMs, 600_000);
+  assert.equal(policy.maxRunMs, 1_200_000);
   assert.equal(policy.modelTimeoutMs, 300_000);
   assert.equal(policy.toolTimeoutMs, 360_000);
   assert.equal(policy.maxToolInputChars, 56_000);

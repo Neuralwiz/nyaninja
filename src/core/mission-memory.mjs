@@ -1,0 +1,178 @@
+/**
+ * Working memory for long agent missions (80–100 steps).
+ *
+ * The model keeps its own plan, findings and next step through the loop-native
+ * `update_plan` tool. The loop uses that state to keep going while steps are open,
+ * to notice when progress stalls, and to rebuild a compact context (a mission
+ * brief) when the conversation grows too large, without losing the thread.
+ *
+ * Everything here is data the model wrote about its own work. It is bounded,
+ * validated and never treated as authority: tool policy, receipts and the
+ * answer-truth check still decide what happened.
+ */
+
+export const MISSION_LIMITS = Object.freeze({
+  planSteps: 30,
+  stepTitleChars: 160,
+  stepNoteChars: 240,
+  findings: 40,
+  findingsPerUpdate: 10,
+  findingChars: 400,
+  nextStepChars: 300,
+  goalChars: 600,
+  receiptRefsPerFinding: 6
+});
+
+export const PLAN_STATUSES = Object.freeze(['pending', 'in_progress', 'done', 'blocked', 'skipped']);
+const OPEN = new Set(['pending', 'in_progress']);
+
+export const UPDATE_PLAN_TOOL = Object.freeze({
+  name: 'update_plan',
+  version: '1.0.0',
+  description: 'Your working memory for this mission (free: no tool budget). Use it at the start of any task that needs more than a few steps, and whenever the situation changes. ' +
+    '`plan` replaces the whole plan: up to 30 concrete steps, each with a status (pending, in_progress, done, blocked, skipped) and an optional short note; keep exactly one step in_progress. ' +
+    '`findings` appends up to 10 short facts you have established, each citing the receipt ids (e.g. r12) that prove it. `nextStep` states what you will do next. A new `goal` starts a fresh mission and clears old findings. ' +
+    'You cannot finish while steps are pending or in_progress: complete them, or mark them blocked/skipped with a reason. The plan and findings survive context compaction, so record anything you will need later.',
+  inputSchema: Object.freeze({
+    type: 'object',
+    properties: {
+      goal: { type: 'string', minLength: 3, maxLength: MISSION_LIMITS.goalChars },
+      plan: {
+        type: 'array', maxItems: MISSION_LIMITS.planSteps,
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string', minLength: 2, maxLength: MISSION_LIMITS.stepTitleChars },
+            status: { type: 'string', enum: [...PLAN_STATUSES] },
+            note: { type: 'string', maxLength: MISSION_LIMITS.stepNoteChars }
+          },
+          required: ['title', 'status'], additionalProperties: false
+        }
+      },
+      findings: {
+        type: 'array', maxItems: MISSION_LIMITS.findingsPerUpdate,
+        items: {
+          type: 'object',
+          properties: {
+            text: { type: 'string', minLength: 3, maxLength: MISSION_LIMITS.findingChars },
+            receipts: { type: 'array', maxItems: MISSION_LIMITS.receiptRefsPerFinding, items: { type: 'string', maxLength: 40 } }
+          },
+          required: ['text'], additionalProperties: false
+        }
+      },
+      nextStep: { type: 'string', maxLength: MISSION_LIMITS.nextStepChars }
+    },
+    additionalProperties: false
+  })
+});
+
+const clean = (value, max) => String(value ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+export function createMissionMemory({ goal = '' } = {}) {
+  return { goal: clean(goal, MISSION_LIMITS.goalChars), plan: [], findings: [], nextStep: '', updates: 0 };
+}
+
+export function openSteps(memory) {
+  return (memory?.plan ?? []).filter(step => OPEN.has(step.status));
+}
+
+/**
+ * Apply one update_plan call. Returns a new memory (the input is not mutated) and
+ * a list of corrections the loop reports back to the model. `knownReceiptIds` keeps
+ * findings from citing receipts that do not exist.
+ */
+export function applyPlanUpdate(memory, update = {}, { knownReceiptIds = new Set() } = {}) {
+  const next = { ...memory, plan: [...memory.plan], findings: [...memory.findings], updates: memory.updates + 1 };
+  const corrections = [];
+  if (typeof update.goal === 'string' && clean(update.goal, MISSION_LIMITS.goalChars) && clean(update.goal, MISSION_LIMITS.goalChars) !== next.goal) {
+    next.goal = clean(update.goal, MISSION_LIMITS.goalChars);
+    next.findings = [];
+    next.plan = [];
+  }
+  if (Array.isArray(update.plan)) {
+    next.plan = update.plan.slice(0, MISSION_LIMITS.planSteps).map((step, index) => ({
+      id: index + 1,
+      title: clean(step.title, MISSION_LIMITS.stepTitleChars),
+      status: PLAN_STATUSES.includes(step.status) ? step.status : 'pending',
+      ...(step.note ? { note: clean(step.note, MISSION_LIMITS.stepNoteChars) } : {})
+    })).filter(step => step.title);
+    const active = next.plan.filter(step => step.status === 'in_progress');
+    if (active.length > 1) {
+      for (const step of active.slice(1)) step.status = 'pending';
+      corrections.push('ONLY_ONE_STEP_IN_PROGRESS');
+    }
+  }
+  if (Array.isArray(update.findings)) {
+    for (const finding of update.findings.slice(0, MISSION_LIMITS.findingsPerUpdate)) {
+      const text = clean(finding.text, MISSION_LIMITS.findingChars);
+      if (!text) continue;
+      const cited = (Array.isArray(finding.receipts) ? finding.receipts : []).map(ref => clean(ref, 40)).filter(Boolean);
+      const receipts = cited.filter(ref => knownReceiptIds.has(ref));
+      if (receipts.length < cited.length) corrections.push('UNKNOWN_RECEIPT_REFERENCES_DROPPED');
+      next.findings.push({ text, receipts: [...new Set(receipts)].slice(0, MISSION_LIMITS.receiptRefsPerFinding) });
+    }
+    if (next.findings.length > MISSION_LIMITS.findings) {
+      next.findings = next.findings.slice(-MISSION_LIMITS.findings);
+      corrections.push('OLDEST_FINDINGS_DROPPED');
+    }
+  }
+  if (typeof update.nextStep === 'string') next.nextStep = clean(update.nextStep, MISSION_LIMITS.nextStepChars);
+  return { memory: next, corrections };
+}
+
+const mark = { pending: '[ ]', in_progress: '[>]', done: '[x]', blocked: '[!]', skipped: '[-]' };
+
+export function planText(memory) {
+  const plan = memory.plan.map(step => mark[step.status] + ' ' + step.id + '. ' + step.title + (step.note ? ' — ' + step.note : '')).join('\n');
+  const findings = memory.findings.map((finding, index) => (index + 1) + '. ' + finding.text + (finding.receipts.length ? ' (' + finding.receipts.join(', ') + ')' : '')).join('\n');
+  return [
+    'Goal: ' + (memory.goal || '(not set)'),
+    'Plan:\n' + (plan || '(no plan yet)'),
+    findings ? 'Findings:\n' + findings : '',
+    memory.nextStep ? 'Next step: ' + memory.nextStep : ''
+  ].filter(Boolean).join('\n');
+}
+
+/** One line per receipt: enough to remember what was done and where to look. */
+export function receiptDigest(receipts, limit = 60) {
+  return (Array.isArray(receipts) ? receipts : []).filter(receipt => receipt?.kind === 'tool').slice(-limit).map(receipt => {
+    const output = receipt.output ?? {}, input = receipt.input ?? {};
+    const detail = [
+      input.url ?? output.url, input.query, input.path ?? output.path,
+      Number.isInteger(output.exitCode) ? 'exit ' + output.exitCode : null,
+      output.title ? '"' + String(output.title).slice(0, 80) + '"' : null,
+      output.reason ?? output.error ?? null
+    ].filter(Boolean).map(value => String(value).slice(0, 140)).join(' · ');
+    return (receipt.id ?? '?') + ' ' + receipt.name + ' ' + receipt.status + (detail ? ' · ' + detail : '');
+  }).join('\n');
+}
+
+/** Compact brief that replaces the conversation when the context is rebuilt. */
+export function missionBrief(memory, receipts, { step, maxSteps, toolCalls, maxToolCalls, elapsedMs, reason = 'context_limit' } = {}) {
+  return [
+    'MISSION BRIEF — the conversation was compacted (' + reason + '). This brief, the owner messages above and the latest tool results below are your full working context. ' +
+      'Receipts listed here are authoritative records of completed work: do not repeat completed reads or actions; continue from the next open plan step.',
+    planText(memory),
+    'Progress: step ' + step + ' of ' + maxSteps + ', ' + toolCalls + ' of ' + maxToolCalls + ' tool calls used, ' + Math.round((elapsedMs ?? 0) / 1000) + ' s elapsed.',
+    'Receipts so far (newest last):\n' + (receiptDigest(receipts) || '(none)')
+  ].join('\n\n');
+}
+
+/** Visible summary of unfinished work, appended to an answer that ends with open steps. */
+export function remainingPlanText(memory) {
+  const open = openSteps(memory);
+  if (!open.length) return '';
+  return '\n\nÅterstående plan (skriv "fortsätt" så tar jag vid här):\n' +
+    open.map(step => '- ' + step.title + (step.status === 'in_progress' ? ' (pågår)' : '') + (step.note ? ' — ' + step.note : '')).join('\n');
+}
+
+/** Rough provider-neutral context size: characters of everything the model will receive. */
+export function contextChars(messages) {
+  let total = 0;
+  for (const message of messages) {
+    const content = message?.content;
+    total += typeof content === 'string' ? content.length : JSON.stringify(content ?? '').length;
+    if (Array.isArray(message?.toolCalls)) total += JSON.stringify(message.toolCalls).length;
+  }
+  return total;
+}

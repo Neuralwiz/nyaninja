@@ -78,7 +78,7 @@ test('chat agent allows a bounded model window and one timeout recovery for long
   const policy = chatAgentPolicy();
   assert.equal(policy.modelTimeoutMs, 300_000);
   assert.equal(policy.modelIdleTimeoutMs, 75_000);
-  assert.equal(policy.maxRunMs, 600_000);
+  assert.equal(policy.maxRunMs, 1_200_000);
   assert.equal(policy.maxModelRetries, 2);
   assert.equal(policy.maxModelTimeoutRetries, 1);
 });
@@ -93,7 +93,8 @@ test('simple arcade creation uses a shorter bounded run budget without affecting
   assert.equal(quick.maxModelTimeoutRetries, 0);
   assert.equal(quick.toolTimeoutMs, 180_000);
   const ordinary = chatAgentPolicy({ message: 'What is Snake?' });
-  assert.equal(ordinary.maxRunMs, 600_000);
+  assert.equal(ordinary.maxRunMs, 1_200_000);
+  assert.equal(ordinary.maxSteps, 100);
 });
 
 
@@ -2388,5 +2389,41 @@ test('public chat reads a web page with web_read, fences it for the model and st
     const journal = JSON.stringify([...journalRows.values()]);
     assert.match(journal, /web_read/);
     assert.doesNotMatch(journal, /Physics is 30% faster/, 'the journal keeps the page digest, not the page text');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('public chat streams the mission plan live and never hides open steps in the final answer', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  globalThis.fetch = async (url, init = {}) => {
+    const body = JSON.parse(init.body);
+    xaiCalls.push(body);
+    if (xaiCalls.length === 1) {
+      assert.ok(body.tools.some(tool => tool.name === 'update_plan'), 'update_plan is offered in chat');
+      return completed([{ type: 'function_call', call_id: 'plan-1', name: 'update_plan', arguments: JSON.stringify({
+        plan: [{ title: 'Läs release notes', status: 'done' }, { title: 'Skriv jämförelse', status: 'in_progress' }], nextStep: 'Skriv jämförelsen'
+      }) }]);
+    }
+    return completed([{ type: 'message', content: [{ type: 'output_text', text: 'Här är läget.' }] }]);
+  };
+  journalRows.clear(); idempotencyRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.73', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Jämför Godot 4.4 och 4.5 grundligt.', history: [], images: [], webSearch: false, stream: true, projectId: 'c'.repeat(32) })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    assert.equal(result.status, 200);
+    assert.equal(xaiCalls.length, 4, 'one plan step, two refused early answers, one accepted answer');
+    assert.match(xaiCalls[2].input.map(item => JSON.stringify(item)).join('\n'), /NOT FINISHED: your plan still has 1 open step/);
+    assert.match(stream, /event: plan/);
+    assert.match(stream, /Plan uppdaterad · 1 av 2 steg klara/);
+    assert.match(stream, /Planen har 1 öppna steg · fortsätter arbetet/);
+    const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.match(done.answer, /^Här är läget\.\n\nÅterstående plan \(skriv "fortsätt" så tar jag vid här\):\n- Skriv jämförelse \(pågår\)$/);
   } finally { globalThis.fetch = originalFetch; }
 });
