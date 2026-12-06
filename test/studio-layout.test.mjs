@@ -169,6 +169,14 @@ test("Chat exposes a live engineering activity timeline backed by streamed activ
   assert.ok(cssDeclarations.some(rule => rule.selector === '.agent-activity[data-state="active"] > summary::before' && /pulse/.test(rule.props.get("animation") ?? "")), "active work trace must pulse");
 });
 
+test("Studio shows a live server heartbeat and stale-connection warning during long tool calls", () => {
+  assert.match(markup, /id="runHeartbeat" class="run-heartbeat" data-state="waiting"/);
+  assert.match(appScript, /onHeartbeat:\(\)=>noteRunHeartbeat\(\)/);
+  assert.match(appScript, /age>35_000\?"stale":"active"/);
+  assert.equal(decl(".run-heartbeat[data-state=\"stale\"]", "color"), "var(--warn)");
+  assert.equal(decl(".run-heartbeat[data-state=\"active\"]", "color"), "var(--ok)");
+});
+
 test("Chat stays screenshot-capable without a dedicated screenshot button", () => {
   assert.doesNotMatch(html, /id="attachScreenshot"/);
   assert.doesNotMatch(html, /id="screenshotInput"/);
