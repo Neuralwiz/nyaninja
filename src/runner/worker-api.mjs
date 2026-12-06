@@ -2027,7 +2027,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         originalGoal,
         'OBSERVED FINDINGS:',
         JSON.stringify(repairContext.diagnostics ?? []).slice(0, 6000)
-      ].join('\\n');
+      ].join('\n');
       const result = await runtime.runRepairAgentLoop({
         goal, snapshotFiles: workspaceFiles, inspectPaths,
         workspacePaths: workspaceFiles.map(file => file.path), writablePaths,
