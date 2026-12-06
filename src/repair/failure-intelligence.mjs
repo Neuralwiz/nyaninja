@@ -161,6 +161,62 @@ function hypothesesFor(signals, candidates) {
   return hypotheses;
 }
 
+function buildFailureCausalGraph({ evidenceGraph, signals, hypotheses }) {
+  const nodes = [];
+  const edges = [];
+  const addNode = node => nodes.push(node);
+  const addEdge = edge => edges.push(edge);
+
+  for (const observation of evidenceGraph.observations) {
+    const id = 'observation:' + observation.observationSha256;
+    addNode({ id, type: 'observation', status: observation.status, bindingStatus: observation.bindingStatus });
+    if (observation.status === 'failed') {
+      const target = 'signal:external_runtime_failure:EXTERNAL_DIAGNOSTIC_FAILURE_OBSERVED';
+      if (signals.some(signal => signal.family === 'external_runtime_failure')) {
+        addEdge({ from: id, to: target, relation: 'observed_as' });
+      }
+    }
+    if (observation.bindingStatus === 'stale' || observation.bindingStatus === 'unbound') {
+      const target = 'signal:artifact_evidence_binding:' +
+        (evidenceGraph.counts.stale ? 'STALE_OR_MISMATCHED_EVIDENCE' : 'EVIDENCE_IDENTITY_UNBOUND');
+      if (signals.some(signal => signal.family === 'artifact_evidence_binding')) {
+        addEdge({ from: id, to: target, relation: 'flags_binding' });
+      }
+    }
+  }
+
+  for (const signal of signals) {
+    const id = 'signal:' + signal.family + ':' + signal.code;
+    addNode({ id, type: 'signal', family: signal.family, code: signal.code });
+  }
+  for (const hypothesis of hypotheses) {
+    const id = 'hypothesis:' + hypothesis.id;
+    addNode({ id, type: 'hypothesis', status: hypothesis.status });
+    for (const signalCode of hypothesis.supportingSignals ?? []) {
+      const source = signals.find(signal => signal.code === signalCode);
+      if (source) addEdge({
+        from: 'signal:' + source.family + ':' + source.code,
+        to: id,
+        relation: 'supports'
+      });
+    }
+    for (const signalCode of hypothesis.contradictorySignals ?? []) {
+      const source = signals.find(signal => signal.code === signalCode);
+      if (source) addEdge({
+        from: 'signal:' + source.family + ':' + source.code,
+        to: id,
+        relation: 'contradicts'
+      });
+    }
+  }
+
+  nodes.sort((a, b) => a.id.localeCompare(b.id));
+  const distinctEdges = [...new Map(edges.map(edge => [canonicalJson(edge), edge]).values())]
+    .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)));
+  const body = { schema: 'nyaninja/repair-causal-evidence-graph/v1', interpretation: 'evidence_relationships_not_proven_causality', nodes, edges: distinctEdges };
+  return Object.freeze({ ...body, fingerprint: sha256(canonicalJson(body)) });
+}
+
 /**
  * Deterministic failure fingerprint and falsifiable diagnostic suggestions.
  * All hypotheses remain unconfirmed; this module never asserts root cause.
@@ -222,11 +278,13 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   fingerprintInput.baselineComparison = baselineComparison;
   const fingerprint = sha256(canonicalJson(fingerprintInput));
   const experimentPlan = selectRepairExperiment({ hypotheses, attemptedKinds: attemptedExperimentKinds });
+  const causalGraph = buildFailureCausalGraph({ evidenceGraph, signals, hypotheses });
 
   return Object.freeze({
     schema: FAILURE_INTELLIGENCE_SCHEMA,
     fingerprint,
     evidenceGraph,
+    causalGraph,
     families,
     signals,
     hypotheses,
