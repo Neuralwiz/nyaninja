@@ -316,6 +316,7 @@ export function createBubblewrapRepairExecutor({
   return Object.freeze({
     id: 'bubblewrap-linux-userns-v1',
     environment,
+    supportsBoundedDiagnostics: true,
     probeBoundary,
     async executeCommand({ workspacePath, argv } = {}) {
       if (typeof workspacePath !== 'string' || !workspacePath ||
