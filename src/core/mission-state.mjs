@@ -266,7 +266,7 @@ export function reduceMission(current, event) {
         const details = item?.details ?? {};
         if (!isRecord(item) || item.index !== payload.firstActivityIndex + index ||
             typeof item.activityType !== 'string' ||
-            !/^(?:agent|workspace|execution|build|browser|project)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
+            !/^(?:agent|workspace|execution|build|browser|project|gameplay)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
             typeof item.label !== 'string' || !item.label.trim() || item.label.length > 220 ||
             /[\u0000-\u001f\u007f]/.test(item.label) ||
             !['working', 'success', 'warning', 'error'].includes(item.tone) ||
