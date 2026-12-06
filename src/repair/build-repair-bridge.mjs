@@ -50,7 +50,6 @@ export function createBuildRepairContext({
   const gameplayArtifactDigest = hasGameplayIssues && /^[a-f0-9]{64}$/.test(gameplayEvidence.artifactDigest ?? '')
     ? gameplayEvidence.artifactDigest : null;
   const buildArtifactDigest = /^[a-f0-9]{64}$/.test(buildResult.artifactDigest ?? '') ? buildResult.artifactDigest : null;
-  const gameplayArtifactBound = !hasGameplayIssues || (gameplayArtifactDigest !== null && gameplayArtifactDigest === buildArtifactDigest);
   const hasBrowserIssues = browserObservations && (
     browserObservations.status === 'failed' ||
     browserObservations.consoleErrors?.length ||
@@ -115,7 +114,7 @@ export function createBuildRepairContext({
     planDigest: buildResult.planDigest ?? null,
     workspaceRevision: buildResult.workspaceRevision ?? null,
     workspaceDigest,
-    artifactDigest: gameplayArtifactDigest ?? buildArtifactDigest,
+    artifactDigest: buildArtifactDigest,
     failureEvidence: hasGameplayIssues ? {
       source: 'gameplay', artifactDigest: gameplayArtifactDigest,
       mechanics: (gameplayEvidence.checks ?? []).slice(0, 8).map(check => ({ mechanic: check?.mechanic ?? 'unknown', status: check?.status ?? 'unknown' }))
