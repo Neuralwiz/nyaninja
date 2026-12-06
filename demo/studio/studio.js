@@ -438,6 +438,7 @@ function renderOwnerApproval(assistant,payload){
   return value;
  };
  let approved=false;
+ let approvedContinuePrompt='Fortsätt samma uppdrag nu när den exakta åtgärden har godkänts.';
  void (async()=>{
   try{
    const response=await fetch(permitUrl,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
@@ -447,6 +448,9 @@ function renderOwnerApproval(assistant,payload){
    if(data.permit.status==="approved"||(data.permit.status==="consumed"&&data.application?.status==="applied")){
     approved=true;
     button.textContent=repairAction&&data.permit.status==="consumed"?"Fortsätt med bygge och verifiering":"Godkänt · fortsätt uppdraget";
+    if(repairAction&&data.permit.status==="consumed"&&data.application?.status==="applied"){
+     approvedContinuePrompt="Bygg om den applicerade reparationskandidaten. Kör Browser Run och, om projektet är ett spel, gameplay-verifiering mot exakt det nya artifact-digestet. Rapportera endast verifierade resultat och markera saknad evidens som not_run.";
+    }
     status.textContent=repairAction&&data.permit.status==="consumed"
      ?"Reparationskandidaten är applicerad. Nytt bygge och Browser Run återstår."
      :"Godkännandet finns beständigt sparat. Fortsätt uppdraget när du vill.";
@@ -464,7 +468,7 @@ function renderOwnerApproval(assistant,payload){
   if(button.disabled)return;
   if(approved){
    if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen har avslutats.");return;}
-   $("#commandInput").value="Fortsätt samma uppdrag nu när den exakta åtgärden har godkänts.";
+   $("#commandInput").value=approvedContinuePrompt;
    $("#commandForm").requestSubmit();return;
   }
   button.disabled=true;status.textContent="Registrerar ägarens godkännande…";
@@ -473,6 +477,7 @@ function renderOwnerApproval(assistant,payload){
    const data=await response.json();if(!response.ok||data?.ok!==true||!["approved","consumed"].includes(data.permit?.status))throw new Error(data?.error||"OWNER_APPROVAL_FAILED");
    approved=true;
    if(data.application?.status==="applied"){
+    approvedContinuePrompt="Bygg om den applicerade reparationskandidaten. Kör Browser Run och, om projektet är ett spel, gameplay-verifiering mot exakt det nya artifact-digestet. Rapportera endast verifierade resultat och markera saknad evidens som not_run.";
     status.textContent="Reparationskandidaten applicerades atomiskt. Nytt bygge och Browser Run återstår innan reparationen kan verifieras.";
     button.textContent="Fortsätt med bygge och verifiering";
    }else{

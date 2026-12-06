@@ -45,4 +45,6 @@ test('owner approval UI distinguishes an applied repair candidate from an approv
   assert.match(source, /Reparationskandidaten applicerades atomiskt/);
   assert.match(source, /data\.permit\.status==="consumed"/);
   assert.match(source, /Fortsätt med bygge och verifiering/);
+  assert.match(source, /Bygg om den applicerade reparationskandidaten/);
+  assert.match(source, /gameplay-verifiering mot exakt det nya artifact-digestet/);
 });
