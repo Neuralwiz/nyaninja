@@ -482,3 +482,60 @@ test('repair agent rejects remote snapshots with stale hashes or incomplete mani
   await assert.rejects(runRepairAgent(base), /REPAIR_SNAPSHOT_HASH_MISMATCH/);
   await assert.rejects(runRepairAgent({ ...base, snapshotFiles: [] }), /REPAIR_SNAPSHOT_MANIFEST_MISMATCH/);
 });
+
+
+test('repair agent executes one allowlisted holdout diagnostic and binds its result into the capsule', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-trusted-diagnostic-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const source = 'export const value = 1;\\n';
+    await writeFile(join(root, 'src/value.mjs'), source);
+    const evaluatorSha = sha('trusted-diagnostic-evaluator');
+    const calls = [];
+    const result = await runRepairAgent({
+      goal: 'Change the value safely',
+      projectRoot: root,
+      inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'],
+      evaluator: { id: 'trusted-diagnostic-contract', sha256: evaluatorSha, command: ['frozen-check'] },
+      model: { propose: async ({ files }) => ({ candidates: [{
+        id: 'failing-holdout-candidate',
+        hypothesis: 'Candidate may break one holdout scenario',
+        edits: [{
+          path: 'src/value.mjs', expectedSha256: files[0].sha256,
+          find: 'value = 1', replace: 'value = 2'
+        }]
+      }] }) },
+      executor: { id: 'pinned-test-executor', evaluate: async input => {
+        calls.push(input.candidateId);
+        if (input.candidateId === 'failing-holdout-candidate') return {
+          status: 'failed', exitCode: 1, testsPassed: false,
+          evaluatorSha256: input.evaluator.sha256,
+          errorCode: 'HOLDOUT_NOT_FULLY_PASSED',
+          sandbox: { holdoutPassed: 4, holdoutTotal: 5, holdoutFailures: [{ caseId: 'case-5' }] }
+        };
+        return {
+          status: 'completed', exitCode: 0, testsPassed: true,
+          evaluatorSha256: input.evaluator.sha256,
+          artifactDigest: sha('baseline-artifact-' + input.candidateId),
+          logsDigest: sha('baseline-logs-' + input.candidateId),
+          sandbox: { holdoutPassed: 5, holdoutTotal: 5, holdoutFailures: [] }
+        };
+      }}
+    });
+    assert.deepEqual(calls, [
+      'failing-holdout-candidate',
+      'baseline-diagnostic',
+      'diagnostic-holdout_failure_reproduction'
+    ]);
+    assert.equal(result.status, 'no_candidate');
+    assert.equal(result.diagnosticExecution.status, 'completed');
+    assert.equal(result.diagnosticExecution.kind, 'holdout_failure_reproduction');
+    assert.equal(result.diagnosticExecution.outcome, 'supports_hypothesis');
+    assert.equal(result.capsule.environment.diagnosticExecution.evidenceSha256, result.diagnosticExecution.evidenceSha256);
+    const hypothesis = result.failureIntelligence.hypotheses.find(item => item.id === 'candidate_breaks_hidden_scenario');
+    assert.equal(hypothesis.status, 'supported_by_trusted_diagnostic');
+    assert.equal(result.failureIntelligence.rootCause, 'unknown');
+    assert.equal(result.capsule.promotion.status, 'not_run');
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
