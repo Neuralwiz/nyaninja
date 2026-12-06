@@ -4,6 +4,7 @@ import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
 import { createDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
 import { createDurableObjectMissionStore } from '../core/durable-object-mission-store.mjs';
 import { createDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
+import { createDurableObjectAgentCheckpointStore } from '../core/durable-object-agent-checkpoint-store.mjs';
 import { createDurableObjectOwnerPermitStore } from '../core/durable-object-owner-permit-store.mjs';
 import { createDurableObjectMissionTaskStore } from '../core/mission-task-scheduler.mjs';
 import { createDurableObjectMissionRunLeaseStore } from '../core/durable-object-mission-run-lease-store.mjs';
@@ -43,6 +44,10 @@ export class RepairCoordinator extends DurableObject {
     this.agentIdempotencyStore = createDurableObjectAgentIdempotencyStore({
       storage: ctx.storage,
       prefix: 'nyaninja:agent-idempotency:'
+    });
+    this.agentCheckpointStore = createDurableObjectAgentCheckpointStore({
+      storage: ctx.storage,
+      prefix: 'nyaninja:agent-checkpoint:'
     });
     this.ownerPermitStore = createDurableObjectOwnerPermitStore({ storage: ctx.storage, prefix: 'nyaninja:owner-permits:' });
     this.projectWorkspaceStore = createDurableObjectProjectWorkspaceStore({ storage: ctx.storage, prefix: 'nyaninja:workspace:' });
@@ -137,6 +142,9 @@ export class RepairCoordinator extends DurableObject {
   getAgentIdempotency({ key } = {}) { return this.agentIdempotencyStore.get(key); }
   createAgentIdempotency({ key, value } = {}) { return this.agentIdempotencyStore.create(key, value); }
   updateAgentIdempotency({ key, value } = {}) { return this.agentIdempotencyStore.update(key, value); }
+  getAgentCheckpoint(input) { return this.agentCheckpointStore.get(input); }
+  saveAgentCheckpoint(input) { return this.agentCheckpointStore.save(input); }
+  clearAgentCheckpoint(input) { return this.agentCheckpointStore.clear(input); }
 
   createOwnerPermit(input) { return this.ownerPermitStore.create(input); }
   getOwnerPermit(input) { return this.ownerPermitStore.get(input); }
