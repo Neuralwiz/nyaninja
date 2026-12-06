@@ -165,7 +165,7 @@ function hypothesesFor(signals, candidates) {
  * Deterministic failure fingerprint and falsifiable diagnostic suggestions.
  * All hypotheses remain unconfirmed; this module never asserts root cause.
  */
-export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null, baselineDiagnostic = null, repairEvidence = null, identity = {} } = {}) {
+export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null, baselineDiagnostic = null, repairEvidence = null, identity = {}, attemptedExperimentKinds = [] } = {}) {
   if (!Array.isArray(candidates) || candidates.length > 6) throw new Error('FAILURE_INTELLIGENCE_CANDIDATES_INVALID');
   const normalizedError = cleanCode(errorCode);
   const evidenceGraph = buildRepairEvidenceGraph({ ...(repairEvidence ?? {}), identity });
