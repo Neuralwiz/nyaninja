@@ -12,11 +12,22 @@ function closeProjectPreview(){
  $("#projectPreview").classList.remove("active");$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);
 }
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
-function showProjectPreview(revision){
+function showProjectPreview(revision,artifactUrl=null){
  if(!Number.isSafeInteger(revision)||revision<1)return;
- if(previewRevision===revision&&$("#projectPreview").classList.contains("active"))return;
- previewRevision=revision;$("#projectPreview").classList.add("active");setPreviewState("STARTAR FÖRHANDSVISNING · REVISION "+revision);
- const frame=$("#projectPreviewFrame");frame.src="/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision;
+ let target=null;
+ if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
+  try{
+   const url=new URL(artifactUrl,location.origin);
+   const prefix="/v1/projects/"+encodeURIComponent(projectId)+"/artifacts/";
+   if(url.origin===location.origin&&url.pathname.startsWith(prefix)&&!url.username&&!url.password)target=url.href;
+  }catch{}
+ }
+ if(!target)target="/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision;
+ const frame=$("#projectPreviewFrame");
+ if(previewRevision===revision&&frame.src===target&&$("#projectPreview").classList.contains("active"))return;
+ previewRevision=revision;$("#projectPreview").classList.add("active");
+ setPreviewState((target.includes("/artifacts/")?"ÖPPNAR BYGGD SPELVERSION":"STARTAR KÄLLKODSFÖRHANDSVISNING")+" · REVISION "+revision);
+ frame.src=target;
 }
 window.addEventListener("message",event=>{
  const frame=$("#projectPreviewFrame");
@@ -861,7 +872,8 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  }
  renderSourcesRead(assistant,body,meta);
  renderSourceCheck(assistant,meta.sourceCheck);
- if((outcome?.status==="passed"||outcomePreviewFailed)&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
+ if(Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome?.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
+ else if((outcome?.status==="passed"||outcomePreviewFailed)&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  else if(!outcome&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJEKTFILER + JOURNAL · BESTÄNDIG LAGRING":"SESSIONMINNE · INTE BESTÄNDIGT";assistant.append(persistence);}
  if(assistant._activityFeed){
