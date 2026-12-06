@@ -252,3 +252,7 @@ test("Studio accessibility labels are Swedish and describe the actual preview co
   }
   assert.doesNotMatch(html, /aria-label="(?:Live project preview|NyaNinja emblem|Ninja mask|Remove screenshot)"/);
 });
+
+test("Compact phones keep the full identity mark below the fixed header", () => {
+  assert.match(html, /@media \(max-width: 420px\)\s*\{\s*\.identity \{ top: 41%; \}/);
+});

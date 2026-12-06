@@ -773,3 +773,7 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
   .send { min-width: 70px; padding-inline: 9px; letter-spacing: .03em; }
   .prompt-row input { text-overflow: ellipsis; }
 }
+
+@media (max-width: 420px) {
+  .identity { top: 41%; }
+}
