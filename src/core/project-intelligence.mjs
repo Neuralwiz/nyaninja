@@ -119,7 +119,7 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
       addManifest('dotnet-solution', path, 'Visual Studio solution file');
       const projects = [...source.matchAll(/^Project\("[^"]+"\)\s*=\s*"([^"]+)"\s*,\s*"([^"]+\.(?:csproj|fsproj|vbproj))"/gmi)];
       for (const match of projects) {
-        const projectPath = match[2].replace(/\\/g, '/');
+        const projectPath = match[2].split(String.fromCharCode(92)).join('/');
         addEvidence(evidence, 'project-reference', path, 'Solution references ' + match[1] + ' at ' + projectPath +
           (inventory.some(item => item.path.toLowerCase() === projectPath.toLowerCase()) ? ' (present in inventory)' : ' (not present in inventory)'));
       }

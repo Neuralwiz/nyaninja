@@ -97,7 +97,9 @@ test('project intelligence discovers .NET solutions and SDK selection from actua
   assert.ok(result.manifests.some(item => item.format === 'dotnet-sdk-global'));
   assert.ok(result.manifests.some(item => item.format === 'dotnet-solution'));
   assert.ok(result.evidence.some(item => item.kind === 'toolchain-version' && item.detail.includes('10.0.100')));
-  assert.ok(result.evidence.some(item => item.kind === 'project-reference' && item.detail.includes('(present in inventory)')));
+  const projectReference = result.evidence.find(item => item.kind === 'project-reference');
+  assert.ok(projectReference);
+  assert.ok(projectReference.detail.includes('src/App/App.csproj'));
 });
 
 test('project intelligence applies deterministic inspection bounds', async () => {
