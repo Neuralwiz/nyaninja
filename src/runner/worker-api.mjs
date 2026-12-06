@@ -2402,10 +2402,36 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'build.plan_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
-        const buildKey = String(snapshot.revision) + ':' + String(includeTests);
+        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
+        const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
+        emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
+        let runtimeProfile = null;
+        let runtimeProbeFailure = null;
+        if (snapshot.files.some(file => file.path === 'package.json')) {
+          emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
+          try {
+            const runtimeProbeResult = await executionAgent.executeTerminal({
+              command: 'node --version && npm --version && python3 --version && git --version',
+              cwd: '/workspace',
+              timeoutSeconds: 30
+            }, snapshot, binaryAssets);
+            runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
+            emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
+              profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
+          } catch (error) {
+            runtimeProbeFailure = /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+              ? String(error.message) : 'BUILD_RUNTIME_PROBE_FAILED';
+            emit({ type: 'build.runtime_probe_failed', revision: snapshot.revision, reason: runtimeProbeFailure });
+          }
+        } else {
+          emit({ type: 'build.runtime_probe_skipped', revision: snapshot.revision, reason: 'NO_PACKAGE_MANIFEST' });
+        }
+        const buildKey = String(snapshot.revision) + ':' + String(includeTests) + ':' +
+          (runtimeProfile?.digest ?? (runtimeProbeFailure ? 'runtime-failed:' + runtimeProbeFailure : 'standalone'));
         const priorBuild = projectBuildResults.get(buildKey);
         if (priorBuild) {
-          emit({ type: 'build.project_build_reused', revision: snapshot.revision, status: priorBuild.status });
+          emit({ type: 'build.project_build_reused', revision: snapshot.revision, status: priorBuild.status,
+            runtimeProfileDigest: runtimeProfile?.digest ?? null });
           return { ...priorBuild, reusedForUnchangedRevision: true };
         }
         if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS) {
@@ -2424,27 +2450,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             attempts: projectBuildAttempts
           };
         }
-        projectBuildAttempts += 1;
+        projectBuildAttempts++;
         activeGameArtifact = null;
-        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
-        const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
-        emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
         let result;
         try {
-          let runtimeProfile = null;
-          if (snapshot.files.some(file => file.path === 'package.json')) {
-            emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
-            const runtimeProbeResult = await executionAgent.executeTerminal({
-              command: 'node --version && npm --version && python3 --version && git --version',
-              cwd: '/workspace',
-              timeoutSeconds: 30
-            }, snapshot, binaryAssets);
-            runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
-            emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
-              profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
-          } else {
-            emit({ type: 'build.runtime_probe_skipped', revision: snapshot.revision, reason: 'NO_PACKAGE_MANIFEST' });
-          }
+          if (runtimeProbeFailure) throw new Error(runtimeProbeFailure);
           result = await runNinjaBuildPlan({
             files: snapshot.files,
             includeTests,
