@@ -117,3 +117,15 @@ test('art bible rules are pure and strict', () => {
   assert.equal(chooseAnchor(created, [{ status: 'created', assetId: 'tiles', kind: 'tileset', sha256: 'a'.repeat(64) }]), null, 'a tile never becomes the anchor');
   assert.equal(chooseAnchor(created, [{ status: 'failed', assetId: 'hero', kind: 'character' }, { status: 'created', assetId: 'orc', kind: 'enemy', sha256: 'b'.repeat(64), role: 'orc' }]).assetId, 'orc');
 });
+
+test('NyaNinja may change the look on its own judgment, with a reason, but only once per run', async () => {
+  const p = project();
+  await p.tool().execute({ artDirection: direction, styleBible: ember, assets: [item('hero', 'character'), item('torch', 'prop')] });
+  const run = p.tool();
+  const first = await run.execute({ artDirection: direction, styleBible: frost, restyle: true, restyleReason: 'Kontrasten håller inte mot det mörka golvet i speltestet',
+    assets: [item('hero2', 'character'), item('wolf', 'enemy')] });
+  assert.equal(first.artBible.action, 'restyled', 'no owner request is needed');
+  await assert.rejects(() => run.execute({ artDirection: direction, styleBible: ember, restyle: true, restyleReason: 'Tillbaka till den varma stilen igen',
+    assets: [item('hero3', 'character'), item('bat', 'enemy')] }), /ART_BIBLE_RESTYLE_LIMIT/, 'no flip-flopping inside one run');
+  assert.equal(p.bible().styleBible.styleId, 'frost-glass');
+});

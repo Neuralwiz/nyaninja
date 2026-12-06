@@ -2752,7 +2752,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         });
         // Proof-carrying game: play the exact signed artifact against the owner's own claims.
         let claimLedger = null;
-        const gameClaims = extractGameClaims(ownerGoal);
+        // Project facts, not the model, decide whether the art standard applies: real game images or a locked art bible.
+        let hasGeneratedArt = false;
+        try {
+          const assets = await projectCoordinator.listProjectAssets({ projectId });
+          hasGeneratedArt = (Array.isArray(assets) ? assets : []).some(asset => /^image\//.test(asset?.contentType ?? '') && asset?.scope !== 'product');
+          if (!hasGeneratedArt) hasGeneratedArt = Boolean(await projectCoordinator.readWorkspaceFile({ path: ART_BIBLE_PATH, offset: 0, maxChars: 64 }));
+        } catch {}
+        const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt });
         if (gameClaims.length && artifactPreview && browserEvidence.status !== 'failed') {
           try {
             const playtest = await runArtifactPlaytest({

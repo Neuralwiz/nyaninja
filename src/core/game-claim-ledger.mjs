@@ -51,8 +51,14 @@ export const CLAIM_CATALOGUE = Object.freeze([
 
 const GAME_WORDS = /\b(game|gameplay|spel(?:et|en|ar|a)?|rpg|rollspel|platformer|plattformsspel|roguelike|snake|arcade|shooter)\b/i;
 
-/** Derive the claims the owner asked for. Deterministic; the model cannot add or drop rows. */
-export function extractGameClaims(goal = '') {
+/**
+ * Derive the claims the owner asked for, plus the ones the project itself implies.
+ * Deterministic from the owner's words and objective project facts; the model cannot add or drop rows.
+ * facts.hasGeneratedArt: the project holds generated or uploaded game images (or a locked art bible),
+ * so the owner never has to say "graphics" for them to be shown as sprites, cut out and readable on a phone.
+ */
+const ART_CLAIMS = Object.freeze(['raster_visuals', 'sprite_alpha', 'asset_readability']);
+export function extractGameClaims(goal = '', facts = {}) {
   const text = String(goal ?? '').slice(0, 12000);
   if (!GAME_WORDS.test(text)) return [];
   const rows = [];
@@ -66,6 +72,14 @@ export function extractGameClaims(goal = '') {
   }
   // Fighting implies the enemy can actually be defeated; a kill implies a target to hit.
   if (has('melee_attack') && !has('enemy_kill') && /\b(fiend\w*|enem\w*|monster\w*|boss)/i.test(text)) rows.push({ id: 'enemy_kill', label: 'Fiender kan besegras', scenario: 'kill' });
+  // A game with real art is held to the art standard whether or not the owner mentioned it.
+  if (facts?.hasGeneratedArt === true) {
+    for (const id of ART_CLAIMS) {
+      if (has(id)) continue;
+      const entry = CLAIM_CATALOGUE.find(item => item.id === id);
+      rows.push({ id, label: entry.label, scenario: entry.scenario, source: 'project' });
+    }
+  }
   return rows.slice(0, 24);
 }
 
@@ -123,7 +137,7 @@ export const READABILITY_RULES = Object.freeze({
 });
 const HERO_TYPE = /^(player|hero|spelare|hjälte)/i;
 export function readabilityFindings(views = {}) {
-  const issues = [], summary = {}, measuredViews = [];
+  const issues = [], fixes = [], summary = {}, measuredViews = [];
   for (const name of ['desktop', 'phone']) {
     const entities = views[name]?.entities;
     if (!entities || typeof entities !== 'object' || !Object.keys(entities).length) continue;
@@ -132,16 +146,27 @@ export function readabilityFindings(views = {}) {
     for (const [type, row] of Object.entries(entities).slice(0, 12)) {
       if (!row || typeof row !== 'object') continue;
       const min = HERO_TYPE.test(type) ? rules.hero : rules.other;
-      if (Number.isFinite(row.cssHeight) && row.cssHeight < min) issues.push(name + ':' + type + ':TOO_SMALL:' + Math.round(row.cssHeight) + 'px<' + min + 'px');
-      if (Number.isFinite(row.viewportShare) && row.viewportShare > READABILITY_RULES.maxShare) issues.push(name + ':' + type + ':TOO_LARGE:' + Math.round(row.viewportShare * 100) + '%');
+      const where = name === 'phone' ? 'on a 390 px wide phone' : 'on desktop';
+      if (Number.isFinite(row.cssHeight) && row.cssHeight < min) {
+        issues.push(name + ':' + type + ':TOO_SMALL:' + Math.round(row.cssHeight) + 'px<' + min + 'px');
+        const factor = Math.ceil((min / Math.max(1, row.cssHeight)) * 100) / 100;
+        fixes.push('Make ' + type + ' at least ×' + factor + ' larger ' + where + ' (' + Math.round(row.cssHeight) + ' → ' + min + ' px): raise its NyaKit.loadSprite height or the camera zoom on small screens, and make sure the page has a width=device-width viewport tag and a window-sized canvas.');
+      }
+      if (Number.isFinite(row.viewportShare) && row.viewportShare > READABILITY_RULES.maxShare) {
+        issues.push(name + ':' + type + ':TOO_LARGE:' + Math.round(row.viewportShare * 100) + '%');
+        fixes.push('Shrink ' + type + ' ' + where + ' to under ' + Math.round(READABILITY_RULES.maxShare * 100) + ' % of the screen height.');
+      }
       if (Number.isFinite(row.contrast) && Number.isFinite(row.colorDistance) &&
-          row.contrast < READABILITY_RULES.minContrast && row.colorDistance < READABILITY_RULES.minColorDistance) issues.push(name + ':' + type + ':LOW_CONTRAST:' + row.contrast);
+          row.contrast < READABILITY_RULES.minContrast && row.colorDistance < READABILITY_RULES.minColorDistance) {
+        issues.push(name + ':' + type + ':LOW_CONTRAST:' + row.contrast);
+        fixes.push('Separate ' + type + ' from what is behind it (contrast ' + row.contrast + '): a light outline or rim light, a brighter sprite, or a darker or differently coloured floor under it.');
+      }
     }
     const hero = Object.entries(entities).find(([type]) => HERO_TYPE.test(type));
     summary[name] = hero ? hero[0] + ' ' + Math.round(hero[1].cssHeight) + ' px' + (Number.isFinite(hero[1].contrast) ? ', kontrast ' + hero[1].contrast : '')
       : Object.keys(entities).length + ' figurtyper';
   }
-  return { measuredViews, issues, summary };
+  return { measuredViews, issues, fixes: [...new Set(fixes)].slice(0, 6), summary };
 }
 export const DEFAULT_CONTROLS = Object.freeze({ attack: ['Space', 'KeyJ'], interact: ['KeyE'], inventory: ['KeyI', 'Tab'], pause: ['Escape', 'KeyP'], restart: ['KeyR', 'Enter'], start: ['Enter', 'Space'] });
 
@@ -374,7 +399,7 @@ function evaluateClaim(claim, run) {
       const findings = readabilityFindings({ desktop: view('desktop'), phone: view('phone') });
       if (!findings.measuredViews.length) return missing('RENDER_TELEMETRY_MISSING', ['render.readability (NyaKit.draw)']);
       if (!findings.measuredViews.includes('phone')) return notRun('readability', 'PHONE_VIEWPORT_NOT_MEASURED');
-      return findings.issues.length ? failed('readability', 'ASSETS_HARD_TO_READ', { issues: findings.issues.slice(0, 8), measured: findings.summary })
+      return findings.issues.length ? failed('readability', 'ASSETS_HARD_TO_READ', { issues: findings.issues.slice(0, 8), fixes: findings.fixes, measured: findings.summary })
         : proven('readability', { signal: 'render.readability', after: findings.summary });
     }
     case 'animation': {
@@ -471,6 +496,7 @@ export function ledgerRepairBrief(ledger) {
   const lines = ['Playtest ledger for artifact ' + ledger.artifactDigest.slice(0, 12) + ': ' + ledger.summary.proven + '/' + ledger.summary.total + ' claims proven. Repair these before claiming them:'];
   for (const row of open.slice(0, 16)) {
     const steps = row.scenario && PLAYTEST_SCENARIOS[row.scenario] ? PLAYTEST_SCENARIOS[row.scenario].filter(op => !['snap', 'shot'].includes(op.op)).map(op => op.op + (op.key ? ':' + op.key : op.name ? ':' + op.name : op.target ? ':' + op.target : '')).join(' → ') : '';
+    if (Array.isArray(row.observed?.fixes) && row.observed.fixes.length) lines.push('- ' + row.id + ' [' + row.status + '] fix: ' + row.observed.fixes.join(' '));
     lines.push('- ' + row.id + ' [' + row.status + '] ' + (row.reason ?? '') +
       (row.fields ? ' · expose: ' + row.fields.join(', ') : '') +
       (row.observed ? ' · observed: ' + JSON.stringify(row.observed).slice(0, 220) : '') +

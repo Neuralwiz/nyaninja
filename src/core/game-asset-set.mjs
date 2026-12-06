@@ -66,7 +66,7 @@ export const GAME_ASSET_SET_INPUT_SCHEMA = Object.freeze({
       required: ['styleId', 'palette', 'camera', 'lighting'],
       additionalProperties: false
     },
-    restyle: { type: 'boolean', description: 'Only when the owner asked for a new look: replace the locked art bible with styleBible. Requires restyleReason.' },
+    restyle: { type: 'boolean', description: 'Replace the locked art bible with styleBible. Decide this yourself, without asking the owner, when the owner asked for a new look or your own evidence shows the locked style fails the game (for example the readability playtest fails on contrast for several figures, or the brief moved to a different world or mood). Requires restyleReason; at most once per run.' },
     restyleReason: { type: 'string', maxLength: 200 },
     styleReference: { type: 'string', enum: ['anchor', 'none'], description: 'anchor (default): new sprites are drawn with the project style anchor as visual reference. none: text style bible only.' },
     assets: {
@@ -110,6 +110,8 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
     throw new Error('GAME_ASSET_SET_ADAPTERS_REQUIRED');
   }
   const send = event => { try { emit?.(event); } catch {} };
+  // NyaNinja may change the game's look on its own judgment, but not flip-flop within one run.
+  let restylesThisRun = 0;
   return {
     name: 'game_asset_generate_set',
     version: '1.0.0',
@@ -131,6 +133,8 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
         const stored = await readArtBible();
         const resolved = resolveArtBible({ stored: stored?.bible ?? null, requested: requestedStyle, restyle, reason: restyleReason });
         if (resolved.action === 'none') throw new Error('GAME_ASSET_STYLE_BIBLE_REQUIRED');
+        if (resolved.action === 'restyled' && restylesThisRun >= 1) throw new Error('ART_BIBLE_RESTYLE_LIMIT');
+        if (resolved.action === 'restyled') restylesThisRun++;
         artBible = resolved.bible; artBibleAction = resolved.action; artBibleSha256 = stored?.sha256 ?? null;
         if (resolved.action === 'created' || resolved.action === 'restyled') {
           artBibleSha256 = (await writeArtBible({ bible: artBible, expectedSha256: artBibleSha256 })).sha256;

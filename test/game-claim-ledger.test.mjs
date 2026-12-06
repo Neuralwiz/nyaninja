@@ -143,3 +143,27 @@ test('the readability claim is asked for by art words, runs its own scenario and
   const noKit = evaluateClaimLedger({ claims: only, artifactDigest: digest, run: run([snap('desktop', {}), snap('phone', {})]) });
   assert.equal(noKit.claims[0].status, 'not_implemented');
 });
+
+test('a game with real art is held to the art standard without the owner having to ask', () => {
+  const plain = extractGameClaims('Gör ett snake-spel med poäng').map(row => row.id);
+  assert.ok(!plain.includes('asset_readability'), 'no art in the project, no art claims');
+  const withArt = extractGameClaims('Gör ett snake-spel med poäng', { hasGeneratedArt: true });
+  for (const id of ['raster_visuals', 'sprite_alpha', 'asset_readability']) {
+    const row = withArt.find(item => item.id === id);
+    assert.ok(row, id + ' follows from the project having art');
+    assert.equal(row.source, 'project');
+  }
+  assert.equal(withArt.filter(row => row.id === 'asset_readability').length, 1, 'never duplicated when the owner also asked');
+  assert.deepEqual(extractGameClaims('Sammanfatta en artikel', { hasGeneratedArt: true }), [], 'only games');
+});
+
+test('a readability failure tells the agent exactly what to change', async () => {
+  const { readabilityFindings } = await import('../src/core/game-claim-ledger.mjs');
+  const findings = readabilityFindings({ phone: { entities: { player: { cssHeight: 17, viewportShare: 0.02, contrast: 1.06, colorDistance: 0.04 } } } });
+  assert.match(findings.fixes[0], /Make player at least ×1\.65 larger on a 390 px wide phone \(17 → 28 px\)/);
+  assert.match(findings.fixes[1], /Separate player from what is behind it \(contrast 1\.06\)/);
+  const snap = (label, entities) => ({ label, state: { scene: 'playing', player: { x: 1, y: 1 }, render: { readability: { measuring: true, entities } } } });
+  const ledger = evaluateClaimLedger({ claims: [{ id: 'asset_readability', label: 'Grafiken syns tydligt', scenario: 'readability' }], artifactDigest: digest,
+    run: { status: 'completed', contract: true, pageLoaded: true, pageErrors: [], scenarios: { boot: { snaps: [snap('loaded', {})] }, readability: { snaps: [snap('desktop', { player: { cssHeight: 60 } }), snap('phone', { player: { cssHeight: 17 } })] } } } });
+  assert.match(ledgerRepairBrief(ledger), /asset_readability \[failed\] fix: Make player at least ×1\.65 larger/);
+});
