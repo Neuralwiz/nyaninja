@@ -2429,17 +2429,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
-        emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
-        const runtimeProbeResult = await executionAgent.executeTerminal({
-          command: 'node --version && npm --version && python3 --version && git --version',
-          cwd: '/workspace',
-          timeoutSeconds: 30
-        }, snapshot, binaryAssets);
-        const runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
-        emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
-          profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
         let result;
         try {
+          emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
+          const runtimeProbeResult = await executionAgent.executeTerminal({
+            command: 'node --version && npm --version && python3 --version && git --version',
+            cwd: '/workspace',
+            timeoutSeconds: 30
+          }, snapshot, binaryAssets);
+          const runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
+          emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
+            profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
           result = await runNinjaBuildPlan({
             files: snapshot.files,
             includeTests,
