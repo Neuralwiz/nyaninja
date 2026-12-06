@@ -62,9 +62,11 @@ try {
     await page.goto(baseUrl, { waitUntil: 'load' });
     await page.waitForFunction(() => {
       const operator = document.querySelector('#operator');
-      return Boolean(operator) && [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css'));
-    });
-    await page.waitForTimeout(80);
+      const stylesheetLoaded = [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css'));
+      const mobileSettled = !matchMedia('(max-width: 700px)').matches ||
+        (operator?.classList.contains('mobile-collapsed') && operator.getBoundingClientRect().height <= 70);
+      return Boolean(operator) && stylesheetLoaded && mobileSettled;
+    }, null, { timeout: 5000 });
     const metrics = await page.evaluate(() => {
       const rect = selector => {
         const node = document.querySelector(selector);
@@ -123,10 +125,18 @@ try {
   report.interactions.projectMenuAndMissionLibrary = 'passed';
 
   await page.reload({ waitUntil: 'load' });
+  await page.waitForFunction(() => {
+    const operator = document.querySelector('#operator');
+    return operator?.classList.contains('mobile-collapsed') && operator.getBoundingClientRect().height <= 70;
+  });
   await page.locator('#studioChatToggle').click();
   assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-expanded'), 'true', 'mobile chat did not expand');
   assert.equal(await page.locator('#operator').evaluate(node => node.classList.contains('mobile-collapsed')), false);
   await page.keyboard.press('Escape');
+  await page.waitForFunction(() => {
+    const operator = document.querySelector('#operator');
+    return operator?.classList.contains('mobile-collapsed') && operator.getBoundingClientRect().height <= 70;
+  });
   assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-expanded'), 'false', 'Escape did not collapse mobile chat');
   assert.equal(await page.locator('#operator').evaluate(node => node.classList.contains('mobile-collapsed')), true);
   report.interactions.mobileChatDrawer = 'passed';
