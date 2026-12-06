@@ -182,6 +182,7 @@ test('build execution binds each stage to the same snapshot and never overstates
   const executed = [];
   const result = await runNinjaBuildPlan({
     files: snapshotFiles,
+    runtimeProfile: runtimeProfile(),
     workspaceRevision: 7,
     executeCommand: async input => {
       executed.push(input.command);
