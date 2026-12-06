@@ -735,6 +735,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       const failureIntelligence = analyzeRepairFailure({
         status: 'error', errorCode, candidates: [],
         repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
+        attemptedExperimentKinds: attempts.map(item => item.failureIntelligence?.experimentPlan?.selected?.kind).filter(Boolean),
         identity: {
           artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
           sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
@@ -768,6 +769,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       : analyzeRepairFailure({
           status: result.status, candidates: candidateSummaries, baselineDiagnostic: result.baselineDiagnostic,
           repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
+          attemptedExperimentKinds: attempts.map(item => item.failureIntelligence?.experimentPlan?.selected?.kind).filter(Boolean),
           identity: {
             artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
             sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
