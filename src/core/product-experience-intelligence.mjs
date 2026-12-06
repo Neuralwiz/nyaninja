@@ -91,7 +91,7 @@ export async function inspectProductExperience({ files = [], readFile, maxFiles 
 
   for (const file of readContents) {
     const path = file.path, source = file.content, lower = path.toLowerCase();
-    const isHtml = /\.(?:html?|astro|vue|svelte)$/i.test(path);
+    const isHtml = /\.(?:html?|jsx|tsx|astro|vue|svelte)$/i.test(path);
     const isCss = /\.(?:css|scss|sass|less)$/i.test(path);
     const isScript = /\.(?:js|jsx|mjs|cjs|ts|tsx|astro|vue|svelte)$/i.test(path);
     if (isHtml && (/(^|\/)index\.html$/i.test(path) || /(^|\/)(?:pages?|routes?|views?|app)\//i.test(path) || /<html\b/i.test(source))) {
@@ -108,7 +108,12 @@ export async function inspectProductExperience({ files = [], readFile, maxFiles 
       const controls = [...source.matchAll(/<(?:button|input|select|textarea|a)\b[^>]*>/gi)].map(match => match[0]);
       const fieldControls = controls.filter(tag => /^<(?:input|select|textarea)\b/i.test(tag));
       const withoutAlt = images.filter(tag => !/\balt\s*=/i.test(tag)).length;
-      const namedControls = fieldControls.filter(tag => /\b(?:aria-label|aria-labelledby|title|placeholder)\s*=/i.test(tag)).length;
+      const labelledIds = new Set([...source.matchAll(/<label\b[^>]*\b(?:for|htmlFor)\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]));
+      const namedControls = fieldControls.filter(tag => {
+        if (/\b(?:aria-label|aria-labelledby|title)\s*=/i.test(tag)) return true;
+        const id = /\bid\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
+        return Boolean(id && labelledIds.has(id));
+      }).length;
       signals.semanticLandmarks += landmarks;
       signals.headings += headings;
       signals.primaryHeadings += h1;
