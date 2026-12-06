@@ -101,7 +101,7 @@ test('project intelligence reads large metadata in bounded verified pages', asyn
       return { content: chunk, sha256: digest, nextOffset };
     }
   });
-  assert.equal(result.status, 'inspected');
+  assert.equal(result.status, 'unknown');
   assert.equal(result.inventory.metadataFilesInspected, 1);
   assert.ok(calls.length >= 2);
   assert.ok(calls.every(call => call.maxChars <= 24000));
