@@ -361,8 +361,22 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
       inaccessibleStylesheets: Number.isSafeInteger(inspection.responsiveProbe.inaccessibleStylesheets) ? inspection.responsiveProbe.inaccessibleStylesheets : null
     } : null,
     responsiveStatus: Array.isArray(inspection.viewportAudits) && inspection.viewportAudits.length >= 3
-      ? inspection.viewportAudits.some(item => item.horizontalOverflow === true) ? 'issues_found' : 'no_overflow_observed'
+      ? inspection.viewportAudits.some(item => item.horizontalOverflow === true) ? 'issues_found'
+        : inspection.viewportAudits.every(item => item.horizontalOverflow === false) ? 'no_overflow_observed'
+        : 'inconclusive'
       : 'inconclusive',
+    responsiveCoverage: inspection.responsiveProbe && inspection.responsiveProbe.source === 'rendered-stylesheet-media-queries'
+      ? {
+          status: (inspection.responsiveProbe.inaccessibleStylesheets ?? 0) > 0 ||
+            (inspection.responsiveProbe.discoveredBreakpoints?.length ?? 0) > 3 ? 'partial' : 'observed',
+          discoveredBreakpointCount: Array.isArray(inspection.responsiveProbe.discoveredBreakpoints)
+            ? inspection.responsiveProbe.discoveredBreakpoints.length : 0,
+          testedWidthCount: Array.isArray(inspection.responsiveProbe.testedWidths)
+            ? inspection.responsiveProbe.testedWidths.length : 0,
+          inaccessibleStylesheets: Number.isSafeInteger(inspection.responsiveProbe.inaccessibleStylesheets)
+            ? inspection.responsiveProbe.inaccessibleStylesheets : null
+        }
+      : { status: 'unavailable', discoveredBreakpointCount: 0, testedWidthCount: 0, inaccessibleStylesheets: null },
     accessibilityStatus: inspection.semantics && typeof inspection.semantics === 'object'
       ? (inspection.semantics.unnamedControlCount > 0 || inspection.semantics.imagesMissingAlt > 0 ||
           inspection.semantics.h1Count === 0 || !inspection.semantics.viewportMetaPresent)
@@ -2493,6 +2507,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             canvasCount: browserEvidence.canvasCount ?? 0,
             errorCount: browserEvidence.errorCount ?? 0,
             responsiveStatus: browserEvidence.responsiveStatus ?? 'inconclusive',
+            responsiveCoverage: browserEvidence.responsiveCoverage ?? { status: 'unavailable' },
             accessibilityStatus: browserEvidence.accessibilityStatus ?? 'inconclusive',
             visualReviewStatus: browserEvidence.visualReviewStatus ?? 'model_review_required',
             viewportAudits: browserEvidence.viewportAudits ?? [],
