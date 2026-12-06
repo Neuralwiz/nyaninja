@@ -46,6 +46,36 @@ export function verifyGameplayContract({ before, after, snapshots = [], mechanic
         }
         if (evidence) break;
       }
+    } else if (mechanic === 'restart') {
+      const counterPaths = ['game.restartCount','game.restarts','progression.restartCount','stats.restarts','restartCount','restarts'];
+      const resetPaths = [
+        'score.value','score.current','score.total','game.score','player.score',
+        'player.x','player.y','player.position.x','player.position.y',
+        'player.hp','player.health','player.lives','progression.wave','progression.level'
+      ];
+      const counter = counterDelta(before, after, counterPaths);
+      observed ||= counter.observed;
+      const resetSignals = resetPaths.map(path => {
+        const initial = numberAt(before, path), final = numberAt(after, path);
+        if (initial === undefined || final === undefined || initial === null || final === null ||
+            typeof initial !== typeof final || !['number','string','boolean'].includes(typeof initial)) return null;
+        const changedDuringRun = observedStates.some(snapshot => {
+          const value = numberAt(snapshot, path);
+          return value !== undefined && value !== null && typeof value === typeof initial && value !== initial;
+        });
+        return { path, initial, final, changedDuringRun, restored: final === initial };
+      }).filter(Boolean);
+      observed ||= resetSignals.length > 0;
+      const restored = resetSignals.find(signal => signal.changedDuringRun && signal.restored);
+      if (counter.evidence && restored) {
+        evidence = { ...counter.evidence, resetSignal: restored.path, resetValue: restored.initial };
+      } else if (counter.evidence && resetSignals.length === 0) {
+        return { mechanic, status:'not_run', reason:'GAMEPLAY_RESTART_RESET_TELEMETRY_UNAVAILABLE' };
+      } else if (counter.evidence) {
+        return { mechanic, status:'failed', reason:'GAMEPLAY_RESTART_STATE_NOT_RESET' };
+      } else if (!counter.observed) {
+        return { mechanic, status:'not_run', reason:'GAMEPLAY_TELEMETRY_FIELD_UNAVAILABLE' };
+      }
     } else {
       const paths = mechanic === 'combat' ? [
         'combat.attacks','combat.hits','combat.damageDealt','combat.kills',
