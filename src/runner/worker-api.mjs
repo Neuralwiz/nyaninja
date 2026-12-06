@@ -353,7 +353,13 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
       titlePresent: inspection.semantics.titlePresent === true,
       descriptionMetaPresent: inspection.semantics.descriptionMetaPresent === true
     } : null,
-    viewportAudits: Array.isArray(inspection.viewportAudits) ? inspection.viewportAudits.slice(0, 4) : [],
+    viewportAudits: Array.isArray(inspection.viewportAudits) ? inspection.viewportAudits.slice(0, 9) : [],
+    responsiveProbe: inspection.responsiveProbe && typeof inspection.responsiveProbe === 'object' ? {
+      source: inspection.responsiveProbe.source === 'rendered-stylesheet-media-queries' ? inspection.responsiveProbe.source : 'unknown',
+      discoveredBreakpoints: Array.isArray(inspection.responsiveProbe.discoveredBreakpoints) ? inspection.responsiveProbe.discoveredBreakpoints.filter(Number.isSafeInteger).slice(0, 40) : [],
+      testedWidths: Array.isArray(inspection.responsiveProbe.testedWidths) ? inspection.responsiveProbe.testedWidths.filter(Number.isSafeInteger).slice(0, 9) : [],
+      inaccessibleStylesheets: Number.isSafeInteger(inspection.responsiveProbe.inaccessibleStylesheets) ? inspection.responsiveProbe.inaccessibleStylesheets : null
+    } : null,
     responsiveStatus: Array.isArray(inspection.viewportAudits) && inspection.viewportAudits.length >= 3
       ? inspection.viewportAudits.some(item => item.horizontalOverflow === true) ? 'issues_found' : 'no_overflow_observed'
       : 'inconclusive',
@@ -522,7 +528,8 @@ export function buildArtifactStreamEvents(event) {
         responsiveStatus: event.responsiveStatus ?? 'inconclusive',
         accessibilityStatus: event.accessibilityStatus ?? 'inconclusive',
         visualReviewStatus: event.visualReviewStatus ?? 'model_review_required',
-        viewportAudits: Array.isArray(event.viewportAudits) ? event.viewportAudits.slice(0, 3) : [],
+        viewportAudits: Array.isArray(event.viewportAudits) ? event.viewportAudits.slice(0, 9) : [],
+        responsiveProbe: event.responsiveProbe ?? null,
         semantics: event.semantics ?? null,
         reason: event.reason ?? null,
         diagnostics: {
@@ -2489,6 +2496,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             accessibilityStatus: browserEvidence.accessibilityStatus ?? 'inconclusive',
             visualReviewStatus: browserEvidence.visualReviewStatus ?? 'model_review_required',
             viewportAudits: browserEvidence.viewportAudits ?? [],
+            responsiveProbe: browserEvidence.responsiveProbe ?? null,
             semantics: browserEvidence.semantics ?? null,
             reason: browserEvidence.reason ?? null,
             pageErrors: browserEvidence.pageErrors ?? [],
