@@ -3,6 +3,7 @@ import { access, chmod, lstat, mkdtemp, readFile, readdir, rm, stat, writeFile }
 import { createHash, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, REPAIR_DIAGNOSTIC_OPERATIONS } from './diagnostic-executor.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const PROBE_MARKER = '__NYANINJA_SANDBOX_PROBE__';
@@ -275,11 +276,11 @@ export function createBubblewrapRepairExecutor({
     return runProcess(bwrapPath, argv, { timeoutMs: limit, maxOutputBytes });
   }
 
-  async function runBoundaryProbe(workspacePath, sentinelPath) {
+  async function runBoundaryProbe(workspacePath, sentinelPath, limit = timeoutMs) {
     const workspaceStat = await stat(workspacePath);
     await chmod(workspacePath, 0o777);
     try {
-      const probe = await runSandbox(workspacePath, probeWrapper(sentinelPath), [sentinelPath], '', Math.min(timeoutMs, 5000));
+      const probe = await runSandbox(workspacePath, probeWrapper(sentinelPath), [sentinelPath], '', Math.min(limit, 5000));
       if (probe.exitCode !== 0 || probe.timedOut || probe.overflow) throw new Error('REPAIR_SANDBOX_PREFLIGHT_FAILED');
       const boundary = parseMarkedJson(probe.stdout, PROBE_MARKER);
       if (boundary.hostHidden !== true || boundary.workspaceReadOnly !== true || boundary.networkBlocked !== true) {
@@ -335,8 +336,17 @@ export function createBubblewrapRepairExecutor({
         executed: Number.isInteger(execution.exitCode)
       };
     },
-    async evaluate({ workspacePath, evaluator, candidate } = {}) {
+    async evaluate({ workspacePath, evaluator, candidate, diagnostic = null } = {}) {
       if (!evaluator || typeof evaluator.sha256 !== 'string' || !candidate) throw new Error('REPAIR_SANDBOX_EVALUATION_INPUT_INVALID');
+      let executionTimeoutMs = timeoutMs;
+      if (diagnostic !== null) {
+        const registered = REPAIR_DIAGNOSTIC_OPERATIONS[diagnostic?.operationId];
+        if (diagnostic?.schema !== REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA || !registered ||
+            registered.mode !== 'baseline_evaluator' || diagnostic.budgetMs !== registered.budgetMs) {
+          throw new Error('REPAIR_SANDBOX_DIAGNOSTIC_OPERATION_DENIED');
+        }
+        executionTimeoutMs = Math.min(timeoutMs, registered.budgetMs);
+      }
       await ensureReadable(evaluatorPath);
       const evaluatorBytes = await readFile(evaluatorPath);
       const evaluatorDigest = sha256(evaluatorBytes);
@@ -378,14 +388,14 @@ export function createBubblewrapRepairExecutor({
       const sentinelPath = join(tmpdir(), 'nyaninja-host-sentinel-' + randomUUID());
       await writeFile(sentinelPath, 'host-only-secret-marker', { flag: 'wx', mode: 0o600 });
       try {
-        const probeResult = await runBoundaryProbe(workspacePath, sentinelPath);
+        const probeResult = await runBoundaryProbe(workspacePath, sentinelPath, executionTimeoutMs);
 
         const execution = await runSandbox(
           workspacePath,
           buildCandidateRunnerSource(),
           ['/workspace/' + contract.file, contract.exportName],
           JSON.stringify({ marker: resultMarker, cases }),
-          timeoutMs,
+          executionTimeoutMs,
           { frozenIntrinsics }
         );
         if (execution.exitCode !== 0 || execution.timedOut || execution.overflow) {
@@ -417,7 +427,7 @@ export function createBubblewrapRepairExecutor({
         }
         let testSuite = null;
         if (testFiles.length) {
-          const projectTestRun = await runSandboxNode(workspacePath, buildProjectTestRunnerArgs(testFiles), timeoutMs, frozenIntrinsics);
+          const projectTestRun = await runSandboxNode(workspacePath, buildProjectTestRunnerArgs(testFiles), executionTimeoutMs, frozenIntrinsics);
           testSuite = {
             exitCode: projectTestRun.exitCode,
             errorCode: projectTestRun.errorCode,
