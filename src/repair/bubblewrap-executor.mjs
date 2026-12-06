@@ -340,7 +340,9 @@ export function createBubblewrapRepairExecutor({
       if (!evaluator || typeof evaluator.sha256 !== 'string' || !candidate) throw new Error('REPAIR_SANDBOX_EVALUATION_INPUT_INVALID');
       let executionTimeoutMs = timeoutMs;
       if (diagnostic !== null) {
-        const registered = REPAIR_DIAGNOSTIC_OPERATIONS[diagnostic?.operationId];
+        const operationId = diagnostic?.operationId;
+        const registered = typeof operationId === 'string' && Object.hasOwn(REPAIR_DIAGNOSTIC_OPERATIONS, operationId)
+          ? REPAIR_DIAGNOSTIC_OPERATIONS[operationId] : null;
         if (diagnostic?.schema !== REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA || !registered ||
             registered.mode !== 'baseline_evaluator' || diagnostic.budgetMs !== registered.budgetMs) {
           throw new Error('REPAIR_SANDBOX_DIAGNOSTIC_OPERATION_DENIED');
