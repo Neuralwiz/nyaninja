@@ -975,7 +975,9 @@ export function summarizeProjectOutcome(receipts, goal = '') {
     artifactStatus: build.artifactStatus ?? 'not_captured',
     browserStatus: build.browserStatus ?? 'not_run',
     assetAuditStatus: build.assetAudit?.status ?? 'not_run',
-    artifactDigest
+    artifactDigest,
+    artifactPreviewUrl: build.artifactPreview?.status === 'available' && typeof build.artifactPreview.url === 'string'
+      ? build.artifactPreview.url.slice(0, 2048) : null
   };
   if (build.status === 'failed') {
     return { ...base, status: 'failed', reason: 'PROJECT_BUILD_FAILED', gameplayStatus: 'not_run' };
