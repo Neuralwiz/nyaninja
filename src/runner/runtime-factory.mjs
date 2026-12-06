@@ -2,6 +2,7 @@ import { RunJournal } from '../core/journal.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createRemoteDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
 import { createRemoteDurableObjectAgentIdempotencyStore } from '../core/durable-object-agent-idempotency-store.mjs';
+import { createRemoteDurableObjectAgentCheckpointStore } from '../core/durable-object-agent-checkpoint-store.mjs';
 import { createRemoteDurableObjectMissionTaskStore } from '../core/mission-task-scheduler.mjs';
 
 /**
@@ -17,6 +18,7 @@ export async function createProjectNyaNinjaRuntime({
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const store = createRemoteDurableObjectJournalStore({ coordinator });
   const idempotency = createRemoteDurableObjectAgentIdempotencyStore({ coordinator });
+  const agentCheckpointStore = createRemoteDurableObjectAgentCheckpointStore({ coordinator });
   const missionTaskStore = ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask'].every(method => typeof coordinator?.[method] === 'function')
     ? createRemoteDurableObjectMissionTaskStore({ coordinator })
     : null;
@@ -31,6 +33,7 @@ export async function createProjectNyaNinjaRuntime({
     runId,
     journal,
     idempotency,
+    agentCheckpointStore,
     missionTaskStore
   });
 }
