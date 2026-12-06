@@ -4494,7 +4494,9 @@ async function handleXaiChat(request, env) {
                   ? 'error' : deliveryPassed ? 'success' : 'warning';
                 send('status', {
                   phase: 'tool_complete', tone, toolName: event.name,
-                  label: tone === 'error' ? 'Bygget misslyckades · spelet är inte leveransklart'
+                  label: tone === 'error' && build.status !== 'failed' && build.browserStatus !== 'failed'
+                    ? 'Bygget klart · viss grafik saknas eller används inte'
+                    : tone === 'error' ? 'Bygget misslyckades · spelet är inte leveransklart'
                     : deliveryPassed ? 'Bygg, artifact och webbläsarkontroll godkända'
                     : 'Byggsteget avslutat · leveransen är inte fullständigt verifierad'
                 });
