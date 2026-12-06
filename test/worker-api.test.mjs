@@ -1601,6 +1601,10 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   assert.match(code, /Page\.addScriptToEvaluateOnNewDocument/);
   assert.match(code, /Page\.navigate/);
   assert.match(code, /timeoutMs: 30_000/);
+  assert.match(code, /Emulation\.setDeviceMetricsOverride/);
+  assert.match(code, /viewportAudits/);
+  assert.match(code, /unnamedControlCount/);
+  assert.match(code, /imagesMissingAlt/);
   assert.match(code, /Runtime\.evaluate/);
   // Screenshots are a separate call: Browser Run redacts base64 nested in structured results.
   assert.doesNotMatch(code, /Page\.captureScreenshot/);
@@ -1678,13 +1682,28 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
     status: 'completed',
     result: {
       type: 'build_artifact_browser_run',
-      inspection: { readyState: 'complete', title: 'Build', bodyText: 'ready', canvasCount: 1, canvases: [], imageCount: 0, failedImages: [], pageErrors: [], consoleErrors: [], resourceErrors: [] },
+      inspection: {
+        readyState: 'complete', title: 'Build', bodyText: 'ready', canvasCount: 1, canvases: [], imageCount: 0,
+        failedImages: [], pageErrors: [], consoleErrors: [], resourceErrors: [],
+        viewportAudits: [
+          { profile: 'mobile', width: 390, height: 844, horizontalOverflow: false, documentWidth: 390 },
+          { profile: 'tablet', width: 768, height: 1024, horizontalOverflow: false, documentWidth: 768 },
+          { profile: 'desktop', width: 1440, height: 900, horizontalOverflow: false, documentWidth: 1440 }
+        ],
+        semantics: { h1Count: 1, headingCount: 3, landmarkCount: 4, formCount: 1, interactiveCount: 4,
+          unnamedControlCount: 0, imagesMissingAlt: 0, viewportMetaPresent: true, titlePresent: true, descriptionMetaPresent: true }
+      },
       screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
     }
   }, digest, 123);
   assert.equal(inspected.status, 'inspected');
   assert.equal(inspected.artifactDigest, digest);
   assert.equal(inspected.screenshotCaptured, true);
+  assert.equal(inspected.responsiveStatus, 'no_overflow_observed');
+  assert.equal(inspected.accessibilityStatus, 'no_obvious_issues');
+  assert.equal(inspected.viewportAudits.length, 3);
+  assert.equal(inspected.semantics.h1Count, 1);
+  assert.equal(inspected.visualReviewStatus, 'model_review_required');
   const failed = summarizeBuildArtifactBrowserRun({
     status: 'completed',
     result: {
