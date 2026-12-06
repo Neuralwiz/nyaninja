@@ -209,6 +209,7 @@ test('causal evidence graph traces observations through signals to hypotheses wi
   };
   const first = analyzeRepairFailure(input);
   const second = analyzeRepairFailure(input);
+  assert.equal(first.evidenceGraph.counts.failed, 1, 'failed browser observation must survive normalization');
   const graph = first.causalGraph;
   assert.equal(graph.schema, 'nyaninja/repair-causal-evidence-graph/v1');
   assert.equal(graph.interpretation, 'evidence_relationships_not_proven_causality');
