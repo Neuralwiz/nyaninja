@@ -2846,7 +2846,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'project_asset_upload',
-        description: 'Store a real binary visual asset or font for a website/web app in the existing project-owned R2 asset store. Uses product scope with no game-object binding, strict MIME magic-byte checks, safe public/assets paths, SHA-256 compare-and-swap and the same project build hydration/audit path. Supported formats: PNG, JPEG, WebP, AVIF and WOFF2. This uploads bytes; it does not generate artwork or prove the asset is referenced.',
+        description: 'Store a small optimized binary visual asset or font for a website/web app in the existing project-owned R2 asset store (36 KiB decoded payload maximum; use product visual generation for larger artwork). Uses product scope with no game-object binding, strict MIME magic-byte checks, safe public/assets paths, SHA-256 compare-and-swap and the same project build hydration/audit path. Supported formats: PNG, JPEG, WebP, AVIF and WOFF2. This uploads bytes; it does not generate artwork or prove the asset is referenced.',
         risk: 'write', version: '1.0.0',
         capabilities: ["workspace.write"], effects: ["workspace.write"],
         inputSchema: {
@@ -2857,7 +2857,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             role: { type: 'string', minLength: 1, maxLength: 180 },
             path: { type: 'string', minLength: 1, maxLength: 220 },
             contentType: { type: 'string', enum: ['image/png','image/jpeg','image/webp','image/avif','font/woff2'] },
-            contentBase64: { type: 'string', minLength: 1, maxLength: 11200000 },
+            contentBase64: { type: 'string', minLength: 1, maxLength: 48000 },
             expectedSha256: { type: ['string','null'] }
           },
           required: ['assetId','kind','role','path','contentType','contentBase64','expectedSha256'],
@@ -2869,7 +2869,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           if (Array.isArray(textFiles) && textFiles.some(file => file?.path === path)) {
             throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
           }
-          const decoded = decodeCanonicalBase64(contentBase64, 8 * 1024 * 1024);
+          const decoded = decodeCanonicalBase64(contentBase64, 36 * 1024);
           if (!decoded.ok) throw new Error(decoded.reason === 'too_large'
             ? 'PROJECT_ASSET_SIZE_OR_ENCODING_INVALID' : 'PROJECT_ASSET_BASE64_INVALID');
           const result = await projectCoordinator.putProjectAsset({
