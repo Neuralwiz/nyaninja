@@ -2506,11 +2506,13 @@ test('non-game project builds do not require a gameplay probe, but still require
   assert.equal(outcome.gameplayStatus,'not_required');
 });
 
-test('simple arcade requests use low reasoning effort; other requests keep the model default', async () => {
+test('game requests use calibrated reasoning effort instead of default high deliberation', async () => {
   const { chatReasoningEffort } = await import('../src/runner/worker-api.mjs');
   assert.equal(chatReasoningEffort({ message: 'Skapa ett enkelt Snake-spel med poängräknare och restart-knapp' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Gör ett pong-spel' }), 'low');
-  assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), null);
+  assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), 'medium');
+  assert.equal(chatReasoningEffort({ message: 'fortsätt göra klart spelet' }), 'medium');
+  assert.equal(chatReasoningEffort({ message: 'Explain how DNS works' }), null);
 });
 
 test('paid game asset tools are available to the Operator without a user art request', async () => {
