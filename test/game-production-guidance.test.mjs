@@ -71,6 +71,7 @@ test('slot production guidance protects canonical math, deterministic replay and
   const guidance = gameProductionGuidance();
   for (const phrase of [
     'SLOT DOMAIN SPECIALIZATION',
+    'empty workspace where no existing slot code can yet be detected',
     'canonical math engine',
     'RTP/simulation script',
     'same round-resolution function',
