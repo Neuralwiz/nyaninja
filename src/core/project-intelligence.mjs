@@ -7,7 +7,6 @@ const MAX_INSPECTED_BYTES = 8 * 1024 * 1024;
 const MAX_FILE_BYTES = 256 * 1024;
 const GENERATED = /(^|\/)(?:node_modules|\.git|dist|build|coverage|\.next|\.turbo|\.cache|vendor)(?:\/|$)/i;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
-const sort = values => [...values].sort((a, b) => a.localeCompare(b));
 const safePath = value => {
   try {
     const path = normalizeProjectPath(value);
@@ -26,7 +25,6 @@ const parseJson = source => {
   try { return JSON.parse(source); } catch { return null; }
 };
 const normalizeCommand = value => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 1000);
-const COMMAND_KEYS = /^(?:test|check|lint|typecheck|type-check|build|compile|verify|validate|format|format:check|e2e|integration|smoke|ci)(?::[a-z0-9._-]+)?$/i;
 
 /**
  * Build a deterministic, evidence-linked view of an unknown project.
@@ -46,7 +44,7 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
     .map(file => ({ path: file.path, size: file.size, sha256: file.sha256 }))
     .sort((a, b) => a.path.localeCompare(b.path));
   if (inventory.length > maxFiles) throw new Error('PROJECT_INTELLIGENCE_FILE_LIMIT');
-  const evidence = [], commands = [], ecosystems = new Map(), frameworks = new Map();
+  const evidence = [], commands = [], manifests = new Map(), dependencies = new Map();
   const extensions = new Map();
   for (const file of inventory) {
     const ext = extension(file.path);
@@ -72,17 +70,28 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
   for (const file of candidate) {
     if (inspectedFiles >= maxFiles || inspectedBytes >= maxBytes) { truncated = true; break; }
     if (file.size > MAX_FILE_BYTES || inspectedBytes + file.size > maxBytes) { truncated = true; continue; }
-    let result;
-    try { result = await readFile({ path: file.path, offset: 0, maxChars: file.size + 1 }); }
-    catch { addEvidence(evidence, 'read-failed', file.path, 'Metadata file could not be read'); continue; }
-    if (typeof result?.content !== 'string') continue;
-    const bytes = new TextEncoder().encode(result.content);
+    let offset = 0, source = '', readDigest = null, readFailed = false;
+    try {
+      while (offset <= file.size) {
+        const result = await readFile({ path: file.path, offset, maxChars: Math.min(24000, file.size - offset + 1) });
+        if (typeof result?.content !== 'string') { readFailed = true; break; }
+        if (result.sha256 && readDigest && result.sha256 !== readDigest) { readFailed = true; break; }
+        readDigest = result.sha256 ?? readDigest;
+        source += result.content;
+        if (result.nextOffset == null) break;
+        if (!Number.isSafeInteger(result.nextOffset) || result.nextOffset <= offset ||
+            result.nextOffset > file.size || result.content.length === 0) { readFailed = true; break; }
+        offset = result.nextOffset;
+      }
+    } catch { readFailed = true; }
+    if (readFailed) { addEvidence(evidence, 'read-failed', file.path, 'Metadata file could not be read completely'); continue; }
+    const bytes = new TextEncoder().encode(source);
     if (bytes.byteLength > MAX_FILE_BYTES || bytes.byteLength !== file.size ||
-        result.sha256 && result.sha256 !== file.sha256 || sha256(bytes) !== file.sha256) {
+        readDigest && readDigest !== file.sha256 || sha256(bytes) !== file.sha256) {
       addEvidence(evidence, 'integrity-mismatch', file.path, 'Read content did not match the listed file identity', 'blocking');
       continue;
     }
-    contents.set(file.path, result.content);
+    contents.set(file.path, source);
     inspectedBytes += bytes.byteLength;
     inspectedFiles++;
   }
@@ -92,9 +101,9 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
     commands.push({ id: String(id).slice(0, 120), command: normalized, source, confidence,
       execution: 'requires_sandbox_and_policy_review' });
   };
-  const addEcosystem = (id, source, detail) => {
-    ecosystems.set(id, { id, evidence: source, detail });
-    addEvidence(evidence, 'ecosystem', source, detail);
+  const addManifest = (format, source, detail) => {
+    manifests.set(source, { format, path: source, detail });
+    addEvidence(evidence, 'manifest', source, detail);
   };
   for (const [path, source] of contents) {
     const name = path.split('/').at(-1).toLowerCase();
@@ -104,25 +113,18 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
         addEvidence(evidence, 'manifest-invalid', path, 'JSON manifest could not be parsed', 'blocking');
         continue;
       }
-      addEcosystem(name === 'package.json' ? 'javascript-runtime' : 'deno-runtime', path,
-        name === 'package.json' ? 'JavaScript package manifest' : 'Deno configuration manifest');
-      for (const field of ['dependencies', 'devDependencies', 'peerDependencies']) {
-        for (const dependency of Object.keys(parsed[field] ?? {}).sort()) {
-          if (dependency === 'react' || dependency === 'react-dom') frameworks.set('react', path);
-          if (dependency === 'next') frameworks.set('next', path);
-          if (dependency === 'vite') frameworks.set('vite', path);
-          if (dependency === 'svelte' || dependency === '@sveltejs/kit') frameworks.set('svelte', path);
-          if (dependency === 'vue') frameworks.set('vue', path);
-          if (dependency === 'astro') frameworks.set('astro', path);
-          if (dependency === 'playwright' || dependency === '@playwright/test') frameworks.set('playwright', path);
+      addManifest(name === 'package.json' ? 'package-json' : 'deno-json', path, 'Structured JSON project manifest');
+      for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+        for (const [dependency, version] of Object.entries(parsed[field] ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
+          dependencies.set(dependency, { name: dependency, declaredVersion: String(version), source: path, section: field });
         }
       }
       for (const [script, command] of Object.entries(parsed.scripts ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
         if (typeof command === 'string') addCommand('package-script:' + script, command, path);
       }
-      addEvidence(evidence, 'manifest', path, 'JSON project manifest parsed');
+      addEvidence(evidence, 'manifest-parsed', path, 'JSON project manifest parsed');
     } else if (name === 'pyproject.toml' || name === 'requirements.txt' || name === 'pipfile' || name === 'uv.lock') {
-      addEcosystem('python-runtime', path, 'Python project or dependency metadata');
+      addManifest(name === 'pyproject.toml' ? 'python-project-metadata' : name, path, 'Python project or dependency metadata');
       const scriptsSection = /^\[project\.scripts\]\s*$/m.test(source);
       if (scriptsSection) addEvidence(evidence, 'entrypoint-metadata', path, 'Python project script entry points declared');
       for (const match of source.matchAll(/^\s*([A-Za-z0-9_.:-]+)\s*=\s*["']([^"'\n]+)["']\s*$/gm)) {
@@ -131,20 +133,21 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
         }
       }
     } else if (name === 'cargo.toml') {
-      addEcosystem('rust-toolchain', path, 'Cargo manifest');
+      addManifest('cargo-manifest', path, 'Cargo project manifest');
       for (const match of source.matchAll(/^\s*([A-Za-z0-9_-]+)\s*=\s*["']([^"'\n]+)["']\s*$/gm)) {
         if (/^(?:test|build|check|lint|fmt)$/i.test(match[1])) addCommand('cargo-config:' + match[1], match[2], path);
       }
     } else if (name === 'go.mod') {
-      addEcosystem('go-toolchain', path, 'Go module manifest');
+      addManifest('go-module', path, 'Go module manifest');
     } else if (name === 'composer.json') {
-      addEcosystem('php-runtime', path, 'Composer manifest');
+      addManifest('composer-json', path, 'Composer dependency manifest');
       const parsed = parseJson(source);
+      for (const [dependency, version] of Object.entries(parsed?.require ?? {}).sort(([a], [b]) => a.localeCompare(b))) dependencies.set(dependency, { name: dependency, declaredVersion: String(version), source: path, section: 'require' });
       for (const [script, command] of Object.entries(parsed?.scripts ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
         if (typeof command === 'string') addCommand('composer-script:' + script, command, path);
       }
     } else if (name === 'pom.xml' || name === 'build.gradle' || name === 'build.gradle.kts') {
-      addEcosystem('jvm-build', path, 'JVM build manifest');
+      addManifest(name === 'pom.xml' ? 'maven-xml' : 'gradle-build', path, 'JVM build manifest');
     } else if (name === 'makefile' || name === 'justfile' || name.startsWith('taskfile.')) {
       const pattern = name === 'justfile' ? /^([\w:.-]+):\s*$/gm : /^([A-Za-z0-9_.-]+)\s*:(?![=])/gm;
       for (const match of source.matchAll(pattern)) addCommand('task:' + match[1], name === 'makefile' ? 'make ' + match[1] : name === 'justfile' ? 'just ' + match[1] : 'task ' + match[1], path);
@@ -167,9 +170,6 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
       }
     }
   }
-  for (const [framework, source] of [...frameworks].sort(([a], [b]) => a.localeCompare(b))) {
-    addEvidence(evidence, 'framework', source, framework);
-  }
   const extensionProfile = [...extensions].sort(([a], [b]) => a.localeCompare(b))
     .map(([extension, count]) => ({ extension, count }));
   const commandProfile = commands.sort((a, b) =>
@@ -181,8 +181,8 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
     status: evidence.some(item => item.confidence === 'blocking') ? 'incomplete' : truncated ? 'partial' : 'inspected',
     inventory: { filesSeen: files.length, filesAccepted: inventory.length, metadataFilesInspected: inspectedFiles,
       metadataBytesInspected: inspectedBytes, truncated },
-    ecosystems: [...ecosystems.values()].sort((a, b) => a.id.localeCompare(b.id)),
-    frameworks: [...frameworks.keys()].sort(),
+    manifests: [...manifests.values()].sort((a, b) => a.path.localeCompare(b.path)),
+    dependencies: [...dependencies.values()].sort((a, b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source)),
     extensions: extensionProfile,
     commands: commandProfile,
     evidence: evidenceProfile,
