@@ -72,3 +72,11 @@ test('product experience intelligence inspects JSX and TSX product surfaces and 
   assert.equal(result.signals.imagesWithAlt, 1);
   assert.equal(result.signals.controlsWithoutAccessibleName, 1);
 });
+
+
+test('product experience intelligence validates accessible-name references and understands implicit labels', async () => {
+  const item = file('index.html', '<main><label><input id="name">Name</label><input aria-labelledby="missing"><input aria-label=""><input type="hidden"><input aria-labelledby="hint"><span id="hint">Search</span></main>');
+  const result = await inspectProductExperience({ files: [item], readFile: async () => ({ content: item.content, sha256: item.sha256, nextOffset: null }) });
+  assert.equal(result.signals.labelledControls, 2);
+  assert.equal(result.signals.controlsWithoutAccessibleName, 2);
+});
