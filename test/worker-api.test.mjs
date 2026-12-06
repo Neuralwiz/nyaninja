@@ -2360,7 +2360,7 @@ test('mission activity replay preserves bounded responsive proof without leaking
     status: 'partial', discoveredBreakpointCount: 4, testedWidthCount: 7, inaccessibleStylesheets: 1
   });
   assert.deepEqual(activity[0].details.responsiveProbe.discoveredBreakpoints, [480, 768, 1024, 1280]);
-  assert.deepEqual(activity[0].details.responsiveProbe.testedWidths, [390, 479, 481, 768, 1023, 1025]);
+  assert.deepEqual(activity[0].details.responsiveProbe.testedWidths, [390, 479, 481, 768, 1023, 1025, 1440]);
   assert.equal(activity[0].details.viewportAudits.length, 2);
   assert.equal(activity[0].details.viewportAudits[1].edge, 'below');
   assert.doesNotMatch(JSON.stringify(activity), /do-not-copy|private css|secret/);
