@@ -919,7 +919,7 @@ export function shouldOfferGameAssetTools(apiKey) {
   return typeof apiKey === 'string' && apiKey.trim().length > 0;
 }
 function isGameTaskRequest(message = '') {
-  return /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|spel(?:et|en|ar|a)?|plattformsspel|action\s*rpg)\b/i.test(String(message));
+  return /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|rpg|rollspel|spel(?:et|en|ar|a)?|plattformsspel|action[-\s]*rpg)\b/i.test(String(message));
 }
 /** Keep simple arcade work fast and substantial game work deliberate without the default high-effort delay. */
 export function chatReasoningEffort({ message = '' } = {}) {
@@ -948,7 +948,7 @@ export function chatAgentPolicy({ message = '' } = {}) {
 }
 export function summarizeProjectOutcome(receipts, goal = '') {
   const rows = Array.isArray(receipts) ? receipts : [];
-  const gameRequired = /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|spel(?:et|en|ar|a)?|plattformsspel|action\s*rpg)\b/i.test(String(goal));
+  const gameRequired = /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|rpg|rollspel|spel(?:et|en|ar|a)?|plattformsspel|action[-\s]*rpg)\b/i.test(String(goal));
   const buildIndexes = rows.map((receipt,index) => receipt?.kind === 'tool' && receipt.name === 'project_build' ? index : -1).filter(index => index >= 0);
   if (!buildIndexes.length) return {
     status: gameRequired ? 'not_run' : 'not_applicable',
