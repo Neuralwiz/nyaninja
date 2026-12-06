@@ -85,6 +85,10 @@ test('built artifact preview reports ready state and runtime errors to the Studi
   assert.match(source, /BYGGD FÖRHANDSVISNING ÖPPEN/);
 });
 
+test('artifact canvas capture failure does not hide an otherwise open game preview', () => {
+  assert.match(source, /event\.data\.artifact===true\)setPreviewState\("BYGGD SPELVERSION ÖPPEN · SKÄRMBILD EJ TILLGÄNGLIG","warning"\)/);
+});
+
 test('the stream is released as soon as the final answer arrives', () => {
   assert.match(source, /if\(finished\)\{reader\.cancel\(\)\.catch\(\(\)=>\{\}\);return;\}/);
 });
