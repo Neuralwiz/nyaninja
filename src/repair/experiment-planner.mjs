@@ -14,7 +14,7 @@ function normalizeExperiment(hypothesis) {
   const action = cleanText(source.action);
   const expectedIfTrue = cleanText(source.expectedIfTrue);
   const expectedIfFalse = cleanText(source.expectedIfFalse);
-  const registered = REPAIR_DIAGNOSTIC_OPERATIONS[kind];
+  const registered = Object.hasOwn(REPAIR_DIAGNOSTIC_OPERATIONS, kind) ? REPAIR_DIAGNOSTIC_OPERATIONS[kind] : null;
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(kind) || !action || !registered) return null;
   const risk = registered.risk;
   return {
