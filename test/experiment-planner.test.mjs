@@ -19,7 +19,7 @@ test('planner deterministically prefers falsifiable read-only diagnostics over b
   assert.deepEqual(first, second);
   assert.equal(first.selected.falsifiable, true);
   assert.equal(first.selected.executionStatus, 'planned_not_run');
-  assert.equal(first.selected.executionReason, 'NO_TRUSTED_DIAGNOSTIC_EXECUTOR');
+  assert.equal(first.selected.executionReason, 'AWAITING_TRUSTED_EXECUTOR_DISPATCH');
   assert.equal(first.ranking.length, 2);
 });
 
@@ -29,7 +29,7 @@ test('planner never spends a higher-risk experiment when a falsifiable lower-ris
     hypothesis('safe', 'verify_evaluator_binding', 'read_only', 'Digest mismatch.', 'Digests match.')
   ];
   const result = selectRepairExperiment({ hypotheses });
-  assert.equal(result.selected.kind, 'read_probe');
+  assert.equal(result.selected.kind, 'verify_evaluator_binding');
   assert.equal(result.ranking[0].risk, 'read_only');
 });
 
@@ -38,7 +38,7 @@ test('planner skips already attempted experiment kinds and reports inconclusive 
     hypothesis('one', 'repeat_boundary_probe', 'read_only', 'A', 'B'),
     hypothesis('two', 'bounded_reproduction', 'bounded_execution', 'C', 'D')
   ];
-  assert.equal(selectRepairExperiment({ hypotheses, attemptedKinds: ['repeat_boundary_probe'] }) .selected.kind, 'bounded_reproduction');
+  assert.equal(selectRepairExperiment({ hypotheses, attemptedKinds: ['repeat_boundary_probe'] }).selected.kind, 'bounded_reproduction');
   const exhausted = selectRepairExperiment({ hypotheses, attemptedKinds: ['repeat_boundary_probe', 'bounded_reproduction'] });
   assert.equal(exhausted.status, 'inconclusive');
   assert.equal(exhausted.reason, 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED');
