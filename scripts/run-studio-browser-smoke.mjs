@@ -1,0 +1,141 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { resolve, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const STUDIO = resolve(ROOT, 'demo/studio');
+const OUTPUT = resolve(ROOT, 'artifacts/studio-layout');
+const assets = new Map([
+  ['/', ['index.html', 'text/html; charset=utf-8']],
+  ['/index.html', ['index.html', 'text/html; charset=utf-8']],
+  ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
+  ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']]
+]);
+
+const server = createServer(async (request, response) => {
+  let pathname;
+  try { pathname = new URL(request.url || '/', 'http://127.0.0.1').pathname; }
+  catch { response.writeHead(400).end(); return; }
+  const asset = assets.get(pathname);
+  if (!asset) { response.writeHead(404, { 'cache-control': 'no-store' }).end('Not found'); return; }
+  try {
+    const body = await readFile(resolve(STUDIO, asset[0]));
+    response.writeHead(200, {
+      'content-type': asset[1],
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff'
+    });
+    response.end(body);
+  } catch {
+    response.writeHead(500).end('Asset unavailable');
+  }
+});
+
+await new Promise((resolveListen, reject) => {
+  server.once('error', reject);
+  server.listen(0, '127.0.0.1', resolveListen);
+});
+const address = server.address();
+const baseUrl = 'http://127.0.0.1:' + address.port + '/';
+let browser = null;
+const pageErrors = [];
+const viewports = [
+  { name: 'desktop', width: 1440, height: 900 },
+  { name: 'laptop', width: 1024, height: 768 },
+  { name: 'tablet-portrait', width: 768, height: 1024 },
+  { name: 'tablet-landscape-short', width: 844, height: 390 },
+  { name: 'phone', width: 390, height: 844 },
+  { name: 'phone-compact', width: 320, height: 568 }
+];
+const report = { schema: 'nyaninja/studio-layout-smoke/v1', status: 'passed', viewports: [], interactions: {} };
+
+try {
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await mkdir(OUTPUT, { recursive: true });
+  for (const viewport of viewports) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.goto(baseUrl, { waitUntil: 'load' });
+    await page.waitForFunction(() => {
+      const operator = document.querySelector('#operator');
+      return Boolean(operator) && [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css'));
+    });
+    await page.waitForTimeout(80);
+    const metrics = await page.evaluate(() => {
+      const rect = selector => {
+        const node = document.querySelector(selector);
+        if (!node) return null;
+        const box = node.getBoundingClientRect();
+        return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom };
+      };
+      const chatToggle = document.querySelector('#studioChatToggle');
+      return {
+        width: innerWidth,
+        height: innerHeight,
+        documentWidth: document.documentElement.scrollWidth,
+        bodyWidth: document.body.scrollWidth,
+        operator: rect('#operator'),
+        scene: rect('#gameRoom'),
+        header: rect('#studioHeader'),
+        stylesheetLoaded: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css')),
+        scriptLoaded: [...document.scripts].some(script => script.src.endsWith('/studio.js')),
+        chatToggleVisible: Boolean(chatToggle && getComputedStyle(chatToggle).display !== 'none'),
+        mobileCollapsed: document.querySelector('#operator').classList.contains('mobile-collapsed')
+      };
+    });
+    assert.equal(metrics.stylesheetLoaded, true, viewport.name + ': stylesheet missing');
+    assert.equal(metrics.scriptLoaded, true, viewport.name + ': application script missing');
+    assert.ok(metrics.documentWidth <= viewport.width, viewport.name + ': document horizontal overflow');
+    assert.ok(metrics.bodyWidth <= viewport.width, viewport.name + ': body horizontal overflow');
+    assert.ok(metrics.operator && metrics.operator.width <= viewport.width, viewport.name + ': Operator exceeds viewport');
+    assert.ok(metrics.header && metrics.header.height <= viewport.height, viewport.name + ': header exceeds viewport');
+    if (viewport.width > 700) {
+      assert.ok(metrics.scene.width > 360, viewport.name + ': game canvas is too narrow');
+      assert.ok(metrics.operator.width < viewport.width * 0.46, viewport.name + ': Operator consumes too much width');
+    } else {
+      assert.equal(metrics.chatToggleVisible, true, viewport.name + ': mobile chat toggle is hidden');
+      assert.equal(metrics.mobileCollapsed, true, viewport.name + ': chat drawer should start collapsed');
+      assert.ok(metrics.operator.height <= 70, viewport.name + ': collapsed drawer is too tall');
+    }
+    if (viewport.name === 'tablet-landscape-short') {
+      assert.ok(metrics.operator.width <= 311, 'short landscape: Operator should compact');
+      assert.ok(metrics.header.height <= 53, 'short landscape: header should compact');
+    }
+    const screenshot = viewport.name + '.png';
+    await page.screenshot({ path: resolve(OUTPUT, screenshot), fullPage: false });
+    report.viewports.push({ ...viewport, ...metrics, screenshot });
+  }
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(baseUrl, { waitUntil: 'load' });
+  await page.locator('#studioMenuToggle').click();
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), false, 'project menu did not open');
+  await page.locator('#missionLibraryToggle').click();
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'project menu did not dismiss after action');
+  assert.equal(await page.locator('#missionLibrary').evaluate(node => node.hidden), false, 'mission library did not open');
+  assert.equal(await page.locator('#missionLibrarySearch').evaluate(node => document.activeElement === node), true, 'mission search did not receive focus');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#missionLibrary').evaluate(node => node.hidden), true, 'Escape did not close mission library');
+  report.interactions.projectMenuAndMissionLibrary = 'passed';
+
+  await page.reload({ waitUntil: 'load' });
+  await page.locator('#studioChatToggle').click();
+  assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-expanded'), 'true', 'mobile chat did not expand');
+  assert.equal(await page.locator('#operator').evaluate(node => node.classList.contains('mobile-collapsed')), false);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-expanded'), 'false', 'Escape did not collapse mobile chat');
+  assert.equal(await page.locator('#operator').evaluate(node => node.classList.contains('mobile-collapsed')), true);
+  report.interactions.mobileChatDrawer = 'passed';
+
+  assert.deepEqual(pageErrors, [], 'Studio raised uncaught browser errors');
+  report.pageErrors = pageErrors;
+  await writeFile(resolve(OUTPUT, 'studio-layout-proof.json'), JSON.stringify(report, null, 2) + '\n', 'utf8');
+  process.stdout.write(JSON.stringify(report, null, 2) + '\n');
+} finally {
+  if (browser) await browser.close();
+  await new Promise(resolveClose => server.close(resolveClose));
+}

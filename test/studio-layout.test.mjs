@@ -3,14 +3,16 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Script } from "node:vm";
 
-const html = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8") + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8");
+const markup = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
+const appScript = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+const html = markup + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8") + "\n" + appScript;
 
-test("Studio inline JavaScript parses before it can ship to the browser", () => {
-  const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
-    .filter(match => !/\bsrc\s*=/.test(match[1]))
-    .map(match => match[2].trim()).filter(Boolean);
-  assert.ok(scripts.length > 0, "expected an inline studio application script");
-  for (const source of scripts) assert.doesNotThrow(() => new Script(source, { filename: "demo/studio/index.html" }));
+test("Studio loads its deferred application script as a separate asset", () => {
+  const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
+  assert.equal(scripts.length, 1);
+  assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
+  assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[1])).length, 0);
+  assert.doesNotThrow(() => new Script(appScript, { filename: "demo/studio/studio.js" }));
 });
 
 test("Studio has one explicit responsive layout normalization contract", () => {
@@ -217,6 +219,7 @@ test("Operator and transcript widths remain bounded across desktop, tablet and m
   assert.match(html, /--operator-panel-width:clamp\(300px,30vw,400px\)/);
   assert.match(html, /\.operator,\.prompt-shell,\.chat-log,\.chat-message,\.prompt-row\{min-width:0;max-width:100%\}/);
   assert.match(html, /@media \(min-width: 701px\) and \(max-width: 920px\)/);
+  assert.match(html, /@media \(min-width: 701px\) and \(max-height: 560px\) and \(orientation: landscape\)/);
   assert.match(html, /--operator-panel-width: clamp\(292px, 33vw, 320px\)/);
   assert.doesNotMatch(html, /\.operator\.docked/);
   assert.match(html, /\.chat-message\{overflow-wrap:anywhere\}/);

@@ -26,7 +26,8 @@
     "proof:bundle": "node scripts/create-proof-bundle.mjs",
     "proof:sign": "node scripts/sign-proof-bundle.mjs",
     "test:proof": "node --test test/proof-bundle.test.mjs",
-    "runner": "node scripts/runner-agent.mjs"
+    "runner": "node scripts/runner-agent.mjs",
+    "studio:browser-smoke": "node scripts/run-studio-browser-smoke.mjs"
   },
   "dependencies": {
     "@cloudflare/codemode": "0.5.6",

@@ -752,3 +752,14 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
 .run-progress { flex: 0 0 auto; }
 .run-progress-steps li[aria-current="step"] { color: #e6b18f; }
 .run-progress-steps li[aria-current="step"]::before { background: #d58b68; box-shadow: 0 0 10px #d58b6855; }
+
+@media (min-width: 701px) and (max-height: 560px) and (orientation: landscape) {
+  :root { --operator-panel-width: clamp(270px, 34vw, 310px); --studio-header-height: 52px; }
+  .studio-header { padding-inline: 16px; }
+  .operator { padding: 9px 10px 10px; }
+  .prompt-meta { min-height: 30px; padding-bottom: 7px; }
+  .chat-log { margin-block: 8px; padding: 8px; }
+  .agent-activity-list { max-height: 18dvh; }
+  .run-progress { padding: 7px 9px; margin-bottom: 6px; }
+  .run-progress-steps { margin-top: 7px; }
+}

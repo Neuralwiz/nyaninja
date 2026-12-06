@@ -1,6 +1,6 @@
 # NyaNinja Studio
 
-The dependency-free Studio shell is served from `demo/studio/index.html`, with its visual system in the separately cached `demo/studio/studio.css`. The primary workspace has one clear composition: the game canvas and the Operator conversation. Project libraries and mission history are available from the project menu.
+The dependency-free Studio shell is served from `demo/studio/index.html`, with its visual system and application logic in separately cached `demo/studio/studio.css` and `demo/studio/studio.js` assets. The primary workspace has one clear composition: the game canvas and the Operator conversation. Project libraries and mission history are available from the project menu.
 
 ## Connected behavior
 
@@ -10,8 +10,9 @@ The dependency-free Studio shell is served from `demo/studio/index.html`, with i
 - A saved `index.html` can be loaded in the sandboxed preview iframe; local text assets resolve from the same project workspace.
 - Canvas screenshots and preview runtime exceptions can trigger one bounded visual-review turn.
 - Chat stream events carry sequence numbers. The client rejects gaps and lets the existing bounded reconciliation path inspect the saved workspace.
-- The Operator is a persistent workspace column on desktop and a collapsible, safe-area-aware drawer on mobile. Tablet sizing gives the game canvas and conversation usable space without creating a third navigation mode.
+- The Operator is a persistent workspace column on desktop and a collapsible, safe-area-aware drawer on mobile. Tablet and short-landscape sizing give the game canvas and conversation usable space without creating a third navigation mode.
 - The project menu exposes only connected actions: saved games, mission history and a new mission. Non-functional concept rooms and simulated command routing are intentionally not presented as live tools.
+- Browser CI opens the real Studio shell at desktop, tablet, phone and short-landscape sizes, checks for horizontal overflow and verifies the mobile menu/chat interactions; screenshots are retained as a CI artifact.
 
 ## Truth and security boundaries
 
@@ -26,6 +27,6 @@ The dependency-free Studio shell is served from `demo/studio/index.html`, with i
 
 ## Local use
 
-Open `index.html` in a modern browser for the static shell and its adjacent `studio.css` stylesheet. To exercise Worker-backed chat and preview, run the Worker with its required environment and Durable Object bindings and serve the Studio through the Worker asset route. A static file server alone cannot provide `/api/chat` or the project API.
+Open `index.html` in a modern browser for the static shell and its adjacent `studio.css` and `studio.js` assets. To exercise Worker-backed chat and preview, run the Worker with its required environment and Durable Object bindings and serve the Studio through the Worker asset route. A static file server alone cannot provide `/api/chat` or the project API.
 
 The CI Worker dry-run validates bundling and the static asset manifest. It is not a deployment. Do not attach the production custom domain or claim production readiness until secrets, project ownership, Worker deployment, runner execution and independent verification have been tested end to end.

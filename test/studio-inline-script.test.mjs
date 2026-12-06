@@ -4,34 +4,38 @@ import { readFile } from 'node:fs/promises';
 import { Script } from 'node:vm';
 
 const html = await readFile(new URL('../demo/studio/index.html', import.meta.url), 'utf8');
+const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
+const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
-test('Studio inline JavaScript parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 1, 'Studio should have one application script');
-  assert.doesNotThrow(() => new Script(scripts[0][1], { filename: 'demo/studio/index.html' }));
+test('Studio external application script is deferred and parses as valid JavaScript', () => {
+  assert.equal(scripts.length, 1, 'Studio should load one application asset');
+  assert.match(html, /<script src="\.\/studio\.js" defer><\/script>/);
+  assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[0])).length, 0);
+  assert.doesNotThrow(() => new Script(source, { filename: 'demo/studio/studio.js' }));
 });
 
 test('interrupted text missions recover automatically without a manual resume control', () => {
-  assert.match(html, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
-  assert.match(html, /attempt<2/);
-  assert.doesNotMatch(html, /textContent="Återuppta körning"/);
-  assert.match(html, /recoveringMissionRunId/);
+  assert.match(studio, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
+  assert.match(studio, /attempt<2/);
+  assert.doesNotMatch(studio, /textContent="Återuppta körning"/);
+  assert.match(studio, /recoveringMissionRunId/);
 });
 
 test('image-backed interrupted missions fail closed until the original image is attached again', () => {
-  assert.match(html, /pendingRun\.imageAttached/);
-  assert.match(html, /Originalbilden sparas inte i chattjournalen/);
+  assert.match(studio, /pendingRun\.imageAttached/);
+  assert.match(studio, /Originalbilden sparas inte i chattjournalen/);
 });
 
 test('recovered stream completion does not append the same assistant reply twice to chat context', () => {
-  const recovered = html.slice(html.indexOf('onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})') - 160,
-    html.indexOf('onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})') + 180);
+  const recovered = source.slice(source.indexOf('onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})') - 160,
+    source.indexOf('onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})') + 180);
   assert.match(recovered, /finishChatResponse/);
   assert.doesNotMatch(recovered, /chatHistory\.push/);
 });
 
 test('SSE frames received after the terminal done event cannot mutate or duplicate the completed turn', () => {
-  const handle = html.slice(html.indexOf('const handle=frame=>'), html.indexOf('while(true){const {value,done}=await reader.read()', html.indexOf('const handle=frame=>')));
+  const handle = source.slice(source.indexOf('const handle=frame=>'), source.indexOf('while(true){const {value,done}=await reader.read()', source.indexOf('const handle=frame=>')));
   assert.match(handle, /if\(finished\)return/);
   assert.match(handle, /finished=true;onDone\(payload\)/);
 });
