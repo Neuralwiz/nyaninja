@@ -4,6 +4,10 @@ on:
   pull_request:
     paths:
       - 'scripts/run-browser-game-proof.mjs'
+      - 'src/core/gameplay-contract.mjs'
+      - 'test/gameplay-contract.test.mjs'
+      - 'src/runner/worker-api.mjs'
+      - 'test/worker-api.test.mjs'
       - 'src/reality/runtime-capture.mjs'
       - 'src/reality/runtime-state-gate.mjs'
       - 'src/reality/engine-xray.mjs'
