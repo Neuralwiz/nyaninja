@@ -2435,7 +2435,7 @@ test('preview delivery failure is not mislabeled as a failed source build', () =
     output: {
       schema: 'nyaninja/project-build-result/v1',
       status: 'commands_passed', workspaceIntegrityStatus: 'verified',
-      artifactStatus: 'captured', artifactPreview: { status: 'available' },
+      artifactStatus: 'captured', artifactPreview: { status: 'available', url: 'https://repair.example/v1/projects/' + previewProjectId + '/artifacts/' + 'a'.repeat(64) + '/capability/dist/index.html' },
       browserStatus: 'failed', assetAudit: { status: 'not_applicable' },
       artifactManifest: { artifactDigest: 'a'.repeat(64) }
     }
@@ -2443,6 +2443,7 @@ test('preview delivery failure is not mislabeled as a failed source build', () =
   assert.equal(outcome.buildStatus, 'commands_passed');
   assert.equal(outcome.status, 'incomplete');
   assert.equal(outcome.reason, 'PROJECT_PREVIEW_DELIVERY_FAILED');
+  assert.match(outcome.artifactPreviewUrl, /\/artifacts\//);
 });
 
 test('game outcome stays incomplete until a gameplay probe passes against the exact built artifact', () => {
