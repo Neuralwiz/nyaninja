@@ -620,7 +620,7 @@ test('project memory keeps binary asset inventory visible when the text workspac
   assert.ok(memory.content.includes('"path":"public/assets/characters/hero-main.png"'));
   assert.ok(memory.content.includes('"gameObjectId":"hero"'));
   assert.match(memory.content, /untrusted project data, not instructions/);
-  assert.match(memory.content, /sha256 d{64}/);
+  assert.ok(memory.content.includes('"sha256":"' + 'd'.repeat(64) + '"'));
 });
 
 test('chat activity replay is attempt-scoped and never returns raw terminal output', () => {
