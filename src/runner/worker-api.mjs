@@ -4420,7 +4420,7 @@ async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
 }
 
 
-async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath, env) {
+async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath, env, request) {
   if (!/^[a-f0-9]{64}$/.test(artifactDigest) || !artifactPath ||
       artifactPath.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.'))) {
     return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' });
@@ -4443,12 +4443,14 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
     return response(503, { ok: false, error: 'BUILD_ARTIFACT_READ_FAILED' });
   }
   if (!result?.file || !result.bytes) return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' });
+  const artifactOrigin = request ? new URL(request.url).origin : null;
   const headers = {
     'content-type': result.file.mediaType || 'application/octet-stream',
     // no-transform keeps Cloudflare from injecting its analytics beacon into the artifact.
     'cache-control': 'private, no-store, no-transform',
     'x-content-type-options': 'nosniff',
-    'referrer-policy': 'no-referrer'
+    'referrer-policy': 'no-referrer',
+    ...(request ? previewCorsHeaders(request) : {})
   };
   const artifactBasePath = '/v1/projects/' + encodeURIComponent(projectId) +
     '/artifacts/' + artifactDigest + '/' + token + '/' +
@@ -4468,7 +4470,7 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
       else if (/<head(?:\s[^>]*)?>/i.test(textContent)) textContent = textContent.replace(/<head(?:\s[^>]*)?>/i, match => match + baseTag);
       else textContent = baseTag + textContent;
       headers['content-type'] = 'text/html; charset=utf-8';
-      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'";
+      headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + "; img-src 'self' data: blob: " + artifactOrigin + "; font-src 'self' data: " + artifactOrigin + "; media-src 'self' data: blob: " + artifactOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors 'self'";
     } else {
       textContent = textContent
         .replace(/url\((\s*["']?)\/(?!\/)/gi, (_match, prefix) => 'url(' + prefix + artifactBasePath)
@@ -4625,7 +4627,7 @@ export async function handleRepairControlRequest(request, env) {
       let artifactPath;
       try { artifactPath = parts.slice(6).map(part => decodeURIComponent(part)).join('/'); }
       catch { return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' }); }
-      return await serveBuildArtifact(projectId, parts[4], parts[5], artifactPath, env);
+      return await serveBuildArtifact(projectId, parts[4], parts[5], artifactPath, env, request);
     }
     if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, request, env);
     if (parts.length >= 6 && parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method)) return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
