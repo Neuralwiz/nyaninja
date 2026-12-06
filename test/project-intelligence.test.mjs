@@ -30,8 +30,8 @@ test('project intelligence derives capabilities and exact commands from observed
   });
   const result = await inspectProjectIntelligence(f);
   assert.equal(result.status, 'inspected');
-  assert.deepEqual(result.ecosystems.map(item => item.id), ['javascript-runtime']);
-  assert.deepEqual(result.frameworks, ['playwright', 'react', 'vite']);
+  assert.deepEqual(result.manifests.map(item => item.format), ['package-json']);
+  assert.deepEqual(result.dependencies.map(item => item.name), ['@playwright/test', 'react', 'vite']);
   assert.ok(result.commands.some(item => item.command === 'vitest run' && item.source === 'package.json'));
   assert.ok(result.commands.some(item => item.command === 'npm ci' && item.confidence === 'observed-in-ci'));
   assert.ok(result.commands.every(item => item.execution === 'requires_sandbox_and_policy_review'));
@@ -58,8 +58,8 @@ test('project intelligence does not execute or trust commands and reports unknow
     'src/main.odd': 'opaque source'
   });
   const result = await inspectProjectIntelligence(f);
-  assert.equal(result.status, 'inspected');
-  assert.equal(result.ecosystems.length, 0);
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.manifests.length, 0);
   assert.equal(result.commands.length, 0);
   assert.ok(result.limitations.some(item => item.includes('unknown')));
 });
