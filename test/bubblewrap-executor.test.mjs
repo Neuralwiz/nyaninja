@@ -331,3 +331,37 @@ test('runner command executor rejects shell and eval command shortcuts', async (
     workspacePath: '/tmp/workspace', argv: ['bash', '-c', 'echo unsafe']
   }), /REPAIR_SANDBOX_COMMAND_INVALID/);
 });
+
+
+test('bubblewrap accepts only registered diagnostic operations with their fixed budget', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-diagnostic-budget-'));
+  try {
+    const workspace = join(root, 'workspace');
+    await mkdir(join(workspace, 'src'), { recursive: true });
+    const candidateSource = 'export const run = value => value;\\n';
+    await writeFile(join(workspace, 'src/example.mjs'), candidateSource);
+    const evaluatorPath = join(root, 'trusted-evaluator.mjs');
+    const evaluatorSource = [
+      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: [] };",
+      "export function createCases() { return [{ args: ['ok'] }]; }",
+      "export function verifyResults(cases, results) { return { passed: results[0]?.value === 'ok', passedCases: 1, totalCases: 1 }; }"
+    ].join('\\n') + '\\n';
+    await writeFile(evaluatorPath, evaluatorSource);
+    const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
+    const input = {
+      workspacePath: workspace,
+      evaluator: { id: 'budget-test', sha256: sha(evaluatorSource) },
+      candidate: { files: [{ path: 'src/example.mjs', sha256: sha(candidateSource) }] }
+    };
+    await assert.rejects(executor.evaluate({
+      ...input,
+      diagnostic: { schema: 'nyaninja/trusted-diagnostic-execution/v1', operationId: 'arbitrary_shell', budgetMs: 30000 }
+    }), /REPAIR_SANDBOX_DIAGNOSTIC_OPERATION_DENIED/);
+    await assert.rejects(executor.evaluate({
+      ...input,
+      diagnostic: { schema: 'nyaninja/trusted-diagnostic-execution/v1', operationId: 'repeat_boundary_probe', budgetMs: 60000 }
+    }), /REPAIR_SANDBOX_DIAGNOSTIC_OPERATION_DENIED/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
