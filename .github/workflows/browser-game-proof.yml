@@ -5,6 +5,7 @@ on:
     paths:
       - 'scripts/run-browser-game-proof.mjs'
       - 'src/core/gameplay-contract.mjs'
+      - 'src/adapters/game/artifact-gameplay-probe.mjs'
       - 'test/gameplay-contract.test.mjs'
       - 'src/runner/worker-api.mjs'
       - 'test/worker-api.test.mjs'
