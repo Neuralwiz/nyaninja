@@ -4524,7 +4524,7 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
       capture.getContext('2d').drawImage(source, 0, 0, capture.width, capture.height);
       parent.postMessage({ type: 'nyaninja.preview.screenshot',
         image: capture.toDataURL('image/jpeg', 0.72), width: capture.width, height: capture.height }, '*');
-    } catch { parent.postMessage({ type: 'nyaninja.preview.capture_failed' }, '*'); }
+    } catch { parent.postMessage({ type: 'nyaninja.preview.capture_failed', artifact: true }, '*'); }
   };
   addEventListener('load', () => setTimeout(report, 900), { once: true });
   addEventListener('message', event => {
