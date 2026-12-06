@@ -1,0 +1,524 @@
+/**
+ * NyaKit: the self-contained runtime NyaNinja installs into generated games.
+ *
+ * It does four jobs that the Ashen Crown test showed models cannot do reliably
+ * on their own, and that the playtest ledger depends on:
+ *  1. Sprites: generated rasters arrive as JPEG on a flat background. The kit
+ *     removes the background (edge flood fill with a soft matte), trims, anchors
+ *     at the feet and normalises height, so a set of separately generated images
+ *     reads as one cast. Pose variants become animation frames; a single image
+ *     still gets procedural idle/walk/attack/hit/death motion.
+ *  2. Procedural effects: particles, light, fog, hit flash, screen shake and
+ *     floating numbers, so missing art never degrades into flat rectangles.
+ *  3. Sound: a tiny WebAudio synth for combat, pickups and ambience.
+ *  4. Proof: window.__NYANINJA_GAMEPLAY__ (the playtest contract) merged with
+ *     render telemetry: how each named entity type was actually drawn, which
+ *     animation states were shown and the asset QA report. The playtest uses this
+ *     to prove or refute visual claims; the game cannot fake it without drawing.
+ *
+ * The source is installed as a plain script (window.NyaKit). No dependencies,
+ * no network, deterministic where it matters (seeded RNG).
+ */
+export function installNyaKit(root) {
+  'use strict';
+  if (!root || root.NyaKit) return root && root.NyaKit;
+  const doc = root.document;
+  const now = () => (root.performance && typeof root.performance.now === 'function' ? root.performance.now() : Date.now());
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+  // ---------- deterministic RNG ----------
+  function rng(seed) {
+    let s = (Number(seed) >>> 0) || 0x9e3779b9;
+    const next = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+    next.range = (a, b) => a + (b - a) * next();
+    next.int = (a, b) => Math.floor(next.range(a, b + 1));
+    next.pick = list => list[Math.floor(next() * list.length)];
+    return next;
+  }
+
+  // ---------- telemetry ----------
+  const telemetry = {
+    entityModes: Object.create(null),   // type -> { sprite, vfx, shape, lastMode, lastAt }
+    animStates: Object.create(null),    // type -> Set(states)
+    audio: { played: 0, unlocked: false, kinds: Object.create(null) },
+    particles: 0,
+    lightPasses: 0,
+    fogPasses: 0
+  };
+  function markEntity(type, mode) {
+    if (typeof type !== 'string' || !type) return;
+    const key = type.slice(0, 48);
+    const row = telemetry.entityModes[key] || (telemetry.entityModes[key] = { sprite: 0, vfx: 0, shape: 0, lastMode: null, lastAt: 0 });
+    const m = mode === 'sprite' || mode === 'vfx' ? mode : 'shape';
+    row[m]++; row.lastMode = m; row.lastAt = now();
+  }
+  function markAnim(type, state) {
+    if (!type || !state) return;
+    const set = telemetry.animStates[type] || (telemetry.animStates[type] = new Set());
+    if (set.size < 12) set.add(String(state).slice(0, 24));
+  }
+
+  // ---------- canvas helpers ----------
+  function makeCanvas(w, h) {
+    if (typeof root.OffscreenCanvas === 'function' && !doc) return new root.OffscreenCanvas(w, h);
+    const c = doc.createElement('canvas'); c.width = w; c.height = h; return c;
+  }
+  function loadImage(url) {
+    return new Promise((resolve, reject) => {
+      const img = new root.Image();
+      img.decoding = 'async';
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('NYAKIT_IMAGE_LOAD_FAILED:' + String(url).slice(0, 120)));
+      img.src = url;
+    });
+  }
+
+  // ---------- background removal ----------
+  // Flood fill from the border with a colour tolerance, so interior pixels of the
+  // same colour (eyes, highlights) survive. Edge pixels get a soft matte and
+  // colour spill toward the key is reduced.
+  function removeBackground(data, w, h, opts = {}) {
+    const tol = clamp(Number(opts.tolerance) || 58, 8, 160);
+    const soft = clamp(Number(opts.softness) || 34, 0, 120);
+    const px = i => [data[i], data[i + 1], data[i + 2]];
+    // Key colour: median of border pixels.
+    const border = [];
+    const step = Math.max(1, Math.floor((w + h) / 400));
+    for (let x = 0; x < w; x += step) { border.push(px((x) * 4), px(((h - 1) * w + x) * 4)); }
+    for (let y = 0; y < h; y += step) { border.push(px((y * w) * 4), px((y * w + w - 1) * 4)); }
+    const med = c => { const v = border.map(p => p[c]).sort((a, b) => a - b); return v[v.length >> 1]; };
+    const key = [med(0), med(1), med(2)];
+    const dist = i => { const dr = data[i] - key[0], dg = data[i + 1] - key[1], db = data[i + 2] - key[2]; return Math.sqrt(dr * dr + dg * dg + db * db); };
+    let uniform = 0;
+    for (const p of border) { const dr = p[0] - key[0], dg = p[1] - key[1], db = p[2] - key[2]; if (Math.sqrt(dr * dr + dg * dg + db * db) < tol) uniform++; }
+    const borderUniformity = border.length ? uniform / border.length : 0;
+    // Already transparent?
+    let alphaBorder = 0;
+    for (let x = 0; x < w; x += step) if (data[(x) * 4 + 3] < 16) alphaBorder++;
+    if (alphaBorder > (w / step) * 0.6) return { keyed: false, hadAlpha: true, key, borderUniformity, removed: 0 };
+    if (borderUniformity < 0.55) return { keyed: false, hadAlpha: false, key, borderUniformity, removed: 0 };
+    const visited = new Uint8Array(w * h);
+    const stack = [];
+    const pushIf = (x, y) => { if (x < 0 || y < 0 || x >= w || y >= h) return; const p = y * w + x; if (visited[p]) return; if (dist(p * 4) < tol + soft) { visited[p] = 1; stack.push(p); } };
+    for (let x = 0; x < w; x++) { pushIf(x, 0); pushIf(x, h - 1); }
+    for (let y = 0; y < h; y++) { pushIf(0, y); pushIf(w - 1, y); }
+    let removed = 0;
+    while (stack.length) {
+      const p = stack.pop();
+      const i = p * 4;
+      const d = dist(i);
+      if (d < tol) { data[i + 3] = 0; removed++; }
+      else {
+        const a = clamp((d - tol) / Math.max(1, soft), 0, 1);
+        data[i + 3] = Math.round(data[i + 3] * a);
+        // Despill: pull the pixel away from the key colour.
+        for (let c = 0; c < 3; c++) data[i + c] = clamp(Math.round((data[i + c] - key[c] * (1 - a)) / Math.max(0.35, a)), 0, 255);
+        continue; // do not expand past the matte edge
+      }
+      const x = p % w, y = (p / w) | 0;
+      pushIf(x + 1, y); pushIf(x - 1, y); pushIf(x, y + 1); pushIf(x, y - 1);
+    }
+    return { keyed: removed > 0, hadAlpha: false, key, borderUniformity, removed };
+  }
+  function alphaBounds(data, w, h, threshold = 24) {
+    let minX = w, minY = h, maxX = -1, maxY = -1, opaque = 0;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (data[(y * w + x) * 4 + 3] > threshold) { opaque++; if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+    }
+    if (maxX < 0) return null;
+    return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1, opaque };
+  }
+
+  // ---------- sprites ----------
+  const sprites = Object.create(null);
+  const qaRows = [];
+  const MAX_WORK = 1024;
+  async function loadSprite(id, url, opts = {}) {
+    if (typeof id !== 'string' || !id) throw new Error('NYAKIT_SPRITE_ID_REQUIRED');
+    const img = await loadImage(url);
+    const scale = Math.min(1, MAX_WORK / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+    const w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+    const h = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+    const work = makeCanvas(w, h);
+    const wctx = work.getContext('2d', { willReadFrequently: true });
+    wctx.drawImage(img, 0, 0, w, h);
+    const kind = opts.kind || 'sprite';
+    const qa = { id, url: String(url).slice(0, 160), kind, sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
+    let canvas = work, anchorX = w / 2, anchorY = h;
+    if (kind === 'tile' || kind === 'background' || opts.key === false) {
+      if (kind === 'tile') {
+        const seam = tileSeamScore(wctx, w, h);
+        qa.seam = Math.round(seam * 1000) / 1000;
+        if (seam > 0.12 && opts.fixSeams !== false) { canvas = makeTileable(work); qa.seamFixed = true; }
+        else if (seam > 0.12) qa.issues.push('TILE_SEAM_VISIBLE');
+      }
+      qa.keyed = false; qa.alphaCoverage = 1;
+    } else {
+      let image;
+      try { image = wctx.getImageData(0, 0, w, h); } catch { image = null; qa.issues.push('PIXELS_UNREADABLE'); }
+      if (image) {
+        const res = removeBackground(image.data, w, h, opts);
+        qa.keyed = res.keyed; qa.hadAlpha = res.hadAlpha; qa.borderUniformity = Math.round(res.borderUniformity * 100) / 100;
+        if (!res.keyed && !res.hadAlpha) qa.issues.push('BACKGROUND_NOT_REMOVED');
+        wctx.putImageData(image, 0, 0);
+        const b = alphaBounds(image.data, w, h);
+        if (!b) { qa.issues.push('SPRITE_EMPTY_AFTER_KEY'); }
+        else {
+          qa.alphaCoverage = Math.round((b.opaque / (b.w * b.h)) * 100) / 100;
+          qa.trim = { x: b.x, y: b.y, w: b.w, h: b.h };
+          if (b.w * b.h > w * h * 0.97 && !res.hadAlpha) qa.issues.push('SPRITE_FILLS_FRAME');
+          const pad = 2;
+          const tw = b.w + pad * 2, th = b.h + pad * 2;
+          const target = Number(opts.height) > 0 ? Number(opts.height) : th;
+          const s = target / th;
+          canvas = makeCanvas(Math.max(1, Math.round(tw * s)), Math.max(1, Math.round(th * s)));
+          const cctx = canvas.getContext('2d');
+          cctx.imageSmoothingEnabled = true;
+          cctx.drawImage(work, b.x - pad, b.y - pad, tw, th, 0, 0, canvas.width, canvas.height);
+          anchorX = canvas.width / 2;
+          anchorY = opts.anchor === 'center' ? canvas.height / 2 : canvas.height - pad * s;
+        }
+      }
+    }
+    const sprite = { id, canvas, width: canvas.width, height: canvas.height, anchorX, anchorY, qa, frames: null };
+    sprites[id] = sprite;
+    qaRows.push(qa);
+    return sprite;
+  }
+  // Pose variants → one animation set with shared height and foot anchor.
+  async function loadAnimation(id, states, opts = {}) {
+    const out = { id, states: Object.create(null), height: Number(opts.height) || 96, fps: Number(opts.fps) || 8 };
+    for (const [state, urls] of Object.entries(states || {})) {
+      const list = Array.isArray(urls) ? urls : [urls];
+      out.states[state] = [];
+      for (let i = 0; i < list.length; i++) {
+        out.states[state].push(await loadSprite(id + ':' + state + ':' + i, list[i], { ...opts, height: out.height }));
+      }
+    }
+    if (!Object.keys(out.states).length) throw new Error('NYAKIT_ANIMATION_EMPTY');
+    sprites[id] = out;
+    return out;
+  }
+  function tileSeamScore(ctx, w, h) {
+    try {
+      const d = ctx.getImageData(0, 0, w, h).data;
+      let diff = 0, n = 0;
+      for (let y = 0; y < h; y += 2) { const a = (y * w) * 4, b = (y * w + w - 1) * 4; for (let c = 0; c < 3; c++) diff += Math.abs(d[a + c] - d[b + c]); n += 3; }
+      for (let x = 0; x < w; x += 2) { const a = x * 4, b = ((h - 1) * w + x) * 4; for (let c = 0; c < 3; c++) diff += Math.abs(d[a + c] - d[b + c]); n += 3; }
+      return n ? diff / n / 255 : 0;
+    } catch { return 0; }
+  }
+  // Offset-and-blend: makes any texture wrap without a visible seam.
+  function makeTileable(src) {
+    const w = src.width, h = src.height;
+    const out = makeCanvas(w, h);
+    const ctx = out.getContext('2d');
+    ctx.drawImage(src, 0, 0);
+    const shifted = makeCanvas(w, h);
+    const sctx = shifted.getContext('2d');
+    const hw = w >> 1, hh = h >> 1;
+    sctx.drawImage(src, hw, hh, w - hw, h - hh, 0, 0, w - hw, h - hh);
+    sctx.drawImage(src, 0, hh, hw, h - hh, w - hw, 0, hw, h - hh);
+    sctx.drawImage(src, hw, 0, w - hw, hh, 0, h - hh, w - hw, hh);
+    sctx.drawImage(src, 0, 0, hw, hh, w - hw, h - hh, hw, hh);
+    // Feathered mask: original in the middle, shifted copy at the borders.
+    const mask = makeCanvas(w, h);
+    const mctx = mask.getContext('2d');
+    const g = mctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.18, w / 2, h / 2, Math.min(w, h) * 0.62);
+    g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+    mctx.fillStyle = g; mctx.fillRect(0, 0, w, h);
+    mctx.globalCompositeOperation = 'source-in';
+    mctx.drawImage(shifted, 0, 0);
+    ctx.drawImage(mask, 0, 0);
+    return out;
+  }
+  function pattern(ctx, id) {
+    const s = sprites[id];
+    if (!s || !s.canvas) return null;
+    return s._pattern || (s._pattern = ctx.createPattern(s.canvas, 'repeat'));
+  }
+
+  // ---------- drawing with procedural animation ----------
+  function frameFor(spr, state, t) {
+    if (spr && spr.states) {
+      const frames = spr.states[state] || spr.states.walk && state === 'run' && spr.states.walk || spr.states.idle || Object.values(spr.states)[0];
+      const fps = spr.fps || 8;
+      return { sprite: frames[Math.floor((t / 1000) * fps) % frames.length], native: Boolean(spr.states[state]) };
+    }
+    return { sprite: spr, native: false };
+  }
+  /**
+   * draw(ctx, idOrSprite, x, y, { type, state, t, scale, flip, alpha, flash, facing })
+   * `type` names the game entity (e.g. "player", "enemy:hound", "boss", "loot:potion").
+   */
+  function draw(ctx, ref, x, y, o = {}) {
+    const spr = typeof ref === 'string' ? sprites[ref] : ref;
+    const type = o.type || (typeof ref === 'string' ? ref : 'entity');
+    const state = o.state || 'idle';
+    const t = Number.isFinite(o.t) ? o.t : now();
+    markAnim(type, state);
+    if (!spr) { markEntity(type, 'shape'); return false; }
+    const { sprite: f, native } = frameFor(spr, state, t);
+    if (!f || !f.canvas) { markEntity(type, 'shape'); return false; }
+    markEntity(type, 'sprite');
+    const scale = Number(o.scale) || 1;
+    let sx = scale, sy = scale, dx = 0, dy = 0, rot = 0, alpha = o.alpha == null ? 1 : o.alpha;
+    const phase = (t / 1000) * Math.PI * 2;
+    if (!native) {
+      if (state === 'idle') { sy *= 1 + Math.sin(phase * 0.8) * 0.025; sx *= 1 - Math.sin(phase * 0.8) * 0.015; }
+      else if (state === 'walk' || state === 'run') { dy = -Math.abs(Math.sin(phase * 2.2)) * 5 * scale; rot = Math.sin(phase * 2.2) * 0.06; }
+      else if (state === 'attack') { const k = ((o.progress == null ? (t % 300) / 300 : o.progress)); dx = Math.sin(k * Math.PI) * 10 * scale * (o.flip ? -1 : 1); rot = (k - 0.5) * 0.35 * (o.flip ? -1 : 1); sx *= 1 + Math.sin(k * Math.PI) * 0.06; }
+      else if (state === 'hit') { dx = Math.sin(phase * 9) * 3 * scale; }
+      else if (state === 'death') { const k = clamp(o.progress == null ? 1 : o.progress, 0, 1); rot = k * 1.35 * (o.flip ? -1 : 1); alpha *= 1 - k * 0.7; dy = k * 6; }
+    }
+    ctx.save();
+    ctx.globalAlpha *= alpha;
+    ctx.translate(x + dx, y + dy);
+    if (rot) ctx.rotate(rot);
+    ctx.scale(o.flip ? -sx : sx, sy);
+    // Soft contact shadow grounds sprites in the scene.
+    if (o.shadow !== false) {
+      ctx.save(); ctx.scale(1, 0.32); ctx.globalAlpha *= 0.35; ctx.fillStyle = '#000';
+      ctx.beginPath(); ctx.arc(0, 0, f.width * 0.32, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+    }
+    ctx.drawImage(f.canvas, -f.anchorX, -f.anchorY);
+    if (o.flash) {
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha *= clamp(o.flash, 0, 1);
+      ctx.drawImage(f.canvas, -f.anchorX, -f.anchorY);
+    }
+    ctx.restore();
+    return true;
+  }
+  /** Explicitly record a procedurally drawn entity (glow orb, spell, particle creature). */
+  function drawVfxEntity(type) { markEntity(type, 'vfx'); }
+  /** Call when an entity had to be drawn as a plain shape. The playtest reports it honestly. */
+  function drawShapeEntity(type) { markEntity(type, 'shape'); }
+
+  // ---------- particles ----------
+  const parts = [];
+  const particles = {
+    emit(x, y, o = {}) {
+      const n = clamp(o.count || 12, 1, 200);
+      for (let i = 0; i < n && parts.length < 1500; i++) {
+        const a = (o.angle ?? Math.random() * Math.PI * 2) + (Math.random() - 0.5) * (o.spread ?? Math.PI * 2);
+        const sp = (o.speed || 120) * (0.4 + Math.random() * 0.8);
+        parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: (o.life || 0.6) * (0.6 + Math.random() * 0.6), age: 0,
+          size: (o.size || 3) * (0.6 + Math.random() * 0.8), color: o.color || '#ffb347', gravity: o.gravity || 0, drag: o.drag ?? 2, glow: o.glow !== false });
+      }
+      telemetry.particles += n;
+    },
+    update(dt) {
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]; p.age += dt;
+        if (p.age >= p.life) { parts.splice(i, 1); continue; }
+        p.vx *= Math.max(0, 1 - p.drag * dt); p.vy = p.vy * Math.max(0, 1 - p.drag * dt) + p.gravity * dt;
+        p.x += p.vx * dt; p.y += p.vy * dt;
+      }
+    },
+    draw(ctx) {
+      ctx.save();
+      for (const p of parts) {
+        const k = 1 - p.age / p.life;
+        ctx.globalAlpha = k;
+        ctx.globalCompositeOperation = p.glow ? 'lighter' : 'source-over';
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (0.5 + k * 0.5), 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+    },
+    get count() { return parts.length; }
+  };
+
+  // ---------- light and fog ----------
+  let lightLayer = null;
+  /** Darken the scene and punch warm light holes: lights = [{x,y,radius,color,intensity,flicker}] */
+  function lighting(ctx, w, h, lights = [], o = {}) {
+    if (!lightLayer || lightLayer.width !== w || lightLayer.height !== h) lightLayer = makeCanvas(w, h);
+    const l = lightLayer.getContext('2d');
+    l.globalCompositeOperation = 'source-over';
+    l.clearRect(0, 0, w, h);
+    l.fillStyle = o.ambient || 'rgba(8,6,14,0.78)';
+    l.fillRect(0, 0, w, h);
+    l.globalCompositeOperation = 'destination-out';
+    const t = now() / 1000;
+    for (const L of lights.slice(0, 64)) {
+      const r = (L.radius || 160) * (L.flicker ? 1 + Math.sin(t * 13 + L.x) * 0.04 + Math.sin(t * 7.3 + L.y) * 0.03 : 1);
+      const g = l.createRadialGradient(L.x, L.y, 0, L.x, L.y, r);
+      g.addColorStop(0, 'rgba(0,0,0,' + clamp(L.intensity ?? 1, 0, 1) + ')'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      l.fillStyle = g; l.beginPath(); l.arc(L.x, L.y, r, 0, Math.PI * 2); l.fill();
+    }
+    ctx.drawImage(lightLayer, 0, 0);
+    // Coloured glow on top.
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    for (const L of lights.slice(0, 64)) {
+      if (!L.color) continue;
+      const r = (L.radius || 160) * 0.7;
+      const g = ctx.createRadialGradient(L.x, L.y, 0, L.x, L.y, r);
+      g.addColorStop(0, L.color); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.globalAlpha = 0.35; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(L.x, L.y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.restore();
+    telemetry.lightPasses++;
+  }
+  const fogBlobs = [];
+  function fog(ctx, w, h, o = {}) {
+    const r = rng(o.seed || 7);
+    if (!fogBlobs.length) for (let i = 0; i < 18; i++) fogBlobs.push({ x: r() * w, y: r() * h, s: 120 + r() * 220, v: 6 + r() * 14 });
+    const t = now() / 1000;
+    ctx.save(); ctx.globalCompositeOperation = 'source-over';
+    for (const b of fogBlobs) {
+      const x = ((b.x + t * b.v) % (w + b.s * 2)) - b.s;
+      const g = ctx.createRadialGradient(x, b.y, 0, x, b.y, b.s);
+      g.addColorStop(0, o.color || 'rgba(170,160,190,0.10)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(x - b.s, b.y - b.s, b.s * 2, b.s * 2);
+    }
+    ctx.restore();
+    telemetry.fogPasses++;
+  }
+  // ---------- juice ----------
+  let shakeT = 0, shakeMag = 0;
+  const floaters = [];
+  const juice = {
+    shake(mag = 6, dur = 0.18) { shakeMag = Math.max(shakeMag, mag); shakeT = Math.max(shakeT, dur); },
+    applyShake(ctx, dt) { if (shakeT > 0) { shakeT -= dt; ctx.translate((Math.random() - 0.5) * shakeMag, (Math.random() - 0.5) * shakeMag); } else shakeMag = 0; },
+    number(x, y, text, color = '#ffd27a') { if (floaters.length < 80) floaters.push({ x, y, text: String(text), color, age: 0 }); },
+    update(dt) { for (let i = floaters.length - 1; i >= 0; i--) { floaters[i].age += dt; floaters[i].y -= 32 * dt; if (floaters[i].age > 0.9) floaters.splice(i, 1); } },
+    draw(ctx) {
+      ctx.save(); ctx.font = 'bold 16px system-ui, sans-serif'; ctx.textAlign = 'center';
+      for (const f of floaters) { ctx.globalAlpha = 1 - f.age / 0.9; ctx.fillStyle = '#000'; ctx.fillText(f.text, f.x + 1, f.y + 1); ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y); }
+      ctx.restore();
+    }
+  };
+
+  // ---------- audio ----------
+  let actx = null, master = null;
+  function audioCtx() {
+    if (actx) return actx;
+    const AC = root.AudioContext || root.webkitAudioContext;
+    if (!AC) return null;
+    try { actx = new AC(); master = actx.createGain(); master.gain.value = 0.35; master.connect(actx.destination); } catch { actx = null; }
+    return actx;
+  }
+  function unlockAudio() { const a = audioCtx(); if (a && a.state === 'suspended') a.resume().catch(() => {}); telemetry.audio.unlocked = Boolean(a); }
+  if (root.addEventListener) { root.addEventListener('pointerdown', unlockAudio, { once: true }); root.addEventListener('keydown', unlockAudio, { once: true }); }
+  const SFX = {
+    swing: [['noise', 0.12, 900, 300, 0.5]], hit: [['square', 0.08, 180, 60, 0.6], ['noise', 0.06, 1800, 400, 0.4]],
+    kill: [['saw', 0.25, 220, 40, 0.5]], pickup: [['sine', 0.09, 660, 990, 0.5], ['sine', 0.12, 990, 1320, 0.4]],
+    levelup: [['triangle', 0.12, 440, 660, 0.5], ['triangle', 0.16, 660, 880, 0.5], ['triangle', 0.22, 880, 1320, 0.5]],
+    hurt: [['square', 0.14, 140, 70, 0.6]], death: [['saw', 0.6, 200, 30, 0.6]], step: [['noise', 0.03, 300, 120, 0.15]],
+    boss: [['saw', 0.8, 70, 45, 0.7]], door: [['triangle', 0.3, 120, 240, 0.4]], ui: [['sine', 0.05, 520, 520, 0.3]]
+  };
+  function sfx(kind = 'ui') {
+    telemetry.audio.played++;
+    telemetry.audio.kinds[kind] = (telemetry.audio.kinds[kind] || 0) + 1;
+    const a = audioCtx();
+    if (!a || a.state !== 'running') return false;
+    let t0 = a.currentTime;
+    for (const [wave, dur, f0, f1, vol] of SFX[kind] || SFX.ui) {
+      const g = a.createGain();
+      g.gain.setValueAtTime(vol, t0); g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      let src;
+      if (wave === 'noise') {
+        const buf = a.createBuffer(1, Math.max(1, Math.floor(a.sampleRate * dur)), a.sampleRate);
+        const ch = buf.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+        src = a.createBufferSource(); src.buffer = buf;
+        const f = a.createBiquadFilter(); f.type = 'bandpass'; f.frequency.setValueAtTime(f0, t0); f.frequency.linearRampToValueAtTime(f1, t0 + dur);
+        src.connect(f); f.connect(g);
+      } else {
+        src = a.createOscillator(); src.type = wave === 'saw' ? 'sawtooth' : wave;
+        src.frequency.setValueAtTime(f0, t0); src.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + dur);
+        src.connect(g);
+      }
+      g.connect(master); src.start(t0); src.stop(t0 + dur + 0.02);
+      t0 += dur * 0.6;
+    }
+    return true;
+  }
+
+  // ---------- playtest contract ----------
+  function toClient(canvas, x, y) {
+    if (!canvas || typeof canvas.getBoundingClientRect !== 'function') return { x, y };
+    const r = canvas.getBoundingClientRect();
+    return { x: Math.round(r.left + (x / (canvas.width || 1)) * r.width), y: Math.round(r.top + (y / (canvas.height || 1)) * r.height) };
+  }
+  function renderReport() {
+    const modes = {};
+    for (const [type, row] of Object.entries(telemetry.entityModes)) modes[type] = { mode: row.shape > 0 && row.sprite === 0 && row.vfx === 0 ? 'shape' : row.lastMode, sprite: row.sprite, vfx: row.vfx, shape: row.shape };
+    const anim = {};
+    for (const [type, set] of Object.entries(telemetry.animStates)) anim[type] = [...set];
+    return { kit: 'nyakit/1', entityModes: modes, animStates: anim, particles: telemetry.particles, lightPasses: telemetry.lightPasses, fogPasses: telemetry.fogPasses,
+      assets: qaRows.slice(0, 40).map(q => ({ id: q.id, kind: q.kind, keyed: q.keyed === true, hadAlpha: q.hadAlpha === true, alphaCoverage: q.alphaCoverage ?? null, issues: q.issues.slice(0, 4) })) };
+  }
+  /**
+   * contract({ snapshot, arrange, controls, canvas, worldToCanvas, seed })
+   *  snapshot(): the game's own state (see docs/architecture/proof-carrying-games.md)
+   *  arrange(name): optional test arrangement (near_enemy, loot_nearby, near_exit, boss_arena, low_hp, give_item)
+   *  worldToCanvas(x, y): optional; lets the kit add viewport coordinates for mouse aiming
+   */
+  function contract(o = {}) {
+    if (typeof o.snapshot !== 'function') throw new Error('NYAKIT_CONTRACT_SNAPSHOT_REQUIRED');
+    const withScreen = (entity) => {
+      if (!entity || typeof entity !== 'object' || entity.screen || typeof o.worldToCanvas !== 'function' || !Number.isFinite(entity.x) || !Number.isFinite(entity.y)) return entity;
+      const c = o.worldToCanvas(entity.x, entity.y);
+      return c ? { ...entity, screen: toClient(o.canvas, c.x, c.y) } : entity;
+    };
+    const api = {
+      version: 2,
+      seed: o.seed ?? null,
+      controls: o.controls || null,
+      snapshot() {
+        const s = o.snapshot() || {};
+        const out = { ...s };
+        if (s.player) out.player = withScreen(s.player);
+        if (Array.isArray(s.enemies)) out.enemies = s.enemies.slice(0, 40).map(withScreen);
+        if (s.boss) out.boss = withScreen(s.boss);
+        if (s.loot && Array.isArray(s.loot.onGround)) out.loot = { ...s.loot, onGround: s.loot.onGround.slice(0, 20).map(withScreen) };
+        out.audio = { ...(s.audio || {}), played: Math.max(Number(s.audio?.played) || 0, telemetry.audio.played), unlocked: telemetry.audio.unlocked };
+        out.render = renderReport();
+        return out;
+      },
+      arrange(name) { return typeof o.arrange === 'function' ? Boolean(o.arrange(String(name))) : false; },
+      contactSheet() { return contactSheet(); }
+    };
+    root.__NYANINJA_GAMEPLAY__ = api;
+    return api;
+  }
+  /** Overlay every loaded sprite on a checkerboard: the asset QA frame the playtest photographs. */
+  function contactSheet(show = true) {
+    if (!doc) return null;
+    let el = doc.getElementById('nyakit-contact-sheet');
+    if (!show) { if (el) el.remove(); return null; }
+    if (!el) { el = doc.createElement('canvas'); el.id = 'nyakit-contact-sheet'; doc.body.appendChild(el); }
+    const list = Object.values(sprites).flatMap(s => s.states ? Object.values(s.states).flat() : [s]).filter(s => s && s.canvas).slice(0, 24);
+    const cell = 150, cols = Math.min(6, Math.max(1, list.length)), rows = Math.max(1, Math.ceil(list.length / cols));
+    el.width = cols * cell; el.height = rows * cell + 28;
+    Object.assign(el.style, { position: 'fixed', left: '50%', top: '50%', transform: 'translate(-50%,-50%)', zIndex: 2147483647, background: '#111', border: '1px solid #444', maxWidth: '96vw', maxHeight: '92vh' });
+    const c = el.getContext('2d');
+    for (let y = 0; y < el.height; y += 12) for (let x = 0; x < el.width; x += 12) { c.fillStyle = ((x + y) / 12) % 2 ? '#2a2a2a' : '#1c1c1c'; c.fillRect(x, y, 12, 12); }
+    c.fillStyle = '#ddd'; c.font = '13px system-ui, sans-serif'; c.fillText('NyaKit kontaktark · ' + list.length + ' sprites', 8, 18);
+    list.forEach((s, i) => {
+      const cx = (i % cols) * cell, cy = 28 + Math.floor(i / cols) * cell;
+      const k = Math.min((cell - 24) / s.width, (cell - 24) / s.height, 2);
+      c.drawImage(s.canvas, cx + (cell - s.width * k) / 2, cy + (cell - 18 - s.height * k) / 2, s.width * k, s.height * k);
+      c.fillStyle = s.qa && s.qa.issues.length ? '#ff8a7a' : '#9fe0a0'; c.fillText(String(s.id).slice(0, 20), cx + 4, cy + cell - 6);
+    });
+    return el;
+  }
+
+  const NyaKit = {
+    version: '1.0.0', rng, loadSprite, loadAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
+    particles, lighting, fog, juice, sfx, unlockAudio, contract, toClient, contactSheet,
+    qa: () => ({ sprites: qaRows.slice(), issues: qaRows.flatMap(q => q.issues.map(issue => q.id + ':' + issue)) }),
+    _telemetry: telemetry, _removeBackground: removeBackground, _alphaBounds: alphaBounds
+  };
+  root.NyaKit = NyaKit;
+  return NyaKit;
+}
+
+export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.0.0';
+export const GAME_RUNTIME_KIT_PATH = 'nyaninja-kit.js';
+export function gameRuntimeKitSource() {
+  return '/* NyaKit ' + GAME_RUNTIME_KIT_VERSION + ' — installed by NyaNinja. Do not edit; reinstall with game_install_runtime_kit. */\n' +
+    '(' + installNyaKit.toString() + ')(typeof window !== "undefined" ? window : globalThis);\n';
+}

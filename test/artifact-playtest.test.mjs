@@ -1,0 +1,57 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { buildPlaytestScenarioCode, buildPlaytestFrameFetchCode, runArtifactPlaytest, PLAYTEST_KEYS, ASSET_SCENARIO } from '../src/adapters/game/artifact-playtest.mjs';
+import { PLAYTEST_SCENARIOS, SCENARIO_ORDER, extractGameClaims } from '../src/core/game-claim-ledger.mjs';
+
+const digest = createHash('sha256').update('artifact').digest('hex');
+const URL_ = 'https://nyaninja.example/v1/projects/p/artifacts/x/y/dist/index.html';
+// A real 1x1 JPEG.
+const JPEG = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/yQALCAABAAEBAREA/8wABgAQEAX/2gAIAQEAAD8A0s8g/9k=';
+
+test('every scenario compiles to one bounded Browser Run program with real input only', () => {
+  for (const id of SCENARIO_ORDER) {
+    const code = buildPlaytestScenarioCode(URL_, id, PLAYTEST_SCENARIOS[id], { navigate: id === 'boot' });
+    assert.ok(code.length < 24000, id + ' fits the Browser Run code limit');
+    assert.doesNotThrow(() => new Function('return ' + code), id);
+    assert.match(code, /Input\.dispatch(Key|Mouse)Event/);
+    assert.ok(!/Runtime\.evaluate[^\n]*\.(x|hp)\s*=/.test(code), 'the playtester never writes game state');
+  }
+  assert.ok(buildPlaytestScenarioCode(URL_, 'boot', PLAYTEST_SCENARIOS.boot, { navigate: true }).includes('Page.navigate'));
+  assert.ok(!buildPlaytestScenarioCode(URL_, 'move', PLAYTEST_SCENARIOS.move).includes('Page.navigate'));
+  assert.doesNotThrow(() => new Function('return ' + buildPlaytestScenarioCode(URL_, 'assets', ASSET_SCENARIO)));
+  assert.throws(() => buildPlaytestScenarioCode('javascript:alert(1)', 'boot', PLAYTEST_SCENARIOS.boot), /URL_INVALID/);
+  assert.throws(() => buildPlaytestScenarioCode(URL_, 'move', [{ op: 'key', key: 'F12' }]), /KEY_NOT_ALLOWED/);
+  assert.throws(() => buildPlaytestScenarioCode(URL_, 'move', [{ op: 'eval', code: 'x' }]), /OP_INVALID/);
+  assert.throws(() => buildPlaytestFrameFetchCode('a"b'), /LABEL_INVALID/);
+  assert.ok(PLAYTEST_KEYS.KeyI && PLAYTEST_KEYS.Tab && !PLAYTEST_KEYS.F12);
+});
+
+test('replaying the recorded Chrome run through the orchestrator yields the same ledger and frames', async () => {
+  const { claims, run } = JSON.parse(readFileSync(new URL('../fixtures/proof-game/recorded-run-ok.json', import.meta.url), 'utf8'));
+  const events = [];
+  const executeBrowser = async code => {
+    const frame = /\[\\?"([a-z0-9-]+)\\?"\] \|\| /.exec(code);
+    if (code.includes('browser_screenshot') && frame) return { status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: JPEG } };
+    const id = /scenario: "([a-z-]+)"/.exec(code)[1];
+    const item = run.scenarios[id];
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: id, contract: true, pageLoaded: true, snaps: item.snaps, shots: item.shots.map(shot => shot.label), arranged: item.arranged, arrangeResults: item.arrangeResults, trace: item.trace, page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims, emit: event => events.push(event.type) });
+  assert.equal(result.ledger.verdict, 'proven');
+  assert.ok(result.frames.length >= 10 && result.frames.every(frame => /^[a-f0-9]{64}$/.test(frame.sha256)));
+  assert.ok(result.frames.some(frame => frame.label === 'contact-sheet'));
+  assert.equal(events[0], 'gameplay.playtest_started');
+  assert.equal(events.at(-1), 'gameplay.playtest_completed');
+});
+
+test('a game without the contract stops after boot instead of burning the browser budget', async () => {
+  let calls = 0;
+  const executeBrowser = async () => { calls++; return { status: 'completed', result: { type: 'playtest_scenario', contract: false, pageLoaded: true, snaps: [], shots: [], page: {} } }; };
+  const claims = extractGameClaims('Gör ett rollspel med boss, inventarie och loot');
+  const { ledger } = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims });
+  assert.equal(calls, 1);
+  assert.equal(ledger.claims[0].reason, 'PLAYTEST_CONTRACT_MISSING');
+  assert.ok(ledger.claims.slice(1).every(row => row.status === 'not_implemented'));
+});
