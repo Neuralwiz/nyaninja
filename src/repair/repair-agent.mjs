@@ -7,6 +7,7 @@ import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs
 import { selectRepairCandidate } from './candidate-selector.mjs';
 import { appendRepairEpisode, createRepairEpisode } from './repair-episode.mjs';
 import { analyzeRepairFailure } from './failure-intelligence.mjs';
+import { inspectRepairPatchIntegrity } from './repair-integrity-guard.mjs';
 
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const MAX_FILE_BYTES = 256 * 1024;
@@ -359,6 +360,23 @@ export async function runRepairAgent({
         path: edit.path, expectedSha256: edit.expectedSha256, find: edit.find, replace: edit.replace
       }));
       const patchSha256 = sha256(canonicalJson(patch));
+      const integrity = inspectRepairPatchIntegrity(patch);
+      if (!integrity.passed) {
+        results.push({
+          id, hypothesis: String(candidate?.hypothesis ?? ''), patch, patchSha256,
+          files: applied.files.map(({ path, sha256 }) => ({ path, sha256 })),
+          writeAuthorization: applied.authorization, integrity,
+          evaluation: {
+            status: 'not_run', exitCode: null, testsPassed: false,
+            evaluatorSha256: null, evaluatorTrusted: false,
+            artifactDigest: null, logsDigest: null, sandbox: null,
+            errorCode: 'PATCH_INTEGRITY_REJECTED'
+          },
+          eligible: false, reason: 'PATCH_INTEGRITY_REJECTED'
+        });
+        emit({ type: 'repair.candidate_rejected', candidateId: id, reason: 'PATCH_INTEGRITY_REJECTED', findings: integrity.findings });
+        continue;
+      }
       const duplicateOf = evaluatedPatchDigests.get(patchSha256);
       if (duplicateOf) {
         results.push({

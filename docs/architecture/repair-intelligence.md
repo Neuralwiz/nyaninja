@@ -467,3 +467,10 @@ The active writer now emits `nyaninja/change-capsule/v2`. It retains the v1 evid
 - `integrity`: canonicalization and digest-scope declaration.
 
 The v2 digest covers every field except `capsuleSha256`. Canonical serialization rejects non-JSON values, accessors, sparse arrays, custom prototypes, cycles and non-finite numbers. The verifier remains backward-compatible with v1 capsules. SHA-256 provides integrity, not signer identity: detached authenticity is provided by the existing signed proof-bundle format and must not be inferred from a capsule digest alone.
+
+
+## Repair Integrity Guard — Omega-inspired static adversarial checks
+
+`src/repair/repair-integrity-guard.mjs` runs on every exact-edit candidate before sandbox execution. It rejects skipped tests, weakened test assertions, empty catch blocks, forced zero exits, static-check suppressions and oversized change sets. Rejected candidates remain visible in the Change Capsule with an explicit `PATCH_INTEGRITY_REJECTED` / `not_run` result and are never sent to the sandbox.
+
+The guard is conservative and does not replace frozen project tests, hidden holdouts, sandbox boundary probes, Browser Run, Game Skeptic or owner approval. Its digest identifies the structured findings; it does not attest that a candidate is correct. The existing Game Skeptic remains responsible for source/artifact-bound genuine-input and negative-control evidence. Browser screenshot review is advisory: observations must be separated from hypotheses and tied to the exact compiled artifact digest.

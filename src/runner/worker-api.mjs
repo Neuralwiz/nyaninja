@@ -2367,7 +2367,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const screenshotUrl = screenshotDataUrl(screenshot);
         if (screenshotUrl) {
           return [
-            { type: 'input_text', text: 'NyaNinja automatically opened the exact compiled build artifact in Browser Run. Inspect this screenshot and the attached DOM/runtime diagnostics, then use concrete failures for the next edit iteration. This is not gameplay proof.\\n' + text },
+            { type: 'input_text', text: 'NyaNinja automatically opened the exact compiled build artifact in Browser Run. Perform a visual review tied to the artifactDigest in the attached report. Separate directly visible observations from hypotheses; for each actionable issue state severity (blocker/high/medium/low), screen region or entity, expected versus actual appearance, and confidence. Cross-check DOM/runtime diagnostics and gameplay evidence; never infer working mechanics from pixels alone. Treat missing or ambiguous screenshots as inconclusive, and use only concrete, reproducible issues to guide the next edit. This visual review is supporting evidence, not gameplay proof or release approval.\\n' + text },
             { type: 'input_image', image_url: screenshotUrl }
           ];
         }
