@@ -238,3 +238,17 @@ test("The primary workspace never changes modes from an accidental background cl
   assert.doesNotMatch(html, /takeControl|function wake|\.operator\.docked/);
   assert.match(html, /if\(\(e\.metaKey\|\|e\.ctrlKey\)&&e\.key\.toLowerCase\(\)==="k"\)\{e\.preventDefault\(\);if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\);\$\("#commandInput"\)\.focus\(\)/);
 });
+
+test("Narrow composers keep the send action on one line and keep the prompt readable", () => {
+  assert.match(html, /\.send \{ width: auto; min-width: 70px; flex: 0 0 auto; white-space: nowrap; \}/);
+  assert.match(html, /placeholder="Beskriv vad du vill skapa…"/);
+  assert.match(html, /text-overflow: ellipsis/);
+  assert.match(html, /\.identity \{ top: 55%; \}/);
+  assert.match(html, /width: clamp\(88px, 24vh, 112px\)/);
+});
+test("Studio accessibility labels are Swedish and describe the actual preview controls", () => {
+  for (const label of ["Liveförhandsvisning av projekt","Spelförhandsvisning i NyaNinja","NyaNinja-symbol","Ninjamask","Förhandsvisning av skärmbild","Ta bort skärmbild"]) {
+    assert.ok(html.includes(label), "missing Swedish accessible label: " + label);
+  }
+  assert.doesNotMatch(html, /aria-label="(?:Live project preview|NyaNinja emblem|Ninja mask|Remove screenshot)"/);
+});

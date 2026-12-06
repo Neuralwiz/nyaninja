@@ -762,4 +762,14 @@ button,a{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
   .agent-activity-list { max-height: 18dvh; }
   .run-progress { padding: 7px 9px; margin-bottom: 6px; }
   .run-progress-steps { margin-top: 7px; }
+  .identity { top: 55%; }
+  .ninja-emblem { width: clamp(88px, 24vh, 112px); }
+  .identity-name { margin-top: 8px; }
+}
+
+/* Keep the send action legible at narrow widths; never split its label across lines. */
+.send { width: auto; min-width: 70px; flex: 0 0 auto; white-space: nowrap; }
+@media (max-width: 420px) {
+  .send { min-width: 70px; padding-inline: 9px; letter-spacing: .03em; }
+  .prompt-row input { text-overflow: ellipsis; }
 }

@@ -83,6 +83,9 @@ try {
         operator: rect('#operator'),
         scene: rect('#gameRoom'),
         header: rect('#studioHeader'),
+        identity: rect('.identity'),
+        send: rect('.send'),
+        sendWhiteSpace: getComputedStyle(document.querySelector('.send')).whiteSpace,
         stylesheetLoaded: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css')),
         scriptLoaded: [...document.scripts].some(script => script.src.endsWith('/studio.js')),
         chatToggleVisible: Boolean(chatToggle && getComputedStyle(chatToggle).display !== 'none'),
@@ -95,6 +98,10 @@ try {
     assert.ok(metrics.bodyWidth <= viewport.width, viewport.name + ': body horizontal overflow');
     assert.ok(metrics.operator && metrics.operator.width <= viewport.width, viewport.name + ': Operator exceeds viewport');
     assert.ok(metrics.header && metrics.header.height <= viewport.height, viewport.name + ': header exceeds viewport');
+    assert.ok(metrics.identity && metrics.identity.y >= metrics.header.bottom + 4, viewport.name + ': identity overlaps the header');
+    assert.ok(metrics.send && metrics.send.height <= 42, viewport.name + ': send button is too tall');
+    assert.equal(metrics.sendWhiteSpace, 'nowrap', viewport.name + ': send label may wrap');
+    if (viewport.width <= 420) assert.ok(metrics.send.width >= 68, viewport.name + ': send button is too narrow');
     if (viewport.width > 700) {
       assert.ok(metrics.scene.width > 360, viewport.name + ': game canvas is too narrow');
       assert.ok(metrics.operator.width < viewport.width * 0.46, viewport.name + ': Operator consumes too much width');

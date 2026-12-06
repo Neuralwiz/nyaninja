@@ -10,14 +10,14 @@
 <main class="studio" id="studio">
 <section class="scene" id="gameRoom" aria-label="Spelarbetsyta">
   <div class="ambient-orbit orbit-one"></div><div class="ambient-orbit orbit-two"></div>
-  <div class="project-preview" id="projectPreview" aria-label="Live project preview">
-    <iframe id="projectPreviewFrame" title="NyaNinja game preview" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
-    <button type="button" class="preview-exit" id="closeProjectPreview">← STUDIO</button>
+  <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
+    <iframe id="projectPreviewFrame" title="Spelförhandsvisning i NyaNinja" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+    <button type="button" class="preview-exit" id="closeProjectPreview">← TILLBAKA</button>
     <div class="preview-state" id="previewState" data-tone="working">FÖRHANDSVISNING · LADDAR</div>
   </div>
   <div class="identity">
-    <div class="ninja-emblem" aria-label="NyaNinja emblem">
-      <svg viewBox="0 0 240 240" role="img" aria-label="Ninja mask">
+    <div class="ninja-emblem" aria-label="NyaNinja-symbol">
+      <svg viewBox="0 0 240 240" role="img" aria-label="Ninjamask">
         <defs>
           <linearGradient id="maskMetal" x1="35" y1="25" x2="205" y2="215" gradientUnits="userSpaceOnUse">
             <stop stop-color="#f0c7a8"/><stop offset=".48" stop-color="#d58a62"/><stop offset="1" stop-color="#754537"/>
@@ -75,7 +75,7 @@
     <li data-run-step="finish">Sammanfattar resultatet</li>
   </ol>
 </section>
-<div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false" aria-label="Konversation med NyaNinja"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Screenshot preview"><span id="attachmentName">SKÄRMBILD REDO</span><button type="button" id="removeAttachment" aria-label="Remove screenshot">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" type="text" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" placeholder="Beskriv vad du vill bygga, ändra eller undersöka…"><button class="cancel-run" id="cancelRun" type="button" hidden>Avbryt</button><button class="send" type="submit">Skicka ↗</button></form></div></div>
+<div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false" aria-label="Konversation med NyaNinja"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>PROJEKTHISTORIK</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">SKÄRMBILD REDO</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div><form class="prompt-row" id="commandForm"><span style="color:#ff895a;font-size:18px">✳</span><input id="commandInput" type="text" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" placeholder="Beskriv vad du vill skapa…"><button class="cancel-run" id="cancelRun" type="button" hidden>Avbryt</button><button class="send" type="submit">Skicka ↗</button></form></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
 <script src="./studio.js" defer></script>
