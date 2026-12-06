@@ -1602,6 +1602,8 @@ test('compiled artifact route validates its short-lived signature and serves onl
   assert.match(served.headers.get('content-security-policy'), /base-uri https:\/\/repair\.example/);
   const servedHtml = await served.text();
   assert.match(servedHtml, /built app/);
+  assert.match(servedHtml, /nyaninja\.preview\.ready/);
+  assert.match(servedHtml, /artifact: true/);
   assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/.*?/dist/assets/app\\.js'));
   assert.equal(lookedUp, executionNamespaceId);
 
