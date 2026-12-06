@@ -199,6 +199,7 @@ test('browser failure diagnostics carry exact artifact and workspace identity in
       workspaceRevision
     },
     workspaceFiles,
+    sandboxBoundary: { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } },
     browserObservations: {
       status: 'failed', artifactDigest,
       pageErrors: ['TypeError: render is not a function'],

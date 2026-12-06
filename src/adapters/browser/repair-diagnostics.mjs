@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 const digest = value => createHash('sha256').update(value).digest('hex');
 const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const bounded = value => Array.isArray(value) ? value.slice(0, 20).map(item =>
-  String(item ?? '').replace(/[\\u0000-\\u001f\\u007f]/g, ' ').slice(0, 300)) : [];
+  String(item ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 300)) : [];
 
 function classifyInspection(inspection, artifact, identity) {
   if (!inspection || typeof inspection !== 'object' ||
