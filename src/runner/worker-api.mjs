@@ -6,7 +6,7 @@ import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
-import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
+import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -196,7 +196,8 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
         params: { format: 'jpeg', quality: 72, fromSurface: true, captureBeyondViewport: false },
         sessionId: 'active'
       });
-      const data = captured?.result?.data;
+      // Browser Run returns the bare CDP result ({ data }); accept an enveloped shape too.
+      const data = captured?.data ?? captured?.result?.data;
       if (typeof data === 'string' && data.length <= 3000000 && /^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
         screenshot = { type: 'browser_screenshot', mediaType: 'image/jpeg', data };
       }
@@ -217,7 +218,7 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
   }
   const pageErrors = Array.isArray(inspection.pageErrors) ? inspection.pageErrors.slice(0, 20) : [];
   const consoleErrors = Array.isArray(inspection.consoleErrors) ? inspection.consoleErrors.slice(0, 20) : [];
-  const resourceErrors = Array.isArray(inspection.resourceErrors) ? inspection.resourceErrors.slice(0, 20) : [];
+  const resourceErrors = Array.isArray(inspection.resourceErrors) ? inspection.resourceErrors.filter(isProjectResourceError).slice(0, 20) : [];
   const screenshot = result.result.screenshot;
   const screenshotCaptured = screenshot?.type === 'browser_screenshot' &&
     ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
@@ -3747,7 +3748,8 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
   if (!result?.file || !result.bytes) return response(404, { ok: false, error: 'BUILD_ARTIFACT_NOT_FOUND' });
   const headers = {
     'content-type': result.file.mediaType || 'application/octet-stream',
-    'cache-control': 'private, no-store',
+    // no-transform keeps Cloudflare from injecting its analytics beacon into the artifact.
+    'cache-control': 'private, no-store, no-transform',
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer'
   };
@@ -3857,7 +3859,7 @@ async function serveProjectPreview(projectId, request, env) {
     status: 200,
     headers: {
       'content-type': 'text/html; charset=utf-8',
-      'cache-control': 'no-store, no-cache, must-revalidate',
+      'cache-control': 'no-store, no-cache, must-revalidate, no-transform',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
       'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self'"

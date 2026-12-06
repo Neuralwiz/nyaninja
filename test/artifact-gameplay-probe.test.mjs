@@ -57,3 +57,13 @@ test('gameplay probe can click the real restart control and inspect intermediate
   assert.equal(observed.status,'passed');
   assert.equal(observed.gameplayContract.passed,4);
 });
+
+test('gameplay probe program compiles and reads bare Browser Run CDP results', async () => {
+  const { buildArtifactGameplayProbeCode, isProjectResourceError } = await import('../src/adapters/game/artifact-gameplay-probe.mjs');
+  const code = buildArtifactGameplayProbeCode('https://nyaninja.example/v1/projects/p/artifacts/a/t/dist/index.html',
+    [{ type: 'press', key: 'ArrowRight' }, { type: 'click', target: 'restart' }]);
+  assert.doesNotThrow(() => new Function('browser', 'return (' + code + ')'), 'generated program must be valid JavaScript');
+  assert.match(code, /response\?\.data \?\? response\?\.result\?\.data/);
+  assert.equal(isProjectResourceError('https://static.cloudflareinsights.com/beacon.min.js/v8c'), false);
+  assert.equal(isProjectResourceError('https://nyaninja.example/v1/projects/p/artifacts/a/t/dist/sprite.png'), true);
+});

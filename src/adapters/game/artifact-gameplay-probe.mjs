@@ -24,6 +24,14 @@ export const GAMEPLAY_KEYS = Object.freeze({
   Digit4: { key: "4", code: "Digit4", virtualKeyCode: 52 }
 });
 const SHA256 = /^[a-f0-9]{64}$/;
+// Resources the hosting platform injects (Cloudflare Web Analytics) are not the project's failures.
+const PLATFORM_INJECTED = /^https:\/\/static\.cloudflareinsights\.com\//i;
+export const isProjectResourceError = value => !PLATFORM_INJECTED.test(String(value ?? ''));
+// Built with JSON.stringify so the nested quotes can never break the generated program.
+const RESTART_EXPRESSION = "(() => { const visible = el => el instanceof HTMLButtonElement && !el.disabled && el.getClientRects().length > 0;" +
+  " const button = [...document.querySelectorAll('[data-action=\"restart\"], #restart, #restartButton, #restart-button')].find(visible) ||" +
+  " [...document.querySelectorAll('button')].find(el => visible(el) && /restart|starta om|börja om|spela igen|omstart|play again|try again/i.test(el.textContent || ''));" +
+  " if (!button) return { clicked: false }; button.click(); return { clicked: true }; })()";
 
 export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
   let target;
@@ -85,17 +93,17 @@ export function buildArtifactGameplayProbeCode(artifactUrl, steps) {
     "const waitForArtifactReady = async () => { const deadline = Date.now() + 12000; let lastError; while (Date.now() < deadline) { try { const snapshot = await inspect(); const current = new URL(snapshot.url); if (current.origin === " + JSON.stringify(new URL(target).origin) + " && current.pathname === " + JSON.stringify(new URL(target).pathname) + " && ['interactive', 'complete'].includes(snapshot.readyState)) return snapshot; } catch (error) { lastError = error; } await delay(150); } throw new Error(lastError ? 'GAMEPLAY_PROBE_DOCUMENT_NOT_READY' : 'GAMEPLAY_PROBE_ARTIFACT_NAVIGATION_TIMEOUT'); };",
     "const assertArtifactLocation = snapshot => { const current = new URL(snapshot.url); if (current.origin !== " + JSON.stringify(new URL(target).origin) + " || current.pathname !== " + JSON.stringify(new URL(target).pathname) + ") throw new Error('GAMEPLAY_PROBE_ARTIFACT_ORIGIN_MISMATCH'); };",
     "const inspect = async () => { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(inspectExpression) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (typeof value !== \"string\") throw new Error(\"GAMEPLAY_PROBE_INSPECTION_UNAVAILABLE\"); try { return JSON.parse(value); } catch { throw new Error(\"GAMEPLAY_PROBE_INSPECTION_INVALID\"); } };",
-    "const screenshot = async () => { const response = await call(\"Page.captureScreenshot\", { format: \"jpeg\", quality: 48, fromSurface: true, captureBeyondViewport: false }); const data = response?.result?.data; if (typeof data !== \"string\" || data.length > 1200000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null; return { type: \"browser_screenshot\", mediaType: \"image/jpeg\", data }; };",
+    "const screenshot = async () => { const response = await call(\"Page.captureScreenshot\", { format: \"jpeg\", quality: 48, fromSurface: true, captureBeyondViewport: false }); const data = response?.data ?? response?.result?.data; if (typeof data !== \"string\" || data.length > 1200000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null; return { type: \"browser_screenshot\", mediaType: \"image/jpeg\", data }; };",
     "const actions = " + JSON.stringify(actions) + "; const initialInspection = await waitForArtifactReady(); assertArtifactLocation(initialInspection); const initialScreenshot = await screenshot(); const actionTrace = [], stateTrace = [];",
     "for (let index = 0; index < actions.length; index++) { const action = actions[index]; const beforeAction = await inspect(); assertArtifactLocation(beforeAction); if (action.type === \"wait\") { await delay(action.durationMs); const observed = await inspect(); assertArtifactLocation(observed); stateTrace.push({ index, gameplayState: observed.gameplayState }); actionTrace.push({ index, type: \"wait\", durationMs: action.durationMs, executed: true }); continue; }",
-    "if (action.type === \"click\") { const response = await call(\"Runtime.evaluate\", { expression: \"(() => { const button = document.querySelector('[data-action=\\\\\"restart\\\\\"], #restart, #restartButton'); if (!(button instanceof HTMLButtonElement) || button.disabled) return { clicked: false }; button.click(); return { clicked: true }; })()\", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (value?.clicked !== true) throw new Error(\"GAMEPLAY_PROBE_RESTART_CONTROL_NOT_FOUND\"); await delay(120); const observed = await inspect(); assertArtifactLocation(observed); stateTrace.push({ index, gameplayState: observed.gameplayState }); actionTrace.push({ index, type: \"click\", target: \"restart\", executed: true }); continue; }",
+    "if (action.type === \"click\") { const response = await call(\"Runtime.evaluate\", { expression: " + JSON.stringify(RESTART_EXPRESSION) + ", returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (value?.clicked !== true) throw new Error(\"GAMEPLAY_PROBE_RESTART_CONTROL_NOT_FOUND\"); await delay(120); const observed = await inspect(); assertArtifactLocation(observed); stateTrace.push({ index, gameplayState: observed.gameplayState }); actionTrace.push({ index, type: \"click\", target: \"restart\", executed: true }); continue; }",
     "const key = action.key === \"Space\" ? \" \" : action.key;",
     "await call(\"Input.dispatchKeyEvent\", { type: \"keyDown\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); try { await delay(action.durationMs); } finally { await call(\"Input.dispatchKeyEvent\", { type: \"keyUp\", key, code: action.code, windowsVirtualKeyCode: action.virtualKeyCode }); } await delay(120);",
     "const observed = await inspect(); assertArtifactLocation(observed); stateTrace.push({ index, gameplayState: observed.gameplayState }); actionTrace.push({ index, type: \"press\", key: action.key, durationMs: action.durationMs, executed: true }); }",
     "const finalInspection = await inspect(); assertArtifactLocation(finalInspection); const finalScreenshot = await screenshot();",
     "return { type: \"artifact_gameplay_probe\", initialInspection, finalInspection, actionTrace, stateTrace, initialScreenshot, finalScreenshot };",
     "}"
-  ].join("\\n");
+  ].join("\n");
 }
 export function summarizeArtifactGameplayProbe(result, artifactDigest, inspectedAt = Date.now(), mechanics = null) {
   const validDigest = SHA256.test(artifactDigest ?? "");
@@ -110,7 +118,7 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const initialScreenshotSha256 = screenshotDigest(raw.initialScreenshot);
   const finalScreenshotSha256 = screenshotDigest(raw.finalScreenshot);
   const initial = raw.initialInspection, final = raw.finalInspection;
-  const errors = [...new Set([...(Array.isArray(initial.pageErrors) ? initial.pageErrors : []), ...(Array.isArray(initial.consoleErrors) ? initial.consoleErrors : []), ...(Array.isArray(initial.resourceErrors) ? initial.resourceErrors : []), ...(Array.isArray(initial.failedImages) ? initial.failedImages : []), ...(Array.isArray(final.pageErrors) ? final.pageErrors : []), ...(Array.isArray(final.consoleErrors) ? final.consoleErrors : []), ...(Array.isArray(final.resourceErrors) ? final.resourceErrors : []), ...(Array.isArray(final.failedImages) ? final.failedImages : [])])].slice(0, 30);
+  const errors = [...new Set([...(Array.isArray(initial.pageErrors) ? initial.pageErrors : []), ...(Array.isArray(initial.consoleErrors) ? initial.consoleErrors : []), ...(Array.isArray(initial.resourceErrors) ? initial.resourceErrors.filter(isProjectResourceError) : []), ...(Array.isArray(initial.failedImages) ? initial.failedImages : []), ...(Array.isArray(final.pageErrors) ? final.pageErrors : []), ...(Array.isArray(final.consoleErrors) ? final.consoleErrors : []), ...(Array.isArray(final.resourceErrors) ? final.resourceErrors.filter(isProjectResourceError) : []), ...(Array.isArray(final.failedImages) ? final.failedImages : [])])].slice(0, 30);
   const actionsExecuted = raw.actionTrace.filter(action => action?.executed === true).length;
   const inputsExecuted = raw.actionTrace.filter(action => action?.type === "press" && action?.executed === true).length;
   const evidenceComplete = inputsExecuted > 0 && Boolean(initialScreenshotSha256 && finalScreenshotSha256);
