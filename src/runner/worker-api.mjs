@@ -1,3 +1,4 @@
+import { screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
@@ -2256,13 +2257,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             ? 'Structured repair evidence is attached. If the integrated RepairAgent did not produce a reviewable candidate, inspect the exact current source and continue the bounded chat repair path through existing workspace tools. Do not claim repair until new build and Browser Run evidence support it.\\n'
             : '';
         const text = repairGuidance + JSON.stringify(modelOutput).slice(0, 12_000);
-        if (screenshot?.type === 'browser_screenshot' &&
-            ['image/jpeg', 'image/png', 'image/webp'].includes(screenshot.mediaType) &&
-            typeof screenshot.data === 'string' && screenshot.data.length <= 3_000_000 &&
-            /^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) {
+        const screenshotUrl = screenshotDataUrl(screenshot);
+        if (screenshotUrl) {
           return [
             { type: 'input_text', text: 'NyaNinja automatically opened the exact compiled build artifact in Browser Run. Inspect this screenshot and the attached DOM/runtime diagnostics, then use concrete failures for the next edit iteration. This is not gameplay proof.\\n' + text },
-            { type: 'input_image', image_url: 'data:' + screenshot.mediaType + ';base64,' + screenshot.data }
+            { type: 'input_image', image_url: screenshotUrl }
           ];
         }
         return [{ type: 'input_text', text }];
@@ -2364,10 +2363,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       toModelOutput: ({ output }) => {
         const images = [["Initial frame before input", output?.initialScreenshot], ["Final frame after input sequence", output?.finalScreenshot]]
-          .filter(([, shot]) => shot?.type === "browser_screenshot" && shot.mediaType === "image/jpeg" && typeof shot.data === "string" && shot.data.length > 0 && shot.data.length <= 2400000);
+          .map(([label, shot]) => [label, screenshotDataUrl(shot, 2_400_000)]).filter(([, url]) => url);
         const { initialScreenshot: _initial, finalScreenshot: _final, ...summary } = output ?? {};
         const content = [{ type: "input_text", text: "This is a bounded real-browser gameplay observation, not a pass/fail gameplay proof. Compare the before/after frames against the requested mechanic and the source-derived controls.\n" + JSON.stringify(summary).slice(0, 9000) }];
-        for (const [label, shot] of images) { content.push({ type: "input_text", text: label }); content.push({ type: "input_image", image_url: "data:image/jpeg;base64," + shot.data }); }
+        for (const [label, shot] of images) { content.push({ type: "input_text", text: label }); content.push({ type: "input_image", image_url: shot }); }
         return content;
       },
       toReceiptOutput: ({ output }) => {
@@ -3604,7 +3603,8 @@ async function handleXaiChat(request, env) {
                 const done = { error: 'misslyckades', warning: 'gav inte avsett resultat', success: neuter ? 'klart' : 'klar' }[tone];
                 const reason = [event.output?.reason, event.output?.verification?.reason, event.output?.error]
                   .find(value => typeof value === 'string' && /^[A-Z0-9_:-]{2,120}$/.test(value)) ?? null;
-                send('status', { phase: 'tool_complete', tone, label: subject + ' ' + done, ...(reason && tone !== 'success' ? { reason } : {}) });
+                const screenshotIssues = Array.isArray(event.output?.screenshotIssues) ? event.output.screenshotIssues.slice(0, 2).map(String) : [];
+                send('status', { phase: 'tool_complete', tone, label: subject + ' ' + done, ...(reason && tone !== 'success' ? { reason } : {}), ...(screenshotIssues.length ? { screenshotIssues } : {}) });
               }
               const screenshot = toolOutputScreenshot(event.name, event.output);
               if (screenshot) {

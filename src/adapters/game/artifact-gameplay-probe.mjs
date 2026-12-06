@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { Buffer } from "node:buffer";
+import { screenshotIssue } from "../../core/screenshot-image.mjs";
 import { verifyGameplayContract } from '../../core/gameplay-contract.mjs';
 
 export const GAMEPLAY_KEYS = Object.freeze({
@@ -112,7 +114,7 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
     return { schema: "nyaninja/artifact-gameplay-observation/v1", status: "not_run", verification: "not_run", artifactDigest: validDigest ? artifactDigest : null, reason: result?.error ? String(result.error).slice(0, 180) : "GAMEPLAY_PROBE_EVIDENCE_UNAVAILABLE", inspectedAt };
   }
   const screenshotDigest = screenshot => {
-    if (screenshot?.type !== "browser_screenshot" || screenshot.mediaType !== "image/jpeg" || typeof screenshot.data !== "string" || screenshot.data.length > 1200000 || !/^[A-Za-z0-9+/]*={0,2}$/.test(screenshot.data)) return null;
+    if (screenshot?.mediaType !== "image/jpeg" || screenshotIssue(screenshot, 1200000)) return null;
     return createHash("sha256").update(Buffer.from(screenshot.data, "base64")).digest("hex");
   };
   const initialScreenshotSha256 = screenshotDigest(raw.initialScreenshot);
@@ -142,6 +144,7 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
     final: { title: String(final.title ?? "").slice(0, 180), canvasCount: Number.isSafeInteger(final.canvasCount) ? final.canvasCount : 0, canvases: Array.isArray(final.canvases) ? final.canvases.slice(0, 8) : [], bodyText: String(final.bodyText ?? "").slice(0, 1200), screenshotSha256: finalScreenshotSha256 },
     actionTrace: raw.actionTrace.slice(0, 20), actionsExecuted, inputsExecuted,
     visualFrameChanged: Boolean(initialScreenshotSha256 && finalScreenshotSha256 && initialScreenshotSha256 !== finalScreenshotSha256),
-    screenshotCaptured: Boolean(initialScreenshotSha256 && finalScreenshotSha256), errors
+    screenshotCaptured: Boolean(initialScreenshotSha256 && finalScreenshotSha256),
+    screenshotIssues: [["initial", raw.initialScreenshot], ["final", raw.finalScreenshot]].map(([label, shot]) => { const issue = screenshotIssue(shot, 1200000); return issue ? label + ":" + issue : null; }).filter(Boolean), errors
   };
 }

@@ -1616,7 +1616,7 @@ test('gameplay probe generates only bounded allowlisted keyboard actions against
 
 test('gameplay observation remains observed, never passed, and binds before/after screenshots to the artifact', () => {
   const artifactDigest = 'c'.repeat(64);
-  const screenshot = data => ({ type: 'browser_screenshot', mediaType: 'image/jpeg', data: Buffer.from(data).toString('base64') });
+  const screenshot = data => ({ type: 'browser_screenshot', mediaType: 'image/jpeg', data: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from(data.padEnd(96, '.'))]).toString('base64') });
   const result = summarizeArtifactGameplayProbe({
     status: 'completed',
     result: {

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 
 const digest='a'.repeat(64);
-const shot={type:'browser_screenshot',mediaType:'image/jpeg',data:'aGVsbG8='};
+const shot={type:'browser_screenshot',mediaType:'image/jpeg',data:Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.alloc(96,7)]).toString('base64')};
 const before={title:'Game',canvasCount:1,bodyText:'',pageErrors:[],consoleErrors:[],resourceErrors:[],failedImages:[],
   gameplayState:{player:{x:0,y:0},combat:{attacks:0},collisions:{count:0},progression:{xp:0}}};
 const after={...before,gameplayState:{player:{x:2,y:0},combat:{attacks:1},collisions:{count:1},progression:{xp:10}}};
