@@ -361,6 +361,10 @@ test('bubblewrap accepts only registered diagnostic operations with their fixed 
       ...input,
       diagnostic: { schema: 'nyaninja/trusted-diagnostic-execution/v1', operationId: 'repeat_boundary_probe', budgetMs: 60000 }
     }), /REPAIR_SANDBOX_DIAGNOSTIC_OPERATION_DENIED/);
+    await assert.rejects(executor.evaluate({
+      ...input,
+      diagnostic: { schema: 'nyaninja/trusted-diagnostic-execution/v1', operationId: 'repeat_boundary_probe', budgetMs: 30000 }
+    }), /REPAIR_SANDBOX_PREFLIGHT_FAILED/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
