@@ -301,8 +301,10 @@ export async function executeRepairDiagnostic({
   const observation = {
     source: 'trusted_repair_diagnostic',
     kind,
-    status: 'passed',
+    // Execution completion is not a passing product test; keep the observation non-green.
+    status: 'unknown',
     code: 'DIAGNOSTIC_' + outcome.toUpperCase(),
+    executionStatus: 'completed',
     summary: 'Trusted diagnostic completed: ' + outcome,
     artifactDigest: boundIdentity.artifactDigest,
     sourceCommitSha: boundIdentity.sourceCommitSha,
