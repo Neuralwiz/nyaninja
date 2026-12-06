@@ -56,7 +56,7 @@ test('CI installs runtime dependencies before validating the Cloudflare Worker b
 
 
 test('primary chat stream renders a browser handoff instead of silently dropping it', async () => {
-  const html = await read('../demo/studio/index.html');
+  const html = await read('../demo/studio/studio.js');
   const submitHandler = html.slice(html.indexOf('$("#commandForm").addEventListener("submit"'));
   const firstStream = submitHandler.slice(0, submitHandler.indexOf('}catch(error)'));
   assert.match(firstStream, /onHandoff:payload=>renderBrowserHandoff\(assistant,payload\)/);
@@ -90,7 +90,7 @@ test('terminal and project workspace share a content-addressed sync bridge', asy
 
 test('powerful execution sessions are scoped by a client-held project capability', async () => {
   const api = await read('../src/runner/worker-api.mjs');
-  const html = await read('../demo/studio/index.html');
+  const html = await read('../demo/studio/studio.js');
   assert.match(api, /x-nyaninja-project-key/);
   assert.match(api, /executionNamespaceId/);
   assert.match(api, /requestedProjectId && typeof executionKey === 'string'/);
@@ -118,7 +118,7 @@ test('Linux computer image includes the runtimes and development utilities NyaNi
 
 test('browser screenshots are routed to Grok vision and rendered in the chat stream', async () => {
  const api=await read('../src/runner/worker-api.mjs');
- const ui=await read('../demo/studio/index.html');
+ const ui=await read('../demo/studio/studio.js');
  const loop=await read('../src/core/agent-loop.mjs');
  assert.match(api,/toModelOutput: \(\{ output \}\) =>/);
  assert.match(api,/type: 'input_image'/);
@@ -218,7 +218,7 @@ test('terminal export rejects paths blocked by the shared write policy before sy
 
 test('terminal stdout and stderr are returned to the owner as safe live chat output', async () => {
   const api = await read('../src/runner/worker-api.mjs');
-  const ui = await read('../demo/studio/index.html');
+  const ui = await read('../demo/studio/studio.js');
   assert.match(api, /type: 'execution\.terminal_output'/);
   assert.match(api, /send\('terminal_output'/);
   assert.match(api, /stdout: String\(event\.stdout/);
