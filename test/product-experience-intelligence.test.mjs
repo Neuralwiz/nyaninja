@@ -51,3 +51,24 @@ test('product experience intelligence rejects unsafe limits and reports bounded 
   });
   assert.equal(partial.status, 'partial');
 });
+
+
+test('product experience intelligence inspects JSX and TSX product surfaces and does not mistake placeholders for labels', async () => {
+  const sources = [
+    file('src/pages/home.tsx', '<main><h1>Welcome</h1><form><label htmlFor="email">Email</label><input id="email" /><input placeholder="Search" /></form><button>Continue</button></main>'),
+    file('src/components/card.jsx', '<article><h2>Card</h2><img src="/card.webp" alt="Card" /></article>')
+  ];
+  const result = await inspectProductExperience({
+    files: sources,
+    readFile: async ({ path }) => {
+      const item = sources.find(entry => entry.path === path);
+      return { content: item.content, sha256: item.sha256, nextOffset: null };
+    }
+  });
+  assert.equal(result.status, 'inspected');
+  assert.ok(result.productSurface.pageCandidates.some(page => page.path === 'src/pages/home.tsx'));
+  assert.equal(result.signals.primaryHeadings, 1);
+  assert.equal(result.signals.forms, 1);
+  assert.equal(result.signals.imagesWithAlt, 1);
+  assert.equal(result.signals.controlsWithoutAccessibleName, 1);
+});
