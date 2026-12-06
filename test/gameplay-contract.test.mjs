@@ -81,3 +81,29 @@ test('restart stays not_run when no resettable gameplay telemetry is exposed',()
   assert.equal(result.status,'not_run');
   assert.equal(result.checks[0].reason,'GAMEPLAY_RESTART_RESET_TELEMETRY_UNAVAILABLE');
 });
+
+
+test('restart proof uses pre-click gameplay and the immediate post-click reset, not later gameplay ticks',()=>{
+  const before={game:{restartCount:0},score:{value:0},player:{x:0,y:0}};
+  const during={game:{restartCount:0},score:{value:2},player:{x:2,y:0}};
+  const immediatelyAfterRestart={game:{restartCount:1},score:{value:0},player:{x:0,y:0}};
+  const laterTick={game:{restartCount:1},score:{value:0},player:{x:1,y:0}};
+  const result=verifyGameplayContract({
+    before,after:laterTick,restartAfter:immediatelyAfterRestart,snapshots:[during],
+    mechanics:['restart'],artifactDigest:digest
+  });
+  assert.equal(result.status,'passed');
+  assert.equal(result.checks[0].evidence.resetSignal,'score.value');
+});
+
+test('post-restart gameplay cannot be reused as evidence that the game changed before restart',()=>{
+  const before={game:{restartCount:0},score:{value:0},player:{x:0,y:0}};
+  const immediatelyAfterRestart={game:{restartCount:1},score:{value:0},player:{x:0,y:0}};
+  const laterTick={game:{restartCount:1},score:{value:0},player:{x:1,y:0}};
+  const result=verifyGameplayContract({
+    before,after:laterTick,restartAfter:immediatelyAfterRestart,snapshots:[],
+    mechanics:['restart'],artifactDigest:digest
+  });
+  assert.equal(result.status,'failed');
+  assert.equal(result.checks[0].reason,'GAMEPLAY_RESTART_STATE_NOT_RESET');
+});
