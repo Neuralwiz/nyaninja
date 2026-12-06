@@ -918,9 +918,14 @@ export function isQuickArcadeRequest(message = '') {
 export function shouldOfferGameAssetTools(apiKey) {
   return typeof apiKey === 'string' && apiKey.trim().length > 0;
 }
-/** Simple arcade games need little deliberation; the model's default (high) effort costs minutes. */
+function isGameTaskRequest(message = '') {
+  return /\\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\\s*defen[cs]e|spel(?:et|en|ar|a)?|plattformsspel|action\\s*rpg)\\b/i.test(String(message));
+}
+/** Keep simple arcade work fast and substantial game work deliberate without the default high-effort delay. */
 export function chatReasoningEffort({ message = '' } = {}) {
-  return isQuickArcadeRequest(message) ? 'low' : null;
+  if (isQuickArcadeRequest(message)) return 'low';
+  if (isGameTaskRequest(message)) return 'medium';
+  return null;
 }
 export function chatAgentPolicy({ message = '' } = {}) {
   const quickArcade = isQuickArcadeRequest(message);
