@@ -155,6 +155,8 @@ if (viewportWidth > 700) {
 // 1. A research run: one quiet live line, real steps only, plumbing filtered, header says one thing.
 await send('Hur hög är Mount Everest? Kolla två källor.');
 await page.waitForFunction(() => /sv\.wikipedia\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
+// The draft is rendered once per animation frame; wait for that frame instead of racing it.
+await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body strong'), null, { timeout: 10000 });
 const mid = await page.evaluate(() => {
   const turn = document.querySelector('.chat-message.assistant .turn-work');
   return { label: turn.querySelector('.turn-label').textContent, meta: turn.querySelector('.turn-meta').textContent, state: turn.dataset.state,
