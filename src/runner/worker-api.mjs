@@ -4387,7 +4387,7 @@ async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
   }
   const filePath = pathParts.join('/');
   if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: previewCorsHeaders(request) });
-  const content = await readCompleteWorkspaceText(project, filePath);
+  let content = await readCompleteWorkspaceText(project, filePath);
   if (content == null) {
     const assetPath = filePath.startsWith('assets/') ? 'public/' + filePath : filePath;
     if (!assetPath.startsWith('public/assets/')) return response(404, { ok: false, error: 'PROJECT_PREVIEW_FILE_NOT_FOUND' });
@@ -4409,6 +4409,16 @@ async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
   const extension = filePath.split('.').pop()?.toLowerCase() ?? 'txt';
   const contentType = PREVIEW_MIME[extension] ?? 'application/octet-stream';
   if (contentType === 'application/octet-stream') return response(415, { ok: false, error: 'PROJECT_PREVIEW_FILE_TYPE_UNSUPPORTED' });
+  const previewFileBase = '/v1/projects/' + encodeURIComponent(projectId) +
+    '/preview-file/' + capabilityToken + '/';
+  if (contentType === 'text/css') {
+    content = content
+      .replace(/url\((\s*["']?)\/(?!\/)/gi, (_match, prefix) => 'url(' + prefix + previewFileBase)
+      .replace(/(@import\s+["'])\/(?!\/)/gi, (_match, prefix) => prefix + previewFileBase);
+  } else if (contentType === 'text/html') {
+    content = content.replace(/((?:src|href|poster)\s*=\s*["'])\/(?!\/)/gi,
+      (_match, prefix) => prefix + previewFileBase);
+  }
   return new Response(content, {
     status: 200,
     headers: {
@@ -4515,8 +4525,11 @@ async function serveProjectPreview(projectId, request, env) {
   try { html = await readCompleteWorkspaceText(project, 'index.html'); }
   catch (error) { return errorResponse(error); }
   if (html == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_NOT_FOUND' });
+  html = html.replace(/((?:src|href|poster)\s*=\s*["'])\/(?!\/)/gi,
+    (_match, prefix) => prefix + previewFileBase);
   const baseTag = '<base href="' + previewFileBase + '">';
-  if (/<head(?:\\s[^>]*)?>/i.test(html)) html = html.replace(/<head(?:\\s[^>]*)?>/i, match => match + baseTag);
+  if (/<base\b/i.test(html)) html = html.replace(/<base\b[^>]*>/i, baseTag);
+  else if (/<head(?:\s[^>]*)?>/i.test(html)) html = html.replace(/<head(?:\s[^>]*)?>/i, match => match + baseTag);
   else html = baseTag + html;
   const bridge = `<script>
 (() => {
