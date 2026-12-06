@@ -22,13 +22,13 @@ function fixture(files) {
 test('detects a Frankstudio-style slot architecture and keeps math claims unverified', async () => {
   const files = {
     'package.json': '{"name":"frankstudio-game","scripts":{"build":"vite build"}}',
-    'Aurelion/src/math/engine.ts': \`
+    'Aurelion/src/math/engine.ts': `
       export const REELS = 6;
       export const ROWS = 5;
       export const MATH_PROFILE = { id: 'AURELION-96', targetRtp: 0.96, rtpBandLow: 0.94, rtpBandHigh: 0.98, maxWinX: 10000 };
       export function evaluate(grid) { return grid; }
       export function fillGrid(opts, rng) { return rng(); }
-    \`,
+    `,
     'Aurelion/src/math/round.ts': 'export function playPaidSpin(bet, opts, rng) { return tumbleCycle(fillGrid(opts, rng), bet, 1, opts, rng); }',
     'Aurelion/src/math/rng.ts': 'export function mulberry32(seed) { return () => seed / 4294967296; }',
     'Aurelion/scripts/print-rtp.ts': 'for (let i=0; i<spins; i++) playPaidSpin(1, {}, rng);',
