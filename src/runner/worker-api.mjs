@@ -2126,7 +2126,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       verification: evaluator.verification, testFileCount: evaluator.testFiles.length,
       workspaceRevision: snapshot.revision, artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null, inspectPaths });
     try {
-      const browserDiagnosticAdapter = activeGameArtifact &&
+      const hasReproducibleBrowserFailure = repairContext.diagnostics.some(item =>
+        item.source === 'browser' && item.status === 'failed'
+      );
+      const browserDiagnosticAdapter = hasReproducibleBrowserFailure && activeGameArtifact &&
         activeGameArtifact.artifactDigest === repairContext.artifactDigest &&
         activeGameArtifact.workspaceRevision === snapshot.revision
         ? createBrowserRepairDiagnosticAdapter({

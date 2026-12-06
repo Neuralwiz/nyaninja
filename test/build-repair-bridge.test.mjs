@@ -188,3 +188,27 @@ test('asset and gameplay verification failures enter the same bounded repair dec
   assert.equal(decideRepairAction(unbound).reason,'GAMEPLAY_ARTIFACT_IDENTITY_UNVERIFIED');
 });
 
+
+
+test('browser failure diagnostics carry exact artifact and workspace identity into the repair evidence graph', () => {
+  const artifactDigest = 'd'.repeat(64);
+  const workspaceRevision = 42;
+  const context = createBuildRepairContext({
+    buildResult: {
+      status: 'commands_passed', workspaceIntegrityStatus: 'verified',
+      workspaceRevision
+    },
+    workspaceFiles,
+    browserObservations: {
+      status: 'failed', artifactDigest,
+      pageErrors: ['TypeError: render is not a function'],
+      consoleErrors: [], resourceErrors: [], failedImages: []
+    }
+  });
+  const browser = context.diagnostics.find(item => item.source === 'browser');
+  assert.equal(browser.status, 'failed');
+  assert.equal(browser.artifactDigest, artifactDigest);
+  assert.equal(browser.workspaceRevision, workspaceRevision);
+  assert.equal(context.artifactDigest, artifactDigest);
+  assert.equal(decideRepairAction(context).action, 'chat_agent_repair');
+});
