@@ -709,8 +709,9 @@ export function isQuickArcadeRequest(message = '') {
   return /\b(?:snake|pong|breakout|tetris|flappy\s*bird|pac[- ]?man)\b/i.test(String(message)) &&
     /(?<![\p{L}])(?:create|make|build|generate|skapa|bygg|gör|programmera)(?![\p{L}])/iu.test(String(message));
 }
-export function wantsGameArt(message = '') {
-  return /(?<![\p{L}])(?:bild(?:er|en)?|grafik|sprites?|illustration(?:er)?|image(?:s|ry)?|artwork|pixel ?art|assets?|tecknad|ritad)(?![\p{L}])/iu.test(String(message));
+/** Paid asset tools are available whenever the provider is configured; the Operator decides whether art is actually needed. */
+export function shouldOfferGameAssetTools(apiKey) {
+  return typeof apiKey === 'string' && apiKey.trim().length > 0;
 }
 /** Simple arcade games need little deliberation; the model's default (high) effort costs minutes. */
 export function chatReasoningEffort({ message = '' } = {}) {
@@ -2612,8 +2613,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       });
       // Paid image generation is offered for simple arcade games only when the user asks for art.
-      const imageToolsOffered = typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() &&
-        (!isQuickArcadeRequest(body.message) || wantsGameArt(body.message));
+      // Do not make the user explicitly request art: the Operator selects paid assets
+      // when the game brief needs them, under the existing durable project budget.
+      const imageToolsOffered = shouldOfferGameAssetTools(env.XAI_API_KEY);
       if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_generate',
