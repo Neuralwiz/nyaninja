@@ -45,6 +45,33 @@ const JOB_ID = /^[a-f0-9]{32}$/;
 const MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES = 8 * 1024 * 1024;
 const MAX_PROJECT_BINARY_ASSET_IMPORT_FILES = 100;
 
+function createVerifiedRunnerRuntimeProfile(result) {
+  if (result?.success !== true || result.exitCode !== 0 || result.workspaceExportComplete !== true) {
+    throw new Error('BUILD_RUNTIME_PROBE_INCONCLUSIVE');
+  }
+  const lines = String(result.stdout ?? '').trim().split(/\\r?\\n/);
+  if (lines.length !== 4) throw new Error('BUILD_RUNTIME_PROBE_OUTPUT_INVALID');
+  const [nodeVersion, npmVersion, pythonVersion, gitVersion] = lines;
+  if (!/^v?\\d+\\.\\d+\\.\\d+$/.test(nodeVersion) ||
+      !/^\\d+\\.\\d+\\.\\d+$/.test(npmVersion) ||
+      !/^Python \\d+\\.\\d+/.test(pythonVersion) ||
+      !/^git version \\d+\\.\\d+/.test(gitVersion)) {
+    throw new Error('BUILD_RUNTIME_PROBE_OUTPUT_INVALID');
+  }
+  const body = {
+    schema: 'nyaninja/runtime-capability-profile/v1',
+    status: 'verified',
+    source: 'isolated_execution_container',
+    tools: {
+      node: { status: 'available', version: nodeVersion.replace(/^v/, '') },
+      npm: { status: 'available', version: npmVersion },
+      python3: { status: 'available', version: pythonVersion.replace(/^Python /, '') },
+      git: { status: 'available', version: gitVersion.replace(/^git version /, '') }
+    }
+  };
+  return { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
+}
+
 
 export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId) {
   if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
@@ -2402,11 +2429,21 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
+        emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
+        const runtimeProbeResult = await executionAgent.executeTerminal({
+          command: 'node --version && npm --version && python3 --version && git --version',
+          cwd: '/workspace',
+          timeoutSeconds: 30
+        }, snapshot, binaryAssets);
+        const runtimeProfile = createVerifiedRunnerRuntimeProfile(runtimeProbeResult);
+        emit({ type: 'build.runtime_probe_completed', revision: snapshot.revision,
+          profileDigest: runtimeProfile.digest, tools: runtimeProfile.tools });
         let result;
         try {
           result = await runNinjaBuildPlan({
             files: snapshot.files,
             includeTests,
+            runtimeProfile,
             workspaceRevision: snapshot.revision,
             emit,
             executeCommand: async ({ command }) => executionAgent.executeTerminal({
