@@ -140,7 +140,7 @@ test('build execution binds each stage to the same snapshot and never overstates
     scripts: { build: 'vite build', test: 'node --test' }
   });
   const snapshotFiles = project.map((file, index) => ({
-    ...file, sha256: String(index + 1).repeat(64)
+    ...file, sha256: createHash('sha256').update(file.content).digest('hex')
   }));
   const executed = [];
   const result = await runNinjaBuildPlan({
@@ -170,7 +170,7 @@ test('build execution installs dependencies before build and stops when install 
     scripts: { build: 'vite build' }
   });
   const snapshotFiles = project.map((file, index) => ({
-    ...file, sha256: String(index + 1).repeat(64)
+    ...file, sha256: createHash('sha256').update(file.content).digest('hex')
   }));
   const executed = [];
   const result = await runNinjaBuildPlan({
@@ -198,7 +198,7 @@ test('build execution continues to build only after dependency installation succ
     scripts: { build: 'vite build' }
   });
   const snapshotFiles = project.map((file, index) => ({
-    ...file, sha256: String(index + 1).repeat(64)
+    ...file, sha256: createHash('sha256').update(file.content).digest('hex')
   }));
   const executed = [];
   const result = await runNinjaBuildPlan({
@@ -222,7 +222,7 @@ test('build execution continues to build only after dependency installation succ
 
 test('build execution stops on source mutation instead of silently accepting it', async () => {
   const snapshotFiles = files({ scripts: { build: 'vite build', test: 'node --test' } })
-    .map((file, index) => ({ ...file, sha256: String(index + 1).repeat(64) }));
+    .map((file, index) => ({ ...file, sha256: createHash('sha256').update(file.content).digest('hex') }));
   let calls = 0;
   const result = await runNinjaBuildPlan({
     files: snapshotFiles,
@@ -244,7 +244,7 @@ test('build execution stops on source mutation instead of silently accepting it'
 
 test('build execution preserves unknown when the runner cannot fully export the workspace', async () => {
   const snapshotFiles = files({ scripts: { build: 'vite build' } })
-    .map((file, index) => ({ ...file, sha256: String(index + 1).repeat(64) }));
+    .map((file, index) => ({ ...file, sha256: createHash('sha256').update(file.content).digest('hex') }));
   const result = await runNinjaBuildPlan({
     files: snapshotFiles,
     executeCommand: async () => ({
@@ -271,7 +271,7 @@ test('build failure classification gives bounded actionable guidance without gue
 
 test('failed command remains failed even when workspace export is incomplete', async () => {
   const snapshotFiles = files({ scripts: { build: 'vite build' } })
-    .map((file, index) => ({ ...file, sha256: String(index + 1).repeat(64) }));
+    .map((file, index) => ({ ...file, sha256: createHash('sha256').update(file.content).digest('hex') }));
   const result = await runNinjaBuildPlan({
     files: snapshotFiles,
     executeCommand: async () => ({
