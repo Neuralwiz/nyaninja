@@ -5,6 +5,7 @@ import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.m
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
+import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
@@ -693,7 +694,7 @@ const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
   project_build: 'Bygger och kontrollerar projektet', game_inspect_project: 'Undersöker spelprojektet',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
-  gameplay_probe_artifact: 'Speltestar funktioner och kontroller',
+  gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar en sammanhållen asset-serie',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet',
   workspace_write_file: 'Skriver kod', workspace_edit_file: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil'
 });
@@ -2791,7 +2792,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_edit',
-          description: 'Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate frame asset without replacing the source; when creating an animation frame, also supply a new binding with the target gameObjectId, animationState, sequenceId and frameIndex. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves up to USD 0.09 (2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. No per-image owner prompt is required. Requires the current expectedSha256.',
+          description: 'Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate variant without replacing the source. A variant may set outputKind and outputRole to describe a different project asset; when creating an animation frame, also supply a new binding with the target gameObjectId, animationState, sequenceId and frameIndex. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves up to USD 0.09 (2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. No per-image owner prompt is required. Requires the current expectedSha256.',
           risk: 'write', version: '1.0.0',
           capabilities: ["workspace.write"], effects: ["workspace.write"],
           inputSchema: {
@@ -2801,6 +2802,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               expectedSha256: { type: 'string', minLength: 64, maxLength: 64 },
               outputAssetId: { type: 'string', minLength: 2, maxLength: 64 },
               outputPathBase: { type: 'string', minLength: 16, maxLength: 210 },
+              outputKind: { type: 'string', enum: ['character','enemy','environment','tileset','prop','vfx','ui','portrait','icon','background'] },
+              outputRole: { type: 'string', minLength: 1, maxLength: 180 },
               binding: { type: 'object', properties: { gameObjectId: { type: 'string', minLength: 2, maxLength: 64 }, animationState: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' }, sequenceId: { type: 'string', minLength: 2, maxLength: 64 }, frameIndex: { type: 'integer', minimum: 0, maximum: 63 } }, required: ['gameObjectId'], additionalProperties: false },
               prompt: { type: 'string', minLength: 1, maxLength: 3000 },
               aspectRatio: { type: 'string', enum: ['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2'] },
@@ -2810,7 +2813,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             required: ['assetId','expectedSha256','prompt'],
             additionalProperties: false
           },
-          execute: async ({ assetId, expectedSha256, outputAssetId, outputPathBase, binding, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium' }) => {
+          execute: async ({ assetId, expectedSha256, outputAssetId, outputPathBase, outputKind, outputRole, binding, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium' }) => {
             if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) throw new Error('PROJECT_ASSET_ID_INVALID');
             if (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256)) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
@@ -2819,6 +2822,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               throw new Error('PROJECT_ASSET_VARIANT_TARGET_INVALID');
             }
             const createVariant = outputAssetId !== undefined;
+            const outputKinds = new Set(['character','enemy','environment','tileset','prop','vfx','ui','portrait','icon','background']);
+            if ((!createVariant && (outputKind !== undefined || outputRole !== undefined)) ||
+                (outputKind !== undefined && !outputKinds.has(outputKind)) ||
+                (outputRole !== undefined && (typeof outputRole !== 'string' || !outputRole.trim() || outputRole.length > 180))) {
+              throw new Error('PROJECT_ASSET_VARIANT_METADATA_INVALID');
+            }
             if (createVariant && (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(outputAssetId) ||
                 outputAssetId === assetId || typeof outputPathBase !== 'string' ||
                 !outputPathBase.startsWith('public/assets/') || outputPathBase.length > 210 ||
@@ -2886,7 +2895,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 : existing.path;
               const targetId = createVariant ? outputAssetId : assetId;
               const result = await projectCoordinator.putProjectAsset({
-                projectId, assetId: targetId, kind: existing.kind, role: existing.role,
+                projectId, assetId: targetId,
+                kind: createVariant ? (outputKind ?? existing.kind) : existing.kind,
+                role: createVariant ? (outputRole ?? existing.role) : existing.role,
                 path: targetPath, contentType: edited.contentType, binding: targetBinding,
                 bytes: edited.bytes, expectedSha256: createVariant ? null : expectedSha256
               });
@@ -2906,6 +2917,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             }
           }
         });
+        const generateAssetTool = registry.get('game_asset_generate');
+        const editAssetTool = registry.get('game_asset_edit');
+        registry.register(createGameAssetSetTool({
+          generateAsset: (args, context) => generateAssetTool.execute(args, context),
+          editAsset: (args, context) => editAssetTool.execute(args, context),
+          getAsset: ({ assetId }) => projectCoordinator.getProjectAsset({ projectId, assetId }),
+          emit
+        }));
       }
       registry.register({
         name: 'game_asset_upload',
@@ -3278,6 +3297,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'For game creation requests, call game_inspect_project before changing files whenever a persistent project workspace is available. Use its bounded source map to identify the actual engine/framework, entry points, scripts, existing gameplay systems and assets; then read the exact relevant files before editing. Use workspace_search to find related symbols, callers, event handlers and tests, then read those exact files before deciding the edit. Treat its signals as source evidence, not proof that mechanics work. Do not replace an existing project with a generic template or silently switch engines. Infer the intended genre, camera, core loop, combat, progression, atmosphere and visual direction from the request and your general knowledge. Named games are high-level creative references, not permission to copy protected characters, maps, names, art, music, story text or assets. Produce an original game with the requested broad feel.',
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
       gameProductionGuidance(),
+      'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
       'Create files incrementally so completed work is durable even if a later model call or network request fails. Prefer a small cohesive implementation over scaffolding many empty files. Inspect existing files first and preserve unrelated user work. The live preview serves index.html plus text-based local project files through relative paths; prefer local CSS and JavaScript modules or a self-contained Canvas implementation. Do not depend on external CDNs or network APIs because preview network access is deliberately disabled.',
       'Dependency installation: normal project-declared npm dependencies may be installed automatically by project_build inside the isolated Linux computer. This is a bounded project-local action, not a global/system install; never expose secrets to package scripts. Do not ask the owner for routine dependency installation approval. Ask before global/system changes or external account/security actions.',
       'Execution environment: when the execution computer is available, use terminal_exec for real Linux shell work in an isolated Debian container with internet access, Node.js/npm and a writable /workspace; use browser_snapshot to observe and browser_act (refs from the latest snapshot) to interact in a persistent Cloudflare Browser Run session; consequential actions pause for owner approval automatically. Browser tabs, cookies and logins survive between turns while the browser session remains alive. Use browser_handoff for login, MFA, CAPTCHA or sensitive user input; never ask for passwords in chat and never expose the Live View bearer URL to the model. The Linux container cannot read Worker environment variables, bindings, API keys or signing secrets. Use the existing durable project workspace for source-of-truth project files; use project_build for a structured npm build/test/typecheck pass when the durable execution computer is available and package.json has a build script; otherwise use terminal_exec only when that tool is actually available. project_build automatically runs one Browser Run against the exact compiled artifact when a signed artifactPreview is available. Inspect its returned browserEvidence and screenshot, then feed concrete DOM/runtime/resource errors into the next source edit; do not repeat the same Browser Run manually unless deeper inspection is needed. If no compiled artifact preview is available, preview.url is only a source-workspace fallback and must be labelled as such. After edits, rerun project_build so the new revision is rebuilt, recaptured and inspected. If build or workspace integrity is failed/unknown/inconclusive, do not report success. A clean render inspection is not gameplay proof or independent Playwright verification. Truthfully distinguish files saved, build commands passed, artifacts captured, compiled artifact inspected, gameplay verified and deployment; a screenshot alone is not gameplay proof and never claim an operation without its actual result.',

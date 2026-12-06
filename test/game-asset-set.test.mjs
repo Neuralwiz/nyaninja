@@ -1,0 +1,117 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGameAssetSetTool, GAME_ASSET_SET_INPUT_SCHEMA } from '../src/core/game-asset-set.mjs';
+
+const hash = value => String(value).repeat(64).slice(0,64);
+const asset = (assetId, overrides = {}) => ({
+  assetId, kind: 'character', role: 'hero base sprite',
+  binding: { gameObjectId: 'hero' },
+  pathBase: 'public/assets/characters/' + assetId,
+  prompt: 'A distinct full-body game character on a transparent background',
+  ...overrides
+});
+
+test('asset set applies one shared art direction and generates independent assets sequentially', async () => {
+  const calls = [];
+  const tool = createGameAssetSetTool({
+    async generateAsset(input) {
+      calls.push(input);
+      return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 1200, model: 'image-model' };
+    },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset() { return null; }
+  });
+  const result = await tool.execute({
+    artDirection: 'Painterly dark fantasy, muted iron and ember palette, tactile brushwork, dramatic rim light',
+    negativeConstraints: 'No neon, no text, no watermarks',
+    assets: [asset('hero01'), asset('enemy01', { kind: 'enemy', role: 'undead enemy', binding: { gameObjectId: 'undead' }, pathBase: 'public/assets/enemies/undead' })]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.created, 2);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0].prompt, /SHARED GAME ART DIRECTION/);
+  assert.match(calls[1].prompt, /Painterly dark fantasy/);
+  assert.match(calls[1].prompt, /No neon/);
+  assert.equal(calls[0].expectedSha256, null);
+  assert.equal(calls[1].expectedSha256, null);
+});
+
+test('asset set derives identity-preserving variants from an earlier asset using exact current hash', async () => {
+  const calls = [];
+  const assets = new Map();
+  const tool = createGameAssetSetTool({
+    async generateAsset(input) {
+      const result = { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 900, model: 'image-model' };
+      assets.set(input.assetId, { ...result, contentType: 'image/png' });
+      calls.push(['generate', input]);
+      return result;
+    },
+    async editAsset(input) {
+      calls.push(['edit', input]);
+      return { path: input.outputPathBase + '.png', sha256: hash(input.outputAssetId), version: 1, size: 950 };
+    },
+    async getAsset({ assetId }) { return assets.get(assetId) ?? null; }
+  });
+  const result = await tool.execute({
+    artDirection: 'Hand-painted stylized fantasy with carved leather and warm torchlight',
+    assets: [
+      asset('hero01'),
+      asset('hero-walk', {
+        role: 'same hero walking animation keyframe',
+        pathBase: 'public/assets/characters/hero-walk',
+        binding: { gameObjectId: 'hero', animationState: 'walk', sequenceId: 'walk', frameIndex: 0 },
+        referenceAssetId: 'hero01',
+        prompt: 'Keep exactly the same hero identity, armor, proportions and palette; change only to a readable walking pose'
+      })
+    ]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls[0][0], 'generate');
+  assert.equal(calls[1][0], 'edit');
+  assert.equal(calls[1][1].expectedSha256, hash('hero01'));
+  assert.equal(calls[1][1].outputAssetId, 'hero-walk');
+  assert.equal(calls[1][1].outputKind, 'character');
+  assert.equal(calls[1][1].binding.frameIndex, 0);
+});
+
+test('asset set reports partial success without discarding successful generated assets', async () => {
+  let calls = 0;
+  const tool = createGameAssetSetTool({
+    async generateAsset(input) {
+      calls++;
+      if (input.assetId === 'enemy01') throw new Error('GAME_ASSET_BUDGET_EXHAUSTED');
+      return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 100 };
+    },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset() { return null; }
+  });
+  const result = await tool.execute({
+    artDirection: 'Clean graphic sci-fi with restrained colors and strong silhouettes',
+    assets: [asset('hero01'), asset('enemy01', { kind: 'enemy', role: 'enemy', binding: { gameObjectId: 'enemy' }, pathBase: 'public/assets/enemies/enemy01' })]
+  });
+  assert.equal(result.status, 'partial');
+  assert.equal(result.created, 1);
+  assert.equal(result.failed, 1);
+  assert.equal(result.assets[1].error, 'GAME_ASSET_BUDGET_EXHAUSTED');
+  assert.equal(calls, 2);
+});
+
+test('asset set rejects duplicate identities, invalid paths and forward references before side effects', async () => {
+  let calls = 0;
+  const tool = createGameAssetSetTool({
+    async generateAsset() { calls++; return {}; },
+    async editAsset() { calls++; return {}; },
+    async getAsset() { return null; }
+  });
+  const base = { artDirection: 'A cohesive painterly fantasy art direction', assets: [asset('hero01'), asset('hero02')] };
+  await assert.rejects(() => tool.execute({ ...base, assets: [asset('hero01'), asset('hero01')] }), /GAME_ASSET_SET_ITEM_INVALID/);
+  await assert.rejects(() => tool.execute({ ...base, assets: [asset('hero01'), asset('hero02', { pathBase: 'public/assets/../escape' })] }), /GAME_ASSET_SET_ITEM_INVALID/);
+  await assert.rejects(() => tool.execute({ ...base, assets: [asset('hero01', { referenceAssetId: 'hero02' }), asset('hero02')] }), /GAME_ASSET_SET_REFERENCE_ORDER_INVALID/);
+  assert.equal(calls, 0);
+});
+
+test('asset set input schema bounds the batch and forbids untrusted extra fields', () => {
+  assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.maxItems, 3);
+  assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.minItems, 2);
+  assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.additionalProperties, false);
+});
