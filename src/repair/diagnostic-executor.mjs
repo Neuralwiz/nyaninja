@@ -179,6 +179,8 @@ export async function executeRepairDiagnostic({
       });
       if (result?.adapterId !== executor.diagnosticAdapter.id ||
           result?.adapterSha256 !== executor.diagnosticAdapter.sha256 ||
+          result?.deadlineEnforced !== true || !Number.isInteger(result?.elapsedMs) ||
+          result.elapsedMs < 0 || result.elapsedMs > operation.budgetMs ||
           result?.operationId !== kind || result?.baselineDigest !== baselineDigest ||
           result?.evaluatorSha256 !== evaluator.sha256 ||
           canonicalJson(result?.identity ?? null) !== canonicalJson(boundIdentity) ||
@@ -192,16 +194,35 @@ export async function executeRepairDiagnostic({
           baselineDigest, identity: boundIdentity
         });
       }
+      const detailCanonical = canonicalJson(result.evidence);
+      if (Buffer.byteLength(detailCanonical, 'utf8') > 64 * 1024) {
+        return Object.freeze({
+          schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: 'unknown',
+          reason: 'TRUSTED_RUNTIME_DIAGNOSTIC_EVIDENCE_TOO_LARGE',
+          kind, hypothesisId: plan.hypothesisId, operationId: kind,
+          adapterId: executor.diagnosticAdapter.id, adapterSha256: executor.diagnosticAdapter.sha256,
+          baselineDigest, identity: boundIdentity
+        });
+      }
       evidence = {
         adapterId: executor.diagnosticAdapter.id,
         adapterSha256: executor.diagnosticAdapter.sha256,
         operationId: kind,
         outcome: result.outcome,
-        detail: result.evidence
+        elapsedMs: result.elapsedMs,
+        detailSha256: sha256(detailCanonical),
+        summary: clean(result.summary)
       };
       executionSource = 'pinned_runtime_diagnostic_adapter';
     } else {
-      if (typeof executor?.evaluate !== 'function') throw new Error('TRUSTED_EVALUATOR_UNAVAILABLE');
+      if (executor?.supportsBoundedDiagnostics !== true || typeof executor?.evaluate !== 'function') {
+        return Object.freeze({
+          schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: 'not_run',
+          reason: 'TRUSTED_BOUNDED_EXECUTOR_UNAVAILABLE', kind, hypothesisId: plan.hypothesisId,
+          operationId: kind, risk: operation.risk, budgetMs: operation.budgetMs,
+          baselineDigest, identity: boundIdentity
+        });
+      }
       const files = baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 }));
       const evaluation = await executor.evaluate({
         workspacePath: baselineWorkspacePath,
