@@ -24,6 +24,13 @@ test('Ninja build adapter is connected to the existing NyaNinja chat Operator', 
   assert.match(source, /projectPreviewUrl\(requestUrl, requestedProjectId\)/);
 });
 
+test('npm build runtime profile requires Node/npm but records Python and Git as optional capabilities', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /node --version && npm --version && \(python3 --version 2>\/dev\/null \|\| echo MISSING\)/);
+  assert.match(source, /pythonVersion === 'MISSING'[\s\S]*status: 'unavailable'/);
+  assert.match(source, /gitVersion === 'MISSING'[\s\S]*status: 'unavailable'/);
+});
+
 test('build adapter keeps artifact, browser and gameplay evidence separate', async () => {
   const source = await readFile(new URL('../src/build/ninja-build-plan.mjs', import.meta.url), 'utf8');
   assert.match(source, /artifactStatus: 'not_captured'/);
