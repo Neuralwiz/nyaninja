@@ -141,5 +141,6 @@ export class RepairCoordinator extends DurableObject {
   createOwnerPermit(input) { return this.ownerPermitStore.create(input); }
   getOwnerPermit(input) { return this.ownerPermitStore.get(input); }
   approveOwnerPermit(input) { return this.ownerPermitStore.approve(input); }
+  denyOwnerPermit(input) { return this.ownerPermitStore.deny(input); }
   consumeOwnerPermit(input) { return this.ownerPermitStore.consume(input); }
 }

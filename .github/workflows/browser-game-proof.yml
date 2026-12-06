@@ -23,6 +23,7 @@ on:
       - 'fixtures/browser-game/**'
       - 'demo/studio/**'
       - 'scripts/run-studio-browser-smoke.mjs'
+      - 'scripts/run-studio-chat-state-smoke.mjs'
       - 'test/studio-layout.test.mjs'
       - 'test/studio-inline-script.test.mjs'
       - 'package.json'
@@ -56,6 +57,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Verify Studio layouts at desktop, tablet, phone and landscape sizes
         run: npm run studio:browser-smoke
+      - name: Verify Studio chat states (dropped connection, Markdown, approval card)
+        run: npm run studio:chat-state-smoke
       - name: Reproduce browser exploit, verify candidate repair and ratchet
         run: npm run game:browser-proof
       - name: Upload browser proof, screenshots and receipts
@@ -65,6 +68,7 @@ jobs:
           name: nyaninja-browser-game-proof
           path: |
             artifacts/studio-layout/
+            artifacts/studio-chat-state/
             artifacts/browser-game-proof.json
             artifacts/browser-game/
           if-no-files-found: warn

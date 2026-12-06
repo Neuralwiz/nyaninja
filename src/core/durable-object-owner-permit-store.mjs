@@ -154,6 +154,27 @@ export function createDurableObjectOwnerPermitStore({
       return clone(result);
     },
 
+    /** The owner declines: a pending permit becomes denied and can never be approved or consumed. Idempotent for retries. */
+    async deny({ permitId, projectId, missionId, ownerId, actionDigest, deniedBy, now = Date.now() } = {}) {
+      validateIdentity(deniedBy, 'OWNER_PERMIT_APPROVER_INVALID', 160);
+      if (!Number.isFinite(now)) fail('OWNER_PERMIT_TIME_INVALID');
+      let result;
+      storage.transactionSync(() => {
+        const key = keyOf(permitId);
+        const row = storage.kv.get(key);
+        if (row === undefined) fail('OWNER_PERMIT_NOT_FOUND');
+        const permit = validatePermit(row.permit);
+        if (permit.projectId !== projectId || permit.missionId !== missionId || permit.ownerId !== ownerId) fail('OWNER_PERMIT_OWNER_MISMATCH');
+        if (permit.actionDigest !== actionDigest) fail('OWNER_PERMIT_ACTION_MISMATCH');
+        if (permit.status === 'denied') { result = permit; return; }
+        if (permit.status !== 'pending') fail('OWNER_PERMIT_NOT_PENDING');
+        const updated = { ...permit, status: 'denied', deniedAt: new Date(now).toISOString(), deniedBy };
+        storage.kv.put(key, { version: row.version + 1, permit: updated });
+        result = updated;
+      });
+      return clone(result);
+    },
+
     async consume({ permitId, projectId, missionId, ownerId, action, actionDigest, now = Date.now() } = {}) {
       if (!Number.isFinite(now)) fail('OWNER_PERMIT_TIME_INVALID');
       const normalized = normalizeAction(action);

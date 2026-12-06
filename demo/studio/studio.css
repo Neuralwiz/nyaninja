@@ -496,6 +496,7 @@ svg { display: block; }
 .agent-activity[open] > summary::after { transform: translateY(1px) rotate(225deg); }
 .agent-activity[data-state="active"] > summary::before { animation: pulse 1.4s var(--ease) infinite; }
 .agent-activity[data-state="success"] > summary::before { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.agent-activity[data-state="waiting"] > summary::before { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); animation: waiting-glow 1.6s var(--ease) infinite; }
 .agent-activity[data-state="warning"] > summary::before { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
 .agent-activity[data-state="error"] > summary::before { background: var(--bad); box-shadow: 0 0 0 3px var(--bad-soft); }
 .agent-activity[data-state="restored"] > summary::before { background: var(--text-3); box-shadow: 0 0 0 3px var(--line-1); }
@@ -1296,3 +1297,65 @@ svg { display: block; }
     scroll-behavior: auto !important;
   }
 }
+
+/* Rendered answers: Markdown built from DOM nodes only. */
+.message-body.markdown { white-space: normal; line-height: 1.65; }
+.message-body.markdown > :first-child { margin-top: 0; }
+.message-body.markdown > :last-child { margin-bottom: 0; }
+.message-body.markdown p { margin: 0 0 10px; }
+.message-body.markdown h3, .message-body.markdown h4,
+.message-body.markdown h5, .message-body.markdown h6 { margin: 16px 0 6px; color: var(--text-1); font-size: var(--fs-md); font-weight: 650; line-height: 1.35; }
+.message-body.markdown h3 { font-size: var(--fs-lg); }
+.message-body.markdown ul, .message-body.markdown ol { margin: 0 0 10px; padding-left: 20px; }
+.message-body.markdown li { margin: 3px 0; }
+.message-body.markdown li.nested { margin-left: 16px; }
+.message-body.markdown li::marker { color: var(--text-4); }
+.message-body.markdown strong { color: var(--text-1); font-weight: 650; }
+.message-body.markdown a { color: var(--copper-strong); text-decoration: underline; text-decoration-color: var(--copper-line); text-underline-offset: 2px; overflow-wrap: anywhere; }
+.message-body.markdown a:hover { text-decoration-color: var(--copper); }
+.message-body.markdown a:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 3px; }
+.message-body.markdown code { padding: 1px 5px; border-radius: var(--radius-xs); background: var(--ink-3); color: var(--text-1); font: 400 .9em/1.5 var(--font-mono); }
+.message-body.markdown pre { margin: 0 0 10px; padding: 10px 12px; overflow: auto; border-radius: var(--radius-sm); background: var(--ink-0); box-shadow: 0 0 0 1px var(--line-1); }
+.message-body.markdown pre code { padding: 0; background: none; white-space: pre; font-size: var(--fs-xs); }
+.message-body.markdown blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 2px solid var(--copper-line); color: var(--text-2); }
+.message-body.markdown hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line-2); }
+.message-body.markdown .markdown-table { margin: 0 0 10px; overflow-x: auto; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line-2); }
+.message-body.markdown table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.message-body.markdown th, .message-body.markdown td { padding: 7px 10px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--line-1); }
+.message-body.markdown th { color: var(--text-2); font-weight: 600; background: var(--ink-2); }
+.message-body.markdown tr:last-child td { border-bottom: 0; }
+
+/* Approval card: a plain decision first, the technical record folded away. */
+.approval-card .approval-summary { display: grid; gap: 4px; }
+.approval-card .approval-summary p:first-child { color: var(--text-1); font-size: var(--fs-md); }
+.approval-card .approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.approval-card .approval-actions[hidden] { display: none; }
+.button-secondary {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  box-shadow: 0 0 0 1px var(--line-3);
+  transition: color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+.button-secondary:hover:not(:disabled) { color: var(--bad); box-shadow: 0 0 0 1px rgba(238, 138, 128, .45); }
+.button-secondary:disabled { opacity: .45; }
+.button-primary:focus-visible, .button-secondary:focus-visible { outline: none; box-shadow: var(--ring); }
+.approval-card .approval-technical summary { cursor: pointer; color: var(--text-3); font-size: var(--fs-xs); }
+.approval-card .approval-technical[open] { display: grid; gap: 8px; }
+.approval-card .approval-technical[open] summary { margin-bottom: 2px; }
+.approval-card[data-state="pending"] > strong::before { animation: pulse 1.4s var(--ease) infinite; }
+.approval-card[data-state="approved"], .approval-card[data-state="done"], .approval-card[data-state="continued"] { box-shadow: 0 0 0 1px rgba(143, 205, 155, .35); background: linear-gradient(160deg, rgba(143, 205, 155, .07), rgba(143, 205, 155, .02)); }
+.approval-card[data-state="approved"] > strong, .approval-card[data-state="done"] > strong, .approval-card[data-state="continued"] > strong { color: var(--ok); }
+.approval-card[data-state="approved"] > strong::before, .approval-card[data-state="done"] > strong::before, .approval-card[data-state="continued"] > strong::before { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
+.approval-card[data-state="denied"], .approval-card[data-state="superseded"], .approval-card[data-state="expired"], .approval-card[data-state="error"] { background: var(--ink-2); box-shadow: 0 0 0 1px var(--line-2); }
+.approval-card[data-state="denied"] > strong, .approval-card[data-state="superseded"] > strong, .approval-card[data-state="expired"] > strong, .approval-card[data-state="error"] > strong { color: var(--text-3); }
+.approval-card[data-state="denied"] > strong::before, .approval-card[data-state="superseded"] > strong::before, .approval-card[data-state="expired"] > strong::before, .approval-card[data-state="error"] > strong::before { background: var(--text-4); box-shadow: none; }
+.run-progress-steps li[data-state="waiting"] { color: var(--warn); }
+.run-progress-steps li[data-state="waiting"]::before { background: var(--warn); box-shadow: 0 0 10px rgba(227, 181, 111, .4); animation: waiting-glow 1.6s var(--ease) infinite; }
+@keyframes waiting-glow { 50% { opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .run-progress-steps li[data-state="waiting"]::before, .approval-card[data-state="pending"] > strong::before { animation: none; } }

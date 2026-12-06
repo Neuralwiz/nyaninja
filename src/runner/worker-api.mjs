@@ -991,25 +991,38 @@ function missionHistoryFromEvents(events) {
 export function projectChatMessagesFromEvents(events, limit = 80) {
   const messages = [];
   const seenEventIds = new Set();
+  // A response belongs under the owner message its run answered, even when it was journaled
+  // after a later message (a dropped connection lets the owner write again before it lands).
+  const runAnchors = new Map();
+  let lastUserMessage = null;
   for (const event of Array.isArray(events) ? events : []) {
     const eventId = typeof event?.eventId === 'string' ? event.eventId : null;
     if (eventId && seenEventIds.has(eventId)) continue;
     if (eventId) seenEventIds.add(eventId);
     const payload = event?.payload ?? {};
+    if (event?.type === 'mission.agent_run_started') {
+      const runId = typeof payload.runId === 'string' ? payload.runId : typeof event.causationId === 'string' ? event.causationId : null;
+      if (runId && lastUserMessage && !runAnchors.has(runId)) runAnchors.set(runId, lastUserMessage);
+      continue;
+    }
     if (event?.type === 'mission.accepted' && typeof payload.goal === 'string') {
-      messages.push({
+      messages.push(lastUserMessage = {
         id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
         role: 'user', content: payload.goal.slice(0, 12_000),
         occurredAt: event.occurredAt ?? null, imageAttached: payload.imageAttached === true
       });
     } else if (event?.type === 'mission.message_received' && typeof payload.message === 'string') {
-      messages.push({
+      messages.push(lastUserMessage = {
         id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
         role: 'user', content: payload.message.slice(0, 8_000),
         occurredAt: event.occurredAt ?? null, imageAttached: payload.imageAttached === true
       });
     } else if (event?.type === 'mission.assistant_response' && typeof payload.message === 'string') {
-      messages.push({
+      const anchor = typeof payload.runId === 'string' ? runAnchors.get(payload.runId) : null;
+      const anchorIndex = anchor ? messages.indexOf(anchor) : -1;
+      let insertAt = messages.length;
+      if (anchorIndex >= 0) { insertAt = anchorIndex + 1; while (messages[insertAt]?.role === 'assistant') insertAt++; }
+      messages.splice(insertAt, 0, {
         id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
         role: 'assistant', content: payload.message.slice(0, 12_000),
         occurredAt: event.occurredAt ?? null,
@@ -4313,8 +4326,8 @@ export async function handleRepairControlRequest(request, env) {
       }
     }
 
-    const ownerPermitRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/permits\/([A-Za-z0-9_-]{16,80})(?:\/(approve))?$/.exec(url.pathname);
-    if (ownerPermitRoute && (request.method === 'GET' || (request.method === 'POST' && ownerPermitRoute[3] === 'approve'))) {
+    const ownerPermitRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/permits\/([A-Za-z0-9_-]{16,80})(?:\/(approve|deny))?$/.exec(url.pathname);
+    if (ownerPermitRoute && (request.method === 'GET' || (request.method === 'POST' && ['approve', 'deny'].includes(ownerPermitRoute[3])))) {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       let missionId;
@@ -4339,6 +4352,14 @@ export async function handleRepairControlRequest(request, env) {
       let permit = await project.getOwnerPermit({ permitId, projectId, ownerId: projectId });
       if (!permit || permit.missionId !== missionId) return response(404, { ok: false, error: 'OWNER_PERMIT_NOT_FOUND' });
       if (permit.actionDigest !== body.actionDigest) return response(409, { ok: false, error: 'OWNER_PERMIT_ACTION_MISMATCH' });
+      if (ownerPermitRoute[3] === 'deny') {
+        if (!['pending', 'denied'].includes(permit.status)) return response(409, { ok: false, error: 'OWNER_PERMIT_NOT_PENDING', permit });
+        permit = await project.denyOwnerPermit({
+          permitId, projectId, missionId, ownerId: projectId,
+          actionDigest: body.actionDigest, deniedBy: 'project-owner'
+        });
+        return response(200, { ok: true, permit });
+      }
       if (permit.status === 'pending') {
         permit = await project.approveOwnerPermit({
           permitId, projectId, missionId, ownerId: projectId,

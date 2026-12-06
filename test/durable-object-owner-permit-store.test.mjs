@@ -180,3 +180,38 @@ test('expired approval is reissued as pending under the same permit ID', async (
     actionDigest: renewed.actionDigest, now: 2001
   }), /OWNER_PERMIT_NOT_APPROVED/);
 });
+
+test('a denied permit can never be approved or consumed, and repeated denials are idempotent', async () => {
+  const store = createDurableObjectOwnerPermitStore({ storage: mockStorage() });
+  const permit = await store.create({ ...identity, action, now: 1000 });
+  const denied = await store.deny({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest, deniedBy: 'owner-session-1', now: 2000
+  });
+  assert.equal(denied.status, 'denied');
+  assert.equal(denied.deniedBy, 'owner-session-1');
+  const again = await store.deny({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest, deniedBy: 'owner-session-1', now: 2500
+  });
+  assert.equal(again.deniedAt, denied.deniedAt);
+  await assert.rejects(() => store.approve({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest, approvedBy: 'owner-session-1', now: 3000
+  }), /OWNER_PERMIT_NOT_PENDING/);
+  await assert.rejects(() => store.consume({
+    permitId: permit.permitId, ...identity, action, actionDigest: permit.actionDigest, now: 3000
+  }), /OWNER_PERMIT_NOT_APPROVED/);
+  assert.equal((await store.get({ permitId: permit.permitId, ...identity, now: 3000 })).status, 'denied');
+});
+
+test('an approved permit cannot be denied afterwards, and a deny is bound to the exact action', async () => {
+  const store = createDurableObjectOwnerPermitStore({ storage: mockStorage() });
+  const permit = await store.create({ ...identity, action, now: 1000 });
+  await assert.rejects(() => store.deny({
+    permitId: permit.permitId, ...identity, actionDigest: 'c'.repeat(64), deniedBy: 'owner-session-1', now: 1500
+  }), /OWNER_PERMIT_ACTION_MISMATCH/);
+  await store.approve({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest, approvedBy: 'owner-session-1', now: 2000
+  });
+  await assert.rejects(() => store.deny({
+    permitId: permit.permitId, ...identity, actionDigest: permit.actionDigest, deniedBy: 'owner-session-1', now: 2500
+  }), /OWNER_PERMIT_NOT_PENDING/);
+});

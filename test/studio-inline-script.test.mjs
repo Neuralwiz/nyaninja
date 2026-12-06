@@ -48,3 +48,46 @@ test('owner approval UI distinguishes an applied repair candidate from an approv
   assert.match(source, /Bygg om den applicerade reparationskandidaten/);
   assert.match(source, /gameplay-verifiering mot exakt det nya artifact-digestet/);
 });
+
+test('chat Markdown is rendered from DOM nodes only and links are limited to http(s)', () => {
+  const renderer = source.slice(source.indexOf('function safeChatHref'), source.indexOf('function chatBodyText'));
+  assert.ok(renderer.length > 500, 'renderer present');
+  assert.doesNotMatch(renderer, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  assert.match(renderer, /\["http:","https:"\]\.includes\(url\.protocol\)/);
+  assert.match(source, /renderChatMarkdown\(body,typeof meta\.answer==="string"/);
+  assert.match(source, /renderChatMarkdown\(item\.querySelector\("\.message-body"\),message\.content\)/);
+});
+
+test('a paused run says it waits for approval and is never reported as finished', () => {
+  const complete = source.slice(source.indexOf('function completeRunProgress'), source.indexOf('function addChatMessage'));
+  assert.match(complete, /meta\?\.status==="awaiting_approval"[\s\S]*Väntar på ditt godkännande[\s\S]*return;/);
+  assert.match(complete, /meta\?\.status==="blocked"/);
+});
+
+test('the stream is released as soon as the final answer arrives', () => {
+  assert.match(source, /if\(finished\)\{reader\.cancel\(\)\.catch\(\(\)=>\{\}\);return;\}/);
+});
+
+test('approval card speaks plain Swedish, folds the JSON away and offers Avvisa', () => {
+  const card = source.slice(source.indexOf('function renderOwnerApproval'), source.indexOf('function renderSourceCheck'));
+  assert.match(card, /textContent="Avvisa"/);
+  assert.match(card, /permitUrl\+"\/deny"/);
+  assert.match(card, /textContent="Tekniska detaljer"/);
+  assert.match(card, /details\.append\(detailsSummary,detail,digest\)/);
+  assert.doesNotMatch(card, /ÄGARGODKÄNNANDE|SHA-256 ·/);
+  assert.match(source, /supersedeOwnerApprovals\("new_message",\{deny:true\}\)/);
+});
+
+test('a dropped connection is recovered into the same bubble without unlocking the composer', () => {
+  const recover = source.slice(source.indexOf('async function recoverDroppedTurn'), source.indexOf('$("#commandForm").addEventListener("submit"'));
+  assert.match(recover, /findTurnAnswer\(state\.messages,message\)/);
+  assert.match(recover, /MISSION_RUN_ALREADY_ACTIVE/);
+  assert.match(recover, /RECOVERY_WINDOW_MS=4\*60_000/);
+  assert.doesNotMatch(recover, /input\.disabled=false|classList\.remove\("busy"\)/);
+});
+
+test('run progress labels follow the actual work instead of assuming a game', () => {
+  assert.doesNotMatch(html, /Kontrollerar spelet/);
+  assert.match(source, /web:\{understand:"Förstår frågan",build:"Söker och läser källor"/);
+  assert.match(source, /game:\{[^}]*verify:"Speltestar spelet"/);
+});

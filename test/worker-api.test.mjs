@@ -647,6 +647,21 @@ test('project chat history keeps attachment metadata but never returns raw image
   assert.doesNotMatch(JSON.stringify(messages), /data:image/);
 });
 
+test('a late answer is shown under the message of its own run, not under a newer message', () => {
+  const at = minute => '2026-12-06T10:' + String(minute).padStart(2, '0') + ':00.000Z';
+  const messages = projectChatMessagesFromEvents([
+    { eventId: 'u1', type: 'mission.accepted', occurredAt: at(0), payload: { goal: 'Fråga A' } },
+    { eventId: 'r1', type: 'mission.agent_run_started', occurredAt: at(1), causationId: 'run-a', payload: { runId: 'run-a', attemptId: 'x' } },
+    // The connection dropped; the owner asked something new before run A had saved its answer.
+    { eventId: 'u2', type: 'mission.message_received', occurredAt: at(2), payload: { message: 'Fråga B' } },
+    { eventId: 'r2', type: 'mission.agent_run_started', occurredAt: at(3), causationId: 'run-b', payload: { runId: 'run-b', attemptId: 'y' } },
+    { eventId: 'a1', type: 'mission.assistant_response', occurredAt: at(4), causationId: 'run-a', payload: { message: 'Svar A', runId: 'run-a', status: 'completed' } },
+    { eventId: 'a2', type: 'mission.assistant_response', occurredAt: at(5), causationId: 'run-b', payload: { message: 'Svar B', runId: 'run-b', status: 'completed' } }
+  ]);
+  assert.deepEqual(messages.map(item => item.role + ':' + item.content),
+    ['user:Fråga A', 'assistant:Svar A', 'user:Fråga B', 'assistant:Svar B']);
+});
+
 test('project chat history ignores duplicate deliveries of the same journal event', () => {
   const event = {
     eventId: 'evt-duplicate',
@@ -2003,6 +2018,41 @@ test('owner permit read and approval require the project owner key and exact act
   assert.equal(denied.status, 403);
 });
 
+
+test('the owner can decline a pending permit; a declined or used permit cannot be declined into another state', async () => {
+  const permitId = 'p_' + 'd'.repeat(48);
+  const actionDigest = 'e'.repeat(64);
+  let permit = {
+    permitId, projectId: previewProjectId, missionId: 'mission-deny',
+    ownerId: previewProjectId, actionDigest, action: { kind: 'browser.act', page: 'https://httpbin.org/forms/post' },
+    status: 'pending', expiresAt: new Date(Date.now() + 60_000).toISOString()
+  };
+  const calls = [];
+  const stub = {
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getOwnerPermit() { return permit; },
+    async denyOwnerPermit(input) { calls.push(input); permit = { ...permit, status: 'denied' }; return permit; },
+    async approveOwnerPermit() { throw new Error('approve must not run on a decline'); }
+  };
+  const permitEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return stub; } } };
+  const url = 'https://repair.example/v1/projects/' + previewProjectId + '/missions/mission-deny/permits/' + permitId + '/deny';
+  const post = (body, key = projectAccessKey) => handleRepairControlRequest(new Request(url, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': key }, body: JSON.stringify(body)
+  }), permitEnv).then(parsed);
+  assert.equal((await post({ actionDigest }, 'c'.repeat(64))).status, 403);
+  assert.equal((await post({ actionDigest: 'f'.repeat(64) })).status, 409);
+  const declined = await post({ actionDigest });
+  assert.equal(declined.status, 200);
+  assert.equal(declined.body.permit.status, 'denied');
+  assert.deepEqual([calls[0].missionId, calls[0].actionDigest, calls[0].deniedBy], ['mission-deny', actionDigest, 'project-owner']);
+  permit = { ...permit, status: 'consumed' };
+  const late = await post({ actionDigest });
+  assert.equal(late.status, 409);
+  assert.equal(late.body.error, 'OWNER_PERMIT_NOT_PENDING');
+  assert.equal(calls.length, 1);
+});
 
 test('owner approval applies only the exact repair candidate through workspace CAS', async () => {
   const permitId = 'repair_' + 'f'.repeat(48);
