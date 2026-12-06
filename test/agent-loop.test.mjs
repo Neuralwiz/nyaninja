@@ -667,3 +667,16 @@ test('finish guard sends the model back to work a bounded number of times',async
  assert.equal(events.filter(event=>event.type==='agent.finish_guard').length,2);
  assert.ok(result.receipts.some(receipt=>receipt.kind==='finish_guard'||receipt.name==='finish_guard'));
 });
+
+test('too many tool calls in one step is recovered instead of ending the run',async()=>{
+ let turn=0;const ran=[];
+ const registry=new ToolRegistry().register({name:'note',description:'Write a note',risk:'read',execute:async({n})=>{ran.push(n);return {ok:true};}});
+ const model={complete:async()=>{turn++;
+  if(turn===1)return {kind:'tool_calls',calls:Array.from({length:9},(_,i)=>({id:'c'+i,name:'note',arguments:{n:i}}))};
+  if(turn===2)return {kind:'tool_calls',calls:[{id:'d1',name:'note',arguments:{n:1}}]};
+  return {kind:'final',text:'Klart.'};}};
+ const result=await runAgent({runId:'too-many-calls',goal:'Write notes',model,registry,authorizeTool:allow,answerPolicy});
+ assert.equal(result.status,'completed');
+ assert.deepEqual(ran,[1]);
+ assert.ok(result.receipts.some(r=>r.name==='protocol'&&r.status==='recovered'));
+});

@@ -78,7 +78,7 @@ export async function runAgent({
     typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
- let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,finishGuardContinuations=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
+ let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null;
@@ -318,6 +318,16 @@ export async function runAgent({
    await clearCheckpoint();
    emit({type:'agent.answer_ready'});
    return {status:'completed_with_caveat',answer:withRemainingPlan(String(safeAnswer||'Uppdraget saknar tillräckligt verifierat underlag för ett säkert svar.')),receipts:allReceipts,journal,...(mission?{mission}:{})};
+  }
+  // Too many calls in one step is a recoverable planning mistake, not a reason to end the mission:
+  // nothing ran, so tell the model the bound and let it resubmit (bounded).
+  if(response?.kind==='tool_calls'&&Array.isArray(response.calls)&&response.calls.length>policy.maxCallsPerStep&&protocolRecoveries<2&&step<policy.maxSteps) {
+   protocolRecoveries++;
+   await record({kind:'model',name:'protocol',status:'recovered',input:{step},output:{reason:'TOO_MANY_CALLS_PER_STEP',calls:response.calls.length,limit:policy.maxCallsPerStep}});
+   emit({type:'agent.protocol_recovered',step,reason:'TOO_MANY_CALLS_PER_STEP'});
+   messages.push({role:'system',content:'NOTHING WAS EXECUTED: you requested '+response.calls.length+' tool calls in one step, but at most '+policy.maxCallsPerStep+' are allowed. Resubmit the most important '+policy.maxCallsPerStep+' or fewer now (for example write the core files first, the rest in the next step).'});
+   lastStepStart=messages.length;
+   continue;
   }
   if(response?.kind!=='tool_calls'||!Array.isArray(response.calls)||response.calls.length>policy.maxCallsPerStep) {
    await record({kind:'model',name:'protocol',status:'blocked',input:{step},output:{reason:'MODEL_RESPONSE_INVALID'}});

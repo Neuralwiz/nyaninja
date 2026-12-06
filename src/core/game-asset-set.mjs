@@ -7,6 +7,25 @@ const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const MAX_CONCURRENT_ASSET_GENERATIONS = 3;
 const MAX_SET_ITEMS = 6;
+// The image provider rejects prompts over 3000 characters (xai-image-generation.mjs). The style
+// bible, background directive and the asset's own subject are kept whole; shared art direction,
+// the avoid list and finally the subject text are shortened to fit, never the other way around.
+export const MAX_IMAGE_PROMPT_CHARS = 3000;
+const clip = (text, max) => text.length <= max ? text : (max <= 1 ? '' : text.slice(0, max - 1).replace(/\s+\S*$/, '') + '…');
+export function composeAssetPrompt({ anchorText = '', artDirection = '', styleText = '', assetPrompt = '', directive = '', avoid = '' }) {
+  const build = (art, subject, avoidText) => [
+    anchorText, art ? 'SHARED GAME ART DIRECTION (apply consistently across this asset set):\n\n' + art : '',
+    styleText, 'THIS ASSET:\n\n' + subject, directive, avoidText ? 'AVOID: ' + avoidText : ''
+  ].filter(Boolean).join('\n\n');
+  let art = artDirection, subject = assetPrompt, avoidText = avoid;
+  let text = build(art, subject, avoidText);
+  const over = () => text.length - MAX_IMAGE_PROMPT_CHARS;
+  if (over() > 0) { art = clip(art, Math.max(160, art.length - over())); text = build(art, subject, avoidText); }
+  if (over() > 0) { avoidText = clip(avoidText, Math.max(0, avoidText.length - over())); text = build(art, subject, avoidText); }
+  if (over() > 0) { subject = clip(subject, Math.max(200, subject.length - over())); text = build(art, subject, avoidText); }
+  if (over() > 0) throw new Error('GAME_ASSET_SET_PROMPT_TOO_LONG');
+  return text;
+}
 const HEX = /^#[0-9a-fA-F]{6}$/;
 // Generated rasters arrive as JPEG without alpha. Sprites are therefore generated on a flat key
 // colour that NyaKit removes at load time (edge flood fill + soft matte); tiles must wrap.
@@ -153,17 +172,12 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
         paths.add(asset.pathBase);
         indexById.set(asset.assetId, index);
         const anchored = Boolean(anchor) && !asset.referenceAssetId && ANCHORED_KINDS.has(asset.kind) && !assets.some(item => item?.assetId === anchor.assetId);
-        const prompt = [
-          anchored ? anchorReferenceText(anchor) : '',
-          'SHARED GAME ART DIRECTION (apply consistently across this asset set):',
-          artDirection.trim(),
-          styleBibleText(styleBible),
-          'THIS ASSET:',
-          asset.prompt.trim(),
-          backgroundDirective(asset.kind),
-          negativeConstraints.trim() ? 'AVOID: ' + negativeConstraints.trim() : ''
-        ].filter(Boolean).join('\n\n');
-        if (prompt.length > 4000) throw new Error('GAME_ASSET_SET_PROMPT_TOO_LONG');
+        const prompt = composeAssetPrompt({
+          anchorText: anchored ? anchorReferenceText(anchor) : '',
+          artDirection: artDirection.trim(), styleText: styleBibleText(styleBible),
+          assetPrompt: asset.prompt.trim(), directive: backgroundDirective(asset.kind),
+          avoid: negativeConstraints.trim()
+        });
         return { ...asset, prompt, ...(anchored ? { referenceAssetId: anchor.assetId, anchored: true } : {}) };
       });
       for (let index = 0; index < prepared.length; index++) {

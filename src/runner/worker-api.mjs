@@ -3388,7 +3388,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             let styledPrompt = prompt;
             if (scope === 'game' && !/STYLE BIBLE /.test(prompt)) {
               const stored = await readProjectArtBible().catch(() => null);
-              if (stored?.bible) styledPrompt = (artBibleStyleText(stored.bible.styleBible) + '\n\n' + prompt).slice(0, 3800);
+              if (stored?.bible) styledPrompt = (artBibleStyleText(stored.bible.styleBible) + '\n\n' + prompt).slice(0, 3000);
             }
             try {
               const generated = await generateXaiGameImage({

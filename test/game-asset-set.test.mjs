@@ -196,3 +196,18 @@ test('asset set rejects a malformed style bible before spending budget', async (
   }));
   assert.equal(generated, 0);
 });
+
+test('asset prompts are fitted under the image provider limit instead of failing the set', async () => {
+  const { composeAssetPrompt, MAX_IMAGE_PROMPT_CHARS } = await import('../src/core/game-asset-set.mjs');
+  const text = composeAssetPrompt({ artDirection: 'Dark painterly fantasy. '.repeat(45), styleText: 'STYLE BIBLE ashen-v1\nPalette: #111111, #222222, #333333', assetPrompt: 'A hooded ash knight with a cracked greatsword, full body. '.repeat(30), directive: 'ISOLATED GAME SPRITE on pure magenta (#FF00FF).', avoid: 'No text. '.repeat(55) });
+  assert.ok(text.length <= MAX_IMAGE_PROMPT_CHARS, String(text.length));
+  assert.match(text, /STYLE BIBLE ashen-v1/);
+  assert.match(text, /pure magenta/);
+  assert.match(text, /hooded ash knight/);
+  const calls = [];
+  const tool = createGameAssetSetTool({ async generateAsset(input) { calls.push(input); return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 9, model: 'm' }; }, async editAsset() {}, async getAsset() { return null; } });
+  const result = await tool.execute({ artDirection: 'Dark painterly fantasy, ember light. '.repeat(27), negativeConstraints: 'No neon, no text. '.repeat(27),
+    assets: [asset('hero01', { prompt: 'A hooded ash knight. '.repeat(85) }), asset('hero02', { pathBase: 'public/assets/characters/hero02b' })] });
+  assert.equal(result.status, 'completed');
+  assert.ok(calls.every(call => call.prompt.length <= MAX_IMAGE_PROMPT_CHARS));
+});
