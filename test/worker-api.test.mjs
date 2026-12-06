@@ -2450,10 +2450,11 @@ test('game outcome stays incomplete until a gameplay probe passes against the ex
   const digest='d'.repeat(64);
   const build={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
-    artifactPreview:{status:'available'},browserStatus:'inspected',
+    artifactPreview:{status:'available',url:'https://repair.example/v1/projects/'+previewProjectId+'/artifacts/'+digest+'/capability/dist/index.html'},browserStatus:'inspected',
     artifactManifest:{artifactDigest:digest},assetAudit:{status:'not_applicable'}};
   const receipt={kind:'tool',name:'project_build',status:'ok',output:build};
   assert.equal(summarizeProjectOutcome([receipt],'Skapa ett Snake-spel').status,'incomplete');
+  assert.match(summarizeProjectOutcome([receipt],'Skapa ett Snake-spel').artifactPreviewUrl, /\/artifacts\//);
   const staleProbe={kind:'tool',name:'gameplay_probe_artifact',status:'ok',
     output:{status:'passed',verification:'passed',artifactDigest:'e'.repeat(64)}};
   assert.equal(summarizeProjectOutcome([receipt,staleProbe],'Skapa ett Snake-spel').status,'incomplete');
