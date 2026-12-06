@@ -112,7 +112,7 @@ function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
  * No model-authored command, shell string, path, or write request is accepted.
  */
 export async function executeRepairDiagnostic({
-  plan, executor, evaluator, baselineFiles, baselineDigest, baselineDiagnostic = null,
+  plan, executor, evaluator, baselineFiles, baselineDigest, baselineWorkspacePath = null, baselineDiagnostic = null,
   candidates = [], identity = {}, signal
 } = {}) {
   const kind = plan?.kind;
@@ -200,7 +200,7 @@ export async function executeRepairDiagnostic({
       if (typeof executor?.evaluate !== 'function') throw new Error('TRUSTED_EVALUATOR_UNAVAILABLE');
       const files = baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 }));
       const evaluation = await executor.evaluate({
-        workspacePath: null,
+        workspacePath: baselineWorkspacePath,
         workspaceFiles: files,
         candidateId: 'diagnostic-' + kind,
         evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
