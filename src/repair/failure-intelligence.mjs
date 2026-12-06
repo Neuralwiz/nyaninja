@@ -221,10 +221,20 @@ function buildFailureCausalGraph({ evidenceGraph, signals, hypotheses }) {
  * Deterministic failure fingerprint and falsifiable diagnostic suggestions.
  * All hypotheses remain unconfirmed; this module never asserts root cause.
  */
-export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null, baselineDiagnostic = null, repairEvidence = null, identity = {}, attemptedExperimentKinds = [] } = {}) {
+export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null, baselineDiagnostic = null, repairEvidence = null, identity = {}, attemptedExperimentKinds = [], diagnosticResults = [] } = {}) {
   if (!Array.isArray(candidates) || candidates.length > 6) throw new Error('FAILURE_INTELLIGENCE_CANDIDATES_INVALID');
+  if (!Array.isArray(diagnosticResults) || diagnosticResults.length > 8) throw new Error('FAILURE_INTELLIGENCE_DIAGNOSTIC_RESULTS_INVALID');
   const normalizedError = cleanCode(errorCode);
-  const evidenceGraph = buildRepairEvidenceGraph({ ...(repairEvidence ?? {}), identity });
+  const trustedDiagnosticObservations = diagnosticResults
+    .filter(item => item?.status === 'completed' && item?.executionStatus === 'completed' &&
+      ['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(item.outcome) &&
+      item.observation && typeof item.observation === 'object')
+    .map(item => item.observation);
+  const evidenceGraph = buildRepairEvidenceGraph({
+    ...(repairEvidence ?? {}),
+    diagnostics: [...(repairEvidence?.diagnostics ?? []), ...trustedDiagnosticObservations],
+    identity
+  });
   const normalizedCandidates = candidates.map(normalizeFailure)
     .sort((a, b) => String(a.patchSha256).localeCompare(String(b.patchSha256)) ||
       canonicalJson(a).localeCompare(canonicalJson(b)));
@@ -250,10 +260,27 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     status: cleanCode(status) ?? 'UNKNOWN',
     errorCode: normalizedError,
     candidates: distinctSemanticCandidates,
-    repairEvidenceFingerprint: evidenceGraph.fingerprint
+    repairEvidenceFingerprint: evidenceGraph.fingerprint,
+    diagnosticResults: diagnosticResults.map(item => ({
+      kind: cleanCode(item?.kind), hypothesisId: cleanCode(item?.hypothesisId),
+      status: cleanCode(item?.status), outcome: cleanCode(item?.outcome),
+      evidenceSha256: /^[a-f0-9]{64}$/.test(item?.evidenceSha256 ?? '') ? item.evidenceSha256 : null
+    }))
   };
   const families = unique(signals.map(signal => signal.family));
   const hypotheses = hypothesesFor(signals, normalizedCandidates);
+  for (const result of diagnosticResults) {
+    if (result?.status !== 'completed' || result?.executionStatus !== 'completed') continue;
+    const hypothesis = hypotheses.find(item => item.id === result.hypothesisId);
+    if (!hypothesis) continue;
+    hypothesis.diagnosticExecution = {
+      kind: cleanCode(result.kind), outcome: result.outcome,
+      evidenceSha256: /^[a-f0-9]{64}$/.test(result.evidenceSha256 ?? '') ? result.evidenceSha256 : null
+    };
+    if (result.outcome === 'supports_hypothesis') hypothesis.status = 'supported_by_trusted_diagnostic';
+    else if (result.outcome === 'refutes_hypothesis') hypothesis.status = 'refuted_by_trusted_diagnostic';
+    else hypothesis.status = 'inconclusive_after_trusted_diagnostic';
+  }
   const baselineTrusted = baselineDiagnostic?.evaluatorTrusted === true &&
     baselineDiagnostic?.evaluatorSha256 != null;
   const baselineCompleted = baselineDiagnostic?.status === 'completed' &&
@@ -288,6 +315,11 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     families,
     signals,
     hypotheses,
+    diagnosticResults: diagnosticResults.map(item => ({
+      kind: cleanCode(item?.kind), hypothesisId: cleanCode(item?.hypothesisId),
+      status: cleanCode(item?.status), outcome: cleanCode(item?.outcome),
+      evidenceSha256: /^[a-f0-9]{64}$/.test(item?.evidenceSha256 ?? '') ? item.evidenceSha256 : null
+    })),
     experimentPlan,
     nextExperiment: experimentPlan.selected ?? null,
     baselineComparison,
