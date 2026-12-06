@@ -39,3 +39,10 @@ test('SSE frames received after the terminal done event cannot mutate or duplica
   assert.match(handle, /if\(finished\)return/);
   assert.match(handle, /finished=true;onDone\(payload\)/);
 });
+\ntest('owner approval UI distinguishes an applied repair candidate from an approved-but-unapplied action', async () => {
+ const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
+ assert.match(source, /data\\.application\\?\\.status==="applied"/);
+ assert.match(source, /Reparationskandidaten applicerades atomiskt/);
+ assert.match(source, /data\\.permit\\.status==="consumed"/);
+ assert.match(source, /Fortsätt med bygge och verifiering/);
+});

@@ -1783,7 +1783,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       const selected = result.status === 'candidate_selected_pending_review' && !!result.selectedCandidateId;
       let approvalPermit = null;
       let approvalFailure = null;
-      if (selected && workspaceCurrent && episodesRecorded && loopRecorded) {
+      if (selected && workspaceCurrent && capsuleJournalRecorded && episodesRecorded && loopRecorded) {
         const selectedCandidate = (result.candidates ?? []).find(candidate => candidate.id === result.selectedCandidateId);
         const patch = selectedCandidate?.patch;
         const patchSha256 = Array.isArray(patch) ? createHash('sha256').update(canonicalJson(patch)).digest('hex') : null;
