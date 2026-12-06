@@ -627,3 +627,29 @@ test('agent checkpoint refuses to resume against a changed project workspace rev
   getWorkspaceRevision:async()=>5
  }),/AGENT_CHECKPOINT_WORKSPACE_REVISION_MISMATCH/);
 });
+
+
+test('oversized checkpoint context disables recovery without falsely failing the live run', async () => {
+ let turn=0,executions=0;
+ const events=[];
+ const checkpointStore = {
+  async get(){return null;},
+  async save(){throw new Error('AGENT_CHECKPOINT_VALUE_TOO_LARGE');},
+  async clear(){return {cleared:false};}
+ };
+ const registry = new ToolRegistry().register({
+  name:'read_large_context',description:'Read data',risk:'read',
+  execute:async()=>{executions++;return {ok:true};}
+ });
+ const model = {complete:async()=>++turn===1
+  ? {kind:'tool_calls',calls:[{name:'read_large_context',arguments:{}}]}
+  : {kind:'final',text:'Finished with a live-only continuation.'}};
+ const result=await runAgent({
+  runId:'checkpoint-oversized',goal:'Continue even when checkpoint is too large',
+  model,registry,authorizeTool:allow,answerPolicy,checkpointStore,
+  onEvent:event=>events.push(event),policy:runPolicy({maxSteps:3})
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(executions,1);
+ assert.ok(events.some(event=>event.type==='agent.checkpoint_unavailable'&&event.reason==='CHECKPOINT_PAYLOAD_TOO_LARGE'));
+});
