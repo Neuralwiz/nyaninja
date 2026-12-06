@@ -16,7 +16,7 @@ const verifierToken = 'verifier-secret-' + 'v'.repeat(40);
 const calls = [];
 const projectAccessKey = 'b'.repeat(64);
 const previewProjectId = 'c'.repeat(32);
-const journalRows = new Map(), idempotencyRows = new Map();
+const journalRows = new Map(), idempotencyRows = new Map(), checkpointRows = new Map();
 const stub = {
   async authorizeProjectAccess({ projectId, projectKey }) { calls.push(['authorizeProjectAccess', projectId]); return { authorized: projectKey === projectAccessKey }; },
   async appendJournalEntry({ key, value }) { if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY'); journalRows.set(key, structuredClone(value)); },
@@ -24,6 +24,19 @@ const stub = {
   async getAgentIdempotency({ key }) { return structuredClone(idempotencyRows.get(key) ?? null); },
   async createAgentIdempotency({ key, value }) { if (idempotencyRows.has(key)) throw new Error('IDEMPOTENCY_ALREADY_EXISTS'); idempotencyRows.set(key, structuredClone(value)); },
   async updateAgentIdempotency({ key, value }) { if (!idempotencyRows.has(key)) throw new Error('IDEMPOTENCY_NOT_FOUND'); idempotencyRows.set(key, structuredClone(value)); },
+  async getAgentCheckpoint({ runId }) { return structuredClone(checkpointRows.get(runId) ?? null); },
+  async saveAgentCheckpoint({ runId, expectedVersion = 0, checkpoint }) {
+    const prior = checkpointRows.get(runId), version = prior?.version ?? 0;
+    if (version !== expectedVersion) return { saved: false, reason: 'AGENT_CHECKPOINT_VERSION_CONFLICT', version };
+    checkpointRows.set(runId, { version: version + 1, checkpoint: structuredClone(checkpoint) });
+    return { saved: true, version: version + 1 };
+  },
+  async clearAgentCheckpoint({ runId, expectedVersion }) {
+    const prior = checkpointRows.get(runId);
+    if (!prior || (expectedVersion !== undefined && prior.version !== expectedVersion)) return { cleared: false };
+    checkpointRows.delete(runId);
+    return { cleared: true };
+  },
   async enqueue(input) { calls.push(['enqueue', input]); return { created: true, job: { jobId: 'a'.repeat(32), state: 'queued' } }; },
   async claimNext(input) { calls.push(['claimNext', input]); return { job: { jobId: 'a'.repeat(32) }, capability: { token: 'lease-secret' } }; },
   async heartbeat(input) { calls.push(['heartbeat', input]); return { state: 'running' }; },
