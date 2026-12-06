@@ -11,14 +11,26 @@ export function rateLimitClass(request) {
   return null;
 }
 
+// IPv6 clients (relays, mobile carriers) rotate addresses inside their prefix on every request,
+// so an exact-IP key never accumulates. Group IPv6 by /48; IPv4 stays exact.
+export function clientKey(ip) {
+  const value = String(ip || '').trim().toLowerCase();
+  if (!value.includes(':')) return value || 'unknown';
+  const [head, tail = ''] = value.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = value.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+  return groups.slice(0, 3).map(group => group.padStart(4, '0')).join(':') + '::/48';
+}
+
 export async function enforceRateLimit(request, env) {
   const kind = rateLimitClass(request);
   if (!kind) return null;
   const limiter = kind === 'chat' ? env.CHAT_RATE_LIMITER : env.API_RATE_LIMITER;
   if (typeof limiter?.limit !== 'function') return null;
-  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const client = clientKey(request.headers.get('cf-connecting-ip'));
   let outcome;
-  try { outcome = await limiter.limit({ key: kind + ':' + ip }); } catch { return null; }
+  try { outcome = await limiter.limit({ key: kind + ':' + client }); } catch { return null; }
   if (outcome?.success !== false) return null;
   return new Response(JSON.stringify({ ok: false, error: 'RATE_LIMITED', retryAfterSeconds: 60 }), {
     status: 429, headers: { ...JSON_HEADERS, 'retry-after': '60' }
