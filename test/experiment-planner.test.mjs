@@ -25,8 +25,8 @@ test('planner deterministically prefers falsifiable read-only diagnostics over b
 
 test('planner never spends a higher-risk experiment when a falsifiable lower-risk probe exists', () => {
   const hypotheses = [
-    { ...hypothesis('expensive', 'controlled_probe', 'controlled_write', 'Observed change.', 'No change.'), supportingSignals: ['A', 'B', 'C', 'D', 'E'] },
-    hypothesis('safe', 'read_probe', 'read_only', 'Digest mismatch.', 'Digests match.')
+    { ...hypothesis('expensive', 'reproduce_external_failure', 'bounded_execution', 'Observed change.', 'No change.'), supportingSignals: ['A', 'B', 'C', 'D', 'E'] },
+    hypothesis('safe', 'verify_evaluator_binding', 'read_only', 'Digest mismatch.', 'Digests match.')
   ];
   const result = selectRepairExperiment({ hypotheses });
   assert.equal(result.selected.kind, 'read_probe');
@@ -35,11 +35,11 @@ test('planner never spends a higher-risk experiment when a falsifiable lower-ris
 
 test('planner skips already attempted experiment kinds and reports inconclusive when exhausted', () => {
   const hypotheses = [
-    hypothesis('one', 'read_probe', 'read_only', 'A', 'B'),
-    hypothesis('two', 'bounded_probe', 'bounded_execution', 'C', 'D')
+    hypothesis('one', 'repeat_boundary_probe', 'read_only', 'A', 'B'),
+    hypothesis('two', 'bounded_reproduction', 'bounded_execution', 'C', 'D')
   ];
-  assert.equal(selectRepairExperiment({ hypotheses, attemptedKinds: ['read_probe'] }).selected.kind, 'bounded_probe');
-  const exhausted = selectRepairExperiment({ hypotheses, attemptedKinds: ['read_probe', 'bounded_probe'] });
+  assert.equal(selectRepairExperiment({ hypotheses, attemptedKinds: ['repeat_boundary_probe'] }) .selected.kind, 'bounded_reproduction');
+  const exhausted = selectRepairExperiment({ hypotheses, attemptedKinds: ['repeat_boundary_probe', 'bounded_reproduction'] });
   assert.equal(exhausted.status, 'inconclusive');
   assert.equal(exhausted.reason, 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED');
   assert.equal(exhausted.selected, null);
@@ -57,7 +57,7 @@ test('planner refuses malformed or missing experiment definitions', () => {
 
 test('planner refuses to select experiments without distinct predicted outcomes', () => {
   const result = selectRepairExperiment({ hypotheses: [
-    hypothesis('vague', 'vague_probe', 'read_only', 'The check may fail.', 'The check may fail.')
+    hypothesis('vague', 'repeatability_check', 'bounded_execution', 'The check may fail.', 'The check may fail.')
   ] });
   assert.equal(result.status, 'inconclusive');
   assert.equal(result.reason, 'NO_VALID_FALSIFIABLE_EXPERIMENT');
