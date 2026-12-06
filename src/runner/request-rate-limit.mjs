@@ -27,10 +27,17 @@ export async function enforceRateLimit(request, env) {
   const kind = rateLimitClass(request);
   if (!kind) return null;
   const limiter = kind === 'chat' ? env.CHAT_RATE_LIMITER : env.API_RATE_LIMITER;
-  if (typeof limiter?.limit !== 'function') return null;
+  if (typeof limiter?.limit !== 'function') {
+    if (env?.CF_VERSION_METADATA) console.warn('rate-limit: binding missing, failing open', kind);
+    return null;
+  }
   const client = clientKey(request.headers.get('cf-connecting-ip'));
   let outcome;
-  try { outcome = await limiter.limit({ key: kind + ':' + client }); } catch { return null; }
+  try { outcome = await limiter.limit({ key: kind + ':' + client }); } catch (error) {
+    console.warn('rate-limit: limiter threw, failing open', kind, String(error?.message || error));
+    return null;
+  }
+  if (outcome?.success === false) console.log('rate-limit: denied', kind, client);
   if (outcome?.success !== false) return null;
   return new Response(JSON.stringify({ ok: false, error: 'RATE_LIMITED', retryAfterSeconds: 60 }), {
     status: 429, headers: { ...JSON_HEADERS, 'retry-after': '60' }
