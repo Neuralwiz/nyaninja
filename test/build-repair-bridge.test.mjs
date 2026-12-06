@@ -104,7 +104,7 @@ test('browser defects only request repair against a verified source snapshot', (
 });
 
 test('asset and gameplay verification failures enter the same bounded repair decision', () => {
-  const common={buildResult:{status:'commands_passed',workspaceIntegrityStatus:'verified',workspaceRevision:7,stages:[]},
+  const common={buildResult:{status:'commands_passed',workspaceIntegrityStatus:'verified',workspaceRevision:7,artifactDigest:'b'.repeat(64),stages:[]},
     workspaceFiles:[{path:'src/game.js',sha256:'a'.repeat(64),content:'export const game = true;'}],
     sandboxBoundary:{status:'verified',boundaryProbe:{hostHidden:true,workspaceReadOnly:true,networkBlocked:true}}};
   const asset=createBuildRepairContext({...common,assetAudit:{status:'failed',missingReferences:[{path:'public/assets/missing.png'}],items:[]}});
@@ -113,6 +113,10 @@ test('asset and gameplay verification failures enter the same bounded repair dec
   assert.equal(gameplay.diagnostics[0].source,'gameplay');
   assert.equal(decideRepairAction(asset).action,'chat_agent_repair');
   assert.equal(decideRepairAction(gameplay).action,'chat_agent_repair');
+  assert.equal(gameplay.failureEvidence.artifactDigest,'b'.repeat(64));
+  assert.deepEqual(gameplay.failureEvidence.mechanics,[{mechanic:'combat',status:'failed'}]);
+  const unbound=createBuildRepairContext({...common,buildResult:{...common.buildResult,artifactDigest:'c'.repeat(64)},gameplayEvidence:{status:'failed',artifactDigest:'b'.repeat(64),checks:[{mechanic:'combat',status:'failed'}]}});
+  assert.equal(decideRepairAction(unbound).reason,'GAMEPLAY_ARTIFACT_IDENTITY_UNVERIFIED');
 });
 
 test('asset and gameplay verification failures enter the same bounded repair decision', () => {
