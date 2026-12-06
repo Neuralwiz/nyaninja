@@ -19,7 +19,10 @@ test('canonical JSON rejects values JSON serialization would silently omit or di
  assert.throws(()=>canonicalJson(hidden),/CHANGE_CAPSULE_CANONICAL_ACCESSOR/);
 });
 test('capsule digest verifies canonical body and fails closed on tampering or malformed values',()=>{
- const capsule=createChangeCapsule(base());
+ const capsule=createChangeCapsule({...base(),failureEvidence:{source:'gameplay',artifactDigest:sha256('failed-build'),mechanics:[{mechanic:'combat',status:'failed'}]}});
+ assert.equal(capsule.failureEvidence.artifactDigest,sha256('failed-build'));
+ assert.equal(verifyChangeCapsule(capsule),true);
+ assert.throws(()=>createChangeCapsule({...base(),failureEvidence:{source:'gameplay',artifactDigest:'bad',mechanics:[]}}),/CHANGE_CAPSULE_FAILURE_EVIDENCE_INVALID/);
  assert.equal(verifyChangeCapsule(capsule),true);
  assert.equal(capsule.schema,CHANGE_CAPSULE_SCHEMA);
  assert.equal(capsule.integrity.algorithm,'sha256');
@@ -27,6 +30,7 @@ test('capsule digest verifies canonical body and fails closed on tampering or ma
  assert.equal(capsule.verification.status,'not_run');
  assert.equal(capsule.lineage.attemptCount,0);
  assert.equal(verifyChangeCapsule({...capsule,runId:'tampered'}),false);
+ assert.equal(verifyChangeCapsule({...capsule,failureEvidence:{...capsule.failureEvidence,artifactDigest:sha256('other-build')}}),false);
  assert.equal(verifyChangeCapsule({...capsule,schema:'nyaninja/change-capsule/v999'}),false);
  assert.equal(verifyChangeCapsule({...capsule,extra:undefined}),false);
  assert.equal(verifyChangeCapsule(null),false);
