@@ -115,8 +115,8 @@ export async function inspectProductExperience({ files = [], readFile, maxFiles 
         const nestedId = /\bid\s*=\s*["']([^"']+)["']/i.exec(label[1])?.[1];
         if (nestedId) nestedLabelIds.add(nestedId);
       }
-      const namedControls = fieldControls.filter(tag => {
-        if (/\btype\s*=\s*["']hidden["']/i.test(tag)) return false;
+      const eligibleFieldControls = fieldControls.filter(tag => !/\btype\s*=\s*["']hidden["']/i.test(tag));
+      const namedControls = eligibleFieldControls.filter(tag => {
         const attr = name => { const match = [...tag.matchAll(/([\\w-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')/g)].find(entry => entry[1].toLowerCase() === name); return (match?.[2] ?? match?.[3] ?? '').trim(); };
         if (attr('aria-label') || attr('title')) return true;
         const labelledBy = attr('aria-labelledby').split(/\s+/).filter(Boolean);
@@ -130,7 +130,7 @@ export async function inspectProductExperience({ files = [], readFile, maxFiles 
       signals.forms += forms;
       signals.interactiveElements += controls.length;
       signals.labelledControls += namedControls;
-      signals.controlsWithoutAccessibleName += Math.max(0, fieldControls.length - namedControls);
+      signals.controlsWithoutAccessibleName += Math.max(0, eligibleFieldControls.length - namedControls);
       signals.images += images.length;
       signals.imagesWithoutAlt += withoutAlt;
       signals.imagesWithAlt += images.length - withoutAlt;
