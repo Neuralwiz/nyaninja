@@ -2439,7 +2439,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (result.status !== 'commands_passed') {
           const rawRepairContext = createBuildRepairContext({
             buildResult: result,
-            workspaceFiles: snapshot.files
+            workspaceFiles: snapshot.files,
+            goal: ownerGoal.trim().slice(0, 2000) || null
           });
           const repairContext = await attachRepairSandboxEvidence(rawRepairContext, env, requestedProjectId);
           const repairDecision = decideRepairAction(repairContext);
