@@ -365,3 +365,9 @@ test('bubblewrap accepts only registered diagnostic operations with their fixed 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+
+test('bubblewrap explicitly advertises its hard-bounded diagnostic evaluator', () => {
+  const executor = createBubblewrapRepairExecutor({ evaluatorPath: '/trusted/evaluator.mjs' });
+  assert.equal(executor.supportsBoundedDiagnostics, true);
+});
