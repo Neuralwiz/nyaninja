@@ -2039,9 +2039,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // The durable project budget is the primary spend guard; this is only a secondary runaway-call ceiling.
   // Per-run image cap. Sets run up to six images; the USD budget gate remains the real spend limit.
   const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12;
+  const MAX_GAME_ASSET_FAILED_CALLS_PER_RUN = 6;
   const MAX_GAME_ASSET_GENERATION_RESERVATION_USD = 0.08;
   const MAX_GAME_ASSET_EDIT_RESERVATION_USD = 0.09;
   let gameAssetGenerationCalls = 0;
+  let gameAssetFailedCalls = 0;
   const reserveGameAssetSpend = async amountUsd => {
     if (typeof projectCoordinator?.reserveGameAssetBudget !== 'function') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
     const reservationId = randomUUID();
@@ -3428,10 +3430,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               candidatePaths.has(asset?.path) && asset.assetId !== assetId
             )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
 
-            if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN) {
+            if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN ||
+                gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
             }
             const generationNumber = ++gameAssetGenerationCalls;
+            let providerReturnedImage = false;
             const budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_GENERATION_RESERVATION_USD);
             emit({
               type: 'workspace.asset_generation_started', scope, assetId, pathBase,
@@ -3449,6 +3453,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               const generated = await generateXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal
               });
+              providerReturnedImage = true;
               await settleGameAssetSpend(budgetReservation, generated.usage, 'completed');
               const extension = {
                 'image/png': '.png',
@@ -3477,6 +3482,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN }
               };
             } catch (error) {
+              // A provider failure produced no image, so it does not spend one of the run's images;
+              // repeated failures have their own cap and the durable USD budget still applies.
+              if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
               await settleGameAssetSpend(budgetReservation, null, 'failed');
               emit({ type: 'workspace.asset_generation_failed', assetId, code: String(error?.message ?? 'XAI_IMAGE_GENERATION_FAILED').slice(0, 120) });
               throw error;
@@ -3556,10 +3564,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 !Number.isSafeInteger(existing.size) || existing.size < 1 || existing.size > 4 * 1024 * 1024) {
               throw new Error('PROJECT_ASSET_EDIT_SOURCE_UNSUPPORTED');
             }
-            if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN) {
+            if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN ||
+                gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
             }
             const generationNumber = ++gameAssetGenerationCalls;
+            let providerReturnedImage = false;
             let budgetReservation = null;
             emit({ type: 'workspace.asset_edit_started', assetId, path: existing.path,
               generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN });
@@ -3582,6 +3592,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 apiKey: env.XAI_API_KEY, prompt, sourceBytes,
                 sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal
               });
+              providerReturnedImage = true;
               await settleGameAssetSpend(budgetReservation, edited.usage, 'completed');
               if (edited.contentType !== existing.contentType) {
                 throw new Error('PROJECT_ASSET_EDIT_FORMAT_CHANGED');
@@ -3606,6 +3617,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 usage: edited.usage,
                 generationBudget: { used: generationNumber, limit: MAX_GAME_ASSET_GENERATIONS_PER_RUN } };
             } catch (error) {
+              // A provider failure produced no image, so it does not spend one of the run's images;
+              // repeated failures have their own cap and the durable USD budget still applies.
+              if (!providerReturnedImage) { gameAssetGenerationCalls--; gameAssetFailedCalls++; }
               if (budgetReservation) await settleGameAssetSpend(budgetReservation, null, 'failed');
               emit({ type: 'workspace.asset_edit_failed', assetId,
                 code: String(error?.message ?? 'XAI_IMAGE_EDIT_FAILED').slice(0, 120) });
