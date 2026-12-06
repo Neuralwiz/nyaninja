@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { selectRepairExperiment } from './experiment-planner.mjs';
+import { buildRepairEvidenceGraph } from './evidence-graph.mjs';
 
 export const FAILURE_INTELLIGENCE_SCHEMA = 'nyaninja/failure-intelligence/v1';
 
@@ -113,6 +114,18 @@ function hypothesesFor(signals, candidates) {
       [signal.code], [],
       { kind: 'repeat_boundary_probe', action: 'Run the executor boundary probe without applying a candidate patch.', expectedIfTrue: 'The same isolation property fails again.', expectedIfFalse: 'All required isolation properties are independently observed as true.', risk: 'read_only' }
     );
+    else if (signal.family === 'artifact_evidence_binding') add(
+      'stale_or_unbound_runtime_evidence',
+      'Runtime observations are not bound to the exact source revision and artifact under repair.',
+      [signal.code], [],
+      { kind: 'rebind_runtime_evidence', action: 'Regenerate the smallest affected runtime or browser observation against the exact current source revision and artifact digest.', expectedIfTrue: 'The regenerated observation carries matching source, revision and artifact identities.', expectedIfFalse: 'The observation remains stale or unbound; do not use it to approve a repair.', risk: 'read_only' }
+    );
+    else if (signal.family === 'external_runtime_failure') add(
+      'external_runtime_contract_failure',
+      'A runtime, browser, gameplay or project diagnostic reports a failure outside the candidate evaluator.',
+      [signal.code], [],
+      { kind: 'reproduce_external_failure', action: 'Reproduce the exact external failure on the unchanged baseline and record the same artifact-bound observation.', expectedIfTrue: 'The unchanged baseline reproduces the reported failure with matching identity.', expectedIfFalse: 'The failure cannot be reproduced on the pinned baseline and remains unconfirmed.', risk: 'bounded_execution' }
+    );
     else if (signal.family === 'execution_timeout') add(
       'execution_budget_or_hang',
       'The candidate execution may exceed its budget or become blocked.',
@@ -152,13 +165,22 @@ function hypothesesFor(signals, candidates) {
  * Deterministic failure fingerprint and falsifiable diagnostic suggestions.
  * All hypotheses remain unconfirmed; this module never asserts root cause.
  */
-export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null, baselineDiagnostic = null } = {}) {
+export function analyzeRepairFailure({ status = 'unknown', candidates = [], errorCode = null, baselineDiagnostic = null, repairEvidence = null, identity = {} } = {}) {
   if (!Array.isArray(candidates) || candidates.length > 6) throw new Error('FAILURE_INTELLIGENCE_CANDIDATES_INVALID');
   const normalizedError = cleanCode(errorCode);
+  const evidenceGraph = buildRepairEvidenceGraph({ ...(repairEvidence ?? {}), identity });
   const normalizedCandidates = candidates.map(normalizeFailure)
     .sort((a, b) => String(a.patchSha256).localeCompare(String(b.patchSha256)) ||
       canonicalJson(a).localeCompare(canonicalJson(b)));
   const signals = classifySignals(status, normalizedError, normalizedCandidates);
+  if (evidenceGraph.counts.stale || evidenceGraph.counts.unbound) signals.push({
+    family: 'artifact_evidence_binding',
+    code: evidenceGraph.counts.stale ? 'STALE_OR_MISMATCHED_EVIDENCE' : 'EVIDENCE_IDENTITY_UNBOUND'
+  });
+  if (evidenceGraph.counts.failed) signals.push({
+    family: 'external_runtime_failure', code: 'EXTERNAL_DIAGNOSTIC_FAILURE_OBSERVED'
+  });
+  signals.sort((a, b) => a.family.localeCompare(b.family) || a.code.localeCompare(b.code));
   // Patch identity is an evidence reference, not the failure itself. Excluding
   // it lets the same underlying failing contract be recognized across new fixes.
   const semanticCandidates = normalizedCandidates
@@ -171,7 +193,8 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
     schema: FAILURE_INTELLIGENCE_SCHEMA,
     status: cleanCode(status) ?? 'UNKNOWN',
     errorCode: normalizedError,
-    candidates: distinctSemanticCandidates
+    candidates: distinctSemanticCandidates,
+    repairEvidenceFingerprint: evidenceGraph.fingerprint
   };
   const families = unique(signals.map(signal => signal.family));
   const hypotheses = hypothesesFor(signals, normalizedCandidates);
@@ -203,6 +226,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   return Object.freeze({
     schema: FAILURE_INTELLIGENCE_SCHEMA,
     fingerprint,
+    evidenceGraph,
     families,
     signals,
     hypotheses,

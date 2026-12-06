@@ -696,7 +696,8 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
           ...(args.constraints ?? {}),
           repairAttempt: attempt,
           previousFailure,
-          diagnosticExperiment: previousFailure?.failureIntelligence?.experimentPlan ?? null
+          diagnosticExperiment: previousFailure?.failureIntelligence?.experimentPlan ?? null,
+          repairEvidenceGraph: previousFailure?.failureIntelligence?.evidenceGraph ?? null
         }
       })
     };
@@ -715,7 +716,15 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
         emit({ type: 'repair.cancelled', attempt, reason: errorCode });
         break;
       }
-      const failureIntelligence = analyzeRepairFailure({ status: 'error', errorCode, candidates: [] });
+      const failureIntelligence = analyzeRepairFailure({
+        status: 'error', errorCode, candidates: [],
+        repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
+        identity: {
+          artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
+          sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
+          workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null
+        }
+      });
       const signature = failureIntelligence.fingerprint;
       const progress = previousFailureSignature === null ? 'initial' :
         previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
@@ -739,7 +748,15 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     const candidateSummaries = (result.candidates ?? []).map(summarizeRepairCandidate);
     const failureIntelligence = result.status === 'candidate_selected_pending_review'
       ? null
-      : analyzeRepairFailure({ status: result.status, candidates: candidateSummaries, baselineDiagnostic: result.baselineDiagnostic });
+      : analyzeRepairFailure({
+          status: result.status, candidates: candidateSummaries, baselineDiagnostic: result.baselineDiagnostic,
+          repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
+          identity: {
+            artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
+            sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
+            workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null
+          }
+        });
     const signature = failureIntelligence?.fingerprint ?? null;
     const progress = previousFailureSignature === null ? 'initial' :
       previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
@@ -793,6 +810,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       failureSignature: item.failureSignature ?? null,
       progress: item.progress ?? 'unknown',
       failureIntelligence: item.failureIntelligence ?? null,
+      evidenceGraph: item.failureIntelligence?.evidenceGraph ?? null,
       repairEpisodeId: item.repairEpisodeId ?? null,
       repairEpisodeSha256: item.repairEpisodeSha256 ?? null,
       capsuleJournalStatus: item.capsuleJournalStatus ?? 'not_connected',
@@ -874,6 +892,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     capsule,
     capsuleJournal,
     repairLoop: { ...loopEvidence, attempts },
+    repairEvidenceGraph: attempts.at(-1)?.failureIntelligence?.evidenceGraph ?? null,
     repairLoopJournal
   };
 }
