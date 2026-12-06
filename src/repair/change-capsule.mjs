@@ -84,8 +84,16 @@ export function createChangeCapsule(payload = {}) {
   if (workspaceRevision !== null && (!Number.isSafeInteger(workspaceRevision) || workspaceRevision < 0)) {
     throw new Error('CHANGE_CAPSULE_WORKSPACE_REVISION_INVALID');
   }
+  const failureEvidence = payload.failureEvidence ?? null;
+  if (failureEvidence !== null && (!failureEvidence || typeof failureEvidence !== 'object' || Array.isArray(failureEvidence) ||
+      failureEvidence.source !== 'gameplay' || !SHA256.test(failureEvidence.artifactDigest ?? '') ||
+      !Array.isArray(failureEvidence.mechanics) || failureEvidence.mechanics.length > 8 ||
+      failureEvidence.mechanics.some(item => !item || !['movement','combat','collision','progression','score','restart'].includes(item.mechanic) || !['passed','failed','not_run'].includes(item.status)))) {
+    throw new Error('CHANGE_CAPSULE_FAILURE_EVIDENCE_INVALID');
+  }
   const body = {
     schema: CHANGE_CAPSULE_SCHEMA,
+    failureEvidence: failureEvidence ? structuredClone(failureEvidence) : null,
     createdAt: payload.createdAt ?? new Date().toISOString(),
     runId: payload.runId,
     identity: {
