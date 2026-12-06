@@ -226,6 +226,12 @@ export function decideRepairAction(context) {
       context.failureEvidence.artifactDigest !== context.artifactDigest)) {
     return { action: 'none', reason: 'GAMEPLAY_ARTIFACT_IDENTITY_UNVERIFIED' };
   }
+  const hasArtifactBoundExperienceIssue = context.diagnostics.some(d =>
+    ['responsive', 'accessibility'].includes(d.source)
+  );
+  if (hasArtifactBoundExperienceIssue && !/^[a-f0-9]{64}$/.test(context.artifactDigest ?? '')) {
+    return { action: 'none', reason: 'BROWSER_ARTIFACT_IDENTITY_UNVERIFIED' };
+  }
   const hasBrowserIssue = context.diagnostics.some(d =>
     ['browser', 'responsive', 'accessibility', 'asset_audit', 'gameplay'].includes(d.source)
   );
