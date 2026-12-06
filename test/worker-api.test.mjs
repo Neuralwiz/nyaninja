@@ -1604,7 +1604,7 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   assert.match(code, /Emulation\.setDeviceMetricsOverride/);
   assert.match(code, /viewportAudits/);
   assert.match(code, /responsiveBreakpoints/);
-  assert.match(code, /document\\.styleSheets/);
+  assert.match(code, /document\.styleSheets/);
   assert.match(code, /breakpoint-below-/);
   assert.match(code, /breakpoint-above-/);
   assert.match(code, /selectedBreakpoints/);
