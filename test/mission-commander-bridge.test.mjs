@@ -161,7 +161,7 @@ test('Commander rejects invalid committed plans before invoking the runtime', as
 });
 
 test('Commander refuses terminal or unplanned mission states without dispatching', async () => {
-  const f = fixture({ state: 'waiting_for_approval' });
+  const f = fixture({ state: 'paused' });
   const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
   const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
   assert.equal(result.status, 'blocked');
