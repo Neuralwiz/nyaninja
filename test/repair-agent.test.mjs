@@ -506,7 +506,7 @@ test('repair agent executes one allowlisted holdout diagnostic and binds its res
           find: 'value = 1', replace: 'value = 2'
         }]
       }] }) },
-      executor: { id: 'pinned-test-executor', evaluate: async input => {
+      executor: { id: 'pinned-test-executor', supportsBoundedDiagnostics: true, evaluate: async input => {
         calls.push(input.candidateId);
         if (input.candidateId === 'failing-holdout-candidate') return {
           status: 'failed', exitCode: 1, testsPassed: false,
