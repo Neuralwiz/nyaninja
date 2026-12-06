@@ -1,0 +1,60 @@
+<!doctype html>
+<!-- Slot-floor fixture (sound). Tiny play-money slot speaking the frank.* wallet protocol.
+     Same game with the faults fixed: the harness must prove every claim. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fixture slot (sound)</title>
+<style>
+body{margin:0;background:#111;color:#eee;font:14px system-ui;display:flex;flex-direction:column;align-items:center;gap:12px;padding-top:40px}
+#reels{font-size:40px;letter-spacing:8px}
+.util{width:44px;height:44px}
+#pngoSpin{width:80px;height:80px;border-radius:50%;font-weight:700}
+#pngoSpin[disabled]{opacity:.4;cursor:not-allowed}
+.hint{font-size:12px}
+#msg{min-height:20px;color:#fbbf24}
+</style></head><body>
+<div>BALANCE <span id="pngoCredit">0,00 kr</span></div>
+<div id="reels">? ? ?</div>
+<div id="msg"></div>
+<div><button class="util" aria-label="Info">i</button> <button class="util" aria-label="Turbo">T</button></div>
+<button id="pngoSpin" aria-label="Spin">SPIN</button>
+<div class="hint">HOLD FOR TURBO</div>
+<script>
+const FLAWED = false;
+const STAKE = 10;
+let credit = 0, bound = false, busy = false, n = 0;
+const session = Date.now().toString(36) + Math.floor(performance.now()).toString(36);
+let seed = 42;
+const rng = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const post = m => parent.postMessage(m, location.origin);
+const fmt = v => v.toFixed(2).replace('.', ',') + ' kr';
+const spinBtn = document.getElementById('pngoSpin');
+function paint() {
+  document.getElementById('pngoCredit').textContent = fmt(credit);
+  const broke = bound && !busy && credit < STAKE;
+  if (!FLAWED) { spinBtn.disabled = broke; document.getElementById('msg').textContent = broke ? 'För lite saldo – sänk insatsen eller fyll på' : ''; }
+}
+addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data || e.data.type !== 'frank.wallet') return;
+  bound = true; if (!busy) credit = e.data.cashSek; paint();
+});
+spinBtn.addEventListener('click', () => {
+  if (busy || !bound) return;
+  if (credit < STAKE) {
+    if (!FLAWED) { document.getElementById('msg').textContent = 'För lite saldo – sänk insatsen eller fyll på'; post({ type: 'frank.lowBalance', gameId: 'fixture', stakeSek: STAKE, haveSek: credit }); }
+    return;
+  }
+  busy = true; const before = credit; credit -= STAKE; paint();
+  setTimeout(() => {
+    const hit = rng() < 0.45;
+    const raw = hit ? STAKE * (0.3 + rng() * 2.7) : 0;
+    const win = FLAWED ? raw : Math.round(raw * 100) / 100;
+    credit += win;
+    document.getElementById('reels').textContent = hit ? '7 7 7' : '7 3 9';
+    n += 1;
+    post({ type: 'frank.round', round: { id: 'FIX-' + session + '-' + n, gameId: 'fixture', win, stake: STAKE, creditBefore: before - STAKE, creditAfter: credit } });
+    post({ type: 'frank.spin', gameId: 'fixture', stakeSek: STAKE, paidSek: Math.round(raw * 100) / 100 });
+    busy = false; paint();
+  }, 250);
+});
+post({ type: 'frank.ready', gameId: 'fixture' });
+</script></body></html>
