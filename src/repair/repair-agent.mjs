@@ -802,7 +802,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       const failureIntelligence = analyzeRepairFailure({
         status: 'error', errorCode, candidates: [],
         repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
-        attemptedExperimentKinds: attempts.map(item => item.failureIntelligence?.experimentPlan?.selected?.kind).filter(Boolean),
+        attemptedExperimentKinds: attempts
+          .filter(item => item.diagnosticExecution && item.diagnosticExecution.status !== 'not_run')
+          .map(item => item.diagnosticExecution.kind).filter(Boolean),
         identity: {
           artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
           sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
@@ -836,7 +838,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       : result.failureIntelligence ?? analyzeRepairFailure({
           status: result.status, candidates: candidateSummaries, baselineDiagnostic: result.baselineDiagnostic,
           repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
-          attemptedExperimentKinds: attempts.map(item => item.failureIntelligence?.experimentPlan?.selected?.kind).filter(Boolean),
+          attemptedExperimentKinds: attempts
+            .filter(item => item.diagnosticExecution && item.diagnosticExecution.status !== 'not_run')
+            .map(item => item.diagnosticExecution.kind).filter(Boolean),
           identity: {
             artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
             sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
