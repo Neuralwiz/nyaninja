@@ -59,7 +59,10 @@ export function verifyGameplayContract({ before, after, snapshots = [], mechanic
         const initial = numberAt(before, path), final = numberAt(after, path);
         if (initial === undefined || final === undefined || initial === null || final === null ||
             typeof initial !== typeof final || !['number','string','boolean'].includes(typeof initial)) return null;
-        const changedDuringRun = observedStates.some(snapshot => {
+        // Restart evidence must come from snapshots captured before the restart action.
+        // The final state is deliberately excluded: a fresh game can advance again immediately
+        // after restart and must not be mistaken for the pre-restart gameplay state.
+        const changedDuringRun = (Array.isArray(snapshots) ? snapshots : []).some(snapshot => {
           const value = numberAt(snapshot, path);
           return value !== undefined && value !== null && typeof value === typeof initial && value !== initial;
         });
