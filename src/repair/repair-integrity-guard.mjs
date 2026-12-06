@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto';
 
 export const REPAIR_INTEGRITY_GUARD_SCHEMA = 'nyaninja/repair-integrity-guard/v1';
-const TEST_PATH = /(?:^|\\/)(?:test|tests|__tests__)(?:\\/)|\\.(?:test|spec)\\.[cm]?[jt]sx?$/i;
-const ASSERTION = /\\b(?:assert\\.(?:ok|equal|strictEqual|deepEqual|throws|rejects|match)|expect\\s*\\()/g;
+const TEST_PATH = /(?:^|\/)(?:test|tests|__tests__)(?:\/)|\.(?:test|spec)\.[cm]?[jt]sx?$/i;
+const ASSERTION = /\b(?:assert\.(?:ok|equal|strictEqual|deepEqual|throws|rejects|match)|expect\s*\()/g;
 const MAX_FILES = 12;
 const MAX_DIFF_LINES = 400;
-const lines = value => String(value ?? '').split(/\\r?\\n/).filter(Boolean);
+const lines = value => String(value ?? '').split(/\r?\n/).filter(Boolean);
 
 /** Conservative static review before sandbox execution; not a substitute for tests. */
 export function inspectRepairPatchIntegrity(edits = []) {
@@ -13,19 +13,19 @@ export function inspectRepairPatchIntegrity(edits = []) {
   const findings = [], paths = new Set();
   let addedLines = 0, removedLines = 0, removedAssertions = 0, addedAssertions = 0;
   for (const edit of edits) {
-    const path = typeof edit?.path === 'string' ? edit.path.replace(/\\\\/g, '/') : '';
+    const path = typeof edit?.path === 'string' ? edit.path.replace(/\\/g, '/') : '';
     if (!path) { findings.push({ code: 'PATCH_PATH_MISSING', path: null }); continue; }
     paths.add(path);
-    const removed = lines(edit.find), added = lines(edit.replace), addedText = added.join('\\n');
+    const removed = lines(edit.find), added = lines(edit.replace), addedText = added.join('\n');
     removedLines += removed.length; addedLines += added.length;
     if (TEST_PATH.test(path)) {
-      removedAssertions += (removed.join('\\n').match(ASSERTION) ?? []).length;
+      removedAssertions += (removed.join('\n').match(ASSERTION) ?? []).length;
       addedAssertions += (addedText.match(ASSERTION) ?? []).length;
-      if (/\\b(?:test|it|describe)\\.skip\\s*\\(/i.test(addedText)) findings.push({ code: 'TEST_SKIPPED_IN_PATCH', path });
+      if (/\b(?:test|it|describe)\.skip\s*\(/i.test(addedText)) findings.push({ code: 'TEST_SKIPPED_IN_PATCH', path });
     }
-    if (/catch\\s*(?:\\([^)]*\\))?\\s*\\{\\s*\\}/.test(addedText)) findings.push({ code: 'EMPTY_CATCH_SWALLOWS_ERROR', path });
-    if (/\\bprocess\\.exit\\s*\\(\\s*0\\s*\\)/.test(addedText)) findings.push({ code: 'FORCED_ZERO_EXIT', path });
-    if (/@(?:ts-ignore|ts-nocheck)\\b|eslint-disable/i.test(addedText)) findings.push({ code: 'STATIC_CHECK_SUPPRESSED', path });
+    if (/catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(addedText)) findings.push({ code: 'EMPTY_CATCH_SWALLOWS_ERROR', path });
+    if (/\bprocess\.exit\s*\(\s*0\s*\)/.test(addedText)) findings.push({ code: 'FORCED_ZERO_EXIT', path });
+    if (/@(?:ts-ignore|ts-nocheck)\b|eslint-disable/i.test(addedText)) findings.push({ code: 'STATIC_CHECK_SUPPRESSED', path });
   }
   if (paths.size > MAX_FILES) findings.push({ code: 'MAX_FILES_EXCEEDED', count: paths.size, limit: MAX_FILES });
   const totalLines = addedLines + removedLines;
