@@ -283,9 +283,9 @@ export function classifyNinjaBuildFailure({ stdout = '', stderr = '', exitCode =
 
 /** Execute a compiled plan through an injected isolated command adapter. */
 export async function runNinjaBuildPlan({
-  files, includeTests = true, workspaceRevision = null, executeCommand, emit = null
+  files, includeTests = true, runtimeProfile = null, workspaceRevision = null, executeCommand, emit = null
 } = {}) {
-  const plan = createNinjaBuildPlan({ files, includeTests });
+  const plan = createNinjaBuildPlan({ files, includeTests, runtimeProfile });
   if (plan.mode !== 'standalone_html' && typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
   const baseline = new Map();
   for (const file of files) {
