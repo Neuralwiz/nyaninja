@@ -4354,13 +4354,38 @@ async function readCompleteWorkspaceText(project, path, maxBytes = 256 * 1024) {
     offset = part.nextOffset;
   }
 }
+function previewCorsHeaders(request) {
+  const origin = request.headers.get('origin');
+  const headers = { 'vary': 'Origin', 'cross-origin-resource-policy': 'cross-origin' };
+  if (origin === 'null') {
+    headers['access-control-allow-origin'] = 'null';
+    headers['access-control-allow-methods'] = 'GET, HEAD, OPTIONS';
+    headers['access-control-allow-headers'] = 'content-type';
+  } else if (origin && origin === new URL(request.url).origin) {
+    headers['access-control-allow-origin'] = origin;
+    headers['access-control-allow-methods'] = 'GET, HEAD, OPTIONS';
+    headers['access-control-allow-headers'] = 'content-type';
+  }
+  return headers;
+}
 async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
-  let filePath;
-  try { filePath = decodeURIComponent(encodedPath); }
+  let decodedPath;
+  try { decodedPath = decodeURIComponent(encodedPath); }
   catch { return response(400, { ok: false, error: 'PROJECT_PREVIEW_PATH_INVALID' }); }
-  const access = await authorizeProjectPreview(request, projectId, env);
-  if (access.response) return access.response;
-  const project = access.project;
+  const [capabilityToken, ...pathParts] = decodedPath.split('/');
+  if (!/^[A-Za-z0-9_-]{43}$/.test(capabilityToken ?? '') || !pathParts.length) {
+    return response(401, { ok: false, error: 'PROJECT_PREVIEW_CAPABILITY_REQUIRED' });
+  }
+  let project;
+  try {
+    project = coordinator(env, projectId);
+    const capability = await project.authorizeProjectPreviewCapability({ projectId, token: capabilityToken });
+    if (!capability?.authorized) return response(401, { ok: false, error: 'PROJECT_PREVIEW_CAPABILITY_INVALID_OR_EXPIRED' });
+  } catch {
+    return response(503, { ok: false, error: 'PROJECT_PREVIEW_CAPABILITY_STORE_UNAVAILABLE' });
+  }
+  const filePath = pathParts.join('/');
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: previewCorsHeaders(request) });
   const content = await readCompleteWorkspaceText(project, filePath);
   if (content == null) {
     const assetPath = filePath.startsWith('assets/') ? 'public/' + filePath : filePath;
@@ -4375,8 +4400,8 @@ async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
       return new Response(object.body, { status: 200, headers: {
         'content-type': asset.contentType, 'content-length': String(asset.size),
         'cache-control': 'private, no-store', 'etag': '"' + asset.sha256 + '"',
-        'x-content-type-options': 'nosniff', 'cross-origin-resource-policy': 'same-origin',
-        'referrer-policy': 'no-referrer'
+        'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+        ...previewCorsHeaders(request)
       }});
     } catch { return response(503, { ok: false, error: 'PROJECT_ASSET_READ_FAILED' }); }
   }
@@ -4388,6 +4413,7 @@ async function serveProjectPreviewFile(projectId, encodedPath, request, env) {
     headers: {
       'content-type': contentType, 'cache-control': 'no-store',
       'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+      ...previewCorsHeaders(request),
       'content-security-policy': "default-src 'none'; connect-src 'none'; object-src 'none'; frame-ancestors 'self'"
     }
   });
@@ -4464,17 +4490,29 @@ async function authorizeProjectPreview(request, projectId, env) {
   } catch {
     return { response: response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' }) };
   }
-  return { project };
+  return { project, projectKey };
 }
 async function serveProjectPreview(projectId, request, env) {
   const access = await authorizeProjectPreview(request, projectId, env);
   if (access.response) return access.response;
   const project = access.project;
+  let previewCapability;
+  try {
+    previewCapability = await project.issueProjectPreviewCapability({
+      projectId, projectKey: access.projectKey
+    });
+  } catch { return response(503, { ok: false, error: 'PROJECT_PREVIEW_CAPABILITY_ISSUE_FAILED' }); }
+  if (!previewCapability || !/^[A-Za-z0-9_-]{43}$/.test(previewCapability.token ?? '')) {
+    return response(503, { ok: false, error: 'PROJECT_PREVIEW_CAPABILITY_UNAVAILABLE' });
+  }
+  const previewFileBase = '/v1/projects/' + encodeURIComponent(projectId) +
+    '/preview-file/' + previewCapability.token + '/';
+  const previewOrigin = new URL(request.url).origin;
   let html;
   try { html = await readCompleteWorkspaceText(project, 'index.html'); }
   catch (error) { return errorResponse(error); }
   if (html == null) return response(404, { ok: false, error: 'PROJECT_PREVIEW_NOT_FOUND' });
-  const baseTag = '<base href="/v1/projects/' + encodeURIComponent(projectId) + '/preview-file/">';
+  const baseTag = '<base href="' + previewFileBase + '">';
   if (/<head(?:\\s[^>]*)?>/i.test(html)) html = html.replace(/<head(?:\\s[^>]*)?>/i, match => match + baseTag);
   else html = baseTag + html;
   const bridge = `<script>
@@ -4533,7 +4571,7 @@ async function serveProjectPreview(projectId, request, env) {
       'cache-control': 'no-store, no-cache, must-revalidate, no-transform',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
-      'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'none'; form-action 'none'; base-uri 'self'; object-src 'none'; frame-ancestors 'self'"
+      'content-security-policy': "default-src 'none'; script-src 'self' 'unsafe-inline' " + previewOrigin + "; style-src 'self' 'unsafe-inline' " + previewOrigin + "; img-src 'self' data: blob: " + previewOrigin + "; font-src 'self' data: " + previewOrigin + "; media-src 'self' data: blob: " + previewOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + previewOrigin + "; object-src 'none'; frame-ancestors 'self'"
     }
   });
 }
@@ -4590,7 +4628,7 @@ export async function handleRepairControlRequest(request, env) {
       return await serveBuildArtifact(projectId, parts[4], parts[5], artifactPath, env);
     }
     if (parts.length === 4 && parts[3] === 'preview' && request.method === 'GET') return await serveProjectPreview(projectId, request, env);
-    if (parts.length >= 5 && parts[3] === 'preview-file' && request.method === 'GET') return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
+    if (parts.length >= 6 && parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method)) return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
 
 
     if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET') {
