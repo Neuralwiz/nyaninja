@@ -2,6 +2,7 @@ const ASSET_KINDS = new Set(['character','enemy','environment','tileset','prop',
 const ASPECT_RATIOS = new Set(['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2']);
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
+const MAX_CONCURRENT_ASSET_GENERATIONS = 2;
 const safeCode = error => {
   const value = String(error?.message ?? 'ASSET_ITEM_FAILED');
   return /^[A-Z0-9_:-]{1,100}$/.test(value) ? value : 'ASSET_ITEM_FAILED';
@@ -62,7 +63,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
   return {
     name: 'game_asset_generate_set',
     version: '1.0.0',
-    description: 'Create a cohesive set of 2–3 original raster game assets in one bounded operation. One shared art direction is applied to every item; each has its own role, prompt, project binding and path. Optionally reference an earlier asset to preserve character/creature identity or visual construction while creating a new immutable variant. Reuses the existing private R2 inventory, per-project spend budget, CAS and binary hydration. Produces still images, not animation or automatic gameplay wiring.',
+    description: 'Create a cohesive set of 2–3 original raster game assets in one bounded operation. Independent items run two at a time; identity-preserving references wait for their source asset. One shared art direction is applied to every item; each has its own role, prompt, project binding and path. Optionally reference an earlier asset to preserve character/creature identity or visual construction while creating a new immutable variant. Reuses the existing private R2 inventory, per-project spend budget, CAS and binary hydration. Produces still images, not animation or automatic gameplay wiring.',
     risk: 'write',
     capabilities: ['workspace.write'],
     effects: ['workspace.write'],
@@ -115,13 +116,9 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
       }
 
       send({ type: 'workspace.asset_set_started', count: prepared.length });
-      const results = [];
-      for (let index = 0; index < prepared.length; index++) {
-        const item = prepared[index];
-        if (context?.signal?.aborted) {
-          results.push({ assetId: item.assetId, status: 'not_run', error: 'AGENT_ABORTED' });
-          break;
-        }
+      const resultsById = new Map();
+      const remaining = [...prepared];
+      const executeItem = async (item, index) => {
         send({ type: 'workspace.asset_set_item_started', assetId: item.assetId, index: index + 1, count: prepared.length });
         try {
           let result;
@@ -152,19 +149,58 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
               quality: item.quality ?? 'medium', expectedSha256: null
             }, context);
           }
-          results.push({
+          const output = {
             assetId: item.assetId, status: 'created', path: result.path, sha256: result.sha256,
             version: result.version, size: result.size, kind: item.kind, role: item.role,
             binding: item.binding, referenceAssetId: item.referenceAssetId ?? null,
             model: result.model ?? null, usage: result.usage ?? null
-          });
+          };
           send({ type: 'workspace.asset_set_item_completed', assetId: item.assetId, index: index + 1, count: prepared.length, sha256: result.sha256 });
+          return output;
         } catch (error) {
           const code = safeCode(error);
-          results.push({ assetId: item.assetId, status: 'failed', error: code });
-          send({ type: 'workspace.asset_set_item_failed', assetId: item.assetId, index: index + 1, count: prepared.length, reason: code });
+          const status = context?.signal?.aborted || code === 'AGENT_ABORTED' ? 'not_run' : 'failed';
+          send({ type: status === 'not_run' ? 'workspace.asset_set_item_skipped' : 'workspace.asset_set_item_failed',
+            assetId: item.assetId, index: index + 1, count: prepared.length, reason: code });
+          return { assetId: item.assetId, status, error: code };
+        }
+      };
+      while (remaining.length) {
+        if (context?.signal?.aborted) {
+          for (const item of remaining.splice(0)) {
+            resultsById.set(item.assetId, { assetId: item.assetId, status: 'not_run', error: 'AGENT_ABORTED' });
+          }
+          break;
+        }
+        for (let index = remaining.length - 1; index >= 0; index--) {
+          const item = remaining[index];
+          const referenceId = item.referenceAssetId;
+          if (referenceId && indexById.has(referenceId) && resultsById.has(referenceId) &&
+              resultsById.get(referenceId).status !== 'created') {
+            remaining.splice(index, 1);
+            resultsById.set(item.assetId, { assetId: item.assetId, status: 'not_run', error: 'GAME_ASSET_SET_REFERENCE_FAILED' });
+            send({ type: 'workspace.asset_set_item_skipped', assetId: item.assetId,
+              index: indexById.get(item.assetId) + 1, count: prepared.length, reason: 'GAME_ASSET_SET_REFERENCE_FAILED' });
+          }
+        }
+        const ready = remaining.filter(item => !item.referenceAssetId ||
+          !indexById.has(item.referenceAssetId) || resultsById.get(item.referenceAssetId)?.status === 'created');
+        if (!ready.length) {
+          for (const item of remaining.splice(0)) {
+            resultsById.set(item.assetId, { assetId: item.assetId, status: 'not_run', error: 'GAME_ASSET_SET_REFERENCE_UNAVAILABLE' });
+          }
+          break;
+        }
+        const batch = ready.slice(0, MAX_CONCURRENT_ASSET_GENERATIONS);
+        const batchResults = await Promise.all(batch.map(item => executeItem(item, indexById.get(item.assetId))));
+        for (let index = 0; index < batch.length; index++) {
+          resultsById.set(batch[index].assetId, batchResults[index]);
+          const pendingIndex = remaining.findIndex(item => item.assetId === batch[index].assetId);
+          if (pendingIndex >= 0) remaining.splice(pendingIndex, 1);
         }
       }
+      const results = prepared.map(item => resultsById.get(item.assetId) ??
+        { assetId: item.assetId, status: 'not_run', error: 'GAME_ASSET_SET_NOT_EXECUTED' });
       const created = results.filter(item => item.status === 'created').length;
       const failed = results.filter(item => item.status === 'failed').length;
       const cancelled = results.some(item => item.error === 'AGENT_ABORTED') || context?.signal?.aborted === true;
