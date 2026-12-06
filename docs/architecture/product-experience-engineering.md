@@ -17,7 +17,7 @@ NyaNinja creates and improves complete web products through the existing Operato
 ## Evidence semantics
 
 - Product source inspection is deterministic and SHA-256-bound. It is source evidence, not proof of rendered behavior.
-- Browser viewport observations report `no_overflow_observed`, `issues_found` or `inconclusive`. A lack of horizontal overflow is not a general responsive-design pass.
+- Browser viewport observations report `no_overflow_observed`, `issues_found` or `inconclusive`. `no_overflow_observed` is emitted only when every required viewport sample explicitly reports no horizontal overflow; missing/unknown measurements remain `inconclusive`. A separate `responsiveCoverage` value (`observed`, `partial` or `unavailable`) reports whether CSS breakpoint discovery was complete, including inaccessible stylesheets and untested discovered thresholds. A lack of horizontal overflow is not a general responsive-design pass.
 - The accessibility scan reports `no_obvious_issues`, `issues_found` or `inconclusive`. It is a bounded semantic heuristic, not WCAG conformance or an accessibility certification.
 - Visual quality remains a model-reviewed judgment grounded in the screenshot and project brief. The system does not manufacture a numeric aesthetic score.
 - Browser rendering is not proof that every route or interaction works. Task-specific flows require real browser interaction evidence; missing evidence remains `not_run` or `inconclusive`.
