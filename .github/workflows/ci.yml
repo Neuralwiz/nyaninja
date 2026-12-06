@@ -68,7 +68,7 @@ jobs:
       - name: Validate Cloudflare repair Worker bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
 
-      # Production deployment and its live smoke tests run in
-      # promote-production.yml, only after this job has passed for the commit.
+      # Deployment is Cloudflare Workers Builds on `main` (see AGENTS.md); it runs the
+      # same tests before it publishes.
 
 

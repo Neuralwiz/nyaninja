@@ -131,19 +131,10 @@ test('browser screenshots are routed to Grok vision and rendered in the chat str
 });
 
 
-test('production is promoted only after green CI and then waits for the deployed Worker health endpoint', async () => {
+test('the deploy-tag smoke checks the live Worker health endpoint and CI never probes production', async () => {
   const ci = await read('../.github/workflows/ci.yml');
-  const workflow = await read('../.github/workflows/promote-production.yml');
   const smoke = await read('../scripts/smoke-production-worker.mjs');
-  assert.doesNotMatch(ci, /smoke-production-worker|smoke-live-execution/, 'CI must not probe production before promotion');
-  assert.match(workflow, /workflow_run:\s+workflows: \[NyaNinja CI\]\s+types: \[completed\]\s+branches: \[main\]/);
-  assert.match(workflow, /github\.event\.workflow_run\.conclusion == 'success' && github\.event\.workflow_run\.event == 'push'/);
-  assert.match(workflow, /select\(\.name == "NyaNinja CI" and \.head_branch == "main"\)/);
-  assert.match(workflow, /git merge-base --is-ancestor "\$sha" origin\/main/);
-  assert.match(workflow, /refusing a non fast-forward/);
-  assert.match(workflow, /git push origin "\$CANDIDATE_SHA:refs\/heads\/production"/);
-  assert.doesNotMatch(workflow, /push (--force|-f)\b|\+refs\/heads\/production/);
-  assert.match(workflow, /Wait for the live Worker to serve the promoted commit[\s\S]*node scripts\/smoke-production-worker\.mjs/);
+  assert.doesNotMatch(ci, /smoke-production-worker|smoke-live-execution/, 'CI must not probe production');
   assert.match(smoke, /https:\/\/nyaninja\.cryptchat\.chat\/health/);
   assert.match(smoke, /body\?\.service === "nyaninja-repair-control"/);
   assert.match(smoke, /body\?\.version\?\.timestamp/);
@@ -158,7 +149,6 @@ test('production is promoted only after green CI and then waits for the deployed
   assert.match(smoke, /const deployablePaths = \[/);
   assert.match(smoke, /"wrangler.jsonc", "package.json", "package-lock.json"/);
   assert.match(smoke, /"src", "demo\/studio", "container"/);
-  assert.match(workflow, /Wait for the live Worker to serve the promoted commit/);
 });
 
 
@@ -199,10 +189,8 @@ test('terminal execution is exposed only when the durable project workspace is a
 
 
 test('one-time live smoke exercises the real chat, Linux build, artifact capture and Browser Run path', async () => {
-  const workflow = await read('../.github/workflows/promote-production.yml');
   const smoke = await read('../scripts/smoke-live-execution.mjs');
   const api = await read('../src/runner/worker-api.mjs');
-  assert.match(workflow, /contains\(github\.event\.workflow_run\.head_commit\.message, '\[live-e2e\]'\)/);
   assert.match(smoke, /x-nyaninja-project-key/);
   assert.match(smoke, /terminal_exec/);
   assert.match(smoke, /project_build/);
@@ -238,10 +226,8 @@ test('terminal stdout and stderr are returned to the owner as safe live chat out
 });
 
 
-test('production deploy-tag smoke receives full git history to identify the latest deployable commit', async () => {
-  const workflow = await read('../.github/workflows/promote-production.yml');
+test('production deploy-tag smoke can identify the latest deployable commit from git history', async () => {
   const smoke = await read('../scripts/smoke-production-worker.mjs');
-  assert.match(workflow, /uses: actions\/checkout@v4\s+with:\s+fetch-depth: 0/);
   assert.match(smoke, /DEPLOYABLE_COMMIT_NOT_FOUND_IN_CHECKOUT_HISTORY/);
 });
 
@@ -319,16 +305,14 @@ test('typed web-agent tools replace model-written browser code and target the ac
   }
 });
 
-test('production config pins the custom domain and a separate staging worker with its own state', async () => {
+test('one Worker: production config pins the custom domain, has no staging env and keeps its state migrations', async () => {
   const config = JSON.parse(await read('../wrangler.jsonc'));
   assert.equal(config.name, 'nyaninja-repair-control');
   assert.equal(config.workers_dev, false);
+  assert.equal(config.env, undefined, 'there is no second (staging) Worker');
   assert.deepEqual(config.routes, [{ pattern: 'nyaninja.cryptchat.chat', custom_domain: true }]);
   assert.deepEqual(config.migrations.map(item => item.tag), ['v1', 'v2', 'v3']);
-  const staging = config.env.staging;
-  assert.equal(staging.name, 'nyaninja-staging');
-  assert.deepEqual(staging.routes, []);
-  assert.ok(staging.r2_buckets.every(item => item.bucket_name !== 'nyaninja-game-assets'));
-  const ids = [...config.ratelimits, ...staging.ratelimits].map(item => item.namespace_id);
+  assert.equal(config.r2_buckets[0].bucket_name, 'nyaninja-game-assets');
+  const ids = config.ratelimits.map(item => item.namespace_id);
   assert.equal(new Set(ids).size, ids.length);
 });

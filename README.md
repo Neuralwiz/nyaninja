@@ -193,4 +193,4 @@ This is an executable orchestration core with a Durable Object storage adapter a
 
 ## Releasing
 
-`main` auto-deploys **staging** (`https://nyaninja-staging.planka.workers.dev`). Production (`nyaninja.cryptchat.chat`) is built by Cloudflare Workers Builds only from the `production` branch. Release with `node scripts/deploy.mjs` (tests, staging check, fast-forward `production`, production `/health` check). Details and rollback: [AGENTS.md](AGENTS.md#deploying-cloudflare).
+NyaNinja is a single Cloudflare Worker, `nyaninja-repair-control` (https://nyaninja.cryptchat.chat). A push to `main` makes Cloudflare Workers Builds test and deploy it. `node scripts/deploy.mjs` verifies the result (live `/health` tag == `main`). Details and rollback: [AGENTS.md](AGENTS.md#deploying-cloudflare).
