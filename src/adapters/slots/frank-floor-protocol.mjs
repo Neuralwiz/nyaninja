@@ -42,6 +42,9 @@ export function parseDisplayedMoney(text) {
  * so every frank.spin must satisfy before − stake + paid = after on the öre.
  */
 export function createFrankFloorWallet({ cashSek = 500 } = {}) {
+  // Self-contained on purpose: the web agent serializes this function into its in-page test lobby.
+  const money = value => Math.round(value * 100) / 100;
+  const finite = value => typeof value === 'number' && Number.isFinite(value);
   if (!finite(cashSek) || cashSek < 0) throw new Error('FRANK_FLOOR_WALLET_INVALID');
   let cash = money(cashSek);
   const spins = [];

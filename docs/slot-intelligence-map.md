@@ -76,6 +76,6 @@ Bevis för att harnessen skiljer rätt från fel: `fixtures/slot-floor/flawed` (
 
 ## 6. Minsta integration, nästa steg
 
-1. Webbagenten (Browser Run) får ett slot-testläge som återanvänder `wallet-round-audit` och protokollpluginen mot en URL – samma Mission Core, ingen ny loop.
+1. Klart 2026-12-07: webbagentens verktyg `slot_playtest` (`src/adapters/slots/slot-browser-tool.mjs` + `slot-page.mjs`) kör samma revision mot en URL i Browser Run-fliken – samma Mission Core, fasta program (observera → välj → agera → verifiera), ingen ny loop. Spelet laddas med skript avstängda, sidan byts mot en testlobby på spelets egen origin som ramar in spelet och ger det lekpengar. Spel utan plånboksprotokoll observeras bara (UI-kontroller); de snurras endast om ägaren bett om det och sidan själv visar demo/lekpengar. Lokalt bevis: `npm run slot:webagent-proof` (exakt samma program via CDP mot Chromium).
 2. Fixar till Frankstudio som diff i `/workspace/frankstudio-diffs/`, aldrig push.
 3. Mattesimulering (fas 3): kör titlarnas egna `print:rtp` i sandlådan och jämför med deklarerad profil; fortfarande studiotryck, inte labbcertifikat.

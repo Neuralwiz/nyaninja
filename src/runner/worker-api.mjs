@@ -36,6 +36,7 @@ import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs'
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../adapters/browser/browser-tools.mjs';
+import { createSlotPlaytestTool } from '../adapters/slots/slot-browser-tool.mjs';
 import { claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, toolOutcomeTone, toolOutputScreenshot } from '../adapters/browser/web-agent-policy.mjs';
 import { readWebPage, readerModelText } from '../adapters/web/web-reader.mjs';
 import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary, sourceViolations, withoutUnbacked } from '../core/source-check.mjs';
@@ -931,6 +932,7 @@ export function swedishToolLabel(name) {
   return TOOL_LABELS[tool] ?? (tool.startsWith('game_asset') ? 'Skapar och binder spelgrafik'
     : tool.startsWith('gameplay_') ? 'Speltestar funktioner och kontroller'
     : tool.startsWith('workspace_') ? 'Arbetar med projektfiler'
+    : tool === 'slot_playtest' ? 'Testar slotspelet i webbläsaren'
     : tool.startsWith('browser_') ? 'Arbetar i webbläsaren' : 'Arbetar');
 }
 
@@ -1097,7 +1099,7 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
     receipt.output?.verification === 'passed' && /^[a-f0-9]{64}$/.test(receipt.output?.artifactDigest ?? ''));
   const browserRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' && (
-      (['browser_snapshot', 'browser_act', 'browser_read'].includes(receipt.name) && receipt.output?.status === 'ok') ||
+      (['browser_snapshot', 'browser_act', 'browser_read', 'slot_playtest'].includes(receipt.name) && receipt.output?.status === 'ok') ||
       (receipt.name === 'project_build' &&
         ['inspected', 'failed'].includes(receipt.output?.browserEvidence?.status) &&
         /^[a-f0-9]{64}$/.test(receipt.output?.browserEvidence?.artifactDigest ?? ''))
@@ -3064,6 +3066,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent) {
     const runBrowser = code => executionAgent.executeBrowser({ code });
     for (const tool of createBrowserTools({ runBrowser, emit, onDocument: rememberPage })) registry.register(tool);
+    // Slot Intelligence plugin: same Browser Run tab and Mission Core, fixed programs, play money only.
+    registry.register(createSlotPlaytestTool({ runBrowser, emit }));
     registry.register({
       name: 'browser_handoff',
       description: 'When a website requires the human to log in, complete MFA/CAPTCHA or enter sensitive information, mint a fresh Cloudflare Live View link and hand control to the user. The link is sent only to the chat UI and MUST NOT be returned to the model or stored.',

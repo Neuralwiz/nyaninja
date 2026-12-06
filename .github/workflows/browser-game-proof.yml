@@ -6,6 +6,7 @@ on:
       - 'src/verification/wallet-*.mjs'
       - 'src/adapters/slots/**'
       - 'scripts/run-slot-floor.mjs'
+      - 'scripts/run-slot-webagent-proof.mjs'
       - 'fixtures/slot-floor/**'
       - 'scripts/run-browser-game-proof.mjs'
       - 'src/core/gameplay-contract.mjs'
@@ -71,6 +72,8 @@ jobs:
         run: npm run game:readability-proof
       - name: Slot floor harness separates a flawed slot from a sound one (play money, desktop + phone)
         run: npm run slot:floor-proof
+      - name: Web agent slot_playtest runs its exact Browser Run programs against the flawed and sound slots
+        run: npm run slot:webagent-proof
       - name: Reproduce browser exploit, verify candidate repair and ratchet
         run: npm run game:browser-proof
       - name: Upload browser proof, screenshots and receipts
@@ -84,5 +87,6 @@ jobs:
             artifacts/browser-game-proof.json
             artifacts/browser-game/
             artifacts/slot-floor/
+            artifacts/slot-webagent/
           if-no-files-found: warn
           retention-days: 14
