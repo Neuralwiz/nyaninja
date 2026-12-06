@@ -180,3 +180,42 @@ test('diagnostic planning excludes experiments already attempted in this repair 
   assert.equal(result.experimentPlan.reason, 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED');
   assert.equal(result.nextExperiment, null);
 });
+
+
+test('causal evidence graph traces observations through signals to hypotheses without asserting causality', () => {
+  const identity = {
+    artifactDigest: 'c'.repeat(64),
+    sourceCommitSha: 'd'.repeat(40),
+    workspaceRevision: 7
+  };
+  const input = {
+    status: 'no_candidate',
+    candidates: [{
+      patchSha256: patchA,
+      evaluation: {
+        status: 'failed',
+        sandbox: { holdoutPassed: 1, holdoutTotal: 2, holdoutFailures: ['edge-case'] }
+      }
+    }],
+    repairEvidence: {
+      diagnostics: [{
+        source: 'browser',
+        status: 'failed',
+        code: 'PLAYER_INPUT_STUCK',
+        ...identity
+      }]
+    },
+    identity
+  };
+  const first = analyzeRepairFailure(input);
+  const second = analyzeRepairFailure(input);
+  const graph = first.causalGraph;
+  assert.equal(graph.schema, 'nyaninja/repair-causal-evidence-graph/v1');
+  assert.equal(graph.interpretation, 'evidence_relationships_not_proven_causality');
+  assert.equal(graph.fingerprint, second.causalGraph.fingerprint);
+  assert.ok(graph.edges.some(edge => edge.relation === 'observed_as' &&
+    edge.from.startsWith('observation:') && edge.to.includes('external_runtime_failure')));
+  assert.ok(graph.edges.some(edge => edge.relation === 'supports' &&
+    edge.to === 'hypothesis:candidate_breaks_hidden_scenario'));
+  assert.equal(first.rootCause, 'unknown');
+});
