@@ -203,6 +203,27 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
         .filter(entry => ['img','image','media','font'].includes(entry.initiatorType) ||
           /\\.(?:png|jpe?g|webp|avif|glb|mp3|ogg|wav|mp4|woff2)(?:[?#]|$)/i.test(entry.name))
         .slice(0, 100).map(entry => entry.name),
+      responsiveBreakpoints: (() => {
+        const values = new Set();
+        const visit = rules => {
+          for (const rule of rules || []) {
+            if (rule.type === 4 && typeof rule.conditionText === 'string') {
+              const matches = rule.conditionText.matchAll(/(?:min|max)-width\\s*:\\s*([\\d.]+)(px|rem|em)\\b/gi);
+              for (const match of matches) {
+                const amount = Number(match[1]);
+                const width = Math.round(amount * (match[2].toLowerCase() === 'px' ? 1 : 16));
+                if (Number.isFinite(width) && width >= 320 && width <= 1920) values.add(width);
+              }
+            }
+            try { if (rule.cssRules) visit(rule.cssRules); } catch {}
+          }
+        };
+        let inaccessibleStylesheets = 0;
+        for (const sheet of [...document.styleSheets]) {
+          try { visit(sheet.cssRules); } catch { inaccessibleStylesheets++; }
+        }
+        return { widths: [...values].sort((a, b) => a - b).slice(0, 40), inaccessibleStylesheets };
+      })(),
       pageErrors: probe.pageErrors || [],
       consoleErrors: probe.consoleErrors || [],
       resourceErrors: probe.resourceErrors || []
@@ -229,11 +250,29 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       return raw && typeof raw === 'object' ? raw : null;
     };
     const viewportAudits = [];
-    const viewportProfiles = [
-      { name: 'mobile', width: 390, height: 844, mobile: true },
-      { name: 'tablet', width: 768, height: 1024, mobile: false },
-      { name: 'desktop', width: 1440, height: 900, mobile: false }
+    const baseline = await inspect();
+    const discoveredBreakpoints = baseline?.responsiveBreakpoints?.widths ?? [];
+    const selectedBreakpoints = discoveredBreakpoints.length <= 3
+      ? discoveredBreakpoints
+      : [discoveredBreakpoints[0], discoveredBreakpoints[Math.floor((discoveredBreakpoints.length - 1) / 2)], discoveredBreakpoints[discoveredBreakpoints.length - 1]];
+    const candidates = [
+      { name: 'mobile', width: 390 },
+      { name: 'tablet', width: 768 },
+      { name: 'desktop', width: 1440 },
+      ...selectedBreakpoints.flatMap(width => [
+        { name: 'breakpoint-below-' + width, width: width - 1, breakpoint: width, edge: 'below' },
+        { name: 'breakpoint-above-' + width, width: width + 1, breakpoint: width, edge: 'above' }
+      ])
     ];
+    const viewportProfiles = [...new Map(candidates
+      .filter(profile => profile.width >= 320 && profile.width <= 1920)
+      .map(profile => [profile.width, profile])).values()]
+      .sort((a, b) => a.width - b.width)
+      .map(profile => ({
+        ...profile,
+        height: profile.width <= 600 ? 844 : profile.width <= 1024 ? 1024 : 900,
+        mobile: profile.width <= 600
+      }));
     try {
       for (const profile of viewportProfiles) {
         await browser.cdp({
@@ -245,6 +284,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
         const sample = await inspect();
         viewportAudits.push({
           profile: profile.name, width: profile.width, height: profile.height,
+          breakpoint: profile.breakpoint ?? null, edge: profile.edge ?? null,
           horizontalOverflow: sample?.viewport?.horizontalOverflow ?? null,
           documentWidth: sample?.viewport?.documentWidth ?? null,
           semantics: sample?.semantics ?? null
@@ -254,7 +294,15 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       try { await browser.cdp({ method: 'Emulation.clearDeviceMetricsOverride', sessionId: 'active' }); } catch {}
     }
     const inspection = await inspect();
-    if (inspection) inspection.viewportAudits = viewportAudits;
+    if (inspection) {
+      inspection.viewportAudits = viewportAudits;
+      inspection.responsiveProbe = {
+        source: 'rendered-stylesheet-media-queries',
+        discoveredBreakpoints: discoveredBreakpoints,
+        testedWidths: viewportProfiles.map(profile => profile.width),
+        inaccessibleStylesheets: baseline?.responsiveBreakpoints?.inaccessibleStylesheets ?? null
+      };
+    }
     return { type: 'build_artifact_browser_run', inspection };
   }`;
 }
