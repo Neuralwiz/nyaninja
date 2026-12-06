@@ -3,6 +3,21 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createNinjaBuildPlan, ninjaBuildCommand, runNinjaBuildPlan, classifyNinjaBuildFailure, validateNinjaBuildArtifactBundle } from '../src/build/ninja-build-plan.mjs';
 
+const runtimeProfile = (npmVersion = '11.6.2') => {
+  const body = {
+    schema: 'nyaninja/runtime-capability-profile/v1',
+    status: 'verified',
+    source: 'isolated_execution_container',
+    tools: {
+      node: { status: 'available', version: '24.11.1' },
+      npm: { status: 'available', version: npmVersion },
+      python3: { status: 'available', version: '3.13.1' },
+      git: { status: 'available', version: '2.47.0' }
+    }
+  };
+  return { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
+};
+
 const files = (manifest, extra = []) => [
   { path: 'package.json', content: JSON.stringify(
     manifest && typeof manifest === 'object' && !Array.isArray(manifest)
@@ -32,6 +47,23 @@ test('Ninja build adapter creates a deterministic npm build, test and typecheck 
   assert.deepEqual(first.commands.map(item => ninjaBuildCommand(item.argv)), [
     'npm run build', 'npm test', 'npm run typecheck'
   ]);
+});
+
+test('build adapter binds npm plans to a verified runtime capability profile', () => {
+  const profile = runtimeProfile();
+  const plan = createNinjaBuildPlan({
+    files: files({ scripts: { build: 'vite build' } }),
+    runtimeProfile: profile
+  });
+  assert.equal(plan.runtimeProfileDigest, profile.digest);
+  assert.throws(() => createNinjaBuildPlan({
+    files: files({ scripts: { build: 'vite build' } }),
+    runtimeProfile: runtimeProfile('10.9.0')
+  }), /BUILD_RUNTIME_PACKAGE_MANAGER_MISMATCH/);
+  assert.throws(() => createNinjaBuildPlan({
+    files: files({ scripts: { build: 'vite build' } }),
+    runtimeProfile: { ...profile, digest: '0'.repeat(64) }
+  }), /BUILD_RUNTIME_PROFILE_DIGEST_MISMATCH/);
 });
 
 test('build adapter installs declared dependencies inside the isolated runner before build', () => {
