@@ -119,6 +119,101 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       });
       return clone(result);
     },
+    async applyRepairEdits({ expectedRevision, edits, actionDigest, capsuleSha256, candidateId, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) fail('PROJECT_WORKSPACE_REPAIR_REVISION_INVALID');
+      if (typeof actionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(actionDigest) ||
+          typeof capsuleSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(capsuleSha256) ||
+          typeof candidateId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(candidateId)) {
+        fail('PROJECT_WORKSPACE_REPAIR_IDENTITY_INVALID');
+      }
+      if (!Array.isArray(edits) || edits.length < 1 || edits.length > 12) fail('PROJECT_WORKSPACE_REPAIR_EDIT_SET_INVALID');
+      const normalizedEdits = edits.map(edit => {
+        if (!edit || typeof edit !== 'object' || Array.isArray(edit)) fail('PROJECT_WORKSPACE_REPAIR_EDIT_INVALID');
+        const path = validatePath(edit.path);
+        writeAuthorization(path, allowedWritePaths);
+        validateExpected(edit.expectedSha256);
+        if (typeof edit.find !== 'string' || !edit.find.length || typeof edit.replace !== 'string') {
+          fail('PROJECT_WORKSPACE_REPAIR_EDIT_INVALID');
+        }
+        validateContent(edit.find);
+        validateContent(edit.replace);
+        return { path, expectedSha256: edit.expectedSha256, find: edit.find, replace: edit.replace };
+      });
+      const applyKey = key('repair-apply:' + actionDigest);
+      let result;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(applyKey);
+        if (prior !== undefined) {
+          if (prior.actionDigest !== actionDigest || prior.capsuleSha256 !== capsuleSha256 ||
+              prior.candidateId !== candidateId) fail('PROJECT_WORKSPACE_REPAIR_IDEMPOTENCY_CONFLICT');
+          result = { ...clone(prior.receipt), replayed: true };
+          return;
+        }
+        const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+        if (meta.revision !== expectedRevision) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
+        const originals = new Map();
+        const outputs = new Map();
+        for (const edit of normalizedEdits) {
+          const current = storage.kv.get(fileKey(edit.path));
+          if (!current || current.deleted) fail('PROJECT_WORKSPACE_FILE_NOT_FOUND');
+          if (current.sha256 !== edit.expectedSha256) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
+          if (!originals.has(edit.path)) {
+            const content = readBlob(current.sha256);
+            originals.set(edit.path, current);
+            outputs.set(edit.path, content);
+          }
+          const source = outputs.get(edit.path);
+          const first = source.indexOf(edit.find);
+          if (first < 0 || source.indexOf(edit.find, first + edit.find.length) !== -1) {
+            fail('PROJECT_WORKSPACE_REPAIR_EDIT_NOT_UNIQUE');
+          }
+          outputs.set(edit.path, source.slice(0, first) + edit.replace + source.slice(first + edit.find.length));
+        }
+        const changed = [];
+        for (const [path, content] of outputs) {
+          const size = validateContent(content);
+          const previous = originals.get(path);
+          const digest = sha256(content);
+          if (digest === previous.sha256) fail('PROJECT_WORKSPACE_REPAIR_NOOP');
+          changed.push({ path, content, size, sha256: digest, previous });
+        }
+        if (meta.revision + changed.length > MAX_REVISION_EVENTS) fail('PROJECT_WORKSPACE_REVISION_LIMIT');
+        let additionalBlobBytes = 0;
+        for (const file of changed) {
+          if (storage.kv.get(blobKey(file.sha256)) === undefined) additionalBlobBytes += file.size;
+        }
+        if (meta.blobBytes + additionalBlobBytes > MAX_BLOB_BYTES) fail('PROJECT_WORKSPACE_STORAGE_QUOTA');
+        const appliedAt = new Date().toISOString();
+        const files = [];
+        for (const file of changed) {
+          if (storage.kv.get(blobKey(file.sha256)) === undefined) {
+            storage.kv.put(blobKey(file.sha256), file.content);
+            meta.blobBytes += file.size;
+          }
+          const version = file.previous.version + 1;
+          const revision = meta.revision + 1;
+          const row = { path: file.path, sha256: file.sha256, size: file.size, version, updatedAt: appliedAt, deleted: false };
+          const event = {
+            seq: revision, type: 'repair.candidate.applied', path: file.path, version,
+            previousSha256: file.previous.sha256, sha256: file.sha256, actionDigest,
+            capsuleSha256, candidateId, occurredAt: appliedAt
+          };
+          storage.kv.put(fileKey(file.path), row);
+          storage.kv.put(historyKey(file.path, version), { ...row, blobKey: blobKey(file.sha256) });
+          storage.kv.put(revisionKey(revision), event);
+          meta.revision = revision;
+          files.push({ path: file.path, sha256: file.sha256, previousSha256: file.previous.sha256, version, revision });
+        }
+        storage.kv.put(metaKey, meta);
+        const receipt = {
+          status: 'applied', actionDigest, capsuleSha256, candidateId,
+          previousRevision: expectedRevision, revision: meta.revision, appliedAt, files
+        };
+        storage.kv.put(applyKey, { actionDigest, capsuleSha256, candidateId, receipt });
+        result = receipt;
+      });
+      return clone(result);
+    },
     async appendFile({ path, content, expectedSha256, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
       const normalized = validatePath(path);
       writeAuthorization(normalized, allowedWritePaths);

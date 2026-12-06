@@ -2002,6 +2002,47 @@ test('owner permit read and approval require the project owner key and exact act
 });
 
 
+test('owner approval applies only the exact repair candidate through workspace CAS', async () => {
+  const permitId = 'repair_' + 'f'.repeat(48);
+  const patch = [{ path: 'src/game.js', expectedSha256: 'a'.repeat(64), find: 'old()', replace: 'new()' }];
+  const patchSha256 = createHash('sha256').update(JSON.stringify(patch)).digest('hex');
+  const action = {
+    schema: 'nyaninja/repair-candidate-apply/v1', kind: 'repair.candidate.apply',
+    projectId: previewProjectId, missionId: 'mission-repair-apply',
+    capsuleSha256: 'b'.repeat(64), candidateId: 'candidate-1',
+    baselineSha256: 'c'.repeat(64), workspaceRevision: 7, patchSha256, patch
+  };
+  const { canonicalJson } = await import('../src/core/journal.mjs');
+  const actionDigest = createHash('sha256').update(canonicalJson(action)).digest('hex');
+  const calls = [];
+  let permit = { permitId, projectId: previewProjectId, missionId: action.missionId,
+    ownerId: previewProjectId, action, actionDigest, status: 'pending' };
+  const project = {
+    async authorizeProjectAccess({ projectId, projectKey }) {
+      return { authorized: projectId === previewProjectId && projectKey === projectAccessKey };
+    },
+    async getOwnerPermit() { calls.push('get'); return permit; },
+    async approveOwnerPermit(input) { calls.push(['approve', input]); permit = { ...permit, status: 'approved' }; return permit; },
+    async consumeOwnerPermit(input) { calls.push(['consume', input]); permit = { ...permit, status: 'consumed' }; return permit; },
+    async applyWorkspaceRepairEdits(input) {
+      calls.push(['apply', input]);
+      return { status: 'applied', revision: 9, files: [{ path: 'src/game.js', sha256: 'd'.repeat(64) }] };
+    }
+  };
+  const base = '/v1/projects/' + previewProjectId + '/missions/' + action.missionId + '/permits/' + permitId + '/approve';
+  const responseValue = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey },
+    body: JSON.stringify({ actionDigest })
+  }), { ...env, REPAIR_COORDINATOR: { getByName() { return project; } } }));
+  assert.equal(responseValue.status, 200);
+  assert.equal(responseValue.body.application.status, 'applied');
+  assert.equal(responseValue.body.verification.status, 'not_run');
+  assert.equal(calls.find(item => Array.isArray(item) && item[0] === 'consume')[1].actionDigest, actionDigest);
+  assert.equal(calls.find(item => Array.isArray(item) && item[0] === 'apply')[1].expectedRevision, 7);
+  assert.deepEqual(calls.find(item => Array.isArray(item) && item[0] === 'apply')[1].edits, patch);
+});
+
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
   assert.match(source, /name: 'game_asset_generate'/);

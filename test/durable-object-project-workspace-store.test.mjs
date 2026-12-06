@@ -59,6 +59,52 @@ test('workspace rejects traversal, sensitive and protected writes', async () => 
   await assert.rejects(() => store.writeFile({ path: 'node_modules/evil/index.js', content: 'unsafe', mode: 'create', expectedSha256: null }), /PROJECT_WORKSPACE_WRITE_DENIED/);
 });
 
+test('verified repair edits apply atomically against one workspace revision and are idempotent', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const first = await store.writeFile({ path: 'src/one.js', content: 'const value = 1;', mode: 'create', expectedSha256: null });
+  const second = await store.writeFile({ path: 'src/two.js', content: 'const other = 2;', mode: 'create', expectedSha256: null });
+  const revision = (await store.getSnapshot()).revision;
+  const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
+  const edits = [
+    { path: 'src/one.js', expectedSha256: first.sha256, find: 'value = 1', replace: 'value = 3' },
+    { path: 'src/two.js', expectedSha256: second.sha256, find: 'other = 2', replace: 'other = 4' }
+  ];
+  const applied = await store.applyRepairEdits({
+    expectedRevision: revision, edits, actionDigest, capsuleSha256, candidateId: 'candidate-1'
+  });
+  assert.equal(applied.status, 'applied');
+  assert.equal(applied.files.length, 2);
+  assert.equal(applied.revision, revision + 2);
+  assert.equal((await store.readFile({ path: 'src/one.js' })).content, 'const value = 3;');
+  assert.equal((await store.readFile({ path: 'src/two.js' })).content, 'const other = 4;');
+  const replay = await store.applyRepairEdits({
+    expectedRevision: revision, edits, actionDigest, capsuleSha256, candidateId: 'candidate-1'
+  });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.revision, applied.revision);
+  await assert.rejects(() => store.applyRepairEdits({
+    expectedRevision: revision, edits: [{ ...edits[0], expectedSha256: '0'.repeat(64) }],
+    actionDigest: 'c'.repeat(64), capsuleSha256, candidateId: 'candidate-2'
+  }), /PROJECT_WORKSPACE_CONCURRENT_MODIFICATION/);
+});
+
+test('repair edit batches fail atomically when a later edit is invalid', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const first = await store.writeFile({ path: 'src/one.js', content: 'const value = 1;', mode: 'create', expectedSha256: null });
+  const second = await store.writeFile({ path: 'src/two.js', content: 'const other = 2;', mode: 'create', expectedSha256: null });
+  const revision = (await store.getSnapshot()).revision;
+  await assert.rejects(() => store.applyRepairEdits({
+    expectedRevision: revision,
+    actionDigest: 'd'.repeat(64), capsuleSha256: 'e'.repeat(64), candidateId: 'candidate-3',
+    edits: [
+      { path: 'src/one.js', expectedSha256: first.sha256, find: 'value = 1', replace: 'value = 9' },
+      { path: 'src/two.js', expectedSha256: second.sha256, find: 'missing', replace: 'other = 9' }
+    ]
+  }), /PROJECT_WORKSPACE_REPAIR_EDIT_NOT_UNIQUE/);
+  assert.equal((await store.getSnapshot()).revision, revision);
+  assert.equal((await store.readFile({ path: 'src/one.js' })).content, 'const value = 1;');
+});
+
 test('deleting a file creates a tombstone but retains its immutable history and blob', async () => {
   const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
   const created = await store.writeFile({ path: 'public/game.js', content: 'game();', mode: 'create', expectedSha256: null });

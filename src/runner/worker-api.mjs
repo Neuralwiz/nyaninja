@@ -1781,8 +1781,63 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       try { currentSnapshot = await projectCoordinator.getWorkspaceExecutionSnapshot(); } catch {}
       const workspaceCurrent = currentSnapshot?.revision === snapshot.revision;
       const selected = result.status === 'candidate_selected_pending_review' && !!result.selectedCandidateId;
-      const reviewStatus = selected && episodesRecorded && loopRecorded && workspaceCurrent ? 'pending_review'
-        : selected ? 'blocked' : 'no_candidate';
+      let approvalPermit = null;
+      let approvalFailure = null;
+      if (selected && workspaceCurrent && episodesRecorded && loopRecorded) {
+        const selectedCandidate = (result.candidates ?? []).find(candidate => candidate.id === result.selectedCandidateId);
+        const patch = selectedCandidate?.patch;
+        const patchSha256 = Array.isArray(patch) ? createHash('sha256').update(canonicalJson(patch)).digest('hex') : null;
+        if (selectedCandidate?.eligible !== true || !Array.isArray(patch) || !patch.length ||
+            patch.length > 12 || patchSha256 !== selectedCandidate.patchSha256) {
+          approvalFailure = 'REPAIR_CANDIDATE_PATCH_INVALID';
+        } else {
+          const action = {
+            schema: 'nyaninja/repair-candidate-apply/v1',
+            kind: 'repair.candidate.apply',
+            projectId: requestedProjectId,
+            missionId,
+            capsuleSha256: result.capsule?.capsuleSha256 ?? null,
+            candidateId: selectedCandidate.id,
+            baselineSha256: result.capsule?.baseline?.sourceSha256 ?? null,
+            workspaceRevision: snapshot.revision,
+            patchSha256,
+            patch
+          };
+          if (!/^[a-f0-9]{64}$/.test(action.capsuleSha256 ?? '') ||
+              !/^[a-f0-9]{64}$/.test(action.baselineSha256 ?? '') ||
+              new TextEncoder().encode(canonicalJson(action)).byteLength > 46 * 1024) {
+            approvalFailure = 'REPAIR_CANDIDATE_APPROVAL_PAYLOAD_INVALID_OR_TOO_LARGE';
+          } else {
+            try {
+              const permitId = 'repair_' + createHash('sha256').update(canonicalJson(action)).digest('hex').slice(0, 48);
+              const permit = await projectCoordinator.createOwnerPermit({
+                permitId, projectId: requestedProjectId, missionId, ownerId: requestedProjectId, action
+              });
+              if (!['pending','approved'].includes(permit.status)) {
+                approvalFailure = 'REPAIR_CANDIDATE_PERMIT_NOT_PENDING';
+              } else {
+                approvalPermit = { permitId: permit.permitId, actionDigest: permit.actionDigest, status: permit.status, expiresAt: permit.expiresAt };
+                const approvalRequest = {
+                  taskId: 'repair-' + selectedCandidate.id,
+                  permitId: permit.permitId,
+                  actionDigest: permit.actionDigest,
+                  toolName: 'repair_candidate_apply',
+                  expiresAt: permit.expiresAt,
+                  status: permit.status,
+                  summary: 'Applicera verifierad reparationskandidat ' + selectedCandidate.id + ' (' + patch.length + ' filändringar)'
+                };
+                if (!ownerApprovalRequests.some(item => item.permitId === permit.permitId)) ownerApprovalRequests.push(approvalRequest);
+                emit({ type: 'mission.approval_required', missionId, ...approvalRequest });
+              }
+            } catch (error) {
+              approvalFailure = String(error?.code ?? error?.message ?? 'REPAIR_CANDIDATE_PERMIT_FAILED')
+                .replace(/[^A-Z0-9_:-]/gi, '_').slice(0, 120);
+            }
+          }
+        }
+      }
+      const reviewStatus = selected && episodesRecorded && loopRecorded && workspaceCurrent && approvalPermit
+        ? 'pending_review' : selected ? 'blocked' : 'no_candidate';
       let missionEvent = { status: 'not_recorded', reason: 'CAPSULE_NOT_CREATED' };
       if (result.capsule?.capsuleSha256) {
         missionEvent = await appendChatMissionEvent(projectCoordinator, {
@@ -1796,6 +1851,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             workspaceRevision: snapshot.revision, workspaceCurrent,
             evaluatorId: evaluator.id, evaluatorSha256: evaluator.sha256,
             verification: evaluator.verification, selectedCandidateId: result.selectedCandidateId ?? null,
+            approvalPermitId: approvalPermit?.permitId ?? null, approvalActionDigest: approvalPermit?.actionDigest ?? null,
+            approvalFailure,
             episodeSha256: result.repairEpisode?.episodeSha256 ?? null,
             capsuleJournalStatus: result.capsuleJournal?.status ?? 'not_connected',
             episodeJournalStatus: result.episodeJournal?.status ?? 'not_connected',
@@ -1815,7 +1872,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         selectedCandidateId: result.selectedCandidateId ?? null,
         capsuleSha256: result.capsule?.capsuleSha256 ?? null,
         baselineSha256: result.capsule?.baseline?.sourceSha256 ?? null,
-        workspaceRevision: snapshot.revision, workspaceCurrent,
+        workspaceRevision: snapshot.revision, workspaceCurrent, approvalPermit, approvalFailure,
         evaluator: { id: evaluator.id, sha256: evaluator.sha256, verification: evaluator.verification, testFiles: evaluator.testFiles },
         candidateSummaries: (result.candidates ?? []).map(candidate => ({
           id: candidate.id, hypothesis: candidate.hypothesis, eligible: candidate.eligible === true,
@@ -4072,11 +4129,57 @@ export async function handleRepairControlRequest(request, env) {
       if (typeof body.actionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(body.actionDigest)) {
         return response(400, { ok: false, error: 'OWNER_PERMIT_ACTION_DIGEST_INVALID' });
       }
-      const permit = await project.approveOwnerPermit({
-        permitId, projectId, missionId, ownerId: projectId,
-        actionDigest: body.actionDigest, approvedBy: 'project-owner'
-      });
-      return response(200, { ok: true, permit });
+      let permit = await project.getOwnerPermit({ permitId, projectId, ownerId: projectId });
+      if (!permit || permit.missionId !== missionId) return response(404, { ok: false, error: 'OWNER_PERMIT_NOT_FOUND' });
+      if (permit.actionDigest !== body.actionDigest) return response(409, { ok: false, error: 'OWNER_PERMIT_ACTION_MISMATCH' });
+      if (permit.status === 'pending') {
+        permit = await project.approveOwnerPermit({
+          permitId, projectId, missionId, ownerId: projectId,
+          actionDigest: body.actionDigest, approvedBy: 'project-owner'
+        });
+      }
+      if (permit.action?.kind !== 'repair.candidate.apply') {
+        return response(200, { ok: true, permit });
+      }
+      const action = permit.action;
+      const patchDigest = Array.isArray(action.patch)
+        ? createHash('sha256').update(canonicalJson(action.patch)).digest('hex') : null;
+      if (action.schema !== 'nyaninja/repair-candidate-apply/v1' ||
+          action.projectId !== projectId || action.missionId !== missionId ||
+          !/^[a-f0-9]{64}$/.test(action.capsuleSha256 ?? '') ||
+          !/^[a-f0-9]{64}$/.test(action.baselineSha256 ?? '') ||
+          !Number.isSafeInteger(action.workspaceRevision) || action.workspaceRevision < 0 ||
+          typeof action.candidateId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(action.candidateId) ||
+          patchDigest !== action.patchSha256 || !Array.isArray(action.patch) || action.patch.length < 1 || action.patch.length > 12) {
+        return response(409, { ok: false, error: 'REPAIR_CANDIDATE_ACTION_INVALID' });
+      }
+      if (!['approved','consumed'].includes(permit.status)) {
+        return response(409, { ok: false, error: 'OWNER_PERMIT_NOT_APPROVED' });
+      }
+      try {
+        if (permit.status === 'approved') {
+          permit = await project.consumeOwnerPermit({
+            permitId, projectId, missionId, ownerId: projectId, action,
+            actionDigest: body.actionDigest
+          });
+        }
+        const application = await project.applyWorkspaceRepairEdits({
+          expectedRevision: action.workspaceRevision,
+          edits: action.patch,
+          actionDigest: body.actionDigest,
+          capsuleSha256: action.capsuleSha256,
+          candidateId: action.candidateId
+        });
+        return response(200, {
+          ok: true, permit, application,
+          verification: { status: 'not_run', next: 'rebuild_and_browser_verify' }
+        });
+      } catch (error) {
+        const code = String(error?.code ?? error?.message ?? 'REPAIR_CANDIDATE_APPLY_FAILED')
+          .replace(/[^A-Z0-9_:-]/g, '_').slice(0, 120);
+        const status = code === 'PROJECT_WORKSPACE_CONCURRENT_MODIFICATION' ? 409 : 503;
+        return response(status, { ok: false, error: code, permit });
+      }
     }
 
     const chatHistoryRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/chat$/.exec(url.pathname);
