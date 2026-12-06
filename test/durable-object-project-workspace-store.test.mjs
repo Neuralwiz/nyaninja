@@ -82,6 +82,8 @@ test('verified repair edits apply atomically against one workspace revision and 
   });
   assert.equal(replay.replayed, true);
   assert.equal(replay.revision, applied.revision);
+  assert.equal((await store.getRepairApplication({ actionDigest })).status, 'applied');
+  assert.equal(await store.getRepairApplication({ actionDigest: 'f'.repeat(64) }), null);
   await assert.rejects(() => store.applyRepairEdits({
     expectedRevision: revision, edits: [{ ...edits[0], expectedSha256: '0'.repeat(64) }],
     actionDigest: 'c'.repeat(64), capsuleSha256, candidateId: 'candidate-2'

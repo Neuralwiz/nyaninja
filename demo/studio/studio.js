@@ -443,14 +443,18 @@ function renderOwnerApproval(assistant,payload){
    const response=await fetch(permitUrl,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
    const data=await response.json();if(!response.ok||data?.ok!==true||data.permit?.actionDigest!==payload.actionDigest)throw new Error("Permit eller åtgärdsfingeravtryck kunde inte verifieras.");
    detail.textContent=JSON.stringify(redact(data.permit.action),null,2);
-   if(data.permit.status==="approved"||data.permit.status==="consumed"){
+   const repairAction=data.permit.action?.kind==="repair.candidate.apply";
+   if(data.permit.status==="approved"||(data.permit.status==="consumed"&&data.application?.status==="applied")){
     approved=true;
-    const repairAction=data.permit.action?.kind==="repair.candidate.apply";
     button.textContent=repairAction&&data.permit.status==="consumed"?"Fortsätt med bygge och verifiering":"Godkänt · fortsätt uppdraget";
     status.textContent=repairAction&&data.permit.status==="consumed"
      ?"Reparationskandidaten är applicerad. Nytt bygge och Browser Run återstår."
      :"Godkännandet finns beständigt sparat. Fortsätt uppdraget när du vill.";
     button.disabled=false;
+   }
+   else if(data.permit.status==="consumed"){
+    status.textContent="Godkännandet är förbrukat men appliceringskvittot saknas. Försök återuppta samma exakta applicering.";
+    button.textContent="Återuppta godkänd applicering";button.disabled=false;
    }
    else if(data.permit.status==="pending"){status.textContent="Granska åtgärden ovan. Godkännandet gäller endast detta exakta innehåll och går inte att återanvända.";button.disabled=false;}
    else{status.textContent="Detta godkännande kan inte längre användas · "+String(data.permit.status);button.disabled=true;}

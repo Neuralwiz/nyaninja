@@ -119,6 +119,17 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
       });
       return clone(result);
     },
+    async getRepairApplication({ actionDigest } = {}) {
+      if (typeof actionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(actionDigest)) {
+        fail('PROJECT_WORKSPACE_REPAIR_IDENTITY_INVALID');
+      }
+      const record = storage.kv.get(key('repair-apply:' + actionDigest));
+      if (record === undefined) return null;
+      if (record.actionDigest !== actionDigest || !record.receipt || record.receipt.actionDigest !== actionDigest) {
+        fail('PROJECT_WORKSPACE_REPAIR_RECEIPT_CORRUPT');
+      }
+      return clone(record.receipt);
+    },
     async applyRepairEdits({ expectedRevision, edits, actionDigest, capsuleSha256, candidateId, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
       if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) fail('PROJECT_WORKSPACE_REPAIR_REVISION_INVALID');
       if (typeof actionDigest !== 'string' || !/^[a-f0-9]{64}$/.test(actionDigest) ||

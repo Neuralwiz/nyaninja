@@ -4123,6 +4123,10 @@ export async function handleRepairControlRequest(request, env) {
       if (request.method === 'GET') {
         const permit = await project.getOwnerPermit({ permitId, projectId, ownerId: projectId });
         if (!permit || permit.missionId !== missionId) return response(404, { ok: false, error: 'OWNER_PERMIT_NOT_FOUND' });
+        if (permit.action?.kind === 'repair.candidate.apply') {
+          const application = await project.getWorkspaceRepairApplication({ actionDigest: permit.actionDigest });
+          return response(200, { ok: true, permit, application, verification: { status: 'not_run' } });
+        }
         return response(200, { ok: true, permit });
       }
       const body = await readJson(request);
