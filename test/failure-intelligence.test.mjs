@@ -259,6 +259,6 @@ test('trusted diagnostic outcomes update only the targeted hypothesis and remain
   assert.equal(hypothesis.status, 'supported_by_trusted_diagnostic');
   assert.equal(hypothesis.diagnosticExecution.evidenceSha256, patchB);
   assert.equal(result.evidenceGraph.counts.current, 1);
-  assert.equal(result.diagnosticResults[0].outcome, 'supports_hypothesis');
+  assert.equal(result.diagnosticResults[0].outcome, 'SUPPORTS_HYPOTHESIS');
   assert.equal(result.rootCause, 'unknown');
 });
