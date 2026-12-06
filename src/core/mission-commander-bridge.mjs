@@ -218,9 +218,7 @@ export function createCommanderMissionTaskAdapters({
 export function createCommanderMissionBridge({ coordinator, runtime, registry, bindings,
   authorizeTask, verifyTask, consumeApproval = null, ownerId = 'commander' } = {}) {
   if (typeof coordinator?.getMission !== 'function' ||
-      typeof coordinator?.appendMissionEvent !== 'function' ||
-      typeof coordinator?.listMissionEvents !== 'function' ||
-      typeof coordinator?.getOwnerPermit !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
+      typeof coordinator?.appendMissionEvent !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
   if (typeof runtime?.runMissionTaskGraph !== 'function') fail('COMMANDER_RUNTIME_REQUIRED');
   if (typeof registry?.get !== 'function') fail('COMMANDER_TOOL_REGISTRY_REQUIRED');
   if (!Array.isArray(bindings) || bindings.length === 0) fail('COMMANDER_TOOL_BINDINGS_REQUIRED');
@@ -253,6 +251,10 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       // Re-entry reads the exact permit recorded for this immutable plan before
       // allowing the same task graph to continue.
       if (mission.state === 'waiting_for_approval') {
+        if (typeof coordinator.listMissionEvents !== 'function' ||
+            typeof coordinator.getOwnerPermit !== 'function') {
+          return { status: 'blocked', reason: 'COMMANDER_APPROVAL_RECOVERY_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
         const events = await coordinator.listMissionEvents({ projectId, missionId, limit: 100 });
         const approvalEvent = [...events].reverse().find(event =>
           event?.type === 'mission.approval_required' &&
@@ -348,6 +350,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       if (result?.status === 'awaiting_approval') {
         const decision = approvalDecisions.get(result.taskId);
         if (decision) {
+          if (typeof coordinator.getOwnerPermit !== 'function') {
+            return { ...result, status: 'blocked', reason: 'COMMANDER_APPROVAL_STORE_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
+          }
           const permit = await coordinator.getOwnerPermit({
             permitId: decision.permitId, projectId, ownerId: projectId
           });
