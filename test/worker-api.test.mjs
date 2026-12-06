@@ -1297,6 +1297,13 @@ test('project preview resolves relative source files from the same persistent wo
   ), env);
   assert.equal(css.status, 200);
   assert.ok((await css.text()).includes('/v1/projects/' + previewProjectId + '/preview-file/' + 'a'.repeat(43) + '/assets/hero.png'));
+  calls.length = 0;
+  const denied = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/' + 'b'.repeat(43) + '/src/game.js',
+    { method: 'GET', headers: { origin: 'null' } }
+  ), env);
+  assert.equal(denied.status, 401);
+  assert.equal(calls.some(call => call[0] === 'readWorkspaceFile'), false);
 });
 
 
