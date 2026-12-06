@@ -86,6 +86,7 @@ Current integration boundaries:
 - The Runner Bridge has durable leases, snapshots and signed receipts, but a production task executor binding to the provisioned Linux runner is not yet established.
 - The verifier is a separately bound read-only tool in the current Worker registry, not a separately deployed verifier service with independent credentials/host.
 - Task state is durable in the task store and operational events are journaled, but a complete projection of task events into the Mission event stream is not yet implemented.
+- The chat request now renews its durable Mission Run Lease on a timer as well as on activity events, so long quiet model/tool calls do not appear abandoned while the HTTP request is still alive. This is lease liveness only: it does not persist the JavaScript agent process, detach it from the request, or guarantee recovery after Worker termination or client/request abort.
 - End-to-end pause/resume/cancel coordination across active runner processes remains incomplete.
 - Artifact production, candidate promotion, rollback and deployment are separate workflows; task DAG completion alone does not authorize them.
 
