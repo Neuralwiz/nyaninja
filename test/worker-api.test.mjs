@@ -2160,6 +2160,38 @@ test('game outcome stays incomplete until a gameplay probe passes against the ex
   assert.equal(outcome.gameplayStatus,'passed');
 });
 
+test('latest failed build invalidates an earlier successful game artifact', () => {
+  const digest='a'.repeat(64);
+  const successful={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
+    workspaceIntegrityStatus:'verified',artifactStatus:'captured',artifactPreview:{status:'available'},
+    browserStatus:'inspected',artifactManifest:{artifactDigest:digest},assetAudit:{status:'not_applicable'}};
+  const outcome=summarizeProjectOutcome([
+    {kind:'tool',name:'project_build',status:'ok',output:successful},
+    {kind:'tool',name:'gameplay_probe_artifact',status:'ok',
+      output:{status:'passed',verification:'passed',artifactDigest:digest}},
+    {kind:'tool',name:'project_build',status:'error',output:{error:'BUILD_FAILED'}}
+  ],'Skapa ett Snake-spel');
+  assert.equal(outcome.status,'incomplete');
+  assert.equal(outcome.reason,'LATEST_PROJECT_BUILD_UNAVAILABLE');
+  assert.equal(outcome.artifactDigest,null);
+});
+
+test('project writes after a successful build invalidate its ready artifact until rebuilt', () => {
+  const digest='b'.repeat(64);
+  const successful={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
+    workspaceIntegrityStatus:'verified',artifactStatus:'captured',artifactPreview:{status:'available'},
+    browserStatus:'inspected',artifactManifest:{artifactDigest:digest},assetAudit:{status:'verified'}};
+  const outcome=summarizeProjectOutcome([
+    {kind:'tool',name:'project_build',status:'ok',output:successful},
+    {kind:'tool',name:'gameplay_probe_artifact',status:'ok',
+      output:{status:'passed',verification:'passed',artifactDigest:digest}},
+    {kind:'tool',name:'workspace_write_file',status:'ok',output:{path:'game.js'}}
+  ],'Skapa ett Snake-spel');
+  assert.equal(outcome.status,'incomplete');
+  assert.equal(outcome.reason,'PROJECT_CHANGED_AFTER_BUILD');
+  assert.equal(outcome.gameplayStatus,'not_run');
+});
+
 test('non-game project builds do not require a gameplay probe, but still require artifact and browser evidence', () => {
   const output={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
