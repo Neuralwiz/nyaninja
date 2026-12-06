@@ -77,7 +77,7 @@ export async function runAgent({
     typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
- let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,forceFinal=null,timeNoteSent=false;
+ let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null;
@@ -140,7 +140,7 @@ export async function runAgent({
  const emit=event=>{try{onEvent?.(event);}catch{}};
  const remainingRunMs=()=>Math.max(0,policy.maxRunMs-(now()-started));
  const saveCheckpoint=async step=>{
-  if(!checkpointStore)return;
+  if(!checkpointStore||checkpointDisabled)return;
   const sequence=checkpointSequence+1;
   let workspaceRevision=null;
   if(typeof getWorkspaceRevision==='function') {
@@ -519,6 +519,11 @@ export async function runAgent({
   }
   try { await saveCheckpoint(step); }
   catch(error) {
+   if(error?.message==='AGENT_CHECKPOINT_VALUE_TOO_LARGE') {
+    checkpointDisabled=true;
+    emit({type:'agent.checkpoint_unavailable',step,reason:'CHECKPOINT_PAYLOAD_TOO_LARGE'});
+    continue;
+   }
    emit({type:'agent.checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
    return {status:'blocked',reason:'AGENT_CHECKPOINT_PERSIST_FAILED',receipts:allReceipts,journal,...(mission?{mission}:{})};
   }
