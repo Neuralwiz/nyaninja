@@ -253,6 +253,69 @@ test('durable agent activity is ordered, attempt-bound and does not advance miss
   assert.equal(m.lastAgentRun.attemptId, 'attempt-44');
 });
 
+test('mission activity durably accepts bounded gameplay mechanics and asset audit evidence', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'game-run-1', attemptId: 'game-attempt-1' });
+  const result = apply(m, 'mission.agent_activity', {
+    runId: 'game-run-1',
+    attemptId: 'game-attempt-1',
+    firstActivityIndex: 1,
+    lastActivityIndex: 2,
+    items: [
+      {
+        index: 1,
+        activityType: 'gameplay.probe_completed',
+        label: 'Gameplay-kontrakt verifierad',
+        tone: 'success',
+        details: {
+          artifactDigest: 'a'.repeat(64),
+          verification: 'passed',
+          visualFrameChanged: true,
+          mechanicResults: [
+            { mechanic: 'movement', status: 'passed', reason: null },
+            { mechanic: 'restart', status: 'passed', reason: null }
+          ]
+        }
+      },
+      {
+        index: 2,
+        activityType: 'build.project_asset_audit_completed',
+        label: 'Spelassets verifierade',
+        tone: 'success',
+        details: {
+          artifactDigest: 'a'.repeat(64),
+          assetAudit: {
+            status: 'verified', checked: 8, verified: 8, failed: 0,
+            omittedCount: 0, missingReferenceCount: 0, unboundCount: 0,
+            gameObjectNotFoundCount: 0, unreferencedCount: 0,
+            invalidAnimationBindingCount: 0, missingFromBuildCount: 0,
+            browserLoadFailureCount: 0
+          }
+        }
+      }
+    ]
+  });
+  assert.equal(result.state, 'understanding');
+  assert.equal(result.lastAgentRun.activityCount, 2);
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    runId: 'game-run-1', attemptId: 'game-attempt-1',
+    firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{
+      index: 1, activityType: 'gameplay.probe_completed', label: 'Bad mechanic evidence',
+      tone: 'success', details: { mechanicResults: [{ mechanic: 'teleport', status: 'passed' }] }
+    }]
+  }), /MISSION_ACTIVITY_DETAIL_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    runId: 'game-run-1', attemptId: 'game-attempt-1',
+    firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{
+      index: 1, activityType: 'build.project_asset_audit_completed', label: 'Bad asset evidence',
+      tone: 'success', details: { assetAudit: { status: 'verified', checked: -1 } }
+    }]
+  }), /MISSION_ACTIVITY_DETAIL_INVALID/);
+});
+
 test('agent activity rejects an old attempt, sequence gaps and writes after completion', () => {
   let m = start();
   m = apply(m, 'mission.understanding_started');
