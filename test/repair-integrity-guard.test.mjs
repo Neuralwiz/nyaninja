@@ -59,6 +59,9 @@ test('repair agent rejects integrity-violating candidates before sandbox executi
     assert.equal(result.status, 'no_candidate');
     assert.equal(result.candidates[0].reason, 'PATCH_INTEGRITY_REJECTED');
     assert.equal(result.candidates[0].integrity.status, 'rejected');
+    assert.match(result.candidates[0].integrity.guardDigest, /^[a-f0-9]{64}$/);
+    assert.equal(result.repairEpisode.candidates[0].integrity.status, 'rejected');
+    assert.equal(result.repairEpisode.candidates[0].integrity.guardDigest, result.candidates[0].integrity.guardDigest);
     assert.equal(result.candidates[0].evaluation.status, 'not_run');
     assert.equal(result.candidates[0].eligible, false);
   } finally { await rm(root, { recursive: true, force: true }); }

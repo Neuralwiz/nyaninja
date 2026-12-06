@@ -46,6 +46,17 @@ export function createRepairEpisode({
         patchSha256: ranking?.patchSha256 ?? digestPatch(candidate),
         eligible: candidate.eligible === true && ranking?.eligible === true,
         rejection: ranking?.rejection ?? candidate.reason ?? null,
+        integrity: candidate.integrity ? {
+          schema: candidate.integrity.schema ?? null,
+          status: candidate.integrity.status ?? 'unknown',
+          passed: candidate.integrity.passed === true,
+          guardDigest: /^[a-f0-9]{64}$/.test(candidate.integrity.guardDigest ?? '')
+            ? candidate.integrity.guardDigest : null,
+          findings: (candidate.integrity.findings ?? []).slice(0, 12).map(item => ({
+            code: typeof item?.code === 'string' ? item.code.slice(0, 100) : 'UNKNOWN',
+            path: typeof item?.path === 'string' ? item.path.slice(0, 240) : null
+          }))
+        } : { status: 'not_run' },
         evaluation: {
           status: candidate.evaluation?.status ?? 'not_run',
           exitCode: Number.isInteger(candidate.evaluation?.exitCode) ? candidate.evaluation.exitCode : null,
