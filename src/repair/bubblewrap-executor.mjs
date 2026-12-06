@@ -387,15 +387,21 @@ export function createBubblewrapRepairExecutor({
 
       const sentinelPath = join(tmpdir(), 'nyaninja-host-sentinel-' + randomUUID());
       await writeFile(sentinelPath, 'host-only-secret-marker', { flag: 'wx', mode: 0o600 });
+      const executionDeadline = Date.now() + executionTimeoutMs;
+      const remainingExecutionMs = () => {
+        const remaining = executionDeadline - Date.now();
+        if (remaining <= 0) throw new Error('REPAIR_SANDBOX_DIAGNOSTIC_BUDGET_EXHAUSTED');
+        return remaining;
+      };
       try {
-        const probeResult = await runBoundaryProbe(workspacePath, sentinelPath, executionTimeoutMs);
+        const probeResult = await runBoundaryProbe(workspacePath, sentinelPath, remainingExecutionMs());
 
         const execution = await runSandbox(
           workspacePath,
           buildCandidateRunnerSource(),
           ['/workspace/' + contract.file, contract.exportName],
           JSON.stringify({ marker: resultMarker, cases }),
-          executionTimeoutMs,
+          remainingExecutionMs(),
           { frozenIntrinsics }
         );
         if (execution.exitCode !== 0 || execution.timedOut || execution.overflow) {
@@ -427,7 +433,7 @@ export function createBubblewrapRepairExecutor({
         }
         let testSuite = null;
         if (testFiles.length) {
-          const projectTestRun = await runSandboxNode(workspacePath, buildProjectTestRunnerArgs(testFiles), executionTimeoutMs, frozenIntrinsics);
+          const projectTestRun = await runSandboxNode(workspacePath, buildProjectTestRunnerArgs(testFiles), remainingExecutionMs(), frozenIntrinsics);
           testSuite = {
             exitCode: projectTestRun.exitCode,
             errorCode: projectTestRun.errorCode,
