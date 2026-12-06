@@ -2170,3 +2170,20 @@ test('non-game project builds do not require a gameplay probe, but still require
   assert.equal(outcome.status,'passed');
   assert.equal(outcome.gameplayStatus,'not_required');
 });
+
+test('simple arcade requests use low reasoning effort; other requests keep the model default', async () => {
+  const { chatReasoningEffort } = await import('../src/runner/worker-api.mjs');
+  assert.equal(chatReasoningEffort({ message: 'Skapa ett enkelt Snake-spel med poängräknare och restart-knapp' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'Gör ett pong-spel' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), null);
+});
+
+test('paid image tools are only offered for simple arcade games when the user asks for art', async () => {
+  const { isQuickArcadeRequest, wantsGameArt } = await import('../src/runner/worker-api.mjs');
+  assert.equal(isQuickArcadeRequest('Skapa ett enkelt Snake-spel med poängräknare och restart-knapp'), true);
+  assert.equal(wantsGameArt('Skapa ett enkelt Snake-spel med poängräknare och restart-knapp'), false);
+  assert.equal(wantsGameArt('Skapa ett Snake-spel med egna sprites'), true);
+  assert.equal(wantsGameArt('Gör Pong med tecknad grafik'), true);
+  const source = await (await import('node:fs/promises')).readFile(new URL('../src/runner/xai-image-generation.mjs', import.meta.url), 'utf8');
+  assert.match(source, /AbortSignal\.any\(\[signal, AbortSignal\.timeout\(IMAGE_TIMEOUT_MS\)\]\)/);
+});

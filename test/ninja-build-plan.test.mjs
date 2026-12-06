@@ -345,3 +345,16 @@ test('standalone HTML build verifies snapshot hashes without starting npm or a s
   assert.ok(events.some(event => event.type === 'build.command_completed' &&
     event.command === 'standalone_html' && event.status === 'passed'));
 });
+
+test('standalone HTML projects are served as-is: static files become the artifact without a container', async () => {
+  const { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } = await import('../src/build/ninja-build-plan.mjs');
+  const bundle = standaloneArtifactBundle({ files: [
+    { path: 'index.html', content: '<!doctype html><title>Snake</title><link rel="stylesheet" href="style.css"><script src="game.js"></script>' },
+    { path: 'style.css', content: 'body{margin:0}' }, { path: 'game.js', content: 'let score = 0;' },
+    { path: 'tests/game.test.js', content: 'x' }, { path: 'package.json', content: '{}' }, { path: 'README.md', content: '# x' }
+  ], binaryAssets: [{ path: 'public/assets/head.png', contentBase64: Buffer.from([137, 80, 78, 71]).toString('base64') }] });
+  assert.deepEqual(bundle.files.map(file => file.path).sort(), ['dist/game.js', 'dist/index.html', 'dist/public/assets/head.png', 'dist/style.css']);
+  const validated = validateNinjaBuildArtifactBundle(bundle);
+  assert.equal(validated.status, 'captured');
+  assert.equal(Buffer.from(bundle.files.find(file => file.path === 'dist/index.html').contentBase64, 'base64').toString(), '<!doctype html><title>Snake</title><link rel="stylesheet" href="style.css"><script src="game.js"></script>');
+});

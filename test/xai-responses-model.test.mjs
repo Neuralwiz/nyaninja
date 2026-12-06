@@ -112,3 +112,20 @@ test('xAI Responses adapter preserves screenshot images in function call outputs
   ]
  });
 });
+
+test('xAI adapter sends a configured reasoning effort and drops it once if the provider rejects it', async () => {
+  const bodies = [];
+  const stream = 'data: {"type":"response.completed","response":{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}}\n\n';
+  let first = true;
+  const fetchImpl = async (_url, init) => {
+    bodies.push(JSON.parse(init.body));
+    if (first) { first = false; return new Response('{"error":{"code":"invalid_request"}}', { status: 400 }); }
+    return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  };
+  const model = createXaiResponsesModel({ apiKey: 'k', fetchImpl, reasoningEffort: 'low' });
+  const result = await model.complete({ messages: [{ role: 'user', content: 'hej' }] });
+  assert.equal(result.text, 'ok');
+  assert.deepEqual(bodies[0].reasoning, { effort: 'low' });
+  assert.equal(bodies[1].reasoning, undefined);
+  assert.equal(result.telemetry.reasoningEffort, 'default');
+});

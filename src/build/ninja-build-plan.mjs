@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -35,6 +36,25 @@ const mediaTypeForBuildArtifact = path => ({
   '.otf': 'font/otf', '.glb': 'model/gltf-binary', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg',
   '.wav': 'audio/wav', '.mp4': 'video/mp4', '.webm': 'video/webm'
 })[path.slice(path.lastIndexOf('.')).toLowerCase()] ?? 'application/octet-stream';
+
+// Static web files a standalone page may load; tests are not served.
+const STANDALONE_ARTIFACT_PATH = /^(?!(?:tests?|__tests__|e2e)\/)(?:[A-Za-z0-9_@+-][A-Za-z0-9_@+.-]*\/)*[A-Za-z0-9_@+-][A-Za-z0-9_@+.-]*\.(?:html|css|js|mjs|json|svg|png|jpe?g|webp|gif|avif|ico|woff2?|ttf|otf|mp3|ogg|wav|glb)$/i;
+const STANDALONE_EXCLUDED = new Set(['package.json', 'game.json']);
+
+/** A standalone HTML project needs no build: its static files are served as-is from dist/. */
+export function standaloneArtifactBundle({ files = [], binaryAssets = [] } = {}) {
+  const out = [];
+  const add = (path, bytes) => out.push({ path: 'dist/' + path, sha256: createHash('sha256').update(bytes).digest('hex'),
+    size: bytes.byteLength, contentBase64: Buffer.from(bytes).toString('base64') });
+  for (const file of files) {
+    if (typeof file?.path === 'string' && typeof file.content === 'string' && STANDALONE_ARTIFACT_PATH.test(file.path) &&
+        !STANDALONE_EXCLUDED.has(file.path) && !/\.(?:test|spec)\.[cm]?js$/i.test(file.path)) add(file.path, Buffer.from(file.content, 'utf8'));
+  }
+  for (const asset of binaryAssets) {
+    if (typeof asset?.path === 'string' && typeof asset.contentBase64 === 'string' && STANDALONE_ARTIFACT_PATH.test(asset.path)) add(asset.path, Buffer.from(asset.contentBase64, 'base64'));
+  }
+  return { complete: true, files: out };
+}
 
 /** Validate a bounded build-output export before any bytes enter durable storage. */
 export function validateNinjaBuildArtifactBundle(bundle) {

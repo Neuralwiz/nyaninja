@@ -5,7 +5,7 @@ import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
 import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
-import { validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
+import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
 const MAX_TERMINAL_OUTPUT_BYTES = MAX_TERMINAL_OUTPUT_CHARS * 4;
@@ -160,15 +160,6 @@ const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
   "                complete = False; continue",
   "            files.append({'path': rel, 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw), 'contentBase64': base64.b64encode(raw).decode('ascii')})",
   "            total += len(raw)",
-  "if not files and data.get('allowStandaloneHtml') is True:",
-  "    path = workspace / 'index.html'",
-  "    if path.is_file() and not path.is_symlink():",
-  "        raw = path.read_bytes()",
-  "        if len(raw) <= max_file:",
-  "            files.append({'path': 'dist/index.html', 'sha256': hashlib.sha256(raw).hexdigest(), 'size': len(raw), 'contentBase64': base64.b64encode(raw).decode('ascii')})",
-  "            total += len(raw)",
-  "        else: complete = False",
-  "    else: complete = False",
   "print(json.dumps({'complete': complete, 'files': files}, separators=(',', ':')))"
 ].join("\n");
 
@@ -438,14 +429,14 @@ export class NyaNinjaExecutionAgent extends Agent {
     return execution;
   }
 
-  async captureBuildArtifactsSerial({ workspaceRevision, planDigest, allowStandaloneHtml = false } = {}) {
+  async captureBuildArtifactsSerial({ workspaceRevision, planDigest } = {}) {
     if (typeof planDigest !== "string" || !/^[a-f0-9]{64}$/.test(planDigest) ||
         (typeof workspaceRevision !== "string" && !Number.isSafeInteger(workspaceRevision))) {
       throw new Error("BUILD_ARTIFACT_BINDING_INVALID");
     }
     const container = await this.ensureContainer();
     const process = await container.exec(["python3", "-c", CAPTURE_BUILD_ARTIFACTS_SCRIPT], {
-      cwd: "/workspace", stdin: byteStream({ allowStandaloneHtml: allowStandaloneHtml === true })
+      cwd: "/workspace", stdin: byteStream({})
     });
     const output = await process.output();
     if (output.exitCode !== 0) throw new Error("BUILD_ARTIFACT_EXPORT_FAILED");
@@ -456,6 +447,31 @@ export class NyaNinjaExecutionAgent extends Agent {
     let exported;
     try { exported = JSON.parse(raw); }
     catch { throw new Error("BUILD_ARTIFACT_EXPORT_INVALID"); }
+    return this.persistBuildArtifactBundle(exported, { workspaceRevision, planDigest });
+  }
+
+  /**
+   * A standalone HTML project needs no container: its files are the artifact. They are
+   * served as-is from dist/, bound to the same frozen workspace revision and plan digest.
+   */
+  captureStandaloneArtifacts(input = {}) {
+    const execution = this.terminalQueue.then(() => this.captureStandaloneArtifactsSerial(input));
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async captureStandaloneArtifactsSerial({ workspaceRevision, planDigest, files = [], binaryAssets = [] } = {}) {
+    if (typeof planDigest !== "string" || !/^[a-f0-9]{64}$/.test(planDigest) ||
+        (typeof workspaceRevision !== "string" && !Number.isSafeInteger(workspaceRevision)) ||
+        !Array.isArray(files) || !Array.isArray(binaryAssets)) {
+      throw new Error("BUILD_ARTIFACT_BINDING_INVALID");
+    }
+    const exported = standaloneArtifactBundle({ files, binaryAssets });
+    if (!exported.files.some(file => file.path === "dist/index.html")) return { status: "not_captured", reason: "BUILD_OUTPUT_NOT_FOUND" };
+    return this.persistBuildArtifactBundle(exported, { workspaceRevision, planDigest });
+  }
+
+  async persistBuildArtifactBundle(exported, { workspaceRevision, planDigest }) {
     const validated = validateNinjaBuildArtifactBundle(exported);
     if (validated.status !== "captured") return validated;
 

@@ -699,9 +699,19 @@ async function searchWebWithXai(apiKey, query, signal) {
   const result = await upstream.json();
   return { answer: responseText(result).slice(0, 6000), sources: webSources(result) };
 }
+export function isQuickArcadeRequest(message = '') {
+  return /\b(?:snake|pong|breakout|tetris|flappy\s*bird|pac[- ]?man)\b/i.test(String(message)) &&
+    /(?<![\p{L}])(?:create|make|build|generate|skapa|bygg|gör|programmera)(?![\p{L}])/iu.test(String(message));
+}
+export function wantsGameArt(message = '') {
+  return /(?<![\p{L}])(?:bild(?:er|en)?|grafik|sprites?|illustration(?:er)?|image(?:s|ry)?|artwork|pixel ?art|assets?|tecknad|ritad)(?![\p{L}])/iu.test(String(message));
+}
+/** Simple arcade games need little deliberation; the model's default (high) effort costs minutes. */
+export function chatReasoningEffort({ message = '' } = {}) {
+  return isQuickArcadeRequest(message) ? 'low' : null;
+}
 export function chatAgentPolicy({ message = '' } = {}) {
-  const quickArcade = /\b(?:snake|pong|breakout|tetris|flappy\s*bird|pac[- ]?man)\b/i.test(String(message)) &&
-    /\b(?:create|make|build|generate|skapa|bygg|gör|programmera)\b/i.test(String(message));
+  const quickArcade = isQuickArcadeRequest(message);
   return runPolicy({
     maxSteps: quickArcade ? 36 : 60,
     maxToolCalls: quickArcade ? 56 : 120,
@@ -2022,11 +2032,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'build.artifact_capture_started', revision: snapshot.revision, planDigest: result.planDigest });
         let artifactCapture;
         try {
-          artifactCapture = await executionAgent.captureBuildArtifacts({
-            workspaceRevision: snapshot.revision,
-            planDigest: result.planDigest,
-            allowStandaloneHtml: result.mode === 'standalone_html'
-          });
+          artifactCapture = result.mode === 'standalone_html'
+            ? await executionAgent.captureStandaloneArtifacts({
+              workspaceRevision: snapshot.revision, planDigest: result.planDigest,
+              files: snapshot.files.map(file => ({ path: file.path, content: file.content })), binaryAssets
+            })
+            : await executionAgent.captureBuildArtifacts({
+              workspaceRevision: snapshot.revision,
+              planDigest: result.planDigest
+            });
         } catch (error) {
           artifactCapture = {
             status: 'inconclusive',
@@ -2556,7 +2570,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return { ...buildGameAssetAnimationSequence({ assets: verified, name, fps, loop }), binding: { gameObjectId, animationState, sequenceId: name } };
         }
       });
-      if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
+      // Paid image generation is offered for simple arcade games only when the user asks for art.
+      const imageToolsOffered = typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim() &&
+        (!isQuickArcadeRequest(body.message) || wantsGameArt(body.message));
+      if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_generate',
           description: 'Generate one original raster game asset with xAI Grok Imagine Image 2.0 and store the verified PNG/JPEG/WebP/AVIF bytes directly in this project’s private R2 asset store. Every generated asset must include a stable binding.gameObjectId; animation frames additionally include animationState, sequenceId (the sequence name) and frameIndex starting at zero. game_asset_sequence verifies object identity, animation state and contiguous frame order. This is a paid provider call; automatically spends from the durable project asset budget (USD 5 default, configurable with GAME_ASSET_BUDGET_USD); each call reserves up to USD 0.08 before contacting xAI and reconciles provider-reported usage. No per-image owner prompt is required. A secondary 48-attempt per-run ceiling prevents runaway loops. Defaults to 1K/medium quality, never batches, uses CAS for updates, and subsequent terminal_exec/project_build runs hydrate the stored asset into Linux.',
@@ -2668,7 +2685,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           }
         });
       }
-      if (typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()) {
+      if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_edit',
           description: 'Edit an existing private-R2 PNG/JPEG/WebP game asset using it as a visual reference. Preserves identity and composition when requested. By default writes a new immutable version to the same asset ID/path using SHA-256 compare-and-swap; optionally set both outputAssetId and outputPathBase to create a separate frame asset without replacing the source; when creating an animation frame, also supply a new binding with the target gameObjectId, animationState, sequenceId and frameIndex. This is a paid xAI image-edit call and shares the durable project asset budget with generation. It reserves up to USD 0.09 (2K medium output plus one image input) before contacting xAI; provider usage is reconciled afterward. No per-image owner prompt is required. Requires the current expectedSha256.',
@@ -3143,7 +3160,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
   }
 
-  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192 });
+  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }) });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',

@@ -142,25 +142,31 @@ function modelTelemetry(result) {
     reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens)
   };
 }
-export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048 } = {}) {
+export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
   if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 64 || maxOutputTokens > 8192) throw new Error('XAI_OUTPUT_LIMIT_INVALID');
+  if (reasoningEffort !== null && !['low', 'medium', 'high'].includes(reasoningEffort)) throw new Error('XAI_REASONING_EFFORT_INVALID');
+  // Dropped for the rest of this model's life if the provider rejects the parameter.
+  let effort = reasoningEffort;
   return Object.freeze({
     provider: 'xai-responses', model,
     async complete({ messages, tools = [], signal, onEvent } = {}) {
       const definitions = responseTools(tools);
+      const send = () => fetchImpl('https://api.x.ai/v1/responses', {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
+          ...(effort ? { reasoning: { effort } } : {}),
+          store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
+        }),
+        signal
+      });
       let response;
       try {
-        response = await fetchImpl('https://api.x.ai/v1/responses', {
-          method: 'POST',
-          headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
-          body: JSON.stringify({
-            model, input: responseInput(messages), max_output_tokens: maxOutputTokens,
-            store: false, stream: true, ...(definitions.length ? { tools: definitions, tool_choice: 'auto' } : {})
-          }),
-          signal
-        });
+        response = await send();
+        if (response.status === 400 && effort) { effort = null; response = await send(); }
       } catch (cause) {
         if (signal?.aborted) throw cause;
         const error = new Error('XAI_NETWORK_ERROR');
@@ -179,7 +185,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }
         return { id: item.call_id, name: item.name, arguments: args };
       });
-      const telemetry = modelTelemetry(result);
+      const telemetry = { ...modelTelemetry(result), reasoningEffort: effort ?? 'default' };
       if (calls.length) return { kind: 'tool_calls', calls, usage: result.usage ?? null, telemetry };
       const text = outputText(result);
       return text.trim() ? { kind: 'final', text, usage: result.usage ?? null, telemetry } : { kind: 'final', text: 'Jag fick inget textinnehåll från modellen.', telemetry };

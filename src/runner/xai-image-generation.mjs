@@ -1,6 +1,10 @@
 import { Buffer } from 'node:buffer';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 
+// Every image call is capped at 90 s, also when the caller passes its own (longer) signal.
+const IMAGE_TIMEOUT_MS = 90_000;
+const imageSignal = signal => signal ? AbortSignal.any([signal, AbortSignal.timeout(IMAGE_TIMEOUT_MS)]) : AbortSignal.timeout(IMAGE_TIMEOUT_MS);
+
 export const XAI_GAME_IMAGE_MODEL = 'grok-imagine-image-2.0';
 export const MAX_XAI_GAME_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_XAI_IMAGE_RESPONSE_BYTES = 12 * 1024 * 1024;
@@ -76,7 +80,7 @@ export async function editXaiGameImage({
         'content-type': 'application/json'
       },
       body: JSON.stringify(requestBody),
-      signal: signal ?? AbortSignal.timeout(90_000)
+      signal: imageSignal(signal)
     });
   } catch {
     throw new Error('XAI_IMAGE_EDIT_UNAVAILABLE');
@@ -145,7 +149,7 @@ export async function generateXaiGameImage({
         'content-type': 'application/json'
       },
       body: JSON.stringify(requestBody),
-      signal: signal ?? AbortSignal.timeout(90_000)
+      signal: imageSignal(signal)
     });
   } catch {
     throw new Error('XAI_IMAGE_GENERATION_UNAVAILABLE');
