@@ -38,6 +38,7 @@ function normalizedEvaluation(evaluation, evaluatorSha256) {
     artifactDigest: DIGEST.test(evaluation?.artifactDigest ?? '') ? evaluation.artifactDigest : null,
     logsDigest: DIGEST.test(evaluation?.logsDigest ?? '') ? evaluation.logsDigest : null,
     errorCode: clean(evaluation?.errorCode),
+    timedOut: sandbox.candidateTimedOut === true || evaluation?.status === 'timeout' || /TIMEOUT/.test(String(evaluation?.errorCode ?? '')),
     holdout: Number.isInteger(sandbox.holdoutPassed) && Number.isInteger(sandbox.holdoutTotal)
       ? { passed: sandbox.holdoutPassed, total: sandbox.holdoutTotal, failures: holdoutFailures }
       : null,
@@ -80,7 +81,7 @@ function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
       typeof item === 'string' ? item : item?.caseId ?? item?.testId ?? item?.id ?? item?.code
     ).filter(Boolean));
     return candidateFailures.some(id => !baselineFailureSet.has(id)) &&
-      diagnostic.holdout?.passed >= diagnostic.holdout?.total
+      diagnostic.holdout?.total > 0 && diagnostic.holdout?.passed >= diagnostic.holdout?.total
       ? 'supports_hypothesis'
       : 'inconclusive';
   }
@@ -103,8 +104,8 @@ function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
     return changed ? 'supports_hypothesis' : 'refutes_hypothesis';
   }
   if (kind === 'bounded_reproduction') {
-    const priorTimedOut = baselineDiagnostic?.status === 'timeout' || baselineDiagnostic?.errorCode === 'TIMEOUT';
-    const repeatedTimedOut = diagnostic.status === 'timeout' || diagnostic.errorCode === 'TIMEOUT';
+    const priorTimedOut = baselineDiagnostic?.status === 'timeout' || baselineDiagnostic?.sandbox?.candidateTimedOut === true || /TIMEOUT/.test(String(baselineDiagnostic?.errorCode ?? ''));
+    const repeatedTimedOut = diagnostic.timedOut === true || diagnostic.status === 'timeout' || /TIMEOUT/.test(String(diagnostic.errorCode ?? ''));
     return priorTimedOut && repeatedTimedOut ? 'supports_hypothesis' :
       priorTimedOut && !repeatedTimedOut ? 'refutes_hypothesis' : 'inconclusive';
   }
