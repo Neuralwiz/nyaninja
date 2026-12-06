@@ -8,7 +8,8 @@ const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
-  'outputTruncated', 'artifactDigest', 'browserStatus', 'path'
+  'outputTruncated', 'artifactDigest', 'browserStatus', 'path',
+  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit'
 ]);
 
 export const MISSION_STATES = Object.freeze([
@@ -279,19 +280,38 @@ export function reduceMission(current, event) {
                 value.some(name => typeof name !== 'string' || !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(name))) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');
             }
+          } else if (key === 'mechanicResults') {
+            const mechanics = new Set(['movement', 'combat', 'collision', 'progression', 'score', 'restart']);
+            if (!Array.isArray(value) || value.length > 6 || value.some(item =>
+              !isRecord(item) || Object.keys(item).some(field => !['mechanic', 'status', 'reason'].includes(field)) ||
+              !mechanics.has(item.mechanic) || !['passed', 'failed', 'not_run'].includes(item.status) ||
+              (item.reason != null && (typeof item.reason !== 'string' || !/^[A-Z0-9_.:-]{1,100}$/.test(item.reason)))
+            )) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          } else if (key === 'assetAudit') {
+            const counters = ['checked', 'verified', 'failed', 'omittedCount', 'missingReferenceCount',
+              'unboundCount', 'gameObjectNotFoundCount', 'unreferencedCount', 'invalidAnimationBindingCount',
+              'missingFromBuildCount', 'browserLoadFailureCount'];
+            if (!isRecord(value) || !['verified', 'failed', 'not_run', 'not_applicable'].includes(value.status) ||
+                Object.keys(value).some(field => field !== 'status' && !counters.includes(field)) ||
+                counters.some(field => value[field] != null && (!Number.isSafeInteger(value[field]) || value[field] < 0))) {
+              fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            }
           } else if (typeof value === 'string') {
             if (value.length > (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120) ||
-                /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+                /[\\u0000-\\u001f\\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'artifactDigest' && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'toolName' && !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
-            if (key === 'path' && (value.startsWith('/') || value.includes('\\') ||
+            if (['action', 'reviewStatus', 'verification'].includes(key) && !/^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'path' && (value.startsWith('/') || value.includes('\\\\') ||
                 value.split('/').some(part => !part || part === '.' || part === '..'))) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');
             }
           } else if (typeof value === 'number') {
             if (!Number.isSafeInteger(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
-          } else if (typeof value !== 'boolean') {
+          } else if (typeof value === 'boolean') {
+            if (key !== 'visualFrameChanged' && key !== 'memoryBackfillComplete' && key !== 'outputTruncated') fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          } else {
             fail('MISSION_ACTIVITY_DETAIL_INVALID');
           }
         }
