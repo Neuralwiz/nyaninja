@@ -348,7 +348,11 @@ const TURN_HISTORY_PHASES={
  "agent.answer_repair_started":"answer_repair_started","agent.answer_repair_completed":"answer_repair_completed","agent.answer_repair_unavailable":"answer_repair_unavailable",
  "agent.cancelled":"cancelled","agent.run_budget_exhausted":"run_budget_exhausted","workspace.write_started":"workspace_write","workspace.append_started":"workspace_write",
  "workspace.write_completed":"workspace_saved","project.memory_loaded":"project_memory","project.memory_unavailable":"project_memory","browser.handoff":"handoff_waiting",
- "build.command_started":"build_stage_started","build.command_completed":"build_stage_completed"
+ "build.command_started":"build_stage_started","build.command_completed":"build_stage_completed",
+ "workspace.asset_set_item_started":"asset_item_started","workspace.asset_set_item_completed":"asset_item_completed",
+ "workspace.asset_set_item_failed":"asset_item_failed","workspace.asset_set_item_skipped":"asset_item_skipped",
+ "workspace.art_bible_created":"art_bible_created","workspace.art_bible_reused":"art_bible_reused",
+ "workspace.art_bible_restyled":"art_bible_restyled","workspace.art_bible_anchor_set":"art_bible_anchor_set"
 };
 const TURN_QUIET_PHASES=new Set(["agent_start","mission_run_started","project_memory","persistence","workspace_snapshot","workspace_snapshot_ready",
  "workspace_snapshot_started","mission_run_completed","plan_updated","plan_continuation","context_rebased","model_completed","answer_repair_completed",
@@ -367,7 +371,7 @@ function turnEvent(item,payload,{replay=false}={}){
  const details=payload.details&&typeof payload.details==="object"?payload.details:{};
  const toolName=String(payload.toolName||details.toolName||"").split(",")[0].trim();
  const pick=key=>typeof payload[key]==="string"&&payload[key]?payload[key]:typeof details[key]==="string"&&details[key]?details[key]:null;
- const subject=pick("subject"),path=pick("path"),stage=pick("stage");
+ const subject=pick("subject")||pick("assetId"),path=pick("path"),stage=pick("stage");
  const tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
  const label=typeof payload.label==="string"?payload.label:"";
  const at=Date.parse(payload.occurredAt||"")||Date.now();
@@ -417,6 +421,16 @@ function turnEvent(item,payload,{replay=false}={}){
    if(!turn.open.some(li=>li._group==="handoff"))addTurnStep(turn,{text:"Väntar på att du loggar in eller bekräftar",state:"waiting",group:"handoff",at});
    return;
   case "handoff_released":closeTurnSteps(turn,li=>li._group==="handoff","done");live("Tar över igen");if(!replay&&turn.state==="working")turn.work.dataset.state="working";return;
+  // Pictures and the game's locked style are steps of their own.
+  case "asset_item_started":{const text=subject?"Ritar "+subject:"Ritar en bild";live(text);addTurnStep(turn,{text,group:"asset:"+subject,at});return;}
+  case "asset_item_completed":case "asset_item_failed":case "asset_item_skipped":{
+   const state=phase==="asset_item_completed"?"done":phase==="asset_item_failed"?"failed":"warning";
+   const closed=closeTurnSteps(turn,li=>li._group==="asset:"+subject,state,1);
+   if(!closed&&state!=="done")addTurnStep(turn,{text:(subject?"Bilden "+subject:"En bild")+(state==="failed"?" misslyckades":" hoppades över"),state,at});
+   return;
+  }
+  case "art_bible_created":case "art_bible_reused":case "art_bible_restyled":case "art_bible_anchor_set":
+   addTurnStep(turn,{text:plainServerLabel(label.replace(" · ",": "))||"Spelets stil",state:phase==="art_bible_restyled"?"warning":"done",group:"style",at});return;
   case "build_stage_started":{const text=BUILD_STAGE_TEXT[stage]||"Kör ett byggsteg";live(text);addTurnStep(turn,{text,group:"stage:"+stage,at});return;}
   case "build_stage_completed":{
    const closed=closeTurnSteps(turn,li=>li._group==="stage:"+stage,finishState,1);

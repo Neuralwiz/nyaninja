@@ -58,6 +58,85 @@ export function installNyaKit(root) {
     if (set.size < 12) set.add(String(state).slice(0, 24));
   }
 
+  // ---------- in-game readability ----------
+  // How large each entity type really is on screen (CSS px) and how much it stands out from what
+  // is behind it. Size comes from the real draw transform and is cheap, so it is always on. Colour
+  // sampling reads canvas pixels, which can slow a canvas down, so it only runs while a playtest
+  // has switched it on: players never pay for it.
+  const readable = Object.create(null);
+  let measuring = false;
+  const READ_SAMPLE_MS = 600, READ_KEEP = 15;
+  const keep = (list, value) => { list.push(value); if (list.length > READ_KEEP) list.shift(); };
+  const median = list => { if (!list.length) return null; const v = list.slice().sort((a, b) => a - b); return v[v.length >> 1]; };
+  const luminance = c => { const lin = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2]); };
+  function averageColor(data, opaqueOnly) {
+    let r = 0, g = 0, b = 0, n = 0;
+    const step = Math.max(1, Math.floor(data.length / 4 / 3000)) * 4;
+    for (let i = 0; i < data.length; i += step) { if (opaqueOnly && data[i + 3] < 128) continue; r += data[i]; g += data[i + 1]; b += data[i + 2]; n++; }
+    return n ? [r / n, g / n, b / n] : null;
+  }
+  function spriteColor(f) {
+    if (f._avgColor !== undefined) return f._avgColor;
+    try { f._avgColor = averageColor(f.canvas.getContext('2d').getImageData(0, 0, f.canvas.width, f.canvas.height).data, true); }
+    catch { f._avgColor = null; }
+    return f._avgColor;
+  }
+  function measureDraw(ctx, type, f) {
+    if (!ctx || !ctx.canvas || typeof ctx.getTransform !== 'function') return;
+    const key = String(type).slice(0, 48);
+    const row = readable[key] || (readable[key] = { heights: [], widths: [], bg: null, fg: null, samples: 0, last: 0, canvas: null, blocked: false });
+    const t = now();
+    if (t - row.last < READ_SAMPLE_MS) return;
+    row.last = t;
+    const m = ctx.getTransform();
+    const corners = [[-f.anchorX, -f.anchorY], [f.width - f.anchorX, -f.anchorY], [-f.anchorX, f.height - f.anchorY], [f.width - f.anchorX, f.height - f.anchorY]]
+      .map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
+    const xs = corners.map(p => p[0]), ys = corners.map(p => p[1]);
+    const left = Math.min(...xs), top = Math.min(...ys), w = Math.max(...xs) - left, h = Math.max(...ys) - top;
+    if (!(w > 0 && h > 0)) return;
+    row.canvas = ctx.canvas; row.samples++;
+    keep(row.heights, h); keep(row.widths, w);
+    if (!measuring || row.blocked) return;
+    const x0 = Math.max(0, Math.floor(left)), y0 = Math.max(0, Math.floor(top));
+    const x1 = Math.min(ctx.canvas.width, Math.ceil(left + w)), y1 = Math.min(ctx.canvas.height, Math.ceil(top + h));
+    if (x1 - x0 < 2 || y1 - y0 < 2 || (x1 - x0) * (y1 - y0) > 640 * 640) return;
+    try {
+      // Read before the sprite is drawn: this is exactly what the player sees it against.
+      const bg = averageColor(ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data, false);
+      if (bg) row.bg = row.bg ? row.bg.map((v, i) => v * 0.6 + bg[i] * 0.4) : bg;
+    } catch { row.blocked = true; }
+    const fg = spriteColor(f);
+    if (fg) row.fg = fg;
+  }
+  function readabilityReport() {
+    // A page without a mobile viewport tag is laid out wide and zoomed out on a phone: what the
+    // player sees is the CSS size times that zoom, so the report is in real on-screen pixels.
+    const zoom = root.visualViewport && Number(root.visualViewport.scale) > 0 ? Number(root.visualViewport.scale) : 1;
+    const vw = (root.innerWidth || 0) * zoom, vh = (root.innerHeight || 0) * zoom;
+    const entities = {};
+    for (const [type, row] of Object.entries(readable).slice(0, 16)) {
+      if (!row.samples) continue;
+      const rect = row.canvas && typeof row.canvas.getBoundingClientRect === 'function' ? row.canvas.getBoundingClientRect() : null;
+      const scale = (rect && row.canvas.width ? rect.width / row.canvas.width : 1) * zoom;
+      const h = median(row.heights) * scale, w = median(row.widths) * scale;
+      const out = { cssHeight: Math.round(h * 10) / 10, cssWidth: Math.round(w * 10) / 10, viewportShare: vh ? Math.round((h / vh) * 1000) / 1000 : null, samples: row.samples };
+      if (row.fg && row.bg) {
+        const l1 = luminance(row.fg), l2 = luminance(row.bg);
+        out.contrast = Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+        out.colorDistance = Math.round((Math.hypot(row.fg[0] - row.bg[0], row.fg[1] - row.bg[1], row.fg[2] - row.bg[2]) / 441.7) * 100) / 100;
+      } else if (row.blocked) out.colorUnreadable = true;
+      entities[type] = out;
+    }
+    return { viewport: { w: Math.round(vw), h: Math.round(vh), dpr: root.devicePixelRatio || 1, zoom: Math.round(zoom * 1000) / 1000 }, measuring, entities };
+  }
+  function measureReadability(on = true) {
+    measuring = Boolean(on);
+    for (const key of Object.keys(readable)) delete readable[key];
+    return measuring;
+  }
+  // A new screen size is a new measurement: a phone result is never mixed with a desktop one.
+  if (typeof root.addEventListener === 'function') root.addEventListener('resize', () => { for (const key of Object.keys(readable)) delete readable[key]; });
+
   // ---------- canvas helpers ----------
   function makeCanvas(w, h) {
     if (typeof root.OffscreenCanvas === 'function' && !doc) return new root.OffscreenCanvas(w, h);
@@ -276,6 +355,7 @@ export function installNyaKit(root) {
     ctx.translate(x + dx, y + dy);
     if (rot) ctx.rotate(rot);
     ctx.scale(o.flip ? -sx : sx, sy);
+    measureDraw(ctx, type, f);
     // Soft contact shadow grounds sprites in the scene.
     if (o.shadow !== false) {
       ctx.save(); ctx.scale(1, 0.32); ctx.globalAlpha *= 0.35; ctx.fillStyle = '#000';
@@ -448,7 +528,8 @@ export function installNyaKit(root) {
     const anim = {};
     for (const [type, set] of Object.entries(telemetry.animStates)) anim[type] = [...set];
     return { kit: 'nyakit/1', entityModes: modes, animStates: anim, particles: telemetry.particles, lightPasses: telemetry.lightPasses, fogPasses: telemetry.fogPasses,
-      assets: qaRows.slice(0, 40).map(q => ({ id: q.id, kind: q.kind, keyed: q.keyed === true, hadAlpha: q.hadAlpha === true, alphaCoverage: q.alphaCoverage ?? null, issues: q.issues.slice(0, 4) })) };
+      assets: qaRows.slice(0, 40).map(q => ({ id: q.id, kind: q.kind, keyed: q.keyed === true, hadAlpha: q.hadAlpha === true, alphaCoverage: q.alphaCoverage ?? null, issues: q.issues.slice(0, 4) })),
+      readability: readabilityReport() };
   }
   /**
    * contract({ snapshot, arrange, controls, canvas, worldToCanvas, seed })
@@ -508,7 +589,7 @@ export function installNyaKit(root) {
 
   const NyaKit = {
     version: '1.0.0', rng, loadSprite, loadAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
-    particles, lighting, fog, juice, sfx, unlockAudio, contract, toClient, contactSheet,
+    particles, lighting, fog, juice, sfx, unlockAudio, contract, toClient, contactSheet, measureReadability, readability: readabilityReport,
     qa: () => ({ sprites: qaRows.slice(), issues: qaRows.flatMap(q => q.issues.map(issue => q.id + ':' + issue)) }),
     _telemetry: telemetry, _removeBackground: removeBackground, _alphaBounds: alphaBounds
   };

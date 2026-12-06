@@ -55,3 +55,13 @@ test('a game without the contract stops after boot instead of burning the browse
   assert.equal(ledger.claims[0].reason, 'PLAYTEST_CONTRACT_MISSING');
   assert.ok(ledger.claims.slice(1).every(row => row.status === 'not_implemented'));
 });
+
+test('the readability scenario measures in the page and switches to phone size through CDP, then back', () => {
+  const code = buildPlaytestScenarioCode(URL_, 'readability', PLAYTEST_SCENARIOS.readability);
+  assert.doesNotThrow(() => new Function('return ' + code));
+  assert.match(code, /Emulation\.setDeviceMetricsOverride/);
+  assert.match(code, /Emulation\.clearDeviceMetricsOverride/);
+  assert.match(code, /NyaKit\.measureReadability/);
+  assert.match(code, /readability: s\.render\.readability && s\.render\.readability\.measuring/, 'readability is only carried while measuring');
+  assert.throws(() => buildPlaytestScenarioCode(URL_, 'readability', [{ op: 'viewport', width: 99999, height: 10 }]), /VIEWPORT_INVALID/);
+});

@@ -24,6 +24,10 @@ on:
       - 'demo/studio/**'
       - 'scripts/run-studio-browser-smoke.mjs'
       - 'scripts/run-studio-chat-state-smoke.mjs'
+      - 'scripts/run-asset-readability-proof.mjs'
+      - 'src/core/game-runtime-kit.mjs'
+      - 'src/core/game-claim-ledger.mjs'
+      - 'src/adapters/game/artifact-playtest.mjs'
       - 'test/studio-layout.test.mjs'
       - 'test/studio-inline-script.test.mjs'
       - 'package.json'
@@ -59,6 +63,8 @@ jobs:
         run: npm run studio:browser-smoke
       - name: Verify Studio chat states (dropped connection, Markdown, approval card)
         run: npm run studio:chat-state-smoke
+      - name: Prove in-game asset readability (real NyaKit, desktop and phone)
+        run: npm run game:readability-proof
       - name: Reproduce browser exploit, verify candidate repair and ratchet
         run: npm run game:browser-proof
       - name: Upload browser proof, screenshots and receipts

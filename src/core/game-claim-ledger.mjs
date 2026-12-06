@@ -45,7 +45,8 @@ export const CLAIM_CATALOGUE = Object.freeze([
   { id: 'audio', label: 'Ljudeffekter spelas', match: /\b(ljud\w*|sound\w*|audio|sfx|musik|music)/i, scenario: 'global' },
   { id: 'raster_visuals', label: 'Riktiga sprites, inga platshållarformer', match: /\b(assets?|grafik|sprites?|riktiga|placeholder|platshållar\w*|detaljerad|snygg\w*|graphics)/i, scenario: 'global' },
   { id: 'sprite_alpha', label: 'Sprites har genomskinlig bakgrund', match: /\b(assets?|sprites?|grafik|riktiga spelassets)/i, scenario: 'global' },
-  { id: 'animation', label: 'Animationer syns (gång, attack)', match: /\b(animation\w*|animera\w*|animated)/i, scenario: 'global' }
+  { id: 'animation', label: 'Animationer syns (gång, attack)', match: /\b(animation\w*|animera\w*|animated)/i, scenario: 'global' },
+  { id: 'asset_readability', label: 'Grafiken syns tydligt i spelet, även på mobil', match: /\b(assets?|grafik|sprites?|riktiga|detaljerad|snygg\w*|graphics|mobil\w*|telefon|phone|mobile|läsbar\w*|tydlig\w*)/i, scenario: 'readability' }
 ]);
 
 const GAME_WORDS = /\b(game|gameplay|spel(?:et|en|ar|a)?|rpg|rollspel|platformer|plattformsspel|roguelike|snake|arcade|shooter)\b/i;
@@ -100,12 +101,48 @@ export const PLAYTEST_SCENARIOS = Object.freeze({
   area: [{ op: 'arrange', name: 'near_exit' }, { op: 'snap', label: 'before' }, { op: 'key', key: 'KeyD', ms: 900 }, { op: 'control', name: 'interact', ms: 100 }, { op: 'wait', ms: 500 }, { op: 'snap', label: 'after' }, { op: 'shot', label: 'area' }],
   boss: [{ op: 'arrange', name: 'boss_arena' }, { op: 'snap', label: 'before' }, { op: 'wait', ms: 1300 }, { op: 'snap', label: 'pattern-1' }, { op: 'wait', ms: 1300 }, { op: 'snap', label: 'pattern-2' }, { op: 'shot', label: 'boss' },
     { op: 'repeat', times: 6, until: null, body: [{ op: 'mouse', target: 'boss' }, { op: 'control', name: 'attack', ms: 80 }, { op: 'wait', ms: 220 }] }, { op: 'wait', ms: 900 }, { op: 'snap', label: 'after' }],
+  // Measured in the running game: desktop first, then the same build at phone size (390 × 844).
+  readability: [{ op: 'measure', on: true }, { op: 'wait', ms: 1500 }, { op: 'snap', label: 'desktop' },
+    { op: 'viewport', width: 390, height: 844, mobile: true }, { op: 'wait', ms: 1800 }, { op: 'snap', label: 'phone' }, { op: 'shot', label: 'phone' },
+    { op: 'viewport', reset: true }, { op: 'wait', ms: 500 }, { op: 'measure', on: false }],
   pause: [{ op: 'snap', label: 'before' }, { op: 'control', name: 'pause', ms: 80 }, { op: 'wait', ms: 300 }, { op: 'snap', label: 'paused' }, { op: 'shot', label: 'pause' }, { op: 'control', name: 'pause', ms: 80 }, { op: 'wait', ms: 300 }, { op: 'snap', label: 'resumed' }],
   death: [{ op: 'arrange', name: 'low_hp' }, { op: 'arrange', name: 'near_enemy' }, { op: 'snap', label: 'before' }, { op: 'waitUntil', paths: ['scene', 'game.state'], equals: ['dead', 'gameover', 'game_over', 'död'], ms: 6000 }, { op: 'snap', label: 'after' }, { op: 'shot', label: 'death' }],
   restart: [{ op: 'snap', label: 'before' }, { op: 'mouse', target: 'restart' }, { op: 'wait', ms: 300 }, { op: 'control', name: 'restart', ms: 90 }, { op: 'wait', ms: 700 }, { op: 'snap', label: 'after' }, { op: 'shot', label: 'restart' }]
 });
 /** Fixed scenario order: destructive scenarios (death, restart) run last. */
-export const SCENARIO_ORDER = Object.freeze(['boot', 'move', 'chase', 'attack', 'kill', 'pickup', 'inventory', 'equip', 'area', 'boss', 'pause', 'death', 'restart']);
+export const SCENARIO_ORDER = Object.freeze(['boot', 'move', 'chase', 'attack', 'kill', 'pickup', 'inventory', 'equip', 'area', 'boss', 'readability', 'pause', 'death', 'restart']);
+
+/**
+ * When is a figure readable in a real game? Heuristics, stated openly: the player must be at least
+ * 28 CSS px tall on a phone (32 on desktop), other figures 16 (18); nothing may fill more than 55 %
+ * of the screen height; and a figure must differ from what is behind it either in brightness
+ * (contrast ratio of average colours ≥ 1.5) or in colour (distance ≥ 0.18 of the RGB range).
+ */
+export const READABILITY_RULES = Object.freeze({
+  phone: { hero: 28, other: 16 }, desktop: { hero: 32, other: 18 }, maxShare: 0.55, minContrast: 1.5, minColorDistance: 0.18
+});
+const HERO_TYPE = /^(player|hero|spelare|hjälte)/i;
+export function readabilityFindings(views = {}) {
+  const issues = [], summary = {}, measuredViews = [];
+  for (const name of ['desktop', 'phone']) {
+    const entities = views[name]?.entities;
+    if (!entities || typeof entities !== 'object' || !Object.keys(entities).length) continue;
+    measuredViews.push(name);
+    const rules = READABILITY_RULES[name];
+    for (const [type, row] of Object.entries(entities).slice(0, 12)) {
+      if (!row || typeof row !== 'object') continue;
+      const min = HERO_TYPE.test(type) ? rules.hero : rules.other;
+      if (Number.isFinite(row.cssHeight) && row.cssHeight < min) issues.push(name + ':' + type + ':TOO_SMALL:' + Math.round(row.cssHeight) + 'px<' + min + 'px');
+      if (Number.isFinite(row.viewportShare) && row.viewportShare > READABILITY_RULES.maxShare) issues.push(name + ':' + type + ':TOO_LARGE:' + Math.round(row.viewportShare * 100) + '%');
+      if (Number.isFinite(row.contrast) && Number.isFinite(row.colorDistance) &&
+          row.contrast < READABILITY_RULES.minContrast && row.colorDistance < READABILITY_RULES.minColorDistance) issues.push(name + ':' + type + ':LOW_CONTRAST:' + row.contrast);
+    }
+    const hero = Object.entries(entities).find(([type]) => HERO_TYPE.test(type));
+    summary[name] = hero ? hero[0] + ' ' + Math.round(hero[1].cssHeight) + ' px' + (Number.isFinite(hero[1].contrast) ? ', kontrast ' + hero[1].contrast : '')
+      : Object.keys(entities).length + ' figurtyper';
+  }
+  return { measuredViews, issues, summary };
+}
 export const DEFAULT_CONTROLS = Object.freeze({ attack: ['Space', 'KeyJ'], interact: ['KeyE'], inventory: ['KeyI', 'Tab'], pause: ['Escape', 'KeyP'], restart: ['KeyR', 'Enter'], start: ['Enter', 'Space'] });
 
 /** Which scenarios must run for a set of claims (boot always). */
@@ -332,6 +369,14 @@ function evaluateClaim(claim, run) {
       return bad.length ? failed('global', 'SPRITE_BACKGROUND_NOT_REMOVED', { sprites: bad.map(item => item.id + ':' + (item.issues ?? []).join('|')).slice(0, 8) })
         : proven('global', { signal: 'render.assets', after: sprites.length + ' sprites med alfa' });
     }
+    case 'asset_readability': {
+      const view = label => (sc('readability')?.snaps ?? []).find(item => item?.label === label)?.state?.render?.readability ?? null;
+      const findings = readabilityFindings({ desktop: view('desktop'), phone: view('phone') });
+      if (!findings.measuredViews.length) return missing('RENDER_TELEMETRY_MISSING', ['render.readability (NyaKit.draw)']);
+      if (!findings.measuredViews.includes('phone')) return notRun('readability', 'PHONE_VIEWPORT_NOT_MEASURED');
+      return findings.issues.length ? failed('readability', 'ASSETS_HARD_TO_READ', { issues: findings.issues.slice(0, 8), measured: findings.summary })
+        : proven('readability', { signal: 'render.readability', after: findings.summary });
+    }
     case 'animation': {
       const anim = at(a, 'render.animStates');
       if (!anim || typeof anim !== 'object' || !Object.keys(anim).length) return missing('RENDER_TELEMETRY_MISSING', ['render.animStates (NyaKit.draw state)']);
@@ -407,6 +452,8 @@ const REASON_TEXT = {
   SPRITE_BACKGROUND_NOT_REMOVED: 'några sprites har kvar bakgrunden',
   NO_SPRITES_LOADED: 'inga sprites laddades',
   ONLY_ONE_ANIMATION_STATE_SHOWN: 'bara ett animationsläge syntes',
+  ASSETS_HARD_TO_READ: 'några figurer är för små, för stora eller smälter in i bakgrunden',
+  PHONE_VIEWPORT_NOT_MEASURED: 'mobilstorleken gick inte att mäta',
   PLAYER_STATE_MISSING_AFTER_START: 'spelet startade inte till ett spelbart läge',
   PAGE_ERRORS: 'sidan gav fel vid start',
   CONTRACT_FIELD_MISSING: 'funktionen finns inte i spelets tillstånd',
@@ -462,7 +509,7 @@ const CLAIM_WORDS = {
   boss: /\bboss\w*\b/i, boss_patterns: /\b(attackmönster|mönster|patterns?|faser)\b/i, pause_menu: /\b(paus\w*|pause)\b/i,
   death: /(?:^|[^\p{L}])(?:dö|dör|död|death|game over)(?![\p{L}])/iu, restart: /\b(omstart|starta om|börja om|restart)\b/i, score: /\b(poäng|score)\b/i,
   audio: /\b(ljud\w*|sound|sfx)\b/i, raster_visuals: /\b(sprites?|grafik|assets?)\b/i, sprite_alpha: /\b(genomskinlig\w*|transparen\w*|alfa)\b/i,
-  animation: /\b(animation\w*|animerad\w*)\b/i
+  animation: /\b(animation\w*|animerad\w*)\b/i, asset_readability: /\b(tydlig\w*|läsbar\w*|syns bra|readab\w*|lätt att se)\b/i
 };
 const NEGATION = /\b(inte|ej|saknas|saknar|misslyck\w*|kunde inte|återstår|obevisad\w*|ofullständig\w*|oklart|ej bevisad|inte bevisad\w*|not|failed|missing|unproven|fungerar inte|kvar att|nästa steg|borde|bör|planerad|ännu)\b|❌|✗|⚠/i;
 /** Sentences that present an unproven ledger feature as working. */

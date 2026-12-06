@@ -1,3 +1,6 @@
+import { ANCHORED_KINDS, anchorReferenceText, chooseAnchor, resolveArtBible, styleBibleText, validStyleBible as validBible } from './game-art-bible.mjs';
+
+const validStyleBible = bible => bible === undefined || validBible(bible);
 const ASSET_KINDS = new Set(['character','enemy','environment','tileset','prop','vfx','ui','portrait','icon','background']);
 const ASPECT_RATIOS = new Set(['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3','2:1','1:2','19.5:9','9:19.5','20:9','9:20','21:9','5:2']);
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
@@ -12,23 +15,6 @@ export function backgroundDirective(kind) {
   if (SPRITE_KINDS.has(kind)) return 'ISOLATED GAME SPRITE: exactly one subject, whole body/object fully inside the frame with about 10% empty margin, centred, on a perfectly flat, uniform, pure magenta (#FF00FF) background. No floor, no ground plane, no cast shadow on the background, no gradient, no vignette, no frame, no text, no magenta anywhere on the subject.';
   if (kind === 'tileset') return 'SEAMLESS TILE: a top-down texture that fills the entire square frame edge to edge and wraps seamlessly on all four sides. No objects cut by the edges, no vignette, no lighting falloff, no perspective, no border.';
   return '';
-}
-function styleBibleText(bible) {
-  if (!bible) return '';
-  return ['STYLE BIBLE ' + bible.styleId + ' (every asset in this game must follow it exactly):',
-    'Palette: ' + bible.palette.join(', '),
-    'Camera: ' + bible.camera, 'Lighting: ' + bible.lighting,
-    bible.outline ? 'Outline/rendering: ' + bible.outline : '',
-    bible.scale ? 'Scale and proportions: ' + bible.scale : '',
-    bible.mood ? 'Mood: ' + bible.mood : ''].filter(Boolean).join('\n');
-}
-function validStyleBible(bible) {
-  if (bible === undefined) return true;
-  return bible && typeof bible === 'object' && ID.test(bible.styleId ?? '') && Array.isArray(bible.palette) &&
-    bible.palette.length >= 3 && bible.palette.length <= 8 && bible.palette.every(color => HEX.test(color)) &&
-    typeof bible.camera === 'string' && bible.camera.trim().length >= 4 && bible.camera.length <= 200 &&
-    typeof bible.lighting === 'string' && bible.lighting.trim().length >= 4 && bible.lighting.length <= 200 &&
-    ['outline', 'scale', 'mood'].every(key => bible[key] === undefined || (typeof bible[key] === 'string' && bible[key].length <= 200));
 }
 const safeCode = error => {
   const value = String(error?.message ?? 'ASSET_ITEM_FAILED');
@@ -61,6 +47,9 @@ export const GAME_ASSET_SET_INPUT_SCHEMA = Object.freeze({
       required: ['styleId', 'palette', 'camera', 'lighting'],
       additionalProperties: false
     },
+    restyle: { type: 'boolean', description: 'Only when the owner asked for a new look: replace the locked art bible with styleBible. Requires restyleReason.' },
+    restyleReason: { type: 'string', maxLength: 200 },
+    styleReference: { type: 'string', enum: ['anchor', 'none'], description: 'anchor (default): new sprites are drawn with the project style anchor as visual reference. none: text style bible only.' },
     assets: {
       type: 'array', minItems: 2, maxItems: MAX_SET_ITEMS,
       items: {
@@ -97,7 +86,7 @@ export const GAME_ASSET_SET_INPUT_SCHEMA = Object.freeze({
 });
 
 /** Compose a bounded asset-set tool from the existing single-asset generators. */
-export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emit = null } = {}) {
+export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, readArtBible = null, writeArtBible = null, emit = null } = {}) {
   if (typeof generateAsset !== 'function' || typeof editAsset !== 'function' || typeof getAsset !== 'function') {
     throw new Error('GAME_ASSET_SET_ADAPTERS_REQUIRED');
   }
@@ -113,7 +102,31 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
     idempotency: 'required',
     timeoutMs: 300000,
     inputSchema: GAME_ASSET_SET_INPUT_SCHEMA,
-    execute: async ({ artDirection, negativeConstraints = '', styleBible, assets }, context = {}) => {
+    execute: async ({ artDirection, negativeConstraints = '', styleBible: requestedStyle, restyle = false, restyleReason = '', styleReference = 'anchor', assets }, context = {}) => {
+      if (!['anchor', 'none'].includes(styleReference) || typeof restyle !== 'boolean') throw new Error('GAME_ASSET_SET_INPUT_INVALID');
+      // The project's art bible decides the style; the request can only confirm it, or replace it on purpose.
+      const artBibleEnabled = typeof readArtBible === 'function' && typeof writeArtBible === 'function';
+      let artBible = null, artBibleSha256 = null, artBibleAction = 'none';
+      if (artBibleEnabled) {
+        if (requestedStyle !== undefined && !validStyleBible(requestedStyle)) throw new Error('GAME_ASSET_SET_INPUT_INVALID');
+        const stored = await readArtBible();
+        const resolved = resolveArtBible({ stored: stored?.bible ?? null, requested: requestedStyle, restyle, reason: restyleReason });
+        if (resolved.action === 'none') throw new Error('GAME_ASSET_STYLE_BIBLE_REQUIRED');
+        artBible = resolved.bible; artBibleAction = resolved.action; artBibleSha256 = stored?.sha256 ?? null;
+        if (resolved.action === 'created' || resolved.action === 'restyled') {
+          artBibleSha256 = (await writeArtBible({ bible: artBible, expectedSha256: artBibleSha256 })).sha256;
+        }
+        send({ type: 'workspace.art_bible_' + resolved.action, styleId: artBible.styleBible.styleId });
+      }
+      const styleBible = artBible ? artBible.styleBible : requestedStyle;
+      // The anchor is used as it is now: if it was edited since, the current version is the reference.
+      let anchor = null;
+      if (artBible?.anchor && styleReference === 'anchor') {
+        try {
+          const current = await getAsset({ assetId: artBible.anchor.assetId });
+          if (current && HASH.test(current.sha256 ?? '') && ['image/png','image/jpeg','image/webp'].includes(current.contentType)) anchor = { ...artBible.anchor, sha256: current.sha256 };
+        } catch {}
+      }
       if (typeof artDirection !== 'string' || artDirection.trim().length < 12 ||
           typeof negativeConstraints !== 'string' || negativeConstraints.length > 500 || !validStyleBible(styleBible) ||
           !Array.isArray(assets) || assets.length < 2 || assets.length > MAX_SET_ITEMS) {
@@ -139,7 +152,9 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
         ids.add(asset.assetId);
         paths.add(asset.pathBase);
         indexById.set(asset.assetId, index);
+        const anchored = Boolean(anchor) && !asset.referenceAssetId && ANCHORED_KINDS.has(asset.kind) && !assets.some(item => item?.assetId === anchor.assetId);
         const prompt = [
+          anchored ? anchorReferenceText(anchor) : '',
           'SHARED GAME ART DIRECTION (apply consistently across this asset set):',
           artDirection.trim(),
           styleBibleText(styleBible),
@@ -149,7 +164,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
           negativeConstraints.trim() ? 'AVOID: ' + negativeConstraints.trim() : ''
         ].filter(Boolean).join('\n\n');
         if (prompt.length > 4000) throw new Error('GAME_ASSET_SET_PROMPT_TOO_LONG');
-        return { ...asset, prompt };
+        return { ...asset, prompt, ...(anchored ? { referenceAssetId: anchor.assetId, anchored: true } : {}) };
       });
       for (let index = 0; index < prepared.length; index++) {
         const referenceId = prepared[index].referenceAssetId;
@@ -197,7 +212,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
           const output = {
             assetId: item.assetId, status: 'created', path: result.path, sha256: result.sha256,
             version: result.version, size: result.size, kind: item.kind, role: item.role,
-            binding: item.binding, referenceAssetId: item.referenceAssetId ?? null,
+            binding: item.binding, referenceAssetId: item.referenceAssetId ?? null, ...(item.anchored ? { styleAnchored: true } : {}),
             model: result.model ?? null, usage: result.usage ?? null
           };
           send({ type: 'workspace.asset_set_item_completed', assetId: item.assetId, index: index + 1, count: prepared.length, sha256: result.sha256, path: result.path, elapsedMs: Date.now() - itemStarted });
@@ -250,8 +265,24 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, emi
       const failed = results.filter(item => item.status === 'failed').length;
       const cancelled = results.some(item => item.error === 'AGENT_ABORTED') || context?.signal?.aborted === true;
       const status = cancelled ? 'cancelled' : created === prepared.length ? 'completed' : created > 0 ? 'partial' : 'failed';
-      const output = { status, count: prepared.length, created, failed, assets: results, ...(styleBible ? { styleBible } : {}),
-        nextStep: 'Load sprites with NyaKit.loadSprite (it removes the magenta background, trims and anchors) and tiles with { kind: \'tile\' }; reuse this exact styleBible for every later set.' };
+      let artBibleOutput = null;
+      if (artBible) {
+        const newAnchor = chooseAnchor(artBible, results.map(item => ({ ...item, kind: item.kind ?? prepared.find(p => p.assetId === item.assetId)?.kind })));
+        if (newAnchor) {
+          try {
+            artBible = { ...artBible, revision: artBible.revision + 1, anchor: newAnchor, updatedAt: new Date().toISOString() };
+            artBibleSha256 = (await writeArtBible({ bible: artBible, expectedSha256: artBibleSha256 })).sha256;
+            send({ type: 'workspace.art_bible_anchor_set', assetId: newAnchor.assetId });
+          } catch { artBible = { ...artBible, anchor: null }; }
+        }
+        artBibleOutput = { path: 'assets/art-bible.json', action: artBibleAction, styleId: artBible.styleBible.styleId,
+          anchor: artBible.anchor ? { assetId: artBible.anchor.assetId, role: artBible.anchor.role } : null,
+          anchoredItems: results.filter(item => item.styleAnchored).length };
+      }
+      const output = { status, count: prepared.length, created, failed, assets: results, ...(styleBible ? { styleBible } : {}), ...(artBibleOutput ? { artBible: artBibleOutput } : {}),
+        nextStep: 'Load sprites with NyaKit.loadSprite (it removes the magenta background, trims and anchors) and tiles with { kind: \'tile\' }. ' +
+          (artBibleOutput ? 'The art bible is locked in assets/art-bible.json; later sets inherit it automatically, so styleBible can be omitted. Only pass restyle with a reason when the owner asks for a new look.'
+            : 'Reuse this exact styleBible for every later set.') };
       send({ type: 'workspace.asset_set_completed', status, created, failed });
       return output;
     }

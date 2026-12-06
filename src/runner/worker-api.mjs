@@ -6,6 +6,7 @@ import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
+import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
@@ -1406,6 +1407,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed',
   'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
   'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
+  'workspace.art_bible_created', 'workspace.art_bible_reused', 'workspace.art_bible_restyled', 'workspace.art_bible_anchor_set',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
   'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
@@ -1553,6 +1555,10 @@ function chatAgentActivityFromEvent(event) {
       label = 'Bilderna klara · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
+    case 'workspace.art_bible_created': label = 'Stilen låst för spelet · ' + (safeChatActivityText(event.styleId, 64) ?? 'stil'); tone = 'success'; break;
+    case 'workspace.art_bible_reused': label = 'Följer spelets låsta stil · ' + (safeChatActivityText(event.styleId, 64) ?? 'stil'); tone = 'success'; break;
+    case 'workspace.art_bible_restyled': label = 'Ny stil för spelet · ' + (safeChatActivityText(event.styleId, 64) ?? 'stil'); tone = 'warning'; break;
+    case 'workspace.art_bible_anchor_set': label = 'Stilankare valt · ' + (safeChatActivityText(event.assetId, 64) ?? 'figur'); tone = 'success'; break;
     case 'workspace.asset_budget_reservation_started': label = 'Kontrollerar bildbudgeten'; break;
     case 'workspace.asset_budget_updated': label = 'Bildbudgeten uppdaterad'; tone = 'success'; break;
     case 'workspace.restore_started': label = 'Återställer en tidigare filversion'; tone = 'warning'; break;
@@ -3294,6 +3300,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       // Do not make the user explicitly request art: the Operator selects paid assets
       // when the game brief needs them, under the existing durable project budget.
       const imageToolsOffered = shouldOfferGameAssetTools(env.XAI_API_KEY);
+      // The project's locked art bible (assets/art-bible.json). Unreadable or malformed means "none yet".
+      const readProjectArtBible = async () => {
+        const file = await projectCoordinator.readWorkspaceFile({ path: ART_BIBLE_PATH, offset: 0, maxChars: 24000 });
+        if (!file || typeof file.content !== 'string' || file.nextOffset !== null) return null;
+        // A hand-broken file is replaced on the next set (with its exact hash), never silently trusted.
+        try { return { bible: parseArtBible(file.content), sha256: file.sha256 }; } catch { return { bible: null, sha256: file.sha256 }; }
+      };
       if (imageToolsOffered) {
         registry.register({
           name: 'game_asset_generate',
@@ -3371,9 +3384,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
               budgetReservationUsd: budgetReservation.amountUsd
             });
+            // A single game asset inherits the project's locked art bible, the same as a set does.
+            let styledPrompt = prompt;
+            if (scope === 'game' && !/STYLE BIBLE /.test(prompt)) {
+              const stored = await readProjectArtBible().catch(() => null);
+              if (stored?.bible) styledPrompt = (artBibleStyleText(stored.bible.styleBible) + '\n\n' + prompt).slice(0, 3800);
+            }
             try {
               const generated = await generateXaiGameImage({
-                apiKey: env.XAI_API_KEY, prompt, aspectRatio, resolution, quality, signal: context?.signal
+                apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal
               });
               await settleGameAssetSpend(budgetReservation, generated.usage, 'completed');
               const extension = {
@@ -3557,6 +3576,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           generateAsset: (args, context) => generateAssetTool.execute(args, context),
           editAsset: (args, context) => editAssetTool.execute(args, context),
           getAsset: ({ assetId }) => projectCoordinator.getProjectAsset({ projectId, assetId }),
+          readArtBible: readProjectArtBible,
+          writeArtBible: async ({ bible, expectedSha256 }) => {
+            const saved = await projectCoordinator.writeWorkspaceFile({
+              path: ART_BIBLE_PATH, content: serializeArtBible(bible), mode: expectedSha256 ? 'replace' : 'create', expectedSha256: expectedSha256 ?? null
+            });
+            emit({ type: 'workspace.write_completed', path: ART_BIBLE_PATH, sha256: saved.sha256, version: saved.version });
+            return { sha256: saved.sha256 };
+          },
           emit
         }));
       }
@@ -4278,6 +4305,13 @@ async function handleXaiChat(request, env) {
             }
             else if (event.type === 'workspace.write_started' || event.type === 'workspace.append_started' || event.type === 'workspace.restore_started') send('status', { phase: 'workspace_write', tone: 'working', label: 'Sparar kod · ' + event.path });
             else if (event.type === 'workspace.write_completed') send('status', { phase: 'workspace_saved', tone: 'success', label: 'Källkod sparad · ' + event.path + ' · v' + event.version });
+            else if (event.type?.startsWith('workspace.asset_set_item_') || event.type?.startsWith('workspace.art_bible_')) {
+              // Each picture and the style decision are their own steps in the chat, live as they happen.
+              const item = chatAgentActivityFromEvent(event);
+              const phase = event.type.startsWith('workspace.art_bible_') ? event.type.slice('workspace.'.length)
+                : 'asset_item_' + event.type.slice('workspace.asset_set_item_'.length);
+              if (item) send('status', { phase, tone: item.tone, label: item.label, subject: typeof event.assetId === 'string' ? event.assetId.slice(0, 64) : null });
+            }
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Tänker igenom nästa steg' });
             else if (event.type === 'gameplay.ledger') send('ledger', { ledger: event.ledger, frames: Array.isArray(event.frames) ? event.frames.slice(0, 14) : [] });

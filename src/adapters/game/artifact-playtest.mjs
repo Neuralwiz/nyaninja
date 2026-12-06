@@ -22,7 +22,7 @@ export const PLAYTEST_KEYS = Object.freeze({
   Tab: { key: 'Tab', code: 'Tab', virtualKeyCode: 9 },
   Digit5: { key: '5', code: 'Digit5', virtualKeyCode: 53 }
 });
-const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
+const FRAME_PRIORITY = ['start', 'attack-1', 'attack-2', 'contact-sheet', 'phone', 'kill', 'boss', 'inventory', 'area', 'death', 'restart', 'attack-3', 'move', 'pause'];
 const MAX_FRAMES = 14;
 const SHA256 = /^[a-f0-9]{64}$/;
 const safeLabel = value => /^[a-z0-9-]{1,32}$/.test(value);
@@ -36,7 +36,7 @@ const PAGE_PRUNE = "(() => { const g = window.__NYANINJA_GAMEPLAY__; if (!g) ret
   " const arr = (a, n) => Array.isArray(a) ? a.slice(0, n).map(e => pick(e, ent)) : a;" +
   " const out = { scene: s.scene, state: typeof s.state === 'string' ? s.state : undefined, paused: s.paused, score: s.score, seed: g.seed ?? s.seed, player: pick(s.player, ent.concat(['position','worldX','worldY','health','maxHealth','equipment'])), enemies: arr(s.enemies, 12), combat: s.combat, stats: s.stats, progression: s.progression, collisions: s.collisions," +
   " loot: s.loot && { dropped: s.loot.dropped, pickedUp: s.loot.pickedUp, onGround: arr(s.loot.onGround, 6) }, inventory: s.inventory && { open: s.inventory.open, items: arr(s.inventory.items, 10), equipped: s.inventory.equipped, pickedUp: s.inventory.pickedUp }, equipment: s.equipment, area: pick(s.area, ['id','index','count','name','visited']), level: pick(s.level, ['id','index','count']), room: pick(s.room, ['id','index','count'])," +
-  " boss: pick(s.boss, ent), game: pick(s.game, ['state','restartCount','restarts','deaths','paused','secretsFound','won']), ui: pick(s.ui, ['inventoryOpen','menuOpen','paused']), audio: s.audio, render: s.render && { entityModes: s.render.entityModes, animStates: s.render.animStates, assets: Array.isArray(s.render.assets) ? s.render.assets.slice(0, 16) : undefined, particles: s.render.particles, lightPasses: s.render.lightPasses } };" +
+  " boss: pick(s.boss, ent), game: pick(s.game, ['state','restartCount','restarts','deaths','paused','secretsFound','won']), ui: pick(s.ui, ['inventoryOpen','menuOpen','paused']), audio: s.audio, render: s.render && { entityModes: s.render.entityModes, animStates: s.render.animStates, assets: Array.isArray(s.render.assets) ? s.render.assets.slice(0, 16) : undefined, particles: s.render.particles, lightPasses: s.render.lightPasses, readability: s.render.readability && s.render.readability.measuring ? { viewport: s.render.readability.viewport, measuring: true, entities: Object.fromEntries(Object.entries(s.render.readability.entities || {}).slice(0, 8)) } : undefined } };" +
   " return JSON.stringify({ contract: true, controls: g.controls || null, state: out }).slice(0, 7000); })()";
 
 /** One scenario = one Browser Run call. The first call navigates to the artifact. */
@@ -52,7 +52,9 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     if (op.op === 'key' && !Object.hasOwn(PLAYTEST_KEYS, op.key)) throw new Error('PLAYTEST_KEY_NOT_ALLOWED');
     if (op.op === 'repeat') { if (!Array.isArray(op.body) || op.times > 20) throw new Error('PLAYTEST_REPEAT_INVALID'); validateOps(op.body); }
     if (op.op === 'shot' && !safeLabel(op.label)) throw new Error('PLAYTEST_SHOT_LABEL_INVALID');
-    if (!['key', 'control', 'mouse', 'arrange', 'wait', 'snap', 'shot', 'repeat', 'waitUntil', 'start', 'contactSheet'].includes(op.op)) throw new Error('PLAYTEST_OP_INVALID');
+    if (op.op === 'viewport' && op.reset !== true && !(Number.isSafeInteger(op.width) && op.width >= 320 && op.width <= 1920 &&
+      Number.isSafeInteger(op.height) && op.height >= 480 && op.height <= 1400)) throw new Error('PLAYTEST_VIEWPORT_INVALID');
+    if (!['key', 'control', 'mouse', 'arrange', 'wait', 'snap', 'shot', 'repeat', 'waitUntil', 'start', 'contactSheet', 'measure', 'viewport'].includes(op.op)) throw new Error('PLAYTEST_OP_INVALID');
   });
   validateOps(ops);
   const installProbe = "(() => { if (window.__nyaPlaytest) return; const st = window.__nyaPlaytest = { pageErrors: [], consoleErrors: [], resourceErrors: [] }; const push = (l, v) => { if (l.length < 20) l.push(String(v || 'unknown').slice(0, 300)); };" +
@@ -105,6 +107,8 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     ' else if (op.op === "start") { last = await read(); const scene = String(last.state && (last.state.scene || last.state.state) || "").toLowerCase(); const btn = await elementCenter(START_FIND); if (btn) { await click(btn.x, btn.y); out.trace.push("click:start"); } const v = await viewport(); if (!btn) await click(v.w / 2, v.h / 2); if (!btn && /title|menu|start|intro|meny/.test(scene)) { for (const k of controlKeys("start")) await press(k, 90); } }',
     ' else if (op.op === "repeat") { let base; if (op.until) { const s0 = (last = await read()).state; base = op.until.map(p => at(s0, p)).find(Number.isFinite); } for (let i = 0; i < op.times; i++) { await run(op.body); if (op.until) { const s = (last = await read()).state; const v = op.until.map(p => at(s, p)).find(Number.isFinite); if (Number.isFinite(v) && Number.isFinite(base) && v > base) break; } } }',
     ' else if (op.op === "waitUntil") { const end = Date.now() + op.ms; while (Date.now() < end) { const s = (last = await read()).state; const v = op.paths.map(p => at(s, p)).find(x => x !== undefined); if (op.equals.includes(String(v).toLowerCase())) break; await delay(250); } }',
+    ' else if (op.op === "measure") { const v = await evalValue("(() => { try { return Boolean(window.NyaKit && window.NyaKit.measureReadability && window.NyaKit.measureReadability(" + (op.on ? "true" : "false") + ") === " + (op.on ? "true" : "false") + "); } catch (e) { return false; } })()"); out.trace.push("measure:" + (op.on ? "on" : "off") + (v ? "" : ":unavailable")); }',
+    ' else if (op.op === "viewport") { if (op.reset) await call("Emulation.clearDeviceMetricsOverride"); else await call("Emulation.setDeviceMetricsOverride", { width: op.width, height: op.height, deviceScaleFactor: 2, mobile: op.mobile === true }); out.trace.push("viewport:" + (op.reset ? "reset" : op.width + "x" + op.height)); }',
     ' else if (op.op === "contactSheet") { await evalValue("(() => { const g = window.__NYANINJA_GAMEPLAY__; try { if (window.NyaKit && window.NyaKit.contactSheet) window.NyaKit.contactSheet(" + (op.show ? "true" : "false") + "); else if (g && g.contactSheet && " + (op.show ? "true" : "false") + ") g.contactSheet(); } catch (e) {} return true; })()"); }',
     ' else if (op.op === "shot") { const v = await viewport(); const shot = await call("Page.captureScreenshot", { format: "jpeg", quality: 55, fromSurface: true, captureBeyondViewport: false, clip: { x: 0, y: 0, width: v.w, height: v.h, scale: Math.min(1, 640 / Math.max(1, v.w)) } }, 15000); const data = shot?.data ?? shot?.result?.data; if (typeof data === "string" && data.length > 100) { await evalValue("(window.__nyaShots = window.__nyaShots || {})[" + JSON.stringify(op.label) + "] = " + JSON.stringify(data) + ", true"); out.shots.push(op.label); } }',
     '} };',

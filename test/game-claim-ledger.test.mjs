@@ -102,3 +102,44 @@ test('answer guard flags unproven features presented as working and accepts hone
   assert.equal(compact.claims.length, ledger.claims.length);
   assert.ok(JSON.stringify(compact).length < 12000);
 });
+
+test('readability is judged from measurements in the running game, desktop and phone', async () => {
+  const { readabilityFindings, READABILITY_RULES } = await import('../src/core/game-claim-ledger.mjs');
+  const view = entities => ({ viewport: { w: 390, h: 844 }, measuring: true, entities });
+  const good = readabilityFindings({
+    desktop: view({ player: { cssHeight: 64, viewportShare: 0.07, contrast: 4.2, colorDistance: 0.5 }, 'enemy:wolf': { cssHeight: 40, viewportShare: 0.05, contrast: 1.2, colorDistance: 0.3 } }),
+    phone: view({ player: { cssHeight: 34, viewportShare: 0.04, contrast: 4.2, colorDistance: 0.5 } })
+  });
+  assert.deepEqual(good.issues, [], 'a dim wolf that differs in colour is still readable');
+  assert.deepEqual(good.measuredViews, ['desktop', 'phone']);
+  assert.equal(good.summary.phone, 'player 34 px, kontrast 4.2');
+  const bad = readabilityFindings({
+    desktop: view({ player: { cssHeight: 64, viewportShare: 0.07 } }),
+    phone: view({ player: { cssHeight: 14, viewportShare: 0.02, contrast: 1.1, colorDistance: 0.05 }, boss: { cssHeight: 520, viewportShare: 0.62 } })
+  });
+  assert.deepEqual(bad.issues, ['phone:player:TOO_SMALL:14px<28px', 'phone:player:LOW_CONTRAST:1.1', 'phone:boss:TOO_LARGE:62%']);
+  assert.equal(READABILITY_RULES.phone.hero, 28);
+});
+
+test('the readability claim is asked for by art words, runs its own scenario and fails honestly', () => {
+  const claims = extractGameClaims('Bygg ett rollspel med snygg grafik som funkar på mobilen');
+  const claim = claims.find(row => row.id === 'asset_readability');
+  assert.ok(claim, 'art and mobile words ask for readability');
+  assert.ok(scenariosForClaims(claims).includes('readability'));
+  assert.ok(SCENARIO_ORDER.indexOf('readability') < SCENARIO_ORDER.indexOf('death'), 'measured before destructive scenarios');
+  assert.ok(PLAYTEST_SCENARIOS.readability.some(op => op.op === 'viewport' && op.width === 390 && op.height === 844));
+  assert.ok(PLAYTEST_SCENARIOS.readability.at(-1).op === 'measure' && PLAYTEST_SCENARIOS.readability.at(-1).on === false, 'sampling is switched off again');
+  const snap = (label, entities) => ({ label, state: { scene: 'playing', player: { x: 1, y: 1 }, render: { readability: { measuring: true, entities } } } });
+  const run = readability => ({ status: 'completed', contract: true, pageLoaded: true, pageErrors: [], scenarios: { boot: { snaps: [snap('loaded', {})] }, readability: { snaps: readability } } });
+  const only = [{ id: 'asset_readability', label: claim.label, scenario: 'readability' }];
+  const tiny = evaluateClaimLedger({ claims: only, artifactDigest: digest, run: run([snap('desktop', { player: { cssHeight: 40 } }), snap('phone', { player: { cssHeight: 12 } })]) });
+  assert.equal(tiny.claims[0].status, 'failed');
+  assert.equal(tiny.claims[0].reason, 'ASSETS_HARD_TO_READ');
+  assert.deepEqual(tiny.claims[0].observed.issues, ['phone:player:TOO_SMALL:12px<28px']);
+  const fine = evaluateClaimLedger({ claims: only, artifactDigest: digest, run: run([snap('desktop', { player: { cssHeight: 60 } }), snap('phone', { player: { cssHeight: 36 } })]) });
+  assert.equal(fine.claims[0].status, 'proven');
+  const noPhone = evaluateClaimLedger({ claims: only, artifactDigest: digest, run: run([snap('desktop', { player: { cssHeight: 60 } }), snap('phone', {})]) });
+  assert.equal(noPhone.claims[0].status, 'not_run', 'desktop alone never proves "även på mobil"');
+  const noKit = evaluateClaimLedger({ claims: only, artifactDigest: digest, run: run([snap('desktop', {}), snap('phone', {})]) });
+  assert.equal(noKit.claims[0].status, 'not_implemented');
+});

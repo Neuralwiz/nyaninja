@@ -63,3 +63,51 @@ test('kit source is self-contained, installable and below the workspace write li
   assert.equal(typeof root.NyaKit.loadSprite, 'function');
   assert.ok(!/\bfetch\(|import\(|XMLHttpRequest/.test(source), 'no network');
 });
+
+test('readability: on-screen size comes from the real draw transform; colour is sampled only while a test measures', () => {
+  let clock = 1000;
+  const listeners = {};
+  const root = { performance: { now: () => clock }, innerWidth: 390, innerHeight: 844, devicePixelRatio: 2, addEventListener: (name, fn) => { listeners[name] = fn; } };
+  const kit = installNyaKit(root);
+  const pixels = (w, h, rgba) => { const d = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < w * h; i++) d.set(rgba, i * 4); return d; };
+  // A light sprite, 20 × 40 backing pixels.
+  const spriteCanvas = { width: 20, height: 40, getContext: () => ({ getImageData: (x, y, w, h) => ({ data: pixels(w, h, [235, 220, 190, 255]) }) }) };
+  const sprite = { canvas: spriteCanvas, width: 20, height: 40, anchorX: 10, anchorY: 40, qa: { issues: [] } };
+  // The game canvas is 800 backing px wide shown at 400 CSS px, over a dark floor.
+  const canvas = { width: 800, height: 600, getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }) };
+  let reads = 0;
+  const makeCtx = () => {
+    let m = { a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 };
+    const stack = [];
+    return {
+      canvas, globalAlpha: 1, globalCompositeOperation: 'source-over', fillStyle: '#000',
+      save() { stack.push({ ...m }); }, restore() { m = stack.pop() ?? m; },
+      translate(x, y) { m = { ...m, e: m.e + m.a * x + m.c * y, f: m.f + m.b * x + m.d * y }; },
+      scale(x, y) { m = { ...m, a: m.a * x, b: m.b * x, c: m.c * y, d: m.d * y }; },
+      rotate() {}, beginPath() {}, arc() {}, fill() {}, drawImage() {},
+      getTransform() { return { ...m }; },
+      getImageData(x, y, w, h) { reads++; return { data: pixels(w, h, [24, 22, 30, 255]) }; }
+    };
+  };
+  const ctx = makeCtx();
+  kit.draw(ctx, sprite, 100, 200, { type: 'player', scale: 2, state: 'idle', t: 0, shadow: false });
+  let report = kit.readability();
+  assert.equal(report.entities.player.cssHeight, 40, '40 px sprite × scale 2 = 80 backing px = 40 CSS px');
+  assert.equal(report.entities.player.cssWidth, 20);
+  assert.equal(report.entities.player.viewportShare, Math.round((40 / 844) * 1000) / 1000);
+  assert.equal(report.entities.player.contrast, undefined, 'no colour without a measuring playtest');
+  assert.equal(reads, 0, 'players never pay for canvas readbacks');
+
+  assert.equal(kit.measureReadability(true), true);
+  clock += 1000;
+  kit.draw(ctx, sprite, 100, 200, { type: 'player', scale: 2, state: 'idle', t: 0, shadow: false });
+  report = kit.readability();
+  assert.equal(report.measuring, true);
+  assert.ok(reads >= 1);
+  assert.ok(report.entities.player.contrast > 10, 'light figure on a dark floor stands out: ' + report.entities.player.contrast);
+  assert.ok(report.entities.player.colorDistance > 0.6);
+
+  // A resize starts a fresh measurement so a phone result never mixes with the desktop one.
+  listeners.resize();
+  assert.deepEqual(kit.readability().entities, {});
+});
