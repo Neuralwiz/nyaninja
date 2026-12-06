@@ -39,17 +39,21 @@ window.addEventListener("message",event=>{
   },1600);
  }else if(event.data.type==="nyaninja.preview.screenshot"){
   if(typeof event.data.image!=="string"||!event.data.image.startsWith("data:image/jpeg;base64,")||event.data.image.length>900_000)return;
-  setPreviewState("LIVEBILD HÄMTAD · ANALYSERAR", "success");
+  setPreviewState("LIVEBILD HÄMTAD", "success");
   clearTimeout(runtimeErrorTimer);clearTimeout(previewCaptureTimer);
   const runtimeError=pendingRuntimeError;pendingRuntimeError=null;
+  // A healthy preview is not a reason to start another (paid, source-changing) agent run.
+  if(!runtimeError){setPreviewState("FÖRHANDSVISNING REDO · REVISION "+previewRevision,"success");return;}
   previewCaptureTimer=setTimeout(()=>autoInspectPreview(event.data.image,previewRevision,runtimeError),220);
  }else if(event.data.type==="nyaninja.preview.capture_failed"){
   setPreviewState("KUNDE INTE HÄMTA SKÄRMBILD","error");
  }
 });
 async function autoInspectPreview(image,revision,runtimeError=null){
- if(autoInspectBusy||previewInspectionRevision===revision)return;
+ const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
+ if(autoInspectBusy||previewInspectionRevision===revision||form.classList.contains("busy"))return;
  previewInspectionRevision=revision;autoInspectBusy=true;
+ form.classList.add("busy");send.disabled=true;input.disabled=true;
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
   await streamChat({
@@ -67,7 +71,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
     const ok=meta.status==="completed";
     const tone=!ok?"error":runtimeError?"warning":"success";
     assistant._status.dataset.tone=tone;
-    assistant._status.textContent=!ok?"VISUELL KONTROLL AVBRUTEN":runtimeError?"RUNTIME ERROR REVIEWED":"VISUAL REVIEW COMPLETE";
+    assistant._status.textContent=!ok?"VISUELL KONTROLL AVBRUTEN":runtimeError?"KÖRFELET GRANSKAT":"VISUELL KONTROLL KLAR";
     if(Number.isSafeInteger(meta.workspaceRevision)&&meta.workspaceRevision>revision&&meta.hasPreview){
      setPreviewState("KÄLLKOD UPPDATERAD · LADDAR OM","working");
      showProjectPreview(meta.workspaceRevision);
@@ -76,9 +80,9 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    }
   });
  }catch(error){
-  assistant._status.remove();body.textContent="Automatic visual review could not complete: "+String(error.message||error);
-  setPreviewState("VISUAL REVIEW INTERRUPTED","error");
- }finally{autoInspectBusy=false;}
+  assistant._status.remove();body.textContent="Den automatiska felkontrollen kunde inte slutföras: "+String(error.message||error);
+  setPreviewState("FELKONTROLLEN AVBRÖTS","error");
+ }finally{autoInspectBusy=false;form.classList.remove("busy");send.disabled=false;input.disabled=false;}
 }
 const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
