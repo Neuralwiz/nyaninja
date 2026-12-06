@@ -298,7 +298,7 @@ export function reduceMission(current, event) {
             }
           } else if (typeof value === 'string') {
             if (value.length > (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120) ||
-                /[\\u0000-\\u001f\\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+                /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'artifactDigest' && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'toolName' && !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
