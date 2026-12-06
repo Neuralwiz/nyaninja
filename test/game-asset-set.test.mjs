@@ -103,6 +103,34 @@ test('asset set reports partial success without discarding successful generated 
   assert.equal(calls, 2);
 });
 
+test('asset variants never run when their reference generation failed', async () => {
+  const calls = [];
+  const tool = createGameAssetSetTool({
+    async generateAsset(input) {
+      calls.push(['generate', input.assetId]);
+      throw new Error('IMAGE_PROVIDER_UNAVAILABLE');
+    },
+    async editAsset(input) { calls.push(['edit', input.outputAssetId]); throw new Error('EDIT_MUST_NOT_RUN'); },
+    async getAsset() { return null; }
+  });
+  const result = await tool.execute({
+    artDirection: 'A consistent ash-and-ember dark fantasy visual language',
+    assets: [
+      asset('hero01'),
+      asset('hero-walk', {
+        role: 'hero walking frame', pathBase: 'public/assets/characters/hero-walk',
+        referenceAssetId: 'hero01',
+        binding: { gameObjectId: 'hero', animationState: 'walk', sequenceId: 'walk', frameIndex: 0 }
+      })
+    ]
+  });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.assets[0].status, 'failed');
+  assert.equal(result.assets[1].status, 'not_run');
+  assert.equal(result.assets[1].error, 'GAME_ASSET_SET_REFERENCE_FAILED');
+  assert.deepEqual(calls, [['generate', 'hero01']]);
+});
+
 test('asset set rejects duplicate identities, invalid paths and forward references before side effects', async () => {
   let calls = 0;
   const tool = createGameAssetSetTool({
