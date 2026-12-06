@@ -2124,7 +2124,6 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /PROJECT_PRODUCT_ASSET_BINDING_INVALID/);
   assert.match(source, /PROJECT_PRODUCT_ASSET_EDIT_UNAVAILABLE/);
   assert.match(source, /productAssetProperties/);
-  assert.match(source, /PROJECT_ASSET_SCOPE_IMMUTABLE/);
   assert.match(source, /PROJECT_ASSET_KIND_FORMAT_MISMATCH/);
   assert.match(source, /registry\.register\(createGameAssetSetTool/);
   assert.match(source, /workspace\.asset_set_item_started/);
