@@ -30,6 +30,7 @@ import { inspectProductExperience } from '../core/product-experience-intelligenc
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
+import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
@@ -196,6 +197,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
     });
     const images = [...document.images];
     return {
+      url: location.href,
       readyState: document.readyState,
       title: document.title || '',
       bodyText: (document.body?.innerText || '').slice(0, 1400),
@@ -368,6 +370,7 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
     artifactDigest,
     inspectedAt,
     readyState: String(inspection.readyState ?? 'unknown'),
+    url: typeof inspection.url === 'string' ? inspection.url : null,
     reason: status === 'inconclusive' ? 'BROWSER_RENDER_OR_SCREENSHOT_INCOMPLETE' : null,
     errorCount: pageErrors.length + consoleErrors.length + resourceErrors.length + (inspection.failedImages?.length ?? 0),
     title: String(inspection.title ?? '').slice(0, 180),
@@ -2123,10 +2126,41 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       verification: evaluator.verification, testFileCount: evaluator.testFiles.length,
       workspaceRevision: snapshot.revision, artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null, inspectPaths });
     try {
+      const browserDiagnosticAdapter = activeGameArtifact &&
+        activeGameArtifact.artifactDigest === repairContext.artifactDigest &&
+        activeGameArtifact.workspaceRevision === snapshot.revision
+        ? createBrowserRepairDiagnosticAdapter({
+            getArtifact: () => activeGameArtifact,
+            budgetMs: 45_000,
+            inspectArtifact: async ({ artifact, signal: diagnosticSignal }) => {
+              if (diagnosticSignal.aborted) throw new Error('BROWSER_DIAGNOSTIC_ABORTED');
+              const browserResult = await executionAgent.executeBrowser({
+                code: buildArtifactBrowserRunCode(artifact.url)
+              });
+              if (diagnosticSignal.aborted) throw new Error('BROWSER_DIAGNOSTIC_ABORTED');
+              if (browserResult?.status === 'completed' && browserResult.result && typeof browserResult.result === 'object') {
+                browserResult.result.screenshot = await captureActivePageScreenshot(
+                  code => executionAgent.executeBrowser({ code })
+                );
+              }
+              const observation = summarizeBuildArtifactBrowserRun(browserResult, artifact.artifactDigest);
+              const observedUrl = browserResult?.result?.inspection?.url ?? null;
+              return {
+                ...observation,
+                url: observedUrl,
+                workspaceRevision: artifact.workspaceRevision
+              };
+            }
+          })
+        : null;
       const executor = createCloudflareRepairExecutor({
         sandbox, evaluatorId: evaluator.id, evaluatorSha256: evaluator.sha256,
         evaluatorSource: evaluator.source, evaluatorModule: evaluator.module,
-        candidateContract: evaluator.contract, timeoutMs: 30_000
+        candidateContract: evaluator.contract, timeoutMs: 30_000,
+        ...(browserDiagnosticAdapter ? {
+          diagnosticAdapter: browserDiagnosticAdapter.diagnosticAdapter,
+          diagnose: browserDiagnosticAdapter.diagnose
+        } : {})
       });
       const proposalModel = createXaiRepairProposalModel({ model, maxCandidates: 2 });
       const originalGoal = typeof repairContext.goal === 'string' && repairContext.goal.trim()

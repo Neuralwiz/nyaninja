@@ -1,0 +1,81 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createBrowserRepairDiagnosticAdapter } from '../src/adapters/browser/repair-diagnostics.mjs';
+import { createHash } from 'node:crypto';
+
+const sha = value => createHash('sha256').update(value).digest('hex');
+const artifact = { artifactDigest: sha('artifact'), workspaceRevision: 7, url: 'https://preview.example/artifact?token=bound' };
+const identity = { artifactDigest: artifact.artifactDigest, workspaceRevision: artifact.workspaceRevision, sourceCommitSha: 'a'.repeat(40) };
+const input = {
+  operationId: 'reproduce_external_failure',
+  budgetMs: 1000,
+  baseline: { digest: sha('baseline') },
+  evaluator: { sha256: sha('evaluator') },
+  identity
+};
+
+test('Browser Run adapter reproduces errors only for the exact artifact and revision', async () => {
+  let inspected = null;
+  const adapter = createBrowserRepairDiagnosticAdapter({
+    getArtifact: () => artifact,
+    inspectArtifact: async value => {
+      inspected = value;
+      return {
+        status: 'failed', artifactDigest: artifact.artifactDigest,
+        workspaceRevision: artifact.workspaceRevision, url: artifact.url,
+        pageErrors: ['TypeError: render is not a function'],
+        consoleErrors: [], resourceErrors: [], failedImages: [],
+        readyState: 'complete', screenshotCaptured: true
+      };
+    }
+  });
+  const result = await adapter.diagnose(input);
+  assert.equal(result.outcome, 'supports_hypothesis');
+  assert.equal(result.evidence.errorCount, 1);
+  assert.equal(result.identity.workspaceRevision, 7);
+  assert.equal(inspected.artifact.url, artifact.url);
+  assert.equal(inspected.signal.aborted, false);
+  assert.equal(adapter.diagnosticAdapter.enforcesDeadline, true);
+  assert.match(adapter.diagnosticAdapter.sha256, /^[a-f0-9]{64}$/);
+});
+
+test('a clean inspection refutes the browser-failure hypothesis but does not claim product tests passed', async () => {
+  const adapter = createBrowserRepairDiagnosticAdapter({
+    getArtifact: () => artifact,
+    inspectArtifact: async () => ({
+      status: 'inspected', artifactDigest: artifact.artifactDigest,
+      workspaceRevision: 7, url: artifact.url, readyState: 'complete',
+      screenshotCaptured: true, pageErrors: [], consoleErrors: [],
+      resourceErrors: [], failedImages: []
+    })
+  });
+  const result = await adapter.diagnose(input);
+  assert.equal(result.outcome, 'refutes_hypothesis');
+  assert.equal(result.evidence.errorCount, 0);
+});
+
+test('adapter refuses stale artifacts and mismatched workspace revisions without opening a browser', async () => {
+  let calls = 0;
+  const adapter = createBrowserRepairDiagnosticAdapter({
+    getArtifact: () => ({ ...artifact, workspaceRevision: 6 }),
+    inspectArtifact: async () => { calls++; throw new Error('must not inspect'); }
+  });
+  const result = await adapter.diagnose(input);
+  assert.equal(result.outcome, 'inconclusive');
+  assert.equal(result.evidence.reason, 'BROWSER_ARTIFACT_NOT_BOUND_TO_REPAIR_SNAPSHOT');
+  assert.equal(calls, 0);
+});
+
+test('adapter enforces its deadline and returns inconclusive rather than a false pass', async () => {
+  const adapter = createBrowserRepairDiagnosticAdapter({
+    getArtifact: () => artifact,
+    budgetMs: 1000,
+    inspectArtifact: async ({ signal }) => new Promise(resolve => {
+      signal.addEventListener('abort', () => resolve(null), { once: true });
+    })
+  });
+  const result = await adapter.diagnose(input);
+  assert.equal(result.outcome, 'inconclusive');
+  assert.equal(result.evidence.reason, 'BROWSER_DIAGNOSTIC_DEADLINE_EXCEEDED');
+  assert.equal(result.deadlineEnforced, true);
+});

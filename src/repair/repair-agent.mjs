@@ -513,7 +513,7 @@ export async function runRepairAgent({
     let diagnosticExecution = { status: 'not_run', reason: selected ? 'CANDIDATE_SELECTED' : 'NO_DIAGNOSTIC_PLAN' };
     if (!selected) {
       const identity = {
-        artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null,
+        artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? repairContext?.artifactDigest ?? null,
         sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
         workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null
       };

@@ -46,7 +46,9 @@ export function createCloudflareRepairExecutor({
   evaluatorSource,
   evaluatorModule,
   candidateContract = null,
-  timeoutMs = 30_000
+  timeoutMs = 30_000,
+  diagnosticAdapter = null,
+  diagnose = null
 } = {}) {
   if (!sandbox || typeof sandbox.evaluateCandidate !== 'function') {
     throw new Error('CLOUDFLARE_REPAIR_SANDBOX_REQUIRED');
@@ -64,9 +66,19 @@ export function createCloudflareRepairExecutor({
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1000 || timeoutMs > 60_000) {
     throw new Error('CLOUDFLARE_REPAIR_TIMEOUT_INVALID');
   }
+  if ((diagnosticAdapter == null) !== (diagnose == null) ||
+      (diagnosticAdapter != null && (!diagnosticAdapter.id ||
+        !/^[a-f0-9]{64}$/.test(diagnosticAdapter.sha256 ?? '') ||
+        diagnosticAdapter.enforcesDeadline !== true || typeof diagnose !== 'function'))) {
+    throw new Error('CLOUDFLARE_REPAIR_DIAGNOSTIC_ADAPTER_INVALID');
+  }
 
   return Object.freeze({
     id: 'cloudflare-repair-sandbox-v1',
+    ...(diagnosticAdapter ? {
+      diagnosticAdapter: Object.freeze({ ...diagnosticAdapter }),
+      diagnose
+    } : {}),
     requiresLocalWorkspace: false,
     environment: Object.freeze({
       kind: 'cloudflare-container-bubblewrap-v1',
