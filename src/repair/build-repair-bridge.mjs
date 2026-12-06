@@ -47,6 +47,10 @@ export function createBuildRepairContext({
   );
   const hasAssetIssues = assetAudit && assetAudit.status === 'failed';
   const hasGameplayIssues = gameplayEvidence && gameplayEvidence.status === 'failed';
+  const gameplayArtifactDigest = hasGameplayIssues && /^[a-f0-9]{64}$/.test(gameplayEvidence.artifactDigest ?? '')
+    ? gameplayEvidence.artifactDigest : null;
+  const buildArtifactDigest = /^[a-f0-9]{64}$/.test(buildResult.artifactDigest ?? '') ? buildResult.artifactDigest : null;
+  const gameplayArtifactBound = !hasGameplayIssues || (gameplayArtifactDigest !== null && gameplayArtifactDigest === buildArtifactDigest);
   const hasBrowserIssues = browserObservations && (
     browserObservations.status === 'failed' ||
     browserObservations.consoleErrors?.length ||
@@ -92,8 +96,8 @@ export function createBuildRepairContext({
   });
   if (hasGameplayIssues) diagnostics.push({
     source:'gameplay', status:'failed',
-    artifactDigest:gameplayEvidence.artifactDigest??null,
-    checks:(gameplayEvidence.checks??[]).slice(0,8)
+    artifactDigest:gameplayArtifactDigest,
+    checks:(gameplayEvidence.checks??[]).slice(0,8).map(check => ({ mechanic:check?.mechanic ?? 'unknown', status:check?.status ?? 'unknown' }))
   });
 
   const workspaceDigest = sha256(JSON.stringify(
@@ -111,6 +115,11 @@ export function createBuildRepairContext({
     planDigest: buildResult.planDigest ?? null,
     workspaceRevision: buildResult.workspaceRevision ?? null,
     workspaceDigest,
+    artifactDigest: gameplayArtifactDigest ?? buildArtifactDigest,
+    failureEvidence: hasGameplayIssues ? {
+      source: 'gameplay', artifactDigest: gameplayArtifactDigest,
+      mechanics: (gameplayEvidence.checks ?? []).slice(0, 8).map(check => ({ mechanic: check?.mechanic ?? 'unknown', status: check?.status ?? 'unknown' }))
+    } : null,
     workspaceFileCount: workspaceFiles.length,
     diagnostics,
     sandboxBoundary: sandboxBoundary && typeof sandboxBoundary === 'object' ? {
@@ -161,6 +170,11 @@ export function decideRepairAction(context) {
   const hasHardFailure = context.diagnostics.some(
     d => d.source === 'build' && d.status === 'failed'
   );
+  const hasGameplayIssue = context.diagnostics.some(d => d.source === 'gameplay');
+  if (hasGameplayIssue && (!context.failureEvidence || !/^[a-f0-9]{64}$/.test(context.failureEvidence.artifactDigest ?? '') ||
+      context.failureEvidence.artifactDigest !== context.artifactDigest)) {
+    return { action: 'none', reason: 'GAMEPLAY_ARTIFACT_IDENTITY_UNVERIFIED' };
+  }
   const hasBrowserIssue = context.diagnostics.some(d => ['browser','asset_audit','gameplay'].includes(d.source));
 
   if (hasHardFailure) {
