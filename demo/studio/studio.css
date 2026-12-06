@@ -784,6 +784,13 @@ svg { display: block; }
 .approval-card .approval-status { color: var(--text-3); font-size: var(--fs-xs); }
 .browser-handoff .handoff-meta { color: var(--text-3); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .browser-handoff .handoff-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.browser-handoff .handoff-status { color: var(--text-3); font-size: var(--fs-xs); }
+.browser-handoff[data-state="waiting"] { box-shadow: 0 0 0 1px rgba(227, 181, 111, .45); background: linear-gradient(160deg, rgba(227, 181, 111, .1), rgba(227, 181, 111, .02)); }
+.browser-handoff[data-state="waiting"] > strong { color: var(--warn); }
+.browser-handoff[data-state="waiting"] > strong::before { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); animation: pulse 1.4s var(--ease) infinite; }
+.browser-handoff[data-state="released"] { box-shadow: 0 0 0 1px rgba(143, 205, 155, .35); background: linear-gradient(160deg, rgba(143, 205, 155, .08), rgba(143, 205, 155, .02)); }
+.browser-handoff[data-state="released"] > strong { color: var(--ok); }
+.browser-handoff[data-state="released"] > strong::before { background: var(--ok); box-shadow: 0 0 0 3px var(--ok-soft); }
 
 .button-primary,
 .browser-handoff button {
@@ -918,6 +925,10 @@ svg { display: block; }
 .send:hover:not(:disabled) { filter: brightness(1.06); }
 .send:active:not(:disabled) { transform: translateY(1px); }
 .send:disabled, #commandForm.busy .send { opacity: .5; cursor: wait; box-shadow: none; }
+#commandForm.busy .send svg { display: none; }
+#commandForm.handoff-waiting { box-shadow: var(--shadow-inset), 0 0 0 1px rgba(227, 181, 111, .5), 0 0 0 4px var(--warn-soft); }
+#commandForm.handoff-waiting .send { opacity: 1; cursor: pointer; background: linear-gradient(180deg, #f0c98a, var(--warn)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 8px 20px -10px rgba(227, 181, 111, .7); }
+#commandForm.handoff-waiting .send svg { display: block; }
 
 .cancel-run {
   flex: 0 0 auto;

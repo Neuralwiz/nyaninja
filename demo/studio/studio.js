@@ -346,21 +346,73 @@ function renderAgentScreenshot(assistant,payload){
  figure.append(image,caption);assistant.append(figure);
  $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
+/** Change the send button's label but keep its icon. */
+function setSendLabel(button,label){let text=button.firstChild;if(!text||text.nodeType!==3){text=document.createTextNode("");button.prepend(text);}text.textContent=label;}
+let pendingHandoff=null;
+const HANDOFF_PLACEHOLDER='Skriv "klar" när du är färdig – eller ge NyaNinja nya instruktioner';
+function setHandoffWaiting(on){
+ const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
+ form.classList.toggle("handoff-waiting",on);
+ if(on){input.disabled=false;send.disabled=false;setSendLabel(send,"Klar");input.dataset.placeholder=input.dataset.placeholder||input.placeholder;input.placeholder=HANDOFF_PLACEHOLDER;setOperatorState("VÄNTAR PÅ DIG","warning");}
+ else{if(input.dataset.placeholder){input.placeholder=input.dataset.placeholder;delete input.dataset.placeholder;}setSendLabel(send,form.classList.contains("busy")?"Arbetar…":"Skicka");
+  if(form.classList.contains("busy")){input.disabled=true;send.disabled=true;}}
+}
+function endHandoffWaiting(state){
+ if(!pendingHandoff)return;
+ const card=pendingHandoff.card;pendingHandoff=null;setHandoffWaiting(false);
+ if(card?.isConnected&&state){card.dataset.state=state;card._title.textContent=state==="released"?"Du är klar · NyaNinja fortsätter":"Överlämningen avslutades";card._status.textContent=state==="released"?"NyaNinja tog över igen i samma webbläsarsession. Du kan fortsätta titta via Ta över webbläsaren.":"Körningen avslutades medan den väntade på dig.";for(const button of card.querySelectorAll("button.button-primary"))button.disabled=true;}
+}
+async function releaseHandoff(message){
+ const handoff=pendingHandoff;if(!handoff)return false;
+ const text=String(message||"Klar").trim().slice(0,2000)||"Klar";
+ for(const button of handoff.card.querySelectorAll("button.button-primary"))button.disabled=true;
+ handoff.card._status.textContent="Skickar till NyaNinja…";
+ try{
+  const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(handoff.missionId)+"/handoff/release",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({message:text})});
+  if(!response.ok)throw new Error("HTTP_"+response.status);
+  const log=$("#chatLog"),assistant=handoff.assistant,item=addChatMessage("user",text);
+  if(assistant?.isConnected){log.insertBefore(item,assistant.nextSibling);}
+  handoff.card._status.textContent="Mottaget · NyaNinja tar över…";
+  return true;
+ }catch(error){
+  handoff.card._status.textContent="Kunde inte nå NyaNinja ("+String(error.message||error).slice(0,40)+"). Försök igen.";
+  for(const button of handoff.card.querySelectorAll("button.button-primary"))button.disabled=false;
+  return false;
+ }
+}
 function renderBrowserHandoff(assistant,payload){
+ if(payload?.released){endHandoffWaiting("released");return;}
  const raw=typeof payload?.url==="string"?payload.url:"";
  let liveUrl;
  try{liveUrl=new URL(raw);if(liveUrl.origin!=="https://live.browser.run")return;}catch{return;}
- const panel=document.createElement("section");panel.className="browser-handoff";
- const title=document.createElement("strong");title.textContent="NyaNinja väntar på dig";
- const message=document.createElement("p");message.textContent=payload.reason||"Webbplatsen kräver att du loggar in eller bekräftar något.";
- const meta=document.createElement("div");meta.className="handoff-meta";meta.textContent=[payload.title,payload.pageUrl].filter(Boolean).join(" · ");
- const actions=document.createElement("div");actions.className="handoff-actions";
- const take=document.createElement("button");take.type="button";take.textContent="Ta över webbläsaren";
+ const waiting=payload.waiting===true&&typeof (payload.missionId||activeMissionId)==="string";
+ let panel=assistant._handoffCard;
+ if(!panel||!panel.isConnected){
+  panel=document.createElement("section");panel.className="browser-handoff";panel.setAttribute("aria-live","polite");
+  const title=document.createElement("strong"),message=document.createElement("p"),meta=document.createElement("div"),actions=document.createElement("div"),status=document.createElement("p");
+  meta.className="handoff-meta";actions.className="handoff-actions";status.className="handoff-status";
+  panel.append(title,message,meta,actions,status);assistant.append(panel);
+  panel._title=title;panel._message=message;panel._meta=meta;panel._actions=actions;panel._status=status;assistant._handoffCard=panel;
+ }
+ panel.dataset.state=waiting?"waiting":"handed_over";
+ panel._title.textContent=waiting?"NyaNinja väntar på dig":"NyaNinja behöver dig i webbläsaren";
+ panel._message.textContent=payload.reason||"Webbplatsen kräver att du loggar in eller bekräftar något.";
+ panel._meta.textContent=[payload.title,payload.pageUrl].filter(Boolean).join(" · ");
+ const take=document.createElement("button");take.type="button";take.className="secondary";take.textContent="Ta över webbläsaren ↗";
  take.addEventListener("click",()=>window.open(liveUrl.href,"_blank","noopener,noreferrer"));
- const resume=document.createElement("button");resume.type="button";resume.className="secondary";resume.textContent="Lämna tillbaka till Ninja";
- resume.addEventListener("click",()=>{const input=$("#commandInput");input.value="Jag är klar med inloggningen. Fortsätt automatiskt där du pausade i samma webbläsarsession.";$("#commandForm").requestSubmit();});
- actions.append(take,resume);panel.append(title,message,meta,actions);assistant.append(panel);
- $( "#chatLog" ).scrollTop=$("#chatLog").scrollHeight;
+ const done=document.createElement("button");done.type="button";done.className="button-primary";
+ if(waiting){
+  done.textContent="Klar – fortsätt";done.addEventListener("click",()=>releaseHandoff("Klar"));
+  panel._status.textContent="Logga in eller fyll i det känsliga direkt i webbläsaren – NyaNinja ser aldrig ditt lösenord. Agenten är pausad och fortsätter i samma session när du svarar.";
+  pendingHandoff={missionId:payload.missionId||activeMissionId,assistant,card:panel};setHandoffWaiting(true);
+  toast("NyaNinja väntar på dig i webbläsaren");
+ }else{
+  done.textContent="Lämna tillbaka till Ninja";
+  done.addEventListener("click",()=>{const input=$("#commandInput");input.value="Jag är klar med inloggningen. Fortsätt automatiskt där du pausade i samma webbläsarsession.";$("#commandForm").requestSubmit();});
+  panel._status.textContent="";
+ }
+ panel._actions.replaceChildren(take,done);
+ $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
 }
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44).toUpperCase();$("#chatAttachment").classList.add("active");
@@ -429,6 +481,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   }
   else if(event==="reset")onReset?.(payload);
   else if(event==="handoff")onHandoff?.(payload);
+  else if(event==="handoff_released")onHandoff?.({...payload,released:true});
   else if(event==="screenshot")onScreenshot?.(payload);
   else if(event==="terminal_output")onTerminalOutput?.(payload);
   else if(event==="done"){
@@ -557,6 +610,7 @@ function renderSourcesRead(assistant,body,meta){
  }
 }
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
+ if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
  if(typeof meta.answer==="string")body.textContent=normalizeChatSpacing(meta.answer);
  const outcome=meta.projectOutcome||null;
  const outcomeFailed=outcome?.status==="failed";
@@ -611,7 +665,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
  const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send"),cancelButton=$("#cancelRun");if(form.classList.contains("busy"))return;
  const body=assistant.querySelector(".message-body");recoveringMissionRunId=pendingRun.runId;
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";startRunProgress();
- form.classList.add("busy");send.disabled=true;input.disabled=true;send.textContent="Återansluter…";
+ form.classList.add("busy");send.disabled=true;input.disabled=true;setSendLabel(send,"Återansluter…");
  assistant._status.textContent=attempt?"ÅTERANSLUTER AUTOMATISKT · FÖRSÖK "+(attempt+1):"ÅTERUPPTAR AUTOMATISKT · SAMMA KÖRNING";
  assistant._status.dataset.tone="warning";setOperatorState("ÅTERSTÄLLER KÖRNING","warning");
  try{
@@ -650,7 +704,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
    }
   }catch(reconcileError){assistant._status.textContent="ÅTERHÄMTNING PAUSAD · JOURNALEN OTILLGÄNGLIG";assistant._status.dataset.tone="error";body.textContent="Projektjournalen kunde inte läsas. Ingen parallell körning startas eftersom det inte går att utesluta att verktyg redan har körts. ("+String(reconcileError?.message||error?.message||"UNKNOWN_ERROR")+")";}
  }
- finally{if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;send.textContent="Skicka ↗";if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;if(assistant._status.dataset.tone==="error")setOperatorState("MISSLYCKADES","error");}
+ finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;setSendLabel(send,"Skicka");if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;if(assistant._status.dataset.tone==="error")setOperatorState("MISSLYCKADES","error");}
 }
 let chatRestoreGeneration=0;
 async function restoreChatSession({showError=false}={}){
@@ -848,11 +902,12 @@ $("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
 $("#newMissionButton").addEventListener("click",startNewMission);
 $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();if(window.matchMedia("(max-width: 700px)").matches)setMobileChatExpanded(true);const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),cancelButton=$("#cancelRun"),message=input.value.trim();
+ if(pendingHandoff){if(await releaseHandoff(message||"Klar"))input.value="";return;}
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
  const image=pendingScreenshot;clearAttachment();input.value="";
  const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
- form.classList.add("busy");send.disabled=true;input.disabled=true;send.textContent="Arbetar…";activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";startRunProgress();setOperatorState("Analyserar uppdraget","working");
+ form.classList.add("busy");send.disabled=true;input.disabled=true;setSendLabel(send,"Arbetar…");activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";startRunProgress();setOperatorState("Analyserar uppdraget","working");
  const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  try{
@@ -949,7 +1004,7 @@ $("#commandForm").addEventListener("submit",async e=>{
    body.textContent="Förfrågan kunde inte slutföras: "+reason;
   }
  }
- finally{if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;send.textContent="Skicka ↗";input.focus();}
+ finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;setSendLabel(send,"Skicka");input.focus();}
 });
 $("#cancelRun").addEventListener("click",()=>{
  if(!activeChatController)return;

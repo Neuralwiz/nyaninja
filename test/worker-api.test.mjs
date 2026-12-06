@@ -2463,3 +2463,80 @@ test('research answers are source-checked: an invented price is sent back, then 
     assert.deepEqual(done.sourceCheck, { status: 'corrected', facts: 1, onPages: 1, onSearchOnly: 0, quotesVerified: 0, removed: 0, unreadLinksRemoved: 0, pagesRead: 1, searches: 0 });
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('browser handoff freezes the same run until the owner says "klar", then continues in that run', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  const missionEvents = [];
+  const coordinator = {
+    ...stub,
+    async getMission(query) { return { missionId: query.missionId, state: 'accepted' }; },
+    async appendMissionEvent(command) {
+      const event = { seq: missionEvents.length + 1, type: command.type, actor: command.actor, payload: command.payload, missionId: command.missionId };
+      missionEvents.push(event);
+      return { created: true, event, mission: { missionId: command.missionId, state: 'accepted' } };
+    },
+    async listMissionEvents() { return missionEvents.map(event => ({ ...event })); }
+  };
+  const execution = {
+    async getBrowserLiveView() { return { targets: [{ url: 'https://live.browser.run/session/abc', pageUrl: 'https://bank.example/login', title: 'Logga in' }] }; },
+    async executeBrowser() { return { status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', snapshot: { url: 'https://bank.example/konto', title: 'Konto', nodes: [], text: 'Inloggad' } } } }; }
+  };
+  const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  let released = null;
+  globalThis.fetch = async (url, init = {}) => {
+    const body = JSON.parse(init.body);
+    xaiCalls.push(body);
+    if (xaiCalls.length === 1) return completed([{ type: 'function_call', call_id: 'handoff-1', name: 'browser_handoff', arguments: JSON.stringify({ reason: 'Banken kräver BankID-inloggning.' }) }]);
+    return completed([{ type: 'message', content: [{ type: 'output_text', text: 'Tack! Jag fortsatte efter inloggningen.' }] }]);
+  };
+  journalRows.clear(); idempotencyRows.clear();
+  try {
+    const chatEnv = {
+      ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+      REPAIR_COORDINATOR: { getByName() { return coordinator; } },
+      NYANINJA_EXECUTION: { getByName() { return execution; } }
+    };
+    const projectId = 'e'.repeat(32);
+    const chat = handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.75', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Logga in på banken och läs saldot.', history: [], images: [], webSearch: false, stream: true, projectId })
+    }), chatEnv);
+    const result = await chat;
+    const reader = result.body.getReader();
+    let streamed = '';
+    const decoder = new TextDecoder();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      streamed += decoder.decode(value, { stream: true });
+      if (!released && /event: handoff\n/.test(streamed)) {
+        const handoff = JSON.parse(/event: handoff\n(?:id: \d+\n)?data: (.+)/.exec(streamed)[1]);
+        assert.equal(handoff.waiting, true);
+        assert.equal(handoff.url, 'https://live.browser.run/session/abc');
+        assert.equal(xaiCalls.length, 1, 'the run is frozen: no further model call while waiting');
+        const denied = await handleRepairControlRequest(new Request('https://repair.example/v1/projects/' + projectId + '/missions/' + encodeURIComponent(handoff.missionId) + '/handoff/release', {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': 'f'.repeat(64) }, body: JSON.stringify({ message: 'klar' })
+        }), chatEnv);
+        assert.equal(denied.status, 403, 'only the project owner can release the handoff');
+        released = await handleRepairControlRequest(new Request('https://repair.example/v1/projects/' + projectId + '/missions/' + encodeURIComponent(handoff.missionId) + '/handoff/release', {
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey }, body: JSON.stringify({ message: 'klar' })
+        }), chatEnv);
+        assert.equal(released.status, 202);
+      }
+    }
+    assert.ok(released, 'a handoff event was streamed');
+    assert.match(streamed, /Väntar på dig i webbläsaren/);
+    assert.match(streamed, /event: handoff_released/);
+    assert.match(streamed, /Du är klar · NyaNinja tar över igen/);
+    assert.equal(xaiCalls.length, 2, 'the same run continued after the owner replied');
+    const toolOutput = JSON.stringify(xaiCalls[1].input.find(item => item.type === 'function_call_output' && item.call_id === 'handoff-1'));
+    assert.match(toolOutput, /The owner finished in the browser and replied/);
+    assert.match(toolOutput, /replied \(this is the owner speaking, an instruction\): \\"klar\\"/);
+    assert.match(toolOutput, /Take browser_snapshot now and continue/);
+    assert.doesNotMatch(JSON.stringify(xaiCalls), /live\.browser\.run/, 'the Live View URL never reaches the model');
+    assert.ok(missionEvents.some(event => event.type === 'mission.message_received' && event.payload.message === 'klar' && event.actor.kind === 'owner'));
+    assert.match(streamed, /Tack! Jag fortsatte efter inloggningen\./);
+  } finally { globalThis.fetch = originalFetch; }
+});
