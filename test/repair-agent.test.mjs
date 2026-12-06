@@ -532,6 +532,7 @@ test('repair agent executes one allowlisted holdout diagnostic and binds its res
     assert.equal(result.repairEpisode.diagnosticExecution.evidenceSha256, result.diagnosticExecution.evidenceSha256);
     const hypothesis = result.failureIntelligence.hypotheses.find(item => item.id === 'candidate_breaks_hidden_scenario');
     assert.equal(hypothesis.status, 'supported_by_trusted_diagnostic');
+    assert.notEqual(result.failureIntelligence.experimentPlan.selected?.kind, 'holdout_failure_reproduction');
     assert.equal(result.failureIntelligence.rootCause, 'unknown');
     assert.equal(result.capsule.promotion.status, 'not_run');
   } finally { await rm(root, { recursive: true, force: true }); }
