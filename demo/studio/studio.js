@@ -22,7 +22,7 @@ function showProjectPreview(revision,artifactUrl=null){
    if(url.origin===location.origin&&url.pathname.startsWith(prefix)&&!url.username&&!url.password)target=url.href;
   }catch{}
  }
- if(!target)target="/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision;
+ if(!target)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
  const frame=$("#projectPreviewFrame");
  if(previewRevision===revision&&frame.src===target&&$("#projectPreview").classList.contains("active"))return;
  previewRevision=revision;$("#projectPreview").classList.add("active");
