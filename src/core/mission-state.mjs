@@ -81,6 +81,7 @@ export function reduceMission(current, event) {
       agentRunCount: 0,
       lastAgentRun: null,
       checkpointId: null,
+      pendingApproval: null,
       compiledPlan: null,
       planDigest: null,
       capabilityProfileDigest: null,
@@ -103,6 +104,7 @@ export function reduceMission(current, event) {
   let agentRunCount = current.agentRunCount ?? 0;
   let lastAgentRun = current.lastAgentRun ?? null;
   let checkpointId = current.checkpointId;
+  let pendingApproval = current.pendingApproval ?? null;
   let compiledPlan = current.compiledPlan ?? null;
   let planDigest = current.planDigest ?? null;
   let capabilityProfileDigest = current.capabilityProfileDigest ?? null;
@@ -160,19 +162,46 @@ export function reduceMission(current, event) {
     case 'mission.approval_required':
       if (!['planned', 'executing', 'verifying'].includes(state)) fail('MISSION_TRANSITION_DENIED');
       waitingReason = requirePayloadString(payload, 'reason', 1000);
+      if (payload.permitId != null) {
+        const permitId = requirePayloadString(payload, 'permitId', 256);
+        const taskId = requirePayloadString(payload, 'taskId', 160);
+        const actionDigest = requirePayloadString(payload, 'actionDigest', 64);
+        const approvalPlanDigest = requirePayloadString(payload, 'planDigest', 64);
+        if (!/^[a-f0-9]{64}$/.test(actionDigest) ||
+            !/^[a-f0-9]{64}$/.test(approvalPlanDigest) ||
+            approvalPlanDigest !== planDigest ||
+            typeof payload.expiresAt !== 'string' || !validTime(payload.expiresAt) ||
+            (payload.toolName != null && (typeof payload.toolName !== 'string' ||
+              !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(payload.toolName)))) {
+          fail('MISSION_APPROVAL_BINDING_INVALID');
+        }
+        pendingApproval = Object.freeze({
+          permitId, taskId, actionDigest, planDigest: approvalPlanDigest,
+          toolName: payload.toolName ?? null, expiresAt: payload.expiresAt
+        });
+      } else {
+        pendingApproval = null;
+      }
       resumeState = state;
       state = 'waiting_for_approval';
       break;
-    case 'mission.approval_granted':
+    case 'mission.approval_granted': {
       if (state !== 'waiting_for_approval' || !resumeState) fail('MISSION_TRANSITION_DENIED');
-      requirePayloadString(payload, 'permitId', 256);
+      const permitId = requirePayloadString(payload, 'permitId', 256);
+      if (pendingApproval && pendingApproval.permitId !== permitId) fail('MISSION_APPROVAL_PERMIT_MISMATCH');
+      pendingApproval = null;
       state = resumeState;
       resumeState = null;
       waitingReason = null;
       break;
+    }
     case 'mission.approval_denied':
       if (state !== 'waiting_for_approval') fail('MISSION_TRANSITION_DENIED');
       waitingReason = requirePayloadString(payload, 'reason', 1000);
+      if (pendingApproval && payload.permitId != null && pendingApproval.permitId !== payload.permitId) {
+        fail('MISSION_APPROVAL_PERMIT_MISMATCH');
+      }
+      pendingApproval = null;
       state = 'paused';
       // Denial never resumes the protected action. The Operator must re-plan or ask the owner.
       resumeState = 'planned';
@@ -384,6 +413,7 @@ export function reduceMission(current, event) {
     agentRunCount,
     lastAgentRun,
     checkpointId,
+    pendingApproval,
     compiledPlan,
     planDigest,
     capabilityProfileDigest,
