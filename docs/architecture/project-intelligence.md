@@ -8,7 +8,7 @@ NyaNinja must not assume that an unfamiliar repository uses a particular languag
 
 - binds the result to a SHA-256 digest of every accepted path, size, and content digest;
 - reads only bounded, non-sensitive metadata files and verifies every read against the inventory digest;
-- discovers structured manifests, dependency declarations, task targets, CI commands, documentation commands, and file-extension distribution;
+- discovers structured manifests, dependency declarations, lockfile identities, declared package managers and runtime engine requirements, task targets, CI commands, documentation commands, and file-extension distribution;
 - reports the exact source path and discovery confidence for every command;
 - returns `unknown`, `partial`, or `incomplete` instead of inventing a profile when evidence is absent, truncated, or inconsistent;
 - never executes discovered commands and never treats their presence as authorization.
