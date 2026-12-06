@@ -1007,7 +1007,7 @@ export function summarizeProjectOutcome(receipts, goal = '') {
     return false;
   });
   if (changedAfterBuild) {
-    return { ...base, status:'incomplete', reason:'PROJECT_CHANGED_AFTER_BUILD', gameplayStatus:'not_run' };
+    return { ...base, artifactPreviewUrl: null, status:'incomplete', reason:'PROJECT_CHANGED_AFTER_BUILD', gameplayStatus:'not_run' };
   }
   if (!gameRequired) return { ...base, status: 'passed', reason: null, gameplayStatus: 'not_required' };
   const probes = rows.filter(receipt => receipt?.kind === 'tool' && receipt.name === 'gameplay_probe_artifact' &&
