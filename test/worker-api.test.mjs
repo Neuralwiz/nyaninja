@@ -52,7 +52,15 @@ const stub = {
   async putMissionAttachment(input) { calls.push(['putMissionAttachment', input]); return { attachmentId: input.attachmentId }; },
   async getMissionAttachment(input) { calls.push(['getMissionAttachment', input]); return null; },
   async listWorkspaceFiles() { calls.push(['listWorkspaceFiles']); return [{ path: 'index.html', sha256: 'a'.repeat(64), version: 1 }]; },
-  async readWorkspaceFile(input) { calls.push(['readWorkspaceFile', input]); return { path: input.path, sha256: 'a'.repeat(64), content: '<main>game</main>', version: 1 }; },
+  async readWorkspaceFile(input) {
+    calls.push(['readWorkspaceFile', input]);
+    const content = input.path === 'index.html'
+      ? '<html><head><script type="module" src="/src/game.js"></script><link rel="stylesheet" href="/styles.css"></head><body></body></html>'
+      : input.path === 'styles.css'
+        ? 'body { background-image: url("/assets/hero.png"); }'
+        : '<main>game</main>';
+    return { path: input.path, sha256: 'a'.repeat(64), content, version: 1 };
+  },
   async writeWorkspaceFile(input) { calls.push(['writeWorkspaceFile', input]); return { path: input.path, sha256: 'b'.repeat(64), version: 1, created: true }; },
   async appendWorkspaceFile(input) { calls.push(['appendWorkspaceFile', input]); return { path: input.path, sha256: 'c'.repeat(64), version: 2 }; },
   async deleteWorkspaceFile(input) { calls.push(['deleteWorkspaceFile', input]); return { path: input.path, deleted: true }; },
@@ -1262,7 +1270,7 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.match(result.headers.get('content-security-policy'), /connect-src 'none'/);
   assert.match(result.headers.get('content-security-policy'), /frame-ancestors 'self'/);
   const html = await result.text();
-  assert.match(html, /<main>game<\/main>/);
+  assert.match(html, /src="\/v1\/projects\/[^"]+\/preview-file\/[A-Za-z0-9_-]{43}\/src\/game\.js"/);
   assert.match(html, /nyaninja\.preview\.screenshot/);
   assert.match(html, /nyaninja\.preview\.capture_failed/);
   assert.match(html, new RegExp('/preview-file/' + 'a'.repeat(43) + '/'));
@@ -1283,6 +1291,12 @@ test('project preview resolves relative source files from the same persistent wo
   assert.equal(await result.text(), '<main>game</main>');
   assert.equal(calls.find(call => call[0] === 'authorizeProjectPreviewCapability')[1], previewProjectId);
   assert.equal(calls.find(call => call[0] === 'readWorkspaceFile')[1].path, 'src/game.js');
+  const css = await handleRepairControlRequest(new Request(
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/' + 'a'.repeat(43) + '/styles.css',
+    { method: 'GET', headers: { origin: 'null' } }
+  ), env);
+  assert.equal(css.status, 200);
+  assert.ok((await css.text()).includes('/v1/projects/' + previewProjectId + '/preview-file/' + 'a'.repeat(43) + '/assets/hero.png'));
 });
 
 
