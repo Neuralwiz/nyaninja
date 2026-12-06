@@ -2613,7 +2613,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return { ...buildGameAssetAnimationSequence({ assets: verified, name, fps, loop }), binding: { gameObjectId, animationState, sequenceId: name } };
         }
       });
-      // Paid image generation is offered for simple arcade games only when the user asks for art.
+      // Paid image generation is available to the Operator whenever configured; the durable budget governs spend.
       // Do not make the user explicitly request art: the Operator selects paid assets
       // when the game brief needs them, under the existing durable project budget.
       const imageToolsOffered = shouldOfferGameAssetTools(env.XAI_API_KEY);
