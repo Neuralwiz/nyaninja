@@ -215,7 +215,7 @@ test('causal evidence graph traces observations through signals to hypotheses wi
   assert.equal(graph.interpretation, 'evidence_relationships_not_proven_causality');
   assert.equal(graph.fingerprint, second.causalGraph.fingerprint);
   assert.ok(graph.edges.some(edge => edge.relation === 'observed_as' &&
-    edge.from.startsWith('observation:') && edge.to.includes('external_runtime_failure')), JSON.stringify({ observations: first.evidenceGraph.observations, signals: first.signals, edges: graph.edges }));
+    edge.from.startsWith('observation:') && edge.to.includes('external_runtime_failure')));
   assert.ok(graph.edges.some(edge => edge.relation === 'supports' &&
     edge.to === 'hypothesis:candidate_breaks_hidden_scenario'));
   assert.equal(first.rootCause, 'unknown');
