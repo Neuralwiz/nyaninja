@@ -15,6 +15,17 @@ The repository now includes a Worker-backed xAI chat path, optional web search a
 
 Important boundaries: durable chat now creates/continues a Mission, persists user turns and final assistant responses, and rebuilds prior text context from that event log. The browser still renders a transient in-memory view; tool receipts, per-run lifecycle, plan/task execution and checkpoints are not yet fully projected into Mission events. The preview bridge runs inside project content and is diagnostic rather than trusted verification evidence; preview access is not yet a complete authenticated multi-user project boundary; and arbitrary chat projects still have no connected general build runner or Playwright gameplay runner. Do not store secrets in project files or treat a preview screenshot as a proof receipt.
 
+## Web agent: research and browser (implemented)
+
+One Operator, two complementary paths over the same receipts and source list:
+
+- **Research path (HTTP).** `search_web` returns a summary plus a ranked list of the most relevant result URLs. `web_read` then reads a public page directly: full main text with headings, lists, tables, code and absolute links; title, site, publish date and canonical URL; pagination with `offset`/`nextOffset` and a `find` focus mode for long documents. Several pages can be read in parallel per step, and a per-run cache makes paging free.
+- **Browser path (Browser Run).** `browser_snapshot` observes, `browser_act` performs one verified action, `browser_read` returns the full rendered text of the active tab (JavaScript pages, pages behind an owner-completed `browser_handoff` login), and consequential actions pause for owner approval.
+- **Safety below the model.** `web_read` only fetches public http(s) URLs on default ports: credentials in URLs, private/loopback/link-local/CGNAT/metadata addresses (IPv4, IPv6, mapped and integer forms) and NyaNinja's own hosts are refused, every redirect hop is re-validated, responses are capped at 3 MiB and 15 s, and only text content types are read. The `web.read` capability is granted explicitly. Page text reaches the model only inside an untrusted-content fence; receipts keep URL, HTTP status and a SHA-256 of the extracted text, never the text itself.
+- **Truthful answers.** Read pages are streamed to Studio as cited sources; the answer-truth fallback lists the sources actually read.
+
+Live verification of these tools in production is `not_run` while the xAI account has no credits; run the *Live production E2E* workflow after topping up.
+
 ## Immutable project-to-runner handoff (implemented contract)
 
 - The project Durable Object can freeze the current workspace revision into a content-addressed execution snapshot. The manifest binds every path, file SHA-256, byte size and file version to one revision; the snapshot reads immutable blobs, so later edits cannot silently change the input to an already queued job.

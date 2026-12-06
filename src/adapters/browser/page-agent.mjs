@@ -256,3 +256,16 @@ export function buildActProgram(action) {
   return finish({ kind: 'act', target, before, after, navigation, matched });
 }`;
 }
+
+/** Fixed program: capture the rendered HTML of the active tab for server-side reading (no screenshot). */
+export function buildReadProgram({ maxHtmlChars = 2_000_000 } = {}) {
+  const limit = Math.max(10_000, Math.min(2_000_000, Number.isInteger(maxHtmlChars) ? maxHtmlChars : 2_000_000));
+  return `async () => {${PRELUDE}
+  await settle();
+  const response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', timeoutMs: 15000,
+    params: { expression: '({ url: location.href, title: document.title, html: document.documentElement.outerHTML.slice(0, ${limit}) })', returnByValue: true } });
+  const value = response?.result?.result?.value ?? response?.result?.value ?? null;
+  if (!value || typeof value.html !== 'string') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'read', error: 'PAGE_NOT_READABLE' } };
+  return { type: 'nyaninja_browser_result', nyaninja: { kind: 'read', url: String(value.url).slice(0, 2000), title: String(value.title).slice(0, 300), html: value.html } };
+}`;
+}
