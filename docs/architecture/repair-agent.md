@@ -13,7 +13,7 @@
 7. Create temporary candidate workspaces containing the full declared snapshot; never write into the source project during candidate generation.
 8. Delegate execution to a separately trusted sandbox executor. The module has no host-execution fallback and refuses to run without that adapter.
 9. Accept a candidate only when the executor reports completed, exit code zero, tests passed, and the evaluator digest matches the frozen evaluator contract. Executor exceptions are recorded as `unknown`, never as passes.
-10. Emit a Change Capsule. Selection is explicitly pending review; promotion and rollback remain `not_run` here.
+10. Emit a Change Capsule. Selection is explicitly pending review; promotion and rollback remain `not_run` here. V2 verification also validates the nested gameplay failure-evidence schema after digest recomputation; a self-consistent hash never makes malformed evidence trusted.
 
 ## Snapshot limits
 

@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CHANGE_CAPSULE_SCHEMA,CHANGE_CAPSULE_SCHEMA_V1,canonicalJson,createChangeCapsule,sha256,verifyChangeCapsule} from '../src/repair/change-capsule.mjs';
 const base=()=>({runId:'capsule-canonical-test',baseline:{sourceSha256:sha256('baseline'),files:[]},evaluator:{id:'frozen-evaluator',sha256:sha256('evaluator')}});
+test('v2 verification rejects malformed failure evidence even when its digest is recomputed',()=>{
+ const capsule=createChangeCapsule({...base(),failureEvidence:{source:'gameplay',artifactDigest:sha256('failed-build'),mechanics:[{mechanic:'combat',status:'failed'}]}});
+ const forgedBody={...capsule,failureEvidence:{source:'gameplay',artifactDigest:'not-a-sha256',mechanics:[{mechanic:'combat',status:'failed'}]}};
+ delete forgedBody.capsuleSha256;
+ const forged={...forgedBody,capsuleSha256:sha256(canonicalJson(forgedBody))};
+ assert.equal(verifyChangeCapsule(forged),false,'a valid digest cannot make malformed evidence structurally valid');
+ const invalidMechanic={...capsule,failureEvidence:{...capsule.failureEvidence,mechanics:[{mechanic:'filesystem_write',status:'failed'}]}};
+ delete invalidMechanic.capsuleSha256;
+ invalidMechanic.capsuleSha256=sha256(canonicalJson(invalidMechanic));
+ assert.equal(verifyChangeCapsule(invalidMechanic),false);
+});
 test('canonical JSON is deterministic, sorted and normalizes negative zero',()=>{
  assert.equal(canonicalJson({z:1,a:{y:2,x:3},negativeZero:-0}), '{"a":{"x":3,"y":2},"negativeZero":0,"z":1}');
  assert.equal(canonicalJson([true,null,'text',1]),'[true,null,"text",1]');

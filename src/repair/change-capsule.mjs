@@ -64,6 +64,25 @@ export function sha256(value) {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function isValidFailureEvidence(failureEvidence) {
+  return failureEvidence === null || (
+    failureEvidence !== undefined &&
+    failureEvidence !== null &&
+    typeof failureEvidence === 'object' &&
+    !Array.isArray(failureEvidence) &&
+    (Object.getPrototypeOf(failureEvidence) === Object.prototype || Object.getPrototypeOf(failureEvidence) === null) &&
+    failureEvidence.source === 'gameplay' &&
+    SHA256.test(failureEvidence.artifactDigest ?? '') &&
+    Array.isArray(failureEvidence.mechanics) &&
+    failureEvidence.mechanics.length <= 8 &&
+    failureEvidence.mechanics.every(item =>
+      item && typeof item === 'object' && !Array.isArray(item) &&
+      ['movement','combat','collision','progression','score','restart'].includes(item.mechanic) &&
+      ['passed','failed','not_run'].includes(item.status)
+    )
+  );
+}
+
 export function createChangeCapsule(payload = {}) {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload) ||
       (Object.getPrototypeOf(payload) !== Object.prototype && Object.getPrototypeOf(payload) !== null)) {
@@ -85,10 +104,7 @@ export function createChangeCapsule(payload = {}) {
     throw new Error('CHANGE_CAPSULE_WORKSPACE_REVISION_INVALID');
   }
   const failureEvidence = payload.failureEvidence ?? null;
-  if (failureEvidence !== null && (!failureEvidence || typeof failureEvidence !== 'object' || Array.isArray(failureEvidence) ||
-      failureEvidence.source !== 'gameplay' || !SHA256.test(failureEvidence.artifactDigest ?? '') ||
-      !Array.isArray(failureEvidence.mechanics) || failureEvidence.mechanics.length > 8 ||
-      failureEvidence.mechanics.some(item => !item || !['movement','combat','collision','progression','score','restart'].includes(item.mechanic) || !['passed','failed','not_run'].includes(item.status)))) {
+  if (!isValidFailureEvidence(failureEvidence)) {
     throw new Error('CHANGE_CAPSULE_FAILURE_EVIDENCE_INVALID');
   }
   const body = {
@@ -182,7 +198,8 @@ export function verifyChangeCapsule(capsule) {
       const isRecord = value => value !== null && typeof value === 'object' &&
         !Array.isArray(value) &&
         (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
-      if (!isRecord(body.integrity) ||
+      if (!isValidFailureEvidence(body.failureEvidence ?? null) ||
+          !isRecord(body.integrity) ||
           body.integrity.algorithm !== 'sha256' ||
           body.integrity.canonicalization !== 'nyaninja/canonical-json/v1' ||
           body.integrity.scope !== 'all-capsule-fields-except-capsuleSha256' ||
