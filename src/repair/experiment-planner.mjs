@@ -1,6 +1,8 @@
+import { REPAIR_DIAGNOSTIC_OPERATIONS } from './diagnostic-executor.mjs';
+
 /**
  * Deterministic, fail-closed selection of a diagnostic experiment.
- * Planning only: no model-authored command is executed here.
+ * Only registered operation IDs can ever reach the trusted executor.
  */
 const RISK_ORDER = Object.freeze({ read_only: 0, bounded_execution: 1, controlled_write: 2 });
 const cleanText = (value, max = 500) => typeof value === 'string' ? value.trim().slice(0, max) : '';
@@ -12,8 +14,9 @@ function normalizeExperiment(hypothesis) {
   const action = cleanText(source.action);
   const expectedIfTrue = cleanText(source.expectedIfTrue);
   const expectedIfFalse = cleanText(source.expectedIfFalse);
-  const risk = Object.hasOwn(RISK_ORDER, source.risk) ? source.risk : 'controlled_write';
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(kind) || !action) return null;
+  const registered = REPAIR_DIAGNOSTIC_OPERATIONS[kind];
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(kind) || !action || !registered) return null;
+  const risk = registered.risk;
   return {
     hypothesisId: cleanText(hypothesis.id, 100) || 'unknown_hypothesis',
     kind, action, expectedIfTrue, expectedIfFalse, risk,
