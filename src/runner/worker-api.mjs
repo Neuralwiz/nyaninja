@@ -49,13 +49,13 @@ function createVerifiedRunnerRuntimeProfile(result) {
   if (result?.success !== true || result.exitCode !== 0 || result.workspaceExportComplete !== true) {
     throw new Error('BUILD_RUNTIME_PROBE_INCONCLUSIVE');
   }
-  const lines = String(result.stdout ?? '').trim().split(/\\r?\\n/);
+  const lines = String(result.stdout ?? '').trim().split(/\r?\n/);
   if (lines.length !== 4) throw new Error('BUILD_RUNTIME_PROBE_OUTPUT_INVALID');
   const [nodeVersion, npmVersion, pythonVersion, gitVersion] = lines;
-  if (!/^v?\\d+\\.\\d+\\.\\d+$/.test(nodeVersion) ||
-      !/^\\d+\\.\\d+\\.\\d+$/.test(npmVersion) ||
-      !/^Python \\d+\\.\\d+/.test(pythonVersion) ||
-      !/^git version \\d+\\.\\d+/.test(gitVersion)) {
+  if (!/^v?\d+\.\d+\.\d+$/.test(nodeVersion) ||
+      !/^\d+\.\d+\.\d+$/.test(npmVersion) ||
+      !/^Python \d+\.\d+/.test(pythonVersion) ||
+      !/^git version \d+\.\d+/.test(gitVersion)) {
     throw new Error('BUILD_RUNTIME_PROBE_OUTPUT_INVALID');
   }
   const body = {
