@@ -972,8 +972,14 @@ export function summarizeProjectOutcome(receipts, goal = '') {
     assetAuditStatus: build.assetAudit?.status ?? 'not_run',
     artifactDigest
   };
-  if (build.status === 'failed' || build.assetAudit?.status === 'failed' || build.browserStatus === 'failed') {
-    return { ...base, status: 'failed', reason: 'PROJECT_BUILD_OR_DELIVERY_FAILED', gameplayStatus: 'not_run' };
+  if (build.status === 'failed') {
+    return { ...base, status: 'failed', reason: 'PROJECT_BUILD_FAILED', gameplayStatus: 'not_run' };
+  }
+  if (build.assetAudit?.status === 'failed') {
+    return { ...base, status: 'failed', reason: 'PROJECT_ASSET_DELIVERY_FAILED', gameplayStatus: 'not_run' };
+  }
+  if (build.browserStatus === 'failed') {
+    return { ...base, status: 'incomplete', reason: 'PROJECT_PREVIEW_DELIVERY_FAILED', gameplayStatus: 'not_run' };
   }
   if (build.status !== 'commands_passed' || build.workspaceIntegrityStatus !== 'verified' ||
       build.artifactStatus !== 'captured' || build.artifactPreview?.status !== 'available' ||
@@ -1240,7 +1246,7 @@ function projectMemoryText(value, maxLength = 900) {
  */
 export function buildProjectMemoryContext({
   projectId, currentMissionId, missions = [], missionEvents = [], workspaceSnapshot = null,
-  backfillComplete = true, maxMissions = 5, maxChars = 8_000
+  projectAssets = null, backfillComplete = true, maxMissions = 5, maxChars = 8_000
 } = {}) {
   if (typeof projectId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(projectId)) return null;
   const missionLimit = Number.isSafeInteger(maxMissions) ? Math.max(1, Math.min(8, maxMissions)) : 5;
@@ -1260,7 +1266,12 @@ export function buildProjectMemoryContext({
     .filter(file => typeof file?.path === 'string' && isUserProjectWorkspacePath(file.path) &&
       typeof file.sha256 === 'string' && /^[a-f0-9]{64}$/.test(file.sha256))
     .sort((a, b) => a.path.localeCompare(b.path));
-  if (!candidates.length && !Number.isSafeInteger(workspaceSnapshot?.revision) && workspaceFiles.length === 0) return null;
+  const assetInventory = Array.isArray(projectAssets) ? projectAssets.filter(asset =>
+    asset && typeof asset.assetId === 'string' && typeof asset.path === 'string' &&
+    /^[a-f0-9]{64}$/.test(asset.sha256 ?? '') && Number.isSafeInteger(asset.size) && asset.size >= 0
+  ).sort((a, b) => a.path.localeCompare(b.path)) : null;
+  if (!candidates.length && !Number.isSafeInteger(workspaceSnapshot?.revision) &&
+      workspaceFiles.length === 0 && !assetInventory?.length) return null;
   const header = [
     'RETRIEVED PROJECT MEMORY — READ-ONLY CONTEXT',
     'This material comes from the same project’s durable Mission journal and workspace manifest.',
@@ -1274,6 +1285,16 @@ export function buildProjectMemoryContext({
   for (const file of workspaceFiles.slice(0, 24)) {
     header.push('WORKSPACE FILE ' + file.path + ' · v' + String(file.version ?? '?') +
       ' · sha256 ' + file.sha256);
+  }
+  header.push('Indexed binary project assets (stored separately from text workspace files): ' +
+    (assetInventory === null ? 'inventory unavailable' : String(assetInventory.length)));
+  for (const asset of (assetInventory ?? []).slice(0, 32)) {
+    header.push('PROJECT ASSET ' + asset.path + ' · ' + String(asset.kind ?? 'asset') +
+      ' · ' + String(asset.role ?? 'unclassified') + ' · ' + asset.size + ' bytes · sha256 ' + asset.sha256 +
+      (asset.binding?.gameObjectId ? ' · bound to ' + asset.binding.gameObjectId : ''));
+  }
+  if (Number.isSafeInteger(workspaceSnapshot?.fileCount) && workspaceSnapshot.fileCount === 0 && assetInventory?.length) {
+    header.push('IMPORTANT: text workspace is empty, but binary project assets already exist. Inspect and reuse this asset inventory before generating replacements; hydrate assets into the isolated build workspace through the existing project build/terminal tools.');
   }
   if (backfillComplete !== true) {
     header.push('HISTORICAL MISSION INDEX IS STILL BACKFILLING — retrieved sessions may be incomplete; do not assume the retrieved list is exhaustive.');
@@ -1923,11 +1944,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           projectId, missionId: mission.missionId, limit: 120
         })
       })));
-      let workspaceSnapshot = null;
-      try { workspaceSnapshot = await projectCoordinator.getWorkspaceSnapshot(); } catch {}
+      let workspaceSnapshot = null, projectAssets = null;
+      [workspaceSnapshot, projectAssets] = await Promise.all([
+        projectCoordinator.getWorkspaceSnapshot().catch(() => null),
+        typeof projectCoordinator.listProjectAssets === 'function'
+          ? projectCoordinator.listProjectAssets({ projectId }).catch(() => null) : Promise.resolve(null)
+      ]);
       projectMemoryContext = buildProjectMemoryContext({
         projectId, currentMissionId: missionId,
-        missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot,
+        missions: priorMissions, missionEvents: priorEvents, workspaceSnapshot, projectAssets,
         backfillComplete: memoryBackfillComplete
       });
       if (projectMemoryContext) {
@@ -1956,7 +1981,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   // The durable project budget is the primary spend guard; this is only a secondary runaway-call ceiling.
-  const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 48;
+  const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 6;
   const MAX_GAME_ASSET_GENERATION_RESERVATION_USD = 0.08;
   const MAX_GAME_ASSET_EDIT_RESERVATION_USD = 0.09;
   let gameAssetGenerationCalls = 0;
