@@ -77,6 +77,16 @@ test('responsive overflow and accessibility signals enter the same hash-bound re
   ]);
   assert.equal(responsive.diagnostics[0].coverage.status, 'partial');
   assert.equal(decideRepairAction(responsive).action, 'chat_agent_repair');
+  const unboundResponsive = createBuildRepairContext({
+    ...common,
+    browserObservations: {
+      status: 'inspected', responsiveStatus: 'issues_found',
+      viewportAudits: [{ profile: 'mobile', width: 390, height: 844, horizontalOverflow: true }],
+      consoleErrors: [], pageErrors: [], resourceErrors: [], failedImages: []
+    }
+  });
+  assert.equal(decideRepairAction(unboundResponsive).action, 'none');
+  assert.equal(decideRepairAction(unboundResponsive).reason, 'BROWSER_ARTIFACT_IDENTITY_UNVERIFIED');
 
   const accessibility = createBuildRepairContext({
     ...common,
