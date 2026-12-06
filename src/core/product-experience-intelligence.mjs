@@ -117,7 +117,7 @@ export async function inspectProductExperience({ files = [], readFile, maxFiles 
       }
       const eligibleFieldControls = fieldControls.filter(tag => !/\btype\s*=\s*["']hidden["']/i.test(tag));
       const namedControls = eligibleFieldControls.filter(tag => {
-        const attr = name => { const match = [...tag.matchAll(/([\\w-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')/g)].find(entry => entry[1].toLowerCase() === name); return (match?.[2] ?? match?.[3] ?? '').trim(); };
+        const attr = name => { const match = [...tag.matchAll(/([\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].find(entry => entry[1].toLowerCase() === name); return (match?.[2] ?? match?.[3] ?? '').trim(); };
         if (attr('aria-label') || attr('title')) return true;
         const labelledBy = attr('aria-labelledby').split(/\s+/).filter(Boolean);
         if (labelledBy.length && labelledBy.every(id => ids.has(id))) return true;
