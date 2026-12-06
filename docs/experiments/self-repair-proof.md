@@ -28,6 +28,10 @@ The repository is public. GitHub documents standard hosted runners as free for p
 
 The model download uses network access in the trusted setup phase. The candidate process itself runs with network isolation.
 
+## Portable proof trust configuration
+
+The final clean-machine verification also requires independently configured signing, evaluator, verifier and adapter-conformance trust roots. Configure them before interpreting that stage as a release-quality proof; see [Proof trust bootstrap](../architecture/proof-trust-bootstrap.md). Missing roots produce an explicit `INCOMPLETE` result and are not treated as a successful verification.
+
 ## What this proves
 
 - A real local coding model generated the candidate patch.
