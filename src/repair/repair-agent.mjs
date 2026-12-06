@@ -555,6 +555,10 @@ export async function runRepairAgent({
       }
       failureIntelligence = analyzeRepairFailure({
         ...failureInput,
+        attemptedExperimentKinds: [
+          ...failureInput.attemptedExperimentKinds,
+          ...(diagnosticExecution.status !== 'not_run' && diagnosticExecution.kind ? [diagnosticExecution.kind] : [])
+        ],
         diagnosticResults: diagnosticExecution.status === 'completed' || diagnosticExecution.status === 'inconclusive'
           ? [diagnosticExecution] : []
       });
