@@ -251,20 +251,27 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       // Re-entry reads the exact permit recorded for this immutable plan before
       // allowing the same task graph to continue.
       if (mission.state === 'waiting_for_approval') {
-        if (typeof coordinator.listMissionEvents !== 'function' ||
-            typeof coordinator.getOwnerPermit !== 'function') {
+        if (typeof coordinator.getOwnerPermit !== 'function') {
           return { status: 'blocked', reason: 'COMMANDER_APPROVAL_RECOVERY_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
-        const events = await coordinator.listMissionEvents({ projectId, missionId, limit: 100 });
-        const approvalEvent = [...events].reverse().find(event =>
-          event?.type === 'mission.approval_required' &&
-          event.payload?.planDigest === compiledPlan.planDigest &&
-          typeof event.payload?.permitId === 'string'
-        );
-        if (!approvalEvent) {
+        // The current Mission projection is authoritative and survives long event
+        // histories. Fall back to the event log only for missions created before
+        // pendingApproval became a projected field.
+        let approval = mission.pendingApproval ?? null;
+        if (!approval && typeof coordinator.listMissionEvents === 'function') {
+          const events = await coordinator.listMissionEvents({ projectId, missionId, limit: 1000 });
+          const approvalEvent = [...events].reverse().find(event =>
+            event?.type === 'mission.approval_required' &&
+            event.payload?.planDigest === compiledPlan.planDigest &&
+            typeof event.payload?.permitId === 'string'
+          );
+          approval = approvalEvent?.payload ?? null;
+        }
+        if (!approval || approval.planDigest !== compiledPlan.planDigest ||
+            typeof approval.permitId !== 'string' || typeof approval.actionDigest !== 'string' ||
+            typeof approval.taskId !== 'string') {
           return { status: 'blocked', reason: 'COMMANDER_APPROVAL_EVENT_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
-        const approval = approvalEvent.payload;
         let permit = await coordinator.getOwnerPermit({
           permitId: approval.permitId, projectId, ownerId: projectId
         });
