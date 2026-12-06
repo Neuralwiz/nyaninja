@@ -54,8 +54,8 @@ function createVerifiedRunnerRuntimeProfile(result) {
   const [nodeVersion, npmVersion, pythonVersion, gitVersion] = lines;
   if (!/^v?\d+\.\d+\.\d+$/.test(nodeVersion) ||
       !/^\d+\.\d+\.\d+$/.test(npmVersion) ||
-      !/^Python \d+\.\d+/.test(pythonVersion) ||
-      !/^git version \d+\.\d+/.test(gitVersion)) {
+      !(pythonVersion === 'MISSING' || /^Python \d+\.\d+/.test(pythonVersion)) ||
+      !(gitVersion === 'MISSING' || /^git version \d+\.\d+/.test(gitVersion))) {
     throw new Error('BUILD_RUNTIME_PROBE_OUTPUT_INVALID');
   }
   const body = {
@@ -65,8 +65,12 @@ function createVerifiedRunnerRuntimeProfile(result) {
     tools: {
       node: { status: 'available', version: nodeVersion.replace(/^v/, '') },
       npm: { status: 'available', version: npmVersion },
-      python3: { status: 'available', version: pythonVersion.replace(/^Python /, '') },
-      git: { status: 'available', version: gitVersion.replace(/^git version /, '') }
+      python3: pythonVersion === 'MISSING'
+        ? { status: 'unavailable', version: null }
+        : { status: 'available', version: pythonVersion.replace(/^Python /, '') },
+      git: gitVersion === 'MISSING'
+        ? { status: 'unavailable', version: null }
+        : { status: 'available', version: gitVersion.replace(/^git version /, '') }
     }
   };
   return { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
@@ -2449,7 +2453,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           emit({ type: 'build.runtime_probe_started', revision: snapshot.revision });
           try {
             const runtimeProbeResult = await executionAgent.executeTerminal({
-              command: 'node --version && npm --version && python3 --version && git --version',
+              command: 'node --version && npm --version && (python3 --version 2>/dev/null || echo MISSING) && (git --version 2>/dev/null || echo MISSING)',
               cwd: '/workspace',
               timeoutSeconds: 30
             }, snapshot, binaryAssets);
