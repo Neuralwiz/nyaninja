@@ -607,3 +607,23 @@ test('agent checkpoint refuses a different goal instead of restoring unrelated w
   registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,checkpointStore
  }),/AGENT_CHECKPOINT_CONTEXT_MISMATCH/);
 });
+
+
+test('agent checkpoint refuses to resume against a changed project workspace revision', async () => {
+ const checkpointStore = {
+  async get(){return {version:2,checkpoint:{
+   schema:'nyaninja/agent-checkpoint/v1',runId:'checkpoint-workspace',sequence:2,nextStep:3,
+   goalDigest:createHash('sha256').update('Keep the same workspace').digest('hex'),
+   workspaceRevision:4,messages:[{role:'user',content:'Keep the same workspace'}],
+   baseMessages:[{role:'user',content:'Keep the same workspace'}],mission:null
+  }};},
+  async save(){throw new Error('must not save');},
+  async clear(){return {cleared:false};}
+ };
+ await assert.rejects(()=>runAgent({
+  runId:'checkpoint-workspace',goal:'Keep the same workspace',
+  model:{complete:async()=>({kind:'final',text:'no'})},registry:new ToolRegistry(),
+  authorizeTool:allow,answerPolicy,checkpointStore,
+  getWorkspaceRevision:async()=>5
+ }),/AGENT_CHECKPOINT_WORKSPACE_REVISION_MISMATCH/);
+});
