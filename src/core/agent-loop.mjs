@@ -129,9 +129,11 @@ export async function runAgent({
    await record({kind:'model',name:'complete',status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',input:{step},output:{
     error:failureCode,providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,
     providerCode:typeof modelError?.providerCode==='string'?modelError.providerCode:null,
-    requestId:typeof modelError?.requestId==='string'?modelError.requestId:null
+    requestId:typeof modelError?.requestId==='string'?modelError.requestId:null,
+    providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null
    },startedAt:modelStartedAt});
-   emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode});
+   emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode,
+    providerStatus:Number.isInteger(modelError?.status)?modelError.status:null,providerMessage:typeof modelError?.providerMessage==='string'?modelError.providerMessage:null});
    return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
   const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;

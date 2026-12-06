@@ -128,6 +128,9 @@ function providerError(response, payload) {
   if (typeof providerCode === 'string' && /^[A-Za-z0-9_.:-]{1,80}$/.test(providerCode)) {
     error.providerCode = providerCode;
   }
+  // A short, sanitized provider explanation is kept for diagnosis (never request content or keys).
+  const message = payload?.error?.message ?? payload?.message ?? (typeof payload?.error === 'string' ? payload.error : null);
+  if (typeof message === 'string') error.providerMessage = message.replace(/[A-Za-z0-9+/=_-]{40,}/g, '[…]').replace(/\s+/g, ' ').slice(0, 240);
   const requestId = response.headers?.get?.('x-request-id') ?? response.headers?.get?.('request-id');
   if (typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(requestId)) error.requestId = requestId;
   return error;

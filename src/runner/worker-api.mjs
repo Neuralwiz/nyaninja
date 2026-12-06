@@ -3457,7 +3457,8 @@ async function handleXaiChat(request, env) {
               phase: 'model_failed', tone: 'error',
               label: event.reason === 'MODEL_TIMEOUT' ? 'Grok hann inte svara inom tidsgränsen'
                 : event.reason === 'XAI_RATE_LIMITED' ? 'Grok är tillfälligt överbelastad'
-                : 'AI-motorn kunde inte slutföra förfrågan'
+                : 'AI-motorn kunde inte slutföra förfrågan',
+              reason: event.reason ?? null, providerStatus: event.providerStatus ?? null, providerMessage: event.providerMessage ?? null
             });
             else if (event.type === 'agent.cancelled') send('status', { phase: 'cancelled', tone: 'error', label: 'Körningen avbröts' });
             else if (event.type === 'agent.persistence') send('status', { phase: 'persistence', label: event.mode === 'durable' ? 'Projektfiler + körningsjournal · beständig lagring' : 'Session memory · durable journal saknas' });
@@ -3596,10 +3597,14 @@ async function handleXaiChat(request, env) {
                 });
               } else {
                 const tone = toolOutcomeTone(event.output);
-                const done = { error: 'misslyckades', warning: 'gav inte avsett resultat', success: 'klar' }[tone];
-                const subject = event.name === 'search_web' ? 'Webbsökningen' : event.name === 'terminal_exec' ? 'Linux-åtgärden'
-                  : event.name.startsWith('browser_') ? 'Webbsteget' : event.name.startsWith('workspace_') ? 'Projektfilsåtgärden' : 'Verktyget';
-                send('status', { phase: 'tool_complete', tone, label: subject + ' ' + done });
+                // [subject, grammatical gender] so "klar/klart" agrees in Swedish.
+                const [subject, neuter] = event.name === 'search_web' ? ['Webbsökningen', false] : event.name === 'terminal_exec' ? ['Linux-åtgärden', false]
+                  : event.name.startsWith('browser_') ? ['Webbsteget', true] : event.name.startsWith('workspace_') ? ['Projektfilsåtgärden', false]
+                  : event.name.startsWith('gameplay_') ? ['Speltestet', true] : ['Verktyget', true];
+                const done = { error: 'misslyckades', warning: 'gav inte avsett resultat', success: neuter ? 'klart' : 'klar' }[tone];
+                const reason = [event.output?.reason, event.output?.verification?.reason, event.output?.error]
+                  .find(value => typeof value === 'string' && /^[A-Z0-9_:-]{2,120}$/.test(value)) ?? null;
+                send('status', { phase: 'tool_complete', tone, label: subject + ' ' + done, ...(reason && tone !== 'success' ? { reason } : {}) });
               }
               const screenshot = toolOutputScreenshot(event.name, event.output);
               if (screenshot) {
