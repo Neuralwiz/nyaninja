@@ -20,6 +20,62 @@ const clean = (value, max = 160) => typeof value === 'string'
   ? value.replace(/[\\u0000-\\u001f\\u007f]/g, ' ').trim().slice(0, max)
   : null;
 
+
+/**
+ * Verify the integrity and identity bindings of a persisted diagnostic receipt.
+ * This does not turn a diagnostic into a product-test pass; it only verifies
+ * that the recorded, bounded diagnostic result has not been altered.
+ */
+export function verifyRepairDiagnosticReceipt(receipt) {
+  if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)) return false;
+  if (receipt.status === 'not_run') return receipt.executionStatus == null && receipt.evidenceSha256 == null;
+  if (receipt.status === 'unknown') return receipt.executionStatus !== 'completed' && receipt.evidenceSha256 == null;
+  if (!['completed', 'inconclusive'].includes(receipt.status) ||
+      receipt.executionStatus !== 'completed' ||
+      typeof receipt.kind !== 'string' || !Object.hasOwn(REPAIR_DIAGNOSTIC_OPERATIONS, receipt.kind) ||
+      typeof receipt.hypothesisId !== 'string' || !receipt.hypothesisId ||
+      !['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(receipt.outcome) ||
+      !receipt.evidence || typeof receipt.evidence !== 'object' || Array.isArray(receipt.evidence) ||
+      !DIGEST.test(receipt.evidenceSha256 ?? '') ||
+      sha256(canonicalJson(receipt.evidence)) !== receipt.evidenceSha256 ||
+      receipt.evidence.operationId !== receipt.kind ||
+      receipt.evidence.outcome !== receipt.outcome) return false;
+
+  if (receipt.status === 'inconclusive' && receipt.outcome !== 'inconclusive') return false;
+  if (receipt.status === 'completed' && receipt.outcome === 'inconclusive') return false;
+
+  const identity = receipt.identity ?? {};
+  if ((identity.artifactDigest != null && !DIGEST.test(identity.artifactDigest)) ||
+      (identity.sourceCommitSha != null && !COMMIT.test(identity.sourceCommitSha)) ||
+      (identity.workspaceRevision != null && (!Number.isSafeInteger(identity.workspaceRevision) || identity.workspaceRevision < 0))) return false;
+
+  const expectedObservation = {
+    source: 'trusted_repair_diagnostic',
+    kind: receipt.kind,
+    status: 'unknown',
+    code: 'DIAGNOSTIC_' + receipt.outcome.toUpperCase(),
+    executionStatus: 'completed',
+    summary: 'Trusted diagnostic completed: ' + receipt.outcome,
+    artifactDigest: identity.artifactDigest ?? null,
+    sourceCommitSha: identity.sourceCommitSha ?? null,
+    workspaceRevision: identity.workspaceRevision ?? null
+  };
+  if (canonicalJson(receipt.observation ?? null) !== canonicalJson(expectedObservation)) return false;
+
+  if (receipt.executionSource === 'pinned_runtime_diagnostic_adapter') {
+    const evidence = receipt.evidence;
+    return REPAIR_DIAGNOSTIC_OPERATIONS[receipt.kind].mode === 'runtime_adapter' &&
+      typeof evidence.adapterId === 'string' && evidence.adapterId.length > 0 &&
+      DIGEST.test(evidence.adapterSha256 ?? '') &&
+      Number.isInteger(evidence.elapsedMs) && evidence.elapsedMs >= 0 &&
+      evidence.elapsedMs <= REPAIR_DIAGNOSTIC_OPERATIONS[receipt.kind].budgetMs &&
+      DIGEST.test(evidence.detailSha256 ?? '');
+  }
+  return ['pinned_baseline_evaluator', 'pinned_baseline_evaluator_control'].includes(receipt.executionSource) &&
+    REPAIR_DIAGNOSTIC_OPERATIONS[receipt.kind].mode === 'baseline_evaluator' &&
+    receipt.evidence.evaluation && typeof receipt.evidence.evaluation === 'object';
+}
+
 function normalizedEvaluation(evaluation, evaluatorSha256) {
   const sandbox = evaluation?.sandbox ?? {};
   const holdoutFailures = Array.isArray(sandbox.holdoutFailures)
