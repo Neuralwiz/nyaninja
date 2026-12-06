@@ -36,7 +36,7 @@ import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary, sourceV
 import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { canonicalJson } from '../core/journal.mjs';
-import { commitCommanderMissionPlan, createCommanderMissionBridge, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
+import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -3619,64 +3619,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         verifierBindings,
         executionBindings
       });
-      const authorizeMissionTask = async ({ task }) => {
-        const binding = executionBindings.find(item =>
-          item?.capabilityId === task?.capability?.id &&
-          item?.capabilityVersion === task?.capability?.version
-        );
-        const tool = binding ? registry.get(binding.toolName) : null;
-        if (!tool) return { allowed: false, approved: false, reason: 'MISSION_TOOL_BINDING_UNAVAILABLE' };
-        const decision = await authorizeChatTool({ tool });
-        if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };
-        const requiresOwnerApproval = task.requiresApproval === true ||
-          tool.approvalPolicy === 'always' || tool.risk === 'external' ||
-          tool.effects.includes('network.write') || tool.effects.includes('workspace.delete');
-        if (!requiresOwnerApproval) return { allowed: true, approved: true };
-        const action = {
-          kind: 'mission.tool.execute', toolName: tool.name, toolVersion: tool.version,
-          arguments: structuredClone(task.context?.toolArguments ?? {}),
-          projectId, missionId: input.missionId, planDigest: input.planDigest,
-          taskId: task.id, capability: structuredClone(task.capability)
-        };
-        const permitId = 'p_' + createHash('sha256')
-          .update(canonicalJson({ projectId, missionId: input.missionId, ownerId: projectId, action }))
-          .digest('hex').slice(0, 48);
-        const permit = await projectCoordinator.createOwnerPermit({
-          permitId, projectId, missionId: input.missionId, ownerId: projectId, action
-        });
-        if (permit.status === 'approved') return { allowed: true, approved: true, permitId };
-        const approvalRequest = {
-          taskId: task.id, permitId, actionDigest: permit.actionDigest,
-          toolName: tool.name, expiresAt: permit.expiresAt, status: permit.status
-        };
-        if (!ownerApprovalRequests.some(item => item.permitId === permitId)) ownerApprovalRequests.push(approvalRequest);
-        emit({ type: 'mission.approval_required', missionId: input.missionId, ...approvalRequest });
-        return { allowed: false, approved: false, reason: 'OWNER_APPROVAL_REQUIRED', permitId };
-      };
-      const consumeMissionApproval = async ({ task, toolName, toolVersion, arguments: args, missionId: actionMissionId, projectId: actionProjectId, planDigest }) => {
-        const action = {
-          kind: 'mission.tool.execute', toolName, toolVersion,
-          arguments: structuredClone(args), projectId: actionProjectId,
-          missionId: actionMissionId, planDigest, taskId: task.id,
-          capability: structuredClone(task.capability)
-        };
-        const permitId = 'p_' + createHash('sha256')
-          .update(canonicalJson({ projectId: actionProjectId, missionId: actionMissionId, ownerId: actionProjectId, action }))
-          .digest('hex').slice(0, 48);
-        await projectCoordinator.consumeOwnerPermit({
-          permitId, projectId: actionProjectId, missionId: actionMissionId,
-          ownerId: actionProjectId, action,
-          actionDigest: createHash('sha256').update(canonicalJson(action)).digest('hex')
-        });
-      };
+      const missionTaskAdapters = createCommanderMissionTaskAdapters({
+        coordinator: projectCoordinator,
+        registry,
+        bindings: executionBindings,
+        authorizeTool: authorizeChatTool,
+        ownerId: projectId,
+        onApprovalRequest: approvalRequest => {
+          if (!ownerApprovalRequests.some(item => item.permitId === approvalRequest.permitId)) {
+            ownerApprovalRequests.push(approvalRequest);
+          }
+          emit({ type: 'mission.approval_required', missionId, ...approvalRequest });
+        }
+      });
       const commanderBridge = createCommanderMissionBridge({
         coordinator: projectCoordinator,
         runtime,
         registry,
         bindings: executionBindings,
-        authorizeTask: authorizeMissionTask,
+        authorizeTask: missionTaskAdapters.authorizeTask,
         verifyTask: verifier,
-        consumeApproval: consumeMissionApproval
+        consumeApproval: missionTaskAdapters.consumeApproval
       });
       registry.register({
         name: 'mission_commit_plan',
