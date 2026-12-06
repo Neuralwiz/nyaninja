@@ -56,6 +56,11 @@ test('build adapter binds npm plans to a verified runtime capability profile', (
     runtimeProfile: profile
   });
   assert.equal(plan.runtimeProfileDigest, profile.digest);
+  const majorOnlyPlan = createNinjaBuildPlan({
+    files: files({ packageManager: 'npm@11', scripts: { build: 'vite build' } }),
+    runtimeProfile: profile
+  });
+  assert.equal(majorOnlyPlan.runtimeProfileDigest, profile.digest);
   assert.throws(() => createNinjaBuildPlan({
     files: files({ scripts: { build: 'vite build' } }),
     runtimeProfile: runtimeProfile('10.9.0')
