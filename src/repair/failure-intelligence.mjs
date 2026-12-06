@@ -221,7 +221,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   }
   fingerprintInput.baselineComparison = baselineComparison;
   const fingerprint = sha256(canonicalJson(fingerprintInput));
-  const experimentPlan = selectRepairExperiment({ hypotheses });
+  const experimentPlan = selectRepairExperiment({ hypotheses, attemptedKinds: attemptedExperimentKinds });
 
   return Object.freeze({
     schema: FAILURE_INTELLIGENCE_SCHEMA,
