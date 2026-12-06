@@ -341,11 +341,7 @@ test('bubblewrap accepts only registered diagnostic operations with their fixed 
     const candidateSource = 'export const run = value => value;\\n';
     await writeFile(join(workspace, 'src/example.mjs'), candidateSource);
     const evaluatorPath = join(root, 'trusted-evaluator.mjs');
-    const evaluatorSource = [
-      "export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: [] };",
-      "export function createCases() { return [{ args: ['ok'] }]; }",
-      "export function verifyResults(cases, results) { return { passed: results[0]?.value === 'ok', passedCases: 1, totalCases: 1 }; }"
-    ].join('\\n') + '\\n';
+    const evaluatorSource = `export const candidateContract = { file: 'src/example.mjs', exportName: 'run', testFiles: [] };\nexport const createCases = () => [{ args: ['ok'] }];\nexport const verifyResults = (cases, results) => ({ passed: results[0].value === 'ok', passedCases: 1, totalCases: 1 });\n`;
     await writeFile(evaluatorPath, evaluatorSource);
     const executor = createBubblewrapRepairExecutor({ evaluatorPath, bwrapPath: join(root, 'missing-bwrap') });
     const input = {
