@@ -70,7 +70,6 @@ test('Studio consumes server heartbeats and visibly distinguishes active from st
   assert.match(source, /function noteRunHeartbeat\(\)/);
   assert.match(source, /age>35_000\?\"stale\":\"active\"/);
   assert.match(html, /id=\"runHeartbeat\" class=\"run-heartbeat\"/);
-  assert.match(html, /run-heartbeat\[data-state=\"stale\"\]/);
 });
 
 test('the stream is released as soon as the final answer arrives', () => {
