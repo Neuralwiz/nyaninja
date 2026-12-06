@@ -211,7 +211,7 @@ function buildFailureCausalGraph({ evidenceGraph, signals, hypotheses }) {
   }
 
   nodes.sort((a, b) => a.id.localeCompare(b.id));
-  const distinctEdges = [...new Map(edges.map(edge => [canonicalJson(edge), edge]).values())]
+  const distinctEdges = [...new Map(edges.map(edge => [canonicalJson(edge), edge])).values()]
     .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)));
   const body = { schema: 'nyaninja/repair-causal-evidence-graph/v1', interpretation: 'evidence_relationships_not_proven_causality', nodes, edges: distinctEdges };
   return Object.freeze({ ...body, fingerprint: sha256(canonicalJson(body)) });
