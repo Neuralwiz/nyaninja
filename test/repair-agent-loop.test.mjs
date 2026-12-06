@@ -97,3 +97,46 @@ test('an already-aborted repair loop is terminally cancelled and never retried',
     'repair.loop_completed'
   ]);
 });
+
+
+test('initial cross-surface evidence is bound into the first proposal and retained in the final capsule', async () => {
+  const artifactDigest = 'a'.repeat(64);
+  const seen = [];
+  const baseCapsule = createChangeCapsule({
+    runId: 'evidence-graph-loop-run',
+    baseline: { sourceSha256: sha256('evidence-baseline'), status: 'captured', files: [] },
+    evaluator: { id: 'evidence-graph-evaluator', sha256: sha256('evidence-evaluator') },
+    environment: { execution: 'test-sandbox' },
+    decision: { status: 'candidate_selected_pending_review', candidateId: 'candidate-evidence' }
+  });
+  const result = await runRepairAgentLoop(async input => {
+    seen.push(input.repairContext.repairEvidenceGraph);
+    const proposal = await input.model.propose({ goal: 'repair', constraints: {} });
+    assert.equal(proposal.constraints.repairEvidenceGraph.fingerprint, input.repairContext.repairEvidenceGraph.fingerprint);
+    assert.equal(proposal.constraints.repairEvidenceTrustBoundary.includes('untrusted'), true);
+    return {
+      status: 'candidate_selected_pending_review',
+      selectedCandidateId: 'candidate-evidence',
+      candidates: [],
+      capsule: baseCapsule
+    };
+  }, {
+    goal: 'repair browser runtime failure',
+    workspaceRevision: 12,
+    repairContext: {
+      diagnostics: [{
+        source: 'browser', kind: 'page_error', status: 'failed',
+        code: 'REFERENCE_ERROR', artifactDigest, workspaceRevision: 12
+      }],
+      failureEvidence: null
+    },
+    model: { propose: async args => args }
+  }, { maxAttempts: 1 });
+
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].counts.failed, 1);
+  assert.equal(seen[0].counts.current, 1);
+  assert.equal(result.repairEvidenceGraph.fingerprint, seen[0].fingerprint);
+  assert.equal(result.repairLoop.attempts[0].evidenceGraph.fingerprint, seen[0].fingerprint);
+  assert.equal(result.capsule.environment.repairLoop.attempts[0].evidenceGraph.fingerprint, seen[0].fingerprint);
+});
