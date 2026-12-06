@@ -1584,7 +1584,7 @@ test('compiled artifact route validates its short-lived signature and serves onl
   };
   const served = await handleRepairControlRequest(new Request(preview.url), artifactEnv);
   assert.equal(served.status, 200);
-  assert.match(served.headers.get('content-security-policy'), /base-uri 'self'/);
+  assert.match(served.headers.get('content-security-policy'), /base-uri https:\/\/repair\.example/);
   const servedHtml = await served.text();
   assert.match(servedHtml, /built app/);
   assert.match(servedHtml, new RegExp('/artifacts/' + manifest.artifactDigest + '/.*?/dist/assets/app\\.js'));
@@ -2266,7 +2266,7 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /workspace\.asset_edit_failed/);
   assert.match(source, /workspace\.asset_edit_completed/);
   assert.match(source, /expectedSha256/);
-  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 48/);
+  assert.match(source, /MAX_GAME_ASSET_GENERATIONS_PER_RUN = 6/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_GENERATION_RESERVATION_USD\)/);
   assert.match(source, /reserveGameAssetSpend\(MAX_GAME_ASSET_EDIT_RESERVATION_USD\)/);
   assert.match(source, /name: 'game_asset_budget'/);
