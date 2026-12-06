@@ -19,3 +19,16 @@ gameplay and project diagnostics alongside candidate evaluator results.
 
 Evidence remains advisory until a trusted evaluator or independent verifier
 reproduces it against the exact current artifact.
+
+## Failure-to-hypothesis trace graph
+
+Failure intelligence also emits a deterministic causal-evidence graph. It
+connects normalized observations to derived signal nodes, then connects those
+signals to hypotheses through explicit `supports` or `contradicts` edges.
+Observation-to-signal edges are typed as `observed_as` or `flags_binding`.
+
+The graph is an auditable explanation of how evidence was used, not a claim
+that an observed module caused a failure. Every hypothesis remains
+`unconfirmed`, and the root cause remains `unknown` until a trusted,
+independent experiment establishes a discriminating result. Nodes and edges
+are sorted and fingerprinted for deterministic comparison across retries.
