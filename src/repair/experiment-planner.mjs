@@ -73,7 +73,7 @@ export function selectRepairExperiment({ hypotheses = [], attemptedKinds = [] } 
       risk: winner.risk,
       falsifiable: winner.falsifiable,
       executionStatus: 'planned_not_run',
-      executionReason: 'NO_TRUSTED_DIAGNOSTIC_EXECUTOR',
+      executionReason: 'AWAITING_TRUSTED_EXECUTOR_DISPATCH',
       rationale: winner.falsifiable
         ? 'Selected by deterministic falsifiability, evidence support, and risk ordering.'
         : 'Selected as the least-risk available diagnostic, but its predictions are not fully discriminating.'
