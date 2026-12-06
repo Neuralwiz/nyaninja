@@ -1760,11 +1760,13 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
     status: adaptive.status,
     artifactDigest: digest,
     responsiveStatus: adaptive.responsiveStatus,
+    responsiveCoverage: adaptive.responsiveCoverage,
     viewportAudits: adaptive.viewportAudits,
     responsiveProbe: adaptive.responsiveProbe
   })[0].data;
   assert.equal(emitted.viewportAudits.length, 9);
   assert.deepEqual(emitted.responsiveProbe, adaptive.responsiveProbe);
+  assert.deepEqual(emitted.responsiveCoverage, adaptive.responsiveCoverage);
   assert.equal(inspected.semantics.h1Count, 1);
   assert.equal(inspected.visualReviewStatus, 'model_review_required');
   const failed = summarizeBuildArtifactBrowserRun({
