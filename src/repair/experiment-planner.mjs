@@ -40,8 +40,8 @@ export function selectRepairExperiment({ hypotheses = [], attemptedKinds = [] } 
       Math.min(item.contradictorySignalCount, 5) * 10,
     riskRank: RISK_ORDER[item.risk]
   })).sort((a, b) =>
-    b.score - a.score || a.riskRank - b.riskRank ||
-    a.kind.localeCompare(b.kind) || a.hypothesisId.localeCompare(b.hypothesisId)
+    Number(b.falsifiable) - Number(a.falsifiable) || a.riskRank - b.riskRank ||
+    b.score - a.score || a.kind.localeCompare(b.kind) || a.hypothesisId.localeCompare(b.hypothesisId)
   );
 
   if (!ranking.length) return Object.freeze({
