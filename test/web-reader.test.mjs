@@ -198,3 +198,21 @@ test('browser_read turns the rendered tab into the same paginated reader output'
   assert.equal(failed.status, 'failed');
   assert.equal(failed.reason, 'PAGE_NOT_READABLE');
 });
+
+test('sources read lists only pages actually read, deduplicated, and never non-http links', async () => {
+  const { sourcesReadFromReceipts } = await import('../src/runner/worker-api.mjs');
+  const ok = (name, url, title, id) => ({ kind: 'tool', name, status: 'ok', id, output: { status: 'ok', url, title, totalChars: 1200 } });
+  const list = sourcesReadFromReceipts([
+    ok('web_read', 'https://a.example/x', 'A', 'r1'),
+    { kind: 'tool', name: 'web_read', status: 'failed', output: { status: 'failed', url: 'https://fail.example/' } },
+    { kind: 'tool', name: 'web_read', status: 'ok', output: { status: 'http_error', url: 'https://404.example/' } },
+    { kind: 'tool', name: 'search_web', status: 'ok', output: { sources: [{ url: 'https://search-hit.example/' }] } },
+    ok('browser_read', 'https://app.example/orders', 'Orders', 'r2'),
+    ok('web_read', 'javascript:alert(1)', 'bad', 'r3'),
+    ok('web_read', 'https://a.example/x', 'A again', 'r4')
+  ]);
+  assert.deepEqual(list.map(item => [item.url, item.via, item.title]), [
+    ['https://a.example/x', 'web_read', 'A again'],
+    ['https://app.example/orders', 'browser_read', 'Orders']
+  ]);
+});

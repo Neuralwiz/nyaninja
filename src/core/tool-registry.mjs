@@ -105,6 +105,10 @@ export class ToolRegistry {
   const idempotency=tool.idempotency??'required';
   const timeoutMs=tool.timeoutMs??null;
   const availability=tool.availability??true;
+  // Only side-effect-free reads may overlap inside one step; everything else runs strictly in order.
+  const concurrency=tool.concurrency??'serial';
+  if(concurrency!=='serial'&&concurrency!=='parallel')throw new Error('TOOL_CONCURRENCY_INVALID');
+  if(concurrency==='parallel'&&tool.risk!=='read')throw new Error('TOOL_CONCURRENCY_REQUIRES_READ_RISK');
   const inputSchema=deepFreeze(structuredClone(tool.inputSchema??{type:'object'}));
   const outputSchema=tool.outputSchema?deepFreeze(structuredClone(tool.outputSchema)):null;
   if(!APPROVAL_POLICIES.has(approvalPolicy))throw new Error('TOOL_APPROVAL_POLICY_INVALID');
@@ -115,7 +119,7 @@ export class ToolRegistry {
   this.#tools.set(tool.name,Object.freeze({
    name:tool.name,version,description:tool.description.slice(0,24000),risk:tool.risk,
    capabilities:Object.freeze(capabilities),effects:Object.freeze(effects),
-   approvalPolicy,idempotency,timeoutMs,availability,
+   approvalPolicy,idempotency,timeoutMs,availability,concurrency,
    inputSchema,
    ...(outputSchema?{outputSchema}:{}),
    execute:tool.execute,

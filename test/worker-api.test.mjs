@@ -2372,6 +2372,7 @@ test('public chat reads a web page with web_read, fences it for the model and st
     assert.equal(result.status, 200);
     assert.equal(xaiCalls.length, 2);
     assert.ok(xaiCalls[0].tools.some(tool => tool.name === 'web_read'), 'web_read is offered to the model');
+    assert.ok(xaiCalls[0].tools.some(tool => tool.name === 'x_search'), 'x_search is offered to the model');
     assert.deepEqual(pageRequests, [{ url: 'https://docs.example/godot-4-5', redirect: 'manual' }]);
     const toolOutput = xaiCalls[1].input.find(item => item.type === 'function_call_output' && item.call_id === 'call-read-1');
     const modelText = JSON.stringify(toolOutput.output);
@@ -2381,6 +2382,8 @@ test('public chat reads a web page with web_read, fences it for the model and st
     assert.match(stream, /Läser en webbsida/);
     assert.match(stream, /event: sources/);
     assert.match(stream, /Godot 4\.5 release notes/);
+    const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => Array.isArray(item.sourcesRead));
+    assert.deepEqual(done.sourcesRead.map(item => [item.url, item.via]), [['https://docs.example/godot-4-5', 'web_read']]);
     assert.match(stream, /"status":"completed"/);
     const journal = JSON.stringify([...journalRows.values()]);
     assert.match(journal, /web_read/);

@@ -634,6 +634,47 @@ svg { display: block; }
 }
 .chat-sources a:hover { background: rgba(226, 160, 124, .18); }
 
+.sources-read {
+  margin-top: 12px;
+  border-radius: var(--radius-md);
+  background: var(--ink-2);
+  box-shadow: 0 0 0 1px var(--line-1);
+}
+.sources-read > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 8px 12px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+.sources-read > summary::-webkit-details-marker { display: none; }
+.sources-read > summary::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.sources-read ol { margin: 0; padding: 2px 12px 12px 32px; display: grid; gap: 6px; border-top: 1px solid var(--line-1); }
+.sources-read li { color: var(--text-4); font-size: var(--fs-2xs); padding-top: 6px; }
+.sources-read li a { display: block; color: var(--copper-strong); font-size: var(--fs-sm); font-weight: 500; text-decoration: none; overflow-wrap: anywhere; }
+.sources-read li a:hover { text-decoration: underline; }
+.sources-read li span { color: var(--text-3); }
+.report-download {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  margin-top: 12px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--copper-soft);
+  color: var(--copper-strong);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  transition: background var(--fast) var(--ease);
+}
+.report-download:hover { background: rgba(226, 160, 124, .18); }
+
 .approval-card,
 .browser-handoff {
   display: grid;

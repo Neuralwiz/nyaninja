@@ -489,6 +489,33 @@ function renderOwnerApproval(assistant,payload){
  });
 }
 
+function renderSourcesRead(assistant,body,meta){
+ const read=Array.isArray(meta.sourcesRead)?meta.sourcesRead.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,40):[];
+ if(read.length){
+  const panel=document.createElement("details");panel.className="sources-read";
+  const summary=document.createElement("summary");summary.textContent="Lästa källor ("+read.length+")";
+  const list=document.createElement("ol");
+  for(const item of read){
+   const li=document.createElement("li"),a=document.createElement("a");
+   a.href=item.url;a.target="_blank";a.rel="noopener noreferrer";a.textContent=String(item.title||new URL(item.url).hostname).slice(0,180);
+   const host=document.createElement("span");host.textContent=new URL(item.url).hostname.replace(/^www\./,"")+(item.via==="browser_read"?" · webbläsare":"");
+   li.append(a,host);list.append(li);
+  }
+  panel.append(summary,list);assistant.append(panel);
+ }
+ const answer=String(body.textContent||"");
+ if(answer.length>2500){
+  const button=document.createElement("button");button.type="button";button.className="report-download";button.textContent="Ladda ner rapport (.md)";
+  button.addEventListener("click",()=>{
+   const lines=["# NyaNinja-rapport","",answer,""];
+   if(read.length){lines.push("## Lästa källor","");read.forEach((item,index)=>lines.push((index+1)+". ["+String(item.title||item.url).replace(/[\[\]]/g,"")+"]("+item.url+")"));}
+   const url=URL.createObjectURL(new Blob([lines.join("\n")+"\n"],{type:"text/markdown;charset=utf-8"}));
+   const link=document.createElement("a");link.href=url;link.download="nyaninja-rapport-"+new Date().toISOString().slice(0,10)+".md";
+   document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+  assistant.append(button);
+ }
+}
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(typeof meta.answer==="string")body.textContent=normalizeChatSpacing(meta.answer);
  const outcome=meta.projectOutcome||null;
@@ -516,6 +543,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
   for(const source of meta.sources){let url;try{url=new URL(source.url);}catch{continue;}if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
   assistant.append(links);
  }
+ renderSourcesRead(assistant,body,meta);
  if(outcome?.status==="passed"&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  else if(!outcome&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJEKTFILER + JOURNAL · BESTÄNDIG LAGRING":"SESSIONMINNE · INTE BESTÄNDIGT";assistant.append(persistence);}

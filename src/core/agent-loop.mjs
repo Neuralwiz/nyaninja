@@ -177,9 +177,15 @@ export async function runAgent({
   }
   const callsWithIds=response.calls.map((call,index)=>({...call,id:typeof call?.id==='string'&&call.id?call.id:'local-'+step+'-'+(index+1)}));
   messages.push({role:'assistant',content:'',toolCalls:callsWithIds.map(call=>({id:call.id,name:call.name,arguments:call.arguments}))});
+  // Read tools marked concurrency:'parallel' start immediately and overlap; their receipts are
+  // still written one at a time (intact hash chain) when they settle. Any other call first waits
+  // for every in-flight read, so writes, browser steps and approvals never interleave with them.
+  const pending=[];
+  const drain=async()=>{let first=null;while(pending.length){const outcome=await pending.shift()();if(outcome&&!first)first=outcome;}return first;};
   for(const call of callsWithIds) {
-   toolCalls++; if(toolCalls>policy.maxToolCalls)return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};
+   toolCalls++; if(toolCalls>policy.maxToolCalls){await drain();return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};}
    const tool=registry.get(call?.name);
+   if(tool?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
    emit({type:'agent.tool_started',step,name:String(call?.name||'unknown'),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
@@ -282,12 +288,13 @@ export async function runAgent({
     await idempotency.create(key,{status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED'),idempotencyKey:key}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name,status});
+    if(status==='awaiting_approval'){await drain();}
     if(status==='awaiting_approval')return {status,pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id},receipts:allReceipts,journal};
     continue;
    }
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
    const remainingToolBudget=remainingRunMs();
-   if(remainingToolBudget<=0){emit({type:'agent.run_budget_exhausted',step});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
+   if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    const configuredToolTimeout=Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs);
    const toolTimeoutMs=Math.min(configuredToolTimeout,remainingToolBudget);
    const toolTimeoutCode=remainingToolBudget<=configuredToolTimeout?'RUN_TIME_BUDGET':'TOOL_TIMEOUT_UNKNOWN';
@@ -299,15 +306,18 @@ export async function runAgent({
     tool:tool.name,arguments:call.arguments
    });
    const controller=new AbortController(); let timer,abortListener;
-   if(signal?.aborted){await idempotency.update(key,{status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
+   if(signal?.aborted){await drain();await idempotency.update(key,{status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(toolTimeoutCode));},toolTimeoutMs);});
    const aborted=signal?new Promise((_,reject)=>{
     abortListener=()=>{controller.abort();reject(new Error('AGENT_ABORTED'));};
     signal.addEventListener('abort',abortListener,{once:true});
    }):new Promise(()=>{});
+   const raced=Promise.race([execution,timed,aborted]);
+   raced.catch(()=>{}); // a parallel read may settle before it is awaited; failures are handled in settle()
+   const settle=async()=>{
    try {
-    const output=await Promise.race([execution,timed,aborted]); clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener);
+    const output=await raced; clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener);
     if(tool.outputSchema){
      const outputValidation=validateToolArguments(tool.outputSchema,output);
      if(!outputValidation.ok)throw Object.assign(new Error('TOOL_OUTPUT_SCHEMA_INVALID'),{validation:outputValidation});
@@ -341,7 +351,12 @@ export async function runAgent({
     if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
     if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    }
+   return null;
+   };
+   if(tool.concurrency==='parallel'){pending.push(settle);emit({type:'agent.tool_parallel',step,name:tool.name,inFlight:pending.length});continue;}
+   const outcome=await settle();if(outcome)return outcome;
   }
+  {const early=await drain();if(early)return early;}
  }
  return {status:'blocked',reason:'STEP_BUDGET',receipts:allReceipts,journal};
 }
