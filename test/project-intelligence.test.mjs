@@ -49,7 +49,7 @@ test('project intelligence is deterministic regardless of input file order', asy
   const b = await inspectProjectIntelligence({ ...f, files: [...f.files].reverse() });
   assert.equal(a.profileDigest, b.profileDigest);
   assert.deepEqual(a.commands, b.commands);
-  assert.equal(a.ecosystems[0].id, 'go-toolchain');
+  assert.equal(a.manifests[0].format, 'go-module');
 });
 
 test('project intelligence does not execute or trust commands and reports unknown structures honestly', async () => {
