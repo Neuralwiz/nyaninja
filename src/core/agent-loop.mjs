@@ -88,13 +88,14 @@ export async function runAgent({
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
    try {
     const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
+    let outputStarted=false;
     response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages,tools:registry.listForModel({capabilities:toolCapabilities}),signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
       if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
       else if(event?.type==='web_search_progress')emit({type:'agent.model_progress',step,phase:'web_search'});
-      else if(event?.type==='text_delta'){emit({type:'agent.model_output_progress',step});emit(event);}
+      else if(event?.type==='text_delta'){if(!outputStarted){outputStarted=true;emit({type:'agent.model_output_progress',step});}emit({...event,step});}
       else emit(event);
      }
     }),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,

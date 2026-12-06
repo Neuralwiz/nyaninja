@@ -688,6 +688,23 @@ async function searchWebWithXai(apiKey, query, signal) {
   const result = await upstream.json();
   return { answer: responseText(result).slice(0, 6000), sources: webSources(result) };
 }
+// Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
+const TOOL_LABELS = Object.freeze({
+  search_web: 'Söker på webben', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
+  project_build: 'Bygger och kontrollerar projektet', game_inspect_project: 'Undersöker spelprojektet',
+  browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
+  gameplay_probe_artifact: 'Speltestar funktioner och kontroller',
+  workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet',
+  workspace_write_file: 'Skriver kod', workspace_edit_file: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil'
+});
+export function swedishToolLabel(name) {
+  const tool = String(name ?? '');
+  return TOOL_LABELS[tool] ?? (tool.startsWith('game_asset') ? 'Skapar och binder spelgrafik'
+    : tool.startsWith('gameplay_') ? 'Speltestar funktioner och kontroller'
+    : tool.startsWith('workspace_') ? 'Arbetar med projektfiler'
+    : tool.startsWith('browser_') ? 'Arbetar i webbläsaren' : 'Utför en avgränsad projektåtgärd');
+}
+
 export function isQuickArcadeRequest(message = '') {
   return /\b(?:snake|pong|breakout|tetris|flappy\s*bird|pac[- ]?man)\b/i.test(String(message)) &&
     /(?<![\p{L}])(?:create|make|build|generate|skapa|bygg|gör|programmera)(?![\p{L}])/iu.test(String(message));
@@ -1093,7 +1110,6 @@ function chatAgentActivityFromEvent(event) {
   const requestedToolName = safeChatActivityText(event.name ?? event.toolName, 80);
   const toolName = requestedToolName && /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(requestedToolName)
     ? requestedToolName : safeToolNames[0] ?? null;
-  const toolPurpose = safeChatActivityText(event.toolPurpose, 180);
   const stageCandidate = safeChatActivityText(event.stage, 48);
   const stage = stageCandidate && /^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/.test(stageCandidate)
     ? stageCandidate : null;
@@ -1107,7 +1123,6 @@ function chatAgentActivityFromEvent(event) {
   for (const key of numericFields) if (Number.isSafeInteger(event[key])) details[key] = event[key];
   if (toolName) details.toolName = toolName;
   if (safeToolNames.length) details.toolNames = safeToolNames;
-  if (toolPurpose) details.toolPurpose = toolPurpose;
   if (typeof event.path === 'string' && isUserProjectWorkspacePath(event.path)) details.path = event.path.slice(0, 240);
   for (const key of ['assetId','gameObjectId','animationState','sequenceId']) {
     const value = safeChatActivityText(event[key], 64);
@@ -1173,7 +1188,7 @@ function chatAgentActivityFromEvent(event) {
     case 'agent.model_output_progress': label = 'Grok har börjat formulera ett svar'; break;
     case 'agent.model_completed':
       label = safeToolNames.length
-        ? 'Analys klar · nästa verktyg: ' + safeToolNames.join(', ')
+        ? 'Nästa steg: ' + [...new Set(safeToolNames.map(swedishToolLabel))].join(' · ')
         : 'Modellsvar mottaget · kontrollerar resultatet';
       break;
     case 'agent.model_retry': label = 'Modellanslutningen tillfälligt avbruten · försöker igen'; tone = 'warning'; break;
@@ -1182,10 +1197,10 @@ function chatAgentActivityFromEvent(event) {
     case 'agent.answer_repair_completed': label = 'Svarskontrollen är klar'; tone = 'success'; break;
     case 'agent.answer_repair_unavailable': label = 'Svarskontrollen kunde inte slutföras'; tone = 'warning'; break;
     case 'agent.answer_ready': label = 'Agenten har ett svar att lämna'; tone = 'success'; break;
-    case 'agent.tool_started': label = 'Startar verktyg' + (toolName ? ': ' + toolName : ''); break;
+    case 'agent.tool_started': label = swedishToolLabel(toolName); break;
     case 'agent.tool_blocked': label = 'Verktyget stoppades' + (toolName ? ': ' + toolName : ''); tone = 'warning'; break;
     case 'agent.tool_reused': label = 'Återanvänder tidigare kvitterat resultat' + (toolName ? ': ' + toolName : ''); tone = 'success'; break;
-    case 'agent.tool_completed': label = 'Verktyg slutfört' + (toolName ? ': ' + toolName : ''); tone = 'success'; break;
+    case 'agent.tool_completed': label = swedishToolLabel(toolName) + ' · klart'; tone = 'success'; break;
     case 'agent.tool_failed': label = 'Verktyget misslyckades' + (toolName ? ': ' + toolName : ''); tone = 'error'; break;
     case 'agent.cancelled': label = 'Agentkörningen avbröts'; tone = 'warning'; break;
     case 'agent.run_budget_exhausted': label = 'Körningens tidsbudget tog slut'; tone = 'warning'; break;
@@ -2291,7 +2306,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         type: "object",
         properties: {
           mechanics: { type: 'array', minItems: 1, maxItems: 6, uniqueItems: true, items: { type: 'string', enum: ['movement','combat','collision','progression','score','restart'] } },
-          steps: { type: "array", minItems: 1, maxItems: 20, items: {
+          steps: { type: "array", minItems: 1, maxItems: 20, description: "Include at least one press step; a sequence of only waits or clicks is rejected (BUILD_GAMEPLAY_PROBE_INPUT_REQUIRED).", items: {
             type: "object",
             properties: {
               type: { type: "string", enum: ["press", "wait", "click"] },
@@ -3382,6 +3397,7 @@ async function handleXaiChat(request, env) {
         } catch { closed = true; }
       };
       const heartbeat = setInterval(() => send('heartbeat', { alive: true }), 15_000);
+      let deltaChars = 0, lastDeltaStep = null;
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
@@ -3419,14 +3435,15 @@ async function handleXaiChat(request, env) {
             else if (event.type === 'agent.model_completed') send('status', {
               phase: 'model_completed', tone: 'working',
               label: event.responseKind === 'tool_calls'
-                ? 'Analysen klar · väljer ' + (Array.isArray(event.toolNames) ? event.toolNames.join(', ') : 'nästa verktygssteg')
+                ? 'Nästa steg: ' + (Array.isArray(event.toolNames) && event.toolNames.length ? [...new Set(event.toolNames.map(swedishToolLabel))].join(' · ') : 'verktygssteg')
                 : 'Modellsvar mottaget · kontrollerar resultatet',
               step: event.step, toolName: Array.isArray(event.toolNames) ? event.toolNames.join(', ') : null,
               telemetry: event.telemetry ?? null
             });
             else if (event.type === 'agent.answer_repair_started') send('status', {
               phase: 'answer_repair_started', tone: 'warning',
-              label: 'Kontrollerar att svaret stämmer med utförda åtgärder'
+              label: 'Kontrollerar att svaret stämmer med utförda åtgärder',
+              violations: (Array.isArray(event.violations) ? event.violations : []).map(String).filter(value => /^[A-Z0-9_:-]{1,80}$/.test(value)).slice(0, 8)
             });
             else if (event.type === 'agent.answer_repair_completed') send('status', {
               phase: 'answer_repair_completed', tone: 'success',
@@ -3469,7 +3486,7 @@ async function handleXaiChat(request, env) {
                 : ['blocked', 'awaiting_approval'].includes(event.status) ? 'warning' : 'working';
               send('status', { phase: 'mission_run_completed', tone, label: event.status === 'failed' ? 'Agentkörningen misslyckades · resultat journalfört'
                 : event.status === 'cancelled' ? 'Agentkörningen avbröts · resultat journalfört'
-                : 'Agentresultat journalfört · build och gameplay ej verifierade' });
+                : 'Agentresultat journalfört' });
             }
             else if (event.type?.startsWith('repair.')) {
               const labels = {
@@ -3558,20 +3575,17 @@ async function handleXaiChat(request, env) {
             else if (event.type.startsWith('build.')) {
               for (const streamEvent of buildArtifactStreamEvents(event)) send(streamEvent.name, streamEvent.data);
             }
-            else if (event.type === 'text_delta') send('delta', { text: event.text });
+            else if (event.type === 'text_delta') {
+              // Text from a new model step is its own paragraph instead of running into the previous step.
+              const text = String(event.text ?? '');
+              const separator = deltaChars > 0 && Number.isInteger(event.step) && event.step !== lastDeltaStep ? '\n\n' : '';
+              if (Number.isInteger(event.step)) lastDeltaStep = event.step;
+              deltaChars += text.length;
+              send('delta', { text: separator + text });
+            }
             else if (event.type === 'agent.tool_started') send('status', {
-              phase: 'tool', tone: 'working', toolName: event.name, toolPurpose: event.toolPurpose, step: event.step,
-              label: event.name === 'search_web' ? 'Söker på webben · aktuell information'
-                : event.name === 'terminal_exec' ? 'Arbetar i den isolerade Linux-miljön'
-                : event.name === 'project_build' ? 'Bygger och kontrollerar projektet'
-                : event.name === 'browser_snapshot' ? 'Läser av webbsidan'
-                : event.name === 'browser_act' ? 'Utför ett webbsteg'
-                : event.name === 'browser_handoff' ? 'Förbereder mänsklig övertagning'
-                : event.name.startsWith('game_asset') ? 'Skapar och binder spelgrafik'
-                : event.name.startsWith('gameplay_') ? 'Speltestar funktioner och kontroller'
-                : event.name.startsWith('workspace_') ? 'Läser eller ändrar projektfiler'
-                : event.toolPurpose ? String(event.toolPurpose).slice(0, 100)
-                : 'Utför en avgränsad projektåtgärd'
+              phase: 'tool', tone: 'working', toolName: event.name, step: event.step,
+              label: swedishToolLabel(event.name)
             });
             else if (event.type === 'agent.tool_completed') {
               if (event.name === 'project_build') {
