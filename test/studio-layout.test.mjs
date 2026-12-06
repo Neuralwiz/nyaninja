@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { Script } from "node:vm";
 
-const html = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
+const html = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8") + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8");
 
 test("Studio inline JavaScript parses before it can ship to the browser", () => {
   const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)]
@@ -31,16 +31,20 @@ test("Studio has one explicit responsive layout normalization contract", () => {
 test("Studio navigation lives in an accessible top header with a dismissible side menu", () => {
   assert.match(html, /id="studioHeader"/);
   assert.match(html, /id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail"/);
-  assert.match(html, /id="studioRail" aria-label="Studionavigering" hidden/);
+  assert.match(html, /id="studioRail" aria-label="Projektmeny" hidden/);
   assert.match(html, /id="studioMenuBackdrop"/);
   assert.match(html, /id="headerOperatorState"/);
   assert.match(html, /id="missionLibraryToggle"/);
   assert.match(html, /id="newMissionButton"/);
   assert.match(html, /function setStudioMenu/);
-  for (const room of ["game", "code", "reality", "world"]) {
-    assert.match(html, new RegExp('data-room="' + room + '"'));
-  }
-  assert.match(html, /aria-current="page"/);
+  assert.match(html, /studio-rail-heading">PROJEKT/);
+  assert.match(html, /id="gameLibraryToggle"/);
+  assert.match(html, /id="missionLibraryToggle"/);
+  assert.doesNotMatch(html, /data-room=/);
+  assert.doesNotMatch(html, /id="(?:realityRoom|codeRoom|worldRoom)"/);
+  assert.doesNotMatch(html, /function runCommand/);
+  assert.doesNotMatch(html, /demo command router|Mission #042 restored|illustrative diff/);
+  assert.doesNotMatch(html, /id="takeover"|function takeControl/);
   assert.match(html, /\.studio-rail button:focus-visible/);
   assert.match(html, /\.studio-header\{/);
   assert.match(html, /\.studio-menu-backdrop/);
@@ -52,11 +56,11 @@ test("Studio navigation lives in an accessible top header with a dismissible sid
 test("Desktop Operator width matches the exact space reserved beside the game canvas", () => {
   assert.match(html, /\.operator\{left:auto;right:0;width:var\(--operator-panel-width\);max-width:var\(--operator-panel-width\);transform:none\}/);
   assert.match(html, /\.scene\{inset:0 var\(--operator-panel-width\) 0 0/);
-  assert.match(html, /\.room-view\{inset:0 var\(--operator-panel-width\) 0 0/);
+  assert.doesNotMatch(html, /\.room-view/);
 });
 
 test("Studio keeps the game canvas visible beside a dedicated Operator workspace", () => {
-  assert.match(html, /--operator-panel-width:clamp\(320px,29vw,400px\)/);
+  assert.match(html, /--operator-panel-width:clamp\(300px,30vw,400px\)/);
   assert.match(html, /\.studio\{width:100%;max-width:100%;min-width:0\}/);
   assert.match(html, /\.scene\{inset:0 var\(--operator-panel-width\) 0 0/);
   assert.match(html, /\.operator\{position:absolute;z-index:12;top:var\(--studio-header-height\);right:0;bottom:0;left:auto;width:var\(--operator-panel-width\)/);
@@ -119,13 +123,13 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /about:blank/);
 });
 
-test("Studio Escape handling closes the topmost surface before waking the Operator", () => {
+test("Studio Escape handling closes the topmost surface and collapses the mobile chat", () => {
   assert.match(html, /if\(\$\("#projectPreview"\)\.classList\.contains\("active"\)\)\{closeProjectPreview\(\)/);
   assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\)/);
   assert.match(html, /if\(!\$\("#missionLibrary"\)\.hidden\)\{setMissionLibraryOpen\(false\)/);
   assert.match(html, /if\(!\$\("#studioRail"\)\.hidden\)\{setStudioMenu\(false\)/);
-  assert.match(html, /if\(docked\)wake\(\)/);
-  assert.doesNotMatch(html, /else if\(e\.key==="Enter"&&docked\)/);
+  assert.match(html, /if\(mobileChatQuery.matches&&!\$\("#operator"\).classList.contains\("mobile-collapsed"\)\)\{setMobileChatExpanded\(false\)/);
+  assert.doesNotMatch(html, /docked|takeControl|function wake/);
 });
 
 test("Studio menu actions transfer focus into the opened surface", () => {
@@ -152,7 +156,7 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
 });
 
 test("Launching a saved game collapses the mobile Operator drawer to reveal gameplay", () => {
-  assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(false\);\s*setRoom\("game"\)/);
+  assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(false\);\s*\$\("#projectPreview"\)\.classList\.add\("active"\)/);
 });
 
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
@@ -209,9 +213,25 @@ test("Chat history restoration replaces the transcript and rejects stale concurr
   assert.match(html, /item\.dataset\.messageId=stableId/);
 });
 
-test("Operator and transcript widths remain bounded across desktop, docked and mobile layouts", () => {
-  assert.match(html, /--operator-panel-width:clamp\(320px,29vw,400px\)/);
+test("Operator and transcript widths remain bounded across desktop, tablet and mobile layouts", () => {
+  assert.match(html, /--operator-panel-width:clamp\(300px,30vw,400px\)/);
   assert.match(html, /\.operator,\.prompt-shell,\.chat-log,\.chat-message,\.prompt-row\{min-width:0;max-width:100%\}/);
-  assert.match(html, /\.operator\.docked\{left:auto;right:22px;width:min\(400px,calc\(100vw - 24px\)\);max-width:calc\(100vw - 24px\)\}/);
+  assert.match(html, /@media \(min-width: 701px\) and \(max-width: 920px\)/);
+  assert.match(html, /--operator-panel-width: clamp\(292px, 33vw, 320px\)/);
+  assert.doesNotMatch(html, /\.operator\.docked/);
   assert.match(html, /\.chat-message\{overflow-wrap:anywhere\}/);
+});
+
+test("Studio separates its stylesheet and keeps the transcript and progress accessible", () => {
+  assert.match(html, /<link rel="stylesheet" href="\.\/studio\.css">/);
+  assert.match(html, /id="chatLog" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false"/);
+  assert.match(html, /id="runProgress" hidden role="region" aria-label="Arbetssteg"/);
+  assert.match(html, /item\.setAttribute\("aria-current","step"\)/);
+  assert.match(html, /item\.setAttribute\("aria-label",item\.textContent\.trim\(\)/);
+  assert.match(html, /aria-label="Förfluten tid" aria-live="off"/);
+});
+test("The primary workspace never changes modes from an accidental background click", () => {
+  assert.doesNotMatch(html, /\$\("#gameRoom"\)\.addEventListener\("click"/);
+  assert.doesNotMatch(html, /takeControl|function wake|\.operator\.docked/);
+  assert.match(html, /if\(e\.metaKey\|\|e\.ctrlKey\)&&e\.key\.toLowerCase\(\)==="k"\)\{e\.preventDefault\(\);if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\);\$\("#commandInput"\)\.focus\(\)/);
 });
