@@ -299,6 +299,7 @@ async function main() {
       failureSignature: attempt.failureSignature ?? null,
       progress: attempt.progress ?? 'unknown',
       failureIntelligence: attempt.failureIntelligence ?? null,
+      diagnosticExecution: attempt.diagnosticExecution ?? null,
       evidenceGraph: attempt.evidenceGraph ?? attempt.failureIntelligence?.evidenceGraph ?? null,
       repairEpisodeId: attempt.repairEpisodeId ?? null,
       repairEpisodeSha256: attempt.repairEpisodeSha256 ?? null,
