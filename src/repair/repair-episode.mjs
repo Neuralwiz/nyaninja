@@ -36,6 +36,17 @@ export function createRepairEpisode({
     },
     capsuleSha256: capsule.capsuleSha256,
     baselineDiagnostic: structuredClone(capsule.environment?.baselineDiagnostic ?? { status: 'not_run' }),
+    diagnosticExecution: capsule.environment?.diagnosticExecution ? {
+      schema: capsule.environment.diagnosticExecution.schema ?? null,
+      status: capsule.environment.diagnosticExecution.status ?? 'unknown',
+      kind: capsule.environment.diagnosticExecution.kind ?? null,
+      hypothesisId: capsule.environment.diagnosticExecution.hypothesisId ?? null,
+      outcome: capsule.environment.diagnosticExecution.outcome ?? null,
+      executionSource: capsule.environment.diagnosticExecution.executionSource ?? null,
+      baselineDigest: capsule.environment.diagnosticExecution.baselineDigest ?? null,
+      evidenceSha256: capsule.environment.diagnosticExecution.evidenceSha256 ?? null,
+      reason: capsule.environment.diagnosticExecution.reason ?? null
+    } : { status: 'not_run' },
     candidates: candidates.map(candidate => {
       const ranking = rankingById.get(candidate.id);
       const sandbox = candidate.evaluation?.sandbox ?? {};
