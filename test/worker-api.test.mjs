@@ -2230,3 +2230,53 @@ test('a passed gameplay contract on the signed artifact supports a "speltestat" 
   assert.equal((await policy.validate('Jag har testat spelet i webbläsaren.', [probe('passed')])).ok, true);
   assert.equal((await policy.validate('Jag har testat spelet i webbläsaren.', [probe('not_run')])).ok, false);
 });
+
+
+test('artifact gameplay probe orders restart snapshots around the real restart click', () => {
+  const artifactDigest='e'.repeat(64);
+  const screenshot = data => ({ type:'browser_screenshot', mediaType:'image/jpeg', data:Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.from(data.padEnd(96,'.'))]).toString('base64') });
+  const before={game:{restartCount:0},score:{value:0},player:{x:0,y:0}};
+  const during={game:{restartCount:0},score:{value:2},player:{x:2,y:0}};
+  const reset={game:{restartCount:1},score:{value:0},player:{x:0,y:0}};
+  const laterTick={game:{restartCount:1},score:{value:0},player:{x:1,y:0}};
+  const result=summarizeArtifactGameplayProbe({status:'completed',result:{
+    type:'artifact_gameplay_probe',
+    initialInspection:{title:'Game',canvasCount:1,pageErrors:[],consoleErrors:[],resourceErrors:[],failedImages:[],gameplayState:before},
+    finalInspection:{title:'Game',canvasCount:1,pageErrors:[],consoleErrors:[],resourceErrors:[],failedImages:[],gameplayState:laterTick},
+    actionTrace:[
+      {index:0,type:'press',key:'ArrowRight',executed:true},
+      {index:1,type:'click',target:'restart',executed:true},
+      {index:2,type:'wait',durationMs:120,executed:true}
+    ],
+    stateTrace:[
+      {index:0,gameplayState:during},
+      {index:1,gameplayState:reset},
+      {index:2,gameplayState:laterTick}
+    ],
+    initialScreenshot:screenshot('before'),finalScreenshot:screenshot('after')
+  }},artifactDigest,123,['restart']);
+  assert.equal(result.status,'passed');
+  assert.equal(result.gameplayContract.checks[0].status,'passed');
+  assert.equal(result.gameplayContract.checks[0].evidence.resetSignal,'score.value');
+});
+
+test('artifact gameplay probe does not treat post-restart movement as pre-restart activity', () => {
+  const artifactDigest='f'.repeat(64);
+  const screenshot = data => ({ type:'browser_screenshot', mediaType:'image/jpeg', data:Buffer.concat([Buffer.from([0xff,0xd8,0xff,0xe0]),Buffer.from(data.padEnd(96,'.'))]).toString('base64') });
+  const before={game:{restartCount:0},score:{value:0},player:{x:0,y:0}};
+  const reset={game:{restartCount:1},score:{value:0},player:{x:0,y:0}};
+  const laterTick={game:{restartCount:1},score:{value:0},player:{x:1,y:0}};
+  const result=summarizeArtifactGameplayProbe({status:'completed',result:{
+    type:'artifact_gameplay_probe',
+    initialInspection:{title:'Game',canvasCount:1,pageErrors:[],consoleErrors:[],resourceErrors:[],failedImages:[],gameplayState:before},
+    finalInspection:{title:'Game',canvasCount:1,pageErrors:[],consoleErrors:[],resourceErrors:[],failedImages:[],gameplayState:laterTick},
+    actionTrace:[
+      {index:0,type:'click',target:'restart',executed:true},
+      {index:1,type:'wait',durationMs:120,executed:true}
+    ],
+    stateTrace:[{index:0,gameplayState:reset},{index:1,gameplayState:laterTick}],
+    initialScreenshot:screenshot('before'),finalScreenshot:screenshot('after')
+  }},artifactDigest,124,['restart']);
+  assert.equal(result.status,'failed');
+  assert.equal(result.gameplayContract.checks[0].reason,'GAMEPLAY_RESTART_STATE_NOT_RESET');
+});
