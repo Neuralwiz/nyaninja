@@ -285,6 +285,13 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           });
         }
         if (permit?.status === 'pending') {
+          try {
+            onEvent?.({
+              type: 'mission.approval_required', missionId, taskId: approval.taskId,
+              permitId: approval.permitId, actionDigest: approval.actionDigest,
+              toolName: approval.toolName ?? null, expiresAt: permit.expiresAt, status: 'pending'
+            });
+          } catch {}
           return {
             status: 'awaiting_approval', taskId: approval.taskId,
             permitId: approval.permitId, actionDigest: approval.actionDigest,
