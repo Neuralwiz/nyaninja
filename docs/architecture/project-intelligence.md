@@ -1,0 +1,44 @@
+# Evidence-driven project intelligence
+
+NyaNinja must not assume that an unfamiliar repository uses a particular language, framework, package manager, directory layout, or build command. The Operator owns the reasoning; project intelligence supplies a deterministic, content-bound map of what the repository actually declares.
+
+## Contract
+
+`inspectProjectIntelligence` is a read-only discovery operation over the current workspace inventory. It:
+
+- binds the result to a SHA-256 digest of every accepted path, size, and content digest;
+- reads only bounded, non-sensitive metadata files and verifies every read against the inventory digest;
+- discovers structured manifests, dependency declarations, task targets, CI commands, documentation commands, and file-extension distribution;
+- reports the exact source path and discovery confidence for every command;
+- returns `unknown`, `partial`, or `incomplete` instead of inventing a profile when evidence is absent, truncated, or inconsistent;
+- never executes discovered commands and never treats their presence as authorization.
+
+Metadata reads are paginated because the existing workspace read contract is bounded per request. A profile is deterministic for the same ordered content inventory; input ordering does not affect its digest.
+
+## Open-world behavior
+
+This is not a closed list of supported stacks. Known structured formats are parsed as evidence sources, while all other project files remain visible through the inventory and extension profile for deeper Operator inspection. Dependency names are reported as observed data rather than mapped through a hard-coded framework catalog. New manifest readers can be added as parsers without changing the Operator, repair loop, or execution policy.
+
+Unknown formats remain unknown. The agent may inspect additional files, CI, repository history, and runtime behavior before proposing a strategy. It must not infer that a command exists merely because a language or framework is suspected.
+
+## Execution boundary
+
+Every discovered command is untrusted repository data. Before execution, the Operator must:
+
+1. identify the command's exact source and applicable working directory;
+2. inspect the command and relevant scripts it invokes;
+3. resolve required dependencies and whether network access is necessary;
+4. select a sandbox/runtime whose isolation properties are independently probed;
+5. run baseline commands before edits and bind results to the source snapshot and runtime identity;
+6. keep secrets and privileged credentials outside the candidate process;
+7. record exit status, timeout, output digest, environment identity, and whether the result is complete.
+
+A command declaration is not proof that the command works. A green exit code alone is not proof that a repair is correct. Missing evidence remains `not_run`.
+
+## Current boundary and next architectural work
+
+This first vertical slice is integrated as the `workspace_analyze_project` Operator tool. It makes the existing user-project workspace self-describing without introducing a second project registry or mission engine.
+
+It does **not** yet turn the current NyaNinja project workspace into a general Git hosting integration. The current Durable Object workspace still has bounded file/blob/snapshot quotas, and the repair sandbox still has fixed staging and candidate execution paths. General repository support therefore requires a content-addressed Git snapshot provider, object-storage-backed source artifacts, dynamic runtime/adapter conformance, and isolated baseline execution before broad claims of arbitrary-repository repair are justified.
+
+The next steps should replace storage and runtime assumptions behind existing interfaces, not increase limits blindly or create a parallel workspace system.
