@@ -18,6 +18,17 @@ test('project access credentials fail closed when malformed',()=>{
  assert.equal(store.authorize({projectId,projectKey:'bad'}).authorized,false);
  assert.throws(()=>projectAccessCookieHeader(projectId,'bad'),/PROJECT_ACCESS_CREDENTIAL_INVALID/);
 });
+test('sandbox preview capability is short-lived, project-scoped and does not expose the owner key', () => {
+ const store=createProjectOwnerAccessStore({storage:memoryStorage()});
+ const issued=store.issuePreviewCapability({projectId,projectKey:ownerKey,now:1000,ttlMs:60_000});
+ assert.match(issued.token,/^[A-Za-z0-9_-]{43}$/);
+ assert.equal(issued.expiresAt,61_000);
+ assert.equal(store.authorizePreviewCapability({projectId,token:issued.token,now:2000}).authorized,true);
+ assert.equal(store.authorizePreviewCapability({projectId,token:issued.token,now:61_000}).authorized,false);
+ assert.equal(store.authorizePreviewCapability({projectId:'d'.repeat(32),token:issued.token,now:2000}).authorized,false);
+ assert.throws(()=>store.issuePreviewCapability({projectId,projectKey:otherKey,now:1000}),/PROJECT_ACCESS_DENIED/);
+});
+
 test('preview cookie is scoped to the exact project and parsed without accepting duplicates',()=>{
  const cookie=projectAccessCookieHeader(projectId,ownerKey);
  assert.ok(cookie.includes('HttpOnly'));
