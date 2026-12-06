@@ -176,10 +176,11 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
     a.source.localeCompare(b.source) || a.id.localeCompare(b.id) || a.command.localeCompare(b.command));
   const evidenceProfile = evidence.sort((a, b) =>
     a.path.localeCompare(b.path) || a.kind.localeCompare(b.kind) || a.detail.localeCompare(b.detail));
+  const inventoryManifestSha256 = sha256(JSON.stringify(inventory.map(({ path, size, sha256: digest }) => ({ path, size, sha256: digest }))));
   const body = {
     schema: SCHEMA,
-    status: evidence.some(item => item.confidence === 'blocking') ? 'incomplete' : truncated ? 'partial' : 'inspected',
-    inventory: { filesSeen: files.length, filesAccepted: inventory.length, metadataFilesInspected: inspectedFiles,
+    status: evidence.some(item => item.confidence === 'blocking') ? 'incomplete' : truncated ? 'partial' : manifests.size || commandProfile.length ? 'inspected' : 'unknown',
+    inventory: { filesSeen: files.length, filesAccepted: inventory.length, manifestSha256: inventoryManifestSha256, metadataFilesInspected: inspectedFiles,
       metadataBytesInspected: inspectedBytes, truncated },
     manifests: [...manifests.values()].sort((a, b) => a.path.localeCompare(b.path)),
     dependencies: [...dependencies.values()].sort((a, b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source)),
