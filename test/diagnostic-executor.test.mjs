@@ -38,6 +38,8 @@ test('registered baseline diagnostic executes only through the pinned evaluator 
   assert.equal(result.identity.workspaceRevision, 9);
   assert.match(result.evidenceSha256, /^[a-f0-9]{64}$/);
   assert.equal(result.observation.source, 'trusted_repair_diagnostic');
+  assert.equal(result.observation.status, 'unknown');
+  assert.equal(result.observation.executionStatus, 'completed');
 });
 
 test('runtime diagnostics require a pinned deadline-enforcing adapter and exact identity echo', async () => {
@@ -63,6 +65,7 @@ test('runtime diagnostics require a pinned deadline-enforcing adapter and exact 
   assert.equal(result.status, 'completed');
   assert.equal(result.outcome, 'supports_hypothesis');
   assert.equal(result.executionSource, 'pinned_runtime_diagnostic_adapter');
+  assert.equal(result.observation.status, 'unknown');
   const unpinned = await executeRepairDiagnostic({
     ...args,
     executor: { diagnose: args.executor.diagnose }
