@@ -153,6 +153,35 @@ test('approval-required tasks are held before a lease or execution is created', 
 });
 
 
+test('tool-level owner approval pauses a task even when the compiled profile did not require approval', async () => {
+  const compiled = plan([task('protected')]);
+  const store = createMemoryMissionTaskStore();
+  let executions = 0;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store,
+    authorizeTask: async () => ({ allowed: false, approved: false, reason: 'OWNER_APPROVAL_REQUIRED' }),
+    executeTask: async () => { executions++; return {}; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'awaiting_approval');
+  assert.equal(result.reason, 'OWNER_APPROVAL_REQUIRED');
+  assert.equal(executions, 0);
+  assert.deepEqual(result.taskStates, {});
+});
+
+test('a policy denial is not misreported as an approval request for a protected task', async () => {
+  const approvedProfiles = [{ id: 'code', version: '1', permissions: ['workspace.write'], maxRisk: 'write', approvalRequired: true }];
+  const compiled = compileMissionPlan({ plan: { schema: 'nyaninja/mission-plan/v1', missionId: 'm1', projectId: 'p1', maxParallelism: 1, tasks: [task('protected')] }, capabilityProfiles: approvedProfiles });
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(),
+    authorizeTask: async () => ({ allowed: false, reason: 'CAPABILITY_NOT_GRANTED' }),
+    executeTask: async () => ({ ok: true }),
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'CAPABILITY_NOT_GRANTED');
+});
+
 test('project coordinator remote adapter forwards durable task operations without creating another store', async () => {
   const calls = [];
   const coordinator = {
