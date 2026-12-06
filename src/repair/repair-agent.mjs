@@ -60,6 +60,7 @@ function summarizeBaselineDiagnostic(evaluation, evaluatorSha256, baselineDigest
           reason: typeof reason === 'string' ? reason.slice(0, 160) : null
         };
       }),
+      candidateTimedOut: sandbox.candidateTimedOut === true,
       boundaryProbe: sandbox.boundaryProbe ? {
         hostHidden: sandbox.boundaryProbe.hostHidden === true,
         workspaceReadOnly: sandbox.boundaryProbe.workspaceReadOnly === true,
