@@ -295,7 +295,8 @@ function completeRunProgress(meta){
  const last=state==="failed"||state==="warning"?"verify":"finish";
  setRunProgressStep(last,state);
  $("#runEstimate").textContent=state==="done"?"Avslutat":state==="failed"?"Avslutat · fel":"Avslutat · ej verifierat";
- $("#runProgressTitle").textContent=outcome==="failed"?(runProgressMode==="game"?"Spelet misslyckades":"Bygget misslyckades")
+ $("#runProgressTitle").textContent=meta?.projectOutcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"?"Bygget är klart · förhandsvisningen behöver åtgärdas"
+  :outcome==="failed"?(runProgressMode==="game"?"Spelet misslyckades":"Bygget misslyckades")
   :outcome==="passed"?(runProgressMode==="game"?"Spelet är byggt och speltestat":"Bygget är klart och testat")
   :outcome==="incomplete"||outcome==="not_run"?"Arbetet avslutades · verifiering saknas"
   :meta?.status==="cancelled"?"Körningen avbröts"
@@ -833,16 +834,18 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:defaultCommandPlaceholder;
  const outcome=meta.projectOutcome||null;
  const outcomeFailed=outcome?.status==="failed";
+ const outcomePreviewFailed=outcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED";
  const outcomeIncomplete=["incomplete","not_run"].includes(outcome?.status);
  const terminalTone=outcomeFailed||meta.status==="failed"||meta.status==="blocked"||meta.status==="cancelled"?"error"
   :outcomeIncomplete||meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning"
   :meta.status==="completed"?"success":"error";
- const operatorLabel=outcomeFailed?"BYGGET MISSLYCKADES":outcomeIncomplete?"INTE VERIFIERAT"
+ const operatorLabel=outcomeFailed?"BYGGET MISSLYCKADES":outcomePreviewFailed?"BYGGET KLART · FÖRHANDSVISNING FELAR":outcomeIncomplete?"INTE VERIFIERAT"
   :meta.status==="cancelled"?"AVBRUTET":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE"
   :meta.status==="completed_with_caveat"?"KLART MED FÖRBEHÅLL":meta.status==="completed"?"KLAR":"MISSLYCKADES";
  setOperatorState(operatorLabel,terminalTone);
  assistant._status.dataset.tone=terminalTone;
- assistant._status.textContent=outcomeFailed?"MISSLYCKADES · BYGGET ELLER LEVERANSEN FELADE"
+ assistant._status.textContent=outcomeFailed?"MISSLYCKADES · BYGGET ELLER ASSET-LEVERANSEN FELADE"
+  :outcomePreviewFailed?"BYGGET GODKÄNT · FÖRHANDSVISNINGEN KUNDE INTE LADDAS"
   :outcomeIncomplete?"INTE VERIFIERAT · FÖRHANDSVISNINGEN ÄR INGET TESTBEVIS"
   :recovered&&meta.status==="completed"?"KLART · HÄMTAT EFTER AVBROTT"
   :recovered&&meta.status==="completed_with_caveat"?"KLART MED FÖRBEHÅLL · HÄMTAT EFTER AVBROTT"
@@ -858,7 +861,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  }
  renderSourcesRead(assistant,body,meta);
  renderSourceCheck(assistant,meta.sourceCheck);
- if(outcome?.status==="passed"&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
+ if((outcome?.status==="passed"||outcomePreviewFailed)&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  else if(!outcome&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJEKTFILER + JOURNAL · BESTÄNDIG LAGRING":"SESSIONMINNE · INTE BESTÄNDIGT";assistant.append(persistence);}
  if(assistant._activityFeed){
