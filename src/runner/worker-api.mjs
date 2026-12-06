@@ -1753,7 +1753,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
     emit({ type: 'repair.agent_started', evaluatorId: evaluator.id, evaluatorSha256: evaluator.sha256,
       verification: evaluator.verification, testFileCount: evaluator.testFiles.length,
-      workspaceRevision: snapshot.revision, inspectPaths });
+      workspaceRevision: snapshot.revision, artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null, inspectPaths });
     try {
       const executor = createCloudflareRepairExecutor({
         sandbox, evaluatorId: evaluator.id, evaluatorSha256: evaluator.sha256,
@@ -1791,6 +1791,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           payload: {
             attemptId, status: result.status, reviewStatus, capsuleSha256: result.capsule.capsuleSha256,
             baselineSha256: result.capsule.baseline?.sourceSha256 ?? null,
+            failedArtifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null,
+            failureEvidence: repairContext?.failureEvidence ?? null,
             workspaceRevision: snapshot.revision, workspaceCurrent,
             evaluatorId: evaluator.id, evaluatorSha256: evaluator.sha256,
             verification: evaluator.verification, selectedCandidateId: result.selectedCandidateId ?? null,
@@ -2378,7 +2380,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               repairAgent = { status:'not_run', reason:'GAMEPLAY_REPAIR_SNAPSHOT_STALE', reviewStatus:'not_available' };
             } else {
               const rawRepairContext = createBuildRepairContext({
-                buildResult: { status:'commands_passed', workspaceIntegrityStatus:activeGameArtifact.workspaceIntegrityStatus, workspaceRevision:snapshot.revision },
+                buildResult: { status:'commands_passed', workspaceIntegrityStatus:activeGameArtifact.workspaceIntegrityStatus, workspaceRevision:snapshot.revision, artifactDigest:activeGameArtifact.artifactDigest },
                 workspaceFiles:snapshot.files, gameplayEvidence:observation,
                 goal:'Repair the exact gameplay contract failures from the signed build artifact.'
               });
