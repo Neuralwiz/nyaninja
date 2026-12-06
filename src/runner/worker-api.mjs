@@ -23,6 +23,7 @@ import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
+import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
@@ -3161,14 +3162,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'game_inspect_project',
-      description: 'Inspect the existing game project before changing it. Maps entry points, framework/engine signals, npm scripts, asset inventory and gameplay-system code signals using bounded reads. Evidence-based orientation only; it does not run or verify gameplay.',
-      risk: 'read', version: '1.0.0',
+      description: 'Inspect the existing game project before changing it. Maps entry points, framework/engine signals, npm scripts, asset inventory and gameplay-system code signals. Also performs bounded slot-domain discovery when reel, symbol, payout or round-engine evidence is present, mapping math/runtime/simulation sources and asset roles. Slot profiles are source declarations only, never mathematical certification. Does not execute or verify gameplay.',
+      risk: 'read', version: '1.1.0',
       capabilities: ["workspace.read"], effects: ["workspace.read"],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      execute: async () => inspectGameProject({
-        files: await projectCoordinator.listWorkspaceFiles(),
-        readFile: input => projectCoordinator.readWorkspaceFile(input)
-      })
+      execute: async () => {
+        const files = await projectCoordinator.listWorkspaceFiles();
+        const readFile = input => projectCoordinator.readWorkspaceFile(input);
+        const [game, slotDomain] = await Promise.all([
+          inspectGameProject({ files, readFile }),
+          inspectSlotProject({ files, readFile })
+        ]);
+        return { ...game, slotDomain };
+      }
     });
     registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
     registry.register({

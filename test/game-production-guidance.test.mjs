@@ -65,3 +65,21 @@ test('asset production guidance prefers cohesive asset sets and checks every par
   ]) assert.ok(guidance.includes(phrase), 'missing asset workflow guidance: ' + phrase);
   assert.ok(!guidance.includes('one image per call'), 'stale single-image-only instruction remains');
 });
+
+
+test('slot production guidance protects canonical math, deterministic replay and original art', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'SLOT DOMAIN SPECIALIZATION',
+    'canonical math engine',
+    'RTP/simulation script',
+    'same round-resolution function',
+    'Never silently change paytables',
+    'reproducible seeded simulations',
+    'A source-declared RTP is not measured RTP',
+    'independent verification',
+    'original theme and symbol language',
+    'canonical pure round resolver',
+    'Create original work'
+  ]) assert.ok(guidance.includes(phrase), 'missing slot-specialist guidance: ' + phrase);
+});
