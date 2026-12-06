@@ -1,9 +1,11 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 
 const PROJECT_ID = /^[a-f0-9]{32}$/;
 const PROJECT_KEY = /^[a-f0-9]{64}$/;
 const OWNER_KEY = 'nyaninja:project-owner:v1';
+const PREVIEW_CAPABILITY_KEY = 'nyaninja:project-preview-capability:v1';
+const PREVIEW_CAPABILITY_TTL_MS = 15 * 60 * 1000;
 
 export function projectAccessCookieName(projectId) {
   if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId)) throw new Error('PROJECT_ID_INVALID');
@@ -78,6 +80,39 @@ export function createProjectOwnerAccessStore({ storage } = {}) {
       const expected = Buffer.from(record.keySha256, 'hex');
       const authorized = expected.length === digest.length && timingSafeEqual(expected, digest);
       return { authorized, claimed: authorized && claimed, reason: authorized ? null : 'PROJECT_ACCESS_DENIED' };
+    },
+    issuePreviewCapability({ projectId, projectKey, now = Date.now(), ttlMs = PREVIEW_CAPABILITY_TTL_MS } = {}) {
+      const owner = this.authorize({ projectId, projectKey });
+      if (!owner.authorized) throw new Error('PROJECT_ACCESS_DENIED');
+      if (!Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(ttlMs) ||
+          ttlMs < 30_000 || ttlMs > PREVIEW_CAPABILITY_TTL_MS) {
+        throw new Error('PROJECT_PREVIEW_CAPABILITY_INPUT_INVALID');
+      }
+      const token = randomBytes(32).toString('base64url');
+      const tokenSha256 = createHash('sha256').update('nyaninja:project-preview:v1:' + projectId + ':' + token).digest('hex');
+      const expiresAt = now + ttlMs;
+      storage.transactionSync(() => storage.kv.put(PREVIEW_CAPABILITY_KEY, {
+        schema: 'nyaninja/project-preview-capability/v1', projectId, tokenSha256, expiresAt
+      }));
+      return { token, expiresAt };
+    },
+    authorizePreviewCapability({ projectId, token, now = Date.now() } = {}) {
+      if (typeof projectId !== 'string' || !PROJECT_ID.test(projectId) ||
+          typeof token !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(token) ||
+          !Number.isSafeInteger(now) || now < 0) {
+        return { authorized: false, reason: 'PROJECT_PREVIEW_CAPABILITY_INVALID' };
+      }
+      const record = storage.kv.get(PREVIEW_CAPABILITY_KEY);
+      if (!record || record.schema !== 'nyaninja/project-preview-capability/v1' ||
+          record.projectId !== projectId || !Number.isSafeInteger(record.expiresAt) ||
+          record.expiresAt <= now || typeof record.tokenSha256 !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(record.tokenSha256)) {
+        return { authorized: false, reason: 'PROJECT_PREVIEW_CAPABILITY_EXPIRED_OR_UNKNOWN' };
+      }
+      const digest = createHash('sha256').update('nyaninja:project-preview:v1:' + projectId + ':' + token).digest();
+      const expected = Buffer.from(record.tokenSha256, 'hex');
+      const authorized = expected.length === digest.length && timingSafeEqual(expected, digest);
+      return { authorized, reason: authorized ? null : 'PROJECT_PREVIEW_CAPABILITY_DENIED', expiresAt: record.expiresAt };
     }
   });
 }
