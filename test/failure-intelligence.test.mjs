@@ -63,7 +63,7 @@ test('holdout regression produces an unconfirmed hypothesis and a falsifiable re
   assert.equal(result.nextExperiment.kind, 'holdout_failure_reproduction');
   assert.equal(result.experimentPlan.status, 'selected');
   assert.equal(result.experimentPlan.selected.executionStatus, 'planned_not_run');
-  assert.equal(result.experimentPlan.selected.executionReason, 'NO_TRUSTED_DIAGNOSTIC_EXECUTOR');
+  assert.equal(result.experimentPlan.selected.executionReason, 'AWAITING_TRUSTED_EXECUTOR_DISPATCH');
   assert.match(result.nextExperiment.expectedIfTrue, /baseline passes/);
 });
 
@@ -219,4 +219,46 @@ test('causal evidence graph traces observations through signals to hypotheses wi
   assert.ok(graph.edges.some(edge => edge.relation === 'supports' &&
     edge.to === 'hypothesis:candidate_breaks_hidden_scenario'));
   assert.equal(first.rootCause, 'unknown');
+});
+
+
+test('trusted diagnostic outcomes update only the targeted hypothesis and remain non-causal', () => {
+  const identity = {
+    artifactDigest: 'c'.repeat(64),
+    sourceCommitSha: 'd'.repeat(40),
+    workspaceRevision: 7
+  };
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      patchSha256: patchA,
+      evaluation: {
+        status: 'failed',
+        sandbox: { holdoutPassed: 1, holdoutTotal: 2, holdoutFailures: [{ caseId: 'edge-case' }] }
+      }
+    }],
+    identity,
+    diagnosticResults: [{
+      status: 'completed',
+      executionStatus: 'completed',
+      kind: 'holdout_failure_reproduction',
+      hypothesisId: 'candidate_breaks_hidden_scenario',
+      outcome: 'supports_hypothesis',
+      evidenceSha256: patchB,
+      observation: {
+        source: 'trusted_repair_diagnostic',
+        status: 'passed',
+        code: 'DIAGNOSTIC_SUPPORTS_HYPOTHESIS',
+        artifactDigest: identity.artifactDigest,
+        sourceCommitSha: identity.sourceCommitSha,
+        workspaceRevision: identity.workspaceRevision
+      }
+    }]
+  });
+  const hypothesis = result.hypotheses.find(item => item.id === 'candidate_breaks_hidden_scenario');
+  assert.equal(hypothesis.status, 'supported_by_trusted_diagnostic');
+  assert.equal(hypothesis.diagnosticExecution.evidenceSha256, patchB);
+  assert.equal(result.evidenceGraph.counts.current, 1);
+  assert.equal(result.diagnosticResults[0].outcome, 'supports_hypothesis');
+  assert.equal(result.rootCause, 'unknown');
 });
