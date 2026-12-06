@@ -509,6 +509,7 @@ export async function runRepairAgent({
     }
 
     let failureIntelligence = null;
+    let failureIntelligenceInput = null;
     let diagnosticExecution = { status: 'not_run', reason: selected ? 'CANDIDATE_SELECTED' : 'NO_DIAGNOSTIC_PLAN' };
     if (!selected) {
       const identity = {
@@ -553,12 +554,18 @@ export async function runRepairAgent({
           evidenceSha256: diagnosticExecution.evidenceSha256 ?? null
         });
       }
-      failureIntelligence = analyzeRepairFailure({
-        ...failureInput,
+      failureIntelligenceInput = {
+        status: failureInput.status,
+        repairEvidence: failureInput.repairEvidence,
+        identity,
         attemptedExperimentKinds: [
           ...failureInput.attemptedExperimentKinds,
           ...(diagnosticExecution.status !== 'not_run' && diagnosticExecution.kind ? [diagnosticExecution.kind] : [])
-        ],
+        ]
+      };
+      failureIntelligence = analyzeRepairFailure({
+        ...failureInput,
+        ...failureIntelligenceInput,
         diagnosticResults: diagnosticExecution.status === 'completed' || diagnosticExecution.status === 'inconclusive'
           ? [diagnosticExecution] : []
       });
@@ -604,6 +611,7 @@ export async function runRepairAgent({
           sandbox: baselineDiagnostic.sandbox
         } : { status: 'not_run' },
         diagnosticExecution,
+        failureIntelligenceInput,
         failureIntelligence
       },
       decision: {
