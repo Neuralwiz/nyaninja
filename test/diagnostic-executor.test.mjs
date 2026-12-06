@@ -110,3 +110,14 @@ test('unknown operations, untrusted plans, and missing baseline fail closed', as
   assert.equal(missing.status, 'not_run');
   assert.equal(missing.reason, 'TRUSTED_DIAGNOSTIC_BASELINE_INVALID');
 });
+
+
+test('prototype names cannot escape the diagnostic operation allowlist', async () => {
+  const result = await executeRepairDiagnostic({
+    plan: plan('__proto__'),
+    executor: { supportsBoundedDiagnostics: true, evaluate: async () => { throw new Error('must not run'); } },
+    evaluator, baselineFiles: files, baselineDigest: sha('baseline')
+  });
+  assert.equal(result.status, 'not_run');
+  assert.equal(result.reason, 'DIAGNOSTIC_PLAN_NOT_ALLOWLISTED');
+});
