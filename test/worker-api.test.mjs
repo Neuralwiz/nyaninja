@@ -1706,6 +1706,9 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
   assert.equal(inspected.artifactDigest, digest);
   assert.equal(inspected.screenshotCaptured, true);
   assert.equal(inspected.responsiveStatus, 'no_overflow_observed');
+  assert.deepEqual(inspected.responsiveCoverage, {
+    status: 'unavailable', discoveredBreakpointCount: 0, testedWidthCount: 0, inaccessibleStylesheets: null
+  });
   assert.equal(inspected.accessibilityStatus, 'no_obvious_issues');
   assert.equal(inspected.viewportAudits.length, 3);
   const adaptive = summarizeBuildArtifactBrowserRun({
@@ -1733,6 +1736,25 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
   assert.deepEqual(adaptive.responsiveProbe.testedWidths, [390, 479, 481, 768, 1023, 1025, 1440]);
   assert.equal(adaptive.responsiveProbe.inaccessibleStylesheets, 1);
   assert.equal(adaptive.responsiveStatus, 'no_overflow_observed');
+  assert.deepEqual(adaptive.responsiveCoverage, {
+    status: 'partial', discoveredBreakpointCount: 4, testedWidthCount: 7, inaccessibleStylesheets: 1
+  });
+  const uncertain = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: {
+        readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [],
+        viewportAudits: [
+          { profile: 'mobile', horizontalOverflow: false },
+          { profile: 'tablet', horizontalOverflow: null },
+          { profile: 'desktop', horizontalOverflow: false }
+        ]
+      },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+    }
+  }, digest, 125);
+  assert.equal(uncertain.responsiveStatus, 'inconclusive');
   const emitted = buildArtifactStreamEvents({
     type: 'build.browser_completed',
     status: adaptive.status,
