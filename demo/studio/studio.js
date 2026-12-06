@@ -97,6 +97,32 @@ async function autoInspectPreview(image,revision,runtimeError=null){
 }
 const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
+/** Every game is its own project: own workspace, assets, budget and history. The list lives only in this browser. */
+const PROJECTS_KEY="nyaninja.projects.v1";
+function knownProjects(){
+ let list=[];try{list=JSON.parse(localStorage.getItem(PROJECTS_KEY)||"[]");}catch{list=[];}
+ list=Array.isArray(list)?list.filter(item=>item&&/^[a-f0-9]{32}$/.test(item.id)):[];
+ if(!list.some(item=>item.id===projectId))list.unshift({id:projectId,title:"",createdAt:Date.now()});
+ return list.slice(0,24);
+}
+function saveProjects(list){try{localStorage.setItem(PROJECTS_KEY,JSON.stringify(list.slice(0,24)));}catch{}}
+saveProjects(knownProjects());
+function nameCurrentProject(message){
+ const list=knownProjects(),current=list.find(item=>item.id===projectId);
+ if(!current||current.title)return;
+ current.title=String(message||"").replace(/\s+/g," ").trim().slice(0,60);saveProjects(list);
+}
+function switchProject(id,{autoplay=null}={}){
+ if(!/^[a-f0-9]{32}$/.test(id))return;
+ try{localStorage.setItem("nyaninja.project.v1",id);if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));}catch{}
+ location.reload();
+}
+function startNewProject(){
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+ const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
+ const list=knownProjects();list.unshift({id,title:"",createdAt:Date.now()});saveProjects(list);
+ switchProject(id);
+}
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
 let activeMissionId=(()=>{try{
@@ -491,6 +517,55 @@ function renderAgentScreenshot(assistant,payload){
  // Evidence lives with the steps; the conversation itself stays readable.
  (assistant?._turn?.panel||assistant).append(figure);
 }
+const LEDGER_STATUS={proven:{icon:"✓",word:"Bevisad"},failed:{icon:"✕",word:"Fungerar inte"},not_implemented:{icon:"–",word:"Saknas"},not_run:{icon:"○",word:"Inte testad"}};
+const LEDGER_FRAME_TEXT={start:"Start",move:"Rörelse",chase:"Fiender jagar","attack-1":"Attack","attack-2":"Träff","attack-3":"Attack",kill:"Besegrad",pickup:"Loot",inventory:"Inventarie",equip:"Utrustning",area:"Nytt område",boss:"Boss",pause:"Paus",death:"Död",restart:"Omstart","contact-sheet":"All grafik"};
+/** The autonomous playtester's claim ledger: a checklist with the frames it actually saw. Only proven rows are claimed. */
+function renderClaimLedger(assistant,payload){
+ const ledger=payload?.ledger;if(!ledger||!Array.isArray(ledger.claims))return;
+ const host=assistant;host.querySelector(".claim-ledger")?.remove();
+ const card=document.createElement("section");card.className="claim-ledger";card.dataset.verdict=String(ledger.verdict||"not_run");
+ const summary=ledger.summary||{},total=summary.total??ledger.claims.length,proven=summary.proven??ledger.claims.filter(row=>row.status==="proven").length;
+ const head=document.createElement("header");
+ const title=document.createElement("strong");title.textContent="Speltestarens protokoll";
+ const count=document.createElement("span");count.className="claim-ledger-count";count.textContent=proven+" av "+total+" funktioner bevisade";
+ const bar=document.createElement("i");bar.className="claim-ledger-bar";bar.style.setProperty("--p",total?Math.round(100*proven/total)+"%":"0%");
+ head.append(title,count,bar);
+ const note=document.createElement("p");note.className="claim-ledger-note";
+ note.textContent="NyaNinja spelade bygget själv med riktiga tangent- och musklick. Bara det som är bevisat räknas som klart.";
+ const frames=new Map((Array.isArray(payload.frames)?payload.frames:[]).filter(frame=>["image/jpeg","image/png","image/webp"].includes(frame?.mediaType)&&typeof frame.data==="string"&&frame.data.length<1_500_000&&/^[A-Za-z0-9+/]*={0,2}$/.test(frame.data)).map(frame=>[String(frame.label),"data:"+frame.mediaType+";base64,"+frame.data]));
+ const list=document.createElement("ul");list.className="claim-ledger-list";
+ const provenList=document.createElement("ul");provenList.className="claim-ledger-list";
+ const order={failed:0,not_implemented:1,not_run:2,proven:3};
+ for(const row of [...ledger.claims].sort((a,b)=>(order[a.status]??4)-(order[b.status]??4))){
+  const meta=LEDGER_STATUS[row.status]||LEDGER_STATUS.not_run;
+  const li=document.createElement("li");li.dataset.status=row.status;
+  const icon=document.createElement("span");icon.className="claim-icon";icon.textContent=meta.icon;icon.setAttribute("aria-label",meta.word);
+  const text=document.createElement("span");text.className="claim-text";text.textContent=String(row.label||row.id).slice(0,120);
+  const why=document.createElement("small");why.textContent=row.status==="proven"?(row.method==="arranged_input"?"bevisad med testuppställning":"bevisad"):(row.reasonText||meta.word.toLowerCase());
+  text.append(why);li.append(icon,text);
+  const frameLabel=(row.frames||[]).find(label=>frames.has(label));
+  if(frameLabel){const thumb=document.createElement("img");thumb.className="claim-thumb";thumb.alt=LEDGER_FRAME_TEXT[frameLabel]||frameLabel;thumb.loading="lazy";thumb.src=frames.get(frameLabel);thumb.addEventListener("click",()=>openLedgerFrame(thumb.src,thumb.alt));li.append(thumb);}
+  (row.status==="proven"&&ledger.claims.length>8?provenList:list).append(li);
+ }
+ card.append(head,note,list);
+ if(provenList.childElementCount){
+  const fold=document.createElement("details");fold.className="claim-ledger-fold";
+  const label=document.createElement("summary");label.textContent="Visa "+provenList.childElementCount+" bevisade funktioner";
+  fold.append(label,provenList);card.append(fold);
+ }
+ if(frames.size){
+  const strip=document.createElement("div");strip.className="claim-ledger-strip";
+  for(const [label,src] of frames){const fig=document.createElement("figure");const img=document.createElement("img");img.src=src;img.alt=LEDGER_FRAME_TEXT[label]||label;img.loading="lazy";img.addEventListener("click",()=>openLedgerFrame(src,img.alt));const cap=document.createElement("figcaption");cap.textContent=LEDGER_FRAME_TEXT[label]||label;fig.append(img,cap);strip.append(fig);}
+  card.append(strip);
+ }
+ const anchor=host.querySelector(".message-body");if(anchor)anchor.before(card);else host.append(card);
+}
+function openLedgerFrame(src,alt){
+ const shade=document.createElement("button");shade.type="button";shade.className="ledger-lightbox";shade.setAttribute("aria-label","Stäng bilden");
+ const img=document.createElement("img");img.src=src;img.alt=alt||"Bild från speltestet";shade.append(img);
+ const close=()=>{shade.remove();document.removeEventListener("keydown",onKey);};const onKey=e=>{if(e.key==="Escape")close();};
+ shade.addEventListener("click",close);document.addEventListener("keydown",onKey);document.body.append(shade);
+}
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
 function turnStreamHandlers(assistant,body,onDone){
  return {
@@ -502,6 +577,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onReset:()=>setPlainBody(body,""),
   onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
+  onLedger:payload=>{renderClaimLedger(assistant,payload);followChat();},
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
   onDone
  };
@@ -666,7 +742,7 @@ function chatHttpFailureCopy(code){
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput}){
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}const code=detail.error||"CHAT_REQUEST_FAILED";throw new Error(detail.message||chatHttpFailureCopy(code));}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -695,6 +771,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   else if(event==="handoff")onHandoff?.(payload);
   else if(event==="handoff_released")onHandoff?.({...payload,released:true});
   else if(event==="screenshot")onScreenshot?.(payload);
+  else if(event==="ledger")onLedger?.(payload);
   else if(event==="terminal_output")onTerminalOutput?.(payload);
   else if(event==="done"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
@@ -1063,9 +1140,9 @@ function renderGameLibrary(){
  for(const game of gameLibraryItems){
   const button=document.createElement("button");button.type="button";button.className="mission-entry game-entry";
   const copy=document.createElement("span");copy.className="game-entry-copy";
-  const title=document.createElement("strong");title.className="game-entry-title";title.textContent=game.title||"Namnlöst spel";
+  const title=document.createElement("strong");title.className="game-entry-title";title.textContent=game.title&&game.title!=="index.html"?game.title:(game.projectTitle||"Namnlöst spel");
   const meta=document.createElement("span");meta.className="game-entry-meta";
-  meta.textContent="REVISION "+game.revision+" · "+game.fileCount+" FILER · "+(game.updatedAt?new Date(game.updatedAt).toLocaleDateString("sv-SE"):"SPARAT PROJEKT");
+  meta.textContent=(game.current?"DETTA PROJEKT · ":"")+"VERSION "+game.revision+" · "+game.fileCount+" FILER · "+(game.updatedAt?new Date(game.updatedAt).toLocaleDateString("sv-SE"):"SPARAT");
   copy.append(title,meta);
   const launch=document.createElement("span");launch.className="game-entry-launch";launch.textContent="STARTA ↗";
   button.append(copy,launch);button.addEventListener("click",()=>startSavedGame(game));list.append(button);
@@ -1075,15 +1152,21 @@ async function loadGameLibrary(){
  if(gameLibraryLoading)return;
  gameLibraryLoading=true;$("#gameLibraryStatus").textContent="LETAR EFTER STARTBARA SPEL…";
  try{
-  const path="/v1/projects/"+encodeURIComponent(projectId)+"/games";
-  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
-  if(!response.ok)throw new Error("GAME_LIBRARY_REQUEST_FAILED");
-  const payload=await response.json();
-  if(payload?.ok!==true||!Array.isArray(payload.games))throw new Error("GAME_LIBRARY_RESPONSE_INVALID");
-  gameLibraryItems=payload.games.filter(game=>game&&game.launchable===true&&Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html");
+  const projects=knownProjects().map(item=>{let key=null;try{key=localStorage.getItem("nyaninja.project-key.v1:"+item.id);}catch{}return {...item,key:item.id===projectId?projectAccessKey:key};}).filter(item=>item.key&&/^[a-f0-9]{64}$/.test(item.key));
+  const results=await Promise.all(projects.map(async item=>{
+   try{
+    const response=await fetch("/v1/projects/"+encodeURIComponent(item.id)+"/games",{headers:{accept:"application/json","x-nyaninja-project-key":item.key},credentials:"same-origin",cache:"no-store"});
+    if(!response.ok)return item.id===projectId?Promise.reject(new Error("GAME_LIBRARY_REQUEST_FAILED")):[];
+    const payload=await response.json();
+    if(payload?.ok!==true||!Array.isArray(payload.games))return [];
+    return payload.games.filter(game=>game&&game.launchable===true&&Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html")
+     .map(game=>({...game,projectId:item.id,projectTitle:item.title||"",current:item.id===projectId}));
+   }catch(error){if(item.id===projectId)throw error;return [];}
+  }));
+  gameLibraryItems=results.flat().sort((a,b)=>(b.current-a.current)||String(b.updatedAt||"").localeCompare(String(a.updatedAt||"")));
   $("#gameLibraryStatus").textContent=gameLibraryItems.length
-   ?gameLibraryItems.length+" STARTBART SPEL · AKTUELL PROJEKTVERSION"
-   :"INGA STARTBARA SPEL I ARBETSYTAN";
+   ?gameLibraryItems.length+(gameLibraryItems.length===1?" SPEL":" SPEL")+" · "+projects.length+(projects.length===1?" PROJEKT":" PROJEKT")
+   :"INGA STARTBARA SPEL ÄNNU";
   renderGameLibrary();
  }catch{
   gameLibraryItems=[];$("#gameLibraryStatus").textContent="SPELBIBLIOTEKET KUNDE INTE LÄSAS";
@@ -1102,6 +1185,7 @@ function setGameLibraryOpen(open){
 }
 function startSavedGame(game){
  if(!game||game.launchable!==true||!Number.isSafeInteger(game.revision)||game.revision<1)return;
+ if(game.projectId&&game.projectId!==projectId){switchProject(game.projectId,{autoplay:game.revision});return;}
  setGameLibraryOpen(false);setStudioMenu(false);
  if(mobileChatQuery.matches)setMobileChatExpanded(false);
  
@@ -1193,6 +1277,8 @@ $("#missionLibraryToggle").addEventListener("click",()=>setMissionLibraryOpen($(
 $("#missionLibraryClose").addEventListener("click",()=>{setMissionLibraryOpen(false);$("#studioMenuToggle").focus();});
 $("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
 $("#newMissionButton").addEventListener("click",startNewMission);
+$("#newProjectButton")?.addEventListener("click",startNewProject);
+try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay"));sessionStorage.removeItem("nyaninja.autoplay");if(Number.isSafeInteger(autoplay)&&autoplay>0)setTimeout(()=>{$("#projectPreview").classList.add("active");showProjectPreview(autoplay);},300);}catch{}
 function isRecoverableStreamFailure(error){
  const reason=String(error?.message||error||""),failureCode=String(error?.code||"");
  return error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|Failed to fetch|NetworkError|network|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason)||["AGENT_RUN_FAILED","XAI_UPSTREAM_FAILED","XAI_RATE_LIMITED","MODEL_TIMEOUT"].includes(failureCode);
@@ -1287,7 +1373,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  for(const row of document.querySelectorAll(".turn-suggestions"))row.remove();
  // A new message replaces any open approval: the old card is closed and its permit declined, never left clickable.
  supersedeOwnerApprovals("new_message",{deny:true});input.placeholder=defaultCommandPlaceholder;
- const userItem=addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
+ nameCurrentProject(message);const userItem=addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
  const clientMessageId=crypto.randomUUID();
@@ -1340,7 +1426,7 @@ function setStudioMenu(open){
 $("#studioMenuToggle").addEventListener("click",()=>setStudioMenu($("#studioRail").hidden));
 $("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
 $("#studioRail").addEventListener("click",e=>{
- const action=e.target.closest("#gameLibraryToggle,#missionLibraryToggle,#newMissionButton");
+ const action=e.target.closest("#gameLibraryToggle,#missionLibraryToggle,#newMissionButton,#newProjectButton");
  if(!action)return;
  setStudioMenu(false);
  if(action.id==="gameLibraryToggle")$("#gameLibraryClose").focus();

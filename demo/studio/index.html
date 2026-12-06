@@ -4,6 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#08090b"><title>NyaNinja Studio — Spelstudio</title>
 <link rel="stylesheet" href="./studio.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z%27 fill=%27%23d58a62%27/%3E%3Cpath d=%27M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.6 12.4Q15 11.2 12 12.2 9 11.2 6.4 12.4Z%27 fill=%27%2308090b%27/%3E%3C/svg%3E">
 
 </head>
 <body>
@@ -51,9 +52,10 @@
 <div class="studio-brand"><span class="studio-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z"/><path class="studio-brand-band" d="M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.3 13Q14.7 11.9 12 12.7 9.3 11.9 6.7 13Z"/></svg></span><span class="studio-brand-name">NyaNinja</span><span class="studio-brand-divider" aria-hidden="true"></span><span class="studio-brand-context">Studio</span></div>
 <button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Öppna projektmenyn"><span></span><span></span></button>
 <nav class="studio-rail" id="studioRail" aria-label="Projektmeny" hidden><div class="studio-rail-heading">PROJEKT</div>
+<button type="button" class="studio-menu-action" id="newProjectButton"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg></span><span>Nytt spel</span></button>
 <button type="button" class="studio-menu-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg></span><span>Mina spel</span></button>
 <button type="button" class="studio-menu-action" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5v3.8h3.8"/><path d="M12 8v4.3l2.8 1.7"/></svg></span><span>Projekthistorik</span></button>
-<button type="button" class="studio-menu-action" id="newMissionButton"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>Nytt uppdrag</span></button></nav>
+<button type="button" class="studio-menu-action" id="newMissionButton"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>Ny chatt i projektet</span></button></nav>
 <button type="button" class="studio-chat-toggle" id="studioChatToggle" aria-expanded="false" aria-controls="operator" aria-label="Öppna chatten">CHATT <span>↗</span></button>
 <div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite"><i aria-hidden="true"></i><span>REDO</span></div></header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>

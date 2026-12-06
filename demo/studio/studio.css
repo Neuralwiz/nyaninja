@@ -1364,3 +1364,33 @@ svg { display: block; }
     scroll-behavior: auto !important;
   }
 }
+
+/* Playtest claim ledger: what the autonomous playtester actually proved, with the frames it saw. */
+.claim-ledger { margin: 4px 0 12px; padding: 14px 14px 12px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--ink-2); display: grid; gap: 10px; }
+.claim-ledger header { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 6px 10px; }
+.claim-ledger header strong { color: var(--text-1); font-size: var(--fs-md, 15px); font-weight: 600; }
+.claim-ledger-count { color: var(--text-2); font-size: var(--fs-sm, 13px); font-variant-numeric: tabular-nums; }
+.claim-ledger-bar { grid-column: 1 / -1; height: 4px; border-radius: 4px; background: var(--ink-4); position: relative; overflow: hidden; }
+.claim-ledger-bar::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--p); background: #6fcf8e; border-radius: 4px; }
+.claim-ledger[data-verdict="partial"] .claim-ledger-bar::after { background: linear-gradient(90deg, #6fcf8e, var(--copper)); }
+.claim-ledger[data-verdict="unplayable"] .claim-ledger-bar::after { background: #e06c5f; }
+.claim-ledger-note { margin: 0; color: var(--text-3); font-size: var(--fs-xs, 12px); line-height: 1.45; }
+.claim-ledger-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.claim-ledger-list li { display: grid; grid-template-columns: 22px 1fr auto; align-items: center; gap: 8px; padding: 6px 4px; border-radius: 10px; }
+.claim-ledger-list li + li { border-top: 1px solid var(--line-1); }
+.claim-icon { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 700; background: var(--ink-4); color: var(--text-3); }
+li[data-status="proven"] .claim-icon { background: rgba(111, 207, 142, .16); color: #8be0a6; }
+li[data-status="failed"] .claim-icon { background: rgba(224, 108, 95, .16); color: #f08b7f; }
+li[data-status="not_implemented"] .claim-icon { background: rgba(226, 160, 124, .14); color: var(--copper); }
+.claim-text { color: var(--text-1); font-size: var(--fs-sm, 13px); line-height: 1.35; display: grid; gap: 1px; min-width: 0; }
+.claim-text small { color: var(--text-3); font-size: var(--fs-xs, 12px); }
+.claim-thumb { width: 64px; height: 40px; object-fit: cover; border-radius: 7px; border: 1px solid var(--line-2); cursor: zoom-in; }
+.claim-ledger-strip { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x mandatory; }
+.claim-ledger-strip figure { margin: 0; flex: 0 0 132px; scroll-snap-align: start; }
+.claim-ledger-strip img { width: 132px; height: 82px; object-fit: cover; border-radius: 9px; border: 1px solid var(--line-2); cursor: zoom-in; display: block; }
+.claim-ledger-strip figcaption { margin-top: 4px; color: var(--text-3); font-size: 11px; }
+.ledger-lightbox { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 24px; background: rgba(4, 4, 6, .86); border: 0; cursor: zoom-out; }
+.ledger-lightbox img { max-width: min(1100px, 100%); max-height: 100%; border-radius: 12px; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+.claim-ledger-fold summary { cursor: pointer; color: var(--text-2); font-size: var(--fs-sm); padding: 4px; list-style: none; }
+.claim-ledger-fold summary::before { content: "▸ "; color: var(--text-4); }
+.claim-ledger-fold[open] summary::before { content: "▾ "; }

@@ -434,11 +434,21 @@ export function ledgerRepairBrief(ledger) {
 }
 
 /** Compact ledger for receipts, outcomes and the studio (no image bytes). */
+function compactEvidence(evidence) {
+  if (!evidence || typeof evidence !== 'object') return null;
+  const out = {};
+  for (const [key, value] of Object.entries(evidence).slice(0, 12)) {
+    if (value === null || ['number', 'boolean'].includes(typeof value)) out[key] = value;
+    else if (typeof value === 'string') out[key] = value.slice(0, 120);
+    else out[key] = JSON.stringify(value).slice(0, 160);
+  }
+  return out;
+}
 export function compactLedger(ledger) {
   if (!ledger?.claims) return null;
   return { schema: ledger.schema, artifactDigest: ledger.artifactDigest, verdict: ledger.verdict, summary: ledger.summary, contractPresent: ledger.contractPresent,
-    claims: ledger.claims.map(row => ({ id: row.id, label: row.label, status: row.status, reason: row.reason ?? null, method: row.method ?? null,
-      evidence: row.evidence ? JSON.parse(JSON.stringify(row.evidence).slice(0, 400).replace(/[^}\]"]*$/, '') || 'null') : null,
+    claims: ledger.claims.map(row => ({ id: row.id, label: row.label, status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
+      evidence: compactEvidence(row.evidence),
       frames: (row.frames ?? []).map(frame => frame.label) })) };
 }
 
