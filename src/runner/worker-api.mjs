@@ -1370,7 +1370,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
   'workspace.asset_generation_started', 'workspace.asset_generation_completed', 'workspace.asset_generation_failed',
   'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed',
-  'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_failed', 'workspace.asset_set_completed',
+  'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
   'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
@@ -1512,6 +1512,7 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.asset_set_item_started': label = 'Skapar asset ' + String(Number.isSafeInteger(event.index) ? event.index : '?') + '/' + String(Number.isSafeInteger(event.count) ? event.count : '?') + (safeChatActivityText(event.assetId, 48) ? ' · ' + safeChatActivityText(event.assetId, 48) : ''); break;
     case 'workspace.asset_set_item_completed': label = 'Asset sparad · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'success'; break;
     case 'workspace.asset_set_item_failed': label = 'Asset misslyckades · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'error'; break;
+    case 'workspace.asset_set_item_skipped': label = 'Asset hoppades över · beroende saknas eller körningen avbröts'; tone = 'warning'; break;
     case 'workspace.asset_set_completed':
       label = 'Asset-serie klar · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
