@@ -24,7 +24,7 @@ const mutated = receipt => {
 export function latestBuildLedger(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
   for (let index = rows.length - 1; index >= 0; index--) {
-    if (isOkTool(rows[index], 'project_build') && rows[index].output?.schema === 'nyaninja/project-build-result/v1') {
+    if (isOkTool(rows[index], 'project_build') && rows[index].output?.schema === 'nyaninja/project-build-result/v1' && rows[index].output?.mode !== 'blocked') {
       return { index, build: rows[index].output, ledger: rows[index].output?.claimLedger ?? null, changedAfter: rows.slice(index + 1).some(mutated) };
     }
   }

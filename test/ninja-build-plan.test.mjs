@@ -428,3 +428,13 @@ test('standalone HTML projects are served as-is: static files become the artifac
   assert.equal(validated.status, 'captured');
   assert.equal(Buffer.from(bundle.files.find(file => file.path === 'dist/index.html').contentBase64, 'base64').toString(), '<!doctype html><title>Snake</title><link rel="stylesheet" href="style.css"><script src="game.js"></script>');
 });
+
+test('standalone HTML may load its own project scripts by relative path, never missing or remote ones', () => {
+  const html = '<!doctype html><html><head><title>Ash</title></head><body><canvas></canvas><script src="nyaninja-kit.js"></script><script src="./game.js?v=2"></script></body></html>';
+  const files = [{ path: 'index.html', content: html }, { path: 'nyaninja-kit.js', content: 'window.NyaKit={};' }, { path: 'game.js', content: 'void 0;' }];
+  assert.equal(createNinjaBuildPlan({ files }).mode, 'standalone_html');
+  for (const bad of ['<script src="missing.js"></script>', '<script src="https://cdn.example/x.js"></script>', '<script src="//cdn.example/x.js"></script>', '<script src="../secret.js"></script>']) {
+    const page = '<html><body>' + bad + '</body></html>';
+    assert.throws(() => createNinjaBuildPlan({ files: [{ path: 'index.html', content: page }, ...files.slice(1)] }), /BUILD_STANDALONE_HTML_EXTERNAL_DEPENDENCY/);
+  }
+});

@@ -88,3 +88,9 @@ test('runtime kit tool writes through the hashed workspace path and is idempoten
   assert.equal(writes.length, 1);
   assert.match(first.usage.contract, /NyaKit\.contract/);
 });
+
+test('a build refused by the attempt limit does not hide the last ledger from the answer', () => {
+  const refused = { kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', mode: 'blocked', reason: 'PROJECT_BUILD_ATTEMPT_LIMIT' } };
+  const receipts = [write('index.html'), build(ledgerFor('broken')), write('game.js'), refused];
+  assert.match(appendLedgerToAnswer('Svar.', receipts), /Speltestarens protokoll[\s\S]*filer ändrades efter sista bygget/);
+});

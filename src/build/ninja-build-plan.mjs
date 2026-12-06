@@ -13,13 +13,22 @@ const MAX_BUILD_ARTIFACT_FILE_BYTES = 2 * 1024 * 1024;
 const MAX_BUILD_ARTIFACT_TOTAL_BYTES = 8 * 1024 * 1024;
 const MAX_STANDALONE_HTML_BYTES = 256 * 1024;
 
-function validateStandaloneHtml(html) {
+// Same-project files referenced by a relative path (e.g. <script src="nyaninja-kit.js">) are part
+// of the snapshot and served from the same artifact, so they are not external. Everything else
+// (schemes, protocol-relative or root-absolute URLs, files that do not exist) still is.
+function sameProjectReference(value, existingPaths) {
+  if (!existingPaths || /^(?:[a-z][a-z0-9+.-]*:|\/|\\)/i.test(value) || value.includes('..')) return false;
+  const path = value.replace(/^\.\//, '').replace(/[?#].*$/, '');
+  return path.length > 0 && existingPaths.has(path);
+}
+function validateStandaloneHtml(html, existingPaths = null) {
   if (typeof html !== 'string' || new TextEncoder().encode(html).byteLength > MAX_STANDALONE_HTML_BYTES ||
       !/<html\b/i.test(html) || !/<body\b/i.test(html) || !/<\/html\s*>/i.test(html)) {
     fail('BUILD_STANDALONE_HTML_INVALID');
   }
-  const externalTagResource = /<(?:script|img|audio|video|source|iframe|link)\b[^>]*\b(?:src|href)\s*=\s*(["'])(?!data:|blob:|#)[^"']*\1/i;
-  if (externalTagResource.test(html) || /@import\s|url\(\s*(["']?)(?!data:|blob:|#)/i.test(html) ||
+  const tagResources = /<(?:script|img|audio|video|source|iframe|link)\b[^>]*\b(?:src|href)\s*=\s*(["'])((?!data:|blob:|#)[^"']*)\1/gi;
+  const external = [...html.matchAll(tagResources)].some(match => !sameProjectReference(match[2], existingPaths));
+  if (external || /@import\s|url\(\s*(["']?)(?!data:|blob:|#)/i.test(html) ||
       /\b(?:fetch|XMLHttpRequest|WebSocket)\s*\(/i.test(html) ||
       /\bimport\s*(?:\(|["'{*])/i.test(html)) {
     fail('BUILD_STANDALONE_HTML_EXTERNAL_DEPENDENCY');
@@ -114,7 +123,7 @@ export function createNinjaBuildPlan({ files, includeTests = true, runtimeProfil
   if (typeof rawPackage !== 'string') {
     const standaloneHtml = byPath.get('index.html');
     if (typeof standaloneHtml !== 'string') fail('BUILD_PACKAGE_MANIFEST_MISSING');
-    validateStandaloneHtml(standaloneHtml);
+    validateStandaloneHtml(standaloneHtml, new Set(byPath.keys()));
     const workspaceDigest = sha256(JSON.stringify(
       [...byPath.entries()].sort(([left], [right]) => left.localeCompare(right))
         .map(([path, content]) => ({ path, sha256: sha256(content) }))
