@@ -600,6 +600,26 @@ test('project memory is retrieved from same-project mission sources and excludes
   assert.doesNotMatch(memory.content, /Current user request|PRIVATE OTHER PROJECT|PRIVATE CROSS-PROJECT EVENT|PRIVATE TERMINAL OUTPUT|data:image/);
 });
 
+test('project memory keeps binary asset inventory visible when the text workspace is empty', () => {
+  const projectId = 'a'.repeat(32);
+  const memory = buildProjectMemoryContext({
+    projectId, currentMissionId: 'mission-current',
+    missions: [{ projectId, missionId: 'mission-prior', goal: 'Create an ash-and-ember RPG.', state: 'failed', updatedAt: '2026-12-06T20:00:00.000Z' }],
+    missionEvents: [],
+    workspaceSnapshot: { revision: 0, fileCount: 0, files: [] },
+    projectAssets: [{
+      assetId: 'hero-main', path: 'public/assets/characters/hero-main.png',
+      kind: 'character', role: 'player hero', size: 84000, sha256: 'd'.repeat(64),
+      binding: { gameObjectId: 'hero' }
+    }]
+  });
+  assert.ok(memory);
+  assert.match(memory.content, /text workspace is empty, but binary project assets already exist/);
+  assert.match(memory.content, /PROJECT ASSET public\\/assets\\/characters\\/hero-main\\.png/);
+  assert.match(memory.content, /bound to hero/);
+  assert.match(memory.content, /sha256 d{64}/);
+});
+
 test('chat activity replay is attempt-scoped and never returns raw terminal output', () => {
   const events = [{
     eventId: 'activity-event',
@@ -2386,6 +2406,22 @@ test('project outcome never reports a failed build as ready even when the tool c
   }], 'Skapa ett enkelt Snake-spel');
   assert.equal(outcome.status,'failed');
   assert.equal(outcome.gameRequired,true);
+});
+
+test('preview delivery failure is not mislabeled as a failed source build', () => {
+  const outcome = summarizeProjectOutcome([{
+    kind: 'tool', name: 'project_build', status: 'ok',
+    output: {
+      schema: 'nyaninja/project-build-result/v1',
+      status: 'commands_passed', workspaceIntegrityStatus: 'verified',
+      artifactStatus: 'captured', artifactPreview: { status: 'available' },
+      browserStatus: 'failed', assetAudit: { status: 'not_applicable' },
+      artifactManifest: { artifactDigest: 'a'.repeat(64) }
+    }
+  }], 'Skapa ett Breakout-spel');
+  assert.equal(outcome.buildStatus, 'commands_passed');
+  assert.equal(outcome.status, 'incomplete');
+  assert.equal(outcome.reason, 'PROJECT_PREVIEW_DELIVERY_FAILED');
 });
 
 test('game outcome stays incomplete until a gameplay probe passes against the exact built artifact', () => {
