@@ -540,3 +540,70 @@ test('a streaming model may outlive the idle limit while a silent one is cut at 
  assert.equal(cut.reason,'MODEL_TIMEOUT');
  assert.ok(Date.now()-startedAt<1000,'silent stream is cut by the idle limit, not the hard cap');
 });
+
+
+test('agent resumes from the last durable step checkpoint without replaying committed tools', async () => {
+ const { memoryJournalStore } = await import('../src/core/journal.mjs');
+ const checkpointRows = new Map();
+ const checkpointStore = {
+  async get({runId}) { const row=checkpointRows.get(runId); return row?structuredClone(row):null; },
+  async save({runId,expectedVersion=0,checkpoint}) {
+   const prior=checkpointRows.get(runId),version=prior?.version??0;
+   if(version!==expectedVersion)return {saved:false,reason:'AGENT_CHECKPOINT_VERSION_CONFLICT',version};
+   checkpointRows.set(runId,{version:version+1,checkpoint:structuredClone(checkpoint)});
+   return {saved:true,version:version+1};
+  },
+  async clear({runId,expectedVersion}) {
+   const prior=checkpointRows.get(runId);
+   if(!prior||(expectedVersion!==undefined&&prior.version!==expectedVersion))return {cleared:false};
+   checkpointRows.delete(runId);return {cleared:true};
+  }
+ };
+ const journal = new RunJournal({runId:'checkpoint-resume',store:memoryJournalStore()});
+ const idempotency = memoryIdempotencyStore();
+ let executions=0, firstCalls=0, secondMessages=null;
+ const registry = new ToolRegistry().register({
+  name:'read_checkpoint_data',description:'Read checkpoint test data',risk:'read',
+  execute:async()=>{executions++;return {value:'persisted output'};}
+ });
+ const firstModel = {complete:async()=>{firstCalls++;return {kind:'tool_calls',calls:[{id:'checkpoint-tool-1',name:'read_checkpoint_data',arguments:{key:'one'}}]};}};
+ const first = await runAgent({
+  runId:'checkpoint-resume',goal:'Resume from the safe checkpoint',model:firstModel,registry,
+  authorizeTool:allow,answerPolicy,journal,idempotency,checkpointStore,
+  policy:runPolicy({maxSteps:1})
+ });
+ assert.equal(first.status,'blocked');
+ assert.equal(first.reason,'STEP_BUDGET');
+ assert.equal(executions,1);
+ assert.equal(checkpointRows.get('checkpoint-resume').checkpoint.nextStep,2);
+ const secondModel = {complete:async({messages})=>{
+  secondMessages=structuredClone(messages);
+  return {kind:'final',text:'Continued from the checkpoint.'};
+ }};
+ const second = await runAgent({
+  runId:'checkpoint-resume',goal:'Resume from the safe checkpoint',model:secondModel,registry,
+  authorizeTool:allow,answerPolicy,journal,idempotency,checkpointStore,
+  policy:runPolicy({maxSteps:3})
+ });
+ assert.equal(second.status,'completed');
+ assert.equal(second.answer,'Continued from the checkpoint.');
+ assert.equal(executions,1,'committed side effects are not executed again');
+ assert.equal(firstCalls,1);
+ assert.ok(secondMessages.some(message=>message.role==='tool'&&message.toolCallId==='checkpoint-tool-1'&&/persisted output/.test(JSON.stringify(message.content))));
+ assert.equal(secondMessages.filter(message=>message.role==='user'&&message.content==='Resume from the safe checkpoint').length,1);
+});
+
+test('agent checkpoint refuses a different goal instead of restoring unrelated work', async () => {
+ const checkpointStore = {
+  async get(){return {version:1,checkpoint:{
+   schema:'nyaninja/agent-checkpoint/v1',runId:'checkpoint-mismatch',sequence:1,nextStep:2,
+   goalDigest:'0'.repeat(64),messages:[],baseMessages:[],mission:null
+  }};},
+  async save(){throw new Error('must not save');},
+  async clear(){return {cleared:false};}
+ };
+ await assert.rejects(()=>runAgent({
+  runId:'checkpoint-mismatch',goal:'A different task',model:{complete:async()=>({kind:'final',text:'no'})},
+  registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,checkpointStore
+ }),/AGENT_CHECKPOINT_CONTEXT_MISMATCH/);
+});
