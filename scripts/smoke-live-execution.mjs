@@ -55,7 +55,8 @@ async function runChat(message, turnId) {
     browserEvidenceEvent: null,
     artifactDigest: null,
     screenshots: 0,
-    screenshotBytes: 0
+    screenshotBytes: 0,
+    donePayload: null
   };
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -103,7 +104,7 @@ async function runChat(message, turnId) {
       summary.screenshots++;
       summary.screenshotBytes += Math.floor(String(payload.data ?? "").length * 3 / 4);
     }
-    if (eventName === "done") summary.done = true;
+    if (eventName === "done") { summary.done = true; summary.donePayload = payload; }
   };
 
   while (!summary.done) {
@@ -143,6 +144,24 @@ const cleanupMessage = [
   "Use terminal_exec with exactly: rm -rf src scripts dist node_modules package.json package-lock.json",
   "Wait for the result and confirm the durable workspace reports the temporary files as deleted. Do not perform any other action."
 ].join("\n");
+
+function describeChat(summary) {
+  const done = summary.donePayload ?? {};
+  return {
+    doneStatus: done.status ?? null,
+    doneErrorCode: done.errorCode ?? done.error ?? done.reason ?? null,
+    projectOutcome: done.projectOutcome?.status ?? null,
+    persistence: done.persistence ?? null,
+    runId: done.runId ?? null,
+    receiptCount: Array.isArray(done.receipts) ? done.receipts.length : null,
+    receiptTools: Array.isArray(done.receipts) ? done.receipts.map(item => [item?.name, item?.status].filter(Boolean).join(":")).slice(0, 20) : null,
+    statuses: summary.statuses.slice(-30).map(item => [item.phase, item.tone, String(item.label ?? "").slice(0, 120)].join(" | ")),
+    toolIssues: summary.toolIssues.slice(0, 5),
+    terminalCompleted: summary.terminalCompleted,
+    terminalOutputs: summary.terminalOutputs.slice(0, 3).map(item => ({ exitCode: item.exitCode ?? null, stdoutTail: String(item.stdout ?? "").slice(-400), stderrTail: String(item.stderr ?? "").slice(-400) })),
+    answerTail: String(typeof done.answer === "string" && done.answer ? done.answer : summary.text).slice(-1500)
+  };
+}
 
 let primary = null;
 let cleanup = null;
@@ -235,6 +254,9 @@ try {
     throw new Error("LIVE_E2E_TEMPORARY_WORKSPACE_CLEANUP_NOT_CONFIRMED");
   }
 } catch (error) {
+  // Explain the failure from what the live chat actually reported. Bounded and
+  // free of screenshot data; the server never sends secrets in these events.
+  if (primary) console.error("LIVE_E2E_CHAT_DIAGNOSTIC " + JSON.stringify(describeChat(primary)));
   try {
     cleanup = await runChat(cleanupMessage, "live-e2e-fallback-cleanup-" + projectId.slice(0, 12));
   } catch {}

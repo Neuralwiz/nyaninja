@@ -1,0 +1,28 @@
+name: Live production E2E
+
+# On-demand end-to-end check against the live Worker: real chat, Linux build,
+# artifact capture, Browser Run and repair sandbox. It makes paid xAI calls,
+# so it only runs when started manually (Actions tab or GitHub mobile app).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-live-e2e
+  cancel-in-progress: false
+
+jobs:
+  live-e2e:
+    name: Production chat, Linux, Browser Run and repair sandbox
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16'
+      - name: Run the live end-to-end smoke
+        run: node scripts/smoke-live-execution.mjs
