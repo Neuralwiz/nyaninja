@@ -45,6 +45,16 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
     .sort((a, b) => a.path.localeCompare(b.path));
   if (inventory.length > maxFiles) throw new Error('PROJECT_INTELLIGENCE_FILE_LIMIT');
   const evidence = [], commands = [], manifests = new Map(), dependencies = new Map();
+  const toolchains = [];
+  const lockfileKinds = new Map([
+    ['package-lock.json', 'npm'], ['npm-shrinkwrap.json', 'npm'], ['pnpm-lock.yaml', 'pnpm'],
+    ['yarn.lock', 'yarn'], ['bun.lock', 'bun'], ['bun.lockb', 'bun'], ['cargo.lock', 'cargo'],
+    ['poetry.lock', 'poetry'], ['pipfile.lock', 'pipenv'], ['uv.lock', 'uv'],
+    ['composer.lock', 'composer'], ['go.sum', 'go'], ['gradle.lockfile', 'gradle']
+  ]);
+  const lockfiles = inventory.filter(file => lockfileKinds.has(file.path.split('/').at(-1).toLowerCase()))
+    .map(file => ({ path: file.path, ecosystem: lockfileKinds.get(file.path.split('/').at(-1).toLowerCase()),
+      size: file.size, sha256: file.sha256 }));
   const extensions = new Map();
   for (const file of inventory) {
     const ext = extension(file.path);
@@ -131,6 +141,16 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
         continue;
       }
       addManifest(name === 'package.json' ? 'package-json' : 'deno-json', path, 'Structured JSON project manifest');
+      if (typeof parsed.packageManager === 'string') {
+        toolchains.push({ kind: 'package-manager', value: parsed.packageManager, source: path, confidence: 'declared' });
+      }
+      if (parsed.engines && typeof parsed.engines === 'object' && !Array.isArray(parsed.engines)) {
+        for (const [tool, version] of Object.entries(parsed.engines).sort(([a], [b]) => a.localeCompare(b))) {
+          if (typeof version === 'string' && version.length <= 120) {
+            toolchains.push({ kind: 'runtime-engine', value: tool + ' ' + version, source: path, confidence: 'declared' });
+          }
+        }
+      }
       for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
         for (const [dependency, version] of Object.entries(parsed[field] ?? {}).sort(([a], [b]) => a.localeCompare(b))) {
           dependencies.set(dependency, { name: dependency, declaredVersion: String(version), source: path, section: field });
@@ -200,6 +220,8 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
     inventory: { filesSeen: files.length, filesAccepted: inventory.length, manifestSha256: inventoryManifestSha256, metadataFilesInspected: inspectedFiles,
       metadataBytesInspected: inspectedBytes, truncated },
     manifests: [...manifests.values()].sort((a, b) => a.path.localeCompare(b.path)),
+    lockfiles: lockfiles.sort((a, b) => a.path.localeCompare(b.path)),
+    toolchains: toolchains.sort((a, b) => a.source.localeCompare(b.source) || a.kind.localeCompare(b.kind) || a.value.localeCompare(b.value)),
     dependencies: [...dependencies.values()].sort((a, b) => a.name.localeCompare(b.name) || a.source.localeCompare(b.source)),
     extensions: extensionProfile,
     commands: commandProfile,
