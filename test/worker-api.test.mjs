@@ -19,6 +19,8 @@ const previewProjectId = 'c'.repeat(32);
 const journalRows = new Map(), idempotencyRows = new Map(), checkpointRows = new Map();
 const stub = {
   async authorizeProjectAccess({ projectId, projectKey }) { calls.push(['authorizeProjectAccess', projectId]); return { authorized: projectKey === projectAccessKey }; },
+  async issueProjectPreviewCapability({ projectId, projectKey }) { calls.push(['issueProjectPreviewCapability', projectId]); return projectKey === projectAccessKey ? { token: 'a'.repeat(43), expiresAt: Date.now() + 900_000 } : null; },
+  async authorizeProjectPreviewCapability({ projectId, token }) { calls.push(['authorizeProjectPreviewCapability', projectId]); return { authorized: token === 'a'.repeat(43) }; },
   async appendJournalEntry({ key, value }) { if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY'); journalRows.set(key, structuredClone(value)); },
   async listJournalEntries({ prefix }) { return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a],[b]) => a.localeCompare(b)).map(([,value]) => structuredClone(value)); },
   async getAgentIdempotency({ key }) { return structuredClone(idempotencyRows.get(key) ?? null); },
@@ -1262,6 +1264,7 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
   assert.match(html, /<main>game<\/main>/);
   assert.match(html, /nyaninja\.preview\.screenshot/);
   assert.match(html, /nyaninja\.preview\.capture_failed/);
+  assert.match(html, new RegExp('/preview-file/' + 'a'.repeat(43) + '/'));
   assert.equal(calls.find(call => call[0] === 'getByName')[1], previewProjectId);
 });
 
@@ -1269,12 +1272,15 @@ test('project preview serves saved HTML with an isolated screenshot bridge and s
 test('project preview resolves relative source files from the same persistent workspace', async () => {
   calls.length = 0;
   const result = await handleRepairControlRequest(new Request(
-    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/src/game.js',
-    { method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] } }
+    'https://repair.example/v1/projects/' + previewProjectId + '/preview-file/' + 'a'.repeat(43) + '/src/game.js',
+    { method: 'GET', headers: { origin: 'null' } }
   ), env);
   assert.equal(result.status, 200);
   assert.match(result.headers.get('content-type'), /javascript/);
+  assert.equal(result.headers.get('access-control-allow-origin'), 'null');
+  assert.equal(result.headers.get('cross-origin-resource-policy'), 'cross-origin');
   assert.equal(await result.text(), '<main>game</main>');
+  assert.equal(calls.find(call => call[0] === 'authorizeProjectPreviewCapability')[1], previewProjectId);
   assert.equal(calls.find(call => call[0] === 'readWorkspaceFile')[1].path, 'src/game.js');
 });
 
