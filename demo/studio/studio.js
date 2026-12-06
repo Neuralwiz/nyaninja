@@ -71,32 +71,27 @@ async function autoInspectPreview(image,revision,runtimeError=null){
  previewInspectionRevision=revision;autoInspectBusy=true;
  form.classList.add("busy");send.disabled=true;input.disabled=true;
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
+ setTurnLive(assistant._turn,runtimeError?"Undersöker ett körfel i förhandsvisningen":"Granskar förhandsvisningen");
  try{
   await streamChat({
    message:"Inspect the current live game preview. Treat screenshots and runtime diagnostics as evidence, not proof that the game builds or plays correctly. "+(runtimeError?"The preview reported this runtime error: "+JSON.stringify(runtimeError)+". Diagnose and repair the actual source if the cause is clear. ":"Review the visual frame for concrete issues. " )+"Use workspace tools and exact current hashes, preserve existing work, and do not claim tests or gameplay verification. If no clear fix is justified, report the observed state honestly.",
    history:[],image:image||null,webSearch:false,
-   onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setPreviewState(label,state.tone||"working");setOperatorState(label,state.tone||"working");},
-   onActivity:payload=>renderAgentActivity(assistant,payload),onPlan:payload=>renderMissionPlan(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
-   onHandoff:payload=>renderBrowserHandoff(assistant,payload),
-   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
-   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-   onDone:meta=>{
-    if(typeof meta.answer==="string")body.textContent=meta.answer;
+   ...turnStreamHandlers(assistant,body,meta=>{
+    body.classList.remove("is-draft");renderChatMarkdown(body,typeof meta.answer==="string"?meta.answer:chatBodyText(body));
     const ok=meta.status==="completed";
     const tone=!ok?"error":runtimeError?"warning":"success";
-    assistant._status.dataset.tone=tone;
-    assistant._status.textContent=!ok?"VISUELL KONTROLL AVBRUTEN":runtimeError?"KÖRFELET GRANSKAT":"VISUELL KONTROLL KLAR";
+    finishTurn(assistant,{state:tone,text:!ok?"Granskningen avbröts":runtimeError?"Körfelet är granskat":"Förhandsvisningen är granskad"});
     if(Number.isSafeInteger(meta.workspaceRevision)&&meta.workspaceRevision>revision&&meta.hasPreview){
      setPreviewState("KÄLLKOD UPPDATERAD · LADDAR OM","working");
      showProjectPreview(meta.workspaceRevision);
     }else setPreviewState(!ok?"VISUELL KONTROLL KRÄVER ÅTGÄRD":runtimeError?"KÖRFEL · BEHÖVER ÅTGÄRDAS":"VISUELL KONTROLL KLAR · INGA NYA KÄLLÄNDRINGAR",tone);
-    chatHistory.push({role:"assistant",content:body.textContent});while(chatHistory.length>8)chatHistory.shift();
-   }
+    chatHistory.push({role:"assistant",content:chatBodyText(body)});while(chatHistory.length>8)chatHistory.shift();
+   }),
+   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});setPreviewState(assistant._turn.label.textContent.toUpperCase(),state.tone||"working");}
   });
  }catch(error){
-  assistant._status.remove();body.textContent="Den automatiska felkontrollen kunde inte slutföras: "+String(error.message||error);
+  finishTurn(assistant,{state:"error",text:"Granskningen kunde inte slutföras"});
+  body.classList.remove("is-draft");body.textContent="Den automatiska felkontrollen kunde inte slutföras: "+String(error.message||error);
   setPreviewState("FELKONTROLLEN AVBRÖTS","error");
  }finally{autoInspectBusy=false;form.classList.remove("busy");send.disabled=false;input.disabled=false;}
 }
@@ -112,7 +107,7 @@ let activeMissionId=(()=>{try{
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 const chatHistory=[];
 let pendingScreenshot=null;
-let activeChatController=null,runProgressStartedAt=null,runProgressTimer=null,runHeartbeatAt=null;
+let activeChatController=null;
 function normalizeChatSpacing(value){
  return String(value??"").replace(/([.!?])(?=[A-ZÅÄÖ])/g,"$1 ").replace(/([,;:])(?=[A-ZÅÄÖ])/g,"$1 ");
 }
@@ -203,302 +198,292 @@ function renderChatMarkdown(container,text){
  flush();
 }
 function chatBodyText(body){return typeof body?._markdown==="string"?body._markdown:String(body?.textContent||"");}
-function renderRunElapsed(){
- if(!runProgressStartedAt)return;
- const now=Date.now(),elapsed=Math.max(0,Math.floor((now-runProgressStartedAt)/1000));
- const minutes=Math.floor(elapsed/60),seconds=String(elapsed%60).padStart(2,"0");
- $("#runElapsed").textContent=minutes+":"+seconds;
- const pulse=$("#runHeartbeat");
- if(pulse){
-  const age=runHeartbeatAt===null?null:Math.max(0,now-runHeartbeatAt);
-  pulse.dataset.state=age===null?"waiting":age>35_000?"stale":"active";
-  pulse.textContent=age===null?"Ansluter":age>35_000?"Ingen serversignal":"Server aktiv";
-  pulse.title=age===null?"Väntar på första serversignalen":age>35_000?"Senaste serversignalen var "+Math.floor(age/1000)+" sekunder sedan":"Senaste serversignalen kom nyss";
+/* ── Turn view ────────────────────────────────────────────────────────────────
+ * Each assistant turn has exactly one status line: what NyaNinja is doing right now,
+ * elapsed time and how far the plan has come. Under it, folded away, the real steps
+ * (searches, pages read, files written, builds, tests) and the agent's own plan.
+ * Plumbing (journal writes, memory loads, model hand-offs) never reaches the person,
+ * and the header pill only states the global state in a word or two. */
+let activeTurn=null,turnTicker=null;
+function formatClock(ms){const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");}
+function formatDuration(ms){const s=Math.max(1,Math.round(ms/1000));if(s<60)return s+" s";const m=Math.floor(s/60),r=s%60;return m+" min"+(r?" "+r+" s":"");}
+function followChat(force=false){const log=$("#chatLog");if(force||log._pinned!==false)log.scrollTop=log.scrollHeight;}
+$("#chatLog").addEventListener("scroll",()=>{const log=$("#chatLog");log._pinned=log.scrollHeight-log.scrollTop-log.clientHeight<96;},{passive:true});
+function createTurn(item,{live=true}={}){
+ const work=document.createElement("details");work.className="turn-work";work.dataset.state=live?"working":"restored";
+ const summary=document.createElement("summary"),dot=document.createElement("span"),label=document.createElement("span"),meta=document.createElement("span");
+ dot.className="turn-dot";dot.setAttribute("aria-hidden","true");label.className="turn-label";meta.className="turn-meta";
+ // The line changes every few seconds; screen readers hear the final state, not each tick.
+ summary.setAttribute("aria-live","off");summary.append(dot,label,meta);
+ const panel=document.createElement("div");panel.className="turn-panel";
+ const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");
+ const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;
+ const steps=document.createElement("ol");steps.className="turn-steps";steps.setAttribute("aria-label","Steg");
+ panel.append(plan,next,steps);work.append(summary,panel);
+ item.insertBefore(work,item.querySelector(".message-body"));
+ const turn={item,work,label,meta,panel,plan,next,steps,open:[],count:0,startedAt:live?Date.now():null,endedAt:null,signalAt:null,state:live?"working":"restored",planDone:0,planTotal:0,game:false};
+ item._turn=turn;
+ if(live){
+  setTurnLive(turn,"Startar");activeTurn=turn;renderTurnMeta(turn);
+  clearInterval(turnTicker);turnTicker=setInterval(()=>{if(activeTurn)renderTurnMeta(activeTurn);else{clearInterval(turnTicker);turnTicker=null;}},1000);
  }
+ return turn;
 }
-function noteRunHeartbeat(){runHeartbeatAt=Date.now();renderRunElapsed();}
-const RUN_PROGRESS_LABELS={
- general:{understand:"Förstår uppdraget",build:"Arbetar med uppdraget",verify:"Kontrollerar resultatet",repair:"Rättar till problem",finish:"Sammanfattar svaret"},
- web:{understand:"Förstår frågan",build:"Söker och läser källor",verify:"Granskar källorna",repair:"Rättar till problem",finish:"Sammanfattar svaret"},
- build:{understand:"Förstår uppdraget",build:"Skapar och bygger",verify:"Testar resultatet",repair:"Rättar till problem",finish:"Sammanfattar resultatet"},
- game:{understand:"Förstår uppdraget",build:"Skapar och bygger",verify:"Speltestar spelet",repair:"Rättar till problem",finish:"Sammanfattar resultatet"}
+function setTurnLive(turn,text){if(turn&&text){turn.label.textContent=text;turn.work.title=text;}}
+function noteTurnSignal(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();renderTurnMeta(turn);}}
+function renderTurnMeta(turn){
+ const parts=[],now=Date.now();
+ const silent=turn.state==="working"?now-(turn.signalAt||turn.startedAt):0;
+ const stale=silent>35_000;turn.work.dataset.signal=stale?"stale":"ok";
+ if(stale)parts.push("ingen signal på "+Math.round(silent/1000)+" s");
+ if(turn.state==="working")parts.push(formatClock(now-turn.startedAt));
+ else if(turn.startedAt&&turn.endedAt)parts.push(formatDuration(turn.endedAt-turn.startedAt));
+ if(turn.planTotal)parts.push("plan "+turn.planDone+"/"+turn.planTotal);
+ else if(turn.count)parts.push(turn.count+" steg");
+ turn.meta.textContent=parts.join(" · ");
+ if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen signal":"Arbetar · "+formatClock(now-turn.startedAt),stale?"warning":"working");
+}
+function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject=null,at=Date.now()}){
+ const last=turn.steps.lastElementChild;
+ if(last&&last._text===text&&last.dataset.state===state)return last;
+ const li=document.createElement("li");li.className="turn-step";li.dataset.state=state;
+ const label=document.createElement("span");label.className="turn-step-label";label.textContent=text;
+ const time=document.createElement("time");time.className="turn-step-time";
+ time.textContent=turn.startedAt?formatClock(at-turn.startedAt):new Date(at).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"});
+ li.append(label,time);Object.assign(li,{_text:text,_group:group,_toolName:toolName,_subject:subject});
+ turn.steps.append(li);turn.count++;if(state==="working"||state==="waiting")turn.open.push(li);
+ while(turn.steps.children.length>80)turn.steps.firstElementChild.remove();
+ return li;
+}
+function closeTurnSteps(turn,match,state,limit=Infinity){
+ let closed=0;
+ for(const li of [...turn.open]){
+  if(closed>=limit)break;if(!match(li))continue;
+  li.dataset.state=state;turn.open.splice(turn.open.indexOf(li),1);closed++;
+ }
+ return closed;
+}
+const TURN_TOOL_TEXT={
+ search_web:s=>s?"Söker: "+s:"Söker på webben",x_search:s=>s?"Söker på X: "+s:"Söker på X",
+ web_read:s=>s?"Läser "+s:"Läser en webbsida",browser_read:s=>s?"Läser "+s:"Läser sidan i webbläsaren",
+ browser_snapshot:s=>s?"Tittar på "+s:"Tittar på webbsidan",browser_act:s=>s?"Gör ett steg på "+s:"Gör ett steg på sidan",
+ browser_handoff:()=>"Lämnar över webbläsaren till dig",
+ workspace_list_files:()=>"Går igenom projektets filer",workspace_read_file:s=>s?"Läser "+s:"Läser en projektfil",
+ workspace_search:s=>s?"Söker i projektet: "+s:"Söker i projektet",workspace_analyze_project:()=>"Analyserar projektet",
+ workspace_write_file:s=>s?"Skriver "+s:"Skriver kod",workspace_edit_file:s=>s?"Ändrar "+s:"Ändrar kod",
+ workspace_delete_file:s=>s?"Tar bort "+s:"Tar bort en fil",project_build:()=>"Bygger och testar projektet",
+ terminal_exec:()=>"Kör kommandon i en isolerad miljö",game_inspect_project:()=>"Går igenom spelprojektet"
 };
-let runProgressMode="general";
-function setRunProgressMode(mode){
- // Modes only escalate (general → web → build → game) so labels never flicker back during one run.
- const rank={general:0,web:1,build:2,game:3};
- if(!RUN_PROGRESS_LABELS[mode]||(rank[mode]<=rank[runProgressMode]&&mode!=="general"))return;
- runProgressMode=mode;
- for(const item of $("#runProgress").querySelectorAll("[data-run-step]")){
-  const label=RUN_PROGRESS_LABELS[mode][item.dataset.runStep];if(label)item.textContent=label;
- }
+function plainServerLabel(label){return String(label||"").split(" · ")[0].trim().slice(0,120);}
+function turnToolText(name,subject,fallback){
+ const text=TURN_TOOL_TEXT[name];if(text)return text(subject);
+ if(/^gameplay_/.test(name))return "Speltestar kontrollerna";
+ if(/^game_asset/.test(name))return "Skapar grafik";
+ if(/^browser_/.test(name))return subject?"I webbläsaren: "+subject:"Arbetar i webbläsaren";
+ if(/^workspace_/.test(name))return subject?"Arbetar med "+subject:"Arbetar med projektfiler";
+ return plainServerLabel(fallback)||"Utför ett steg";
 }
-function runProgressCurrentStep(){
- const current=$("#runProgress").querySelector('[data-run-step][aria-current="step"]');
- return current?.dataset.runStep||"understand";
+const TURN_HISTORY_PHASES={
+ "agent.tool_started":"tool","agent.tool_completed":"tool_complete","agent.tool_reused":"tool_complete","agent.tool_failed":"tool_issue","agent.tool_blocked":"tool_issue",
+ "agent.step_started":"thinking","agent.model_started":"model_started","agent.model_progress":"model_progress","agent.model_output_progress":"model_output_progress",
+ "agent.model_completed":"model_completed","agent.model_retry":"model_retry","agent.model_failed":"model_failed","agent.answer_ready":"answer",
+ "agent.answer_repair_started":"answer_repair_started","agent.answer_repair_completed":"answer_repair_completed","agent.answer_repair_unavailable":"answer_repair_unavailable",
+ "agent.cancelled":"cancelled","agent.run_budget_exhausted":"run_budget_exhausted","workspace.write_started":"workspace_write","workspace.append_started":"workspace_write",
+ "workspace.write_completed":"workspace_saved","project.memory_loaded":"project_memory","project.memory_unavailable":"project_memory","browser.handoff":"handoff_waiting",
+ "build.command_started":"build_stage_started","build.command_completed":"build_stage_completed"
+};
+const TURN_QUIET_PHASES=new Set(["agent_start","mission_run_started","project_memory","persistence","workspace_snapshot","workspace_snapshot_ready",
+ "workspace_snapshot_started","mission_run_completed","plan_updated","plan_continuation","context_rebased","model_completed","answer_repair_completed",
+ "status","cancelled","build_plan_ready","tool_parallel","agent_tool_parallel"]);
+const BUILD_STAGE_TEXT={install:"Installerar beroenden",build:"Kompilerar projektet",test:"Kör projektets tester",typecheck:"Kontrollerar typerna",standalone_html:"Kontrollerar HTML-filen"};
+function turnPhaseFamily(phase){
+ return /gameplay/.test(phase)?"gameplay":/asset/.test(phase)?"asset":/repair/.test(phase)?"repair"
+  :/terminal|workspace_sync/.test(phase)?"terminal":/browser/.test(phase)?"browser":/build|artifact|preview/.test(phase)?"build":phase;
 }
-function setRunProgressStep(step,state){
- const order=["understand","build","verify","repair","finish"];
- const target=order.indexOf(step);
- for(const item of $("#runProgress").querySelectorAll("[data-run-step]")){
-  const index=order.indexOf(item.dataset.runStep);
-  item.dataset.state=index<target?"done":index===target?state:"";
-  item.removeAttribute("aria-current");
-  if(index===target)item.setAttribute("aria-current","step");
-  item.setAttribute("aria-label",item.textContent.trim()+(index<target?", klart":index!==target?", väntar":state==="waiting"?", väntar på dig":state==="failed"?", stoppat":state==="warning"?", ej klart":state==="done"?", klart":", pågår"));
- }
-}
-function startRunProgress(){
- const panel=$("#runProgress");panel.hidden=false;runProgressStartedAt=Date.now();runHeartbeatAt=null;
- panel.querySelector("#runProgressTitle").textContent="NyaNinja arbetar med uppdraget";$("#runEstimate").textContent="Återstående · beräknas";
- setRunProgressMode("general");setRunProgressStep("understand","active");renderRunElapsed();
- clearInterval(runProgressTimer);runProgressTimer=setInterval(renderRunElapsed,1000);
-}
-function updateRunProgress(state,label){
- if(!runProgressStartedAt||!state)return;
- const phase=String(state.phase||"").toLowerCase();
- const tool=String(state.toolName||"").toLowerCase();
- // The labels follow what the agent is actually doing, not an assumed game build.
- if(/^(game_|gameplay_)/.test(tool)||/gameplay|asset_audit/.test(phase))setRunProgressMode("game");
- else if(/^(workspace_|build|terminal|project_)/.test(tool)||/build|workspace_write|workspace_saved|terminal/.test(phase))setRunProgressMode("build");
- else if(/^(web_|browser_)/.test(tool)||/web_search|browser/.test(phase))setRunProgressMode("web");
- let step=runProgressCurrentStep();
- if(/build|workspace_write|workspace_saved|terminal|tool|web_search/.test(phase))step="build";
- if(runProgressMode==="web"&&/browser/.test(phase))step="build";
- else if(/browser|gameplay|asset_audit|verif/.test(phase))step="verify";
- if(/repair/.test(phase))step="repair";
- if(/answer|mission_run_completed/.test(phase))step="finish";
- setRunProgressStep(step,state.tone==="error"?"failed":state.tone==="warning"?"active":"active");
- if(typeof label==="string"&&label.trim())$("#runProgressTitle").textContent=label.slice(0,100);
- const estimate=$("#runEstimate");
- const activeTool=String(state.toolName||"").toLowerCase();
- if(activeTool.startsWith("game_asset"))estimate.textContent="Bildskapande · ofta 2–4 min";
- else if(phase==="build_plan_ready"){
-  const stages=Array.isArray(state.stages)?state.stages:[];
-  estimate.textContent=stages.includes("standalone_html")?"Ungefär 30–90 sek kvar"
-   :stages.includes("install")?"Ungefär 2–5 min kvar":"Ungefär 1–3 min kvar";
- }else if(phase.includes("browser")||phase.includes("gameplay"))estimate.textContent="Ungefär 30–90 sek kvar";
- else if(phase.includes("repair"))estimate.textContent="Återstående tid beror på reparationen";
- else if(phase.includes("build"))estimate.textContent="Byggsteg pågår · uppskattning uppdateras";
- renderRunElapsed();
-}
-function completeRunProgress(meta){
- if(!runProgressStartedAt)return;
- clearInterval(runProgressTimer);runProgressTimer=null;renderRunElapsed();
- const pulse=$("#runHeartbeat");if(pulse){pulse.dataset.state="finished";pulse.textContent="Avslutad";pulse.title="Körningen har avslutats";}
- // A paused or refused run is never reported as finished: the panel says exactly what it is waiting for.
- if(meta?.status==="awaiting_approval"){
-  setRunProgressStep(runProgressCurrentStep(),"waiting");
-  $("#runEstimate").textContent="Pausad · väntar på dig";
-  $("#runProgressTitle").textContent="Väntar på ditt godkännande";
-  runProgressStartedAt=null;return;
- }
- if(meta?.status==="blocked"){
-  setRunProgressStep(runProgressCurrentStep(),"failed");
-  $("#runEstimate").textContent="Stoppat · inget utfört";
-  $("#runProgressTitle").textContent="Stoppat av säkerhetsreglerna";
-  runProgressStartedAt=null;return;
- }
- if(meta?.status==="interrupted"){
-  setRunProgressStep(runProgressCurrentStep(),"warning");
-  $("#runEstimate").textContent="Svaret är inte hämtat ännu";
-  $("#runProgressTitle").textContent="Anslutningen bröts";
-  runProgressStartedAt=null;return;
- }
- const outcome=meta?.projectOutcome?.status;
- const state=outcome==="failed"||meta?.status==="failed"?"failed"
-  :outcome==="incomplete"||outcome==="not_run"||meta?.status==="cancelled"||meta?.status==="completed_with_caveat"?"warning":"done";
- const last=state==="failed"||state==="warning"?"verify":"finish";
- setRunProgressStep(last,state);
- $("#runEstimate").textContent=state==="done"?"Avslutat":state==="failed"?"Avslutat · fel":"Avslutat · ej verifierat";
- $("#runProgressTitle").textContent=meta?.projectOutcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"?"Bygget är klart · förhandsvisningen behöver åtgärdas"
-  :outcome==="failed"?(runProgressMode==="game"?"Spelet misslyckades":"Bygget misslyckades")
-  :outcome==="passed"?(runProgressMode==="game"?"Spelet är byggt och speltestat":"Bygget är klart och testat")
-  :outcome==="incomplete"||outcome==="not_run"?"Arbetet avslutades · verifiering saknas"
-  :meta?.status==="cancelled"?"Körningen avbröts"
-  :meta?.status==="failed"?"Uppdraget misslyckades"
-  :meta?.status==="completed_with_caveat"?"Klart med förbehåll":"Uppdraget är klart";
- runProgressStartedAt=null;
-}
-function addChatMessage(role,content,{image=null,streaming=false}={}){
- const log=$("#chatLog"),item=document.createElement("div"),speaker=document.createElement("span"),body=document.createElement("div");
- item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"DU":"NYANINJA";
- if(streaming){
-  const status=document.createElement("div");status.className="message-status";status.textContent="STARTAR UPPDRAGET";
-  const template=$("#agentActivityTemplate");
-  const feed=template?.content?.firstElementChild?.cloneNode(true)||document.createElement("details");
-  feed.classList.add("agent-activity");feed.open=false;
-  const summary=feed.querySelector("summary")||document.createElement("summary");
-  const list=feed.querySelector("ol")||document.createElement("ol");
-  list.classList.add("agent-activity-list");list.setAttribute("aria-live","polite");
-  if(!summary.parentNode)feed.append(summary,list);
-  item.append(speaker,status,feed);item._status=status;item._activityFeed=feed;item._activitySummary=summary;item._activityList=list;item._activityPaths=new Set();
- }else item.append(speaker);
- body.className="message-body";body.textContent=content;item.append(body);
- if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Screenshot attached to this message";item.append(preview);}
- log.append(item);log.classList.add("active");log.scrollTop=log.scrollHeight;return item;
-}
-function ensureAgentActivityFeed(item){
- if(!item)return null;
- if(item._activityList)return item;
- const template=$("#agentActivityTemplate");
- const feed=template?.content?.firstElementChild?.cloneNode(true)||document.createElement("details");
- feed.classList.add("agent-activity");feed.open=false;
- const summary=feed.querySelector("summary")||document.createElement("summary");
- const list=feed.querySelector("ol")||document.createElement("ol");
- list.classList.add("agent-activity-list");list.setAttribute("aria-live","polite");
- if(!summary.parentNode)feed.append(summary,list);
- const body=item.querySelector(".message-body");
- item.insertBefore(feed,body||null);
- item._activityFeed=feed;item._activitySummary=summary;item._activityList=list;item._activityPaths=new Set();
- return item;
-}
-function updateAgentActivitySummary(assistant,restored=false){
- const list=assistant?._activityList,summary=assistant?._activitySummary;if(!list||!summary)return;
- if(restored&&assistant._activityFeed)assistant._activityFeed.dataset.state="restored";
- const latest=list.lastElementChild?.querySelector(".agent-activity-label")?.textContent;
- const state=assistant._activityFeed?.dataset.state||"active";
- summary.textContent=restored||state==="restored"?"SPARAT ARBETSFLÖDE · VISA DETALJER":state==="success"?"KLART · VISA ARBETSFLÖDET":state==="waiting"?"PAUSAT · VÄNTAR PÅ DITT GODKÄNNANDE":state==="warning"?"KLART MED FÖRBEHÅLL · VISA DETALJER":state==="error"?"STOPPAT · VISA ORSAK":"ARBETAR · "+(latest||"NyaNinja arbetar med uppdraget");
- if(latest)summary.title=latest;
-}
-function renderAgentActivity(assistant,payload){
- const list=assistant?._activityList;if(!list||!payload||typeof payload.label!=="string")return;
- const label=payload.label.slice(0,220),kind=String(payload.kind||"activity").slice(0,80);
- const eventId=typeof payload.id==="string"&&payload.id.length<=200?payload.id:null;
- if(eventId){assistant._activityIds??=new Set();if(assistant._activityIds.has(eventId))return;assistant._activityIds.add(eventId);while(assistant._activityIds.size>160)assistant._activityIds.delete(assistant._activityIds.values().next().value);}
- if(assistant._activityFeed)assistant._activityFeed.dataset.state="active";
- if(kind==="model_waiting"||kind==="agent.model_waiting"){
-  if(assistant._activitySummary){assistant._activitySummary.textContent="TÄNKER · INVÄNTAR MODELLSVAR";assistant._activitySummary.title="Modellsvaret har ännu inte kommit. Inga verktygsåtgärder rapporteras som startade.";}
-  return;
- }
- const modelStarted=kind==="model_started"||kind==="agent.model_started";
- const modelKinds=new Set(["model_progress","model_output_progress","model_completed","model_retry","model_failed","agent.model_progress","agent.model_output_progress","agent.model_completed","agent.model_retry","agent.model_failed"]);
- if(modelStarted)assistant._activeModelActivity=null;
- if(modelKinds.has(kind)&&assistant._activeModelActivity?.isConnected){
-  const active=assistant._activeModelActivity;
-  const activeLabel=active.querySelector(".agent-activity-label");
-  if(activeLabel)activeLabel.textContent=label;
-  active.dataset.kind=kind;
-  active.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
-  const activeTime=active.querySelector(".agent-activity-time");
-  const activeDate=Date.parse(payload.occurredAt||"");
-  if(activeTime&&Number.isFinite(activeDate))activeTime.textContent=new Date(activeDate).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"});
-  updateAgentActivitySummary(assistant);
-  $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
-  return;
- }
- const previous=list.lastElementChild;
- if(previous&&previous.dataset.kind===kind){
-  const previousLabel=previous.querySelector(".agent-activity-label");
-  if(previousLabel?.textContent===label)return;
- }
- const compactActivity=/^(?:workspace_|tool$|tool_complete|terminal_)/.test(kind);
- if(compactActivity){
-  assistant._activityByKind??=new Map();
-  const prior=assistant._activityByKind.get(kind);
-  if(prior?.isConnected){
-   const priorLabel=prior.querySelector(".agent-activity-label");
-   if(priorLabel)priorLabel.textContent=label;
-   prior.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
-   const priorTime=prior.querySelector(".agent-activity-time"),priorDate=Date.parse(payload.occurredAt||"");
-   if(priorTime&&Number.isFinite(priorDate))priorTime.textContent=new Date(priorDate).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"});
-   updateAgentActivitySummary(assistant);return;
+const TURN_FAMILY_TEXT={gameplay:"Speltestar kontrollerna",asset:"Skapar grafik",repair:"Reparerar felet",terminal:"Kör kommandon i en isolerad miljö",browser:"Testar i webbläsaren",build:"Bygger projektet"};
+/** Every streamed status and every replayed journal activity goes through here. */
+function turnEvent(item,payload,{replay=false}={}){
+ const turn=item?._turn;if(!turn||!payload)return;
+ const raw=String(payload.phase||payload.kind||"");
+ const phase=TURN_HISTORY_PHASES[raw]||raw.toLowerCase().replace(/\./g,"_");
+ const details=payload.details&&typeof payload.details==="object"?payload.details:{};
+ const toolName=String(payload.toolName||details.toolName||"").split(",")[0].trim();
+ const pick=key=>typeof payload[key]==="string"&&payload[key]?payload[key]:typeof details[key]==="string"&&details[key]?details[key]:null;
+ const subject=pick("subject"),path=pick("path"),stage=pick("stage");
+ const tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
+ const label=typeof payload.label==="string"?payload.label:"";
+ const at=Date.parse(payload.occurredAt||"")||Date.now();
+ if(!replay)turn.signalAt=Date.now();
+ const live=text=>{if(!replay)setTurnLive(turn,text);};
+ const finishState=tone==="error"?"failed":tone==="warning"?"warning":"done";
+ const hasOpenTool=()=>turn.open.some(li=>li._group==="tool");
+ if(/^(gameplay|game_)/.test(toolName)||/gameplay/.test(phase))turn.game=true;
+ if(TURN_QUIET_PHASES.has(phase))return;
+ switch(phase){
+  case "thinking":case "model_started":case "model_progress":live(/webb/i.test(label)?"Söker på webben":"Tänker");return;
+  case "model_output_progress":live("Skriver svaret");return;
+  case "answer":live("Sammanställer svaret");closeTurnSteps(turn,li=>li._group!=="tool"&&li._group!=="handoff","done");return;
+  case "answer_repair_started":live("Dubbelkollar svaret mot det som faktiskt gjordes");return;
+  case "answer_repair_unavailable":addTurnStep(turn,{text:"Svaret kunde inte dubbelkollas helt",state:"warning",at});return;
+  case "model_retry":live("Modellen svarade inte · försöker igen");addTurnStep(turn,{text:"Modellen svarade inte i tid · nytt försök",state:"warning",group:"note",at});return;
+  case "model_failed":addTurnStep(turn,{text:plainServerLabel(label)||"AI-motorn svarade inte",state:"failed",group:"note",at});return;
+  case "mission_run_resumed":live("Fortsätter där körningen avbröts");addTurnStep(turn,{text:"Fortsatte efter ett avbrott · inget gjordes två gånger",state:"note",group:"note",at});return;
+  case "run_budget_exhausted":addTurnStep(turn,{text:"Tiden för körningen tog slut · sparat arbete finns kvar",state:"warning",group:"note",at});return;
+  case "stall_detected":live("Byter angreppssätt");addTurnStep(turn,{text:"Kom inte vidare · byter angreppssätt",state:"warning",group:"note",at});return;
+  case "stall_stop":addTurnStep(turn,{text:"Fastnade · sammanfattar vad som blockerar",state:"warning",group:"note",at});return;
+  case "web_search":
+   live("Söker på webben");
+   if(!turn.open.some(li=>li._group==="web_search"))addTurnStep(turn,{text:"Söker på webben",group:"web_search",at});
+   return;
+  case "tool":{
+   closeTurnSteps(turn,li=>li._group==="web_search","done");
+   const text=turnToolText(toolName,subject,label);live(text);
+   addTurnStep(turn,{text,group:"tool",toolName,subject,at});return;
+  }
+  case "tool_complete":case "tool_issue":{
+   const state=phase==="tool_issue"?(tone==="warning"?"warning":"failed"):finishState;
+   const closed=closeTurnSteps(turn,li=>li._group==="tool"&&(!toolName||li._toolName===toolName)&&(!subject||!li._subject||li._subject===subject),state,1);
+   if(!closed&&state!=="done")addTurnStep(turn,{text:turnToolText(toolName,subject,label)+(state==="failed"?" · misslyckades":" · gav inget resultat"),state,group:"tool-result",at});
+   return;
+  }
+  case "workspace_write":{
+   const file=path||subject;const text=file?"Skriver "+file:"Skriver kod";live(text);
+   // A write made by a file tool is already that tool's step.
+   if(turn.open.some(li=>li._group==="tool"&&/^workspace_/.test(li._toolName||"")&&(!li._subject||li._subject===file)))return;
+   if(!turn.open.some(li=>li._group==="write"&&li._subject===file))addTurnStep(turn,{text,group:"write",subject:file,at});
+   return;
+  }
+  case "workspace_saved":{const file=path||subject;closeTurnSteps(turn,li=>li._group==="write"&&(!file||!li._subject||li._subject===file),"done",1);return;}
+  case "handoff_waiting":
+   live("Väntar på dig i webbläsaren");if(!replay)turn.work.dataset.state="waiting";
+   if(!turn.open.some(li=>li._group==="handoff"))addTurnStep(turn,{text:"Väntar på att du loggar in eller bekräftar",state:"waiting",group:"handoff",at});
+   return;
+  case "handoff_released":closeTurnSteps(turn,li=>li._group==="handoff","done");live("Tar över igen");if(!replay&&turn.state==="working")turn.work.dataset.state="working";return;
+  case "build_stage_started":{const text=BUILD_STAGE_TEXT[stage]||"Kör ett byggsteg";live(text);addTurnStep(turn,{text,group:"stage:"+stage,at});return;}
+  case "build_stage_completed":{
+   const closed=closeTurnSteps(turn,li=>li._group==="stage:"+stage,finishState,1);
+   if(!closed&&finishState!=="done")addTurnStep(turn,{text:(BUILD_STAGE_TEXT[stage]||"Byggsteget")+" · misslyckades",state:finishState,at});
+   return;
   }
  }
- const item=document.createElement("li");item.className="agent-activity-item";item.dataset.kind=kind;if(eventId)item.dataset.eventId=eventId;
- item.dataset.tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
- const dot=document.createElement("span");dot.className="agent-activity-dot";
- const text=document.createElement("span");text.className="agent-activity-label";text.textContent=label;
- const time=document.createElement("time");time.className="agent-activity-time";
- const date=Date.parse(payload.occurredAt||"");time.textContent=Number.isFinite(date)?new Date(date).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit",second:"2-digit"}):"";
- item.append(dot,text,time);
- const details=payload.details||{},detailParts=[];
- if(typeof details.path==="string"&&details.path.trim()){assistant._activityPaths??=new Set();assistant._activityPaths.add(details.path.slice(0,240));}
- if(Number.isSafeInteger(details.missionCount)||Number.isSafeInteger(details.messageCount)){
-  detailParts.push((Number.isSafeInteger(details.missionCount)?details.missionCount:0)+" tidigare uppdrag · "+
-   (Number.isSafeInteger(details.messageCount)?details.messageCount:0)+" meddelanden");
-  if(details.memoryBackfillComplete===false)detailParts.push("äldre projekthistorik indexeras fortfarande");
+ // Browser and terminal executions belong to the tool step that started them.
+ if(/^(browser|terminal|workspace_sync)/.test(phase)&&hasOpenTool()){if(tone==="error")closeTurnSteps(turn,li=>li._group==="tool"&&/^(browser_|terminal)/.test(li._toolName||""),"failed",1);return;}
+ const family=turnPhaseFamily(phase),text=TURN_FAMILY_TEXT[family]||plainServerLabel(label);
+ if(!text)return;
+ if(tone!=="working"||/_(completed|complete|done|ready|passed|failed|synced|saved|reused)$/.test(phase)){
+  const closed=closeTurnSteps(turn,li=>li._group===family,finishState,1);
+  if(!closed&&finishState!=="done")addTurnStep(turn,{text:plainServerLabel(label)||text,state:finishState,group:family,at});
+  return;
  }
- if(typeof details.toolPurpose==="string")detailParts.push(details.toolPurpose.slice(0,180));
- if(typeof details.stage==="string"){const stages={install:"installerar beroenden",build:"bygger",test:"testar",typecheck:"typkontroll",standalone_html:"fristående HTML"};detailParts.push("Steg: "+(stages[details.stage]||"kontroll"));}
- if(typeof details.browserStatus==="string"){const states={inspected:"inspekterad",failed:"fel upptäckta",not_run:"inte körd",inconclusive:"otillräckliga bevis"};detailParts.push("Webbläsarkontroll: "+(states[details.browserStatus]||"pågår"));}
- if(Number.isSafeInteger(details.fileCount))detailParts.push(details.fileCount+" filer berörda");
- if(Number.isSafeInteger(details.sourceMutationCount))detailParts.push(details.sourceMutationCount+" källändringar");
- if(Number.isSafeInteger(details.errorCount)&&details.errorCount>0)detailParts.push(details.errorCount+" fel");
- if(Number.isSafeInteger(details.canvasCount))detailParts.push(details.canvasCount+" spelplaner");
- if(Number.isSafeInteger(details.elapsedMs)&&details.elapsedMs>=0)detailParts.push("Tid: "+(details.elapsedMs>=1000?(details.elapsedMs/1000).toFixed(1)+" s":details.elapsedMs+" ms"));
- if(Number.isSafeInteger(details.revision))detailParts.push("Revision "+details.revision);
- if(typeof details.artifactDigest==="string"&&/^[a-f0-9]{64}$/.test(details.artifactDigest))detailParts.push("Artifact "+details.artifactDigest.slice(0,12));
- 
- if(detailParts.length){const detail=document.createElement("small");detail.className="agent-activity-detail";detail.textContent=detailParts.join(" · ");item.append(detail);}
- if(typeof details.path==="string"&&details.path.trim()){const path=document.createElement("code");path.className="agent-activity-path";path.textContent=details.path.slice(0,240);item.append(path);}
- list.append(item);
- if(modelStarted)assistant._activeModelActivity=item;
- while(list.children.length>24){const removed=list.firstElementChild;if(removed===assistant._activeModelActivity)assistant._activeModelActivity=null;list.removeChild(removed);}
- if(assistant._activitySummary)updateAgentActivitySummary(assistant);
- $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
+ live(text);
+ if(!turn.open.some(li=>li._group===family))addTurnStep(turn,{text,group:family,at});
+}
+function turnVerdict(meta,{recovered=false,game=false}={}){
+ const outcome=meta?.projectOutcome||null,status=meta?.status;
+ let state,text;
+ if(outcome?.status==="failed"){state="error";text="Bygget misslyckades";}
+ else if(outcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"){state="warning";text="Byggt · förhandsvisningen laddar inte";}
+ else if(status==="awaiting_approval"){state="waiting";text="Väntar på ditt godkännande";}
+ else if(status==="cancelled"){state="warning";text="Avbrutet";}
+ else if(status==="blocked"){state="error";text="Stoppat av säkerhetsreglerna";}
+ else if(["incomplete","not_run"].includes(outcome?.status)){state="warning";text="Klart · inte testat i webbläsaren";}
+ else if(outcome?.status==="passed"){state="success";text=game?"Spelet är byggt och speltestat":"Byggt och testat";}
+ else if(status==="completed"){state="success";text="Klart";}
+ else if(status==="completed_with_caveat"){state="warning";text="Klart med förbehåll";}
+ else{state="error";text="Det gick inte hela vägen";}
+ if(recovered&&["success","warning"].includes(state)&&status!=="cancelled")text+=" · hämtat efter avbrott";
+ return {state,text};
+}
+const GLOBAL_STATE_TEXT={success:"Klart",warning:"Klart med förbehåll",waiting:"Väntar på dig",error:"Stoppat",working:"Arbetar"};
+function finishTurn(item,{state,text},{steps=0}={}){
+ const turn=item?._turn;if(!turn)return;
+ turn.state=state;turn.endedAt=turn.startedAt?Date.now():null;
+ // Unfinished steps are only marked done when the whole turn succeeded; otherwise they simply stopped.
+ closeTurnSteps(turn,()=>true,state==="success"?"done":state==="waiting"?"waiting":"stopped");
+ if(!turn.count&&steps)turn.count=steps;
+ turn.work.dataset.state=state;setTurnLive(turn,text);renderTurnMeta(turn);
+ // A plain answer with no steps needs no work line at all.
+ turn.work.hidden=state==="success"&&!turn.steps.children.length&&!turn.planTotal&&!turn.panel.querySelector(".agent-screenshot,.terminal-output");
+ if(activeTurn===turn){activeTurn=null;clearInterval(turnTicker);turnTicker=null;}
+ setOperatorState(state==="warning"&&/Avbrutet/.test(text)?"Avbrutet":GLOBAL_STATE_TEXT[state]||"Redo",state==="waiting"?"warning":state==="success"?"success":state);
+}
+function setTurnStateText(item,text,state){
+ const turn=item?._turn;if(!turn)return;
+ setTurnLive(turn,text);if(state){turn.work.dataset.state=state;}
 }
 function renderMissionPlan(assistant,payload){
- if(!assistant||!payload||!Array.isArray(payload.plan))return;
+ const turn=assistant?._turn;if(!turn||!payload||!Array.isArray(payload.plan))return;
  const steps=payload.plan.filter(item=>item&&typeof item.title==="string"&&item.title.trim()).slice(0,30);
- let panel=assistant._missionPlan;
- if(!panel){
-  panel=document.createElement("details");panel.className="mission-plan";panel.open=true;
-  const summary=document.createElement("summary"),list=document.createElement("ol"),next=document.createElement("p");
-  next.className="mission-plan-next";panel.append(summary,list,next);
-  assistant._missionPlan=panel;assistant._missionPlanSummary=summary;assistant._missionPlanList=list;assistant._missionPlanNext=next;
-  const body=assistant.querySelector(".message-body");assistant.insertBefore(panel,assistant._activityFeed||body||null);
- }
- const done=steps.filter(item=>item.status==="done").length;
- assistant._missionPlanSummary.textContent="Plan · "+done+" av "+steps.length+" klara"+(payload.findings?" · "+payload.findings+" fynd":"");
  const labels={pending:"väntar",in_progress:"pågår",done:"klart",blocked:"blockerat",skipped:"hoppas över"};
- assistant._missionPlanList.replaceChildren(...steps.map(item=>{
-  const li=document.createElement("li");li.dataset.status=["pending","in_progress","done","blocked","skipped"].includes(item.status)?item.status:"pending";
-  const title=document.createElement("span");title.className="mission-plan-title";title.textContent=item.title.slice(0,160);
-  li.append(title);li.setAttribute("aria-label",item.title.slice(0,160)+", "+(labels[li.dataset.status]||"väntar"));
+ turn.plan.replaceChildren(...steps.map(item=>{
+  const li=document.createElement("li");li.dataset.status=Object.hasOwn(labels,item.status)?item.status:"pending";
+  const title=document.createElement("span");title.className="turn-plan-title";title.textContent=item.title.slice(0,160);li.append(title);
+  li.setAttribute("aria-label",item.title.slice(0,160)+", "+labels[li.dataset.status]);
   if(item.note){const note=document.createElement("small");note.textContent=String(item.note).slice(0,240);li.append(note);}
   return li;
  }));
+ turn.plan.hidden=!steps.length;turn.planTotal=steps.length;turn.planDone=steps.filter(item=>item.status==="done").length;
  const next=String(payload.nextStep||"").trim();
- assistant._missionPlanNext.textContent=next?"Nästa: "+next.slice(0,300):"";assistant._missionPlanNext.hidden=!next;
- $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
+ turn.next.textContent=next?"Nästa: "+next.slice(0,300):"";turn.next.hidden=!next;
+ renderTurnMeta(turn);
 }
 function renderTerminalOutput(assistant,payload){
+ const turn=assistant?._turn;if(!turn)return;
  const stdout=typeof payload?.stdout==="string"?payload.stdout.slice(-10000):"";
  const stderr=typeof payload?.stderr==="string"?payload.stderr.slice(-10000):"";
- let details=assistant._terminalOutput;
+ let details=turn.terminal;
  if(!details){
-  details=document.createElement("details");details.className="terminal-output";details.dataset.tone="success";
-  const summary=document.createElement("summary");summary.textContent="Tekniska körloggar · visa detaljer";
-  details.append(summary);assistant._terminalOutput=details;
-  const feed=ensureAgentActivityFeed(assistant);
-  if(feed?._activityFeed)feed._activityFeed.append(details);else assistant.append(details);
+  details=document.createElement("details");details.className="terminal-output";
+  details.append(document.createElement("summary"));turn.panel.append(details);turn.terminal=details;
  }
  details.dataset.tone=payload?.exitCode===0?"success":"error";
- const summary=details.querySelector("summary");
- const count=details.querySelectorAll("pre").length+1;
- summary.textContent="Tekniska körloggar · "+count+" kommandon · "+(payload?.exitCode===0?"utan felkod":"med fel");
  const output=document.createElement("pre");
- output.textContent=(stdout||"(ingen utdata)")+(stderr?"\n\nFelutdata:\n"+stderr:"")+
-  (payload?.outputTruncated?"\n\nUtdata förkortad":"");
+ output.textContent=(stdout||"(ingen utdata)")+(stderr?"\n\nFelutdata:\n"+stderr:"")+(payload?.outputTruncated?"\n\nUtdata förkortad":"");
  details.append(output);
- $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
+ const count=details.querySelectorAll("pre").length;
+ details.querySelector("summary").textContent="Terminalutdata · "+count+(count===1?" kommando":" kommandon")+(payload?.exitCode===0?"":" · med fel");
 }
 function renderAgentScreenshot(assistant,payload){
- const mediaType=payload?.mediaType;
- const data=payload?.data;
+ const mediaType=payload?.mediaType,data=payload?.data;
  if(!["image/png","image/jpeg","image/webp"].includes(mediaType)||typeof data!=="string"||
     data.length>3_000_000||!/^[A-Za-z0-9+/]*={0,2}$/.test(data))return;
  const figure=document.createElement("figure");figure.className="agent-screenshot";
- const image=document.createElement("img");image.alt="Skärmbild från NyaNinjas webbläsarkontroll";
+ const image=document.createElement("img");image.alt="Skärmbild från NyaNinjas webbläsare";
  image.loading="lazy";image.src="data:"+mediaType+";base64,"+data;
  const caption=document.createElement("figcaption");
  const rawTitle=String(payload.title||"").slice(0,180);
  caption.textContent=/this site can't be reached|webpage not available|site can't be reached/i.test(rawTitle)
-  ?"Webbläsaren kunde inte nå sidan · anslutningsfel, inte en spelbild"
-  :rawTitle&&rawTitle.toLowerCase()!=="browser run screenshot"?rawTitle:"Skärmbild från webbläsarkontroll";
- figure.append(image,caption);assistant.append(figure);
- $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
+  ?"Webbläsaren kunde inte nå sidan"
+  :rawTitle&&rawTitle.toLowerCase()!=="browser run screenshot"?rawTitle:"Skärmbild från webbläsaren";
+ figure.append(image,caption);
+ // Evidence lives with the steps; the conversation itself stays readable.
+ (assistant?._turn?.panel||assistant).append(figure);
+}
+/** The same handlers for every stream: a new message, a resumed run and a recovered one. */
+function turnStreamHandlers(assistant,body,onDone){
+ return {
+  onDelta:text=>{body.classList.add("is-draft");appendChatDelta(body,text);followChat();},
+  onStatus:(label,state={})=>turnEvent(assistant,{...state,label}),
+  onHeartbeat:()=>noteTurnSignal(assistant),
+  onPlan:payload=>renderMissionPlan(assistant,payload),
+  onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
+  onReset:()=>{body.textContent="";},
+  onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
+  onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
+  onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
+  onDone
+ };
+}
+function addChatMessage(role,content,{image=null,streaming=false}={}){
+ const log=$("#chatLog"),item=document.createElement("div"),speaker=document.createElement("span"),body=document.createElement("div");
+ item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"DU":"NYANINJA";
+ body.className="message-body";body.textContent=content;item.append(speaker,body);
+ if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Bifogad skärmbild";item.append(preview);}
+ log.append(item);log.classList.add("active");
+ if(streaming)createTurn(item);
+ if(role==="user")log._pinned=true;
+ followChat(role==="user");
+ return item;
 }
 /** Change the send button's label but keep its icon. */
 function setSendLabel(button,label){let text=button.firstChild;if(!text||text.nodeType!==3){text=document.createTextNode("");button.prepend(text);}text.textContent=label;}
@@ -507,7 +492,7 @@ const HANDOFF_PLACEHOLDER='Skriv "klar" när du är färdig – eller ge NyaNinj
 function setHandoffWaiting(on){
  const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
  form.classList.toggle("handoff-waiting",on);
- if(on){input.disabled=false;send.disabled=false;setSendLabel(send,"Klar");input.dataset.placeholder=input.dataset.placeholder||input.placeholder;input.placeholder=HANDOFF_PLACEHOLDER;setOperatorState("VÄNTAR PÅ DIG","warning");}
+ if(on){input.disabled=false;send.disabled=false;setSendLabel(send,"Klar");input.dataset.placeholder=input.dataset.placeholder||input.placeholder;input.placeholder=HANDOFF_PLACEHOLDER;setOperatorState("Väntar på dig","warning");}
  else{if(input.dataset.placeholder){input.placeholder=input.dataset.placeholder;delete input.dataset.placeholder;}setSendLabel(send,form.classList.contains("busy")?"Arbetar…":"Skicka");
   if(form.classList.contains("busy")){input.disabled=true;send.disabled=true;}}
 }
@@ -566,7 +551,7 @@ function renderBrowserHandoff(assistant,payload){
   panel._status.textContent="";
  }
  panel._actions.replaceChildren(take,done);
- $("#chatLog").scrollTop=$("#chatLog").scrollHeight;
+ followChat();
 }
 function setAttachment(dataUrl,name){
  pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44).toUpperCase();$("#chatAttachment").classList.add("active");
@@ -655,7 +640,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
 }
 
 const defaultCommandPlaceholder=$("#commandInput")?.placeholder||"Beskriv vad du vill skapa…";
-const APPROVAL_WAITING_PLACEHOLDER="Godkänn eller avvisa åtgärden ovan – eller skriv något nytt";
+const APPROVAL_WAITING_PLACEHOLDER="Godkänn eller avvisa ovan, eller skriv nytt";
 const APPROVAL_ROLE_NAMES={button:"knappen",link:"länken",textbox:"fältet",searchbox:"sökfältet",checkbox:"kryssrutan",radio:"alternativet",combobox:"listan",menuitem:"menyvalet",tab:"fliken",option:"alternativet",switch:"reglaget"};
 function approvalPlace(raw){
  try{const url=new URL(String(raw||""));return url.hostname.replace(/^www\./,"")+(url.pathname&&url.pathname!=="/"?url.pathname:"");}catch{return "";}
@@ -714,10 +699,8 @@ function renderOwnerApproval(assistant,payload){
  const settle=(state,text)=>{
   card.dataset.state=state;status.textContent=text;
   // The turn's own chips follow the decision, so nothing keeps saying "waiting" once it is settled.
-  if(["denied","superseded","expired"].includes(state)&&assistant._status&&assistant._status.textContent==="VÄNTAR PÅ GODKÄNNANDE"){
-   assistant._status.textContent=state==="denied"?"AVVISAT · INGET UTFÖRT":"INTE UTFÖRT";assistant._status.dataset.tone="warning";
-   if(assistant._activityFeed?.dataset.state==="waiting"){assistant._activityFeed.dataset.state="warning";if(assistant._activitySummary)assistant._activitySummary.textContent=state==="denied"?"AVVISAT · VISA DETALJER":"INTE UTFÖRT · VISA DETALJER";}
-  }
+  if(["denied","superseded","expired"].includes(state)&&assistant._turn?.work.dataset.state==="waiting")
+   setTurnStateText(assistant,state==="denied"?"Avvisat · inget utfört":"Inte utfört","warning");
   if(["denied","superseded","expired"].includes(state))summary.querySelectorAll("p:not(:first-child)").forEach(line=>line.remove());
   button.disabled=state!=="approved";denyButton.disabled=true;denyButton.hidden=state!=="pending";
   if(!["pending","approved"].includes(state))actions.hidden=true;
@@ -768,7 +751,7 @@ function renderOwnerApproval(assistant,payload){
   try{
    const response=await fetch(permitUrl+"/deny",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({actionDigest:payload.actionDigest})});
    const data=await response.json();if(!response.ok||data?.ok!==true||data.permit?.status!=="denied")throw new Error(data?.error||"OWNER_DENY_FAILED");
-   settle("denied","Du avvisade åtgärden. Ingenting utfördes.");setOperatorState("AVVISAT · INGET UTFÖRT","warning");
+   settle("denied","Du avvisade åtgärden. Ingenting utfördes.");setOperatorState("Avvisat","warning");
    $("#commandInput").placeholder=defaultCommandPlaceholder;
   }catch{status.textContent="Avvisningen kunde inte sparas. Åtgärden är fortfarande inte godkänd och utförs inte.";button.disabled=false;denyButton.disabled=false;}
  });
@@ -800,37 +783,64 @@ function renderOwnerApproval(assistant,payload){
  return card;
 }
 
-function renderSourceCheck(assistant,check){
- if(!check||typeof check!=="object"||!["verified","corrected","unbacked_removed"].includes(check.status))return;
+function renderSourceCheck(check){
+ if(!check||typeof check!=="object"||!["verified","corrected","unbacked_removed"].includes(check.status))return null;
  const n=value=>Number.isSafeInteger(value)&&value>=0?value:0;
+ const removed=n(check.removed)+n(check.unreadLinksRemoved);
  const parts=["Källgranskat"];
- if(n(check.facts))parts.push(n(check.onPages)+" av "+n(check.facts)+" uppgifter styrkta på "+n(check.pagesRead)+" lästa sidor");
- else parts.push(n(check.pagesRead)+" lästa sidor");
- if(n(check.quotesVerified))parts.push(n(check.quotesVerified)+" citat ordagranna");
- if(n(check.onSearchOnly))parts.push(n(check.onSearchOnly)+" endast i sökresultat");
- if(n(check.removed)||n(check.unreadLinksRemoved)||check.status!=="verified")parts.push((n(check.removed)+n(check.unreadLinksRemoved))+" ostyrkta borttagna");
+ if(n(check.facts))parts.push(n(check.onPages)+" av "+n(check.facts)+" uppgifter styrkta");
+ if(removed)parts.push(removed+" ostyrkt"+(removed===1?"":"a")+" borttag"+(removed===1?"en":"na"));
+ const detail=[n(check.pagesRead)+" lästa sidor"];
+ if(n(check.quotesVerified))detail.push(n(check.quotesVerified)+" citat ordagranna");
+ if(n(check.onSearchOnly))detail.push(n(check.onSearchOnly)+" bara i sökresultat");
  const chip=document.createElement("span");chip.className="chat-receipt";
  chip.dataset.tone=check.status==="verified"&&!n(check.onSearchOnly)?"success":"warning";
- chip.title="Varje siffra, datum, citat och länk i svaret jämfördes med texten på sidorna som faktiskt lästes i det här uppdraget.";
- chip.textContent=parts.join(" · ");assistant.append(chip);
+ chip.title="Siffror, datum, citat och länkar i svaret jämfördes med sidorna som faktiskt lästes: "+detail.join(", ")+".";
+ chip.textContent=parts.join(" · ");
+ return chip;
 }
-function renderSourcesRead(assistant,body,meta){
+function finishChatResponse(assistant,body,meta,{recovered=false}={}){
+ if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
+ body.classList.remove("is-draft");
+ renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):chatBodyText(body));
+ for(const approval of Array.isArray(meta.ownerApprovals)?meta.ownerApprovals:[])renderOwnerApproval(assistant,approval);
+ // One honest state: the moment the answer is final, nothing keeps claiming the run is still working.
+ $("#cancelRun").hidden=true;
+ $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:defaultCommandPlaceholder;
+ if(!assistant._turn)createTurn(assistant,{live:false});
+ finishTurn(assistant,turnVerdict(meta,{recovered,game:assistant._turn.game}),{steps:Array.isArray(meta.receipts)?meta.receipts.length:0});
+ renderTurnFooter(assistant,body,meta);
+ const outcome=meta.projectOutcome||null;
+ if(Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome?.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
+ else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||outcome.status==="passed"||outcome.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"))showProjectPreview(meta.workspaceRevision);
+ const finalText=chatBodyText(body);if(finalText.trim()){chatHistory.push({role:"assistant",content:finalText});while(chatHistory.length>8)chatHistory.shift();}
+ followChat();
+}
+/** Sources, source check and warnings in one quiet row under the answer. The normal case (durably saved) says nothing. */
+function renderTurnFooter(assistant,body,meta){
+ assistant.querySelector(":scope > .turn-footer")?.remove();
+ const footer=document.createElement("div");footer.className="turn-footer";
  const read=Array.isArray(meta.sourcesRead)?meta.sourcesRead.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,40):[];
  if(read.length){
   const panel=document.createElement("details");panel.className="sources-read";
-  const summary=document.createElement("summary");summary.textContent="Lästa källor ("+read.length+")";
+  const summary=document.createElement("summary");summary.textContent=read.length===1?"1 läst källa":read.length+" lästa källor";
   const list=document.createElement("ol");
   for(const item of read){
-   const li=document.createElement("li"),a=document.createElement("a");
-   a.href=item.url;a.target="_blank";a.rel="noopener noreferrer";a.textContent=String(item.title||new URL(item.url).hostname).slice(0,180);
-   const host=document.createElement("span");host.textContent=new URL(item.url).hostname.replace(/^www\./,"")+(item.via==="browser_read"?" · webbläsare":"");
+   const li=document.createElement("li"),a=document.createElement("a"),url=new URL(item.url);
+   a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=String(item.title||url.hostname).slice(0,180);
+   const host=document.createElement("span");host.textContent=url.hostname.replace(/^www\./,"")+(item.via==="browser_read"?" · via webbläsaren":"");
    li.append(a,host);list.append(li);
   }
-  panel.append(summary,list);assistant.append(panel);
+  panel.append(summary,list);footer.append(panel);
+ }else if(Array.isArray(meta.sources)&&meta.sources.length){
+  const links=document.createElement("div");links.className="chat-sources";
+  for(const source of meta.sources.slice(0,8)){let url;try{url=new URL(source.url);}catch{continue;}if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname.replace(/^www\./,"");links.append(a);}
+  if(links.children.length)footer.append(links);
  }
+ const check=renderSourceCheck(meta.sourceCheck);if(check)footer.append(check);
  const answer=chatBodyText(body);
  if(answer.length>2500){
-  const button=document.createElement("button");button.type="button";button.className="report-download";button.textContent="Ladda ner rapport (.md)";
+  const button=document.createElement("button");button.type="button";button.className="report-download";button.textContent="Ladda ner som .md";
   button.addEventListener("click",()=>{
    const lines=["# NyaNinja-rapport","",answer,""];
    if(read.length){lines.push("## Lästa källor","");read.forEach((item,index)=>lines.push((index+1)+". ["+String(item.title||item.url).replace(/[\[\]]/g,"")+"]("+item.url+")"));}
@@ -838,113 +848,53 @@ function renderSourcesRead(assistant,body,meta){
    const link=document.createElement("a");link.href=url;link.download="nyaninja-rapport-"+new Date().toISOString().slice(0,10)+".md";
    document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
   });
-  assistant.append(button);
+  footer.append(button);
  }
-}
-function finishChatResponse(assistant,body,meta,{recovered=false}={}){
- if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
- renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):chatBodyText(body));
- for(const approval of Array.isArray(meta.ownerApprovals)?meta.ownerApprovals:[])renderOwnerApproval(assistant,approval);
- // One honest state: the moment the answer is final, nothing keeps claiming the run is still working.
- $("#cancelRun").hidden=true;
- $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:defaultCommandPlaceholder;
- const outcome=meta.projectOutcome||null;
- const outcomeFailed=outcome?.status==="failed";
- const outcomePreviewFailed=outcome?.reason==="PROJECT_PREVIEW_DELIVERY_FAILED";
- const outcomeIncomplete=["incomplete","not_run"].includes(outcome?.status);
- const terminalTone=outcomeFailed||meta.status==="failed"||meta.status==="blocked"||meta.status==="cancelled"?"error"
-  :outcomeIncomplete||meta.status==="completed_with_caveat"||meta.status==="awaiting_approval"?"warning"
-  :meta.status==="completed"?"success":"error";
- const operatorLabel=outcomeFailed?"BYGGET MISSLYCKADES":outcomePreviewFailed?"BYGGET KLART · FÖRHANDSVISNING FELAR":outcomeIncomplete?"INTE VERIFIERAT"
-  :meta.status==="cancelled"?"AVBRUTET":meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE"
-  :meta.status==="completed_with_caveat"?"KLART MED FÖRBEHÅLL":meta.status==="completed"?"KLAR":"MISSLYCKADES";
- setOperatorState(operatorLabel,terminalTone);
- assistant._status.dataset.tone=terminalTone;
- assistant._status.textContent=outcomeFailed?"MISSLYCKADES · BYGGET ELLER ASSET-LEVERANSEN FELADE"
-  :outcomePreviewFailed?"BYGGET GODKÄNT · FÖRHANDSVISNINGEN KUNDE INTE LADDAS"
-  :outcomeIncomplete?"INTE VERIFIERAT · FÖRHANDSVISNINGEN ÄR INGET TESTBEVIS"
-  :recovered&&meta.status==="completed"?"KLART · HÄMTAT EFTER AVBROTT"
-  :recovered&&meta.status==="completed_with_caveat"?"KLART MED FÖRBEHÅLL · HÄMTAT EFTER AVBROTT"
-  :meta.status==="completed"?"KLART":meta.status==="completed_with_caveat"?"KLART MED FÖRBEHÅLL"
-  :meta.status==="awaiting_approval"?"VÄNTAR PÅ GODKÄNNANDE":meta.status==="cancelled"?"AVBRUTET"
-  :meta.status==="blocked"?"STOPPAT · POLICY":"MISSLYCKADES";
- completeRunProgress(meta);
- assistant.querySelector(".speaker").textContent="NYANINJA";
- if(Array.isArray(meta.sources)&&meta.sources.length){
-  const links=document.createElement("div");links.className="chat-sources";
-  for(const source of meta.sources){let url;try{url=new URL(source.url);}catch{continue;}if(!["http:","https:"].includes(url.protocol))continue;const a=document.createElement("a");a.href=url.href;a.target="_blank";a.rel="noopener noreferrer";a.textContent=source.title||url.hostname;links.append(a);}
-  assistant.append(links);
- }
- renderSourcesRead(assistant,body,meta);
- renderSourceCheck(assistant,meta.sourceCheck);
- if(Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome?.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
- else if((outcome?.status==="passed"||outcomePreviewFailed)&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
- else if(!outcome&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
- if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJEKTFILER + JOURNAL · BESTÄNDIG LAGRING":"SESSIONMINNE · INTE BESTÄNDIGT";assistant.append(persistence);}
- if(assistant._activityFeed){
-  assistant._activityFeed.dataset.state=meta.status==="awaiting_approval"?"waiting":terminalTone;
-  updateAgentActivitySummary(assistant);
- }
- if(meta.activityPersistenceStatus==="partial"||meta.activityPersistenceStatus==="truncated"){
-  const activityWarning=document.createElement("span");activityWarning.className="chat-receipt";
-  activityWarning.textContent=meta.activityPersistenceStatus==="partial"?"UPPDRAGSJOURNAL · DELVIS SPARAD":"UPPDRAGSJOURNAL · TIDSLINJE FÖRKORTAD";
-  assistant.append(activityWarning);
- }
- if(Array.isArray(meta.receipts)&&meta.receipts.length){const receipt=document.createElement("span");receipt.className="chat-receipt";receipt.textContent=meta.receipts.length+" åtgärdskvitton sparade i uppdragsjournalen";assistant.append(receipt);}
- const finalText=chatBodyText(body);if(finalText.trim()){chatHistory.push({role:"assistant",content:finalText});while(chatHistory.length>8)chatHistory.shift();}
+ const warn=text=>{const chip=document.createElement("span");chip.className="chat-receipt";chip.dataset.tone="warning";chip.textContent=text;footer.append(chip);};
+ if(meta.persistence&&meta.persistence!=="durable")warn("Sparat bara i den här sessionen");
+ if(meta.activityPersistenceStatus==="partial")warn("Stegen sparades bara delvis");
+ else if(meta.activityPersistenceStatus==="truncated")warn("Steglistan är förkortad");
+ if(footer.children.length)assistant.append(footer);
 }
 
 let recoveringMissionRunId=null;
 async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
+ const body=assistant.querySelector(".message-body");
  if(!pendingRun||pendingRun.status!=="resume"||pendingRun.imageAttached){
-  if(pendingRun?.imageAttached){assistant._status.textContent="BILDANALYS KAN INTE ÅTERSKAPAS AUTOMATISKT";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Originalbilden sparas inte i chattjournalen. Bifoga bilden igen för att fortsätta analysen. Ingen körning har startats om.";}
+  if(pendingRun?.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});body.textContent="Bilden sparas inte i historiken. Bifoga den igen så fortsätter NyaNinja analysen. Ingenting har körts om.";}
   return;
  }
  if(recoveringMissionRunId===pendingRun.runId)return;
  const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send"),cancelButton=$("#cancelRun");if(form.classList.contains("busy"))return;
- const body=assistant.querySelector(".message-body");recoveringMissionRunId=pendingRun.runId;
- activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";startRunProgress();
- form.classList.add("busy");send.disabled=true;input.disabled=true;setSendLabel(send,"Återansluter…");
- assistant._status.textContent=attempt?"ÅTERANSLUTER AUTOMATISKT · FÖRSÖK "+(attempt+1):"ÅTERUPPTAR AUTOMATISKT · SAMMA KÖRNING";
- assistant._status.dataset.tone="warning";setOperatorState("ÅTERSTÄLLER KÖRNING","warning");
+ recoveringMissionRunId=pendingRun.runId;
+ if(!assistant._turn||assistant._turn.state!=="working")createTurn(assistant);
+ activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";
+ form.classList.add("busy");send.disabled=true;input.disabled=true;setSendLabel(send,"Arbetar…");
+ setTurnLive(assistant._turn,attempt?"Ansluter igen · försök "+(attempt+1):"Fortsätter där körningen avbröts");
  try{
   await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,signal,
-   onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
-   onHeartbeat:()=>noteRunHeartbeat(),
-   onActivity:payload=>renderAgentActivity(assistant,payload),onPlan:payload=>renderMissionPlan(assistant,payload),
-   onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERSTÄLLER · SYNKAR KVITTERADE ÅTGÄRDER";assistant._status.dataset.tone="warning";setOperatorState("SYNKRONISERAR","warning");},
-   onHandoff:payload=>renderBrowserHandoff(assistant,payload),onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
-   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
-  });
+   ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  }catch(error){
   if(signal.aborted||error?.name==="AbortError"){
-   assistant._status.dataset.tone="warning";assistant._status.textContent="AVBRUTET";
-   body.textContent="Återupptagningen avbröts. Tidigare sparade ändringar finns kvar, men resultatet är inte verifierat.";
-   setOperatorState("AVBRUTET","warning");completeRunProgress({status:"cancelled",projectOutcome:{status:"incomplete"}});return;
+   finishTurn(assistant,{state:"warning",text:"Avbrutet"});body.classList.remove("is-draft");
+   body.textContent="Du avbröt. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.";return;
   }
   try{
    const historyUrl="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
    const response=await fetch(historyUrl,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
    if(!response.ok)throw new Error("CHAT_HISTORY_UNAVAILABLE");
    const state=await response.json();if(state?.ok!==true||!Array.isArray(state.messages))throw new Error("CHAT_HISTORY_INVALID");
-   let index=-1;for(let i=state.messages.length-1;i>=0;i--)if(state.messages[i]?.role==="user"){index=i;break;}
-   const latest=index>=0?state.messages[index]:null;
-   if(!latest||latest.content!==pendingRun.message){assistant._status.textContent="ÅTERHÄMTNING STOPPAD · MEDDELANDET MATCHAR INTE";assistant._status.dataset.tone="error";body.textContent="Projektjournalen innehåller inte samma senaste användarmeddelande. Ingen ny verktygsåtgärd startades.";}
-   else{
-    const answer=state.messages.slice(index+1).find(item=>item?.role==="assistant"&&typeof item.content==="string");
-    if(answer)finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content},{recovered:true});
-    else if(state.pendingRun?.status==="blocked"){assistant._status.textContent="ÅTERHÄMTNING BLOCKERAD · AVSTÄMNING KRÄVS";assistant._status.dataset.tone="error";body.textContent="Projektjournalen visar flera möjliga avbrutna körningar. Ingen ny kodåtgärd startades.";}
-    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
-     assistant._status.textContent="ÅTERANSLUTER AUTOMATISKT · SAMMA RUN-ID";assistant._status.dataset.tone="warning";
-     body.textContent="Samma körning är fortfarande olöst. NyaNinja återansluter automatiskt; redan kvitterade verktygsåtgärder skyddas av den beständiga idempotensjournalen.";
-     setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1),attempt===0?1200:3500);
-    }else{assistant._status.textContent="KÖRNINGEN ÄR FORTFARANDE OLÖST";assistant._status.dataset.tone="warning";body.textContent="Samma körning saknar ännu ett sparat slutsvar efter automatiska återanslutningsförsök. Inga parallella verktygsåtgärder startas. När sessionen öppnas igen kontrolleras journalen automatiskt.";}
-   }
-  }catch(reconcileError){assistant._status.textContent="ÅTERHÄMTNING PAUSAD · JOURNALEN OTILLGÄNGLIG";assistant._status.dataset.tone="error";body.textContent="Projektjournalen kunde inte läsas. Ingen parallell körning startas eftersom det inte går att utesluta att verktyg redan har körts. ("+String(reconcileError?.message||error?.message||"UNKNOWN_ERROR")+")";}
+   const {userIndex,answer}=findTurnAnswer(state.messages,pendingRun.message);
+   if(userIndex<0){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta"});body.textContent="Historiken innehåller inte det här meddelandet längre. Ingenting nytt startades.";}
+   else if(answer)finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content,ownerApprovals:answer.ownerApprovals},{recovered:true});
+   else if(state.pendingRun?.status==="blocked"){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta säkert"});body.textContent="Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.";}
+   else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
+    setTurnLive(assistant._turn,"Ansluter igen strax");
+    setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1),attempt===0?1200:3500);
+   }else{finishTurn(assistant,{state:"warning",text:"Svaret är inte klart ännu"});body.textContent="Körningen har inget sparat svar ännu. Det visas här automatiskt nästa gång du öppnar sessionen. Ingenting körs parallellt.";}
+  }catch{finishTurn(assistant,{state:"error",text:"Historiken gick inte att läsa"});body.textContent="Historiken kunde inte läsas, så ingen ny körning startades. Försök igen om en stund.";}
  }
- finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;setSendLabel(send,"Skicka");if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;if(assistant._status.dataset.tone==="error")setOperatorState("MISSLYCKADES","error");}
+ finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;setSendLabel(send,"Skicka");if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;}
 }
 let chatRestoreGeneration=0;
 async function restoreChatSession({showError=false}={}){
@@ -973,27 +923,27 @@ async function restoreChatSession({showError=false}={}){
     renderChatMarkdown(item.querySelector(".message-body"),message.content);
     // Only the approval on the very last turn can still be decided; earlier ones are history.
     for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
-    lastAssistant=item;for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
+    lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
+    for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
    }else for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
-   if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent="SCREENSHOT ATTACHED · ORIGINAL IMAGE IS NOT STORED IN CHAT HISTORY";item.append(attachment);}
+   if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent="Skärmbild bifogad · sparas inte i historiken";item.append(attachment);}
    chatHistory.push({role:message.role,content:message.content});
   }
   while(chatHistory.length>8)chatHistory.shift();
   const pending=payload.pendingRun;
-  const activityTarget=pending?.status==="resume"
-   ?addChatMessage("assistant","",{streaming:true})
-   :lastAssistant;
-  if(activityTarget&&Array.isArray(payload.activity)&&payload.activity.length){
-   ensureAgentActivityFeed(activityTarget);
-   for(const activity of payload.activity)renderAgentActivity(activityTarget,activity);
-   updateAgentActivitySummary(activityTarget,true);
-  }
+  const activity=Array.isArray(payload.activity)?payload.activity:[];
   if(pending?.status==="resume"){
-   const assistant=activityTarget||addChatMessage("assistant","",{streaming:true});
-   if(pending.imageAttached){assistant._status.textContent="BILDANALYS KAN INTE ÅTERSKAPAS AUTOMATISKT";assistant._status.dataset.tone="warning";assistant.querySelector(".message-body").textContent="Originalbilden sparas inte i chattjournalen. Bifoga samma bild igen för att fortsätta analysen. Ingen körning startas om utan bildunderlaget.";return true;}
-   assistant._status.textContent="AVBRUTEN KÖRNING · ÅTERUPPTAR AUTOMATISKT";assistant._status.dataset.tone="warning";
-   assistant.querySelector(".message-body").textContent="NyaNinja återansluter till samma uppdrag och körnings-ID. Redan kvitterade verktygsåtgärder återanvänds från den beständiga idempotensjournalen."; 
+   // The interrupted turn gets a live line; its saved steps are replayed into it, nothing is written into the answer.
+   const assistant=addChatMessage("assistant","",{streaming:true});
+   for(const item of activity)turnEvent(assistant,item,{replay:true});
+   if(pending.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});assistant.querySelector(".message-body").textContent="Bilden sparas inte i historiken. Bifoga samma bild igen så fortsätter NyaNinja. Ingenting körs om utan den.";return true;}
+   setTurnLive(assistant._turn,"Fortsätter där körningen avbröts");
    queueMicrotask(()=>resumeInterruptedChat(pending,assistant));
+  }else if(lastAssistant&&activity.length){
+   createTurn(lastAssistant,{live:false});
+   for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
+   const verdict=turnVerdict({status:lastAssistant._savedStatus||"completed"},{game:lastAssistant._turn.game});
+   finishTurn(lastAssistant,verdict);if(verdict.state!=="waiting")setOperatorState("Redo","success");
   }
   return true;
  }catch(error){
@@ -1136,8 +1086,8 @@ function startNewMission(){
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
- chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");$("#runProgress").hidden=true;clearInterval(runProgressTimer);runProgressTimer=null;runProgressStartedAt=null;
- setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session redo · projektminnet följer med automatiskt.");
+ chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");activeTurn=null;clearInterval(turnTicker);turnTicker=null;setOperatorState("Redo","success");
+ setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session · NyaNinja minns fortfarande projektet");
 }
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#studioMenuToggle").focus();});
@@ -1176,26 +1126,15 @@ function findTurnAnswer(messages,message){
 async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,signal}){
  const RECOVERY_WINDOW_MS=4*60_000,POLL_MS=3500,RESTREAM_GAP_MS=20_000,started=Date.now();
  let lastRestream=0,restreams=0,polls=0;
- const say=(label,text,tone="warning")=>{assistant._status.textContent=label;assistant._status.dataset.tone=tone;if(text!=null){body._markdown=undefined;body.textContent=text;}};
- const working="Anslutningen bröts, men uppdraget är sparat och NyaNinja arbetar vidare. Svaret visas här så fort det är klart.";
- say("ANSLUTNINGEN BRÖTS · HÄMTAR SVARET","");
- setOperatorState("ÅTERANSLUTER","warning");$("#runProgressTitle").textContent="Anslutningen bröts · hämtar svaret";
+ const turn=assistant._turn;
+ const live=text=>setTurnLive(turn,text);
+ const fail=(state,text,explanation)=>{finishTurn(assistant,{state,text});body.classList.remove("is-draft");body._markdown=undefined;body.textContent=explanation;};
+ live("Anslutningen bröts · hämtar svaret");
  const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
  const restream=async()=>{
   lastRestream=Date.now();restreams++;body.textContent="";
-  await streamChat({
-   clientMessageId,message,history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,signal,
-   onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
-   onHeartbeat:()=>noteRunHeartbeat(),
-   onActivity:payload=>renderAgentActivity(assistant,payload),onPlan:payload=>renderMissionPlan(assistant,payload),
-   onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERANSLUTEN · SYNKAR";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
-   onHandoff:payload=>renderBrowserHandoff(assistant,payload),
-   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
-   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-   onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})
-  });
+  await streamChat({clientMessageId,message,history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,signal,
+   ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  };
  const stillRunning=error=>/MISSION_RUN_ALREADY_ACTIVE|MISSION_RUN_LEASE/.test(String(error?.message||"")+" "+String(error?.diagnostic||""));
  try{
@@ -1206,41 +1145,36 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
     const response=await fetch(historyPath,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal});
     if(response.status===404)missing=true;else if(response.ok)state=await response.json();
    }catch(fetchError){if(signal.aborted)throw fetchError;}
+   noteTurnSignal(assistant);
    const neverArrived=missing||(state?.ok===true&&Array.isArray(state.messages)&&findTurnAnswer(state.messages,message).userIndex<0);
    if(neverArrived){
     // The message was never journaled, so no agent step can have run: sending it once more is safe.
     if(restreams===0){try{await restream();return;}catch(error){if(signal.aborted)throw error;if(!isRecoverableStreamFailure(error)&&!stillRunning(error))throw error;}}
-    say("ANSLUTNINGEN BRÖTS · FÖRSÖKER IGEN",working);continue;
+    live("Anslutningen bröts · försöker igen");continue;
    }
-   if(state?.ok!==true||!Array.isArray(state.messages)){say("ANSLUTNINGEN BRÖTS · NÅR INTE PROJEKTJOURNALEN",working);continue;}
+   if(state?.ok!==true||!Array.isArray(state.messages)){live("Anslutningen bröts · når inte servern än");continue;}
    const {answer}=findTurnAnswer(state.messages,message);
    if(answer){
     finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content,ownerApprovals:answer.ownerApprovals},{recovered:true});
     return;
    }
    if(state.pendingRun?.status==="blocked"){
-    say("ÅTERHÄMTNING STOPPAD · AVSTÄMNING KRÄVS","NyaNinja hittade mer än en möjlig avbruten körning. Ingen ny åtgärd startades, så ingenting kan ha körts två gånger.","error");
-    setOperatorState("MISSLYCKADES","error");completeRunProgress({status:"failed"});return;
+    fail("error","Kunde inte återuppta säkert","Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");return;
    }
-   say("ANSLUTNINGEN BRÖTS · NYANINJA ARBETAR VIDARE",working);
+   live("Anslutningen bröts · NyaNinja arbetar vidare");
    if(state.pendingRun?.status==="resume"&&state.pendingRun.message===message&&Date.now()-lastRestream>=RESTREAM_GAP_MS&&restreams<4){
     try{await restream();return;}
     catch(error){
      if(signal.aborted)throw error;
      if(!isRecoverableStreamFailure(error)&&!stillRunning(error))throw error;
-     say("ANSLUTNINGEN BRÖTS · NYANINJA ARBETAR VIDARE",working);
+     live("Anslutningen bröts · NyaNinja arbetar vidare");
     }
    }
   }
-  say("SVARET ÄR INTE KLART ÄNNU","Anslutningen bröts och svaret har inte sparats ännu. Det visas automatiskt här när du öppnar sessionen igen. Ingen åtgärd har startats två gånger.");
-  setOperatorState("VÄNTAR PÅ SVAR","warning");completeRunProgress({status:"interrupted"});
+  fail("warning","Svaret är inte klart ännu","Anslutningen bröts och svaret har inte sparats än. Det visas här automatiskt när du öppnar sessionen igen. Ingenting har startats två gånger.");
  }catch(error){
-  if(signal.aborted||error?.name==="AbortError"){
-   say("AVBRUTET","Du avbröt väntan på svaret. Redan sparade ändringar finns kvar, men resultatet är inte verifierat.");
-   setOperatorState("AVBRUTET","warning");completeRunProgress({status:"cancelled",projectOutcome:{status:"incomplete"}});return;
-  }
-  say("ÅTERHÄMTNINGEN MISSLYCKADES","Anslutningen bröts och svaret kunde inte hämtas. Sparade projektfiler finns kvar, men körningen markeras inte som klar. ("+String(error?.message||error).slice(0,160)+")","error");
-  setOperatorState("MISSLYCKADES","error");completeRunProgress({status:"failed"});
+  if(signal.aborted||error?.name==="AbortError"){fail("warning","Avbrutet","Du slutade vänta på svaret. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");return;}
+  fail("error","Svaret gick inte att hämta","Anslutningen bröts och svaret kunde inte hämtas. Sparade projektfiler finns kvar, men inget markeras som klart. ("+String(error?.message||error).slice(0,160)+")");
  }
 }
 $("#commandForm").addEventListener("submit",async e=>{
@@ -1252,39 +1186,27 @@ $("#commandForm").addEventListener("submit",async e=>{
  supersedeOwnerApprovals("new_message",{deny:true});input.placeholder=defaultCommandPlaceholder;
  const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
- form.classList.add("busy");send.disabled=true;input.disabled=true;setSendLabel(send,"Arbetar…");activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";startRunProgress();setOperatorState("Analyserar uppdraget","working");
+ form.classList.add("busy");send.disabled=true;input.disabled=true;setSendLabel(send,"Arbetar…");activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";
  const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
+ const effectiveMessage=message||"Analysera den bifogade skärmbilden och förklara vad du ser.";
  try{
   await streamChat({
-   clientMessageId,signal,
-   message:message||"Analysera den bifogade skärmbilden och förklara vad du ser.",
+   clientMessageId,signal,message:effectiveMessage,
    history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
-   onDelta:text=>{appendChatDelta(body,text);$("#chatLog").scrollTop=$("#chatLog").scrollHeight;},
-   onStatus:(label,state={})=>{assistant._status.textContent=label.toUpperCase();assistant._status.dataset.tone=state.tone||"working";setOperatorState(label,state.tone||"working");updateRunProgress(state,label);},
-   onHeartbeat:()=>noteRunHeartbeat(),
-   onActivity:payload=>renderAgentActivity(assistant,payload),onPlan:payload=>renderMissionPlan(assistant,payload),
-   onApprovalRequired:payload=>renderOwnerApproval(assistant,payload),
-   onReset:()=>{body.textContent="";assistant._status.textContent="ÅTERANSLUTER · FÖRSÖKER IGEN";assistant._status.dataset.tone="warning";setOperatorState("ÅTERANSLUTER","warning");},
-   onHandoff:payload=>renderBrowserHandoff(assistant,payload),
-   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
-   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-   onDone:meta=>finishChatResponse(assistant,body,meta)
+   ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta))
   });
  }catch(error){
   if(signal.aborted||error?.name==="AbortError"){
-   assistant._status.dataset.tone="warning";assistant._status.textContent="AVBRUTET";
-   body.textContent="Körningen avbröts. Redan sparade projektändringar finns kvar, men resultatet är inte verifierat.";
-   setOperatorState("AVBRUTET","warning");completeRunProgress({status:"cancelled",projectOutcome:{status:"incomplete"}});
+   finishTurn(assistant,{state:"warning",text:"Avbrutet"});body.classList.remove("is-draft");
+   body.textContent="Du avbröt körningen. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.";
    return;
   }
-  const reason=String(error?.message||error||"UNKNOWN_STREAM_ERROR");
   if(isRecoverableStreamFailure(error)){
-   await recoverDroppedTurn({assistant,body,message:message||"Analysera den bifogade skärmbilden och förklara vad du ser.",clientMessageId,image,signal});
+   await recoverDroppedTurn({assistant,body,message:effectiveMessage,clientMessageId,image,signal});
   }else{
-   assistant._status.dataset.tone="error";assistant._status.textContent="FÖRFRÅGAN MISSLYCKADES";
-   body.textContent="Förfrågan kunde inte slutföras: "+reason;
-   setOperatorState("MISSLYCKADES","error");completeRunProgress({status:"failed"});
+   finishTurn(assistant,{state:"error",text:"Kunde inte slutföras"});body.classList.remove("is-draft");
+   body.textContent=String(error?.message||error||"Okänt fel");
   }
  }
  finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;setSendLabel(send,"Skicka");input.focus();}

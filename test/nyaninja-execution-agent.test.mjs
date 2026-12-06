@@ -60,7 +60,10 @@ test('primary chat stream renders a browser handoff instead of silently dropping
   const html = await read('../demo/studio/studio.js');
   const submitHandler = html.slice(html.indexOf('$("#commandForm").addEventListener("submit"'));
   const firstStream = submitHandler.slice(0, submitHandler.indexOf('}catch(error)'));
-  assert.match(firstStream, /onHandoff:payload=>renderBrowserHandoff\(assistant,payload\)/);
+  // Every stream (new message, resume, recovery) shares one handler set, so none can drop a handoff.
+  assert.match(firstStream, /\.\.\.turnStreamHandlers\(assistant,body,/);
+  const handlers = html.slice(html.indexOf('function turnStreamHandlers'), html.indexOf('function addChatMessage'));
+  assert.match(handlers, /onHandoff:payload=>\{renderBrowserHandoff\(assistant,payload\);/);
   assert.match(html, /liveUrl\.origin!=="https:\/\/live\.browser\.run"/);
 });
 

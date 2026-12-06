@@ -1,6 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
+import {toolCallSubject} from './tool-subject.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,missionBrief,openSteps,planText,remainingPlanText} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -342,7 +343,7 @@ export async function runAgent({
    toolCalls++; if(toolCalls>policy.maxToolCalls){await drain();return {status:'blocked',reason:'TOOL_CALL_BUDGET',receipts:allReceipts,journal};}
    const tool=registry.get(call?.name);
    if(tool?.concurrency!=='parallel'){const early=await drain();if(early)return early;}
-   emit({type:'agent.tool_started',step,name:String(call?.name||'unknown'),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
+   emit({type:'agent.tool_started',step,name:String(call?.name||'unknown'),subject:toolCallSubject(call?.name,call?.arguments),toolPurpose:tool?.description?String(tool.description).slice(0,240):null});
    const capabilityDenied=tool&&Array.isArray(toolCapabilities)&&(tool.capabilities.length===0||tool.capabilities.some(capability=>!toolCapabilities.includes(capability)));
    if(!tool||!tool.availability||capabilityDenied||!isPlainObject(call?.arguments)) {
     const receipt=await record({kind:'tool',name:String(call?.name||'unknown'),status:'blocked',input:call?.arguments||null,output:{reason:'TOOL_NOT_AVAILABLE_OR_ARGUMENTS_INVALID'}});
@@ -491,7 +492,7 @@ export async function runAgent({
      }
     } catch { modelContent=bounded({output:receiptOutput,receipt:receipt.id,modelOutput:'TRANSFORM_FAILED'}); }
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
-    emit({type:'agent.tool_completed',name:tool.name,output});
+    emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
    } catch(error) {
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID')?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
@@ -503,7 +504,7 @@ export async function runAgent({
      status,error:failureCode,diagnostic,receipt:receipt.id,
      recoveryHint:'Inspect the failure and current state. Do not blindly repeat the same action; choose a materially different safe approach or explain the blocker.'
     })});
-    emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,status,reason:failureCode,diagnostic});
+    emit({type:status==='cancelled'?'agent.cancelled':'agent.tool_failed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),status,reason:failureCode,diagnostic});
     if(status==='cancelled')return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
     if(failureCode==='RUN_TIME_BUDGET'){emit({type:'agent.run_budget_exhausted',step,tool:tool.name});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    }

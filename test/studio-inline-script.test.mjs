@@ -24,12 +24,13 @@ test('interrupted text missions recover automatically without a manual resume co
 
 test('image-backed interrupted missions fail closed until the original image is attached again', () => {
   assert.match(studio, /pendingRun\.imageAttached/);
-  assert.match(studio, /Originalbilden sparas inte i chattjournalen/);
+  assert.match(studio, /Bilden sparas inte i historiken/);
 });
 
 test('recovered stream completion does not append the same assistant reply twice to chat context', () => {
-  const recovered = source.slice(source.indexOf('onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})') - 160,
-    source.indexOf('onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})') + 180);
+  const marker = 'meta=>finishChatResponse(assistant,body,meta,{recovered:true})';
+  assert.ok(source.includes(marker));
+  const recovered = source.slice(source.indexOf(marker) - 160, source.indexOf(marker) + 180);
   assert.match(recovered, /finishChatResponse/);
   assert.doesNotMatch(recovered, /chatHistory\.push/);
 });
@@ -59,17 +60,24 @@ test('chat Markdown is rendered from DOM nodes only and links are limited to htt
 });
 
 test('a paused run says it waits for approval and is never reported as finished', () => {
-  const complete = source.slice(source.indexOf('function completeRunProgress'), source.indexOf('function addChatMessage'));
-  assert.match(complete, /meta\?\.status==="awaiting_approval"[\s\S]*Väntar på ditt godkännande[\s\S]*return;/);
-  assert.match(complete, /meta\?\.status==="blocked"/);
+  const verdictSource = source.slice(source.indexOf('function turnVerdict'), source.indexOf('const GLOBAL_STATE_TEXT'));
+  const turnVerdict = new Function(verdictSource + '\nreturn turnVerdict;')();
+  assert.deepEqual(turnVerdict({ status: 'awaiting_approval' }), { state: 'waiting', text: 'Väntar på ditt godkännande' });
+  assert.deepEqual(turnVerdict({ status: 'blocked' }), { state: 'error', text: 'Stoppat av säkerhetsreglerna' });
+  assert.deepEqual(turnVerdict({ status: 'completed' }), { state: 'success', text: 'Klart' });
+  assert.deepEqual(turnVerdict({ status: 'completed' }, { recovered: true }), { state: 'success', text: 'Klart · hämtat efter avbrott' });
+  assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'not_run' } }).state, 'warning');
+  assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'failed' } }).state, 'error');
+  assert.equal(turnVerdict({ status: 'failed' }).state, 'error');
+  assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'passed' } }, { game: true }).text, 'Spelet är byggt och speltestat');
+  assert.equal(turnVerdict({ status: 'completed', projectOutcome: { status: 'passed' } }).text, 'Byggt och testat');
 });
 
-test('Studio consumes server heartbeats and visibly distinguishes active from stale execution', () => {
+test('Studio consumes server heartbeats and says so on the turn line when the server goes quiet', () => {
   assert.match(source, /else if\(event===\"heartbeat\"\)onHeartbeat\?\.\(payload\)/);
-  assert.match(source, /onHeartbeat:\(\)=>noteRunHeartbeat\(\)/);
-  assert.match(source, /function noteRunHeartbeat\(\)/);
-  assert.match(source, /age>35_000\?\"stale\":\"active\"/);
-  assert.match(html, /id=\"runHeartbeat\" class=\"run-heartbeat\"/);
+  assert.match(source, /onHeartbeat:\(\)=>noteTurnSignal\(assistant\)/);
+  assert.match(source, /const stale=silent>35_000/);
+  assert.match(source, /"ingen signal på "/);
 });
 
 test('Studio auto-opens the exact signed build artifact even while gameplay verification is still incomplete', () => {
@@ -111,8 +119,14 @@ test('a dropped connection is recovered into the same bubble without unlocking t
   assert.doesNotMatch(recover, /input\.disabled=false|classList\.remove\("busy"\)/);
 });
 
-test('run progress labels follow the actual work instead of assuming a game', () => {
-  assert.doesNotMatch(html, /Kontrollerar spelet/);
-  assert.match(source, /web:\{understand:"Förstår frågan",build:"Söker och läser källor"/);
-  assert.match(source, /game:\{[^}]*verify:"Speltestar spelet"/);
+test('turn steps describe the actual work and never the plumbing around it', () => {
+  assert.doesNotMatch(html, /Kontrollerar spelet|runProgress|agentActivityTemplate/);
+  assert.match(source, /search_web:s=>s\?"Söker: "\+s:"Söker på webben"/);
+  assert.match(source, /web_read:s=>s\?"Läser "\+s:"Läser en webbsida"/);
+  const quiet = source.slice(source.indexOf('const TURN_QUIET_PHASES'), source.indexOf('const BUILD_STAGE_TEXT'));
+  for (const phase of ['agent_start', 'mission_run_started', 'project_memory', 'persistence', 'mission_run_completed', 'model_completed']) {
+    assert.match(quiet, new RegExp('"' + phase + '"'), phase + ' must stay out of the chat');
+  }
+  const handlers = source.slice(source.indexOf('function turnStreamHandlers'), source.indexOf('function addChatMessage'));
+  assert.doesNotMatch(handlers, /onActivity/, 'live activity duplicates status and is not rendered');
 });

@@ -2647,6 +2647,11 @@ test('public chat reads a web page with web_read, fences it for the model and st
     assert.match(modelText, /Physics is 30% faster/);
     assert.doesNotMatch(modelText, /Meny/, 'navigation boilerplate is removed');
     assert.match(stream, /Läser en webbsida/);
+    const events = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value));
+    const started = events.find(item => item.phase === 'tool' && item.toolName === 'web_read');
+    const finished = events.find(item => item.phase === 'tool_complete' && item.toolName === 'web_read');
+    assert.equal(started.subject, 'docs.example/godot-4-5', 'the chat can say which page is being read');
+    assert.equal(finished.subject, 'docs.example/godot-4-5', 'completion names the same step so the UI closes the right one');
     assert.match(stream, /event: sources/);
     assert.match(stream, /Godot 4\.5 release notes/);
     const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => Array.isArray(item.sourcesRead));

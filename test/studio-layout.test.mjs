@@ -80,7 +80,7 @@ test("Studio has one token-driven design system and responsive layout contract",
 });
 
 test("Studio components are defined once, never layered with overriding passes", () => {
-  for (const selector of [".studio", ".scene", ".operator", ".prompt-shell", ".prompt-meta", ".chat-log", ".chat-message", ".chat-message.user", ".agent-activity", ".prompt-row", ".send", ".studio-header", ".studio-rail", ".mission-library", ".run-progress", ".identity", ".toast"]) {
+  for (const selector of [".studio", ".scene", ".operator", ".prompt-shell", ".prompt-meta", ".chat-log", ".chat-message", ".chat-message.user", ".turn-work", ".turn-step", ".prompt-row", ".send", ".studio-header", ".studio-rail", ".mission-library", ".identity", ".toast"]) {
     const baseRules = cssDeclarations.filter(rule => !rule.media && rule.selector === selector);
     assert.equal(baseRules.length, 1, selector + " must have exactly one base rule outside media queries (found " + baseRules.length + ")");
   }
@@ -141,40 +141,15 @@ test("Studio keeps the game canvas visible beside a dedicated Operator workspace
   assert.equal(decl(".studio-chat-toggle", "display", "(max-width: 700px)"), "inline-flex");
 });
 
-test("Chat exposes a live engineering activity timeline backed by streamed activity events", () => {
-  assert.match(html, /feed\.classList\.add\("agent-activity"\)/);
-  assert.match(html, /event==="activity"/);
-  assert.match(html, /function renderAgentActivity/);
-  assert.match(html, /ARBETAR · /);
-  assert.match(html, /TÄNKER · INVÄNTAR MODELLSVAR/);
-  assert.match(html, /assistant\._activeModelActivity=item/);
-  assert.match(html, /kind==="model_started"\|\|kind==="agent\.model_started"/);
-  assert.match(html, /"model_progress","model_output_progress","model_completed"/);
-  assert.match(html, /assistant\._activityFeed\.dataset\.state="active"/);
-  assert.match(html, /SPARAT ARBETSFLÖDE · VISA DETALJER/);
-  assert.doesNotMatch(html, /"Orsak: "\+details\.reason\.slice\(0,100\)/);
-  assert.match(html, /const states=\{inspected:"inspekterad",failed:"fel upptäckta"/);
-  assert.match(html, /details\.sourceMutationCount\+" källändringar"/);
-  assert.match(html, /details\.elapsedMs\/1000\)\.toFixed\(1\)/);
-  assert.match(html, /details\.artifactDigest\.slice\(0,12\)/);
-  assert.match(html, /KLART · VISA ARBETSFLÖDET/);
-  assert.match(html, /KLART MED FÖRBEHÅLL · VISA DETALJER/);
-  assert.match(html, /STOPPAT · VISA ORSAK/);
-  assert.match(html, /while\(list\.children\.length>24\)/);
-  assert.match(html, /const eventId=typeof payload\.id==="string"&&payload\.id\.length<=200\?payload\.id:null/);
-  assert.match(html, /assistant\._activityIds\.has\(eventId\)\)return/);
-  assert.match(html, /while\(assistant\._activityIds\.size>160\)/);
-  assert.match(html, /item\.dataset\.eventId=eventId/);
-  assert.doesNotMatch(html, /AGENT ACTIVITY · .*EVENTS SAVED/);
-  assert.ok(cssDeclarations.some(rule => rule.selector === '.agent-activity[data-state="active"] > summary::before' && /pulse/.test(rule.props.get("animation") ?? "")), "active work trace must pulse");
-});
-
-test("Studio shows a live server heartbeat and stale-connection warning during long tool calls", () => {
-  assert.match(markup, /id="runHeartbeat" class="run-heartbeat" data-state="waiting"/);
-  assert.match(appScript, /onHeartbeat:\(\)=>noteRunHeartbeat\(\)/);
-  assert.match(appScript, /age>35_000\?"stale":"active"/);
-  assert.equal(decl(".run-heartbeat[data-state=\"stale\"]", "color"), "var(--warn)");
-  assert.equal(decl(".run-heartbeat[data-state=\"active\"]", "color"), "var(--ok)");
+test("Each assistant turn has one live status line with its real steps folded underneath", () => {
+  assert.match(html, /function createTurn\(item,\{live=true\}=\{\}\)/);
+  assert.match(html, /function turnEvent\(item,payload,\{replay=false\}=\{\}\)/);
+  assert.match(html, /summary\.setAttribute\("aria-live","off"\)/);
+  assert.match(html, /while\(turn\.steps\.children\.length>80\)/);
+  assert.match(html, /for\(const item of activity\)turnEvent\(lastAssistant,item,\{replay:true\}\)/);
+  assert.doesNotMatch(html, /class="message-status"|"agent-activity"|ARBETSFÖRLOPP/);
+  assert.ok(cssDeclarations.some(rule => rule.selector === '.turn-work[data-state="working"] .turn-dot::after' && /spin/.test(rule.props.get("animation") ?? "")), "a working turn shows a spinner");
+  assert.equal(decl('.turn-work[data-signal="stale"] .turn-meta', "color"), "var(--warn)");
 });
 
 test("Chat stays screenshot-capable without a dedicated screenshot button", () => {
@@ -252,10 +227,10 @@ test("Studio exposes an owner-scoped Mission Library and an explicit new-session
   assert.match(html, /x-nyaninja-project-key/);
   assert.match(html, /function openSavedMission/);
   assert.match(html, /function startNewMission/);
-  assert.match(html, /ÅTERUPPTAR AUTOMATISKT/);
+  assert.match(html, /Fortsätter där körningen avbröts/);
   assert.match(html, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
   assert.doesNotMatch(html, /textContent="Återuppta körning"/);
-  assert.match(html, /projektminnet följer med automatiskt/);
+  assert.match(html, /NyaNinja minns fortfarande projektet/);
 });
 
 
@@ -268,8 +243,8 @@ test("Studio conversation uses a quiet editorial transcript and a compact mobile
   assert.match(html, /Beskriv vad du vill bygga, ändra eller undersöka/);
   assert.match(html, /speaker\.textContent=role==="user"\?"DU":"NYANINJA"/);
   assert.doesNotMatch(html, /NYANINJA · OPERATOR/);
-  assert.match(html, /SPARAT ARBETSFLÖDE · VISA DETALJER/);
-  assert.match(html, /tidigare uppdrag/);
+  assert.match(html, /createTurn\(lastAssistant,\{live:false\}\)/);
+  assert.match(html, /turn\.work\.hidden=state==="success"&&!turn\.steps\.children\.length/);
 });
 
 
@@ -310,10 +285,9 @@ test("Operator and transcript widths remain bounded across desktop, tablet and m
 test("Studio separates its stylesheet and keeps the transcript and progress accessible", () => {
   assert.match(html, /<link rel="stylesheet" href="\.\/studio\.css">/);
   assert.match(html, /id="chatLog" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false"/);
-  assert.match(html, /id="runProgress" hidden role="region" aria-label="Arbetssteg"/);
-  assert.match(html, /item\.setAttribute\("aria-current","step"\)/);
-  assert.match(html, /item\.setAttribute\("aria-label",item\.textContent\.trim\(\)/);
-  assert.match(html, /aria-label="Förfluten tid" aria-live="off"/);
+  assert.match(html, /steps\.setAttribute\("aria-label","Steg"\)/);
+  assert.match(html, /plan\.setAttribute\("aria-label","Plan"\)/);
+  assert.match(html, /li\.setAttribute\("aria-label",item\.title\.slice\(0,160\)\+", "\+labels\[li\.dataset\.status\]\)/);
 });
 test("The primary workspace never changes modes from an accidental background click", () => {
   assert.doesNotMatch(html, /\$\("#gameRoom"\)\.addEventListener\("click"/);

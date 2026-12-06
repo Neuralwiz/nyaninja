@@ -1,7 +1,8 @@
 // Studio chat state smoke: serves the real Studio files with a scripted /api/chat and project
-// journal, then checks the states a person sees: a dropped connection recovered into the same
-// bubble, rendered Markdown with safe links, an honest "waiting for approval" state with a
-// Swedish approval card, and a new message closing (and declining) an open approval.
+// journal, then checks the states a person sees: one quiet status line per turn that filters the
+// server's plumbing statuses, a dropped connection recovered into the same bubble, rendered
+// Markdown with safe links, an honest "waiting for approval" state with a Swedish approval card,
+// and a new message closing (and declining) an open approval.
 import { createServer } from 'node:http';
 import { mkdir, readFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
@@ -16,7 +17,8 @@ const types = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/jav
 const digest = 'b'.repeat(64);
 const permitId = 'permit_abcdefghijklmnop';
 const log = [];
-let scenario = 'drop';
+let scenario = 'research';
+let releaseResearch = null;
 let chatCalls = 0, historyCalls = 0;
 const ANSWER = '## Resultat\n\nWikipedia anger **8 849 meter**. Läs mer på [Wikipedia](https://sv.wikipedia.org/wiki/Mount_Everest).\n\n- Första punkten\n- Andra med `kod`\n\n| Källa | Värde |\n| --- | --- |\n| Wikipedia | 8 849 m |\n\n[farlig](javascript:alert(1)) och [Merkurius](https://sv.wikipedia.org/wiki/Merkurius_(planet))';
 
@@ -26,6 +28,41 @@ function sse(res, events, { close = true, dropAfter = false } = {}) {
   for (const [event, data] of events) res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq }) + '\n\n');
   if (dropAfter) return setTimeout(() => res.socket.destroy(), 50);
   if (close) res.end();
+}
+// A research run as the Worker really streams it, plumbing included, paused halfway for inspection.
+async function researchRun(res) {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+  let seq = 0;
+  const write = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq, occurredAt: new Date().toISOString() }) + '\n\n');
+  const plan = done => ({ plan: [
+    { title: 'Sök efter höjden', status: done > 0 ? 'done' : 'in_progress' },
+    { title: 'Läs två oberoende källor', status: done > 1 ? 'done' : done === 1 ? 'in_progress' : 'pending' },
+    { title: 'Jämför och svara', status: done > 2 ? 'done' : 'pending' }], nextStep: done < 3 ? 'Läs Wikipedia och Britannica' : '' });
+  write('session', { missionId: 'm-research' });
+  write('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
+  write('status', { phase: 'project_memory', tone: 'success', label: 'Projektminne laddat · 1 tidigare sessioner · 2 meddelanden' });
+  write('status', { phase: 'mission_run_started', label: 'Agentkörningen registrerad i projektjournalen' });
+  write('status', { phase: 'model_started', label: 'Grok analyserar nästa steg · steg 1' });
+  write('plan', plan(0));
+  write('status', { phase: 'tool', toolName: 'search_web', subject: 'mount everest höjd', label: 'Söker på webben' });
+  write('status', { phase: 'tool_complete', tone: 'success', toolName: 'search_web', subject: 'mount everest höjd', label: 'Webbsökningen klar' });
+  write('plan', plan(1));
+  write('status', { phase: 'model_completed', label: 'Nästa steg: Läser en webbsida' });
+  write('status', { phase: 'tool', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Läser en webbsida' });
+  write('delta', { text: 'Jag läser Wikipedia först.' });
+  await new Promise(resolveRelease => { releaseResearch = resolveRelease; });
+  write('status', { phase: 'tool_complete', tone: 'success', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Verktyget klart' });
+  write('status', { phase: 'tool', toolName: 'web_read', subject: 'britannica.com/place/Mount-Everest', label: 'Läser en webbsida' });
+  write('status', { phase: 'tool_complete', tone: 'success', toolName: 'web_read', subject: 'britannica.com/place/Mount-Everest', label: 'Verktyget klart' });
+  write('plan', plan(3));
+  write('status', { phase: 'answer', label: 'Sammanställer och kontrollerar slutresultatet' });
+  write('status', { phase: 'mission_run_completed', label: 'Agentresultat journalfört' });
+  write('done', { status: 'completed', missionId: 'm-research', persistence: 'durable', receipts: [{}, {}, {}],
+    answer: 'Mount Everest är **8 849 meter** hög enligt både [Wikipedia](https://sv.wikipedia.org/wiki/Mount_Everest) och Britannica.',
+    sourcesRead: [{ url: 'https://sv.wikipedia.org/wiki/Mount_Everest', title: 'Mount Everest – Wikipedia', via: 'web_read' },
+      { url: 'https://www.britannica.com/place/Mount-Everest', title: 'Mount Everest | Britannica', via: 'web_read' }],
+    sourceCheck: { status: 'verified', facts: 1, onPages: 1, pagesRead: 2 } });
+  res.end();
 }
 
 const server = createServer(async (req, res) => {
@@ -37,6 +74,7 @@ const server = createServer(async (req, res) => {
     chatCalls++;
     const payload = JSON.parse(body || '{}');
     log.push('chat:' + chatCalls + ':' + payload.message);
+    if (scenario === 'research') return researchRun(res);
     if (scenario === 'drop') {
       if (chatCalls === 1) return sse(res, [['session', { missionId: 'm-drop' }], ['status', { phase: 'tool', toolName: 'web_search', label: 'Söker på webben' }], ['delta', { text: 'Halvvägs…' }]], { dropAfter: true });
       return sse(res, [['error', { error: 'AGENT_RUN_FAILED', message: 'busy', diagnostic: { message: 'MISSION_RUN_ALREADY_ACTIVE' } }]]);
@@ -54,6 +92,18 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' });
     if (path.endsWith('/games')) return res.end(JSON.stringify({ ok: true, games: [] }));
     if (path.endsWith('/missions')) return res.end(JSON.stringify({ ok: true, missions: [] }));
+    if (path.endsWith('/chat') && scenario === 'restore') {
+      const item = (index, activityType, label, details, tone = 'working') => ({ id: 'a' + index, kind: activityType, label, tone, details, occurredAt: '2026-12-06T20:39:0' + index + '.000Z' });
+      return res.end(JSON.stringify({ ok: true, pendingRun: null, messages: [
+        { role: 'user', content: 'Vad står överst på Hacker News?' },
+        { role: 'assistant', content: 'Överst ligger **en artikel om Rust**.', status: 'completed' }],
+        activity: [
+          item(0, 'project.memory_loaded', 'Projektminne laddat · 1 tidigare projekt-sessioner', { missionCount: 1 }, 'success'),
+          item(1, 'agent.model_started', 'Grok analyserar nästa steg', {}),
+          item(2, 'agent.tool_started', 'Läser sidan i webbläsaren', { toolName: 'browser_read', subject: 'news.ycombinator.com' }),
+          item(3, 'agent.tool_completed', 'Läser sidan i webbläsaren · klart', { toolName: 'browser_read', subject: 'news.ycombinator.com' }, 'success'),
+          item(4, 'agent.answer_ready', 'Agenten har ett svar att lämna', {}, 'success')] }));
+    }
     if (path.endsWith('/chat')) {
       historyCalls++;
       const q = 'Hur hög är Mount Everest enligt Wikipedia?';
@@ -77,7 +127,8 @@ const server = createServer(async (req, res) => {
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const base = 'http://127.0.0.1:' + server.address().port + '/';
 const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox'] } : {});
-const page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
+const [viewportWidth, viewportHeight] = (process.env.STUDIO_SMOKE_VIEWPORT || '1440x960').split('x').map(Number);
+const page = await browser.newPage({ viewport: { width: viewportWidth, height: viewportHeight } });
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
 page.on('dialog', d => { errors.push('dialog:' + d.message()); d.dismiss(); });
@@ -86,18 +137,57 @@ const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 const send = async text => { await page.fill('#commandInput', text); await page.press('#commandInput', 'Enter'); };
 
-// 1. Dropped connection: the answer lands in the same bubble, composer stays locked meanwhile.
+// 1. A research run: one quiet live line, real steps only, plumbing filtered, header says one thing.
+await send('Hur hög är Mount Everest? Kolla två källor.');
+await page.waitForFunction(() => /sv\.wikipedia\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
+const mid = await page.evaluate(() => {
+  const turn = document.querySelector('.chat-message.assistant .turn-work');
+  return { label: turn.querySelector('.turn-label').textContent, meta: turn.querySelector('.turn-meta').textContent, state: turn.dataset.state,
+    statusLines: document.querySelectorAll('.chat-message.assistant .turn-work').length, header: document.querySelector('#headerOperatorState').textContent,
+    text: document.querySelector('#operator').innerText, steps: [...turn.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label').textContent),
+    draft: document.querySelector('.chat-message.assistant .message-body').classList.contains('is-draft') };
+});
+check('live line names the page being read', mid.label === 'Läser sv.wikipedia.org/wiki/Mount_Everest', mid.label);
+check('one status line per turn, plan progress in its meta', mid.statusLines === 1 && /plan 1\/3/.test(mid.meta), mid.meta);
+check('header pill says one short thing', /^ARBETAR · \d+:\d\d$/.test(mid.header.trim()), mid.header);
+check('plumbing never reaches the chat', !/journal|Projektminne|Grok analyserar|agentkörning|Agentresultat/i.test(mid.text), mid.text.match(/journal|Projektminne|Grok analyserar|agentkörning/i)?.[0]);
+check('steps are the real actions', mid.steps.join(' | ') === 'done:Söker: mount everest höjd | working:Läser sv.wikipedia.org/wiki/Mount_Everest', mid.steps.join(' | '));
+check('interim text is shown as a draft', mid.draft);
+await page.locator('.turn-work > summary').click();
+await page.screenshot({ path: resolve(OUTPUT, 'research-live.png') });
+await page.locator('.turn-work > summary').click();
+releaseResearch();
+await page.waitForFunction(() => document.querySelector('.chat-message.assistant .turn-work')?.dataset.state === 'success', null, { timeout: 10000 });
+const done = await page.evaluate(() => {
+  const item = document.querySelector('.chat-message.assistant'), turn = item.querySelector('.turn-work');
+  return { label: turn.querySelector('.turn-label').textContent, meta: turn.querySelector('.turn-meta').textContent, steps: turn.querySelectorAll('.turn-step').length,
+    open: turn.querySelectorAll('.turn-step[data-state="working"]').length, footer: item.querySelector('.turn-footer')?.innerText || '',
+    receipts: [...item.querySelectorAll('.chat-receipt')].map(chip => chip.textContent), header: document.querySelector('#headerOperatorState').textContent,
+    draft: item.querySelector('.message-body').classList.contains('is-draft'), strong: item.querySelector('.message-body strong')?.textContent };
+});
+check('finished line is quiet and honest', done.label === 'Klart' && /plan 3\/3/.test(done.meta) && done.open === 0, done.label + ' · ' + done.meta);
+check('three real steps, nothing else', done.steps === 3, String(done.steps));
+check('footer shows sources and the source check only', /2 lästa källor/.test(done.footer) && done.receipts.length === 1 && /Källgranskat · 1 av 1 uppgifter styrkta/.test(done.receipts[0]), done.footer.replace(/\n/g, ' / '));
+check('answer rendered, not a draft', !done.draft && done.strong === '8 849 meter');
+check('header returns to a single word', done.header.trim() === 'KLART', done.header);
+await page.waitForTimeout(400);
+await page.screenshot({ path: resolve(OUTPUT, 'research-done.png') });
+
+// 2. Dropped connection: the answer lands in the same bubble, composer stays locked meanwhile.
+scenario = 'drop';chatCalls = 0;
+await page.evaluate(() => startNewMission());
 await send('Hur hög är Mount Everest enligt Wikipedia?');
 await page.waitForTimeout(1500);
-const during = await page.evaluate(() => ({ locked: document.querySelector('#commandInput').disabled, status: document.querySelector('.chat-message.assistant:last-child .message-status')?.textContent, cancel: !document.querySelector('#cancelRun').hidden }));
+const during = await page.evaluate(() => ({ locked: document.querySelector('#commandInput').disabled, status: document.querySelector('.chat-message.assistant:last-child .turn-label')?.textContent, cancel: !document.querySelector('#cancelRun').hidden }));
 check('composer locked during recovery', during.locked, during.status);
+check('recovery is said on the turn line', /Anslutningen bröts/.test(during.status || ''), during.status);
 check('cancel stays available during recovery', during.cancel);
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .message-body.markdown'), null, { timeout: 30000 });
 const after = await page.evaluate(() => {
   const bubbles = [...document.querySelectorAll('.chat-message')].map(m => m.classList.contains('user') ? 'U' : 'A').join('');
   const body = document.querySelector('.chat-message.assistant:last-child .message-body');
   return { bubbles, strong: body.querySelector('strong')?.textContent, links: [...body.querySelectorAll('a')].map(a => a.href), table: !!body.querySelector('table'), list: body.querySelectorAll('li').length, h: body.querySelector('h4')?.textContent,
-    locked: document.querySelector('#commandInput').disabled, cancelHidden: document.querySelector('#cancelRun').hidden, status: document.querySelector('.chat-message.assistant:last-child .message-status').textContent, html: body.innerHTML.includes('javascript:') };
+    locked: document.querySelector('#commandInput').disabled, cancelHidden: document.querySelector('#cancelRun').hidden, status: document.querySelector('.chat-message.assistant:last-child .turn-label').textContent, html: body.innerHTML.includes('javascript:') };
 });
 check('one user + one assistant bubble', after.bubbles === 'UA', after.bubbles);
 check('markdown bold rendered', after.strong === '8 849 meter');
@@ -105,6 +195,7 @@ check('http link clickable, javascript link dropped', after.links.length === 2 &
 check('table and list rendered', after.table && after.list === 2);
 check('heading rendered', after.h === 'Resultat', after.h);
 check('composer unlocked after answer', !after.locked && after.cancelHidden, after.status);
+check('turn line says the answer was recovered', after.status === 'Klart · hämtat efter avbrott', after.status);
 check('re-stream attempted while run active, not duplicated', chatCalls >= 2 && chatCalls <= 3, 'chat calls ' + chatCalls);
 await page.screenshot({ path: resolve(OUTPUT, 'recovered.png') });
 
@@ -115,11 +206,11 @@ await send('Fyll i beställningen på httpbin och skicka den');
 await page.waitForSelector('.approval-card[data-state="pending"]', { timeout: 10000 });
 const appr = await page.evaluate(() => {
   const card = document.querySelector('.approval-card');
-  return { title: document.querySelector('#runProgressTitle').textContent, estimate: document.querySelector('#runEstimate').textContent,
+  return { title: document.querySelector('.chat-message.assistant .turn-label').textContent, estimate: document.querySelector('#headerOperatorState').textContent,
     heading: card.querySelector('strong').textContent, summary: card.querySelector('.approval-summary').textContent,
     technicalOpen: card.querySelector('details').open, deny: [...card.querySelectorAll('button')].map(b => b.textContent + (b.disabled ? '(off)' : '')),
     locked: document.querySelector('#commandInput').disabled, cancelHidden: document.querySelector('#cancelRun').hidden, send: document.querySelector('.send').textContent.trim(),
-    steps: [...document.querySelectorAll('[data-run-step]')].map(li => li.textContent + ':' + (li.dataset.state || '')).join(' | '), placeholder: document.querySelector('#commandInput').placeholder };
+    steps: [...document.querySelectorAll('.turn-step')].map(li => li.textContent + ':' + (li.dataset.state || '')).join(' | '), placeholder: document.querySelector('#commandInput').placeholder };
 });
 check('progress says waiting for approval', appr.title === 'Väntar på ditt godkännande', appr.title + ' / ' + appr.estimate);
 check('steps never show the game wording', !/spelet/i.test(appr.steps), appr.steps);
@@ -139,9 +230,27 @@ await page.waitForTimeout(300);
 const sup = await page.evaluate(() => { const card = document.querySelector('.approval-card'); return { buttons: [...card.querySelectorAll('button')].filter(b => !b.disabled && !b.hidden && b.offsetParent).length, status: card.querySelector('.approval-status').textContent }; });
 check('superseded card has no clickable button', sup.buttons === 0, sup.status);
 check('superseded permit declined on server', log.includes('deny'));
-const oldTurn = await page.evaluate(() => document.querySelector('.approval-card').closest('.chat-message').querySelector('.message-status').textContent);
-check('old turn no longer claims to wait', oldTurn === 'INTE UTFÖRT', oldTurn);
+const oldTurn = await page.evaluate(() => document.querySelector('.approval-card').closest('.chat-message').querySelector('.turn-label').textContent);
+check('old turn no longer claims to wait', oldTurn === 'Inte utfört', oldTurn);
 await page.screenshot({ path: resolve(OUTPUT, 'superseded.png') });
+
+// 4. A reloaded session reads like the live one: one quiet line, the real step, no plumbing.
+scenario = 'restore';
+await page.evaluate(() => { const key = Object.keys(localStorage).find(name => name.startsWith('nyaninja.mission.v1:') && !name.endsWith(':confirmed'));
+  localStorage.setItem(key, 'm-restore'); localStorage.setItem(key + ':confirmed', 'm-restore'); });
+await page.reload({ waitUntil: 'load' });
+await page.waitForSelector('.chat-message.assistant .turn-work', { state: 'attached', timeout: 10000 });
+const restored = await page.evaluate(() => {
+  const turn = document.querySelector('.chat-message.assistant .turn-work');
+  return { label: turn.querySelector('.turn-label').textContent, meta: turn.querySelector('.turn-meta').textContent, state: turn.dataset.state,
+    steps: [...turn.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label').textContent),
+    text: document.querySelector('#chatLog').innerText, header: document.querySelector('#headerOperatorState').textContent };
+});
+check('restored turn is one quiet line', restored.label === 'Klart' && restored.meta === '1 steg' && restored.state === 'success', restored.label + ' · ' + restored.meta);
+check('restored steps keep their subject', restored.steps.join(' | ') === 'done:Läser news.ycombinator.com', restored.steps.join(' | '));
+check('restored chat has no plumbing', !/Projektminne|Grok|Agenten har/.test(restored.text));
+check('header is ready after reload', restored.header.trim() === 'REDO', restored.header);
+await page.screenshot({ path: resolve(OUTPUT, 'restored.png') });
 
 check('no page errors', errors.length === 0, errors.join(' | '));
 await browser.close(); server.close();

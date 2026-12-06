@@ -1429,6 +1429,8 @@ function chatAgentActivityFromEvent(event) {
   for (const key of numericFields) if (Number.isSafeInteger(event[key])) details[key] = event[key];
   if (toolName) details.toolName = toolName;
   if (safeToolNames.length) details.toolNames = safeToolNames;
+  const subject = safeChatActivityText(event.subject, 120);
+  if (subject) details.subject = subject;
   if (typeof event.path === 'string' && isUserProjectWorkspacePath(event.path)) details.path = event.path.slice(0, 240);
   for (const key of ['assetId','gameObjectId','animationState','sequenceId']) {
     const value = safeChatActivityText(event[key], 64);
@@ -1622,7 +1624,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       if (!Number.isSafeInteger(item?.index) || typeof item?.activityType !== 'string' ||
           !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
       const details = {};
-      for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
+      for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'subject', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
         'reason', 'action', 'reviewStatus', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus', 'responsiveStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
@@ -4038,7 +4040,7 @@ async function handleXaiChat(request, env) {
           deliver(type, data);
           if (type === 'status' && typeof data?.label === 'string') {
             const details = {};
-            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','missionCount','messageCount','memoryBackfill','revision','path','version','exitCode','toolName','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
+            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','missionCount','messageCount','memoryBackfill','revision','path','version','exitCode','toolName','subject','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
               const value = data[key];
               if (typeof value === 'string') details[key] = value.slice(0, key === 'diagnostic' ? 320 : 240);
               else if (Number.isSafeInteger(value)) details[key] = value;
@@ -4258,6 +4260,7 @@ async function handleXaiChat(request, env) {
             }
             else if (event.type === 'agent.tool_started') send('status', {
               phase: 'tool', tone: 'working', toolName: event.name, step: event.step,
+              subject: typeof event.subject === 'string' ? event.subject.slice(0, 120) : null,
               label: swedishToolLabel(event.name)
             });
             else if (event.type === 'agent.tool_completed') {
@@ -4272,7 +4275,7 @@ async function handleXaiChat(request, env) {
                 const tone = build.status === 'failed' || build.browserStatus === 'failed' || build.assetAudit?.status === 'failed'
                   ? 'error' : deliveryPassed ? 'success' : 'warning';
                 send('status', {
-                  phase: 'tool_complete', tone,
+                  phase: 'tool_complete', tone, toolName: event.name,
                   label: tone === 'error' ? 'Bygget misslyckades · spelet är inte leveransklart'
                     : deliveryPassed ? 'Bygg, artifact och webbläsarkontroll godkända'
                     : 'Byggsteget avslutat · leveransen är inte fullständigt verifierad'
@@ -4287,7 +4290,7 @@ async function handleXaiChat(request, env) {
                 const reason = [event.output?.reason, event.output?.verification?.reason, event.output?.error]
                   .find(value => typeof value === 'string' && /^[A-Z0-9_:-]{2,120}$/.test(value)) ?? null;
                 const screenshotIssues = Array.isArray(event.output?.screenshotIssues) ? event.output.screenshotIssues.slice(0, 2).map(String) : [];
-                send('status', { phase: 'tool_complete', tone, label: subject + ' ' + done, ...(reason && tone !== 'success' ? { reason } : {}), ...(screenshotIssues.length ? { screenshotIssues } : {}) });
+                send('status', { phase: 'tool_complete', tone, toolName: event.name, subject: typeof event.subject === 'string' ? event.subject.slice(0, 120) : null, label: subject + ' ' + done, ...(reason && tone !== 'success' ? { reason } : {}), ...(screenshotIssues.length ? { screenshotIssues } : {}) });
               }
               const screenshot = toolOutputScreenshot(event.name, event.output);
               if (screenshot) {
@@ -4302,6 +4305,7 @@ async function handleXaiChat(request, env) {
                 ? 'Åtgärden stoppades · kontrollerar behörighet och säkerhetsgränser'
                 : 'Åtgärden misslyckades · undersöker återhämtningsväg',
               toolName: event.name ?? null,
+              subject: typeof event.subject === 'string' ? event.subject.slice(0, 120) : null,
               errorCode: event.reason ?? null,
               diagnostic: typeof event.diagnostic === 'string' ? event.diagnostic.slice(0, 320) : null
             });
