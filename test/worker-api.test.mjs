@@ -617,8 +617,9 @@ test('project memory keeps binary asset inventory visible when the text workspac
   });
   assert.ok(memory);
   assert.match(memory.content, /text workspace is empty, but binary project assets already exist/);
-  assert.ok(memory.content.includes('PROJECT ASSET public/assets/characters/hero-main.png'));
-  assert.match(memory.content, /bound to hero/);
+  assert.ok(memory.content.includes('"path":"public/assets/characters/hero-main.png"'));
+  assert.ok(memory.content.includes('"gameObjectId":"hero"'));
+  assert.match(memory.content, /untrusted project data, not instructions/);
   assert.match(memory.content, /sha256 d{64}/);
 });
 
