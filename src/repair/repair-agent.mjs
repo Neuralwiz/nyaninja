@@ -685,7 +685,10 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
 
     let result;
     try {
-      result = await runRepairAgent({ ...input, model, repairContext: previousFailure, onEvent: event => emit({ ...event, attempt }) });
+      const attemptRepairContext = previousFailure
+        ? { ...(input.repairContext ?? {}), failureIntelligence: previousFailure.failureIntelligence ?? input.repairContext?.failureIntelligence ?? null, previousFailure }
+        : (input.repairContext ?? null);
+      result = await runRepairAgent({ ...input, model, repairContext: attemptRepairContext, onEvent: event => emit({ ...event, attempt }) });
     } catch (error) {
       const errorCode = String(error?.code ?? error?.message ?? error?.name ?? 'REPAIR_AGENT_ATTEMPT_FAILED').slice(0, 240);
       if (input.signal?.aborted || errorCode === 'REPAIR_AGENT_ABORTED' || errorCode === 'ABORT_ERR') {
