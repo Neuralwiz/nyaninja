@@ -163,7 +163,11 @@ export function createNinjaBuildPlan({ files, includeTests = true, runtimeProfil
       fail('BUILD_RUNTIME_REQUIRED_TOOL_MISSING');
     }
     const declaredNpmVersion = manifest.packageManager.match(/^npm@(\d+(?:\.\d+){0,2})/i)?.[1];
-    if (declaredNpmVersion && declaredNpmVersion !== npm.version) fail('BUILD_RUNTIME_PACKAGE_MANAGER_MISMATCH');
+    const declaredParts = declaredNpmVersion?.split('.') ?? [];
+    const installedParts = npm.version.split('.');
+    if (declaredParts.some((part, index) => installedParts[index] !== part)) {
+      fail('BUILD_RUNTIME_PACKAGE_MANAGER_MISMATCH');
+    }
   }
   if (byPath.has('pnpm-lock.yaml') || byPath.has('yarn.lock') ||
       byPath.has('bun.lock') || byPath.has('bun.lockb')) {
