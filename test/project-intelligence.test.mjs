@@ -81,6 +81,25 @@ test('project intelligence excludes sensitive and generated metadata and rejects
   assert.ok(incomplete.evidence.some(item => item.kind === 'integrity-mismatch'));
 });
 
+
+test('project intelligence discovers .NET solutions and SDK selection from actual files', async () => {
+  const f = fixture({
+    'global.json': JSON.stringify({ sdk: { version: '10.0.100', rollForward: 'latestFeature' } }),
+    'src/App/App.csproj': '<Project />',
+    'MySolution.sln': [
+      'Microsoft Visual Studio Solution File, Format Version 12.00',
+      'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "src\\\\App\\\\App.csproj", "{00000000-0000-0000-0000-000000000001}"',
+      'EndProject'
+    ].join('\\n')
+  });
+  const result = await inspectProjectIntelligence(f);
+  assert.equal(result.status, 'inspected');
+  assert.ok(result.manifests.some(item => item.format === 'dotnet-sdk-global'));
+  assert.ok(result.manifests.some(item => item.format === 'dotnet-solution'));
+  assert.ok(result.evidence.some(item => item.kind === 'toolchain-version' && item.detail.includes('10.0.100')));
+  assert.ok(result.evidence.some(item => item.kind === 'project-reference' && item.detail.includes('(present in inventory)')));
+});
+
 test('project intelligence applies deterministic inspection bounds', async () => {
   const f = fixture({ 'package.json': '{"scripts":{"test":"node --test"}}' });
   await assert.rejects(() => inspectProjectIntelligence({ ...f, maxFiles: 5001 }), /PROJECT_INTELLIGENCE_INPUT_INVALID/);

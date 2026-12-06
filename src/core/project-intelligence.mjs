@@ -56,7 +56,7 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
       name === 'go.mod' || name === 'makefile' || name === 'justfile' ||
       name === 'taskfile.yml' || name === 'taskfile.yaml' ||
       name === 'composer.json' || name === 'pom.xml' || name === 'build.gradle' ||
-      name === 'build.gradle.kts' || name === 'global.json' || name === '*.sln' ||
+      name === 'build.gradle.kts' || name === 'global.json' || /\.sln$/i.test(name) ||
       name === 'deno.json' || name === 'deno.jsonc' || name === 'bunfig.toml' ||
       name === 'requirements.txt' || name === 'pipfile' || name === 'uv.lock' ||
       name === 'pnpm-workspace.yaml' || name === 'lerna.json' ||
@@ -107,7 +107,24 @@ export async function inspectProjectIntelligence({ files = [], readFile, maxFile
   };
   for (const [path, source] of contents) {
     const name = path.split('/').at(-1).toLowerCase();
-    if (name === 'package.json' || name === 'deno.json' || name === 'deno.jsonc') {
+    if (name === 'global.json') {
+      const parsed = parseJson(source);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        addEvidence(evidence, 'manifest-invalid', path, 'JSON SDK selection file could not be parsed', 'blocking');
+        continue;
+      }
+      addManifest('dotnet-sdk-global', path, '.NET SDK selection metadata');
+      if (typeof parsed.sdk?.version === 'string') addEvidence(evidence, 'toolchain-version', path, '.NET SDK version declared: ' + parsed.sdk.version);
+    } else if (name.endsWith('.sln')) {
+      addManifest('dotnet-solution', path, 'Visual Studio solution file');
+      const projects = [...source.matchAll(/^Project\\("[^\\"]+"\\)\\s*=\\s*"([^\\"]+)"\\s*,\\s*"([^\\"]+\\.(?:csproj|fsproj|vbproj))"/gmi)];
+      for (const match of projects) {
+        const projectPath = match[2].replace(/\\\\/g, '/');
+        addEvidence(evidence, 'project-reference', path, 'Solution references ' + match[1] + ' at ' + projectPath +
+          (inventory.some(item => item.path.toLowerCase() === projectPath.toLowerCase()) ? ' (present in inventory)' : ' (not present in inventory)'));
+      }
+      addEvidence(evidence, 'solution-project-count', path, 'Discovered ' + projects.length + ' project reference(s)');
+    } else if (name === 'package.json' || name === 'deno.json' || name === 'deno.jsonc') {
       const parsed = parseJson(source);
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         addEvidence(evidence, 'manifest-invalid', path, 'JSON manifest could not be parsed', 'blocking');
