@@ -99,6 +99,38 @@ test('an already-aborted repair loop is terminally cancelled and never retried',
 });
 
 
+test('trusted diagnostic receipts survive the retry loop and final Change Capsule', async () => {
+  const baseCapsule = createChangeCapsule({
+    runId: 'diagnostic-loop-run',
+    baseline: { sourceSha256: sha256('diagnostic-baseline'), status: 'captured', files: [] },
+    evaluator: { id: 'diagnostic-evaluator', sha256: sha256('diagnostic-evaluator-bytes') },
+    environment: { execution: 'test-sandbox' },
+    decision: { status: 'no_candidate' }
+  });
+  const diagnosticExecution = {
+    schema: 'nyaninja/trusted-diagnostic-execution/v1', status: 'completed',
+    executionStatus: 'completed', kind: 'holdout_failure_reproduction',
+    hypothesisId: 'candidate_breaks_hidden_scenario', outcome: 'supports_hypothesis',
+    evidenceSha256: sha256('diagnostic-evidence')
+  };
+  const failureIntelligence = {
+    fingerprint: sha256('failure-intelligence'),
+    evidenceGraph: { fingerprint: sha256('evidence-graph') },
+    experimentPlan: { status: 'inconclusive', selected: null },
+    rootCause: 'unknown'
+  };
+  const result = await runRepairAgentLoop(async () => ({
+    status: 'no_candidate', candidates: [], capsule: baseCapsule,
+    failureIntelligence, diagnosticExecution
+  }), {
+    goal: 'diagnose a regression', model: { propose: async args => args }
+  }, { maxAttempts: 1 });
+  assert.equal(result.diagnosticExecution.evidenceSha256, diagnosticExecution.evidenceSha256);
+  assert.equal(result.repairLoop.attempts[0].diagnosticExecution.evidenceSha256, diagnosticExecution.evidenceSha256);
+  assert.equal(result.capsule.environment.repairLoop.attempts[0].diagnosticExecution.evidenceSha256, diagnosticExecution.evidenceSha256);
+  assert.equal(verifyChangeCapsule(result.capsule), true);
+});
+
 test('initial cross-surface evidence is bound into the first proposal and retained in the final capsule', async () => {
   const artifactDigest = 'a'.repeat(64);
   const seen = [];
