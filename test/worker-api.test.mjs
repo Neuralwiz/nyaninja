@@ -2043,7 +2043,7 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
   assert.match(source, /durable project asset budget/);
   assert.match(source, /manifest-backed SVG\/text assets only/);
   assert.match(source, /shouldOfferGameAssetTools\(env\.XAI_API_KEY\)/);
-  assert.match(source, /Operator selects paid assets when the game brief needs them/);
+  assert.match(source, /Do not make the user explicitly request art/);
   assert.match(source, /generateXaiGameImage\(/);
   assert.match(source, /decodeCanonicalBase64\(contentBase64, 8 \* 1024 \* 1024\)/);
   assert.match(source, /projectCoordinator\.putProjectAsset\(/);
