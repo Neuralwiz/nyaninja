@@ -55,6 +55,41 @@ function normalizedEvaluation(evaluation, evaluatorSha256) {
   };
 }
 
+function normalizedBaselineDiagnostic(value, evaluatorSha256) {
+  const sandbox = value?.sandbox ?? {};
+  const failures = Array.isArray(sandbox.holdoutFailures)
+    ? sandbox.holdoutFailures.slice(0, 100).map(item => typeof item === 'string'
+      ? clean(item)
+      : clean(item?.caseId ?? item?.testId ?? item?.id ?? item?.code))
+    : [];
+  const boundary = sandbox.boundaryProbe ?? null;
+  const suite = sandbox.testSuite ?? null;
+  return {
+    status: value?.status ?? 'unknown',
+    exitCode: Number.isInteger(value?.exitCode) ? value.exitCode : null,
+    testsPassed: value?.testsPassed === true,
+    evaluatorSha256: value?.evaluatorSha256 ?? null,
+    evaluatorTrusted: value?.evaluatorTrusted === true && value?.evaluatorSha256 === evaluatorSha256,
+    artifactDigest: DIGEST.test(value?.artifactDigest ?? '') ? value.artifactDigest : null,
+    logsDigest: DIGEST.test(value?.logsDigest ?? '') ? value.logsDigest : null,
+    errorCode: clean(value?.errorCode),
+    timedOut: sandbox.candidateTimedOut === true || /TIMEOUT/.test(String(value?.errorCode ?? '')),
+    holdout: Number.isInteger(sandbox.holdoutPassed) && Number.isInteger(sandbox.holdoutTotal)
+      ? { passed: sandbox.holdoutPassed, total: sandbox.holdoutTotal, failures }
+      : null,
+    projectTestSuite: suite ? {
+      passed: suite.passed === true,
+      exitCode: Number.isInteger(suite.exitCode) ? suite.exitCode : null,
+      errorCode: clean(suite.errorCode)
+    } : null,
+    boundary: boundary ? {
+      hostHidden: boundary.hostHidden === true,
+      workspaceReadOnly: boundary.workspaceReadOnly === true,
+      networkBlocked: boundary.networkBlocked === true
+    } : null
+  };
+}
+
 function outcomeFor(kind, diagnostic, baselineDiagnostic, candidates) {
   const trusted = diagnostic.evaluatorTrusted && ['completed', 'failed', 'timeout'].includes(diagnostic.status);
   if (!trusted) return 'inconclusive';
@@ -224,21 +259,32 @@ export async function executeRepairDiagnostic({
           baselineDigest, identity: boundIdentity
         });
       }
-      const files = baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 }));
-      const evaluation = await executor.evaluate({
-        workspacePath: baselineWorkspacePath,
-        workspaceFiles: files,
-        candidateId: 'diagnostic-' + kind,
-        evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
-        baseline: { digest: baselineDigest, files },
-        candidate: { files },
-        diagnostic: { schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, operationId: kind, budgetMs: operation.budgetMs },
-        signal
-      });
-      const normalized = normalizedEvaluation(evaluation, evaluator.sha256);
+      const reusableBaseline = baselineDiagnostic &&
+        baselineDiagnostic.status !== 'not_run' &&
+        baselineDiagnostic.baselineDigest === baselineDigest &&
+        baselineDiagnostic.evaluatorSha256 === evaluator.sha256 &&
+        !['repeatability_check', 'bounded_reproduction'].includes(kind);
+      let normalized;
+      if (reusableBaseline) {
+        normalized = normalizedBaselineDiagnostic(baselineDiagnostic, evaluator.sha256);
+        executionSource = 'pinned_baseline_evaluator_control';
+      } else {
+        const files = baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 }));
+        const evaluation = await executor.evaluate({
+          workspacePath: baselineWorkspacePath,
+          workspaceFiles: files,
+          candidateId: 'diagnostic-' + kind,
+          evaluator: { id: evaluator.id, sha256: evaluator.sha256, command: evaluator.command },
+          baseline: { digest: baselineDigest, files },
+          candidate: { files },
+          diagnostic: { schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, operationId: kind, budgetMs: operation.budgetMs },
+          signal
+        });
+        normalized = normalizedEvaluation(evaluation, evaluator.sha256);
+        executionSource = 'pinned_baseline_evaluator';
+      }
       const outcome = outcomeFor(kind, normalized, baselineDiagnostic, candidates);
       evidence = { operationId: kind, outcome, evaluation: normalized };
-      executionSource = 'pinned_baseline_evaluator';
     }
   } catch (error) {
     return Object.freeze({
