@@ -4496,6 +4496,47 @@ async function serveBuildArtifact(projectId, artifactDigest, token, artifactPath
       if (/<base\b/i.test(textContent)) textContent = textContent.replace(/<base\b[^>]*>/i, baseTag);
       else if (/<head(?:\s[^>]*)?>/i.test(textContent)) textContent = textContent.replace(/<head(?:\s[^>]*)?>/i, match => match + baseTag);
       else textContent = baseTag + textContent;
+      if (!textContent.includes('nyaninja.preview.ready')) {
+        const bridge = `<script>
+(() => {
+  const reportError = (kind, message, file = null, line = null, column = null) => {
+    parent.postMessage({ type: 'nyaninja.preview.runtime_error', kind,
+      message: String(message || 'Unknown runtime error').slice(0, 1000),
+      file: typeof file === 'string' ? file.slice(0, 240) : null,
+      line: Number.isInteger(line) ? line : null,
+      column: Number.isInteger(column) ? column : null }, '*');
+  };
+  addEventListener('error', event => reportError('uncaught_exception', event.message, event.filename, event.lineno, event.colno));
+  addEventListener('unhandledrejection', event => {
+    const reason = event.reason;
+    reportError('unhandled_rejection', reason instanceof Error ? reason.message : String(reason));
+  });
+  const report = () => {
+    const source = document.querySelector('canvas');
+    parent.postMessage({ type: 'nyaninja.preview.ready', artifact: true,
+      hasCanvas: Boolean(source && source.width && source.height), title: document.title }, '*');
+    if (!source || !source.width || !source.height) return;
+    try {
+      const scale = Math.min(1, 960 / source.width, 540 / source.height);
+      const capture = document.createElement('canvas');
+      capture.width = Math.max(1, Math.round(source.width * scale));
+      capture.height = Math.max(1, Math.round(source.height * scale));
+      capture.getContext('2d').drawImage(source, 0, 0, capture.width, capture.height);
+      parent.postMessage({ type: 'nyaninja.preview.screenshot',
+        image: capture.toDataURL('image/jpeg', 0.72), width: capture.width, height: capture.height }, '*');
+    } catch { parent.postMessage({ type: 'nyaninja.preview.capture_failed' }, '*'); }
+  };
+  addEventListener('load', () => setTimeout(report, 900), { once: true });
+  addEventListener('message', event => {
+    if (event.data?.type === 'nyaninja.preview.capture') report();
+  });
+})();
+</script>`;
+        const bodyEnd = textContent.toLowerCase().lastIndexOf('</body>');
+        textContent = bodyEnd >= 0
+          ? textContent.slice(0, bodyEnd) + bridge + textContent.slice(bodyEnd)
+          : textContent + bridge;
+      }
       headers['content-type'] = 'text/html; charset=utf-8';
       headers['content-security-policy'] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' " + artifactOrigin + "; style-src 'self' 'unsafe-inline' " + artifactOrigin + "; img-src 'self' data: blob: " + artifactOrigin + "; font-src 'self' data: " + artifactOrigin + "; media-src 'self' data: blob: " + artifactOrigin + "; connect-src 'none'; form-action 'none'; base-uri " + artifactOrigin + "; object-src 'none'; frame-ancestors 'self'";
     } else {
