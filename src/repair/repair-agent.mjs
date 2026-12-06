@@ -487,6 +487,7 @@ export async function runRepairAgent({
       repository,
       sourceCommitSha,
       workspaceRevision,
+      failureEvidence: repairContext?.failureEvidence ?? null,
       modelProvider: model.provider ?? null,
       modelId: model.model ?? null,
       provenance: {
