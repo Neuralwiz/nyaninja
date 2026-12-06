@@ -32,3 +32,28 @@ that an observed module caused a failure. Every hypothesis remains
 `unconfirmed`, and the root cause remains `unknown` until a trusted,
 independent experiment establishes a discriminating result. Nodes and edges
 are sorted and fingerprinted for deterministic comparison across retries.
+
+
+## Trusted diagnostic execution
+
+A selected diagnostic is dispatched only through a fixed operation registry in
+`src/repair/diagnostic-executor.mjs`. Hypothesis prose, action text, model output,
+and arbitrary command strings are never passed to a shell. The registry fixes
+the operation ID, risk class, execution mode and time budget.
+
+Baseline-evaluator diagnostics reuse the existing pinned evaluator and the
+unchanged workspace snapshot. The Bubblewrap executor validates the operation
+ID and exact budget, then applies that budget to the sandbox process, boundary
+probe and frozen project-test process. The host workspace remains outside the
+candidate's write boundary and the executor has no host fallback.
+
+Runtime-specific diagnostics require a separately pinned adapter identity,
+a deadline-enforcement declaration, and an exact echo of the operation,
+baseline digest, evaluator digest and project identity. Missing adapters,
+mismatched receipts, timeouts and incomplete evidence remain
+`not_run`, `unknown` or `inconclusive`; they are never treated as success.
+
+Every completed diagnostic stores a digest-bound receipt and a normalized
+observation in the evidence graph, Change Capsule, repair episode and repair
+loop journal. A trusted result may support or refute one hypothesis, but it
+does not by itself set `rootCause` or promote a candidate.
