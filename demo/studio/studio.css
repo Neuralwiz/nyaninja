@@ -835,6 +835,13 @@ svg { display: block; }
   box-shadow: 0 0 0 1px var(--line-1);
 }
 .run-progress[hidden] { display: none !important; }
+.run-heartbeat { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); font-size: var(--fs-2xs); white-space: nowrap; }
+.run-heartbeat::before { content: ""; width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: var(--text-3); }
+.run-heartbeat[data-state="active"] { color: var(--ok); }
+.run-heartbeat[data-state="active"]::before { background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 15%, transparent); }
+.run-heartbeat[data-state="stale"] { color: var(--warn); }
+.run-heartbeat[data-state="stale"]::before { background: var(--warn); }
+.run-heartbeat[data-state="finished"]::before { background: var(--text-3); }
 .run-progress-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .run-progress-head strong { min-width: 0; color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .run-progress-head #runEstimate { margin-left: auto; color: var(--text-3); font-size: var(--fs-2xs); white-space: nowrap; }
