@@ -2407,7 +2407,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const images = [["Initial frame before input", output?.initialScreenshot], ["Final frame after input sequence", output?.finalScreenshot]]
           .map(([label, shot]) => [label, screenshotDataUrl(shot, 2_400_000)]).filter(([, url]) => url);
         const { initialScreenshot: _initial, finalScreenshot: _final, ...summary } = output ?? {};
-        const content = [{ type: "input_text", text: "This is a bounded real-browser gameplay observation, not a pass/fail gameplay proof. Compare the before/after frames against the requested mechanic and the source-derived controls.\n" + JSON.stringify(summary).slice(0, 9000) }];
+        const resultStatus = ["passed", "failed", "not_run", "observed"].includes(summary?.status) ? summary.status : "unknown";
+        const content = [{ type: "input_text", text: "Authoritative gameplay-contract result: " + resultStatus + ". The requested mechanics are checked against source-owned state snapshots from the exact signed artifact digest. A passed result verifies only the listed mechanics; it is not a full Playwright suite or release approval. A failed result must be repaired and re-tested against a newly built digest; not_run is never a pass. Compare the before/after frames and diagnostics as supporting evidence.\n" + JSON.stringify(summary).slice(0, 9000) }];
         for (const [label, shot] of images) { content.push({ type: "input_text", text: label }); content.push({ type: "input_image", image_url: shot }); }
         return content;
       },
