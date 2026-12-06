@@ -71,11 +71,12 @@ test('responsive overflow and accessibility signals enter the same hash-bound re
   });
   assert.equal(responsive.artifactDigest, digest);
   assert.equal(responsive.goal, 'Keep the original navigation and make the page usable on phones.');
-  assert.equal(responsive.diagnostics[0].source, 'responsive');
-  assert.deepEqual(responsive.diagnostics[0].overflowingViewports, [
+  const responsiveDiagnostic = responsive.diagnostics.find(item => item.source === 'responsive');
+  assert.ok(responsiveDiagnostic);
+  assert.deepEqual(responsiveDiagnostic.overflowingViewports, [
     { profile: 'mobile', width: 390, height: 844, documentWidth: 512, breakpoint: 480, edge: 'above' }
   ]);
-  assert.equal(responsive.diagnostics[0].coverage.status, 'partial');
+  assert.equal(responsiveDiagnostic.coverage.status, 'partial');
   assert.equal(decideRepairAction(responsive).action, 'chat_agent_repair');
   const unboundResponsive = createBuildRepairContext({
     ...common,
@@ -96,8 +97,9 @@ test('responsive overflow and accessibility signals enter the same hash-bound re
       consoleErrors: [], pageErrors: [], resourceErrors: [], failedImages: []
     }
   });
-  assert.equal(accessibility.diagnostics[0].source, 'accessibility');
-  assert.deepEqual(accessibility.diagnostics[0].signals, {
+  const accessibilityDiagnostic = accessibility.diagnostics.find(item => item.source === 'accessibility');
+  assert.ok(accessibilityDiagnostic);
+  assert.deepEqual(accessibilityDiagnostic.signals, {
     unnamedControlCount: 2, imagesMissingAlt: 1, h1Count: 0, viewportMetaPresent: true
   });
   assert.equal(decideRepairAction(accessibility).action, 'chat_agent_repair');
