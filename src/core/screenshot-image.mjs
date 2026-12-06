@@ -27,3 +27,20 @@ export function screenshotIssue(shot, maxLength = 3_000_000) {
 export function screenshotDataUrl(shot, maxLength) {
   return screenshotIssue(shot, maxLength) ? null : 'data:' + shot.mediaType + ';base64,' + shot.data;
 }
+
+// Browser Run's code tool redacts base64 inside structured results and caps them at ~24k chars;
+// only a result that *is* a screenshot passes through intact. So screenshots are their own call
+// against the persistent active page, after the inspection program has run.
+export const ACTIVE_PAGE_SCREENSHOT_CODE = `async () => {
+  const shot = await browser.cdp({ method: 'Page.captureScreenshot', params: { format: 'jpeg', quality: 60, fromSurface: true, captureBeyondViewport: false }, sessionId: 'active', timeoutMs: 15000 });
+  const data = shot?.data ?? shot?.result?.data;
+  return { type: 'browser_screenshot', mediaType: 'image/jpeg', data: typeof data === 'string' ? data : '' };
+}`;
+
+export async function captureActivePageScreenshot(runBrowser) {
+  try {
+    const run = await runBrowser(ACTIVE_PAGE_SCREENSHOT_CODE);
+    const shot = run?.status === 'completed' ? run.result : null;
+    return screenshotIssue(shot, 1_000_000) ? null : shot;
+  } catch { return null; }
+}

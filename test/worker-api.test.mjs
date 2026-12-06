@@ -1585,7 +1585,8 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   assert.match(code, /Page\.navigate/);
   assert.match(code, /timeoutMs: 30_000/);
   assert.match(code, /Runtime\.evaluate/);
-  assert.match(code, /Page\.captureScreenshot/);
+  // Screenshots are a separate call: Browser Run redacts base64 nested in structured results.
+  assert.doesNotMatch(code, /Page\.captureScreenshot/);
   assert.match(code, /unhandledrejection/);
   assert.match(code, /canvasCount/);
   assert.throws(() => buildArtifactBrowserRunCode('javascript:alert(1)'), /BUILD_ARTIFACT_BROWSER_URL_INVALID/);
@@ -1601,8 +1602,7 @@ test('gameplay probe generates only bounded allowlisted keyboard actions against
   ]);
   assert.match(code, /Page\.navigate/);
   assert.match(code, /Input\.dispatchKeyEvent/);
-  assert.match(code, /initialScreenshot/);
-  assert.match(code, /finalScreenshot/);
+  assert.doesNotMatch(code, /captureScreenshot/);
   assert.match(code, /unhandledrejection/);
   assert.match(code, /waitForArtifactReady/);
   assert.match(code, /GAMEPLAY_PROBE_DOCUMENT_NOT_READY/);

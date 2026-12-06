@@ -63,7 +63,17 @@ test('gameplay probe program compiles and reads bare Browser Run CDP results', a
   const code = buildArtifactGameplayProbeCode('https://nyaninja.example/v1/projects/p/artifacts/a/t/dist/index.html',
     [{ type: 'press', key: 'ArrowRight' }, { type: 'click', target: 'restart' }]);
   assert.doesNotThrow(() => new Function('browser', 'return (' + code + ')'), 'generated program must be valid JavaScript');
-  assert.match(code, /response\?\.data \?\? response\?\.result\?\.data/);
   assert.equal(isProjectResourceError('https://static.cloudflareinsights.com/beacon.min.js/v8c'), false);
   assert.equal(isProjectResourceError('https://nyaninja.example/v1/projects/p/artifacts/a/t/dist/sprite.png'), true);
+});
+
+test('the active-page screenshot program returns a bare screenshot so Browser Run keeps its bytes', async () => {
+  const { ACTIVE_PAGE_SCREENSHOT_CODE, captureActivePageScreenshot } = await import('../src/core/screenshot-image.mjs');
+  assert.doesNotThrow(() => new Function('browser', 'return (' + ACTIVE_PAGE_SCREENSHOT_CODE + ')'));
+  const program = new Function('browser', 'return (' + ACTIVE_PAGE_SCREENSHOT_CODE + ')')({ cdp: async () => ({ data: shot.data }) });
+  const result = await program();
+  assert.deepEqual(result, shot);
+  assert.deepEqual(await captureActivePageScreenshot(async () => ({ status: 'completed', result })), shot);
+  assert.equal(await captureActivePageScreenshot(async () => ({ status: 'completed', result: { ...shot, data: '[redacted]' } })), null);
+  assert.equal(await captureActivePageScreenshot(async () => { throw new Error('down'); }), null);
 });

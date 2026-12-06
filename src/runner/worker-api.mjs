@@ -1,4 +1,4 @@
-import { screenshotDataUrl } from '../core/screenshot-image.mjs';
+import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
@@ -190,20 +190,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
     const raw = evaluated?.result?.result?.value ?? evaluated?.result?.value ?? null;
     let inspection = raw;
     if (typeof raw === 'string') { try { inspection = JSON.parse(raw); } catch { inspection = null; } }
-    let screenshot = null;
-    try {
-      const captured = await browser.cdp({
-        method: 'Page.captureScreenshot',
-        params: { format: 'jpeg', quality: 72, fromSurface: true, captureBeyondViewport: false },
-        sessionId: 'active'
-      });
-      // Browser Run returns the bare CDP result ({ data }); accept an enveloped shape too.
-      const data = captured?.data ?? captured?.result?.data;
-      if (typeof data === 'string' && data.length <= 3000000 && /^[A-Za-z0-9+/]*={0,2}$/.test(data)) {
-        screenshot = { type: 'browser_screenshot', mediaType: 'image/jpeg', data };
-      }
-    } catch {}
-    return { type: 'build_artifact_browser_run', inspection, screenshot };
+    return { type: 'build_artifact_browser_run', inspection };
   }`;
 }
 
@@ -2101,6 +2088,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             browserRun = await executionAgent.executeBrowser({
               code: buildArtifactBrowserRunCode(artifactPreview.url)
             });
+            if (browserRun?.status === 'completed' && browserRun.result && typeof browserRun.result === 'object') {
+              browserRun.result.screenshot = await captureActivePageScreenshot(code => executionAgent.executeBrowser({ code }));
+              if (activeGameArtifact?.artifactDigest === artifactCapture.manifest.artifactDigest) activeGameArtifact.loadedScreenshot = browserRun.result.screenshot;
+            }
             browserEvidence = summarizeBuildArtifactBrowserRun(
               browserRun, artifactCapture.manifest.artifactDigest
             );
@@ -2321,6 +2312,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let browserRun;
         try {
           browserRun = await executionAgent.executeBrowser({ code: buildArtifactGameplayProbeCode(activeGameArtifact.url, steps) });
+          if (browserRun?.status === 'completed' && browserRun.result && typeof browserRun.result === 'object') {
+            // Before-input frame: the build's Browser Run of the same signed artifact, freshly loaded.
+            browserRun.result.initialScreenshot = activeGameArtifact.loadedScreenshot ?? null;
+            browserRun.result.finalScreenshot = await captureActivePageScreenshot(code => executionAgent.executeBrowser({ code }));
+          }
         } catch (error) {
           browserRun = { status: "error", error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? "")) ? String(error.message) : "GAMEPLAY_BROWSER_PROBE_FAILED" };
         }
