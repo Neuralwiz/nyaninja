@@ -12,11 +12,16 @@ const asset = (assetId, overrides = {}) => ({
   ...overrides
 });
 
-test('asset set applies one shared art direction and generates independent assets sequentially', async () => {
+test('asset set applies one shared art direction and generates independent assets concurrently', async () => {
   const calls = [];
+  let active = 0, maxActive = 0;
   const tool = createGameAssetSetTool({
     async generateAsset(input) {
       calls.push(input);
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, 12));
+      active--;
       return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 1200, model: 'image-model' };
     },
     async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
@@ -30,6 +35,7 @@ test('asset set applies one shared art direction and generates independent asset
   assert.equal(result.status, 'completed');
   assert.equal(result.created, 2);
   assert.equal(calls.length, 2);
+  assert.equal(maxActive, 2, 'independent assets should overlap within the bounded concurrency limit');
   assert.match(calls[0].prompt, /SHARED GAME ART DIRECTION/);
   assert.match(calls[1].prompt, /Painterly dark fantasy/);
   assert.match(calls[1].prompt, /No neon/);
