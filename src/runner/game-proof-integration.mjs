@@ -25,7 +25,7 @@ export function latestBuildLedger(receipts) {
   const rows = Array.isArray(receipts) ? receipts : [];
   for (let index = rows.length - 1; index >= 0; index--) {
     if (isOkTool(rows[index], 'project_build') && rows[index].output?.schema === 'nyaninja/project-build-result/v1' && rows[index].output?.mode !== 'blocked') {
-      return { index, build: rows[index].output, ledger: rows[index].output?.claimLedger ?? null, changedAfter: rows.slice(index + 1).some(mutated) };
+      return { index, build: rows[index].output, ledger: rows[index].output?.claimLedger ?? null, changedAfter: rows.slice(index + 1).some(mutated), closingRetest: rows[index].closingRetest === true };
     }
   }
   return { index: -1, build: null, ledger: null, changedAfter: rows.some(mutated) };
@@ -64,6 +64,25 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
   };
 }
 
+/**
+ * True when a game mission is about to stop with source the playtester never saw:
+ * files were written after the newest real build (or nothing was ever built).
+ * The run then spends its reserved build on one last build + playtest itself,
+ * so "repair → retest" closes even when the model forgot or ran out of builds.
+ */
+export function needsClosingRetest(receipts, goal) {
+  if (!extractGameClaims(goal).length) return false;
+  const rows = Array.isArray(receipts) ? receipts : [];
+  if (!rows.some(mutated)) return false;
+  const latest = latestBuildLedger(rows);
+  return latest.index < 0 || latest.changedAfter;
+}
+
+/** The receipt the closing retest appends; shaped like any other project_build receipt. */
+export function closingRetestReceipt(output) {
+  return { kind: 'tool', name: 'project_build', status: 'ok', output, closingRetest: true };
+}
+
 /** Wrap the chat answer policy: unproven game features may not be presented as working. */
 export function withGameLedgerAnswerPolicy(basePolicy) {
   const ledgerOf = receipts => latestBuildLedger(receipts).ledger;
@@ -85,7 +104,8 @@ export function appendLedgerToAnswer(answer, receipts) {
   const latest = latestBuildLedger(receipts);
   if (!latest.ledger) return answer;
   const section = ledgerAnswerSection(latest.ledger);
-  const note = latest.changedAfter ? '\n\n_Obs: filer ändrades efter sista bygget, så protokollet gäller versionen före de ändringarna._' : '';
+  const note = latest.changedAfter ? '\n\n_Obs: filer ändrades efter sista bygget, så protokollet gäller versionen före de ändringarna._'
+    : latest.closingRetest ? '\n\n_Slutkontroll: NyaNinja byggde och speltestade den sista versionen automatiskt innan körningen stoppade. Protokollet ovan gäller den versionen och väger tyngre än texten före det._' : '';
   return String(answer ?? '').trimEnd() + '\n\n' + section + note;
 }
 

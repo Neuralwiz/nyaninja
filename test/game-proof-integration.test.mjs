@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { evaluateClaimLedger } from '../src/core/game-claim-ledger.mjs';
 import {
   createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, latestBuildLedger,
-  playtestStatusLabel, createGameRuntimeKitTool
+  playtestStatusLabel, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt
 } from '../src/runner/game-proof-integration.mjs';
 import { GAME_RUNTIME_KIT_PATH } from '../src/core/game-runtime-kit.mjs';
 
@@ -93,4 +93,34 @@ test('a build refused by the attempt limit does not hide the last ledger from th
   const refused = { kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', mode: 'blocked', reason: 'PROJECT_BUILD_ATTEMPT_LIMIT' } };
   const receipts = [write('index.html'), build(ledgerFor('broken')), write('game.js'), refused];
   assert.match(appendLedgerToAnswer('Svar.', receipts), /Speltestarens protokoll[\s\S]*filer ändrades efter sista bygget/);
+});
+
+test('closing retest: the run rebuilds and replays only stale game source, and the answer says so', () => {
+  const broken = ledgerFor('broken'), ok = ledgerFor('ok');
+  assert.equal(needsClosingRetest([write('index.html')], 'Vad är klockan?'), false, 'not a game mission');
+  assert.equal(needsClosingRetest([], GOAL), false, 'nothing written');
+  assert.equal(needsClosingRetest([write('index.html')], GOAL), true, 'written, never built');
+  assert.equal(needsClosingRetest([write('index.html'), build(broken)], GOAL), false, 'latest source already playtested');
+  const repaired = [write('index.html'), build(broken), write('game.js')];
+  assert.equal(needsClosingRetest(repaired, GOAL), true, 'repair never rebuilt');
+  const blocked = { kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', mode: 'blocked', reason: 'PROJECT_BUILD_ATTEMPT_LIMIT' } };
+  assert.equal(needsClosingRetest([...repaired, blocked], GOAL), true, 'a refused build is not a retest');
+  const closed = [...repaired, closingRetestReceipt({ schema: 'nyaninja/project-build-result/v1', claimLedger: ok })];
+  assert.equal(needsClosingRetest(closed, GOAL), false);
+  const latest = latestBuildLedger(closed);
+  assert.equal(latest.closingRetest, true);
+  assert.equal(latest.ledger, ok);
+  const answer = appendLedgerToAnswer('Klart.', closed);
+  assert.match(answer, /Slutkontroll: NyaNinja byggde och speltestade den sista versionen automatiskt/);
+  assert.doesNotMatch(answer, /filer ändrades efter sista bygget/);
+});
+
+test('the reserved closing build belongs to the run, not the model', () => {
+  const source = readFileSync(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed && closingRetestRequested;/);
+  assert.match(source, /buildsRemaining: \(\) => Math\.max\(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts\)\n/);
+  assert.match(source, /needsClosingRetest\(result\.receipts, body\.message\)/);
+  assert.match(source, /closingRetestReceipt\(output\)/);
+  // The retest runs inside the mission lease, before activity capture closes.
+  assert.ok(source.indexOf('closingRetestReceipt(output)') < source.indexOf('if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);'));
 });

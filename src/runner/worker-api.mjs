@@ -12,7 +12,7 @@ import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
-import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool } from './game-proof-integration.mjs';
+import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -2320,6 +2320,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // fix is always built and playtested instead of being reported as "in the source, not rebuilt".
   const MAX_PROJECT_BUILD_ATTEMPTS = 6;
   let closingBuildUsed = false;
+  // Set only while the run itself performs the closing retest after the model has finished.
+  let closingRetestRequested = false;
   let lastBuiltRevision = null;
   registry.register({
     name: 'search_web',
@@ -2564,8 +2566,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             runtimeProfileDigest: runtimeProfile?.digest ?? null });
           return { ...priorBuild, reusedForUnchangedRevision: true };
         }
-        const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed &&
-          lastBuiltRevision !== null && snapshot.revision !== lastBuiltRevision;
+        // The closing build is reserved for the run's own retest of the final source; the model gets the six.
+        const closingBuild = projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuildUsed && closingRetestRequested;
         if (closingBuild) { closingBuildUsed = true; emit({ type: 'build.closing_build_started', revision: snapshot.revision }); }
         if (projectBuildAttempts >= MAX_PROJECT_BUILD_ATTEMPTS && !closingBuild) {
           emit({ type: 'build.project_build_limit_reached', revision: snapshot.revision, attempts: projectBuildAttempts });
@@ -2580,7 +2582,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             browserStatus: 'not_run',
             gameplayStatus: 'not_run',
             reason: 'PROJECT_BUILD_ATTEMPT_LIMIT',
-            attempts: projectBuildAttempts
+            attempts: projectBuildAttempts,
+            note: 'Your builds for this run are used. Stop editing: when you finish, NyaNinja builds and playtests the final source once more automatically and appends that ledger to your answer.'
           };
         }
         projectBuildAttempts++;
@@ -4033,7 +4036,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     answerPolicy: withGameLedgerAnswerPolicy(chatAnswerPolicy({ sourceEvidence: researchEvidence })),
     finishGuard: executionAgent && projectCoordinator ? createGameFinishGuard({
       goal: body.message,
-      buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts) + (closingBuildUsed ? 0 : 1)
+      buildsRemaining: () => Math.max(0, MAX_PROJECT_BUILD_ATTEMPTS - projectBuildAttempts)
     }) : null,
     getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
       ? async ({ tool }) => {
@@ -4045,6 +4048,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     policy: chatAgentPolicy({ message: body.message }),
     onEvent: emit, signal
   });
+    // Close the loop deterministically: never stop a game mission on source the playtester never saw.
+    const buildTool = executionAgent && projectCoordinator ? registry.get('project_build') : null;
+    if (buildTool && !signal?.aborted && ['completed', 'completed_with_caveat', 'blocked'].includes(result?.status) &&
+        needsClosingRetest(result.receipts, body.message)) {
+      emit({ type: 'build.closing_retest_started' });
+      closingRetestRequested = true;
+      try {
+        const output = await buildTool.execute({ includeTests: true });
+        result = { ...result, receipts: [...(result.receipts ?? []), closingRetestReceipt(output)] };
+        emit({ type: 'build.closing_retest_completed', status: output?.status ?? null,
+          verdict: output?.claimLedger?.verdict ?? null, proven: output?.claimLedger?.summary?.proven ?? null,
+          total: output?.claimLedger?.summary?.total ?? null });
+      } catch (error) {
+        emit({ type: 'build.closing_retest_failed', reason: String(error?.message ?? 'CLOSING_RETEST_FAILED').slice(0, 120) });
+      } finally { closingRetestRequested = false; }
+    }
   } finally {
     if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);
     await flushAgentActivity();
@@ -4394,6 +4413,10 @@ async function handleXaiChat(request, env) {
                 : event.reason === 'GAME_NEVER_BUILT' ? 'Spelet är inte byggt än · bygger och speltestar'
                 : 'Speltestet hittade fel · lagar dem innan svaret' });
             else if (event.type === 'build.closing_build_started') send('status', { phase: 'closing_build', tone: 'working', label: 'Sista bygget · provar den slutliga versionen' });
+            else if (event.type === 'build.closing_retest_started') send('status', { phase: 'closing_retest', tone: 'working', label: 'Slutkontroll · bygger och speltestar den sista versionen' });
+            else if (event.type === 'build.closing_retest_completed') send('status', { phase: 'closing_retest', tone: event.verdict === 'proven' ? 'success' : 'warning',
+              label: 'Slutkontroll klar' + (Number.isSafeInteger(event.total) ? ' · ' + event.proven + ' av ' + event.total + ' funktioner bevisade' : '') });
+            else if (event.type === 'build.closing_retest_failed') send('status', { phase: 'closing_retest', tone: 'error', label: 'Slutkontrollen kunde inte köras · ' + event.reason });
             else if (event.type === 'agent.plan_updated') {
               const plan = (Array.isArray(event.plan) ? event.plan : []).slice(0, 30).map(item => ({
                 id: item.id, title: String(item.title ?? '').slice(0, 160), status: item.status, ...(item.note ? { note: String(item.note).slice(0, 240) } : {})
