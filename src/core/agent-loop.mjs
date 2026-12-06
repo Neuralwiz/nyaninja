@@ -87,6 +87,12 @@ export async function runAgent({
    checkpointVersion=stored.version;
    checkpoint=stored.checkpoint;
    if(checkpoint.runId!==checkpointKey||checkpoint.goalDigest!==goalDigest)throw new Error('AGENT_CHECKPOINT_CONTEXT_MISMATCH');
+   if(checkpoint.workspaceRevision!==null&&checkpoint.workspaceRevision!==undefined) {
+    if(typeof getWorkspaceRevision!=='function')throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
+    let currentRevision=null;
+    try { currentRevision=await getWorkspaceRevision({tool:'project_build'}); } catch {}
+    if(currentRevision!==checkpoint.workspaceRevision)throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_MISMATCH');
+   }
    if(!Array.isArray(checkpoint.messages)||!Array.isArray(checkpoint.baseMessages)||
       !Number.isSafeInteger(checkpoint.nextStep)||checkpoint.nextStep<1||
       !Number.isSafeInteger(checkpoint.sequence)||checkpoint.sequence<1)throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
@@ -136,8 +142,16 @@ export async function runAgent({
  const saveCheckpoint=async step=>{
   if(!checkpointStore)return;
   const sequence=checkpointSequence+1;
+  let workspaceRevision=null;
+  if(typeof getWorkspaceRevision==='function') {
+   try { workspaceRevision=await getWorkspaceRevision({tool:'project_build'}); }
+   catch { throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE'); }
+   if(workspaceRevision!==null&&(!Number.isSafeInteger(workspaceRevision)||workspaceRevision<0)) {
+    throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_INVALID');
+   }
+  }
   const value={
-   schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,
+   schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
    messages:structuredClone(messages),baseMessages:structuredClone(baseMessages),
    mission:mission?structuredClone(mission):null,toolCalls,stalled,openPlanContinuations,
    forceFinal,timeNoteSent,lastStepStart
