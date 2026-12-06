@@ -1603,6 +1603,12 @@ test('artifact Browser Run probe captures rendered DOM, canvas, image and runtim
   assert.match(code, /timeoutMs: 30_000/);
   assert.match(code, /Emulation\.setDeviceMetricsOverride/);
   assert.match(code, /viewportAudits/);
+  assert.match(code, /responsiveBreakpoints/);
+  assert.match(code, /document\\.styleSheets/);
+  assert.match(code, /breakpoint-below-/);
+  assert.match(code, /breakpoint-above-/);
+  assert.match(code, /selectedBreakpoints/);
+  assert.match(code, /testedWidths/);
   assert.match(code, /unnamedControlCount/);
   assert.match(code, /imagesMissingAlt/);
   assert.match(code, /Runtime\.evaluate/);
@@ -1702,6 +1708,41 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
   assert.equal(inspected.responsiveStatus, 'no_overflow_observed');
   assert.equal(inspected.accessibilityStatus, 'no_obvious_issues');
   assert.equal(inspected.viewportAudits.length, 3);
+  const adaptive = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: {
+      type: 'build_artifact_browser_run',
+      inspection: {
+        readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: [],
+        viewportAudits: Array.from({ length: 9 }, (_, index) => ({
+          profile: 'probe-' + index, width: 360 + index, height: 800,
+          horizontalOverflow: false, documentWidth: 360 + index
+        })),
+        responsiveProbe: {
+          source: 'rendered-stylesheet-media-queries',
+          discoveredBreakpoints: [480, 768, 1024, 1280],
+          testedWidths: [390, 479, 481, 768, 1023, 1025, 1440],
+          inaccessibleStylesheets: 1
+        }
+      },
+      screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' }
+    }
+  }, digest, 124);
+  assert.equal(adaptive.viewportAudits.length, 9);
+  assert.deepEqual(adaptive.responsiveProbe.discoveredBreakpoints, [480, 768, 1024, 1280]);
+  assert.deepEqual(adaptive.responsiveProbe.testedWidths, [390, 479, 481, 768, 1023, 1025, 1440]);
+  assert.equal(adaptive.responsiveProbe.inaccessibleStylesheets, 1);
+  assert.equal(adaptive.responsiveStatus, 'no_overflow_observed');
+  const emitted = buildArtifactStreamEvents({
+    type: 'build.browser_completed',
+    status: adaptive.status,
+    artifactDigest: digest,
+    responsiveStatus: adaptive.responsiveStatus,
+    viewportAudits: adaptive.viewportAudits,
+    responsiveProbe: adaptive.responsiveProbe
+  })[0].data;
+  assert.equal(emitted.viewportAudits.length, 9);
+  assert.deepEqual(emitted.responsiveProbe, adaptive.responsiveProbe);
   assert.equal(inspected.semantics.h1Count, 1);
   assert.equal(inspected.visualReviewStatus, 'model_review_required');
   const failed = summarizeBuildArtifactBrowserRun({
