@@ -12,7 +12,7 @@ const sha = value => createHash('sha256').update(value).digest('hex');
 test('integrity guard rejects empty catches, forced exits and skipped tests', () => {
   const result = inspectRepairPatchIntegrity([
     { path: 'src/repair.mjs', find: 'return value;', replace: 'try { return value; } catch {}' },
-    { path: 'test/repair.test.mjs', find: 'assert.ok(result);', replace: 'test.skip("temporary", () => {});' },
+    { path: 'test/repair.test.mjs', find: '// test comment', replace: 'test.skip("temporary", () => {});' },
     { path: 'src/exit.mjs', find: 'return true;', replace: 'process.exit(0); return true;' }
   ]);
   assert.equal(result.status, 'rejected');
