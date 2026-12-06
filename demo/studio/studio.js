@@ -61,7 +61,8 @@ window.addEventListener("message",event=>{
   if(!runtimeError){setPreviewState("FÖRHANDSVISNING REDO · REVISION "+previewRevision,"success");return;}
   previewCaptureTimer=setTimeout(()=>autoInspectPreview(event.data.image,previewRevision,runtimeError),220);
  }else if(event.data.type==="nyaninja.preview.capture_failed"){
-  setPreviewState("KUNDE INTE HÄMTA SKÄRMBILD","error");
+  if(event.data.artifact===true)setPreviewState("BYGGD SPELVERSION ÖPPEN · SKÄRMBILD EJ TILLGÄNGLIG","warning");
+  else setPreviewState("KUNDE INTE HÄMTA SKÄRMBILD","error");
  }
 });
 async function autoInspectPreview(image,revision,runtimeError=null){
