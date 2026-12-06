@@ -736,15 +736,25 @@ export function chatAgentPolicy({ message = '' } = {}) {
 export function summarizeProjectOutcome(receipts, goal = '') {
   const rows = Array.isArray(receipts) ? receipts : [];
   const gameRequired = /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|spel(?:et|en|ar|a)?|plattformsspel|action\s*rpg)\b/i.test(String(goal));
-  const builds = rows.filter(receipt => receipt?.kind === 'tool' && receipt.name === 'project_build' &&
-    receipt.status === 'ok' && receipt.output?.schema === 'nyaninja/project-build-result/v1');
-  if (!builds.length) return {
+  const buildIndexes = rows.map((receipt,index) => receipt?.kind === 'tool' && receipt.name === 'project_build' ? index : -1).filter(index => index >= 0);
+  if (!buildIndexes.length) return {
     status: gameRequired ? 'not_run' : 'not_applicable',
     reason: gameRequired ? 'PROJECT_BUILD_NOT_RUN' : null,
     gameRequired,
     gameplayStatus: 'not_run'
   };
-  const build = builds[builds.length - 1].output;
+  // Only the newest build attempt is authoritative. Falling back to an older
+  // successful artifact after a newer failed build can expose stale code as READY.
+  const buildIndex = buildIndexes[buildIndexes.length - 1];
+  const buildReceipt = rows[buildIndex];
+  if (buildReceipt.status !== 'ok' || buildReceipt.output?.schema !== 'nyaninja/project-build-result/v1') {
+    return {
+      gameRequired, status:'incomplete', reason:'LATEST_PROJECT_BUILD_UNAVAILABLE',
+      buildStatus:'unknown', artifactStatus:'not_captured', browserStatus:'not_run',
+      assetAuditStatus:'not_run', artifactDigest:null, gameplayStatus:'not_run'
+    };
+  }
+  const build = buildReceipt.output;
   const artifactDigest = build.artifactManifest?.artifactDigest ?? null;
   const base = {
     gameRequired,
@@ -762,6 +772,21 @@ export function summarizeProjectOutcome(receipts, goal = '') {
       build.browserStatus !== 'inspected' ||
       !['verified', 'not_applicable'].includes(build.assetAudit?.status)) {
     return { ...base, status: 'incomplete', reason: 'PROJECT_DELIVERY_EVIDENCE_INCOMPLETE', gameplayStatus: 'not_run' };
+  }
+  const changedAfterBuild = rows.slice(buildIndex + 1).some(receipt => {
+    if (receipt?.status !== 'ok') return false;
+    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','workspace_edit_file'].includes(receipt.name)) {
+      return true;
+    }
+    if (receipt.name === 'terminal_exec') {
+      const sync = receipt.output?.workspaceSync;
+      return Boolean(sync && ((Array.isArray(sync.saved) && sync.saved.length) ||
+        (Array.isArray(sync.deleted) && sync.deleted.length)));
+    }
+    return false;
+  });
+  if (changedAfterBuild) {
+    return { ...base, status:'incomplete', reason:'PROJECT_CHANGED_AFTER_BUILD', gameplayStatus:'not_run' };
   }
   if (!gameRequired) return { ...base, status: 'passed', reason: null, gameplayStatus: 'not_required' };
   const probes = rows.filter(receipt => receipt?.kind === 'tool' && receipt.name === 'gameplay_probe_artifact' &&
