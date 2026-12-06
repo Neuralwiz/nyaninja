@@ -120,7 +120,7 @@ export async function executeRepairDiagnostic({
   candidates = [], identity = {}, signal
 } = {}) {
   const kind = plan?.kind;
-  const operation = REPAIR_DIAGNOSTIC_OPERATIONS[kind];
+  const operation = Object.hasOwn(REPAIR_DIAGNOSTIC_OPERATIONS, kind) ? REPAIR_DIAGNOSTIC_OPERATIONS[kind] : null;
   if (!operation || plan?.falsifiable !== true || !plan?.hypothesisId) {
     return Object.freeze({
       schema: REPAIR_DIAGNOSTIC_EXECUTOR_SCHEMA, status: 'not_run',
