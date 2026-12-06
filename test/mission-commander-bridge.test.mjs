@@ -50,13 +50,25 @@ function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'c
         mission.state = 'waiting_for_approval';
         mission.waitingReason = event.payload.reason;
         mission.resumeState = 'executing';
+        mission.pendingApproval = {
+          permitId: event.payload.permitId,
+          taskId: event.payload.taskId,
+          actionDigest: event.payload.actionDigest,
+          planDigest: event.payload.planDigest,
+          toolName: event.payload.toolName ?? null,
+          expiresAt: event.payload.expiresAt
+        };
       }
       if (event.type === 'mission.approval_granted') {
         mission.state = mission.resumeState ?? 'executing';
         mission.resumeState = null;
         mission.waitingReason = null;
+        mission.pendingApproval = null;
       }
-      if (event.type === 'mission.approval_denied') mission.state = 'paused';
+      if (event.type === 'mission.approval_denied') {
+        mission.state = 'paused';
+        mission.pendingApproval = null;
+      }
       if (event.type === 'mission.verification_started') mission.state = 'verifying';
       if (event.type === 'mission.completed') mission.state = 'completed';
       return { created: true };
@@ -137,7 +149,10 @@ test('Commander persists an approval pause and resumes the same committed missio
   assert.equal(f.events.at(-1).type, 'mission.approval_required');
   assert.equal(f.events.at(-1).payload.permitId, permit.permitId);
   assert.equal(f.events.at(-1).payload.actionDigest, permit.actionDigest);
-  assert.equal((await f.coordinator.getMission({ projectId: 'project-1', missionId: 'mission-1' })).state, 'waiting_for_approval');
+  const pausedMission = await f.coordinator.getMission({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(pausedMission.state, 'waiting_for_approval');
+  assert.equal(pausedMission.pendingApproval.permitId, permit.permitId);
+  assert.equal(pausedMission.pendingApproval.actionDigest, permit.actionDigest);
 
   f.permits.set(permit.permitId, { ...permit, status: 'approved' });
   f.setResult({ status: 'completed' });
