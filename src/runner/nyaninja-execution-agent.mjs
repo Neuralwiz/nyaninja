@@ -4,7 +4,7 @@ import { decodeCanonicalBase64 } from "../core/base64-validation.mjs";
 import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
-import { PROJECT_WORKSPACE_ROOTS, PROJECT_WORKSPACE_ROOT_FILES, isProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
+import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
 import { validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
@@ -105,8 +105,6 @@ const COLLECT_WORKSPACE_SCRIPT = [
   "root = pathlib.Path('/workspace').resolve()",
   "data = json.load(sys.stdin)",
   "excluded_binary_paths = set(data.get('excludePaths', []))",
-  "allowed_roots = set(" + JSON.stringify(PROJECT_WORKSPACE_ROOTS) + ")",
-  "allowed_files = set(" + JSON.stringify(PROJECT_WORKSPACE_ROOT_FILES) + ")",
   "excluded = {'.git', 'node_modules', '.cache', '.next', 'dist', 'build', '.venv', 'venv', '__pycache__', '.wrangler', '.turbo'}",
   "sensitive = {'.env', '.npmrc', '.pypirc', '.netrc', 'credentials', 'secrets', 'id_rsa', 'id_ed25519', 'authorized_keys', 'known_hosts'}",
   "files, total, complete = [], 0, True",
@@ -118,7 +116,6 @@ const COLLECT_WORKSPACE_SCRIPT = [
   "        rel = path.relative_to(root).as_posix()",
   "        parts = rel.split('/')",
   "        if rel in excluded_binary_paths: continue",
-  "        if parts[0] not in allowed_roots and rel not in allowed_files: continue",
   "        if any(part.startswith('.') or part in excluded for part in parts): continue",
   "        lower = name.lower()",
   "        if lower in sensitive or lower.startswith(('.env', 'credentials.', 'secret.')) or lower.endswith(('.pem', '.key', '.p12', '.pfx', '.p8', '.jks', '.keystore')): continue",
@@ -193,7 +190,7 @@ function safeWorkspacePath(value) {
   if (typeof value !== "string" || !value || value.startsWith("/") || value.includes("\\") ||
       value.split("/").some(part => !part || part === "." || part === ".." || part.startsWith("."))) return false;
   const parts = value.split("/");
-  return isProjectWorkspacePath(value);
+  return isUserProjectWorkspacePath(value);
 }
 
 function byteStream(value) {

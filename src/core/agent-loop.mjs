@@ -6,17 +6,21 @@ const bounded=(value,limit=12000)=>{
  let text; try{text=JSON.stringify(boundedPayload(value,limit));}catch{text='[unserializable output]';}
  return text.length>limit?text.slice(0,limit)+'…[truncated]':text;
 };
-async function withTimeout(task,timeoutMs,code,parentSignal=null) {
- const controller=new AbortController(); let timer,abortListener;
+async function withTimeout(task,timeoutMs,code,parentSignal=null,idle=null) {
+ const controller=new AbortController(); let timer,idleTimer,abortListener;
  if(parentSignal?.aborted) throw new Error('AGENT_ABORTED');
- const work=Promise.resolve().then(()=>task(controller.signal));
- const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(code));},timeoutMs);});
+ let rejectTimeout;
+ const timeout=new Promise((_,reject)=>{rejectTimeout=reject;timer=setTimeout(()=>{controller.abort();reject(new Error(code));},timeoutMs);});
+ // Optional idle timeout: a live stream may run up to timeoutMs, a silent one only idle.ms.
+ const touch=idle?.ms>0?()=>{clearTimeout(idleTimer);idleTimer=setTimeout(()=>{controller.abort();rejectTimeout(new Error(idle.code));},idle.ms);}:()=>{};
+ touch();
+ const work=Promise.resolve().then(()=>task(controller.signal,touch));
  const aborted=parentSignal?new Promise((_,reject)=>{
   abortListener=()=>{controller.abort();reject(new Error('AGENT_ABORTED'));};
   parentSignal.addEventListener('abort',abortListener,{once:true});
  }):new Promise(()=>{});
  try{return await Promise.race([work,timeout,aborted]);}
- finally{clearTimeout(timer);if(abortListener)parentSignal.removeEventListener('abort',abortListener);}
+ finally{clearTimeout(timer);clearTimeout(idleTimer);if(abortListener)parentSignal.removeEventListener('abort',abortListener);}
 }
 const RETRYABLE_MODEL_ERRORS=new Set(['MODEL_TIMEOUT','XAI_RATE_LIMITED','XAI_UPSTREAM_FAILED','XAI_UPSTREAM_UNAVAILABLE','XAI_NETWORK_ERROR','XAI_RESPONSE_FAILED','XAI_RESPONSE_INCOMPLETE']);
 const wait=(ms,signal=null)=>new Promise((resolve,reject)=>{
@@ -42,8 +46,8 @@ export function memoryIdempotencyStore() {
   async update(key,value){if(!rows.has(key))throw new Error('IDEMPOTENCY_NOT_FOUND');rows.set(key,structuredClone(value));}
  };
 }
-export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250}={}) {
- return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs};
+export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250}={}) {
+ return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs};
 }
 /**
  * Provider-neutral think → tool → verify → continue loop.
@@ -84,15 +88,17 @@ export async function runAgent({
    if(modelBudget<=0){modelError=new Error('RUN_TIME_BUDGET');break;}
    try {
     const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
-    response=await withTimeout(innerSignal=>model.complete({
+    response=await withTimeout((innerSignal,touch)=>model.complete({
      runId,step,messages,tools:registry.listForModel({capabilities:toolCapabilities}),signal:innerSignal,
      onEvent:event=>{
+      if(event?.type==='stream_activity'){touch();return;}
       if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});
       else if(event?.type==='web_search_progress')emit({type:'agent.model_progress',step,phase:'web_search'});
       else if(event?.type==='text_delta'){emit({type:'agent.model_output_progress',step});emit(event);}
       else emit(event);
      }
-    }),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
+    }),timeoutMs,modelBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal,
+     policy.modelIdleTimeoutMs>0?{ms:Math.min(policy.modelIdleTimeoutMs,timeoutMs),code:'MODEL_TIMEOUT'}:null);
     modelError=null; break;
    } catch(error) {
     modelError=error;
@@ -128,8 +134,9 @@ export async function runAgent({
    emit({type:cancelled?'agent.cancelled':budgetExhausted?'agent.run_budget_exhausted':'agent.model_failed',step,reason:failureCode});
    return {status:cancelled?'cancelled':budgetExhausted?'blocked':'failed',reason:cancelled?'OWNER_CANCELLED':failureCode,receipts:allReceipts,journal};
   }
-  await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid'},startedAt:modelStartedAt});
-  emit({type:'agent.model_completed',step,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
+  const telemetry=response?.telemetry&&typeof response.telemetry==='object'?response.telemetry:null;
+  await record({kind:'model',name:'complete',status:'ok',input:{step},output:{responseKind:response?.kind||'invalid',...(telemetry?{telemetry}:{})},startedAt:modelStartedAt});
+  emit({type:'agent.model_completed',step,telemetry,responseKind:response?.kind||'invalid',toolNames:Array.isArray(response?.calls)?response.calls.map(call=>String(call?.name??'unknown')).slice(0,6):[]});
   if(response?.kind==='final'&&typeof response.text==='string') {
    let first; try{first=await answerPolicy.validate(response.text,allReceipts);}catch{first={ok:false,violations:['ANSWER_POLICY_FAILED']};}
    if(first?.ok){emit({type:'agent.answer_ready'});return {status:'completed',answer:response.text,receipts:allReceipts,journal};}

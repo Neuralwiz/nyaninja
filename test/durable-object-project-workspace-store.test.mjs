@@ -56,7 +56,7 @@ test('workspace rejects traversal, sensitive and protected writes', async () => 
   const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
   await assert.rejects(() => store.writeFile({ path: '../escape.js', content: 'x', mode: 'create', expectedSha256: null }), /WRITE_PATH_TRAVERSAL/);
   await assert.rejects(() => store.writeFile({ path: '.env', content: 'secret', mode: 'create', expectedSha256: null }), /PROJECT_WORKSPACE_SENSITIVE_PATH_DENIED/);
-  await assert.rejects(() => store.writeFile({ path: 'src/agent-loop.mjs', content: 'unsafe', mode: 'create', expectedSha256: null }), /PROJECT_WORKSPACE_WRITE_DENIED/);
+  await assert.rejects(() => store.writeFile({ path: 'node_modules/evil/index.js', content: 'unsafe', mode: 'create', expectedSha256: null }), /PROJECT_WORKSPACE_WRITE_DENIED/);
 });
 
 test('deleting a file creates a tombstone but retains its immutable history and blob', async () => {

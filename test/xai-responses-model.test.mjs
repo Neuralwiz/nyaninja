@@ -26,7 +26,8 @@ test('xAI Responses adapter streams text and converts function calls to runAgent
   assert.equal(captured.body.model, 'grok-4.7');
   assert.equal(captured.body.stream, true);
   assert.equal(captured.body.tools[0].name, 'search_web');
-  assert.deepEqual(result, { kind: 'tool_calls', calls: [{ id: 'call-7', name: 'search_web', arguments: { query: 'latest' } }] });
+  assert.deepEqual({ kind: result.kind, calls: result.calls }, { kind: 'tool_calls', calls: [{ id: 'call-7', name: 'search_web', arguments: { query: 'latest' } }] });
+  assert.equal(result.telemetry.frames, 1);
 });
 
 test('xAI Responses adapter returns streamed final text and serializes tool outputs with call IDs', async () => {
@@ -51,11 +52,13 @@ test('xAI Responses adapter returns streamed final text and serializes tool outp
     ],
     onEvent: event => deltas.push(event)
   });
-  assert.deepEqual(result, { kind: 'final', text: 'A grounded answer.', usage: null });
+  const { telemetry, ...rest } = result;
+  assert.deepEqual(rest, { kind: 'final', text: 'A grounded answer.', usage: null });
+  assert.equal(telemetry.frames, 2);
   assert.equal(captured.input[0].content[1].type, 'input_image');
   assert.deepEqual(captured.input[1], { type: 'function_call', call_id: 'call-7', name: 'search_web', arguments: '{"query":"latest"}' });
   assert.deepEqual(captured.input[2], { type: 'function_call_output', call_id: 'call-7', output: '{"found":true}' });
-  assert.deepEqual(deltas, [{ type: 'text_delta', text: 'A grounded answer.' }]);
+  assert.deepEqual(deltas.filter(event => event.type !== 'stream_activity'), [{ type: 'text_delta', text: 'A grounded answer.' }]);
 });
 
 

@@ -708,7 +708,9 @@ export function chatAgentPolicy({ message = '' } = {}) {
     maxCallsPerStep: 6,
     maxRunMs: quickArcade ? 300_000 : 600_000,
     // Short arcade requests should not inherit the long-form agent's retry budget.
-    modelTimeoutMs: quickArcade ? 120_000 : 180_000,
+    // Hard cap per model call; a silent stream is cut after the idle limit instead.
+    modelTimeoutMs: quickArcade ? 240_000 : 300_000,
+    modelIdleTimeoutMs: 75_000,
     maxModelRetries: quickArcade ? 1 : 2,
     maxModelTimeoutRetries: quickArcade ? 0 : 1,
     toolTimeoutMs: quickArcade ? 180_000 : 360_000,
@@ -3406,7 +3408,8 @@ async function handleXaiChat(request, env) {
               label: event.responseKind === 'tool_calls'
                 ? 'Analysen klar · väljer ' + (Array.isArray(event.toolNames) ? event.toolNames.join(', ') : 'nästa verktygssteg')
                 : 'Modellsvar mottaget · kontrollerar resultatet',
-              step: event.step, toolName: Array.isArray(event.toolNames) ? event.toolNames.join(', ') : null
+              step: event.step, toolName: Array.isArray(event.toolNames) ? event.toolNames.join(', ') : null,
+              telemetry: event.telemetry ?? null
             });
             else if (event.type === 'agent.answer_repair_started') send('status', {
               phase: 'answer_repair_started', tone: 'warning',

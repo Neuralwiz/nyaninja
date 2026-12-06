@@ -26,6 +26,7 @@ async function readResponseStream(response, onEvent, signal = null) {
   if (!response.body?.getReader) throw new Error('XAI_STREAM_BODY_MISSING');
   const reader = response.body.getReader(), decoder = new TextDecoder();
   let buffer = '', finalResponse = null;
+  const stats = { frames: 0, firstFrameMs: null, types: {} }, startedAt = Date.now();
   try {
     while (true) {
       const { value, done } = await reader.read();
@@ -34,6 +35,10 @@ async function readResponseStream(response, onEvent, signal = null) {
       const frames = buffer.split(/\r?\n\r?\n/); buffer = frames.pop() ?? '';
       for (const frame of frames) {
         const event = parseSseFrame(frame); if (!event) continue;
+        stats.frames++; stats.firstFrameMs ??= Date.now() - startedAt;
+        const kind = String(event.type ?? 'unknown').slice(0, 60); stats.types[kind] = (stats.types[kind] ?? 0) + 1;
+        // Any provider frame proves the stream is alive; the loop uses this for its idle timeout.
+        onEvent?.({ type: 'stream_activity' });
         if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') onEvent?.({ type: 'text_delta', text: event.delta });
         else if (event.type?.startsWith('response.web_search_call.')) onEvent?.({ type: 'web_search_progress', phase: event.type });
         else if (event.type === 'response.created' || event.type === 'response.in_progress') onEvent?.({ type: 'model_progress', phase: event.type });
@@ -62,6 +67,7 @@ async function readResponseStream(response, onEvent, signal = null) {
     error.retryable = true;
     throw error;
   }
+  finalResponse.streamStats = { ...stats, durationMs: Date.now() - startedAt, types: Object.fromEntries(Object.entries(stats.types).slice(0, 20)) };
   return finalResponse;
 }
 function outputText(result) {
@@ -126,6 +132,16 @@ function providerError(response, payload) {
   if (typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(requestId)) error.requestId = requestId;
   return error;
 }
+function modelTelemetry(result) {
+  const usage = result?.usage ?? {};
+  const count = value => Number.isSafeInteger(value) ? value : null;
+  return {
+    durationMs: result?.streamStats?.durationMs ?? null, firstFrameMs: result?.streamStats?.firstFrameMs ?? null,
+    frames: result?.streamStats?.frames ?? null, frameTypes: result?.streamStats?.types ?? null,
+    inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens),
+    reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens)
+  };
+}
 export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
@@ -163,9 +179,10 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }
         return { id: item.call_id, name: item.name, arguments: args };
       });
-      if (calls.length) return { kind: 'tool_calls', calls };
+      const telemetry = modelTelemetry(result);
+      if (calls.length) return { kind: 'tool_calls', calls, usage: result.usage ?? null, telemetry };
       const text = outputText(result);
-      return text.trim() ? { kind: 'final', text, usage: result.usage ?? null } : { kind: 'final', text: 'Jag fick inget textinnehåll från modellen.' };
+      return text.trim() ? { kind: 'final', text, usage: result.usage ?? null, telemetry } : { kind: 'final', text: 'Jag fick inget textinnehåll från modellen.', telemetry };
     }
   });
 }

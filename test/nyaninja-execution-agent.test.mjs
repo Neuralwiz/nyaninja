@@ -162,23 +162,19 @@ test('health endpoint exposes non-secret Cloudflare version metadata for exact d
 });
 
 
-test('Linux workspace import/export uses the same expanded safe path policy as the durable project store', async () => {
+test('Linux workspace import/export uses the same user-project path policy as the durable project store', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
-  const api = await read('../src/runner/worker-api.mjs');
   const store = await read('../src/core/durable-object-project-workspace-store.mjs');
-  const policy = await read('../src/policy/project-workspace-paths.mjs');
-  assert.match(agent, /PROJECT_WORKSPACE_ROOTS/);
-  assert.match(agent, /isProjectWorkspacePath\(value\)/);
-  assert.match(api, /isProjectWorkspacePath\(path\)/);
-  assert.match(api, /filter\(isProjectWorkspacePath\)/);
-  assert.match(store, /\.\.\.PROJECT_WORKSPACE_ROOTS/);
-  assert.match(policy, /"scripts"/);
-  assert.match(policy, /"components"/);
-  assert.match(policy, /"scenes"/);
-  assert.match(policy, /"vite.config.ts"/);
-  assert.match(policy, /part.startsWith\('\.'\)/);
+  assert.match(agent, /return isUserProjectWorkspacePath\(value\)/);
+  assert.doesNotMatch(agent, /allowed_roots/);
+  assert.match(store, /DEFAULT_WRITE_PATHS = USER_PROJECT_WRITE_PATHS/);
+  const { isUserProjectWorkspacePath, isProjectWorkspacePath } = await import('../src/policy/project-workspace-paths.mjs');
+  for (const path of ['style.css', 'main.js', 'styles.css', 'tests/snake.test.js', 'src/runtime.mjs', 'game/policy/rules.js', 'assets/sprites/head.png'])
+    assert.equal(isUserProjectWorkspacePath(path), true, path);
+  for (const path of ['.env', '.github/workflows/x.yml', 'node_modules/a/index.js', 'package-lock.json', 'secrets.json', 'keys/server.pem', 'a/../b', '.hidden/x.js'])
+    assert.equal(isUserProjectWorkspacePath(path), false, path);
+  assert.equal(isProjectWorkspacePath('tests/snake.test.js'), false, 'NyaNinja self-repair keeps test paths protected');
 });
-
 
 test('terminal execution is exposed only when the durable project workspace is available', async () => {
   const api = await read('../src/runner/worker-api.mjs');
@@ -254,7 +250,7 @@ test('chat agent has a larger bounded action horizon and outcome-driven tool rec
   assert.match(api, /maxSteps:\s*quickArcade \? 36 : 60,[\s\S]*maxToolCalls:\s*quickArcade \? 56 : 120,[\s\S]*maxCallsPerStep:\s*6/);
   assert.match(api, /maxRunMs:\s*quickArcade \? 300_000 : 600_000/);
   assert.match(api, /toolTimeoutMs:\s*quickArcade \? 180_000 : 360_000/);
-  assert.match(api, /modelTimeoutMs:\s*quickArcade \? 120_000 : 180_000/);
+  assert.match(api, /modelTimeoutMs:\s*quickArcade \? 240_000 : 300_000/);
   assert.match(api, /observe → decide → act → inspect → adapt/);
   assert.match(api, /Do not blindly repeat the same failed action/);
   assert.match(api, /Stop for owner approval at external, irreversible, financial, account-security or production-publication boundaries/);

@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { authorizeProjectWorkspaceWrite, normalizeProjectPath, isSensitiveProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
-import { PROJECT_WORKSPACE_ROOTS, PROJECT_WORKSPACE_ROOT_FILES } from '../policy/project-workspace-paths.mjs';
+import { USER_PROJECT_WRITE_PATHS } from '../policy/project-workspace-paths.mjs';
 
 const clone = value => structuredClone(value);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -9,7 +9,7 @@ const MAX_FILES = 300;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
 const MAX_EXECUTION_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 const MAX_REVISION_EVENTS = 5000;
-const DEFAULT_WRITE_PATHS = Object.freeze([...PROJECT_WORKSPACE_ROOTS, ...PROJECT_WORKSPACE_ROOT_FILES]);
+const DEFAULT_WRITE_PATHS = USER_PROJECT_WRITE_PATHS;
 const fail = code => { throw new Error(code); };
 
 function validateStorage(storage) {

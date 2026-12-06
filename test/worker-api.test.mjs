@@ -75,7 +75,8 @@ test('project preview URL is derived from the active Worker origin and exact pro
 
 test('chat agent allows a bounded model window and one timeout recovery for long-form project generation', () => {
   const policy = chatAgentPolicy();
-  assert.equal(policy.modelTimeoutMs, 180_000);
+  assert.equal(policy.modelTimeoutMs, 300_000);
+  assert.equal(policy.modelIdleTimeoutMs, 75_000);
   assert.equal(policy.maxRunMs, 600_000);
   assert.equal(policy.maxModelRetries, 2);
   assert.equal(policy.maxModelTimeoutRetries, 1);
@@ -86,7 +87,7 @@ test('simple arcade creation uses a shorter bounded run budget without affecting
   assert.equal(quick.maxRunMs, 300_000);
   assert.equal(quick.maxSteps, 36);
   assert.equal(quick.maxToolCalls, 56);
-  assert.equal(quick.modelTimeoutMs, 120_000);
+  assert.equal(quick.modelTimeoutMs, 240_000);
   assert.equal(quick.maxModelRetries, 1);
   assert.equal(quick.maxModelTimeoutRetries, 0);
   assert.equal(quick.toolTimeoutMs, 180_000);

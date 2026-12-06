@@ -51,9 +51,17 @@ export function authorizeWrite(filePath,policy={}) {
 // User-owned project workspaces may contain their own tests. The repository/self-repair
 // write policy remains stricter; this variant removes only test-path protections while
 // retaining sensitive, deployment, lockfile, schema, security and runtime-core boundaries.
-const PROJECT_WORKSPACE_PROTECTED = PROTECTED_PATHS
-  .filter(pattern => !pattern.includes('(?:tests?') && !pattern.includes('(?:test|spec)'))
-  .map(pattern => new RegExp(pattern, 'i'));
+// NyaNinja's own runtime-core file names, schemas/policy folders and test paths are
+// repository protections; they do not apply to a user's game project.
+const PROJECT_WORKSPACE_PROTECTED = [
+  String.raw`^\.github(?:\/|$)`,
+  String.raw`(^|\/)node_modules(?:\/|$)`,
+  String.raw`(^|\/)(?:package-lock\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$`,
+  String.raw`(^|\/)(?:wrangler\.(?:toml|jsonc?))$`,
+  ...SENSITIVE_PATHS
+].map(pattern => new RegExp(pattern, 'i'));
+/** Pass as allowedWritePaths to allow every ordinary (non-hidden, non-protected) user project path. */
+export const ANY_USER_PROJECT_PATH = '*';
 
 export function authorizeProjectWorkspaceWrite(filePath, policy = {}) {
   if (policy.schema !== WRITE_POLICY_SCHEMA) return { allowed: false, reason: 'POLICY_SCHEMA_INVALID' };
@@ -67,6 +75,7 @@ export function authorizeProjectWorkspaceWrite(filePath, policy = {}) {
   if (!Array.isArray(policy.allowedWritePaths) || !policy.allowedWritePaths.length) {
     return { allowed: false, path: file, reason: 'WRITE_SCOPE_EMPTY' };
   }
+  if (policy.allowedWritePaths.includes(ANY_USER_PROJECT_PATH)) return { allowed: true, path: file, reason: null };
   try {
     return matchesAllowed(file, policy.allowedWritePaths)
       ? { allowed: true, path: file, reason: null }

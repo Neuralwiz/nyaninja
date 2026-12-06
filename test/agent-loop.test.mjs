@@ -526,3 +526,17 @@ test('workspace-dependent tools fail closed when the current revision cannot be 
  assert.ok(result.receipts.some(receipt => receipt.name === 'project_build' && receipt.status === 'blocked' &&
   receipt.output.reason === 'WORKSPACE_REVISION_UNAVAILABLE'));
 });
+
+test('a streaming model may outlive the idle limit while a silent one is cut at it',async()=>{
+ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+ const streaming={complete:async({onEvent})=>{for(let i=0;i<8;i++){await sleep(25);onEvent?.({type:'stream_activity'});}return {kind:'final',text:'klart',telemetry:{durationMs:200}};}};
+ const policy=runPolicy({maxRunMs:5000,modelTimeoutMs:2000,modelIdleTimeoutMs:80,maxModelRetries:0});
+ const ok=await runAgent({runId:'idle-stream',goal:'g',model:streaming,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,policy});
+ assert.equal(ok.status,'completed');
+ const startedAt=Date.now();
+ const silent={complete:async({signal})=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('aborted'))))};
+ const cut=await runAgent({runId:'idle-silent',goal:'g',model:silent,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy,policy});
+ assert.equal(cut.status,'failed');
+ assert.equal(cut.reason,'MODEL_TIMEOUT');
+ assert.ok(Date.now()-startedAt<1000,'silent stream is cut by the idle limit, not the hard cap');
+});
