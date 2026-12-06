@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { executeRepairDiagnostic, REPAIR_DIAGNOSTIC_OPERATIONS } from '../src/repair/diagnostic-executor.mjs';
+import { executeRepairDiagnostic, REPAIR_DIAGNOSTIC_OPERATIONS, verifyRepairDiagnosticReceipt } from '../src/repair/diagnostic-executor.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const evaluator = { id: 'pinned-evaluator', sha256: sha('evaluator'), command: ['frozen-check'] };
@@ -123,4 +123,43 @@ test('prototype names cannot escape the diagnostic operation allowlist', async (
   });
   assert.equal(result.status, 'not_run');
   assert.equal(result.reason, 'DIAGNOSTIC_PLAN_NOT_ALLOWLISTED');
+});
+
+
+test('persisted diagnostic receipts are independently integrity-checked without becoming green product evidence', async () => {
+  const receipt = await executeRepairDiagnostic({
+    plan: plan('reproduce_external_failure'),
+    executor: {
+      diagnosticAdapter: { id: 'browser-run', sha256: sha('adapter'), enforcesDeadline: true },
+      diagnose: async input => ({
+        adapterId: input.adapter.id,
+        adapterSha256: input.adapter.sha256,
+        operationId: input.operationId,
+        baselineDigest: input.baseline.digest,
+        evaluatorSha256: input.evaluator.sha256,
+        identity: input.identity,
+        outcome: 'supports_hypothesis',
+        deadlineEnforced: true,
+        elapsedMs: 1200,
+        summary: 'Baseline browser failure reproduced.',
+        evidence: { reproduced: true, traceDigest: sha('trace') }
+      })
+    },
+    evaluator, baselineFiles: files, baselineDigest: sha('baseline'), identity
+  });
+  assert.equal(verifyRepairDiagnosticReceipt(receipt), true);
+  assert.equal(receipt.observation.status, 'unknown');
+  assert.equal(receipt.observation.executionStatus, 'completed');
+
+  const tamperedEvidence = structuredClone(receipt);
+  tamperedEvidence.evidence.summary = 'Changed after execution';
+  assert.equal(verifyRepairDiagnosticReceipt(tamperedEvidence), false);
+
+  const rebound = structuredClone(receipt);
+  rebound.observation.workspaceRevision++;
+  assert.equal(verifyRepairDiagnosticReceipt(rebound), false);
+
+  const falseGreen = structuredClone(receipt);
+  falseGreen.observation.status = 'passed';
+  assert.equal(verifyRepairDiagnosticReceipt(falseGreen), false);
 });
