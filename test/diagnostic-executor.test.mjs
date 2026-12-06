@@ -17,7 +17,7 @@ test('registered baseline diagnostic executes only through the pinned evaluator 
   let request;
   const result = await executeRepairDiagnostic({
     plan: plan('repeat_boundary_probe'),
-    executor: { id: 'bubblewrap', evaluate: async input => {
+    executor: { id: 'bubblewrap', supportsBoundedDiagnostics: true, evaluate: async input => {
       request = input;
       return {
         status: 'completed', exitCode: 0, testsPassed: true,
@@ -53,6 +53,7 @@ test('runtime diagnostics require a pinned deadline-enforcing adapter and exact 
         evaluatorSha256: input.evaluator.sha256,
         identity: input.identity,
         outcome: 'supports_hypothesis',
+        deadlineEnforced: true, elapsedMs: 1200, summary: 'Browser failure reproduced.',
         evidence: { reproduced: true, traceDigest: sha('trace') }
       })
     },
@@ -82,7 +83,7 @@ test('runtime diagnostic receipt with mismatched revision or adapter identity is
         baselineDigest: input.baseline.digest,
         evaluatorSha256: input.evaluator.sha256,
         identity: { ...input.identity, workspaceRevision: 8 },
-        outcome: 'supports_hypothesis',
+        outcome: 'supports_hypothesis', deadlineEnforced: true, elapsedMs: 1200,
         evidence: { rebound: true }
       })
     },
