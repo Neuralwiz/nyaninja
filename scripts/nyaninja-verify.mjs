@@ -58,12 +58,13 @@ function makeInspectReceipt(inspected) {
     adapterConformance: inspected.adapterConformance
   };
 }
-function verifyInspectReceipt(receipt, rootSha256) {
+function verifyInspectReceipt(receipt, inspected) {
   return receipt?.schema === 'nyaninja/proof-inspect-receipt/v1' &&
-    receipt.status === 'INSPECTED' && receipt.rootSha256 === rootSha256 &&
-    receipt.integrity === 'verified' && receipt.signatureTrust === 'verified' &&
-    receipt.evaluatorTrust === 'verified' && receipt.verifierTrust === 'verified' &&
-    receipt.linkage === 'verified';
+    receipt.status === 'INSPECTED' && receipt.rootSha256 === inspected.rootSha256 &&
+    receipt.integrity === inspected.integrity && receipt.signatureTrust === inspected.signatureTrust &&
+    receipt.evaluatorTrust === inspected.evaluatorTrust && receipt.verifierTrust === inspected.verifierTrust &&
+    receipt.linkage === inspected.linkage &&
+    receipt.adapterConformance === inspected.adapterConformance;
 }
 function verifyReceiptDigest(receipt) {
   if (!receipt || typeof receipt.receiptSha256 !== 'string') return false;
@@ -216,7 +217,7 @@ async function main() {
         return;
       }
       const savedInspect = JSON.parse(await readFile(options.inspectReceipt, 'utf8'));
-      if (!verifyInspectReceipt(savedInspect, inspected.rootSha256)) {
+      if (!verifyInspectReceipt(savedInspect, inspected)) {
         const result = { verdict: 'INCOMPLETE', phase: 'replay', rootSha256: inspected.rootSha256, message: 'The supplied inspect receipt is missing, untrusted, or bound to another root digest.', exitCode: PROOF_BUNDLE_EXIT.INCOMPLETE };
         output(result, options.json);
         process.exitCode = PROOF_BUNDLE_EXIT.INCOMPLETE;
