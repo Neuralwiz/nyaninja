@@ -115,7 +115,7 @@ export function buildSlotRoundsProgram({ n, mode, viewportName, touch, startInde
     const shown = mode === 'display' ? await safe('readouts', {}) : null;
     const t0 = Date.now(); let clicks = 0; let first = null;
     while (Date.now() - t0 < ${L.stuckMs}) {
-      if (clicks === 0 || Date.now() - t0 > clicks * 4000) { clicks++; await press(d.spin.x, d.spin.y, touch); }
+      if (clicks === 0 || Date.now() - t0 > clicks * 10000) { clicks++; await press(d.spin.x, d.spin.y, touch); }
       await sleep(150);
       if (mode === 'protocol') { const c = await safe('counts', {}); if (c && before && c.spins > before.spins) { first = Date.now(); break; } }
       else { const r = await safe('readouts', {}); if (r?.balance && shown?.balance && r.balance.value !== shown.balance.value) { first = Date.now(); break; } }

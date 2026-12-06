@@ -58,14 +58,26 @@ function balanceEquation(rounds, n) {
     : proven({ rounds: settled.length });
 }
 
-/** Game log truth: creditAfter == creditBefore + win (creditBefore is whatever the game logs). */
+/**
+ * Game log truth. Studios log creditBefore either before or after the stake is taken;
+ * both are valid if used consistently: after-stake → creditAfter = creditBefore + win,
+ * before-stake → creditAfter = creditBefore − stake + win. Mixed or neither fails.
+ */
 function logEquation(rounds, n) {
   const logged = rounds.filter(r => r.log && finite(r.log.creditBefore) && finite(r.log.creditAfter) && finite(r.log.win));
   if (!logged.length) return rounds.some(r => r.log) ? notRun('ROUND_LOG_INCOMPLETE') : missing('GAME_SENDS_NO_ROUND_LOG');
-  const bad = logged.filter(r => Math.abs(r.log.creditBefore + r.log.win - r.log.creditAfter) > 0.005);
+  const near = (x, y) => Math.abs(x - y) <= 0.005;
+  const stakeOf = r => finite(r.log.stake) ? r.log.stake : finite(r.stake) ? r.stake : 0;
+  const after = r => near(r.log.creditBefore + r.log.win, r.log.creditAfter);
+  const before = r => near(r.log.creditBefore - stakeOf(r) + r.log.win, r.log.creditAfter);
+  // Rounds with no stake (free spins) fit both conventions and do not decide which one is used.
+  const deciding = logged.filter(r => stakeOf(r) > 0);
+  const convention = deciding.length && deciding.every(after) ? 'after_stake' : deciding.length && deciding.every(before) ? 'before_stake' : deciding.length ? null : 'after_stake';
+  const fits = convention === 'before_stake' ? before : after;
+  const bad = logged.filter(r => !convention || !fits(r));
   return bad.length
-    ? failed('ROUND_LOG_EQUATION_BROKEN', cap(bad.map(r => ({ round: r.id, ...r.log })), n))
-    : proven({ rounds: logged.length, creditBeforeMeaning: semanticOfCreditBefore(logged) });
+    ? failed(convention ? 'ROUND_LOG_EQUATION_BROKEN' : 'ROUND_LOG_CREDIT_CONVENTION_MIXED', cap(bad.map(r => ({ round: r.id, stake: stakeOf(r), ...r.log })), n))
+    : proven({ rounds: logged.length, creditBeforeMeaning: convention });
 }
 
 /** Tells a reader whether the log's creditBefore is the pre-stake or post-stake balance. */

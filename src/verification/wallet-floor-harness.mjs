@@ -203,7 +203,7 @@ async function runSession({ browser, origin, protocol, device, rounds, cashSek, 
     let clicks = 0; let firstAt = null;
     const spin = frame.locator(profile.spinSelector).first();
     while (Date.now() - start < stuckMs) {
-      if (clicks === 0 || (Date.now() - start) > clicks * 4000) {
+      if (clicks === 0 || (Date.now() - start) > clicks * 10000) { // slow reels must not get a second spin
         clicks++;
         await (device.hasTouch ? spin.tap({ timeout: 2000 }) : spin.click({ timeout: 2000 })).catch(() => {});
       }

@@ -58,6 +58,20 @@ test('creditBefore semantics are detected, not assumed', () => {
   assert.equal(semanticOfCreditBefore(pre), 'before_stake');
 });
 
+test('a consistent before-stake creditBefore convention is valid and reported', () => {
+  const run = healthy();
+  run.rounds = run.rounds.map(r => ({ ...r, log: { ...r.log, creditBefore: r.walletBefore, stake: r.stake } }));
+  const claim = status(auditWalletRounds({ run }), 'floor_log_equation');
+  assert.equal(claim.status, 'proven');
+  assert.equal(claim.evidence.creditBeforeMeaning, 'before_stake');
+});
+
+test('a log mixing both creditBefore conventions fails', () => {
+  const run = healthy();
+  run.rounds[0] = { ...run.rounds[0], log: { ...run.rounds[0].log, creditBefore: run.rounds[0].walletBefore } };
+  assert.equal(status(auditWalletRounds({ run }), 'floor_log_equation').reason, 'ROUND_LOG_CREDIT_CONVENTION_MIXED');
+});
+
 test('screen balance that lags the wallet fails display agreement', () => {
   const run = healthy();
   run.rounds[0].displayAfter = 500;
