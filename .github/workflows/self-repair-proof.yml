@@ -6,6 +6,10 @@ on:
     paths:
       - ".github/workflows/self-repair-proof.yml"
       - "src/repair/bubblewrap-executor.mjs"
+      - "src/repair/diagnostic-executor.mjs"
+      - "test/diagnostic-executor.test.mjs"
+      - "test/repair-agent.test.mjs"
+      - "test/bubblewrap-executor.test.mjs"
       - "src/core/adapter-conformance.mjs"
       - "src/repair/route-segment-evaluator.mjs"
       - "src/repair/ollama-model.mjs"
