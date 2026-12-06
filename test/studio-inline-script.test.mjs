@@ -79,6 +79,12 @@ test('Studio auto-opens the exact signed build artifact even while gameplay veri
   assert.match(source, /ÖPPNAR BYGGD SPELVERSION/);
 });
 
+test('built artifact preview reports ready state and runtime errors to the Studio', () => {
+  assert.match(source, /event\.data\.artifact===true/);
+  assert.match(source, /BYGGD SPELVERSION · HÄMTAR LIVEBILD/);
+  assert.match(source, /BYGGD FÖRHANDSVISNING ÖPPEN/);
+});
+
 test('the stream is released as soon as the final answer arrives', () => {
   assert.match(source, /if\(finished\)\{reader\.cancel\(\)\.catch\(\(\)=>\{\}\);return;\}/);
 });
