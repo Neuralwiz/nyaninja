@@ -87,3 +87,22 @@ test('project intelligence applies deterministic inspection bounds', async () =>
   const partial = await inspectProjectIntelligence({ ...f, maxBytes: 1024 });
   assert.equal(partial.status, 'inspected');
 });
+
+test('project intelligence reads large metadata in bounded verified pages', async () => {
+  const content = 'x'.repeat(26000) + '\\n';
+  const digest = sha(content);
+  const calls = [];
+  const result = await inspectProjectIntelligence({
+    files: [{ path: 'README.md', size: Buffer.byteLength(content), sha256: digest }],
+    readFile: async ({ offset, maxChars }) => {
+      calls.push({ offset, maxChars });
+      const chunk = content.slice(offset, offset + maxChars);
+      const nextOffset = offset + chunk.length < content.length ? offset + chunk.length : null;
+      return { content: chunk, sha256: digest, nextOffset };
+    }
+  });
+  assert.equal(result.status, 'inspected');
+  assert.equal(result.inventory.metadataFilesInspected, 1);
+  assert.ok(calls.length >= 2);
+  assert.ok(calls.every(call => call.maxChars <= 24000));
+});
