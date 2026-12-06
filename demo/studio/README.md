@@ -2,6 +2,16 @@
 
 The dependency-free Studio shell is served from `demo/studio/index.html`, with its visual system and application logic in separately cached `demo/studio/studio.css` and `demo/studio/studio.js` assets. The primary workspace has one clear composition: the game canvas and the Operator conversation. Project libraries and mission history are available from the project menu.
 
+## Design system (v3)
+
+`studio.css` is one token-driven stylesheet, ordered: tokens → base → shell layout → home scene → conversation → live work trace → evidence cards → composer → libraries & menu → preview/toast → responsive → motion preferences.
+
+- **Tokens first.** Surfaces (`--ink-0…4`), text (`--text-1…4`), one accent (`--copper`), semantic states (`--ok`, `--warn`, `--bad`), radii, type and motion live in `:root`. Components reference tokens, never raw colours. All text tokens meet WCAG AA (≥ 4.5:1) on every surface.
+- **Each component is defined once.** Breakpoints change tokens or layout only. `test/studio-layout.test.mjs` enforces this: core selectors may have exactly one base rule outside media queries, and `!important` is reserved for `[hidden]`, the collapsed mobile drawer and reduced motion. Do not add override passes at the end of the file; edit the component's own rule.
+- **Layout contract.** `--studio-header-height` and `--operator-panel-width` drive the canvas/Operator split. The game canvas starts below the header at every size; on phones the Operator is a bottom sheet that collapses to the composer.
+- **Hierarchy.** The header pill is the single global live state; the transcript is unboxed; the work trace is a timeline; evidence (receipts, approvals, browser hand-off, screenshots) uses shared card styles.
+- Layout and interaction are verified in a real browser by `npm run studio:browser-smoke` at desktop, laptop, tablet, short landscape, phone and compact-phone sizes.
+
 ## Connected behavior
 
 - Chat submits to `POST /api/chat` and streams model output and status events.
