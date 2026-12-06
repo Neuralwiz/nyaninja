@@ -21,6 +21,7 @@ import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
+import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
@@ -699,7 +700,7 @@ const TOOL_LABELS = Object.freeze({
   project_build: 'Bygger och kontrollerar projektet', game_inspect_project: 'Undersöker spelprojektet',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar en sammanhållen asset-serie',
-  workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet',
+  workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor',
   workspace_write_file: 'Skriver kod', workspace_edit_file: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil'
 });
 /** Pages the run actually read (web_read/browser_read receipts), deduplicated, newest kept, max 40. */
@@ -2649,6 +2650,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         files: await projectCoordinator.listWorkspaceFiles(),
         readFile: input => projectCoordinator.readWorkspaceFile(input),
         query, pathPrefix, maxResults
+      })
+    });
+    registry.register({
+      name: 'workspace_analyze_project',
+      description: 'Build a deterministic, evidence-linked profile of the current project. Inspect observed manifests, CI configuration, task files, documentation, file extensions and declared scripts. Return exact command candidates with source evidence and explicit uncertainty. This tool never executes commands, assumes a language stack, or grants permission to run discovered commands. Use it before selecting a build, test, lint, repair or modernization strategy for an unfamiliar project.',
+      risk: 'read', version: '1.0.0',
+      capabilities: ["workspace.read", "project.intelligence"],
+      effects: ["workspace.read"],
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      execute: async () => inspectProjectIntelligence({
+        files: await projectCoordinator.listWorkspaceFiles(),
+        readFile: input => projectCoordinator.readWorkspaceFile(input)
       })
     });
     registry.register({
