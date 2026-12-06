@@ -218,7 +218,9 @@ export function createCommanderMissionTaskAdapters({
 export function createCommanderMissionBridge({ coordinator, runtime, registry, bindings,
   authorizeTask, verifyTask, consumeApproval = null, ownerId = 'commander' } = {}) {
   if (typeof coordinator?.getMission !== 'function' ||
-      typeof coordinator?.appendMissionEvent !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
+      typeof coordinator?.appendMissionEvent !== 'function' ||
+      typeof coordinator?.listMissionEvents !== 'function' ||
+      typeof coordinator?.getOwnerPermit !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
   if (typeof runtime?.runMissionTaskGraph !== 'function') fail('COMMANDER_RUNTIME_REQUIRED');
   if (typeof registry?.get !== 'function') fail('COMMANDER_TOOL_REGISTRY_REQUIRED');
   if (!Array.isArray(bindings) || bindings.length === 0) fail('COMMANDER_TOOL_BINDINGS_REQUIRED');
@@ -239,13 +241,73 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       maxRunMs, taskTimeoutMs } = {}) {
       if (typeof projectId !== 'string' || !projectId.trim() ||
           typeof missionId !== 'string' || !missionId.trim()) fail('COMMANDER_MISSION_IDENTITY_REQUIRED');
-      const mission = await coordinator.getMission({ projectId, missionId });
+      let mission = await coordinator.getMission({ projectId, missionId });
       if (!isRecord(mission) || mission.projectId !== projectId || mission.missionId !== missionId) {
         fail('COMMANDER_MISSION_NOT_FOUND');
       }
       const compiledPlan = mission.compiledPlan;
       if (!verifyCompiledMissionPlan(compiledPlan, { projectId, missionId }) ||
           mission.planDigest !== compiledPlan.planDigest) fail('COMMANDER_COMMITTED_PLAN_INVALID');
+
+      // Approval is a Mission state transition, not merely a transient chat card.
+      // Re-entry reads the exact permit recorded for this immutable plan before
+      // allowing the same task graph to continue.
+      if (mission.state === 'waiting_for_approval') {
+        const events = await coordinator.listMissionEvents({ projectId, missionId, limit: 100 });
+        const approvalEvent = [...events].reverse().find(event =>
+          event?.type === 'mission.approval_required' &&
+          event.payload?.planDigest === compiledPlan.planDigest &&
+          typeof event.payload?.permitId === 'string'
+        );
+        if (!approvalEvent) {
+          return { status: 'blocked', reason: 'COMMANDER_APPROVAL_EVENT_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        const approval = approvalEvent.payload;
+        let permit = await coordinator.getOwnerPermit({
+          permitId: approval.permitId, projectId, ownerId: projectId
+        });
+        if (!permit || permit.missionId !== missionId || permit.actionDigest !== approval.actionDigest) {
+          return { status: 'blocked', reason: 'COMMANDER_APPROVAL_BINDING_MISMATCH', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        if (permit.status === 'expired') {
+          const task = compiledPlan.tasks.find(item => item.id === approval.taskId);
+          if (!task) return { status: 'blocked', reason: 'COMMANDER_APPROVAL_TASK_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
+          const renewed = await authorizeTask({
+            task: clone(task), missionId, projectId, planDigest: compiledPlan.planDigest
+          });
+          if (renewed?.reason !== 'OWNER_APPROVAL_REQUIRED') {
+            return { status: 'blocked', reason: 'COMMANDER_APPROVAL_RENEWAL_FAILED', missionId, projectId, planDigest: compiledPlan.planDigest };
+          }
+          permit = await coordinator.getOwnerPermit({
+            permitId: approval.permitId, projectId, ownerId: projectId
+          });
+        }
+        if (permit?.status === 'pending') {
+          return {
+            status: 'awaiting_approval', taskId: approval.taskId,
+            permitId: approval.permitId, actionDigest: approval.actionDigest,
+            expiresAt: permit.expiresAt, reason: 'OWNER_APPROVAL_REQUIRED',
+            missionId, projectId, planDigest: compiledPlan.planDigest
+          };
+        }
+        if (permit?.status !== 'approved') {
+          const reason = permit?.status === 'denied' ? 'OWNER_APPROVAL_DENIED'
+            : permit?.status === 'expired' ? 'OWNER_PERMIT_EXPIRED' : 'OWNER_PERMIT_NOT_APPROVED';
+          await append({
+            projectId, missionId, type: 'mission.approval_denied',
+            payload: { permitId: approval.permitId, reason },
+            idempotencyKey: 'mission-approval-denied:' + compiledPlan.planDigest + ':' + approval.permitId
+          });
+          return { status: 'blocked', reason, missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        await append({
+          projectId, missionId, type: 'mission.approval_granted',
+          payload: { permitId: approval.permitId },
+          idempotencyKey: 'mission-approval-granted:' + compiledPlan.planDigest + ':' + approval.permitId
+        });
+        mission = await coordinator.getMission({ projectId, missionId });
+      }
+
       if (!['planned', 'executing'].includes(mission.state)) {
         return { status: 'blocked', reason: 'COMMANDER_MISSION_STATE_NOT_EXECUTABLE', missionState: mission.state };
       }
@@ -258,6 +320,14 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         });
       }
 
+      const approvalDecisions = new Map();
+      const authorizeAndCaptureApproval = async input => {
+        const decision = await authorizeTask(input);
+        if (decision?.reason === 'OWNER_APPROVAL_REQUIRED' && typeof decision.permitId === 'string') {
+          approvalDecisions.set(input.task.id, decision);
+        }
+        return decision;
+      };
       const result = await runtime.runMissionTaskGraph({
         compiledPlan,
         projectId,
@@ -265,7 +335,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         planDigest: compiledPlan.planDigest,
         toolRegistry: registry,
         missionToolBindings: bindings,
-        authorizeTask,
+        authorizeTask: authorizeAndCaptureApproval,
         verifyTask,
         consumeApproval,
         ownerId,
@@ -274,6 +344,31 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         ...(Number.isSafeInteger(maxRunMs) ? { maxRunMs } : {}),
         ...(Number.isSafeInteger(taskTimeoutMs) ? { taskTimeoutMs } : {})
       });
+
+      if (result?.status === 'awaiting_approval') {
+        const decision = approvalDecisions.get(result.taskId);
+        if (decision) {
+          const permit = await coordinator.getOwnerPermit({
+            permitId: decision.permitId, projectId, ownerId: projectId
+          });
+          if (!permit || permit.missionId !== missionId || permit.status !== 'pending') {
+            return { ...result, status: 'blocked', reason: 'COMMANDER_APPROVAL_PERMIT_NOT_PENDING', missionId, projectId, planDigest: compiledPlan.planDigest };
+          }
+          await append({
+            projectId, missionId, type: 'mission.approval_required',
+            payload: {
+              reason: 'OWNER_APPROVAL_REQUIRED',
+              taskId: result.taskId,
+              permitId: permit.permitId,
+              actionDigest: permit.actionDigest,
+              toolName: permit.action?.toolName ?? null,
+              expiresAt: permit.expiresAt,
+              planDigest: compiledPlan.planDigest
+            },
+            idempotencyKey: 'mission-approval-required:' + compiledPlan.planDigest + ':' + permit.permitId
+          });
+        }
+      }
 
       if (result?.status === 'completed') {
         const current = await coordinator.getMission({ projectId, missionId });
