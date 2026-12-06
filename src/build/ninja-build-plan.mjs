@@ -6,6 +6,7 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const fail = code => { throw new Error(code); };
 const MAX_FILES = 300;
 const MAX_PACKAGE_JSON_BYTES = 64 * 1024;
+const MAX_PACKAGE_LOCK_BYTES = 2 * 1024 * 1024;
 
 const MAX_BUILD_ARTIFACT_FILES = 100;
 const MAX_BUILD_ARTIFACT_FILE_BYTES = 2 * 1024 * 1024;
@@ -164,12 +165,13 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
 
   const hasDependencies = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']
     .some(name => isRecord(manifest[name]) && Object.keys(manifest[name]).length > 0);
-  // Install only project-declared packages, inside the isolated project container.
-  // package-lock is not part of the current text workspace contract, so disable lockfile writes
-  // and record that resolution was manifest-based rather than reproducibly lockfile-pinned.
-  const dependencyInstall = hasDependencies ? {
+  // Prefer npm ci when a verified lockfile is present. Legacy projects without a lockfile
+  // remain buildable, but are explicitly marked as non-reproducible.
+  const dependencyInstall = hasDependencies || packageLock ? {
     id: 'install',
-    argv: ['npm', 'install', '--no-save', '--package-lock=false', '--no-audit', '--no-fund'],
+    argv: packageLock
+      ? ['npm', 'ci', '--no-audit', '--no-fund']
+      : ['npm', 'install', '--no-save', '--package-lock=false', '--no-audit', '--no-fund'],
     required: true
   } : null;
   const commands = [
@@ -194,7 +196,9 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
     packageManager: manifest.packageManager,
     workspaceFileCount: files.length,
     workspaceDigest,
-    dependencyInstallMode: hasDependencies ? 'manifest_only' : 'not_required',
+    dependencyInstallMode: packageLock ? 'lockfile_pinned' : hasDependencies ? 'manifest_only' : 'not_required',
+    lockfileDigest: packageLock ? sha256(rawPackageLock) : null,
+    reproducibility: packageLock ? 'lockfile_pinned' : hasDependencies ? 'manifest_only' : 'not_applicable',
     commands
   };
   return Object.freeze({
@@ -210,6 +214,7 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
 export function ninjaBuildCommand(argv) {
   const commands = new Map([
     ['install', 'npm install --no-save --package-lock=false --no-audit --no-fund'],
+    ['install', 'npm ci --no-audit --no-fund'],
     ['build', 'npm run build'],
     ['test', 'npm test'],
     ['typecheck', 'npm run typecheck']
@@ -252,7 +257,13 @@ export async function runNinjaBuildPlan({
 } = {}) {
   const plan = createNinjaBuildPlan({ files, includeTests });
   if (plan.mode !== 'standalone_html' && typeof executeCommand !== 'function') fail('BUILD_EXECUTOR_REQUIRED');
-  const baseline = new Map(files.map(file => [file.path, file.sha256]));
+  const baseline = new Map();
+  for (const file of files) {
+    if (typeof file?.path !== 'string' || typeof file.content !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(file.sha256 ?? '') || sha256(file.content) !== file.sha256 ||
+        baseline.has(file.path)) fail('BUILD_WORKSPACE_HASH_MISMATCH');
+    baseline.set(file.path, file.sha256);
+  }
   const stages = [];
   const notify = event => { try { emit?.(event); } catch {} };
   notify({ type: 'build.plan_ready', planDigest: plan.digest, revision: workspaceRevision,
@@ -313,8 +324,8 @@ export async function runNinjaBuildPlan({
     const stderr = String(result?.stderr ?? '').slice(-6000);
     const exitCode = Number.isInteger(result?.exitCode) ? result.exitCode : null;
     const workspaceExportComplete = result?.workspaceExportComplete === true;
-    const commandStatus = result?.success === true ? 'passed'
-      : result?.success === false ? 'failed' : 'unknown';
+    const commandStatus = result?.success === false || Number.isInteger(exitCode) && exitCode !== 0 ? 'failed'
+      : result?.success === true && exitCode === 0 ? 'passed' : 'unknown';
     const workspaceIntegrityStatus = !workspaceExportComplete ? 'unknown'
       : sourceMutations.length > 0 ? 'failed' : 'verified';
     const failure = commandStatus === 'failed'
