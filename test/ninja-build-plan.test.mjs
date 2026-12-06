@@ -16,7 +16,7 @@ test('Ninja build adapter creates a deterministic npm build, test and typecheck 
     name: 'starcraft-inspired-rts',
     packageManager: 'npm@11.6.2',
     scripts: { build: 'vite build', test: 'node --test', typecheck: 'tsc --noEmit' }
-  }, [{ path: 'package-lock.json', content: '{}' }]);
+  }, [{ path: 'package-lock.json', content: JSON.stringify({ lockfileVersion: 3, packages: { '': {} } }) }]);
   const first = createNinjaBuildPlan({ files: project });
   const second = createNinjaBuildPlan({ files: project });
   assert.equal(first.schema, 'nyaninja/ninja-build-plan/v1');
@@ -47,6 +47,38 @@ test('build adapter installs declared dependencies inside the isolated runner be
   assert.equal(ninjaBuildCommand(plan.commands[0].argv),
     'npm install --no-save --package-lock=false --no-audit --no-fund');
   assert.equal(ninjaBuildCommand(plan.commands[1].argv), 'npm run build');
+});
+
+test('build adapter uses npm ci and binds the plan to a valid package lock', () => {
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': { name: 'locked-app', version: '1.0.0' } } });
+  const plan = createNinjaBuildPlan({ files: files({
+    name: 'locked-app', version: '1.0.0',
+    dependencies: { vite: '^6.0.0' }, scripts: { build: 'vite build' }
+  }, [{ path: 'package-lock.json', content: lock }]) });
+  assert.equal(plan.dependencyInstallMode, 'lockfile_pinned');
+  assert.equal(plan.reproducibility, 'lockfile_pinned');
+  assert.match(plan.lockfileDigest, /^[a-f0-9]{64}$/);
+  assert.equal(ninjaBuildCommand(plan.commands[0].argv), 'npm ci --no-audit --no-fund');
+});
+
+test('build adapter rejects invalid or mismatched package locks', () => {
+  assert.throws(() => createNinjaBuildPlan({ files: files({
+    dependencies: { vite: '^6.0.0' }, scripts: { build: 'vite build' }
+  }, [{ path: 'package-lock.json', content: '{}' }]) }), /BUILD_PACKAGE_LOCK_INVALID/);
+  assert.throws(() => createNinjaBuildPlan({ files: files({
+    name: 'app-a', dependencies: { vite: '^6.0.0' }, scripts: { build: 'vite build' }
+  }, [{ path: 'package-lock.json', content: JSON.stringify({
+    lockfileVersion: 3, packages: { '': { name: 'app-b' } }
+  }) }]) }), /BUILD_PACKAGE_LOCK_MANIFEST_MISMATCH/);
+});
+
+test('build adapter refuses to build from a snapshot whose declared hashes do not match its bytes', async () => {
+  const project = files({ scripts: { build: 'vite build' } }).map(file => ({ ...file, sha256: '0'.repeat(64) }));
+  let executed = false;
+  await assert.rejects(() => runNinjaBuildPlan({
+    files: project, executeCommand: async () => { executed = true; return { success: true, exitCode: 0 }; }
+  }), /BUILD_WORKSPACE_HASH_MISMATCH/);
+  assert.equal(executed, false);
 });
 
 test('build adapter skips dependency installation when the project declares no packages', () => {
