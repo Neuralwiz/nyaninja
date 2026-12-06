@@ -26,6 +26,12 @@ One Operator, two complementary paths over the same receipts and source list:
 - **X search.** `x_search` uses xAI's X search for real-time posts and threads, returned as claims to verify against primary sources.
 - **Truthful answers.** Read pages are streamed to Studio as cited sources. The done event carries `sourcesRead` (every page actually read via `web_read`/`browser_read`, deduplicated, max 40, never search hits), shown folded as "Lästa källor (N)"; answers over 2 500 characters offer "Ladda ner rapport (.md)" with the answer and source list. The answer-truth fallback lists the sources actually read.
 
+### Source-checked answers (adapted from Planka's fact guard)
+
+After a run that read or searched the web, the answer is checked by code against the run's own evidence (`src/core/source-check.mjs`): every price or amount, number with a unit, percentage, year, calendar date and quotation must occur in the text of pages actually read (`web_read`, `browser_read`, including the page's structured data) or, at a lower level, in search results; every link must be a page that was read, a search result or a URL from the owner's message. Unbacked sentences go back to the model as `UNBACKED_FACT` / `QUOTE_NOT_ON_READ_PAGE` / `LINK_NOT_READ` violations for one repair turn; whatever is still unbacked is removed and the answer says so. The done event carries `sourceCheck` (facts checked, backed on read pages, search-only, verbatim quotes, removed), shown in Studio as "Källgranskat · …". Answers that did not use web tools are not affected.
+
+`web_read` and `browser_read` also return **structured data the page publishes about itself** (JSON-LD and `itemprop` price): product price, currency and availability, publish and modified dates, authors, ratings, software versions and event dates, copied exactly and never inferred.
+
 ### Long missions (80–100 steps)
 
 Chat runs enable mission working memory (`src/core/mission-memory.mjs`, opt-in `missionMemory` in `runAgent`), adapted from Serpent's Mission Core:

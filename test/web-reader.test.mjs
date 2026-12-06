@@ -216,3 +216,20 @@ test('sources read lists only pages actually read, deduplicated, and never non-h
     ['https://app.example/orders', 'browser_read', 'Orders']
   ]);
 });
+
+test('structured data published as JSON-LD is copied exactly, never inferred', async () => {
+  const { extractStructured } = await import('../src/adapters/web/web-reader.mjs');
+  const page = html('<main><h1>Steam Deck OLED</h1><p>Handheld.</p></main>',
+    '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Product","name":"Steam Deck OLED","brand":{"name":"Valve"},' +
+    '"offers":{"@type":"Offer","price":"5995","priceCurrency":"SEK","availability":"https://schema.org/InStock"},"aggregateRating":{"ratingValue":4.8,"reviewCount":1203}},' +
+    '{"@type":"NewsArticle","headline":"Godot 4.5","datePublished":"2025-09-15","author":[{"name":"Rémi"}]},{"@type":"BreadcrumbList"}]}</script>' +
+    '<script type="application/ld+json">{ not json </script>');
+  const result = readerResult(documentFrom({ url: 'https://shop.example/deck', body: page }));
+  assert.deepEqual(result.structured, [
+    { type: 'Product', name: 'Steam Deck OLED', price: '5995', currency: 'SEK', availability: 'InStock', brand: 'Valve', rating: '4.8', ratingCount: '1203' },
+    { type: 'NewsArticle', name: 'Godot 4.5', published: '2025-09-15', author: 'Rémi' }
+  ]);
+  assert.match(readerModelText(result, fenceUntrusted), /Structured data published by the page itself \(exact values\):\n- type: Product · name: Steam Deck OLED · price: 5995 · currency: SEK/);
+  assert.deepEqual(extractStructured('<span itemprop="price" content="499.00">499 kr</span><meta itemprop="priceCurrency" content="SEK">'), [{ type: 'Offer', price: '499.00', currency: 'SEK' }]);
+  assert.deepEqual(extractStructured('<p>No data</p>'), []);
+});

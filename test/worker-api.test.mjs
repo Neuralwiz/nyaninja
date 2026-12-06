@@ -2427,3 +2427,39 @@ test('public chat streams the mission plan live and never hides open steps in th
     assert.match(done.answer, /^Här är läget\.\n\nÅterstående plan \(skriv "fortsätt" så tar jag vid här\):\n- Skriv jämförelse \(pågår\)$/);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('research answers are source-checked: an invented price is sent back, then removed honestly', async () => {
+  const originalFetch = globalThis.fetch;
+  const xaiCalls = [];
+  const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  const invented = 'Godot 4.5 gör fysiken 30 % snabbare. Unity Pro kostar 2 200 USD per år.';
+  globalThis.fetch = async (url, init = {}) => {
+    if (String(url) === 'https://docs.example/godot-4-5') {
+      return new Response('<html><head><title>Godot 4.5</title></head><body><article><h1>Godot 4.5</h1><p>Physics runs 30% faster in this release.</p></article></body></html>',
+        { headers: { 'content-type': 'text/html; charset=utf-8' } });
+    }
+    const body = JSON.parse(init.body);
+    xaiCalls.push(body);
+    if (xaiCalls.length === 1) return completed([{ type: 'function_call', call_id: 'read-1', name: 'web_read', arguments: JSON.stringify({ url: 'https://docs.example/godot-4-5' }) }]);
+    return completed([{ type: 'message', content: [{ type: 'output_text', text: invented }] }]);
+  };
+  journalRows.clear(); idempotencyRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const req = new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.74', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Vad är nytt i Godot 4.5?', history: [], images: [], webSearch: false, stream: true, projectId: 'd'.repeat(32) })
+    });
+    const result = await handleRepairControlRequest(req, chatEnv);
+    const stream = await result.text();
+    assert.equal(result.status, 200);
+    assert.equal(xaiCalls.length, 3, 'read, answer, one repair attempt');
+    assert.match(JSON.stringify(xaiCalls[2].input), /UNBACKED_FACT:Unity Pro kostar 2 200 USD per år\./, 'the model is told exactly which sentence is unbacked');
+    const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => typeof item.answer === 'string');
+    assert.equal(done.status, 'completed_with_caveat');
+    assert.match(done.answer, /^Godot 4\.5 gör fysiken 30 % snabbare\.\n\n\(Uppgifter som inte kunde styrkas/);
+    assert.doesNotMatch(done.answer, /Unity Pro/);
+    assert.deepEqual(done.sourceCheck, { status: 'corrected', facts: 1, onPages: 1, onSearchOnly: 0, quotesVerified: 0, removed: 0, unreadLinksRemoved: 0, pagesRead: 1, searches: 0 });
+  } finally { globalThis.fetch = originalFetch; }
+});

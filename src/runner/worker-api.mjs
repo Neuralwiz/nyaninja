@@ -30,6 +30,7 @@ import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../adapters/browser/browser-tools.mjs';
 import { claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, toolOutcomeTone, toolOutputScreenshot } from '../adapters/browser/web-agent-policy.mjs';
 import { readWebPage, readerModelText } from '../adapters/web/web-reader.mjs';
+import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary, sourceViolations, withoutUnbacked } from '../core/source-check.mjs';
 import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { canonicalJson } from '../core/journal.mjs';
@@ -820,7 +821,9 @@ export function summarizeProjectOutcome(receipts, goal = '') {
   return { ...base, status: 'passed', reason: null, gameplayStatus: 'passed' };
 }
 
-export function chatAnswerPolicy() {
+const SOURCE_VIOLATION = /^(?:UNBACKED_FACT|QUOTE_NOT_ON_READ_PAGE|LINK_NOT_READ):/;
+export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
+  const researchEvidence = () => { try { const evidence = sourceEvidence?.(); return evidence?.applies ? evidence : null; } catch { return null; } };
   const mutationVerbs = new Set([
     'edited', 'changed', 'created', 'written', 'saved',
     'ändrat', 'skapat', 'skrivit', 'sparat'
@@ -927,11 +930,18 @@ export function chatAnswerPolicy() {
       const verb = verbMatch?.[1]?.toLowerCase();
       if (verb && !terminalEvidence(verb, receipts)) violations.push('UNVERIFIED_EXECUTION_CLAIM:' + verb);
     }
+    // Research answers: every number, date, quote and link must have been seen in this run.
+    const evidence = researchEvidence();
+    if (evidence) violations.push(...sourceViolations(checkAnswerSources(text, evidence)));
     return { ok: violations.length === 0, violations };
   };
   return {
     validate,
-    strip: async (_text, receipts = []) => {
+    strip: async (_text, receipts = [], violations = []) => {
+      const evidence = researchEvidence();
+      if (evidence && Array.isArray(violations) && violations.length && violations.every(item => SOURCE_VIOLATION.test(String(item)))) {
+        return withoutUnbacked(_text, checkAnswerSources(_text, evidence));
+      }
       const visits = browserRuns(receipts).filter(receipt => ['browser_act', 'browser_snapshot', 'browser_read'].includes(receipt.name))
         .map(receipt => receipt.output?.url ?? receipt.output?.snapshot?.url).filter(Boolean);
       const pagesRead = (Array.isArray(receipts) ? receipts : []).filter(receipt =>
@@ -1950,7 +1960,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       required: ['query'], additionalProperties: false
     },
     concurrency: 'parallel',
-    execute: async ({ query }, context) => searchWebWithXai(env.XAI_API_KEY, query, context.signal)
+    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal))
   });
   registry.register({
     name: 'x_search',
@@ -1965,12 +1975,32 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       required: ['query'], additionalProperties: false
     },
     concurrency: 'parallel',
-    execute: async ({ query }, context) => searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search' })
+    execute: async ({ query }, context) => rememberSearch(await searchWebWithXai(env.XAI_API_KEY, query, context.signal, { tool: 'x_search' }))
   });
 
   // Direct HTTP reader for public pages: full text, paginated, cited. Shares one
   // per-run cache so paging through a long document does not refetch it.
   const webReadCache = new Map();
+  // Everything this run actually read or searched: the evidence the answer's facts are checked against.
+  const evidencePages = new Map(), evidenceSearches = [];
+  const rememberPage = doc => {
+    if (doc?.url && typeof doc.text === 'string' && doc.text) {
+      evidencePages.set(doc.url, { url: doc.url, text: doc.text + (doc.structured?.length ? '\n' + JSON.stringify(doc.structured) : '') });
+    }
+  };
+  const rememberSearch = result => {
+    const text = String(result?.answer ?? '');
+    const urls = [...(Array.isArray(result?.sources) ? result.sources.map(source => source?.url).filter(Boolean) : []), ...linksIn(text)];
+    evidenceSearches.push({ text, urls });
+    return result;
+  };
+  const researchEvidence = () => ({
+    applies: evidencePages.size > 0 || evidenceSearches.length > 0,
+    pages: [...evidencePages.values()],
+    searches: evidenceSearches,
+    userTexts: [String(body.message ?? ''), ...(Array.isArray(body.history) ? body.history : []).filter(item => item?.role === 'user').map(item => String(item.content ?? ''))],
+    today: new Date().toISOString().slice(0, 10)
+  });
   const ownHosts = (() => {
     const hosts = ['cryptchat.chat', 'planka.workers.dev'];
     try { if (requestUrl) hosts.push(new URL(requestUrl).hostname); } catch {}
@@ -1994,8 +2024,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       required: ['url'], additionalProperties: false
     },
     concurrency: 'parallel',
-    execute: async ({ url, offset = 0, maxChars, find = '' }, context) =>
-      readWebPage({ url, offset, maxChars, find, signal: context.signal, blockedHosts: ownHosts, cache: webReadCache }),
+    execute: async ({ url, offset = 0, maxChars, find = '' }, context) => {
+      const output = await readWebPage({ url, offset, maxChars, find, signal: context.signal, blockedHosts: ownHosts, cache: webReadCache });
+      if (output?.status === 'ok') rememberPage(webReadCache.get(output.url) ?? null);
+      return output;
+    },
     toModelOutput: ({ output }) => [{ type: 'input_text', text: 'web_read ' + (output?.status ?? 'failed') + '.\n' + readerModelText(output, fenceUntrusted) }],
     toReceiptOutput: ({ output }) => readerReceipt(output)
   });
@@ -2568,7 +2601,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
   if (executionAgent) {
     const runBrowser = code => executionAgent.executeBrowser({ code });
-    for (const tool of createBrowserTools({ runBrowser, emit })) registry.register(tool);
+    for (const tool of createBrowserTools({ runBrowser, emit, onDocument: rememberPage })) registry.register(tool);
     registry.register({
       name: 'browser_handoff',
       description: 'When a website requires the human to log in, complete MFA/CAPTCHA or enter sensitive information, mint a fresh Cloudflare Live View link and hand control to the user. The link is sent only to the chat UI and MUST NOT be returned to the model or stored.',
@@ -3420,7 +3453,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES] : [])
     ],
     authorizeTool: authorizeChatTool,
-    answerPolicy: chatAnswerPolicy(),
+    answerPolicy: chatAnswerPolicy({ sourceEvidence: researchEvidence }),
     getWorkspaceRevision: typeof projectCoordinator?.getWorkspaceSnapshot === 'function'
       ? async ({ tool }) => {
           if (tool !== 'project_build') return null;
@@ -3513,7 +3546,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     activityTruncated: activityDropped > 0,
     projectId,
     workspaceRevision: workspaceSnapshot?.revision ?? null,
-    hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true
+    hasPreview: workspaceSnapshot?.files?.some(file => file.path === 'index.html') === true,
+    sourceCheck: (() => {
+      const evidence = researchEvidence();
+      if (!evidence.applies || typeof result?.answer !== 'string') return null;
+      return sourceCheckSummary(checkAnswerSources(result.answer, evidence), {
+        pages: evidence.pages.length, searches: evidence.searches.length, corrected: result.answer.includes(UNBACKED_NOTE)
+      });
+    })()
   };
 }
 async function handleXaiChat(request, env) {
@@ -3853,7 +3893,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? (typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.')
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

@@ -515,6 +515,20 @@ function renderOwnerApproval(assistant,payload){
  });
 }
 
+function renderSourceCheck(assistant,check){
+ if(!check||typeof check!=="object"||!["verified","corrected","unbacked_removed"].includes(check.status))return;
+ const n=value=>Number.isSafeInteger(value)&&value>=0?value:0;
+ const parts=["Källgranskat"];
+ if(n(check.facts))parts.push(n(check.onPages)+" av "+n(check.facts)+" uppgifter styrkta på "+n(check.pagesRead)+" lästa sidor");
+ else parts.push(n(check.pagesRead)+" lästa sidor");
+ if(n(check.quotesVerified))parts.push(n(check.quotesVerified)+" citat ordagranna");
+ if(n(check.onSearchOnly))parts.push(n(check.onSearchOnly)+" endast i sökresultat");
+ if(n(check.removed)||n(check.unreadLinksRemoved)||check.status!=="verified")parts.push((n(check.removed)+n(check.unreadLinksRemoved))+" ostyrkta borttagna");
+ const chip=document.createElement("span");chip.className="chat-receipt";
+ chip.dataset.tone=check.status==="verified"&&!n(check.onSearchOnly)?"success":"warning";
+ chip.title="Varje siffra, datum, citat och länk i svaret jämfördes med texten på sidorna som faktiskt lästes i det här uppdraget.";
+ chip.textContent=parts.join(" · ");assistant.append(chip);
+}
 function renderSourcesRead(assistant,body,meta){
  const read=Array.isArray(meta.sourcesRead)?meta.sourcesRead.filter(item=>{try{return ["http:","https:"].includes(new URL(item.url).protocol);}catch{return false;}}).slice(0,40):[];
  if(read.length){
@@ -570,6 +584,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
   assistant.append(links);
  }
  renderSourcesRead(assistant,body,meta);
+ renderSourceCheck(assistant,meta.sourceCheck);
  if(outcome?.status==="passed"&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  else if(!outcome&&meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision))showProjectPreview(meta.workspaceRevision);
  if(meta.persistence){const persistence=document.createElement("span");persistence.className="chat-receipt";persistence.textContent=meta.persistence==="durable"?"PROJEKTFILER + JOURNAL · BESTÄNDIG LAGRING":"SESSIONMINNE · INTE BESTÄNDIGT";assistant.append(persistence);}

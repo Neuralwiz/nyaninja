@@ -120,6 +120,57 @@ function dropElements(html, names) {
   return out;
 }
 
+const STRUCTURED_TYPES = /^(?:Product|Offer|AggregateOffer|Article|NewsArticle|BlogPosting|TechArticle|Report|Event|Organization|Corporation|LocalBusiness|Store|Restaurant|Place|Recipe|SoftwareApplication|MobileApplication|WebApplication|VideoGame|Book|Movie|Course|JobPosting|Review|FAQPage|HowTo|Dataset|Person)$/;
+const text = (value, max = 200) => typeof value === 'string' ? decodeEntities(value).replace(/\s+/g, ' ').trim().slice(0, max)
+  : typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+const nameOf = value => Array.isArray(value) ? value.map(nameOf).filter(Boolean).join(', ').slice(0, 160)
+  : value && typeof value === 'object' ? text(value.name, 120) : text(value, 120);
+
+/**
+ * Exact values the page publishes about itself in JSON-LD (and itemprop price as a fallback):
+ * prices, availability, dates, authors, ratings, versions. Copied, never inferred; max 8 items.
+ */
+export function extractStructured(html) {
+  const items = [];
+  const visit = (node, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 6 || items.length >= 8) return;
+    if (Array.isArray(node)) { for (const child of node) visit(child, depth + 1); return; }
+    if (Array.isArray(node['@graph'])) visit(node['@graph'], depth + 1);
+    const types = [].concat(node['@type'] ?? []).map(String);
+    const type = types.find(value => STRUCTURED_TYPES.test(value));
+    if (type) {
+      const offers = [].concat(node.offers ?? []).filter(item => item && typeof item === 'object');
+      const offer = offers[0] ?? (/Offer$/.test(type) ? node : null);
+      const rating = node.aggregateRating && typeof node.aggregateRating === 'object' ? node.aggregateRating : null;
+      const item = Object.fromEntries(Object.entries({
+        type, name: text(node.name ?? node.headline, 200), description: text(node.description, 240),
+        price: text(offer?.price ?? offer?.lowPrice, 40), highPrice: text(offer?.highPrice, 40), currency: text(offer?.priceCurrency, 8),
+        availability: text(offer?.availability, 80).replace(/^https?:\/\/schema\.org\//, ''),
+        brand: nameOf(node.brand), sku: text(node.sku, 60), version: text(node.softwareVersion ?? node.version, 40),
+        os: text(node.operatingSystem, 80), category: text(node.applicationCategory ?? node.category, 80),
+        published: text(node.datePublished, 40), modified: text(node.dateModified, 40), author: nameOf(node.author),
+        publisher: nameOf(node.publisher), startDate: text(node.startDate, 40), endDate: text(node.endDate, 40), location: nameOf(node.location),
+        rating: text(rating?.ratingValue, 12), ratingCount: text(rating?.reviewCount ?? rating?.ratingCount, 16), url: text(node.url, 300)
+      }).filter(([, value]) => value));
+      items.push(item);
+    }
+    for (const key of ['mainEntity', 'itemListElement', 'hasPart']) if (node[key]) visit(node[key], depth + 1);
+  };
+  for (const match of String(html ?? '').matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi)) {
+    try { visit(JSON.parse(match[1].trim())); } catch {}
+    if (items.length >= 8) break;
+  }
+  if (!items.length) {
+    const source = String(html ?? '');
+    const priceTag = /<[^>]+itemprop\s*=\s*["']price["'][^>]*>([^<]*)/i.exec(source);
+    const currencyTag = /<[^>]+itemprop\s*=\s*["']priceCurrency["'][^>]*>/i.exec(source);
+    const price = priceTag ? (attr(priceTag[0], 'content') || priceTag[1].trim()) : '';
+    const currency = currencyTag ? attr(currencyTag[0], 'content') : '';
+    if (price) items.push({ type: 'Offer', price: text(price, 40), ...(currency ? { currency: text(currency, 8) } : {}) });
+  }
+  return items;
+}
+
 /** The largest <article>/<main>/role=main region when it holds most of the readable text. */
 function primaryRegion(body) {
   const candidates = [];
@@ -150,6 +201,7 @@ export function extractReadable(html, baseUrl) {
   const canonicalTag = (source.match(/<link\b[^>]*>/gi) ?? []).find(tag => /\brel\s*=\s*["']?canonical/i.test(tag));
   const canonical = canonicalTag ? absolute(attr(canonicalTag, 'href')) : null;
 
+  const structured = extractStructured(source);
   let body = (/<body\b[^>]*>([\s\S]*)<\/body\s*>/i.exec(source) ?? [null, source])[1];
   body = body.replace(/<!--[\s\S]*?-->/g, ' ');
   body = dropElements(body, ['script', 'style', 'noscript', 'template', 'svg', 'canvas', 'iframe', 'object', 'head']);
@@ -182,7 +234,7 @@ export function extractReadable(html, baseUrl) {
     .join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
-  return { title, description, siteName, publishedAt, lang, canonical, text, links };
+  return { title, description, siteName, publishedAt, lang, canonical, text, links, structured };
 }
 
 /** One window of a long document, optionally focused on the sections that mention `find`. */
@@ -299,7 +351,7 @@ export function documentFrom({ url, status = 200, contentType = 'text/html', bod
   if (isHtml) return { url, status, contentType, ...extractReadable(body, url) };
   let text = String(body);
   if (/json/i.test(contentType)) { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch {} }
-  return { url, status, contentType, title: '', description: '', siteName: '', publishedAt: '', lang: '', canonical: null, text: text.trim(), links: [] };
+  return { url, status, contentType, title: '', description: '', siteName: '', publishedAt: '', lang: '', canonical: null, text: text.trim(), links: [], structured: [] };
 }
 
 /** Public tool result shape shared by web_read and browser_read. */
@@ -313,6 +365,7 @@ export function readerResult(doc, { offset, maxChars, find, requestedUrl } = {})
     text: view.text, offset: view.offset, nextOffset: view.nextOffset, totalChars: view.totalChars,
     focused: view.focused, matches: view.matches ?? null,
     links: view.focused ? [] : doc.links.slice(0, offset ? 0 : WEB_READ_LIMITS.maxLinks),
+    structured: offset ? [] : (doc.structured ?? []),
     contentSha256: createHash('sha256').update(doc.text).digest('hex'),
     sources: doc.text && doc.status < 400 ? [{ title: (doc.title || new URL(doc.url).hostname).slice(0, 180), url: doc.url }] : []
   };
@@ -349,8 +402,10 @@ export function readerModelText(output, fence) {
       (output.focused ? ' · focused on ' + output.matches + ' matching sections' : ' · showing ' + output.offset + '–' + (output.offset + output.text.length)),
     output.description ? 'Description: ' + output.description : ''
   ].filter(Boolean).join('\n');
+  const structured = output.structured?.length
+    ? '\n\nStructured data published by the page itself (exact values):\n' + output.structured.map(item => '- ' + Object.entries(item).map(([key, value]) => key + ': ' + value).join(' · ')).join('\n') : '';
   const links = output.links?.length ? '\n\nLinks on page:\n' + output.links.map(link => '- ' + link.text + ' -> ' + link.url).join('\n') : '';
   const more = output.nextOffset !== null && output.nextOffset !== undefined
     ? '\nMore text remains: call again with offset=' + output.nextOffset + ', or use find to jump to the relevant section.' : '';
-  return fence(header + '\n\n' + output.text + links, output.url) + more;
+  return fence(header + '\n\n' + output.text + structured + links, output.url) + more;
 }

@@ -676,6 +676,8 @@ svg { display: block; }
   letter-spacing: .03em;
 }
 .chat-receipt::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+.chat-receipt[data-tone="warning"] { color: var(--warn); }
+.chat-receipt[data-tone="warning"]::before { background: var(--warn); }
 
 .chat-sources { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
 .chat-sources a {
