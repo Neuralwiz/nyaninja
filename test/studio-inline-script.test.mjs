@@ -72,6 +72,13 @@ test('Studio consumes server heartbeats and visibly distinguishes active from st
   assert.match(html, /id=\"runHeartbeat\" class=\"run-heartbeat\"/);
 });
 
+test('Studio auto-opens the exact signed build artifact even while gameplay verification is still incomplete', () => {
+  assert.match(source, /artifactPreviewUrl/);
+  assert.match(source, /showProjectPreview\(meta\.workspaceRevision,outcome\.artifactPreviewUrl\)/);
+  assert.match(source, /url\.origin===location\.origin&&url\.pathname\.startsWith\(prefix\)/);
+  assert.match(source, /ÖPPNAR BYGGD SPELVERSION/);
+});
+
 test('the stream is released as soon as the final answer arrives', () => {
   assert.match(source, /if\(finished\)\{reader\.cancel\(\)\.catch\(\(\)=>\{\}\);return;\}/);
 });
