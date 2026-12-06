@@ -123,8 +123,18 @@ export function summarizeArtifactGameplayProbe(result, artifactDigest, inspected
   const actionsExecuted = raw.actionTrace.filter(action => action?.executed === true).length;
   const inputsExecuted = raw.actionTrace.filter(action => action?.type === "press" && action?.executed === true).length;
   const evidenceComplete = inputsExecuted > 0 && Boolean(initialScreenshotSha256 && finalScreenshotSha256);
+  const stateTrace = Array.isArray(raw.stateTrace) ? raw.stateTrace.slice(0, 20) : [];
+  const restartAction = raw.actionTrace.find(action => action?.type === 'click' && action?.target === 'restart' && action?.executed === true);
+  // Only states observed before the actual restart click can establish that gameplay
+  // changed during the run. Post-restart movement must never satisfy this prerequisite.
+  const preRestartSnapshots = restartAction
+    ? stateTrace.filter(item => Number.isSafeInteger(item?.index) && item.index < restartAction.index)
+    : [];
+  const contractSnapshots = Array.isArray(mechanics) && mechanics.includes('restart')
+    ? preRestartSnapshots.map(item => item?.gameplayState).filter(Boolean)
+    : stateTrace.map(item => item?.gameplayState).filter(Boolean);
   let gameplayContract = Array.isArray(mechanics) && mechanics.length
-    ? verifyGameplayContract({ before: initial.gameplayState, after: final.gameplayState, snapshots: Array.isArray(raw.stateTrace) ? raw.stateTrace.slice(0, 20).map(item => item?.gameplayState).filter(Boolean) : [], mechanics, artifactDigest })
+    ? verifyGameplayContract({ before: initial.gameplayState, after: final.gameplayState, snapshots: contractSnapshots, mechanics, artifactDigest })
     : null;
   if (gameplayContract && !evidenceComplete && gameplayContract.status === 'passed') {
     gameplayContract = { ...gameplayContract, status:'not_run', verification:'not_run', reason:'GAMEPLAY_PROBE_EVIDENCE_INCOMPLETE' };
