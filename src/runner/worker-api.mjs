@@ -16,7 +16,7 @@ import { runPolicy } from '../core/agent-loop.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
-import { chatConversationGuidance, chatFailureMessage } from '../core/chat-experience.mjs';
+import { chatConversationGuidance, chatFailureMessage, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
@@ -3892,7 +3892,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (activityDropped > 0) {
     liveEmit({ type: 'mission.activity_truncated', dropped: activityDropped });
   }
-  if (ownerApprovalRequests.length) result = { ...result, status: 'awaiting_approval' };
+  // Follow-up suggestions are UI, not part of the saved answer.
+  let suggestions = [];
+  if (typeof result?.answer === 'string') {
+    const split = splitAnswerSuggestions(result.answer);
+    if (split.answer.trim()) { result = { ...result, answer: split.answer }; suggestions = split.suggestions; }
+  }
+  if (ownerApprovalRequests.length) { result = { ...result, status: 'awaiting_approval' }; suggestions = []; }
   if (result.status === 'awaiting_approval' && typeof result.answer !== 'string') {
     const pending = ownerApprovalRequests.map(item => item.summary).filter(Boolean);
     result = { ...result, answer: 'Jag har pausat före en åtgärd som kräver ditt godkännande' +
@@ -3953,6 +3959,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   }
   return {
     ...result,
+    suggestions: ['completed', 'completed_with_caveat'].includes(result.status) ? suggestions : [],
     runId,
     missionId,
     missionResponsePersisted,
@@ -4317,7 +4324,7 @@ async function handleXaiChat(request, env) {
           : result.status === 'awaiting_approval'
             ? (typeof result.answer === 'string' ? result.answer : 'Det här verktyget kräver ägarens godkännande innan det får köras.')
             : 'Agentkörningen stoppades säkert (' + String(result.reason || result.status) + '). Inga obekräftade åtgärder rapporteras som utförda.';
-        send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
+        send('done', { status: result.status, answer, projectOutcome: summarizeProjectOutcome(result.receipts, body.message), runId: result.runId ?? null, missionId: result.missionId ?? null, missionResponsePersisted: result.missionResponsePersisted === true, missionRunPersisted: result.missionRunPersisted === true, activityPersistenceStatus: result.activityPersistenceStatus ?? 'ephemeral', activityCount: result.activityPersistedCount ?? 0, activityTruncated: result.activityTruncated === true, persistence: env.RECEIPT_SIGNING_KEY_CONFIGURED === true ? 'durable' : 'ephemeral', projectId: result.projectId ?? null, workspaceRevision: result.workspaceRevision ?? null, hasPreview: result.hasPreview === true, sources: sources.slice(0, 8), sourcesRead: sourcesReadFromReceipts(result.receipts), sourceCheck: result.sourceCheck ?? null, suggestions: Array.isArray(result.suggestions) ? result.suggestions.slice(0, 3) : [], receipts: (result.receipts ?? []).map(item => ({ kind: item.kind, name: item.name, status: item.status })) });
         if (!closed) controllerStream.close();
       } catch (error) {
         const errorName = String(error?.name ?? 'Error').slice(0, 48);

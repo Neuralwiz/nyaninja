@@ -2622,7 +2622,7 @@ test('public chat reads a web page with web_read, fences it for the model and st
       'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'Enligt release notes är fysiken 30 % snabbare (https://docs.example/godot-4-5).' }) + '\n\n',
       'data: ' + JSON.stringify({ type: 'response.completed', response: {
         model: 'grok-4.7',
-        output: [{ type: 'message', content: [{ type: 'output_text', text: 'Enligt release notes är fysiken 30 % snabbare (https://docs.example/godot-4-5).' }] }]
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'Enligt release notes är fysiken 30 % snabbare (https://docs.example/godot-4-5).\n\n[[förslag: Vad mer är nytt i 4.5? | Jämför med Unity 6]]' }] }]
       } }) + '\n\n'
     ].join(''), { headers: { 'content-type': 'text/event-stream' } });
   };
@@ -2656,6 +2656,8 @@ test('public chat reads a web page with web_read, fences it for the model and st
     assert.match(stream, /Godot 4\.5 release notes/);
     const done = [...stream.matchAll(/^data: (.+)$/gm)].map(([, value]) => JSON.parse(value)).find(item => Array.isArray(item.sourcesRead));
     assert.deepEqual(done.sourcesRead.map(item => [item.url, item.via]), [['https://docs.example/godot-4-5', 'web_read']]);
+    assert.deepEqual(done.suggestions, ['Vad mer är nytt i 4.5?', 'Jämför med Unity 6'], 'follow-ups reach the chat as tappable suggestions');
+    assert.doesNotMatch(done.answer, /förslag/, 'the suggestion line is not part of the answer');
     assert.match(stream, /"status":"completed"/);
     const journal = JSON.stringify([...journalRows.values()]);
     assert.match(journal, /web_read/);

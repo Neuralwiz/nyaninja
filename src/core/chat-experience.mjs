@@ -10,6 +10,7 @@ export function chatConversationGuidance({ webSearchEnabled = false } = {}) {
     'For substantial tasks, take initiative: infer a sensible approach, use available tools, inspect the results and adapt. Keep progress updates meaningful and quiet; do not make the user manage routine steps.',
     'Never expose internal error codes, tool names, stack traces, orchestration details or raw provider failures as the answer. Translate failures into plain language, say what is and is not known, preserve completed work and offer a practical next step.',
     'Never invent sources, actions, files, test results or deployment state. If evidence is missing, say so plainly.',
+    'When a substantive answer naturally leads somewhere, end it with one final line in exactly this form: [[förslag: first | second | third]] — two or three short next requests the user is likely to want, written as the user would ask them, in the user\'s language, each under 60 characters and specific to this conversation (for example: [[förslag: Jämför med K2 | Visa källorna i en tabell]]). Never mention this line in the answer, never put it anywhere but last, and leave it out for small talk, clarifying questions, approvals and failures.',
     webSearchEnabled ? 'Web search is enabled; use it when fresh facts or external sources materially improve the answer.' : 'Web search may still be used when fresh facts or external sources materially improve the answer.'
   ].join(' ');
 }
@@ -33,4 +34,25 @@ export function chatFailureMessage(code, userMessage = '') {
     AGENT_RUN_FAILED: ['Något oväntat avbröt körningen. Inget obekräftat arbete markeras som klart. Försök igen – om det upprepas behöver vi felsöka körningen.', 'Something unexpected interrupted the run. No unverified work is marked complete. Please try again; if it repeats, we should inspect the run.']
   };
   return (messages[code] ?? messages.AGENT_RUN_FAILED)[swedish ? 0 : 1];
+}
+
+const SUGGESTION_TRAILER = /\n?[ \t]*\[\[\s*(?:förslag|forslag|suggestions?)\s*:([^\]\n]{0,400})\]\]?[ \t]*$/iu;
+
+/**
+ * Splits the model's follow-up line ("[[förslag: a | b | c]]") off the answer.
+ * The answer is what gets saved and shown; suggestions are short, plain, deduplicated
+ * texts the person can send with one tap. Anything malformed is dropped, never shown raw.
+ */
+export function splitAnswerSuggestions(answer) {
+  if (typeof answer !== 'string') return { answer, suggestions: [] };
+  const trimmed = answer.replace(/\s+$/u, '');
+  const match = SUGGESTION_TRAILER.exec(trimmed);
+  if (!match) return { answer, suggestions: [] };
+  const seen = new Set();
+  const suggestions = match[1].split('|')
+    .map(item => item.replace(/[\u0000-\u001f\u007f*_`#<>]+/g, ' ').replace(/\s+/g, ' ').trim().replace(/^["'”“]|["'”“]$/g, ''))
+    .filter(item => item.length >= 2 && item.length <= 80 && !/https?:\/\//i.test(item))
+    .filter(item => { const key = item.toLocaleLowerCase('sv'); if (seen.has(key)) return false; seen.add(key); return true; })
+    .slice(0, 3);
+  return { answer: trimmed.slice(0, match.index).replace(/\s+$/u, ''), suggestions };
 }

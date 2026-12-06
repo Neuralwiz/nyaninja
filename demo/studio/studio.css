@@ -341,7 +341,25 @@ svg { display: block; }
   text-align: center;
 }
 .operator-empty strong { color: var(--text-1); font-size: var(--fs-lg); font-weight: 600; letter-spacing: -.01em; }
-.operator-empty span { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.6; max-width: 32ch; margin: 0 auto; }
+.operator-empty > span { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.6; max-width: 34ch; margin: 0 auto; }
+/* Three starters that show what NyaNinja does: research, act on the web, build. One tap sends. */
+.starters { display: grid; gap: 8px; width: 100%; max-width: 340px; margin: 18px auto 0; text-align: left; }
+.starter {
+  display: grid;
+  gap: 2px;
+  padding: 11px 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: var(--ink-2);
+  box-shadow: 0 0 0 1px var(--line-1);
+  color: var(--text-2);
+  text-align: left;
+  transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), transform var(--fast) var(--ease);
+}
+.starter b { color: var(--copper-strong); font-size: var(--fs-2xs); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.starter span { color: var(--text-1); font-size: var(--fs-sm); line-height: 1.45; }
+.starter:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--copper-line); transform: translateY(-1px); }
+.starter:focus-visible { outline: none; box-shadow: var(--ring); }
 .prompt-shell:has(.chat-log.active) .operator-empty,
 .prompt-shell:has(.mission-library:not([hidden])) .operator-empty { display: none; }
 
@@ -392,6 +410,7 @@ svg { display: block; }
   box-shadow: 0 0 0 1px var(--line-2);
 }
 .chat-message.user {
+  position: relative;
   align-self: flex-end;
   max-width: 86%;
   padding: 10px 14px;
@@ -400,6 +419,27 @@ svg { display: block; }
   box-shadow: var(--shadow-inset), 0 0 0 1px var(--line-1);
 }
 .chat-message.user .speaker { display: none; }
+.message-edit {
+  position: absolute;
+  top: 50%;
+  left: -36px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-4);
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity var(--fast) var(--ease), color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.message-edit svg, .turn-action svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.chat-message.user:is(:hover, :focus-within) .message-edit { opacity: 1; }
+.message-edit:hover { background: var(--ink-3); color: var(--text-1); }
+.message-edit:focus-visible { opacity: 1; outline: none; box-shadow: var(--ring); }
+@media (hover: none) { .message-edit { opacity: .7; } }
 .chat-message.assistant { align-self: stretch; }
 .message-body { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-1); }
 .chat-message.assistant .message-body:empty { display: none; }
@@ -432,7 +472,26 @@ svg { display: block; }
 .message-body.markdown a:hover { text-decoration-color: var(--copper); }
 .message-body.markdown a:focus-visible { outline: none; box-shadow: var(--ring); border-radius: 3px; }
 .message-body.markdown code { padding: 1px 5px; border-radius: var(--radius-xs); background: var(--ink-3); color: var(--text-1); font: 400 .9em/1.5 var(--font-mono); }
-.message-body.markdown pre { margin: 0 0 10px; padding: 10px 12px; overflow: auto; border-radius: var(--radius-sm); background: var(--ink-0); box-shadow: 0 0 0 1px var(--line-1); }
+.message-body.markdown pre { position: relative; margin: 0 0 10px; padding: 10px 12px; overflow: auto; border-radius: var(--radius-sm); background: var(--ink-0); box-shadow: 0 0 0 1px var(--line-1); }
+.code-copy {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--ink-3);
+  color: var(--text-3);
+  font-size: var(--fs-2xs);
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.message-body.markdown pre:is(:hover, :focus-within) .code-copy, .code-copy[data-copied] { opacity: 1; }
+.code-copy:hover { color: var(--text-1); }
+.code-copy[data-copied] { color: var(--ok); }
+@media (hover: none) { .code-copy { opacity: .8; } }
 .message-body.markdown pre code { padding: 0; background: none; white-space: pre; font-size: var(--fs-xs); }
 .message-body.markdown blockquote { margin: 0 0 10px; padding: 2px 0 2px 12px; border-left: 2px solid var(--copper-line); color: var(--text-2); }
 .message-body.markdown hr { margin: 14px 0; border: 0; border-top: 1px solid var(--line-2); }
@@ -657,8 +716,45 @@ svg { display: block; }
 }
 .chat-sources a:hover { background: rgba(226, 160, 124, .18); }
 
-/* Under the answer: sources, source check and real warnings in one quiet row. */
+/* Under the answer: sources, source check, real warnings and two quiet actions in one row. */
 .turn-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 12px; }
+.turn-actions { display: flex; gap: 2px; margin-left: auto; }
+.turn-action {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-4);
+  transition: color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.turn-action:hover { background: var(--ink-3); color: var(--text-1); }
+.turn-action:focus-visible { outline: none; box-shadow: var(--ring); }
+.turn-action svg + svg, .turn-action[data-copied] svg:first-child { display: none; }
+.turn-action[data-copied] svg + svg { display: block; color: var(--ok); }
+.chat-message.assistant:not(:last-child) .turn-action[data-action="retry"] { display: none; }
+/* The model's own next-step ideas: one tap sends. */
+.turn-suggestions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.suggestion {
+  max-width: 100%;
+  min-height: 32px;
+  padding: 6px 13px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  line-height: 1.35;
+  text-align: left;
+  box-shadow: 0 0 0 1px var(--line-3);
+  transition: color var(--fast) var(--ease), background var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+  animation: rise .24s var(--ease) both;
+}
+.suggestion::before { content: "↳ "; color: var(--copper); }
+.suggestion:hover { background: var(--copper-soft); color: var(--text-1); box-shadow: 0 0 0 1px var(--copper-line); }
+.suggestion:focus-visible { outline: none; box-shadow: var(--ring); }
 .sources-read { border-radius: var(--radius-pill); background: var(--ink-2); box-shadow: 0 0 0 1px var(--line-1); }
 .sources-read[open] { flex-basis: 100%; border-radius: var(--radius-md); }
 .sources-read > summary {
@@ -836,7 +932,7 @@ svg { display: block; }
   flex: 0 0 auto;
   margin-top: auto;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
   min-width: 0;
   max-width: 100%;
@@ -852,15 +948,20 @@ svg { display: block; }
 #commandInput {
   flex: 1;
   min-width: 0;
+  height: 40px;
   min-height: 40px;
-  padding: 0;
+  max-height: 168px;
+  padding: 9px 0;
   border: 0;
   outline: 0;
   background: transparent;
   color: var(--text-1);
+  font: inherit;
   font-size: var(--fs-md);
   line-height: 1.45;
-  text-overflow: ellipsis;
+  resize: none;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 #commandInput:focus-visible { outline: 0; }
 #commandInput::placeholder { color: var(--text-4); }
@@ -887,28 +988,37 @@ svg { display: block; }
   transition: filter var(--fast) var(--ease), transform var(--fast) var(--ease), opacity var(--fast) var(--ease);
 }
 .send svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.send .send-stop { display: none; fill: currentColor; stroke: none; }
 .send:hover:not(:disabled) { filter: brightness(1.06); }
 .send:active:not(:disabled) { transform: translateY(1px); }
-.send:disabled, #commandForm.busy .send { opacity: .5; cursor: wait; box-shadow: none; }
-#commandForm.busy .send svg { display: none; }
+.send:disabled { opacity: .5; cursor: wait; box-shadow: none; }
+#commandForm[data-mode="locked"] .send svg, #commandForm[data-mode="stopping"] .send svg { display: none; }
+/* While a run can be stopped the same button becomes a calm stop control. */
+#commandForm:is([data-mode="stop"], [data-mode="stopping"]) .send { background: var(--ink-4); color: var(--text-1); box-shadow: 0 0 0 1px var(--line-3); }
+#commandForm[data-mode="stop"] .send:hover { background: var(--bad-soft); color: var(--bad); box-shadow: 0 0 0 1px rgba(238, 138, 128, .4); filter: none; }
+#commandForm[data-mode="stop"] .send .send-arrow { display: none; }
+#commandForm[data-mode="stop"] .send .send-stop { display: block; }
 #commandForm.handoff-waiting { box-shadow: var(--shadow-inset), 0 0 0 1px rgba(227, 181, 111, .5), 0 0 0 4px var(--warn-soft); }
 #commandForm.handoff-waiting .send { opacity: 1; cursor: pointer; background: linear-gradient(180deg, #f0c98a, var(--warn)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), 0 8px 20px -10px rgba(227, 181, 111, .7); }
 #commandForm.handoff-waiting .send svg { display: block; }
 
-.cancel-run {
-  flex: 0 0 auto;
-  height: 40px;
-  padding: 0 12px;
+.jump-latest {
+  position: relative;
+  z-index: 3;
+  align-self: center;
+  margin: -46px 0 10px;
+  height: 32px;
+  padding: 0 14px;
   border: 0;
-  border-radius: var(--radius-md);
-  background: var(--bad-soft);
-  color: var(--bad);
-  font-size: var(--fs-sm);
+  border-radius: var(--radius-pill);
+  background: var(--ink-4);
+  color: var(--text-1);
+  font-size: var(--fs-xs);
   font-weight: 600;
-  box-shadow: 0 0 0 1px rgba(238, 138, 128, .25);
+  box-shadow: var(--shadow-pop), 0 0 0 1px var(--line-3);
+  animation: rise .2s var(--ease) both;
 }
-.cancel-run:hover { background: rgba(238, 138, 128, .16); }
-.cancel-run[hidden] { display: none !important; }
+.jump-latest:hover { background: var(--ink-3); }
 
 /* 9. Libraries & menu ------------------------------------------------------ */
 .studio-rail {

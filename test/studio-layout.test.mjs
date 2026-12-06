@@ -137,7 +137,7 @@ test("Studio keeps the game canvas visible beside a dedicated Operator workspace
   assert.match(html, /id="studioChatToggle" aria-expanded="false" aria-controls="operator"/);
   assert.match(html, /function setMobileChatExpanded/);
   assert.equal(decl(".operator.mobile-collapsed", "height", "(max-width: 700px)"), "62px");
-  assert.match(html, /setMobileChatExpanded\(true\);const form=/);
+  assert.match(html, /if\(window\.matchMedia\("\(max-width: 700px\)"\)\.matches\)setMobileChatExpanded\(true\)/);
   assert.equal(decl(".studio-chat-toggle", "display", "(max-width: 700px)"), "inline-flex");
 });
 
@@ -193,7 +193,8 @@ test("Studio menu actions transfer focus into the opened surface", () => {
 });
 
 test("Studio exposes its command input and header status with correct semantics", () => {
-  assert.match(html, /id="commandInput" type="text" aria-label="Beskriv vad du vill bygga, ändra eller undersöka"/);
+  assert.match(html, /<textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka"/);
+  assert.match(html, /if\(e\.key==="Enter"&&!e\.shiftKey&&!e\.isComposing/, "Enter sends, Shift+Enter makes a new line");
   assert.match(html, /id="headerOperatorState" role="status" aria-live="polite"/);
   assert.doesNotMatch(html, /<button[^>]*id="headerOperatorState"/);
 });
@@ -299,8 +300,9 @@ test("Narrow composers keep the send action on one line and keep the prompt read
   assert.equal(decl(".send", "white-space"), "nowrap");
   assert.equal(decl(".send", "flex"), "0 0 auto");
   assert.ok(parseFloat(decl(".send", "min-width")) >= 70);
-  assert.match(html, /placeholder="Beskriv vad du vill skapa…"/);
-  assert.equal(decl("#commandInput", "text-overflow"), "ellipsis");
+  assert.match(html, /placeholder="Fråga eller be om något…"/);
+  assert.equal(decl("#commandInput", "resize"), "none");
+  assert.equal(decl("#commandInput", "max-height"), "168px");
   assert.equal(decl(".identity", "align-self"), "safe center");
   assert.match(decl(".ninja-emblem", "width", "(min-width: 701px) and (max-height: 560px) and (orientation: landscape)"), /^clamp\(/);
 });

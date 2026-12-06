@@ -49,7 +49,8 @@ async function researchRun(res) {
   write('plan', plan(1));
   write('status', { phase: 'model_completed', label: 'Nästa steg: Läser en webbsida' });
   write('status', { phase: 'tool', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Läser en webbsida' });
-  write('delta', { text: 'Jag läser Wikipedia först.' });
+  write('delta', { text: 'Jag läser **Wikipedia** först.' });
+  write('delta', { text: '\n\n[[förslag: Läck inte' });
   await new Promise(resolveRelease => { releaseResearch = resolveRelease; });
   write('status', { phase: 'tool_complete', tone: 'success', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Verktyget klart' });
   write('status', { phase: 'tool', toolName: 'web_read', subject: 'britannica.com/place/Mount-Everest', label: 'Läser en webbsida' });
@@ -61,7 +62,8 @@ async function researchRun(res) {
     answer: 'Mount Everest är **8 849 meter** hög enligt både [Wikipedia](https://sv.wikipedia.org/wiki/Mount_Everest) och Britannica.',
     sourcesRead: [{ url: 'https://sv.wikipedia.org/wiki/Mount_Everest', title: 'Mount Everest – Wikipedia', via: 'web_read' },
       { url: 'https://www.britannica.com/place/Mount-Everest', title: 'Mount Everest | Britannica', via: 'web_read' }],
-    sourceCheck: { status: 'verified', facts: 1, onPages: 1, pagesRead: 2 } });
+    sourceCheck: { status: 'verified', facts: 1, onPages: 1, pagesRead: 2 },
+    suggestions: ['Jämför med K2', 'Hur mäts höjden?'] });
   res.end();
 }
 
@@ -137,6 +139,19 @@ const failures = [];
 const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (detail ? ' · ' + detail : '')); if (!ok) failures.push(name); };
 const send = async text => { await page.fill('#commandInput', text); await page.press('#commandInput', 'Enter'); };
 
+// 0. Empty state offers what NyaNinja can do; the composer is a real multi-line field.
+if (viewportWidth > 700) {
+  const starters = await page.locator('.starter').count();
+  check('empty chat shows three starters', starters === 3, String(starters));
+  await page.fill('#commandInput', 'rad ett');
+  await page.press('#commandInput', 'Shift+Enter');
+  await page.type('#commandInput', 'rad två');
+  const composer = await page.evaluate(() => ({ value: document.querySelector('#commandInput').value, messages: document.querySelectorAll('.chat-message').length, height: document.querySelector('#commandInput').offsetHeight }));
+  check('Shift+Enter makes a new line and does not send', composer.value === 'rad ett\nrad två' && composer.messages === 0 && composer.height > 40, JSON.stringify(composer));
+  await page.fill('#commandInput', '');
+  await page.screenshot({ path: resolve(OUTPUT, 'empty.png') });
+}
+
 // 1. A research run: one quiet live line, real steps only, plumbing filtered, header says one thing.
 await send('Hur hög är Mount Everest? Kolla två källor.');
 await page.waitForFunction(() => /sv\.wikipedia\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
@@ -145,7 +160,9 @@ const mid = await page.evaluate(() => {
   return { label: turn.querySelector('.turn-label').textContent, meta: turn.querySelector('.turn-meta').textContent, state: turn.dataset.state,
     statusLines: document.querySelectorAll('.chat-message.assistant .turn-work').length, header: document.querySelector('#headerOperatorState').textContent,
     text: document.querySelector('#operator').innerText, steps: [...turn.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label').textContent),
-    draft: document.querySelector('.chat-message.assistant .message-body').classList.contains('is-draft') };
+    draft: document.querySelector('.chat-message.assistant .message-body').classList.contains('is-draft'),
+    draftHtml: document.querySelector('.chat-message.assistant .message-body').innerHTML,
+    mode: document.querySelector('#commandForm').dataset.mode, send: document.querySelector('.send').textContent.trim() };
 });
 check('live line names the page being read', mid.label === 'Läser sv.wikipedia.org/wiki/Mount_Everest', mid.label);
 check('one status line per turn, plan progress in its meta', mid.statusLines === 1 && /plan 1\/3/.test(mid.meta), mid.meta);
@@ -153,6 +170,8 @@ check('header pill says one short thing', /^ARBETAR · \d+:\d\d$/.test(mid.heade
 check('plumbing never reaches the chat', !/journal|Projektminne|Grok analyserar|agentkörning|Agentresultat/i.test(mid.text), mid.text.match(/journal|Projektminne|Grok analyserar|agentkörning/i)?.[0]);
 check('steps are the real actions', mid.steps.join(' | ') === 'done:Söker: mount everest höjd | working:Läser sv.wikipedia.org/wiki/Mount_Everest', mid.steps.join(' | '));
 check('interim text is shown as a draft', mid.draft);
+check('the draft renders Markdown live and hides the suggestion line', /<strong>Wikipedia<\/strong>/.test(mid.draftHtml) && !/förslag|Läck/.test(mid.draftHtml), mid.draftHtml.slice(0, 160));
+check('the send button is the stop button while working', mid.mode === 'stop' && mid.send === 'Stoppa', mid.mode + ' / ' + mid.send);
 await page.locator('.turn-work > summary').click();
 await page.screenshot({ path: resolve(OUTPUT, 'research-live.png') });
 await page.locator('.turn-work > summary').click();
@@ -163,13 +182,18 @@ const done = await page.evaluate(() => {
   return { label: turn.querySelector('.turn-label').textContent, meta: turn.querySelector('.turn-meta').textContent, steps: turn.querySelectorAll('.turn-step').length,
     open: turn.querySelectorAll('.turn-step[data-state="working"]').length, footer: item.querySelector('.turn-footer')?.innerText || '',
     receipts: [...item.querySelectorAll('.chat-receipt')].map(chip => chip.textContent), header: document.querySelector('#headerOperatorState').textContent,
-    draft: item.querySelector('.message-body').classList.contains('is-draft'), strong: item.querySelector('.message-body strong')?.textContent };
+    draft: item.querySelector('.message-body').classList.contains('is-draft'), strong: item.querySelector('.message-body strong')?.textContent,
+    suggestions: [...item.querySelectorAll('.suggestion')].map(button => button.textContent), actions: [...item.querySelectorAll('.turn-action')].map(button => button.getAttribute('aria-label')),
+    mode: document.querySelector('#commandForm').dataset.mode };
 });
 check('finished line is quiet and honest', done.label === 'Klart' && /plan 3\/3/.test(done.meta) && done.open === 0, done.label + ' · ' + done.meta);
 check('three real steps, nothing else', done.steps === 3, String(done.steps));
 check('footer shows sources and the source check only', /2 lästa källor/.test(done.footer) && done.receipts.length === 1 && /Källgranskat · 1 av 1 uppgifter styrkta/.test(done.receipts[0]), done.footer.replace(/\n/g, ' / '));
 check('answer rendered, not a draft', !done.draft && done.strong === '8 849 meter');
 check('header returns to a single word', done.header.trim() === 'KLART', done.header);
+check('the model\'s next-step ideas become one-tap chips', done.suggestions.join(' | ') === 'Jämför med K2 | Hur mäts höjden?', done.suggestions.join(' | '));
+check('answer has copy and retry', done.actions.join(',') === 'Kopiera svaret,Gör om', done.actions.join(','));
+check('composer is back to Skicka', done.mode === 'idle');
 await page.waitForTimeout(400);
 await page.screenshot({ path: resolve(OUTPUT, 'research-done.png') });
 
@@ -178,7 +202,7 @@ scenario = 'drop';chatCalls = 0;
 await page.evaluate(() => startNewMission());
 await send('Hur hög är Mount Everest enligt Wikipedia?');
 await page.waitForTimeout(1500);
-const during = await page.evaluate(() => ({ locked: document.querySelector('#commandInput').disabled, status: document.querySelector('.chat-message.assistant:last-child .turn-label')?.textContent, cancel: !document.querySelector('#cancelRun').hidden }));
+const during = await page.evaluate(() => ({ locked: document.querySelector('#commandInput').disabled, status: document.querySelector('.chat-message.assistant:last-child .turn-label')?.textContent, cancel: document.querySelector('#commandForm').dataset.mode === 'stop' }));
 check('composer locked during recovery', during.locked, during.status);
 check('recovery is said on the turn line', /Anslutningen bröts/.test(during.status || ''), during.status);
 check('cancel stays available during recovery', during.cancel);
@@ -187,7 +211,7 @@ const after = await page.evaluate(() => {
   const bubbles = [...document.querySelectorAll('.chat-message')].map(m => m.classList.contains('user') ? 'U' : 'A').join('');
   const body = document.querySelector('.chat-message.assistant:last-child .message-body');
   return { bubbles, strong: body.querySelector('strong')?.textContent, links: [...body.querySelectorAll('a')].map(a => a.href), table: !!body.querySelector('table'), list: body.querySelectorAll('li').length, h: body.querySelector('h4')?.textContent,
-    locked: document.querySelector('#commandInput').disabled, cancelHidden: document.querySelector('#cancelRun').hidden, status: document.querySelector('.chat-message.assistant:last-child .turn-label').textContent, html: body.innerHTML.includes('javascript:') };
+    locked: document.querySelector('#commandInput').disabled, cancelHidden: document.querySelector('#commandForm').dataset.mode === 'idle', status: document.querySelector('.chat-message.assistant:last-child .turn-label').textContent, html: body.innerHTML.includes('javascript:') };
 });
 check('one user + one assistant bubble', after.bubbles === 'UA', after.bubbles);
 check('markdown bold rendered', after.strong === '8 849 meter');
@@ -209,7 +233,7 @@ const appr = await page.evaluate(() => {
   return { title: document.querySelector('.chat-message.assistant .turn-label').textContent, estimate: document.querySelector('#headerOperatorState').textContent,
     heading: card.querySelector('strong').textContent, summary: card.querySelector('.approval-summary').textContent,
     technicalOpen: card.querySelector('details').open, deny: [...card.querySelectorAll('button')].map(b => b.textContent + (b.disabled ? '(off)' : '')),
-    locked: document.querySelector('#commandInput').disabled, cancelHidden: document.querySelector('#cancelRun').hidden, send: document.querySelector('.send').textContent.trim(),
+    locked: document.querySelector('#commandInput').disabled, cancelHidden: document.querySelector('#commandForm').dataset.mode === 'idle', send: document.querySelector('.send').textContent.trim(),
     steps: [...document.querySelectorAll('.turn-step')].map(li => li.textContent + ':' + (li.dataset.state || '')).join(' | '), placeholder: document.querySelector('#commandInput').placeholder };
 });
 check('progress says waiting for approval', appr.title === 'Väntar på ditt godkännande', appr.title + ' / ' + appr.estimate);

@@ -69,7 +69,7 @@ async function autoInspectPreview(image,revision,runtimeError=null){
  const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
  if(autoInspectBusy||previewInspectionRevision===revision||form.classList.contains("busy"))return;
  previewInspectionRevision=revision;autoInspectBusy=true;
- form.classList.add("busy");send.disabled=true;input.disabled=true;
+ setComposerBusy(true);
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  setTurnLive(assistant._turn,runtimeError?"Undersöker ett körfel i förhandsvisningen":"Granskar förhandsvisningen");
  try{
@@ -91,9 +91,9 @@ async function autoInspectPreview(image,revision,runtimeError=null){
   });
  }catch(error){
   finishTurn(assistant,{state:"error",text:"Granskningen kunde inte slutföras"});
-  body.classList.remove("is-draft");body.textContent="Den automatiska felkontrollen kunde inte slutföras: "+String(error.message||error);
+  setPlainBody(body,"Den automatiska felkontrollen kunde inte slutföras: "+String(error.message||error));
   setPreviewState("FELKONTROLLEN AVBRÖTS","error");
- }finally{autoInspectBusy=false;form.classList.remove("busy");send.disabled=false;input.disabled=false;}
+ }finally{autoInspectBusy=false;setComposerBusy(false);}
 }
 const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
@@ -111,12 +111,20 @@ let activeChatController=null;
 function normalizeChatSpacing(value){
  return String(value??"").replace(/([.!?])(?=[A-ZÅÄÖ])/g,"$1 ").replace(/([,;:])(?=[A-ZÅÄÖ])/g,"$1 ");
 }
-function appendChatDelta(body,value){
- let next=String(value??"");
- const prior=body.textContent||"";
+/* While NyaNinja writes, the draft is rendered as Markdown at most once per frame, muted until it is final.
+ * A trailing [[förslag: …]] line from the model is never shown as text. */
+function appendDraft(body,value){
+ let next=String(value??"");const prior=body._raw||"";
  if(prior&&/[.!?]$/.test(prior)&&/^[A-ZÅÄÖ]/.test(next))next=" "+next;
- body.textContent+=next;
+ body._raw=prior+next;body.classList.add("is-draft");
+ if(body._frame)return;
+ body._frame=requestAnimationFrame(()=>{
+  body._frame=0;if(!body.classList.contains("is-draft"))return;
+  renderChatMarkdown(body,body._raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));followChat();
+ });
 }
+/** Plain text for the body (notices, failures): never a stale draft or Markdown. */
+function setPlainBody(body,text){body._raw="";body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
 // Safe Markdown: built only from DOM nodes and textContent, never innerHTML. Links are limited to http(s).
 function safeChatHref(raw){
  try{const url=new URL(String(raw||"").trim());return ["http:","https:"].includes(url.protocol)?url.href:null;}catch{return null;}
@@ -161,7 +169,10 @@ function renderChatMarkdown(container,text){
    flush();const body=[];i++;
    while(i<lines.length&&!new RegExp("^\\s*"+fence[1]+"\\s*$").test(lines[i])){body.push(lines[i]);i++;}
    i++;const pre=document.createElement("pre"),code=document.createElement("code");
-   if(fence[2])code.dataset.language=fence[2];code.textContent=body.join("\n");pre.append(code);container.append(pre);continue;
+   if(fence[2])code.dataset.language=fence[2];code.textContent=body.join("\n");pre.append(code);
+   const copy=document.createElement("button");copy.type="button";copy.className="code-copy";copy.textContent="Kopiera";
+   copy.addEventListener("click",()=>copyText(code.textContent,copy));pre.append(copy);
+   container.append(pre);continue;
   }
   if(!line.trim()){flush();i++;continue;}
   const heading=/^\s{0,3}(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
@@ -207,8 +218,29 @@ function chatBodyText(body){return typeof body?._markdown==="string"?body._markd
 let activeTurn=null,turnTicker=null;
 function formatClock(ms){const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");}
 function formatDuration(ms){const s=Math.max(1,Math.round(ms/1000));if(s<60)return s+" s";const m=Math.floor(s/60),r=s%60;return m+" min"+(r?" "+r+" s":"");}
-function followChat(force=false){const log=$("#chatLog");if(force||log._pinned!==false)log.scrollTop=log.scrollHeight;}
-$("#chatLog").addEventListener("scroll",()=>{const log=$("#chatLog");log._pinned=log.scrollHeight-log.scrollTop-log.clientHeight<96;},{passive:true});
+/* The transcript follows new content only while you are at the bottom; otherwise a quiet button offers the way back. */
+function followChat(force=false){
+ const log=$("#chatLog");
+ if(force||log._pinned!==false){log.scrollTop=log.scrollHeight;$("#jumpToLatest").hidden=true;}
+ else $("#jumpToLatest").hidden=false;
+}
+$("#chatLog").addEventListener("scroll",()=>{const log=$("#chatLog");log._pinned=log.scrollHeight-log.scrollTop-log.clientHeight<96;if(log._pinned)$("#jumpToLatest").hidden=true;},{passive:true});
+const SVG_NS="http://www.w3.org/2000/svg";
+function chatIcon(paths){const svg=document.createElementNS(SVG_NS,"svg");svg.setAttribute("viewBox","0 0 16 16");svg.setAttribute("aria-hidden","true");for(const d of paths){const path=document.createElementNS(SVG_NS,"path");path.setAttribute("d",d);svg.append(path);}return svg;}
+const ICONS={copy:["M5.5 5.5h7v7h-7z","M3.5 10.5v-7h7"],retry:["M12.8 6.2A5 5 0 1 0 13 9.5","M13 3v3.4H9.6"],edit:["M3 13l.6-2.6 7-7 2 2-7 7z","M9.6 4.4l2 2"],check:["M3.5 8.4 6.4 11.3 12.5 4.8"]};
+async function copyText(text,button){
+ try{await navigator.clipboard.writeText(String(text||""));
+  if(button){
+   const label=button.classList.contains("code-copy")?button.textContent:null;
+   button.dataset.copied="true";if(label)button.textContent="Kopierat";
+   setTimeout(()=>{delete button.dataset.copied;if(label)button.textContent=label;},1400);
+  }else toast("Kopierat");
+ }catch{toast("Kunde inte kopiera");}
+}
+function iconButton(className,label,icon,onClick){
+ const button=document.createElement("button");button.type="button";button.className=className;button.title=label;button.setAttribute("aria-label",label);
+ button.append(chatIcon(ICONS[icon]));button.addEventListener("click",onClick);return button;
+}
 function createTurn(item,{live=true}={}){
  const work=document.createElement("details");work.className="turn-work";work.dataset.state=live?"working":"restored";
  const summary=document.createElement("summary"),dot=document.createElement("span"),label=document.createElement("span"),meta=document.createElement("span");
@@ -462,12 +494,12 @@ function renderAgentScreenshot(assistant,payload){
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
 function turnStreamHandlers(assistant,body,onDone){
  return {
-  onDelta:text=>{body.classList.add("is-draft");appendChatDelta(body,text);followChat();},
+  onDelta:text=>appendDraft(body,text),
   onStatus:(label,state={})=>turnEvent(assistant,{...state,label}),
   onHeartbeat:()=>noteTurnSignal(assistant),
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
-  onReset:()=>{body.textContent="";},
+  onReset:()=>setPlainBody(body,""),
   onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
@@ -479,6 +511,13 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
  item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"DU":"NYANINJA";
  body.className="message-body";body.textContent=content;item.append(speaker,body);
  if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Bifogad skärmbild";item.append(preview);}
+ if(role==="user"){
+  item._text=String(content||"");
+  item.append(iconButton("message-edit","Redigera och skicka igen","edit",()=>{
+   const input=$("#commandInput");if($("#commandForm").classList.contains("busy")){toast("Vänta tills NyaNinja är klar.");return;}
+   input.value=item._text;fitComposer();input.focus();input.setSelectionRange(input.value.length,input.value.length);
+  }));
+ }
  log.append(item);log.classList.add("active");
  if(streaming)createTurn(item);
  if(role==="user")log._pinned=true;
@@ -487,14 +526,45 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
 }
 /** Change the send button's label but keep its icon. */
 function setSendLabel(button,label){let text=button.firstChild;if(!text||text.nodeType!==3){text=document.createTextNode("");button.prepend(text);}text.textContent=label;}
+/* ── Composer ───────────────────────────────────────────────────────────────
+ * One button that is always the right action: Skicka, Stoppa while a run can be
+ * stopped, Klar while NyaNinja waits for you in the browser. The text field grows
+ * with what you write; Enter sends and Shift+Enter makes a new line. */
+const COMPOSER_LABELS={idle:"Skicka",stop:"Stoppa",stopping:"Stoppar…",locked:"Arbetar…",handoff:"Klar"};
+function renderComposer(){
+ const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
+ const busy=form.classList.contains("busy"),handoff=form.classList.contains("handoff-waiting");
+ const mode=handoff?"handoff":!busy?"idle":form.dataset.stopping==="true"?"stopping":activeChatController?"stop":"locked";
+ form.dataset.mode=mode;
+ input.disabled=busy&&!handoff;
+ send.disabled=mode==="locked"||mode==="stopping";
+ setSendLabel(send,COMPOSER_LABELS[mode]);
+ send.setAttribute("aria-label",mode==="stop"?"Stoppa körningen":mode==="handoff"?"Jag är klar, fortsätt":COMPOSER_LABELS[mode]);
+ if(!busy)delete form.dataset.stopping;
+}
+function setComposerBusy(on){const form=$("#commandForm");form.classList.toggle("busy",on);if(!on)delete form.dataset.stopping;renderComposer();}
+function stopActiveRun(){
+ if(!activeChatController)return;
+ $("#commandForm").dataset.stopping="true";renderComposer();activeChatController.abort();
+}
+function fitComposer(){const input=$("#commandInput");input.style.height="";if(input.value)input.style.height=Math.min(Math.max(input.scrollHeight,40),168)+"px";}
+function sendChatMessage(text){
+ const form=$("#commandForm"),input=$("#commandInput");
+ if(form.classList.contains("busy")){toast("Vänta tills NyaNinja är klar, eller stoppa körningen.");return;}
+ input.value=String(text||"").slice(0,4000);fitComposer();form.requestSubmit();
+}
+$("#commandInput").addEventListener("input",fitComposer);
+$("#commandInput").addEventListener("keydown",e=>{
+ if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$("#commandForm").requestSubmit();}
+});
 let pendingHandoff=null;
 const HANDOFF_PLACEHOLDER='Skriv "klar" när du är färdig – eller ge NyaNinja nya instruktioner';
 function setHandoffWaiting(on){
  const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
  form.classList.toggle("handoff-waiting",on);
- if(on){input.disabled=false;send.disabled=false;setSendLabel(send,"Klar");input.dataset.placeholder=input.dataset.placeholder||input.placeholder;input.placeholder=HANDOFF_PLACEHOLDER;setOperatorState("Väntar på dig","warning");}
- else{if(input.dataset.placeholder){input.placeholder=input.dataset.placeholder;delete input.dataset.placeholder;}setSendLabel(send,form.classList.contains("busy")?"Arbetar…":"Skicka");
-  if(form.classList.contains("busy")){input.disabled=true;send.disabled=true;}}
+ if(on){input.dataset.placeholder=input.dataset.placeholder||input.placeholder;input.placeholder=HANDOFF_PLACEHOLDER;setOperatorState("Väntar på dig","warning");}
+ else if(input.dataset.placeholder){input.placeholder=input.dataset.placeholder;delete input.dataset.placeholder;}
+ renderComposer();
 }
 function endHandoffWaiting(state){
  if(!pendingHandoff)return;
@@ -542,6 +612,8 @@ function renderBrowserHandoff(assistant,payload){
  const done=document.createElement("button");done.type="button";done.className="button-primary";
  if(waiting){
   done.textContent="Klar – fortsätt";done.addEventListener("click",()=>releaseHandoff("Klar"));
+  const stop=document.createElement("button");stop.type="button";stop.className="secondary";stop.textContent="Avbryt uppdraget";
+  stop.addEventListener("click",()=>{endHandoffWaiting("ended");stopActiveRun();});panel._stop=stop;
   panel._status.textContent="Logga in eller fyll i det känsliga direkt i webbläsaren – NyaNinja ser aldrig ditt lösenord. Agenten är pausad och fortsätter i samma session när du svarar.";
   pendingHandoff={missionId:payload.missionId||activeMissionId,assistant,card:panel};setHandoffWaiting(true);
   toast("NyaNinja väntar på dig i webbläsaren");
@@ -550,7 +622,7 @@ function renderBrowserHandoff(assistant,payload){
   done.addEventListener("click",()=>{const input=$("#commandInput");input.value="Jag är klar med inloggningen. Fortsätt automatiskt där du pausade i samma webbläsarsession.";$("#commandForm").requestSubmit();});
   panel._status.textContent="";
  }
- panel._actions.replaceChildren(take,done);
+ panel._actions.replaceChildren(...[take,done,panel._stop].filter(Boolean));
  followChat();
 }
 function setAttachment(dataUrl,name){
@@ -805,16 +877,43 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  renderChatMarkdown(body,typeof meta.answer==="string"?normalizeChatSpacing(meta.answer):chatBodyText(body));
  for(const approval of Array.isArray(meta.ownerApprovals)?meta.ownerApprovals:[])renderOwnerApproval(assistant,approval);
  // One honest state: the moment the answer is final, nothing keeps claiming the run is still working.
- $("#cancelRun").hidden=true;
  $("#commandInput").placeholder=meta.status==="awaiting_approval"?APPROVAL_WAITING_PLACEHOLDER:defaultCommandPlaceholder;
  if(!assistant._turn)createTurn(assistant,{live:false});
  finishTurn(assistant,turnVerdict(meta,{recovered,game:assistant._turn.game}),{steps:Array.isArray(meta.receipts)?meta.receipts.length:0});
  renderTurnFooter(assistant,body,meta);
+ renderTurnActions(assistant,body,meta);
+ if(assistant===$("#chatLog").lastElementChild)renderSuggestions(assistant,meta.suggestions);
  const outcome=meta.projectOutcome||null;
  if(Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome?.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
  else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||outcome.status==="passed"||outcome.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"))showProjectPreview(meta.workspaceRevision);
  const finalText=chatBodyText(body);if(finalText.trim()){chatHistory.push({role:"assistant",content:finalText});while(chatHistory.length>8)chatHistory.shift();}
  followChat();
+}
+/** Copy and "Gör om" sit quietly at the end of the answer's row. "Gör om" only shows on the newest answer. */
+function renderTurnActions(assistant,body,meta){
+ if(!chatBodyText(body).trim())return;
+ let footer=assistant.querySelector(":scope > .turn-footer");
+ if(!footer){footer=document.createElement("div");footer.className="turn-footer";assistant.append(footer);}
+ footer.querySelector(".turn-actions")?.remove();
+ const actions=document.createElement("div");actions.className="turn-actions";
+ const copy=iconButton("turn-action","Kopiera svaret","copy",()=>copyText(chatBodyText(body),copy));copy.append(chatIcon(ICONS.check));
+ actions.append(copy);
+ if(meta.status!=="awaiting_approval"){
+  actions.append(iconButton("turn-action","Gör om","retry",()=>{
+   let previous=assistant.previousElementSibling;while(previous&&!previous.classList.contains("user"))previous=previous.previousElementSibling;
+   if(previous?._text)sendChatMessage(previous._text);
+  }));
+  actions.lastElementChild.dataset.action="retry";
+ }
+ footer.append(actions);
+}
+/** The model's own ideas for what to ask next, as one-tap chips under the newest answer. */
+function renderSuggestions(assistant,suggestions){
+ const list=(Array.isArray(suggestions)?suggestions:[]).filter(item=>typeof item==="string"&&item.trim()).slice(0,3);
+ if(!list.length)return;
+ const row=document.createElement("div");row.className="turn-suggestions";row.setAttribute("aria-label","Förslag på vad du kan fråga sedan");
+ for(const text of list){const button=document.createElement("button");button.type="button";button.className="suggestion";button.textContent=text.slice(0,80);button.addEventListener("click",()=>sendChatMessage(text));row.append(button);}
+ assistant.append(row);followChat();
 }
 /** Sources, source check and warnings in one quiet row under the answer. The normal case (durably saved) says nothing. */
 function renderTurnFooter(assistant,body,meta){
@@ -861,23 +960,21 @@ let recoveringMissionRunId=null;
 async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
  const body=assistant.querySelector(".message-body");
  if(!pendingRun||pendingRun.status!=="resume"||pendingRun.imageAttached){
-  if(pendingRun?.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});body.textContent="Bilden sparas inte i historiken. Bifoga den igen så fortsätter NyaNinja analysen. Ingenting har körts om.";}
+  if(pendingRun?.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});setPlainBody(body,"Bilden sparas inte i historiken. Bifoga den igen så fortsätter NyaNinja analysen. Ingenting har körts om.");}
   return;
  }
  if(recoveringMissionRunId===pendingRun.runId)return;
- const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send"),cancelButton=$("#cancelRun");if(form.classList.contains("busy"))return;
+ const form=$("#commandForm");if(form.classList.contains("busy"))return;
  recoveringMissionRunId=pendingRun.runId;
  if(!assistant._turn||assistant._turn.state!=="working")createTurn(assistant);
- activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";
- form.classList.add("busy");send.disabled=true;input.disabled=true;setSendLabel(send,"Arbetar…");
+ activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
  setTurnLive(assistant._turn,attempt?"Ansluter igen · försök "+(attempt+1):"Fortsätter där körningen avbröts");
  try{
   await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  }catch(error){
   if(signal.aborted||error?.name==="AbortError"){
-   finishTurn(assistant,{state:"warning",text:"Avbrutet"});body.classList.remove("is-draft");
-   body.textContent="Du avbröt. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.";return;
+   finishTurn(assistant,{state:"warning",text:"Avbrutet"});setPlainBody(body,"Du avbröt. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");return;
   }
   try{
    const historyUrl="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
@@ -885,16 +982,16 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
    if(!response.ok)throw new Error("CHAT_HISTORY_UNAVAILABLE");
    const state=await response.json();if(state?.ok!==true||!Array.isArray(state.messages))throw new Error("CHAT_HISTORY_INVALID");
    const {userIndex,answer}=findTurnAnswer(state.messages,pendingRun.message);
-   if(userIndex<0){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta"});body.textContent="Historiken innehåller inte det här meddelandet längre. Ingenting nytt startades.";}
+   if(userIndex<0){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta"});setPlainBody(body,"Historiken innehåller inte det här meddelandet längre. Ingenting nytt startades.");}
    else if(answer)finishChatResponse(assistant,body,{status:answer.status||"completed_with_caveat",answer:answer.content,ownerApprovals:answer.ownerApprovals},{recovered:true});
-   else if(state.pendingRun?.status==="blocked"){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta säkert"});body.textContent="Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.";}
+   else if(state.pendingRun?.status==="blocked"){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta säkert"});setPlainBody(body,"Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");}
    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
     setTurnLive(assistant._turn,"Ansluter igen strax");
     setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1),attempt===0?1200:3500);
-   }else{finishTurn(assistant,{state:"warning",text:"Svaret är inte klart ännu"});body.textContent="Körningen har inget sparat svar ännu. Det visas här automatiskt nästa gång du öppnar sessionen. Ingenting körs parallellt.";}
-  }catch{finishTurn(assistant,{state:"error",text:"Historiken gick inte att läsa"});body.textContent="Historiken kunde inte läsas, så ingen ny körning startades. Försök igen om en stund.";}
+   }else{finishTurn(assistant,{state:"warning",text:"Svaret är inte klart ännu"});setPlainBody(body,"Körningen har inget sparat svar ännu. Det visas här automatiskt nästa gång du öppnar sessionen. Ingenting körs parallellt.");}
+  }catch{finishTurn(assistant,{state:"error",text:"Historiken gick inte att läsa"});setPlainBody(body,"Historiken kunde inte läsas, så ingen ny körning startades. Försök igen om en stund.");}
  }
- finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;setSendLabel(send,"Skicka");if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;}
+ finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;}
 }
 let chatRestoreGeneration=0;
 async function restoreChatSession({showError=false}={}){
@@ -921,6 +1018,7 @@ async function restoreChatSession({showError=false}={}){
    if(stableId)item.dataset.messageId=stableId;
    if(message.role==="assistant"){
     renderChatMarkdown(item.querySelector(".message-body"),message.content);
+    renderTurnActions(item,item.querySelector(".message-body"),{status:message.status});
     // Only the approval on the very last turn can still be decided; earlier ones are history.
     for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
     lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
@@ -936,7 +1034,7 @@ async function restoreChatSession({showError=false}={}){
    // The interrupted turn gets a live line; its saved steps are replayed into it, nothing is written into the answer.
    const assistant=addChatMessage("assistant","",{streaming:true});
    for(const item of activity)turnEvent(assistant,item,{replay:true});
-   if(pending.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});assistant.querySelector(".message-body").textContent="Bilden sparas inte i historiken. Bifoga samma bild igen så fortsätter NyaNinja. Ingenting körs om utan den.";return true;}
+   if(pending.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});setPlainBody(assistant.querySelector(".message-body"),"Bilden sparas inte i historiken. Bifoga samma bild igen så fortsätter NyaNinja. Ingenting körs om utan den.");return true;}
    setTurnLive(assistant._turn,"Fortsätter där körningen avbröts");
    queueMicrotask(()=>resumeInterruptedChat(pending,assistant));
   }else if(lastAssistant&&activity.length){
@@ -1128,11 +1226,11 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  let lastRestream=0,restreams=0,polls=0;
  const turn=assistant._turn;
  const live=text=>setTurnLive(turn,text);
- const fail=(state,text,explanation)=>{finishTurn(assistant,{state,text});body.classList.remove("is-draft");body._markdown=undefined;body.textContent=explanation;};
+ const fail=(state,text,explanation)=>{finishTurn(assistant,{state,text});setPlainBody(body,explanation);};
  live("Anslutningen bröts · hämtar svaret");
  const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
  const restream=async()=>{
-  lastRestream=Date.now();restreams++;body.textContent="";
+  lastRestream=Date.now();restreams++;setPlainBody(body,"");
   await streamChat({clientMessageId,message,history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  };
@@ -1178,15 +1276,20 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  }
 }
 $("#commandForm").addEventListener("submit",async e=>{
- e.preventDefault();if(window.matchMedia("(max-width: 700px)").matches)setMobileChatExpanded(true);const form=e.currentTarget,input=$("#commandInput"),send=form.querySelector(".send"),cancelButton=$("#cancelRun"),message=input.value.trim();
- if(pendingHandoff){if(await releaseHandoff(message||"Klar"))input.value="";return;}
+ e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),message=input.value.trim();
+ // The same button stops a running turn.
+ if(form.dataset.mode==="stop"){stopActiveRun();return;}
+ if(window.matchMedia("(max-width: 700px)").matches)setMobileChatExpanded(true);
+ if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
- const image=pendingScreenshot;clearAttachment();input.value="";
+ const image=pendingScreenshot;clearAttachment();input.value="";fitComposer();
+ // Suggestions belong to the newest answer only.
+ for(const row of document.querySelectorAll(".turn-suggestions"))row.remove();
  // A new message replaces any open approval: the old card is closed and its permit declined, never left clickable.
  supersedeOwnerApprovals("new_message",{deny:true});input.placeholder=defaultCommandPlaceholder;
- const userItem=addChatMessage("user",message||"Please inspect this screenshot.",{image});
+ const userItem=addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
- form.classList.add("busy");send.disabled=true;input.disabled=true;setSendLabel(send,"Arbetar…");activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;cancelButton.hidden=false;cancelButton.disabled=false;cancelButton.textContent="Avbryt";
+ activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
  const clientMessageId=crypto.randomUUID();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  const effectiveMessage=message||"Analysera den bifogade skärmbilden och förklara vad du ser.";
@@ -1198,24 +1301,20 @@ $("#commandForm").addEventListener("submit",async e=>{
   });
  }catch(error){
   if(signal.aborted||error?.name==="AbortError"){
-   finishTurn(assistant,{state:"warning",text:"Avbrutet"});body.classList.remove("is-draft");
-   body.textContent="Du avbröt körningen. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.";
+   finishTurn(assistant,{state:"warning",text:"Avbrutet"});setPlainBody(body,"Du avbröt körningen. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");
    return;
   }
   if(isRecoverableStreamFailure(error)){
    await recoverDroppedTurn({assistant,body,message:effectiveMessage,clientMessageId,image,signal});
   }else{
    finishTurn(assistant,{state:"error",text:"Kunde inte slutföras"});body.classList.remove("is-draft");
-   body.textContent=String(error?.message||error||"Okänt fel");
+   setPlainBody(body,String(error?.message||error||"Okänt fel"));
   }
  }
- finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;cancelButton.hidden=true;cancelButton.disabled=false;cancelButton.textContent="Avbryt";form.classList.remove("busy");send.disabled=false;input.disabled=false;setSendLabel(send,"Skicka");input.focus();}
+ finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(!window.matchMedia("(hover: none)").matches)input.focus();}
 });
-$("#cancelRun").addEventListener("click",()=>{
- if(!activeChatController)return;
- $("#cancelRun").disabled=true;$("#cancelRun").textContent="Avbryter…";
- activeChatController.abort();
-});
+document.querySelectorAll(".starter").forEach(button=>button.addEventListener("click",()=>sendChatMessage(button.dataset.prompt||"")));
+$("#jumpToLatest").addEventListener("click",()=>{$("#chatLog")._pinned=true;followChat(true);});
 document.querySelectorAll(".home-example").forEach(button=>button.addEventListener("click",()=>{
  const input=$("#commandInput");input.value=button.dataset.prompt||"";input.focus();
  if(mobileChatQuery.matches)setMobileChatExpanded(true);

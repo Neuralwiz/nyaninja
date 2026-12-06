@@ -130,3 +130,21 @@ test('turn steps describe the actual work and never the plumbing around it', () 
   const handlers = source.slice(source.indexOf('function turnStreamHandlers'), source.indexOf('function addChatMessage'));
   assert.doesNotMatch(handlers, /onActivity/, 'live activity duplicates status and is not rendered');
 });
+
+test('one composer button is always the right action: Skicka, Stoppa or Klar', () => {
+  assert.match(source, /const COMPOSER_LABELS=\{idle:"Skicka",stop:"Stoppa",stopping:"Stoppar…",locked:"Arbetar…",handoff:"Klar"\}/);
+  assert.match(source, /if\(form\.dataset\.mode==="stop"\)\{stopActiveRun\(\);return;\}/);
+  assert.doesNotMatch(html, /id="cancelRun"/, 'no second cancel button');
+  assert.match(source, /stop\.textContent="Avbryt uppdraget"/, 'a waiting handoff can still be stopped from its card');
+});
+
+test('answers get the model\'s follow-up ideas, copy and retry, and drafts render live', () => {
+  assert.match(source, /if\(assistant===\$\("#chatLog"\)\.lastElementChild\)renderSuggestions\(assistant,meta\.suggestions\)/);
+  assert.match(source, /for\(const row of document\.querySelectorAll\("\.turn-suggestions"\)\)row\.remove\(\)/);
+  assert.match(source, /iconButton\("turn-action","Kopiera svaret","copy"/);
+  assert.match(source, /iconButton\("turn-action","Gör om","retry"/);
+  assert.match(source, /iconButton\("message-edit","Redigera och skicka igen","edit"/);
+  const draft = source.slice(source.indexOf('function appendDraft'), source.indexOf('function setPlainBody'));
+  assert.match(draft, /requestAnimationFrame/);
+  assert.match(draft, /\\\[\\\[/, 'a half-written suggestion line never shows');
+});

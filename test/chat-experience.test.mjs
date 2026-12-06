@@ -20,3 +20,14 @@ test('chat failures are localized and never expose provider internals by default
   assert.match(chatFailureMessage('UNKNOWN_INTERNAL_ERROR', 'Hej'), /Inget obekräftat arbete/);
   assert.doesNotMatch(chatFailureMessage('UNKNOWN_INTERNAL_ERROR', 'Hej'), /UNKNOWN_INTERNAL_ERROR/);
 });
+
+test('follow-up suggestions are split off the answer, cleaned, deduplicated and capped', async () => {
+  const { splitAnswerSuggestions } = await import('../src/core/chat-experience.mjs');
+  assert.deepEqual(splitAnswerSuggestions('Everest är 8 849 m.\n\n[[förslag: Jämför med K2 | Visa källorna i en tabell | jämför med K2 | Läs https://evil.example | Fjärde]]'),
+    { answer: 'Everest är 8 849 m.', suggestions: ['Jämför med K2', 'Visa källorna i en tabell', 'Fjärde'] });
+  assert.deepEqual(splitAnswerSuggestions('Svar\n[[Suggestions: **Try** again]]   '), { answer: 'Svar', suggestions: ['Try again'] });
+  // Only a final trailer counts; anything mid-text is left alone and nothing raw leaks into chips.
+  assert.deepEqual(splitAnswerSuggestions('Text [[förslag: a | b]] mitt i.'), { answer: 'Text [[förslag: a | b]] mitt i.', suggestions: [] });
+  assert.deepEqual(splitAnswerSuggestions('Inget här.'), { answer: 'Inget här.', suggestions: [] });
+  assert.match(chatConversationGuidance(), /\[\[förslag: first \| second \| third\]\]/);
+});
