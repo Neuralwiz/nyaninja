@@ -165,3 +165,18 @@ test('baseline differential distinguishes candidate-specific regressions from pr
   assert.equal(unknown.baselineComparison.status, 'inconclusive');
   assert.equal(unknown.rootCause, 'unknown');
 });
+
+
+test('diagnostic planning excludes experiments already attempted in this repair loop', () => {
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      id: 'candidate', patchSha256: patchA, eligible: false,
+      evaluation: { status: 'failed', sandbox: { holdoutPassed: 1, holdoutTotal: 2, holdoutFailures: ['edge-case'] } }
+    }],
+    attemptedExperimentKinds: ['holdout_failure_reproduction']
+  });
+  assert.equal(result.experimentPlan.status, 'inconclusive');
+  assert.equal(result.experimentPlan.reason, 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED');
+  assert.equal(result.nextExperiment, null);
+});
