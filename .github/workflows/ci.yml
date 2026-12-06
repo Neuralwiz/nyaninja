@@ -68,12 +68,7 @@ jobs:
       - name: Validate Cloudflare repair Worker bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
 
-      - name: Smoke test the deployed production Worker
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: node scripts/smoke-production-worker.mjs
-
-      - name: One-time production chat, Linux, Browser Run and vision integration
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[live-e2e]')
-        run: node scripts/smoke-live-execution.mjs
+      # Production deployment and its live smoke tests run in
+      # promote-production.yml, only after this job has passed for the commit.
 
 

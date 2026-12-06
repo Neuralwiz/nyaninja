@@ -23,8 +23,11 @@ const commitSeconds = Number(execFileSync("git", [
 if (!Number.isFinite(commitSeconds) || commitSeconds <= 0) throw new Error("EXPECTED_COMMIT_TIME_INVALID");
 const expectedCommitTime = commitSeconds * 1000;
 
+const maxAttempts = Number.parseInt(process.env.NYANINJA_HEALTH_ATTEMPTS ?? "90", 10);
+if (!Number.isSafeInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 360) throw new Error("HEALTH_ATTEMPTS_INVALID");
+
 let lastFailure = "no response";
-for (let attempt = 1; attempt <= 90; attempt++) {
+for (let attempt = 1; attempt <= maxAttempts; attempt++) {
   try {
     const response = await fetch(target, { signal: AbortSignal.timeout(5_000), cache: "no-store" });
     const body = await response.json().catch(() => null);
@@ -53,6 +56,6 @@ for (let attempt = 1; attempt <= 90; attempt++) {
   } catch (error) {
     lastFailure = String(error?.message ?? error).slice(0, 180);
   }
-  if (attempt < 90) await new Promise(resolve => setTimeout(resolve, 5_000));
+  if (attempt < maxAttempts) await new Promise(resolve => setTimeout(resolve, 5_000));
 }
 throw new Error("PRODUCTION_VERSION_SMOKE_FAILED: " + lastFailure);

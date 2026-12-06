@@ -130,17 +130,26 @@ test('browser screenshots are routed to Grok vision and rendered in the chat str
 });
 
 
-test('main CI waits for the deployed production Worker health endpoint after bundle validation', async () => {
-  const workflow = await read('../.github/workflows/ci.yml');
+test('production is promoted only after green CI and then waits for the deployed Worker health endpoint', async () => {
+  const ci = await read('../.github/workflows/ci.yml');
+  const workflow = await read('../.github/workflows/promote-production.yml');
   const smoke = await read('../scripts/smoke-production-worker.mjs');
-  assert.match(workflow, /Smoke test the deployed production Worker/);
-  assert.match(workflow, /github\.event_name == 'push' && github\.ref == 'refs\/heads\/main'/);
+  assert.doesNotMatch(ci, /smoke-production-worker|smoke-live-execution/, 'CI must not probe production before promotion');
+  assert.match(workflow, /workflow_run:\s+workflows: \[NyaNinja CI\]\s+types: \[completed\]\s+branches: \[main\]/);
+  assert.match(workflow, /github\.event\.workflow_run\.conclusion == 'success' && github\.event\.workflow_run\.event == 'push'/);
+  assert.match(workflow, /select\(\.name == "NyaNinja CI" and \.head_branch == "main"\)/);
+  assert.match(workflow, /git merge-base --is-ancestor "\$sha" origin\/main/);
+  assert.match(workflow, /refusing a non fast-forward/);
+  assert.match(workflow, /git push origin "\$CANDIDATE_SHA:refs\/heads\/production"/);
+  assert.doesNotMatch(workflow, /push (--force|-f)\b|\+refs\/heads\/production/);
+  assert.match(workflow, /Wait for the live Worker to serve the promoted commit[\s\S]*node scripts\/smoke-production-worker\.mjs/);
   assert.match(smoke, /https:\/\/nyaninja\.cryptchat\.chat\/health/);
   assert.match(smoke, /body\?\.service === "nyaninja-repair-control"/);
   assert.match(smoke, /body\?\.version\?\.timestamp/);
   assert.match(smoke, /deployedAt >= expectedCommitTime/);
-  assert.match(smoke, /attempt <= 90/);
-  assert.match(smoke, /attempt < 90/);
+  assert.match(smoke, /process\.env\.NYANINJA_HEALTH_ATTEMPTS \?\? "90"/);
+  assert.match(smoke, /attempt <= maxAttempts/);
+  assert.match(smoke, /attempt < maxAttempts/);
   assert.match(smoke, /body\.version\.tag === expectedCommit/);
   assert.match(smoke, /"log", "-1", "--format=%H", "HEAD"/);
   assert.match(smoke, /"container"/);
@@ -148,7 +157,7 @@ test('main CI waits for the deployed production Worker health endpoint after bun
   assert.match(smoke, /const deployablePaths = \[/);
   assert.match(smoke, /"wrangler.jsonc", "package.json", "package-lock.json"/);
   assert.match(smoke, /"src", "demo\/studio", "container"/);
-  assert.match(workflow, /Smoke test the deployed production Worker/);
+  assert.match(workflow, /Wait for the live Worker to serve the promoted commit/);
 });
 
 
@@ -189,10 +198,10 @@ test('terminal execution is exposed only when the durable project workspace is a
 
 
 test('one-time live smoke exercises the real chat, Linux build, artifact capture and Browser Run path', async () => {
-  const workflow = await read('../.github/workflows/ci.yml');
+  const workflow = await read('../.github/workflows/promote-production.yml');
   const smoke = await read('../scripts/smoke-live-execution.mjs');
   const api = await read('../src/runner/worker-api.mjs');
-  assert.match(workflow, /contains\(github\.event\.head_commit\.message, '\[live-e2e\]'\)/);
+  assert.match(workflow, /contains\(github\.event\.workflow_run\.head_commit\.message, '\[live-e2e\]'\)/);
   assert.match(smoke, /x-nyaninja-project-key/);
   assert.match(smoke, /terminal_exec/);
   assert.match(smoke, /project_build/);
@@ -229,7 +238,7 @@ test('terminal stdout and stderr are returned to the owner as safe live chat out
 
 
 test('production deploy-tag smoke receives full git history to identify the latest deployable commit', async () => {
-  const workflow = await read('../.github/workflows/ci.yml');
+  const workflow = await read('../.github/workflows/promote-production.yml');
   const smoke = await read('../scripts/smoke-production-worker.mjs');
   assert.match(workflow, /uses: actions\/checkout@v4\s+with:\s+fetch-depth: 0/);
   assert.match(smoke, /DEPLOYABLE_COMMIT_NOT_FOUND_IN_CHECKOUT_HISTORY/);

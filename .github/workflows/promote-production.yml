@@ -1,0 +1,116 @@
+name: Promote to production
+
+# Production is the `production` branch. Cloudflare Workers Builds deploys
+# that branch; nothing else reaches the live Worker. This workflow is the only
+# writer of `production`: it fast-forwards it to a main commit after that exact
+# commit has passed NyaNinja CI (and the browser game proof when that proof
+# ran for it), then waits for the live Worker to report the commit.
+
+on:
+  workflow_run:
+    workflows: [NyaNinja CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character main commit SHA to promote (must already have green CI)
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: nyaninja-promote-production
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Fast-forward production to a verified main commit
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CANDIDATE_SHA: ${{ github.event_name == 'workflow_dispatch' && inputs.sha || github.event.workflow_run.head_sha }}
+    steps:
+      - name: Check out full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Decide whether the candidate may be promoted
+        id: decide
+        run: |
+          set -euo pipefail
+          sha="$CANDIDATE_SHA"
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then echo "::error::Candidate is not a full commit SHA"; exit 1; fi
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$sha" origin/main; then
+            echo "::error::$sha is not on main"; exit 1
+          fi
+
+          # The exact commit must have a successful NyaNinja CI push run.
+          ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$sha&event=push&per_page=100" \
+            --jq '[.workflow_runs[] | select(.name == "NyaNinja CI" and .head_branch == "main")] | map(.conclusion) | join(",")')
+          if [[ ",$ci," != *",success,"* ]]; then
+            echo "::error::NyaNinja CI has not passed for $sha (conclusions: ${ci:-none})"; exit 1
+          fi
+
+          # The browser game proof is path-filtered. When it ran for this commit
+          # it must pass; wait for it if it is still running.
+          for attempt in $(seq 1 40); do
+            proof=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$sha&event=push&per_page=100" \
+              --jq '[.workflow_runs[] | select(.name == "Browser game exploit and repair proof")] | map(.status + ":" + (.conclusion // "")) | join(",")')
+            if [[ -z "$proof" ]]; then echo "Browser game proof did not run for this commit"; break; fi
+            if [[ "$proof" == *"completed:success"* ]]; then echo "Browser game proof passed"; break; fi
+            if [[ "$proof" != *"in_progress"* && "$proof" != *"queued"* && "$proof" != *"waiting"* && "$proof" != *"pending"* ]]; then
+              echo "::error::Browser game proof did not pass for $sha ($proof)"; exit 1
+            fi
+            if [[ "$attempt" == 40 ]]; then echo "::error::Browser game proof still running after 20 minutes"; exit 1; fi
+            sleep 30
+          done
+
+          # Never move production backwards or sideways.
+          if git ls-remote --exit-code --heads origin production >/dev/null; then
+            git fetch --quiet origin production
+            current=$(git rev-parse origin/production)
+            if [[ "$current" == "$sha" ]] || git merge-base --is-ancestor "$sha" "$current"; then
+              echo "production ($current) already contains $sha; nothing to promote"
+              echo "promote=false" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            if ! git merge-base --is-ancestor "$current" "$sha"; then
+              echo "::error::production ($current) is not an ancestor of $sha; refusing a non fast-forward"; exit 1
+            fi
+          fi
+          echo "promote=true" >> "$GITHUB_OUTPUT"
+
+      - name: Fast-forward production
+        if: steps.decide.outputs.promote == 'true'
+        run: |
+          set -euo pipefail
+          git push origin "$CANDIDATE_SHA:refs/heads/production"
+          echo "### Promoted \`${CANDIDATE_SHA:0:12}\` to production" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/setup-node@v4
+        if: steps.decide.outputs.promote == 'true'
+        with:
+          node-version: '22.16'
+
+      - name: Wait for the live Worker to serve the promoted commit
+        if: steps.decide.outputs.promote == 'true'
+        env:
+          NYANINJA_HEALTH_ATTEMPTS: '240'
+        run: |
+          git checkout --quiet "$CANDIDATE_SHA"
+          node scripts/smoke-production-worker.mjs
+
+      - name: One-time production chat, Linux, Browser Run and vision integration
+        if: >-
+          steps.decide.outputs.promote == 'true' &&
+          github.event_name == 'workflow_run' &&
+          contains(github.event.workflow_run.head_commit.message, '[live-e2e]')
+        run: node scripts/smoke-live-execution.mjs
