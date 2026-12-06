@@ -53,10 +53,18 @@ function verifyAttemptBaselineDiagnostic(attempt) {
       throw new Error('INDEPENDENT_BASELINE_DIAGNOSTIC_BINDING_INVALID');
     }
   }
+  const inputs = capsule.environment?.failureIntelligenceInput;
+  if (!inputs || inputs.status !== attempt.status ||
+      !inputs.identity || !Array.isArray(inputs.attemptedExperimentKinds) ||
+      !inputs.repairEvidence || typeof inputs.repairEvidence !== 'object') {
+    throw new Error('INDEPENDENT_FAILURE_INTELLIGENCE_INPUT_MISSING');
+  }
   const expected = analyzeRepairFailure({
-    status: attempt.status,
+    ...inputs,
     candidates: (capsule.candidates ?? []).map(summarizeCapsuleCandidate),
-    baselineDiagnostic: diagnostic
+    baselineDiagnostic: diagnostic,
+    diagnosticResults: ['completed', 'inconclusive'].includes(diagnosticExecution.status)
+      ? [diagnosticExecution] : []
   });
   if (canonicalJson(attempt.failureIntelligence ?? null) !== canonicalJson(expected)) {
     throw new Error('INDEPENDENT_FAILURE_INTELLIGENCE_RECOMPUTE_MISMATCH');
