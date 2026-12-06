@@ -108,11 +108,21 @@ export async function inspectProductExperience({ files = [], readFile, maxFiles 
       const controls = [...source.matchAll(/<(?:button|input|select|textarea|a)\b[^>]*>/gi)].map(match => match[0]);
       const fieldControls = controls.filter(tag => /^<(?:input|select|textarea)\b/i.test(tag));
       const withoutAlt = images.filter(tag => !/\balt\s*=/i.test(tag)).length;
-      const labelledIds = new Set([...source.matchAll(/<label\b[^>]*\b(?:for|htmlFor)\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]));
+      const ids = new Set([...source.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]));
+      const explicitLabelIds = new Set([...source.matchAll(/<label\b[^>]*\b(?:for|htmlFor)\s*=\s*["']([^"']+)["']/gi)].map(match => match[1]));
+      const nestedLabelIds = new Set();
+      for (const label of source.matchAll(/<label\b[^>]*>([\s\S]*?)<\/label\s*>/gi)) {
+        const nestedId = /\bid\s*=\s*["']([^"']+)["']/i.exec(label[1])?.[1];
+        if (nestedId) nestedLabelIds.add(nestedId);
+      }
       const namedControls = fieldControls.filter(tag => {
-        if (/\b(?:aria-label|aria-labelledby|title)\s*=/i.test(tag)) return true;
-        const id = /\bid\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
-        return Boolean(id && labelledIds.has(id));
+        if (/\btype\s*=\s*["']hidden["']/i.test(tag)) return false;
+        const attr = name => { const match = new RegExp('\\b' + name + '\\s*=\\s*["\\']([^"\\']*)["\\']', 'i').exec(tag); return match?.[1]?.trim() ?? ''; };
+        if (attr('aria-label') || attr('title')) return true;
+        const labelledBy = attr('aria-labelledby').split(/\s+/).filter(Boolean);
+        if (labelledBy.length && labelledBy.every(id => ids.has(id))) return true;
+        const id = attr('id');
+        return Boolean(id && (explicitLabelIds.has(id) || nestedLabelIds.has(id)));
       }).length;
       signals.semanticLandmarks += landmarks;
       signals.headings += headings;
