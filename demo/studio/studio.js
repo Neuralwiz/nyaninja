@@ -33,7 +33,11 @@ window.addEventListener("message",event=>{
  const frame=$("#projectPreviewFrame");
  if(event.source!==frame.contentWindow||!event.data||typeof event.data.type!=="string")return;
  if(event.data.type==="nyaninja.preview.ready"){
-  setPreviewState(event.data.hasCanvas?"HÄMTAR LIVEBILD":"FÖRHANDSVISNING ÖPPEN · INGEN SPELPLAN",event.data.hasCanvas?"working":"warning");
+  if(event.data.artifact===true){
+   setPreviewState(event.data.hasCanvas?"BYGGD SPELVERSION · HÄMTAR LIVEBILD":"BYGGD FÖRHANDSVISNING ÖPPEN", "success");
+  }else{
+   setPreviewState(event.data.hasCanvas?"HÄMTAR LIVEBILD":"FÖRHANDSVISNING ÖPPEN · INGEN SPELPLAN",event.data.hasCanvas?"working":"warning");
+  }
  }else if(event.data.type==="nyaninja.preview.runtime_error"){
   pendingRuntimeError={
    kind:String(event.data.kind||"runtime_error").slice(0,80),
