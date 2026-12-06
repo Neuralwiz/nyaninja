@@ -108,7 +108,7 @@ test('asset and gameplay verification failures enter the same bounded repair dec
     workspaceFiles:[{path:'src/game.js',sha256:'a'.repeat(64),content:'export const game = true;'}],
     sandboxBoundary:{status:'verified',boundaryProbe:{hostHidden:true,workspaceReadOnly:true,networkBlocked:true}}};
   const asset=createBuildRepairContext({...common,assetAudit:{status:'failed',missingReferences:[{path:'public/assets/missing.png'}],items:[]}});
-  const gameplay=createBuildRepairContext({...common,gameplayEvidence:{status:'failed',artifactDigest:'b'.repeat(64),checks:[{mechanic:'combat',status:'failed'}]}});
+  const gameplay=createBuildRepairContext({...common,gameplayEvidence:{status:'failed',artifactDigest:'b'.repeat(64),gameplayContract:{checks:[{mechanic:'combat',status:'failed'}]}}});
   assert.equal(asset.diagnostics[0].source,'asset_audit');
   assert.equal(gameplay.diagnostics[0].source,'gameplay');
   assert.equal(decideRepairAction(asset).action,'chat_agent_repair');
