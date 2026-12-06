@@ -153,6 +153,19 @@ export function createNinjaBuildPlan({ files, includeTests = true } = {}) {
       byPath.has('bun.lock') || byPath.has('bun.lockb')) {
     fail('BUILD_PACKAGE_MANAGER_UNSUPPORTED');
   }
+  const rawPackageLock = byPath.get('package-lock.json');
+  let packageLock = null;
+  if (rawPackageLock != null) {
+    if (new TextEncoder().encode(rawPackageLock).byteLength > MAX_PACKAGE_LOCK_BYTES) fail('BUILD_PACKAGE_LOCK_TOO_LARGE');
+    try { packageLock = JSON.parse(rawPackageLock); } catch { fail('BUILD_PACKAGE_LOCK_INVALID'); }
+    if (!isRecord(packageLock) || ![1, 2, 3].includes(packageLock.lockfileVersion) ||
+        packageLock.packages != null && !isRecord(packageLock.packages)) fail('BUILD_PACKAGE_LOCK_INVALID');
+    const root = packageLock.packages?.[''];
+    if (root && (root.name != null && manifest.name != null && root.name !== manifest.name ||
+        root.version != null && manifest.version != null && root.version !== manifest.version)) {
+      fail('BUILD_PACKAGE_LOCK_MANIFEST_MISMATCH');
+    }
+  }
 
   const scripts = isRecord(manifest.scripts) ? manifest.scripts : {};
   for (const name of Object.keys(scripts)) {
