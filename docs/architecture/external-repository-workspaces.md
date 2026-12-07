@@ -1,0 +1,74 @@
+# External repository workspaces
+
+## Purpose
+
+Let NyaNinja inspect and repair an unfamiliar Git repository without changing its live deployment or treating the repository as a Studio-created project. This is an extension of the existing Operator, not a second agent platform.
+
+The repository workspace belongs to one Mission and has a pinned source identity. The existing Linux execution container is the interactive project computer; the existing offline RepairSandbox evaluates candidates; the existing Browser Run observes the exact artifact; the existing Mission journal records the evidence.
+
+## Source identity
+
+Every checkout must bind:
+
+- provider and canonical repository identity;
+- authorized installation/account and explicit repository grant;
+- requested ref as user intent, plus the resolved immutable commit SHA;
+- upstream tree SHA and a normalized import-manifest digest;
+- Mission ID, run ID and workspace generation;
+- candidate source digest, build artifact digest and verification receipts.
+
+A branch name is not a stable source identity. After checkout, all repair and verification operations use the pinned commit and candidate generation. If the upstream branch moves, NyaNinja must not silently rebase or change the source under an active Mission.
+
+## Secure provider boundary
+
+GitHub access must use an installed GitHub App and least-privilege repository permissions. The Worker-side provider adapter obtains a short-lived installation token through the credential broker. Tokens never enter the model prompt, Linux environment, Browser Run, candidate sandbox, build artifact or journal.
+
+The provider adapter fetches the pinned repository tree/archive and returns source bytes plus provenance. Before materialization, NyaNinja validates archive paths, file types, symlinks, submodules, case-collisions, file count, per-file size, total size and excluded secret/build paths. It rejects traversal and special files. It does not execute repository scripts during import.
+
+A GitHub archive-based checkout may not include local Git history. Upstream commit/tree identity is retained as explicit provenance; the candidate workspace uses its own immutable generation. If full Git history is needed later, add a provider-mediated fetch protocol without exposing credentials to the container.
+
+## Workspace lifecycle
+
+1. **Authorize:** verify account principal, installation, repository grant and requested capability.
+2. **Resolve:** fetch repository metadata and resolve the requested ref to one immutable commit.
+3. **Import:** fetch and validate a bounded source snapshot; store immutable manifest/provenance in the existing project/Mission storage architecture.
+4. **Materialize:** create a clean checkout in the existing Linux execution container, isolated by repository/Mission namespace. Never overwrite another active workspace.
+5. **Discover:** inspect actual manifests, lockfiles, scripts, CI, language/runtime, assets and entrypoints. Treat discovered commands as proposals, not automatic permission.
+6. **Prepare:** run approved dependency preparation in the network-enabled execution zone with time, disk, process and output limits. Capture lockfile and environment provenance.
+7. **Reproduce:** run the project's own relevant build/test commands and launch its actual app/game in Browser Run. Record the baseline failure before editing.
+8. **Repair:** invoke the existing RepairAgent with an immutable baseline, explicit write set and same Mission identity. Model output is bounded candidate edits, never shell authority.
+9. **Evaluate:** run frozen trusted tests in the offline RepairSandbox. Then rebuild and observe the exact candidate artifact in Browser Run. The evaluator must not share candidate write access.
+10. **Review:** present the exact diff, upstream commit, candidate digest, test results, runtime evidence and unresolved gaps. Candidate remains pending owner approval.
+11. **Export:** after approval, create a branch/commit through the GitHub provider adapter using the reviewed candidate tree. Verify the resulting remote commit and tree digest.
+12. **Deploy:** deployment is a separate explicit action through the connected deployment provider. Production is never a default target.
+
+## Storage and scale
+
+Do not force a full external repository into the Studio workspace's current 300-file/4-MiB source limits. Use bounded, content-addressed repository manifests/blobs and a repository workspace generation associated with the existing Mission. Reuse existing storage primitives and journal; do not introduce a parallel agent database, memory, event stream or repair engine.
+
+The execution container is a materialized working copy, not the authority. The immutable source manifest, Mission journal and provider identity are authoritative. Container loss must permit deterministic rematerialization from the pinned source snapshot.
+
+## Safety and execution policy
+
+- Import is read-only and does not run install hooks, build scripts, migrations or application code.
+- Dependency preparation is a separate, bounded phase. Candidate evaluation runs offline.
+- Do not expose production secrets, database credentials, payment keys or live customer data to repository code.
+- Unknown code is untrusted. Do not run deployment scripts or migrations automatically.
+- Treat generated output, `.git`, dependency directories, caches, secrets and binary assets according to explicit import policy; never silently omit required project assets while claiming a complete checkout.
+- A partial or truncated import is marked incomplete and cannot be used for a passing verification claim.
+- External PR/commit export and production deployment require distinct approvals.
+
+## Initial supported profile
+
+The first end-to-end profile should target one bounded web/game repository with a reproducible Node lockfile and test/build scripts. It should prove:
+
+- source import matches the pinned upstream tree/manifest;
+- baseline failure is reproduced before edits;
+- model-generated candidate is isolated and source-bound;
+- frozen project tests run against the exact candidate;
+- exact candidate artifact is observed in Chromium;
+- the original failure is fixed and no selected regression appears;
+- a fresh verifier can reproduce the result;
+- export creates the expected remote commit only after approval.
+
+Other language ecosystems remain unsupported until their preparation and evaluator profiles are implemented and tested. No universal repair claim should be made from one successful Node project.
