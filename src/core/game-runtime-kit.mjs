@@ -533,6 +533,8 @@ export function installNyaKit(root) {
   }
   /**
    * contract({ snapshot, arrange, controls, testPlan, canvas, worldToCanvas, seed })
+   * testPlan: { scenarios: { id: bounded real-input ops[] }, claims: [{ id, label, intent, scenario, assertion: { op, path, value? } }] }
+   * Assertions are re-evaluated server-side against bounded before/after snapshots; they are not self-reported pass flags.
    *  snapshot(): the game's own state (see docs/architecture/proof-carrying-games.md)
    *  arrange(name): optional test arrangement (near_enemy, loot_nearby, near_exit, boss_arena, low_hp, give_item)
    *  worldToCanvas(x, y): optional; lets the kit add viewport coordinates for mouse aiming
