@@ -157,3 +157,9 @@ test('director can prioritize verification when the only objective has not been 
   assert.equal(result.status, 'action_selected');
   assert.equal(result.selected.id, 'verify.turn-loop');
 });
+
+
+test('director refuses actions that are not registered in the current Operator', async () => {
+  const tool = createGameQualityDirectorTool({ isToolAvailable: name => name === 'gameplay_probe_artifact' });
+  await assert.rejects(() => tool.execute({ contract, observations, actions }), /GAME_QUALITY_ACTION_TOOL_UNAVAILABLE/);
+});
