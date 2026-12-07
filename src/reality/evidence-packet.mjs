@@ -107,7 +107,8 @@ export function createEvidencePacket({
       image: { file: image.file, sha256: image.sha256, byteLength: image.byteLength },
       engineXray: {
         snapshotSha256: xray.snapshot.snapshotSha256,
-        overlaySha256: xray.overlay.overlaySha256
+        overlaySha256: xray.overlay.overlaySha256,
+        entityIds: xray.snapshot.entities.map(entity => entity.id).sort()
       }
     });
     timeline.push({
@@ -202,7 +203,11 @@ export function verifyEvidencePacket(packet) {
           frame.image.byteLength > 8 * 1024 * 1024 ||
           !frame.engineXray ||
           !digestPattern.test(frame.engineXray.snapshotSha256 ?? '') ||
-          !digestPattern.test(frame.engineXray.overlaySha256 ?? '')) return false;
+          !digestPattern.test(frame.engineXray.overlaySha256 ?? '') ||
+          !Array.isArray(frame.engineXray.entityIds) || frame.engineXray.entityIds.length > 10_000 ||
+          frame.engineXray.entityIds.some((id, entityIndex, ids) =>
+            typeof id !== 'string' || !id.trim() || id.length > 160 ||
+            (entityIndex > 0 && id.localeCompare(ids[entityIndex - 1]) <= 0))) return false;
       const expectedRole = frame.tick < packet.trigger.tick ? 'before' :
         frame.tick === packet.trigger.tick ? 'trigger' : 'after';
       if (frame.role !== expectedRole) return false;

@@ -10,6 +10,7 @@ import {
 } from '../src/reality/evidence-packet.mjs';
 import { createEvidenceLedger, verifyEvidenceJournal } from '../src/core/evidence-ledger.mjs';
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
+import { createVisualCriticEvidence, validateVisualCriticResponse, verifyVisualCriticIntake, VISUAL_CRITIC_RESPONSE_SCHEMA } from '../src/reality/visual-critic-intake.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const vector = (x, y, z) => ({ x, y, z });
@@ -150,4 +151,60 @@ test('Evidence Packet appends a verifiable digest graph to the existing Evidence
   const verified = await verifyEvidenceJournal(journal);
   assert.equal(verified.integrity, 'verified');
   assert.equal(verified.entriesChecked, 1);
+});
+
+test('Visual Critic evidence binds VLM context to exact packet, frames, entities and trusted diagnostic levers', () => {
+  const packet = createEvidencePacket(makeFixture());
+  const evidence = createVisualCriticEvidence({ packet });
+  assert.equal(evidence.packetSha256, packet.packetSha256);
+  assert.deepEqual(evidence.frames[1].engineXray.entityIds, ['player', 'wall']);
+  assert.ok(evidence.allowedDiagnosticLevers.some(item => item.kind === 'rebind_runtime_evidence'));
+});
+
+test('Visual Critic rejects hallucinated frame/entity, arbitrary commands and non-falsifiable levers', () => {
+  const packet = createEvidencePacket(makeFixture());
+  const evidence = createVisualCriticEvidence({ packet });
+  const observation = {
+    id: 'penetration', frameIndex: 1, tick: 2, frameSha256: packet.filmstrip[1].image.sha256,
+    entityId: 'player', observation: 'Player collider penetrates the wall.',
+    hypothesis: 'Collision response may not resolve penetration on contact.',
+    lever: { kind: 'reproduce_external_failure', action: 'Reproduce the exact same-tick collision on unchanged baseline.',
+      expectedIfTrue: 'The same penetration is observed again.', expectedIfFalse: 'The baseline does not reproduce the penetration.' }
+  };
+  const response = { schema: VISUAL_CRITIC_RESPONSE_SCHEMA, packetSha256: packet.packetSha256, observations: [observation] };
+  const intake = validateVisualCriticResponse({ packet, evidence, response, modelId: 'fixture-vlm', modelEpoch: 'engine-1/model-1' });
+  assert.equal(verifyVisualCriticIntake(intake), true);
+  assert.equal(intake.decision, 'not_a_diagnosis');
+  assert.equal(intake.execution.status, 'planned_not_run');
+  assert.equal(intake.experimentPlan.selected.kind, 'reproduce_external_failure');
+  assert.throws(() => validateVisualCriticResponse({ packet, evidence,
+    response: { ...response, observations: [{ ...observation, tick: 999 }] },
+    modelId: 'fixture-vlm', modelEpoch: 'engine-1/model-1' }), /VISUAL_CRITIC_OBSERVATION_BINDING_INVALID/);
+  assert.throws(() => validateVisualCriticResponse({ packet, evidence,
+    response: { ...response, observations: [{ ...observation, entityId: 'imaginary' }] },
+    modelId: 'fixture-vlm', modelEpoch: 'engine-1/model-1' }), /VISUAL_CRITIC_OBSERVATION_BINDING_INVALID/);
+  assert.throws(() => validateVisualCriticResponse({ packet, evidence,
+    response: { ...response, observations: [{ ...observation, lever: { ...observation.lever, kind: 'run_shell', action: 'rm -rf /' } }] },
+    modelId: 'fixture-vlm', modelEpoch: 'engine-1/model-1' }), /VISUAL_CRITIC_OBSERVATION_BINDING_INVALID/);
+  assert.throws(() => validateVisualCriticResponse({ packet, evidence,
+    response: { ...response, observations: [{ ...observation, lever: { ...observation.lever, expectedIfFalse: observation.lever.expectedIfTrue } }] },
+    modelId: 'fixture-vlm', modelEpoch: 'engine-1/model-1' }), /VISUAL_CRITIC_OBSERVATION_BINDING_INVALID/);
+});
+
+test('Visual Critic intake binds model epoch and rejects mutated or mismatched evidence', () => {
+  const packet = createEvidencePacket(makeFixture());
+  const evidence = createVisualCriticEvidence({ packet });
+  const response = { schema: VISUAL_CRITIC_RESPONSE_SCHEMA, packetSha256: packet.packetSha256, observations: [{
+    id: 'contact', frameIndex: 1, tick: 2, frameSha256: packet.filmstrip[1].image.sha256,
+    entityId: 'wall', observation: 'Collision impulse appears inconsistent.',
+    hypothesis: 'Contact response may be applying an incorrect impulse.',
+    lever: { kind: 'collect_missing_evidence', action: 'Collect pinned runtime evidence for the same collision.',
+      expectedIfTrue: 'Runtime evidence contains a mismatched contact impulse.',
+      expectedIfFalse: 'Runtime evidence confirms the recorded contact impulse.' }
+  }] };
+  const intake = validateVisualCriticResponse({ packet, evidence, response, modelId: 'vlm-a', modelEpoch: 'engine-1/model-1' });
+  assert.equal(verifyVisualCriticIntake(intake), true);
+  assert.equal(verifyVisualCriticIntake({ ...intake, model: { id: 'vlm-b', epoch: 'engine-2/model-2' } }), false);
+  assert.throws(() => validateVisualCriticResponse({ packet, evidence: { ...evidence, packetSha256: '0'.repeat(64) },
+    response, modelId: 'vlm-a', modelEpoch: 'engine-1/model-1' }), /VISUAL_CRITIC_INTAKE_BINDING_INVALID/);
 });
