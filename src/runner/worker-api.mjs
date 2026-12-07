@@ -752,6 +752,14 @@ function assertRoleCredentialSeparation(env) {
   return { runners, verifiers };
 }
 
+function rejectMismatchedStaticRunnerIdentity(request, credentialMaps) {
+  const identity = request.headers.get('x-runner-id') ?? '';
+  const token = bearer(request);
+  const staticIdentity = Object.entries(credentialMaps.runners)
+    .find(([, credential]) => constantTimeEqual(token, credential))?.[0] ?? null;
+  if (staticIdentity && staticIdentity !== identity) throw new Error('REPAIR_CONTROL_UNAUTHORIZED');
+}
+
 async function requireRunnerCredential(request, project, credentialMaps, env) {
   const identity = request.headers.get('x-runner-id') ?? '';
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(identity)) throw new Error('RUNNER_IDENTITY_INVALID');
@@ -5752,6 +5760,7 @@ export async function handleRepairControlRequest(request, env) {
 
     if (parts.length === 5 && parts[3] === 'runner' && parts[4] === 'claim' && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
+      rejectMismatchedStaticRunnerIdentity(request, credentialMaps);
       const project = coordinator(env, projectId);
       const runnerId = await requireRunnerCredential(request, project, credentialMaps, env);
       const body = await readJson(request);
@@ -5919,6 +5928,7 @@ export async function handleRepairControlRequest(request, env) {
     const workspaceSnapshotAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/workspace-snapshot$/.exec(url.pathname);
     if (workspaceSnapshotAction && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
+      rejectMismatchedStaticRunnerIdentity(request, credentialMaps);
       const project = coordinator(env, projectId);
       const runnerId = await requireRunnerCredential(request, project, credentialMaps, env);
       const jobId = jobFromPath(workspaceSnapshotAction[1]);
@@ -5930,6 +5940,7 @@ export async function handleRepairControlRequest(request, env) {
     const runnerAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/(heartbeat|result)$/.exec(url.pathname);
     if (runnerAction && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
+      rejectMismatchedStaticRunnerIdentity(request, credentialMaps);
       const project = coordinator(env, projectId);
       const runnerId = await requireRunnerCredential(request, project, credentialMaps, env);
       const jobId = jobFromPath(runnerAction[1]);
