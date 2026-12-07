@@ -34,8 +34,8 @@ const FIX_REPLACE = `// Fixed: reject attacks before the deterministic cooldown 
     if (state.clockMs < state.cooldownUntil) return getState();
     state.attacks += 1;`;
 
-async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
-  const missionId = runId + ':browser-game-proof';
+async function runRuntimeCaptureProof({ browser, baseUrl, runId, missionId }) {
+  if (typeof missionId !== 'string' || !missionId.startsWith(runId + ':')) throw new Error('RUNTIME_CAPTURE_MISSION_ID_INVALID');
   const context = await browser.newContext({ viewport: { width: 640, height: 480 } });
   const page = await context.newPage();
   const buffer = createRuntimeTriggeredCaptureBuffer({
@@ -182,7 +182,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       imageArtifacts,
       engineXraySamples: capture.frames.map(frame => xraySamples.get(frame.tick))
     });
-    if (!verifyEvidencePacket(packet)) throw new Error('EVIDENCE_PACKET_VERIFICATION_FAILED');
+    if (!verifyEvidencePacket(packet) || packet.capture?.missionId !== missionId) throw new Error('EVIDENCE_PACKET_VERIFICATION_FAILED');
     const packetPath = resolve(OUTPUT_DIR, 'runtime-capture/evidence-packet.json');
     await writeFile(packetPath, JSON.stringify(packet, null, 2) + '\n', 'utf8');
     const persistedPacket = JSON.parse(await readFile(packetPath, 'utf8'));
@@ -272,6 +272,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
 
 async function main() {
   const runId = 'browser-game-' + randomUUID();
+  const missionId = runId + ':browser-game-proof';
   const html = await readFile(resolve(TARGET, 'index.html'), 'utf8');
   const vulnerableSource = await readFile(resolve(TARGET, 'game.js'), 'utf8');
   const candidateInput = process.env.NYANINJA_BROWSER_GAME_CANDIDATE_FILE ?? null;
@@ -479,7 +480,7 @@ async function main() {
       }
     }
 
-    const runtimeCapture = await runRuntimeCaptureProof({ browser, baseUrl, runId });
+    const runtimeCapture = await runRuntimeCaptureProof({ browser, baseUrl, runId, missionId });
 
     const packet = ({ id, checks, mutants }) => {
       const first = checks[0];
@@ -542,6 +543,7 @@ async function main() {
     const exploitBody = {
       schema: 'nyaninja/browser-game-exploit-capsule/v1',
       runId,
+      missionId,
       target: 'fixtures/browser-game',
       sourceDigest,
       artifactSha256: vulnerableArtifactSha256,
@@ -556,6 +558,7 @@ async function main() {
     const changeBody = {
       schema: 'nyaninja/browser-game-change-receipt/v1',
       runId,
+      missionId,
       exploitCapsuleSha256: exploitCapsule.capsuleSha256,
       baseline: { sourceDigest, artifactSha256: vulnerableArtifactSha256 },
       candidate: { sourceDigest: fixedSourceDigest, artifactSha256: fixedArtifactSha256 },
@@ -588,6 +591,7 @@ async function main() {
       schema: 'nyaninja/browser-game-proof/v1',
       status: 'passed_pending_human_review',
       runId,
+      missionId,
       modelMode: candidateOrigin === 'deterministic-fixture-adapter' ? 'deterministic-fixture-repair-not-live-llm' : 'externally-supplied-candidate-independently-browser-verified',
       candidateOrigin,
       candidateInputSha256,

@@ -34,7 +34,7 @@ The runner launches Chromium and serves the actual target through a local HTTP s
 4. An effective input-capture mutant must stop all attacks.
 5. A deliberately late/ineffective negative control demonstrates the V1 verifier blind spot; V2 must reject it.
 6. Source and built-page digests, replay digests, console errors and screenshot digests are recorded.
-7. The resulting source-bound evidence is passed through Game Skeptic and the verifier ratchet. The ratchet itself runs in a fresh Node child process; the parent enforces a wall-clock deadline and sends `SIGKILL` if it does not exit.
+7. The runner assigns one `missionId` (`<runId>:browser-game-proof`) and carries it through the exploit capsule, change receipt, top-level proof, runtime capture, evidence packet and evidence-ledger entries. The evidence packet and ledger are checked against that exact Mission identity before the proof is written. The resulting source-bound evidence is passed through Game Skeptic and the verifier ratchet. The ratchet itself runs in a fresh Node child process; the parent enforces a wall-clock deadline and sends `SIGKILL` if it does not exit.
 
 The workflow is `.github/workflows/browser-game-proof.yml`. It uploads `artifacts/browser-game-proof.json` and screenshots even on failure when those artifacts exist. The process-isolation contract is implemented by `src/reality/game-skeptic-ratchet-process.mjs` and `scripts/game-skeptic-ratchet-child.mjs`; `test/game-skeptic-ratchet-process.test.mjs` proves both normal child completion and timeout termination with `SIGKILL`.
 
