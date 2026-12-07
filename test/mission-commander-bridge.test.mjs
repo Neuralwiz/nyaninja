@@ -338,5 +338,6 @@ test('Commander persists bounded task transitions into the canonical Mission eve
   assert.equal(activity[1].payload.resultDigest, 'a'.repeat(64));
   assert.equal(activity[1].payload.verificationStatus, 'passed');
   assert.ok(activity.every(event => event.idempotencyKey.startsWith('mission-task:')));
+  assert.ok(activity.every(event => event.idempotencyKey.length <= 160));
   assert.ok(activity.every(event => !Object.hasOwn(event.payload, 'result')));
 });

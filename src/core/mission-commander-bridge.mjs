@@ -371,8 +371,14 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           const detailKey = payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
           await append({
             projectId, missionId, type: 'mission.task_activity', payload,
-            idempotencyKey: 'mission-task:' + compiledPlan.planDigest + ':' +
-              event.taskId + ':' + claimKey + ':' + activity + ':' + detailKey
+            idempotencyKey: 'mission-task:' + createHash('sha256')
+              .update(canonicalJson({
+                planDigest: compiledPlan.planDigest,
+                taskId: event.taskId,
+                claimId: claimKey,
+                activity,
+                detail: detailKey
+              })).digest('hex')
           });
         }
         try { await onEvent?.(event); } catch {}
