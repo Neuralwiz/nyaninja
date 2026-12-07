@@ -5,7 +5,7 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
-const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity']);
+const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
@@ -27,7 +27,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.repair_capsule_recorded', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.repair_capsule_recorded', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -301,6 +301,21 @@ export function reduceMission(current, event) {
         runId, status: 'running', receiptCount: 0, receiptDigest: null,
         ...(attemptId ? { attemptId, activityCount: 0 } : {})
       };
+      break;
+    }
+    case 'mission.reality_evidence_recorded': {
+      requirePayloadString(payload, 'runId', 160);
+      requirePayloadString(payload, 'evidenceId', 160);
+      requirePayloadString(payload, 'experimentId', 120);
+      if (!/^[a-f0-9]{64}$/.test(payload.evidenceDigest ?? '') ||
+          !/^[a-f0-9]{64}$/.test(payload.experimentDigest ?? '') ||
+          !/^[a-f0-9]{40,64}$/i.test(payload.sourceCommitSha ?? '') ||
+          !/^[a-f0-9]{64}$/.test(payload.sourceDigest ?? '') ||
+          !/^[a-f0-9]{64}$/.test(payload.evaluatorDigest ?? '') ||
+          (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||
+          !['passed', 'failed', 'not_run', 'unknown', 'needs_human'].includes(payload.status)) {
+        fail('MISSION_REALITY_EVIDENCE_INVALID');
+      }
       break;
     }
     case 'mission.runner_activity': {

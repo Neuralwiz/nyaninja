@@ -3,6 +3,8 @@ import { canonicalJson } from '../core/journal.mjs';
 import { runExperiment001 } from './experiment-001.mjs';
 
 const hash = value => createHash('sha256').update(value).digest('hex');
+const DIGEST = /^[a-f0-9]{64}$/;
+const COMMIT = /^[a-f0-9]{40,64}$/i;
 const EVALUATOR_CONTRACT = Object.freeze({
   schema: 'nyaninja/experiment-001-evaluator/v2',
   checks: ['exploit_blocked', 'holdout_beatable', 'adversarial_suite', 'deterministic_replay', 'counterexample_one_minimal', 'exploit_capsule_verified', 'promotion_verified', 'rollback_verified'],
@@ -15,15 +17,20 @@ const EVALUATOR_CONTRACT = Object.freeze({
  * Runs Experiment 001 and records its outcome through the shared evidence ledger.
  * The caller owns journal persistence and key custody; this helper does not create either.
  */
-export async function runAndRecordExperiment001({ ledger, runId, projectId, missionId = null, seed = 17, sourceCommitSha = null, sourceDigest = null } = {}) {
+export async function runAndRecordExperiment001({ ledger, runId, projectId, missionId = null, seed = 17, sourceCommitSha = null, sourceDigest = null, appendMissionEvent = null } = {}) {
   if (!ledger || typeof ledger.append !== 'function') throw new Error('EXPERIMENT_EVIDENCE_LEDGER_REQUIRED');
   if (typeof runId !== 'string' || !runId.trim() || typeof projectId !== 'string' || !projectId.trim()) {
     throw new Error('EXPERIMENT_EVIDENCE_IDENTITY_REQUIRED');
+  }
+  if (missionId != null && (!COMMIT.test(sourceCommitSha ?? '') || !DIGEST.test(sourceDigest ?? '') ||
+      typeof appendMissionEvent !== 'function')) {
+    throw new Error('EXPERIMENT_MISSION_EVIDENCE_BRIDGE_REQUIRED');
   }
   const result = runExperiment001({ seed, sourceCommitSha, sourceDigest });
   const references = [
     ...(result.exploitCapsule ? [{ kind: 'exploit-capsule', id: result.exploitCapsule.capsuleId, digest: result.exploitCapsule.capsuleSha256 }] : []),
     { kind: 'baseline-trace', id: 'baseline-' + seed, digest: result.baseline.traceDigest },
+    { kind: 'baseline-state', id: 'baseline-state-' + seed, digest: result.baseline.stateDigest },
     { kind: 'counterexample-action-sequence', id: 'counterexample-' + seed, digest: result.counterexample.actionDigest },
     ...result.candidates.flatMap(candidate => [
       { kind: 'candidate-exploit-trace', id: candidate.id + '-exploit-' + seed, digest: candidate.evidence.exploitTraceDigest },
@@ -46,7 +53,8 @@ export async function runAndRecordExperiment001({ ledger, runId, projectId, miss
     status: result.overall === 'passed' ? 'passed' : 'needs_human',
     subjectType: 'experiment',
     subjectId: result.experimentId,
-    sourceDigest: result.baseline.stateDigest,
+    evidenceId: missionId ? 'exp001-' + hash(projectId + ':' + missionId + ':' + runId).slice(0, 40) : undefined,
+    sourceDigest: sourceDigest ?? result.baseline.stateDigest,
     artifactDigest: result.promotion.candidateDigest ?? null,
     evaluatorDigest: hash(canonicalJson(EVALUATOR_CONTRACT)),
     environmentDigest: hash(canonicalJson({
@@ -58,5 +66,29 @@ export async function runAndRecordExperiment001({ ledger, runId, projectId, miss
     })),
     references
   });
-  return Object.freeze({ result, evidence });
+  let missionEvent = null;
+  if (missionId != null) {
+    const evidenceDigest = hash(canonicalJson(evidence.evidence));
+    const experimentDigest = hash(canonicalJson(result));
+    const appended = await appendMissionEvent({
+      projectId, missionId, type: 'mission.reality_evidence_recorded',
+      actor: { kind: 'system', id: 'reality-evidence-ledger' },
+      correlationId: missionId, causationId: runId,
+      idempotencyKey: 'reality-evidence:' + evidenceDigest,
+      payload: {
+        runId, evidenceId: evidence.evidence.evidenceId,
+        evidenceDigest, experimentId: result.experimentId, experimentDigest,
+        sourceCommitSha, sourceDigest,
+        artifactDigest: evidence.evidence.digests.artifact ?? null,
+        evaluatorDigest: evidence.evidence.digests.evaluator,
+        status: evidence.evidence.status
+      }
+    });
+    const event = appended?.event ?? appended;
+    if (!Number.isSafeInteger(event?.seq) || typeof event?.eventId !== 'string') {
+      throw new Error('EXPERIMENT_MISSION_EVIDENCE_APPEND_UNCONFIRMED');
+    }
+    missionEvent = Object.freeze({ eventId: event.eventId, seq: event.seq, evidenceId: evidence.evidence.evidenceId });
+  }
+  return Object.freeze({ result, evidence, missionEvent });
 }
