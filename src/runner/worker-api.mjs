@@ -43,6 +43,7 @@ import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
+import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
@@ -5563,6 +5564,11 @@ export async function handleRepairControlRequest(request, env) {
       return host.fetch('https://live-run/live?after=' + after + '&epoch=' + encodeURIComponent(epoch));
     }
     // Project memory, owned and curated by the project owner (see src/core/project-memory.mjs).
+    if (parts.length === 5 && parts[3] === 'import' && (parts[4] === 'file' || parts[4] === 'asset') && request.method === 'PUT') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      return await handleProjectImport(request, { projectId, project: access.project, kind: parts[4] });
+    }
     if (parts[3] === 'memory' && (parts.length === 4 || parts.length === 5 || (parts.length === 6 && parts[5] === 'pin'))) {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;

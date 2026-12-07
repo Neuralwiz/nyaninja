@@ -1901,6 +1901,60 @@ $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$
 $("#missionLibrarySearch").addEventListener("input",()=>renderMissionLibrary({force:true}));
 $("#newMissionButton").addEventListener("click",()=>startNewMission());
 $("#newProjectButton")?.addEventListener("click",startNewProject);
+/* ── Importera spel ─────────────────────────────────────────────────────────────
+ * A game folder from this computer (a Frankstudio title, say) becomes a new project, so nothing of
+ * yours is overwritten. Source text goes to the project's files, images/audio/fonts under
+ * public/assets/ to its asset store; node_modules, builds and hidden files stay behind. Nothing is
+ * built or run here: the chat gets a ready prompt and NyaNinja's normal build shows the game in Studio. */
+const IMPORT_TEXT=/\.(?:ts|tsx|js|mjs|cjs|jsx|json|css|html|svg|md|txt|glsl|frag|vert|wgsl|xml|csv|ya?ml|toml)$/i;
+const IMPORT_BINARY={png:"image/png",jpg:"image/jpeg",jpeg:"image/jpeg",webp:"image/webp",avif:"image/avif",mp3:"audio/mpeg",ogg:"audio/ogg",wav:"audio/wav",mp4:"video/mp4",woff2:"font/woff2",glb:"model/gltf-binary"};
+const IMPORT_LEFT_BEHIND=/^(?:node_modules|dist|build|qa-out|coverage)$/;
+function planImport(fileList){
+ const files=[...fileList];const root=(files[0]?.webkitRelativePath||"").split("/")[0]||"";
+ const plan={name:root||"Importerat spel",text:[],assets:[],skipped:[]};
+ for(const file of files){
+  const parts=(file.webkitRelativePath||file.name).split("/");if(root&&parts[0]===root)parts.shift();
+  if(!parts.length||parts.some(part=>IMPORT_LEFT_BEHIND.test(part)||part.startsWith(".")))continue;
+  const path=parts.join("/"),type=IMPORT_BINARY[path.split(".").pop().toLowerCase()];
+  if(IMPORT_TEXT.test(path))file.size>256*1024?plan.skipped.push({path,reason:"textfilen är större än 256 KB"}):plan.text.push({path,file});
+  else if(type)!path.startsWith("public/assets/")?plan.skipped.push({path,reason:"ligger utanför public/assets"}):file.size>24*1024*1024?plan.skipped.push({path,reason:"större än 24 MB"}):plan.assets.push({path,file,type});
+  else plan.skipped.push({path,reason:"filtypen stöds inte"});
+ }
+ return plan;
+}
+async function importGameFolder(fileList){
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+ const plan=planImport(fileList);
+ if(!plan.text.some(item=>item.path==="package.json"||item.path==="index.html")){toast("Välj själva spelmappen, den med package.json eller index.html.");return;}
+ if(plan.text.length>280){toast("Spelet har fler än 280 källfiler. Det får inte plats i ett projekt.");return;}
+ const hex=n=>{const b=new Uint8Array(n);crypto.getRandomValues(b);return [...b].map(v=>v.toString(16).padStart(2,"0")).join("");};
+ const id=hex(16),key=hex(32);try{localStorage.setItem("nyaninja.project-key.v1:"+id,key);}catch{}
+ const total=plan.text.length+plan.assets.length;let done=0;
+ const button=$("#importGameButton");button.disabled=true;
+ const send=async(path,init)=>{
+  for(let attempt=0;attempt<5;attempt++){
+   const response=await fetch("/v1/projects/"+id+"/import/"+path,{...init,method:"PUT",credentials:"same-origin",headers:{...init.headers,"x-nyaninja-project-key":key}});
+   if(response.status===429){toast("Pausar en stund så servern hinner med…");await new Promise(resolve=>setTimeout(resolve,20000));continue;}
+   const body=await response.json().catch(()=>({}));if(!response.ok||body?.ok!==true)throw new Error(body?.error||"IMPORT_FAILED");return body;
+  }
+  throw new Error("RATE_LIMITED");
+ };
+ const step=async(item,run)=>{try{await run();}catch(error){plan.skipped.push({path:item.path,reason:String(error.message||error)});}done++;toast("Importerar "+plan.name+" · "+done+" av "+total);};
+ try{
+  for(const item of plan.text)await step(item,async()=>send("file",{headers:{"content-type":"application/json"},body:JSON.stringify({path:item.path,text:await item.file.text()})}));
+  for(const item of plan.assets)await step(item,()=>send("asset?path="+encodeURIComponent(item.path),{headers:{"content-type":item.type},body:item.file}));
+ }finally{button.disabled=false;}
+ const sent=total-plan.skipped.filter(item=>plan.text.concat(plan.assets).some(entry=>entry.path===item.path)).length;
+ if(!sent){toast("Inget kunde importeras. Försök igen.");return;}
+ const list=knownProjects();list.unshift({id,title:plan.name.slice(0,60),createdAt:Date.now()});saveProjects(list);
+ const left=plan.skipped.slice(0,6).map(item=>item.path+" ("+item.reason+")").join(", ");
+ const prompt="Jag har importerat spelet "+plan.name+" ("+plan.text.length+" källfiler, "+plan.assets.length+" mediafiler). Bygg det med projektets eget byggsteg, kör det och visa det i Studio. Ändra inget i spelet än, säg bara vad som fungerar och vad som inte gör det."+(left?" Det här kom inte med: "+left+(plan.skipped.length>6?" med flera":"")+".":"");
+ try{sessionStorage.setItem("nyaninja.import-prompt",prompt);}catch{}
+ switchProject(id,{newChat:true});
+}
+$("#importGameButton")?.addEventListener("click",()=>{const input=$("#importGameInput");input.value="";input.click();});
+$("#importGameInput")?.addEventListener("change",event=>{if(event.target.files?.length)importGameFolder(event.target.files);});
+try{const prompt=sessionStorage.getItem("nyaninja.import-prompt");if(prompt){sessionStorage.removeItem("nyaninja.import-prompt");const input=$("#commandInput");input.value=prompt;fitComposer();toast("Spelet är importerat. Skicka när du vill att NyaNinja bygger det.");if(!window.matchMedia("(hover: none)").matches)input.focus();}}catch{}
 try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay")),autoplayUrl=sessionStorage.getItem("nyaninja.autoplay-url");sessionStorage.removeItem("nyaninja.autoplay");sessionStorage.removeItem("nyaninja.autoplay-url");if(Number.isSafeInteger(autoplay)&&autoplay>0)setTimeout(()=>{$("#projectPreview").classList.add("active");showProjectPreview(autoplay,autoplayUrl);},300);}catch{}
 // The home stage shows the latest saved games as soon as the page opens.
 setTimeout(()=>{if(!gameLibraryItems.length)loadGameLibrary();},400);
