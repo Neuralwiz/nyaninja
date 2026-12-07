@@ -83,11 +83,27 @@ test('tuning hits the target on a separate verification sample and prices the bu
   assert.ok(Number.isInteger(tide.spec.buy.cost) && tide.spec.buy.cost !== 100, 'buy repriced');
 });
 
-test('findings name broken maths with fixes', () => {
+test('math findings do not impose generic hit-rate, feature-frequency or max-win targets', () => {
   const report = { targetRtp: 0.96, rtp: { estimate: 0.91, ci95: [0.905, 0.915] }, base: { rtp: 0.91, rtpCi95: [0.9, 0.92], rounds: 1e5, hitRate: 0.05, featureEvery: 2000, featureRate: 0.0005, maxWinMultiple: 120 }, buy: { rtp: 0.8, rtpCi95: [0.79, 0.81] } };
-  const codes = slotMathFindings(report).issues.map(i => i.code);
-  assert.deepEqual(codes, ['SLOT_RTP_OFF_TARGET', 'SLOT_HIT_RATE_ODD', 'SLOT_FEATURE_TOO_RARE', 'SLOT_BUY_MISPRICED', 'SLOT_TOP_END_FLAT']);
+  const result = slotMathFindings(report);
+  assert.deepEqual(result.issues.map(i => i.code), ['SLOT_RTP_TARGET_OUTSIDE_INTERVAL']);
+  assert.equal(result.profileApplied, false);
   assert.equal(slotMathFindings(null).issues[0].code, 'SLOT_MATH_NOT_SIMULATED');
+});
+
+test('math findings apply only the ranges declared by this game creative contract', () => {
+  const report = { targetRtp: 0.96, rtp: { estimate: 0.91, ci95: [0.905, 0.915] }, base: { rtp: 0.91, rtpCi95: [0.9, 0.92], rounds: 1e5, hitRate: 0.05, featureEvery: 2000, featureRate: 0.0005, maxWinMultiple: 120 }, buy: { rtp: 0.8, rtpCi95: [0.79, 0.81] } };
+  const profile = { rationale: 'This design promises frequent small wins and a rare high-value feature.', hitRateRange: [0.15, 0.35], featureIntervalSpins: [80, 500], maxWinMultipleRange: [250, 5000], buyRtpRange: [0.9, 1.02] };
+  const result = slotMathFindings(report, profile);
+  assert.deepEqual(result.issues.map(i => i.code), [
+    'SLOT_RTP_TARGET_OUTSIDE_INTERVAL',
+    'SLOT_HIT_RATE_OUTSIDE_GAME_PROFILE',
+    'SLOT_FEATURE_INTERVAL_OUTSIDE_GAME_PROFILE',
+    'SLOT_MAX_WIN_OUTSIDE_GAME_PROFILE',
+    'SLOT_BUY_RTP_OUTSIDE_GAME_PROFILE'
+  ]);
+  assert.equal(result.profileApplied, true);
+  assert.throws(() => slotMathFindings(report, { hitRateRange: [0.8, 0.2], rationale: 'bad' }), /SLOT_QUALITY_HIT_RATE_RANGE_INVALID/);
 });
 
 test('replay catches a client that shows or books something other than the engine result', () => {
