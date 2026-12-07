@@ -140,3 +140,24 @@ test('game production loop delegates project-specific next-step decisions to the
     'real task/resource budget'
   ]) assert.ok(guidance.includes(phrase), 'missing adaptive director workflow: ' + phrase);
 });
+
+
+test('gameplay contracts are derived from the inspected project instead of fixed genre schemas', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'Design verification from the actual game contract',
+    'source-owned state',
+    'derive the probe sequence from the project’s actual controls',
+    'Use the project’s existing engine, simulation and test harness',
+    'do not force a new runtime',
+    'Derive the probe contract from the requested mechanics',
+    'derive acceptable dimensions from the game camera'
+  ]) assert.ok(guidance.includes(phrase), 'missing adaptive contract rule: ' + phrase);
+  for (const phrase of [
+    'place the first collectible one cell',
+    'progression.foodEaten',
+    'game.restartCount',
+    'For every canvas game call game_install_runtime_kit',
+    'the player must be at least 28 px tall'
+  ]) assert.ok(!guidance.includes(phrase), 'fixed project-independent rule remains: ' + phrase);
+});
