@@ -39,6 +39,15 @@ export const WORKSPACE_APPLY_EDITS_INPUT_SCHEMA = Object.freeze({
           expected_sha256: { type: ['string', 'null'], maxLength: 64 },
           new_content: { type: 'string', maxLength: WORKSPACE_APPLY_EDITS_LIMITS.maxContentChars },
           unified_diff: { type: 'string', minLength: 1, maxLength: WORKSPACE_APPLY_EDITS_LIMITS.maxDiffChars },
+          replace: {
+            type: 'object',
+            properties: {
+              old_string: { type: 'string', minLength: 1, maxLength: 48000 },
+              new_string: { type: 'string', maxLength: 48000 },
+              replace_all: { type: 'boolean' }
+            },
+            required: ['old_string', 'new_string'], additionalProperties: false
+          },
           delete: { type: 'boolean', enum: [true] }
         },
         required: ['path', 'expected_sha256'], additionalProperties: false
@@ -174,8 +183,13 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
     if (!decision.allowed) { errors.push(editError(index, path, 'PATH_WRITE_DENIED', decision.reason)); return null; }
     if (seen.has(path)) { errors.push(editError(index, path, 'PATH_DUPLICATE', 'also edits[' + seen.get(path) + ']')); return null; }
     seen.set(path, index);
-    const modes = ['new_content', 'unified_diff', 'delete'].filter(key => edit[key] !== undefined);
-    if (modes.length !== 1 || (edit.delete !== undefined && edit.delete !== true)) { errors.push(editError(index, path, 'EDIT_MODE_INVALID', 'exactly one of new_content | unified_diff | delete:true')); return null; }
+    const modes = ['new_content', 'unified_diff', 'replace', 'delete'].filter(key => edit[key] !== undefined);
+    if (modes.length !== 1 || (edit.delete !== undefined && edit.delete !== true)) { errors.push(editError(index, path, 'EDIT_MODE_INVALID', 'exactly one of new_content | unified_diff | replace | delete:true')); return null; }
+    if (modes[0] === 'replace' && (!edit.replace || typeof edit.replace.old_string !== 'string' ||
+        !edit.replace.old_string.length || typeof edit.replace.new_string !== 'string' ||
+        (edit.replace.replace_all !== undefined && typeof edit.replace.replace_all !== 'boolean'))) {
+      errors.push(editError(index, path, 'REPLACE_INPUT_INVALID')); return null;
+    }
     let expected = edit.expected_sha256;
     if (expected === 'absent') expected = null;
     if (expected !== null && (typeof expected !== 'string' || !HASH.test(expected))) { errors.push(editError(index, path, 'EXPECTED_HASH_INVALID')); return null; }
@@ -203,12 +217,22 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
       continue;
     }
     let content, added, removed;
+    let matches = null;
     if (mode === 'new_content') {
       content = edit.new_content;
       ({ added, removed } = lineDelta(current?.content ?? '', content));
+    } else if (mode === 'replace') {
+      const { old_string: oldString, new_string: newString, replace_all: replaceAll = false } = edit.replace;
+      let count = 0, offset = 0;
+      while ((offset = current.content.indexOf(oldString, offset)) !== -1) { count++; offset += oldString.length; }
+      if (!count) { errors.push(editError(index, path, 'REPLACE_MATCH_NOT_FOUND')); continue; }
+      if (count > 1 && !replaceAll) { errors.push(editError(index, path, 'REPLACE_MATCH_NOT_UNIQUE', 'matches ' + count)); continue; }
+      content = replaceAll ? current.content.split(oldString).join(newString) : current.content.replace(oldString, newString);
+      matches = count;
+      ({ added, removed } = lineDelta(current.content, content));
     } else {
       try { ({ content, added, removed } = applyUnifiedDiff(current?.content ?? '', edit.unified_diff)); }
-      catch (error) { errors.push(editError(index, path, String(error.message).slice(0, 60))); continue; }
+      catch (error) { errors.push(editError(index, path, String(error.message).slice(0, 60)); continue; }
     }
     if (content.includes('\0')) { errors.push(editError(index, path, 'CONTENT_INVALID')); continue; }
     const bytes = byteLength(content);
@@ -216,7 +240,7 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
     const newSha = sha256(content);
     if (newSha === currentSha) { errors.push(editError(index, path, 'EDIT_NOOP')); continue; }
     batchBytes += bytes;
-    planned.push({ index, path, op: currentSha === null ? 'create' : 'replace', oldSha256: currentSha, newSha256: newSha, content, bytes, linesAdded: added, linesRemoved: removed });
+    planned.push({ index, path, op: currentSha === null ? 'create' : 'replace', oldSha256: currentSha, newSha256: newSha, content, bytes, linesAdded: added, linesRemoved: removed, ...(matches === null ? {} : { matches }) });
   }
   if (batchBytes > WORKSPACE_APPLY_EDITS_LIMITS.maxBatchBytes) errors.push(editError(null, null, 'BATCH_TOO_LARGE', batchBytes + ' bytes'));
   if (errors.length) return { ok: false, errors: errors.sort((a, b) => (a.index ?? -1) - (b.index ?? -1)) };
@@ -225,7 +249,7 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
 
 const receiptFile = (p, stored) => ({
   path: p.path, op: p.op, old_sha256: p.oldSha256, new_sha256: p.newSha256, bytes: p.bytes,
-  lines_added: p.linesAdded, lines_removed: p.linesRemoved,
+  lines_added: p.linesAdded, lines_removed: p.linesRemoved, ...(p.matches === undefined ? {} : { matches: p.matches }),
   ...(stored ? { version: stored.version, revision: stored.revision } : {})
 });
 
@@ -280,8 +304,8 @@ export function createWorkspaceApplyEditsTool({ coordinator, emit = () => {}, al
   return {
     name: WORKSPACE_APPLY_EDITS_TOOL,
     description: 'Preferred way to change project files. Applies several file edits as ONE atomic, hash-checked batch: either every edit lands or nothing does. ' +
-      'Each edit: {path, expected_sha256, and exactly one of unified_diff | new_content | delete:true}. expected_sha256 is the exact sha256 from your latest workspace_read_file or edit receipt; use null for a new file. ' +
-      'Prefer unified_diff (standard "@@ -a,b +c,d @@" hunks with a few unchanged context lines, exact text) for targeted changes instead of rewriting whole files; use new_content for new or tiny files. ' +
+      'Each edit: {path, expected_sha256, and exactly one of unified_diff | replace | new_content | delete:true}. expected_sha256 is the exact sha256 from your latest workspace_read_file or edit receipt; use null for a new file. ' +
+      'Prefer unified_diff (standard "@@ -a,b +c,d @@" hunks with unchanged context) for multi-line changes, replace:{old_string,new_string} for exact unique edits, and new_content for new or tiny files. ' +
       'All paths, policies, hashes and diffs are validated first; any problem rejects the whole batch with a per-edit error (e.g. HASH_MISMATCH with the current sha256, DIFF_CONTEXT_MISMATCH) so you can re-read and retry. ' +
       'dry_run:true validates and returns the would-be hashes without writing. Returns per-file old/new sha256, bytes and line counts plus a batch_id.',
     risk: 'write',
