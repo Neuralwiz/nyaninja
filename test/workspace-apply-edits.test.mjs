@@ -293,3 +293,32 @@ test('the agent loop dispatches workspace_apply_edits from a mocked model and jo
   assert.equal(latestBuildLedger([build, receipt]).changedAfter, true);
   assert.equal(latestBuildLedger([build, { ...receipt, output: { status: 'rejected', files: [] } }]).changedAfter, false);
 });
+
+
+test('exact replacement mode edits a large file through the same bounded-read and atomic CAS path', async () => {
+  const body = 'prefix\n' + 'x'.repeat(200_000) + '\nneedle\nsuffix';
+  const ws = await workspace({ 'large.js': body });
+  const out = await applyWorkspaceEdits({ coordinator: ws.coordinator, edits: [
+    { path: 'large.js', expected_sha256: sha(body), replace: { old_string: 'needle', new_string: 'changed' } }
+  ] });
+  assert.equal(out.status, 'applied');
+  assert.equal(out.files[0].matches, 1);
+  assert.equal(out.files[0].old_sha256, sha(body));
+  assert.equal(out.files[0].new_sha256, sha(body.replace('needle', 'changed')));
+  const stored = await ws.store.readFile({ path: 'large.js', offset: 199_990, maxChars: 100 });
+  assert.match(stored.content, /changed\nsuffix$/);
+});
+
+test('missing or ambiguous exact replacements reject the whole batch without writing', async () => {
+  const ws = await workspace({ 'a.js': 'same same\n', 'b.js': 'before\n' });
+  const out = await applyWorkspaceEdits({ coordinator: ws.coordinator, edits: [
+    { path: 'a.js', expected_sha256: sha('same same\n'), replace: { old_string: 'same', new_string: 'new' } },
+    { path: 'b.js', expected_sha256: sha('before\n'), replace: { old_string: 'missing', new_string: 'x' } }
+  ] });
+  assert.equal(out.status, 'rejected');
+  assert.equal(out.applied, false);
+  assert.equal(await ws.read('a.js'), 'same same\n');
+  assert.equal(await ws.read('b.js'), 'before\n');
+  assert.ok(out.errors.some(error => error.code === 'REPLACE_MATCH_NOT_UNIQUE'));
+  assert.ok(out.errors.some(error => error.code === 'REPLACE_MATCH_NOT_FOUND'));
+});
