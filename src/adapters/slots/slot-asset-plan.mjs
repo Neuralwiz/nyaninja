@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { nyaSlot } from '../../core/game-slot-engine.mjs';
 
-const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const SAFE_SLOT_ID = /^[a-z0-9][a-z0-9-]{1,47}$/;
 const STYLE_BIBLE_SCHEMA = {
@@ -33,7 +32,6 @@ export const SLOT_ASSET_PLAN_INPUT_SCHEMA = Object.freeze({
 });
 
 const digest = value => createHash('sha256').update(value).digest('hex');
-const slug = value => String(value).toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 const symbolLabel = value => String(value).replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
 
 function validateStyleBible(style) {
@@ -82,7 +80,7 @@ function requiredAssets(spec) {
       symbol.kind === 'low' ? 'supporting low-pay symbol' :
       symbol.kind === 'wild' ? 'wild substitute symbol' :
       symbol.kind === 'scatter' ? 'scatter feature-trigger symbol' : 'multiplier symbol';
-    add('slot-symbol-' + symbol.id, 'icon', 'symbols/' + slug(symbol.id),
+    add('slot-symbol-' + symbol.id, 'icon', 'symbols/' + symbol.id,
       'Create one unique original slot-reel symbol: ' + label + ' (' + kindLabel + '). It must have a bold distinctive silhouette, polished collectible-object detail and excellent readability at small mobile reel size. Keep it visually distinct from every other symbol while matching the shared art direction. No letters, words, numbers, pay values, border text or watermark.');
   }
   return items;
