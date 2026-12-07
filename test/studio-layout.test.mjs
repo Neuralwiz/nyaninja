@@ -68,7 +68,7 @@ test("Studio loads its deferred application script as a separate asset", () => {
 });
 
 test("Studio has one token-driven design system and responsive layout contract", () => {
-  for (const token of ["--ink-0", "--ink-1", "--ink-2", "--text-1", "--text-3", "--accent", "--ok", "--warn", "--bad", "--radius-md", "--font-sans", "--font-mono", "--studio-header-height", "--operator-panel-width"]) {
+  for (const token of ["--ink-0", "--ink-1", "--ink-2", "--text-1", "--text-3", "--accent", "--ok", "--warn", "--bad", "--radius-md", "--font-sans", "--font-mono", "--studio-header-height", "--studio-panel-width", "--chat-max"]) {
     assert.ok(decl(":root", token), "missing design token " + token);
   }
   assert.ok(cssDeclarations.some(rule => rule.selector === ":root" && rule.props.get("--studio-safe-bottom") === "env(safe-area-inset-bottom, 0px)"));
@@ -104,7 +104,7 @@ test("Studio navigation is a chats & projects menu: docked on wide screens, a di
   assert.match(html, /const railDockQuery=window\.matchMedia\("\(min-width: 1200px\)"\)/);
   assert.match(html, /\$\("#studio"\)\.classList\.toggle\("rail-docked",open&&docked\)/);
   assert.match(html, /backdrop\.hidden=!open\|\|docked/);
-  assert.ok(cssDeclarations.some(rule => rule.selector === ".studio.rail-docked .scene" && rule.props.get("left") === "var(--rail-width)"));
+  assert.ok(cssDeclarations.some(rule => rule.selector === ".studio.rail-docked" && rule.props.get("--rail-offset") === "var(--rail-width)"), "a docked menu moves the chat over, never covers it");
   assert.match(html, /id="gameLibraryToggle"/);
   assert.doesNotMatch(html, /id="missionLibraryToggle"|id="missionLibrary"/, "the history panel inside the chat is replaced by the menu");
   assert.doesNotMatch(html, /data-room=/);
@@ -120,31 +120,39 @@ test("Studio navigation is a chats & projects menu: docked on wide screens, a di
   assert.equal(decl(".chat-log", "flex"), "1 1 auto");
   assert.equal(decl(".chat-log", "min-height"), "0");
   assert.equal(decl(".chat-log", "max-height"), "none");
-  assert.ok(cssDeclarations.some(rule => rule.media === "(max-width: 700px)" && rule.selector === ".studio:has(.operator:not(.mobile-collapsed)) .identity" && rule.props.get("opacity") === "0"));
 });
 
-test("Desktop Operator width matches the exact space reserved beside the game canvas", () => {
-  assert.equal(decl(".operator", "left"), "auto");
-  assert.equal(decl(".operator", "right"), "0");
-  assert.equal(decl(".operator", "width"), "var(--operator-panel-width)");
-  assert.equal(decl(".operator", "max-width"), "var(--operator-panel-width)");
-  assert.equal(decl(".scene", "inset"), "var(--studio-header-height) var(--operator-panel-width) 0 0");
+test("The chat is the main surface between the menu and Studio, at a reading width", () => {
+  assert.equal(decl(".operator", "left"), "var(--rail-offset)");
+  assert.equal(decl(".operator", "right"), "var(--studio-offset)");
+  assert.equal(decl(".operator", "--chat-gutter"), "max(var(--panel-pad), calc((100% - var(--chat-max)) / 2))");
+  for (const [selector, property] of [[".chat-log", "padding"], [".prompt-meta", "padding"], [".prompt-row", "margin"], [".operator-empty", "padding"]]) {
+    assert.match(decl(selector, property), /var\(--chat-gutter\)/, selector + " keeps the reading width");
+  }
+  assert.equal(decl(".studio.studio-open", "--studio-offset"), "var(--studio-panel-width)");
+  assert.equal(decl(".scene", "inset"), "var(--studio-header-height) 0 0 auto");
+  assert.equal(decl(".scene", "width"), "var(--studio-panel-width)");
+  assert.equal(decl(".scene", "display"), "none", "Studio is closed until there is something to show");
+  assert.equal(decl(".studio.studio-open .scene", "display"), "grid");
   assert.doesNotMatch(html, /\.room-view/);
 });
 
-test("Studio keeps the game canvas visible beside a dedicated Operator workspace", () => {
-  assert.match(decl(":root", "--operator-panel-width"), /^clamp\(/);
+test("Studio opens by itself for a game, a build or a plan, and stays closed once you close it", () => {
+  assert.match(decl(":root", "--studio-panel-width"), /^clamp\(/);
   assert.equal(decl(".studio", "width"), "100%");
   assert.equal(decl(".studio", "max-width"), "100%");
   assert.equal(decl(".studio", "min-width"), "0");
   assert.equal(decl(".operator", "position"), "absolute");
   assert.equal(decl(".operator", "z-index"), "12");
-  assert.ok(!cssDeclarations.some(rule => !rule.media && /#chatLog\.active\)? \.identity|chat-log\.active\) \.identity/.test(rule.selector)), "desktop identity must stay visible beside the Operator");
-  assert.match(html, /id="studioChatToggle" aria-expanded="false" aria-controls="operator"/);
-  assert.match(html, /function setMobileChatExpanded/);
-  assert.equal(decl(".operator.mobile-collapsed", "height", "(max-width: 700px)"), "62px");
-  assert.match(html, /if\(window\.matchMedia\("\(max-width: 700px\)"\)\.matches\)setMobileChatExpanded\(true\)/);
-  assert.equal(decl(".studio-chat-toggle", "display", "(max-width: 700px)"), "inline-flex");
+  assert.match(html, /id="studioToggle" aria-expanded="false" aria-controls="gameRoom"/);
+  assert.match(html, /function setStudioOpen\(open,\{auto=false\}=\{\}\)/);
+  assert.match(html, /if\(auto&&open&&\(studioDismissed\|\|mobileChatQuery\.matches\)\)return/, "auto-open respects a close and never takes over a phone");
+  assert.match(html, /\$\("#gameRoom"\)\.classList\.add\("building"\);studioHasNews\(\)/);
+  assert.match(html, /if\(hasPlan\)studioHasNews\(\)/);
+  assert.match(html, /studioDismissed=false;setStudioOpen\(true\)/, "starting a game always shows it");
+  assert.match(html, /\$\("#studioToggle"\)\.dataset\.attention="true"/, "on a phone, news marks the button instead");
+  assert.equal(decl(".scene", "inset", "(max-width: 700px)"), "var(--studio-header-height) 0 0 0");
+  assert.match(html, /class="operator-empty">\s*<div class="identity">/, "a new chat opens on the hero");
 });
 
 test("Each assistant turn reads like a conversation: text, then quiet step groups that fold into one-line summaries", () => {
@@ -203,13 +211,13 @@ test("Studio Escape handling closes the topmost surface and collapses the mobile
   assert.match(html, /if\(\$\("#projectPreview"\)\.classList\.contains\("active"\)\)\{closeProjectPreview\(\)/);
   assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\)/);
   assert.match(html, /if\(!\$\("#studioRail"\)\.hidden&&!railDocked\(\)\)\{setStudioMenu\(false\)/);
-  assert.match(html, /if\(mobileChatQuery.matches&&!\$\("#operator"\).classList.contains\("mobile-collapsed"\)\)\{setMobileChatExpanded\(false\)/);
+  assert.match(html, /if\(studioOpen\(\)\)\{setStudioOpen\(false\);\$\("#studioToggle"\)\.focus\(\)/);
   assert.doesNotMatch(html, /operator\.docked|takeControl|function wake/);
 });
 
 test("Studio menu actions transfer focus into the opened surface", () => {
   assert.match(html, /if\(action\.id==="gameLibraryToggle"\)\$\("#gameLibraryClose"\)\.focus\(\)/);
-  assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\);\$\("#commandInput"\)\.focus\(\)/);
+  assert.match(html, /else\{showChatSurface\(\);\$\("#commandInput"\)\.focus\(\);\}/);
   assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\);\$\("#studioMenuToggle"\)\.focus\(\)/);
 });
 
@@ -222,23 +230,24 @@ test("Studio exposes its command input and header status with correct semantics"
 
 test("Studio restores menu focus and accounts for mobile safe-area insets", () => {
   assert.ok(html.includes('menu.querySelector("button:not([disabled])")?.focus()'));
-  assert.match(decl(".operator", "bottom", "(max-width: 700px)"), /var\(--studio-safe-bottom\)/);
+  assert.match(decl(".operator", "padding-bottom", "(max-width: 700px)"), /var\(--studio-safe-bottom\)/);
+  assert.equal(decl(".operator", "bottom", "(max-width: 700px)"), "var(--kb)", "the phone chat ends on the keyboard");
   assert.match(decl(".operator", "padding"), /var\(--studio-safe-bottom\)/);
-  assert.match(html, /closeProjectPreview\(\);\$\("#studioChatToggle"\)\.focus\(\)/);
+  assert.match(html, /closeProjectPreview\(\);\$\("#studioToggle"\)\.focus\(\)/);
   assert.equal(decl(".chat-log", "overscroll-behavior"), "contain");
   assert.equal(decl(".mission-library-list", "overscroll-behavior"), "contain");
   assert.ok(cssMedia.has("(prefers-reduced-motion: reduce)"));
 });
 
-test("Launching a saved game collapses the mobile Operator drawer to reveal gameplay", () => {
-  assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(false\);\s*\$\("#projectPreview"\)\.classList\.add\("active"\)/);
+test("Launching a saved game opens Studio, and closing it gives a phone its chat back", () => {
+  assert.match(html, /function showProjectPreview\(revision,artifactUrl=null\)\{\s*if\(!Number\.isSafeInteger\(revision\)\|\|revision<1\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
+  assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active"\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });
 
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
-  assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\)/);
+  assert.match(html, /if\(open\)\{setGameLibraryOpen\(false\);showChatSurface\(\);loadMemory\(\);\}/);
   assert.equal(decl(".game-library .mission-library-list", "display"), "grid");
   assert.equal(decl(".game-card", "flex-direction"), "column");
-  assert.ok(cssDeclarations.some(rule => rule.media === "(max-width: 700px)" && /^\.operator\.mobile-collapsed :is\(.*\.mission-library/.test(rule.selector) && rule.props.get("display") === "none"));
 });
 
 test("Studio lists every conversation per project, continues it in place and deletes it for real", () => {
@@ -294,7 +303,7 @@ test("Chat history restoration replaces the transcript and rejects stale concurr
 });
 
 test("Operator and transcript widths remain bounded across desktop, tablet and mobile layouts", () => {
-  assert.match(decl(":root", "--operator-panel-width"), /^clamp\(/);
+  assert.match(decl(":root", "--studio-panel-width"), /^clamp\(/);
   for (const selector of [".operator", ".prompt-shell", ".chat-log", ".chat-message", ".prompt-row"]) {
     assert.equal(decl(selector, "min-width"), "0", selector + " must allow shrinking");
   }
@@ -303,7 +312,7 @@ test("Operator and transcript widths remain bounded across desktop, tablet and m
   }
   assert.ok(cssMedia.has("(min-width: 701px) and (max-width: 920px)"));
   assert.ok(cssMedia.has("(min-width: 701px) and (max-height: 560px) and (orientation: landscape)"));
-  assert.match(decl(":root", "--operator-panel-width", "(min-width: 701px) and (max-width: 920px)"), /^clamp\(/);
+  assert.match(decl(":root", "--studio-panel-width", "(min-width: 701px) and (max-width: 920px)"), /^clamp\(/);
   assert.doesNotMatch(html, /\.operator\.docked/);
   assert.equal(decl(".chat-message", "overflow-wrap"), "anywhere");
 });
@@ -318,7 +327,7 @@ test("Studio separates its stylesheet and keeps the transcript and progress acce
 test("The primary workspace never changes modes from an accidental background click", () => {
   assert.doesNotMatch(html, /\$\("#gameRoom"\)\.addEventListener\("click"/);
   assert.doesNotMatch(html, /takeControl|function wake|\.operator\.docked/);
-  assert.match(html, /if\(\(e\.metaKey\|\|e\.ctrlKey\)&&e\.key\.toLowerCase\(\)==="k"\)\{e\.preventDefault\(\);if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\);\$\("#commandInput"\)\.focus\(\)/);
+  assert.match(html, /if\(\(e\.metaKey\|\|e\.ctrlKey\)&&e\.key\.toLowerCase\(\)==="k"\)\{e\.preventDefault\(\);showChatSurface\(\);\$\("#commandInput"\)\.focus\(\)/);
 });
 
 test("Narrow composers keep the send action on one line and keep the prompt readable", () => {
@@ -338,7 +347,10 @@ test("Studio accessibility labels are Swedish and describe the actual preview co
   assert.doesNotMatch(html, /aria-label="(?:Live project preview|NyaNinja emblem|Ninja mask|Remove screenshot)"/);
 });
 
-test("The identity mark always sits below the fixed header", () => {
+test("Studio and the chat always sit below the fixed header", () => {
   assert.match(decl(".scene", "inset"), /^var\(--studio-header-height\)/);
   assert.match(decl(".scene", "inset", "(max-width: 700px)"), /^var\(--studio-header-height\)/);
+  assert.equal(decl(".operator", "top"), "var(--studio-header-height)");
+  assert.equal(decl(".operator", "top", "(max-width: 700px)"), undefined, "the phone chat keeps the header offset");
+  assert.match(decl(".keyboard-open .operator", "top", "(max-width: 700px)"), /var\(--vvtop/, "a Safari pan never hides the top of the chat");
 });

@@ -22,11 +22,12 @@ function setOperatorState(label,tone="working"){
  header.querySelector("span").textContent=sentence(String(label||"Redo").replace(/\s+/g," ").slice(0,64));
 }
 function closeProjectPreview(){
- $("#projectPreview").classList.remove("active");$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
+ $("#projectPreview").classList.remove("active");$("#studioEmpty").hidden=studioHasContent();showChatSurface();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
 }
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 function showProjectPreview(revision,artifactUrl=null){
  if(!Number.isSafeInteger(revision)||revision<1)return;
+ studioDismissed=false;setStudioOpen(true);
  let target=null;
  if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
   try{
@@ -397,6 +398,7 @@ function renderProgressPanel(){
  const hasPlan=Boolean(progress.plan?.steps?.length),used=[...progress.used];
  panel.hidden=!hasPlan&&!used.length;
  $("#gameRoom").classList.toggle("has-progress",!panel.hidden);
+ if(hasPlan)studioHasNews();else if($("#studioEmpty"))$("#studioEmpty").hidden=studioHasContent();
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
   $("#progressSteps").replaceChildren(...progress.plan.steps);
@@ -804,7 +806,7 @@ const buildBoard=(()=>{
   el.querySelector(".bb-verdict").textContent="";
   for(const col of el.querySelectorAll(".bb-col"))col.hidden=true;
   renderStages();
-  $("#gameRoom").classList.add("building");
+  $("#gameRoom").classList.add("building");studioHasNews();
  };
  const isGameEvent=p=>Boolean(BOARD_TOOL_STAGE[p?.toolName])||/^(asset_item_|art_bible_|slot_math|playtest|game_saved|closing_build|closing_retest)/.test(String(p?.phase||""));
  const assetTile=(id,state,path)=>{
@@ -1636,7 +1638,7 @@ function setGameLibraryOpen(open){
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
  if(open){
   setMemoryOpen(false);
-  if(mobileChatQuery.matches)setMobileChatExpanded(true);
+  showChatSurface();
   loadGameLibrary();
  }
 }
@@ -1645,7 +1647,6 @@ function startSavedGame(game){
  const revision=Number.isSafeInteger(game.revision)&&game.revision>0?game.revision:1;
  if(game.projectId&&game.projectId!==projectId){switchProject(game.projectId,{autoplay:revision,autoplayUrl:game.saved?game.artifactUrl:null});return;}
  setGameLibraryOpen(false);if(!railDocked())setStudioMenu(false,{focus:false});
- if(mobileChatQuery.matches)setMobileChatExpanded(false);
  $("#projectPreview").classList.add("active");
  showProjectPreview(revision,game.saved?game.artifactUrl:null);
  toast("Startar "+String(game.title||"spelet").slice(0,48));
@@ -1797,7 +1798,7 @@ function openOtherProjectChat(id,missionId){
 }
 function afterMenuChoice(){
  if(!railDocked())setStudioMenu(false,{focus:false});
- if(mobileChatQuery.matches)setMobileChatExpanded(true);
+ showChatSurface();
 }
 async function openSavedMission(missionId){
  const form=$("#commandForm");if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
@@ -1823,7 +1824,7 @@ function startNewMission({quiet=false}={}){
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");activeTurn=null;clearInterval(turnTicker);turnTicker=null;setOperatorState("Redo","success");
- setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();renderMissionLibrary();
+ setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();studioDismissed=false;if(!studioHasContent())setStudioOpen(false,{auto:true});renderMissionLibrary();
  if(!quiet)toast("Ny chatt · NyaNinja minns fortfarande projektet");
 }
 /* ── Projektminne ───────────────────────────────────────────────────────────────
@@ -1880,7 +1881,7 @@ function renderMemory(){
 function setMemoryOpen(open){
  const panel=$("#memoryPanel"),toggle=$("#memoryToggle");if(!panel)return;
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
- if(open){setGameLibraryOpen(false);if(mobileChatQuery.matches)setMobileChatExpanded(true);loadMemory();}
+ if(open){setGameLibraryOpen(false);showChatSurface();loadMemory();}
 }
 $("#memoryToggle").addEventListener("click",()=>{setMemoryOpen($("#memoryPanel").hidden);if(!railDocked())setStudioMenu(false,{focus:false});if(!$("#memoryPanel").hidden)$("#memoryText").focus();});
 $("#memoryClose").addEventListener("click",()=>{setMemoryOpen(false);$("#commandInput").focus();});
@@ -1987,7 +1988,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),message=input.value.trim();
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
- if(window.matchMedia("(max-width: 700px)").matches)setMobileChatExpanded(true);
+ showChatSurface();
  if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
  const image=pendingScreenshot;clearAttachment();input.value="";fitComposer();
@@ -2030,23 +2031,42 @@ $("#commandForm").addEventListener("submit",async e=>{
  }
  finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(!window.matchMedia("(hover: none)").matches)input.focus();}
 });
-document.querySelectorAll(".starter").forEach(button=>button.addEventListener("click",()=>sendChatMessage(button.dataset.prompt||"")));
 $("#jumpToLatest").addEventListener("click",()=>{$("#chatLog")._pinned=true;followChat(true);});
-document.querySelectorAll(".home-example").forEach(button=>button.addEventListener("click",()=>{
- const input=$("#commandInput");input.value=button.dataset.prompt||"";input.focus();
- if(mobileChatQuery.matches)setMobileChatExpanded(true);
+// A starter fills in the message; nothing is sent (or paid for) until you press Skicka.
+document.querySelectorAll(".starter").forEach(button=>button.addEventListener("click",()=>{
+ const input=$("#commandInput");input.value=button.dataset.prompt||"";fitComposer();input.focus();input.setSelectionRange(input.value.length,input.value.length);
 }));
-function setMobileChatExpanded(open){
- const panel=$("#operator"),toggle=$("#studioChatToggle");
- panel.classList.toggle("mobile-collapsed",!open);
- toggle.setAttribute("aria-expanded",open?"true":"false");
- toggle.textContent=open?'Stäng':'Chatt';
- toggle.setAttribute("aria-label",open?"Dölj chatten":"Öppna chatten");
-}
+/* ── Studio panel ──────────────────────────────────────────────────────────────
+ * The chat is the main surface. Studio (the running game, the live build, Förlopp) is a panel beside it
+ * on wide screens and a full screen on phones. It opens by itself when there is something to show —
+ * a game you start, a build that begins, a plan — and stays closed for the rest of the chat once you
+ * close it, until you open it again. */
 const mobileChatQuery=window.matchMedia("(max-width: 700px)");
-if(mobileChatQuery.matches)setMobileChatExpanded(false);
-mobileChatQuery.addEventListener?.("change",event=>setMobileChatExpanded(!event.matches));
-$("#studioChatToggle").addEventListener("click",()=>setMobileChatExpanded($("#operator").classList.contains("mobile-collapsed")));
+let studioDismissed=false;
+function studioHasContent(){
+ return $("#projectPreview").classList.contains("active")||$("#gameRoom").classList.contains("building")||!$("#progressPanel").hidden;
+}
+function setStudioOpen(open,{auto=false}={}){
+ if(auto&&open&&(studioDismissed||mobileChatQuery.matches))return;
+ const toggle=$("#studioToggle");
+ $("#studio").classList.toggle("studio-open",open);
+ toggle.setAttribute("aria-expanded",open?"true":"false");
+ toggle.setAttribute("aria-label",open?"Dölj Studio":"Visa Studio");
+ $("#studioEmpty").hidden=studioHasContent();
+ if(open)delete toggle.dataset.attention;
+ else if(!auto)studioDismissed=true;
+}
+/** Something new is on the stage: open it on wide screens, mark the button on phones. */
+function studioHasNews(){
+ $("#studioEmpty").hidden=studioHasContent();
+ if(mobileChatQuery.matches){if(!studioOpen())$("#studioToggle").dataset.attention="true";return;}
+ setStudioOpen(true,{auto:true});
+}
+function studioOpen(){return $("#studio").classList.contains("studio-open");}
+/** On a phone, going back to the conversation closes the full-screen Studio. */
+function showChatSurface(){if(mobileChatQuery.matches&&studioOpen())setStudioOpen(false,{auto:true});}
+$("#studioToggle").addEventListener("click",()=>{if(studioOpen())setStudioOpen(false);else{studioDismissed=false;setStudioOpen(true);}});
+$("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioToggle").focus();});
 // iOS Safari keeps the layout behind the on-screen keyboard and pans the page to the focused field.
 // Follow the visual viewport instead: the chat sits on the keyboard, the studio never scrolls.
 (()=>{
@@ -2058,6 +2078,8 @@ $("#studioChatToggle").addEventListener("click",()=>setMobileChatExpanded($("#op
   const open=kb>60;
   root.style.setProperty("--kb",(open?kb:0)+"px");
   root.style.setProperty("--vvh",Math.round(vv.height)+"px");
+  // Safari may pan the page up under the keyboard; the full-screen chat starts where the visible area starts.
+  root.style.setProperty("--vvtop",(open?Math.max(0,Math.round(vv.offsetTop)):0)+"px");
   root.classList.toggle("keyboard-open",open);
  };
  const schedule=()=>{if(!raf)raf=requestAnimationFrame(update);};
@@ -2092,16 +2114,16 @@ $("#studioRail").addEventListener("click",e=>{
  if(!action)return;
  if(!railDocked())setStudioMenu(false,{focus:false});
  if(action.id==="gameLibraryToggle")$("#gameLibraryClose").focus();
- else{if(mobileChatQuery.matches)setMobileChatExpanded(true);$("#commandInput").focus();}
+ else{showChatSurface();$("#commandInput").focus();}
 });
 document.addEventListener("keydown",e=>{
- if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();if(mobileChatQuery.matches)setMobileChatExpanded(true);$("#commandInput").focus();return;}
+ if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();showChatSurface();$("#commandInput").focus();return;}
  if(e.key!=="Escape")return;
- if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioChatToggle").focus();return;}
+ if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioToggle").focus();return;}
  if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#studioMenuToggle").focus();return;}
  if(!$("#memoryPanel").hidden){setMemoryOpen(false);$("#commandInput").focus();return;}
  if(!$("#studioRail").hidden&&!railDocked()){setStudioMenu(false);return;}
- if(mobileChatQuery.matches&&!$("#operator").classList.contains("mobile-collapsed")){setMobileChatExpanded(false);return;}
+ if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
 });
 
 void restoreChatSession().then(()=>loadMissionLibrary());

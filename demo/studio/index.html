@@ -13,36 +13,13 @@
 <body>
 <main class="studio" id="studio">
 
-<section class="scene" id="gameRoom" aria-label="Spelarbetsyta">
+<section class="scene" id="gameRoom" aria-label="Studio">
+  <div class="studio-panel-head"><span class="studio-panel-title">Studio</span><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng Studio">×</button></div>
+  <p class="studio-empty" id="studioEmpty">Här visas spelet medan NyaNinja bygger det, förloppet medan den arbetar och spelen du startar.</p>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
     <iframe id="projectPreviewFrame" title="Spelförhandsvisning i NyaNinja" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
     <button type="button" class="preview-exit" id="closeProjectPreview">Stäng spelet</button>
     <div class="preview-state" id="previewState" data-tone="working">Förhandsvisning · laddar</div>
-  </div>
-  <div class="identity">
-    <div class="ninja-emblem" aria-label="NyaNinja-symbol">
-      <svg viewBox="0 0 120 120" role="img" aria-label="Ninjamask">
-        <defs>
-          <linearGradient id="emblemShell" x1="30" y1="10" x2="90" y2="115" gradientUnits="userSpaceOnUse"><stop stop-color="#2a3548"/><stop offset="1" stop-color="#0b0f17"/></linearGradient>
-          <linearGradient id="emblemBand" x1="28" y1="40" x2="92" y2="64" gradientUnits="userSpaceOnUse"><stop stop-color="#ffd98a"/><stop offset="1" stop-color="#e9a83a"/></linearGradient>
-        </defs>
-        <path class="emblem-shell" d="M60 8 103 27 98 74Q93 97 60 113 27 97 22 74L17 27Z"/>
-        <path class="emblem-band" d="M27 47Q42 37 60 43 78 37 93 47L88 65Q74 58 60 63 46 58 32 65Z"/>
-        <path class="emblem-eye" d="M36 52Q46 46 55 53L50 58Q43 55 36 59Z"/>
-        <path class="emblem-eye" d="M84 52Q74 46 65 53L70 58Q77 55 84 59Z"/>
-      </svg>
-    </div>
-    <h1 class="home-prompt-title">Vad vill du skapa?</h1>
-    <p class="home-sub">Beskriv ett spel eller en sajt. NyaNinja bygger det, spelar det själv och visar vad som faktiskt fungerar.</p>
-    <div class="home-examples" aria-label="Exempel på vad du kan skapa">
-      <button type="button" class="home-example" data-prompt="Bygg ett originellt slotspel i premiumklass: eget tema och art bible, 6×5 rutnät med tumble, free spins med multiplikatorer, feature buy, 96,5 % RTP, stora vinster med animationer och ljud, och testa det på dator och mobil.">Slotspel i premiumklass</button>
-      <button type="button" class="home-example" data-prompt="Bygg en plattformare med rörelse, hopp, fiender och en tydlig bana, med egen grafik och ljud.">Plattformsspel</button>
-      <button type="button" class="home-example" data-prompt="Hjälp mig skapa ett eget spel från en idé. Börja med en spelbar första version.">Eget spel från en idé</button>
-    </div>
-    <section class="recent-games" id="recentGames" hidden aria-label="Dina senaste spel">
-      <div class="recent-games-head"><span>Senaste spelen</span><button type="button" class="recent-games-all" id="recentGamesAll">Visa alla</button></div>
-      <div class="recent-games-list" id="recentGamesList"></div>
-    </section>
   </div>
   <aside class="progress-panel" id="progressPanel" hidden aria-label="Förlopp för den öppna chatten">
     <section id="progressPlanSection" hidden>
@@ -65,7 +42,7 @@
     <span class="studio-brand-divider" aria-hidden="true"></span>
     <span class="studio-brand-context" id="projectTitle" title="Aktuellt projekt">Nytt projekt</span>
   </div>
-  <button type="button" class="studio-chat-toggle" id="studioChatToggle" aria-expanded="false" aria-controls="operator" aria-label="Öppna chatten">Chatt</button>
+  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span>Studio</span></button>
   <div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite" data-tone="success"><i aria-hidden="true"></i><span>Redo</span></div>
 </header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
@@ -120,12 +97,31 @@
     </section>
 
     <div class="operator-empty">
-      <strong>Vad ska vi göra?</strong>
-      <span>Fråga, låt NyaNinja researcha, arbeta på webben eller bygga. Du ser varje steg medan det händer.</span>
-      <div class="starters" aria-label="Förslag att börja med">
-        <button type="button" class="starter" data-prompt="Vad har hänt inom AI den senaste veckan? Läs källorna och sammanfatta det viktigaste."><b>Researcha</b><span>Vad har hänt inom AI den senaste veckan?</span></button>
-        <button type="button" class="starter" data-prompt="Gå in på Hacker News och sammanfatta de fem översta inläggen."><b>Använd webben</b><span>Sammanfatta topp 5 på Hacker News</span></button>
-        <button type="button" class="starter" data-prompt="Bygg en snygg och modern landningssida för ett litet kafé, med meny och öppettider."><b>Bygg en sajt</b><span>En landningssida för ett kafé</span></button>
+      <div class="identity">
+        <div class="ninja-emblem" aria-label="NyaNinja-symbol">
+          <svg viewBox="0 0 120 120" role="img" aria-label="Ninjamask">
+            <defs>
+              <linearGradient id="emblemShell" x1="30" y1="10" x2="90" y2="115" gradientUnits="userSpaceOnUse"><stop stop-color="#2a3548"/><stop offset="1" stop-color="#0b0f17"/></linearGradient>
+              <linearGradient id="emblemBand" x1="28" y1="40" x2="92" y2="64" gradientUnits="userSpaceOnUse"><stop stop-color="#ffd98a"/><stop offset="1" stop-color="#e9a83a"/></linearGradient>
+            </defs>
+            <path class="emblem-shell" d="M60 8 103 27 98 74Q93 97 60 113 27 97 22 74L17 27Z"/>
+            <path class="emblem-band" d="M27 47Q42 37 60 43 78 37 93 47L88 65Q74 58 60 63 46 58 32 65Z"/>
+            <path class="emblem-eye" d="M36 52Q46 46 55 53L50 58Q43 55 36 59Z"/>
+            <path class="emblem-eye" d="M84 52Q74 46 65 53L70 58Q77 55 84 59Z"/>
+          </svg>
+        </div>
+        <h1 class="home-prompt-title">Vad vill du skapa?</h1>
+        <p class="home-sub">Beskriv ett spel eller en sajt. NyaNinja bygger det, spelar det själv och visar vad som faktiskt fungerar.</p>
+        <div class="starters" aria-label="Förslag att börja med">
+          <button type="button" class="starter" data-prompt="Bygg ett originellt slotspel i premiumklass: eget tema och art bible, 6×5 rutnät med tumble, free spins med multiplikatorer, feature buy, 96,5 % RTP, stora vinster med animationer och ljud, och testa det på dator och mobil.">Slotspel i premiumklass</button>
+          <button type="button" class="starter" data-prompt="Bygg en plattformare med rörelse, hopp, fiender och en tydlig bana, med egen grafik och ljud.">Plattformsspel</button>
+          <button type="button" class="starter" data-prompt="Researcha vad som har hänt inom AI den senaste veckan. Läs källorna och sammanfatta det viktigaste.">Researcha ett ämne</button>
+          <button type="button" class="starter" data-prompt="Bygg en snygg och modern landningssida för ett litet kafé, med meny och öppettider.">Bygg en webbsida</button>
+        </div>
+        <section class="recent-games" id="recentGames" hidden aria-label="Dina senaste spel">
+          <div class="recent-games-head"><span>Senaste spelen</span><button type="button" class="recent-games-all" id="recentGamesAll">Visa alla</button></div>
+          <div class="recent-games-list" id="recentGamesList"></div>
+        </section>
       </div>
     </div>
 

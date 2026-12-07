@@ -20,7 +20,7 @@ Anslutningar ska inte bli ett nytt agent- eller integrationssystem. Den avsedda 
 
 Terminal och Browser Run är redan befintliga exekveringsverktyg i Operatorn: `terminal_exec` kör i NyaNinjas beständiga isolerade Linux-container och `browser_snapshot`/`browser_act`/`browser_read` använder den beständiga Browser Run-sessionen. De är inte blockerade i väntan på anslutningssidan. Det som saknas är officiell kontoautentisering och en kontrollerad credential broker för externa provider-API:er.
 
-## Säkerhetsgräns och vault
+## Säkerhetsgräns och credential vault
 
 Nuvarande project-owner cookie/key är projektbehörighet, inte en global användaridentitet. Den får inte återanvändas som kontoidentitet eller som nyckel för att dela integrationer mellan projekt.
 
@@ -70,6 +70,6 @@ Nödvändiga plattformsinställningar:
 - Finns: en Operator/ToolRegistry, beständig Linux-container, persistent Browser Run, projekt-DO och mission/journal/evidence-infrastruktur.
 - Tillagt i denna uppdatering: AES-256-GCM vault-primitiv i befintlig projekt-RepairCoordinator DO, med metadata-listning, server-side credential read och revoke.
 - Inte aktiverat ännu: global account principal, OAuth callbacks/state, GitHub App/Cloudflare OAuth-klient, provider adapters och live health checks.
-- Därför visar Studio fortfarande anslutningar som väntar på plattformsaktivering. Vault-primitivet ska inte presenteras som en färdig användaranslutning.
+- OAuth-anslutningar är ännu inte aktiverade. Därför visar Studio fortfarande anslutningar som väntar på plattformsaktivering. Vault-primitivet ska inte presenteras som en färdig användaranslutning.
 
 Ingen användar-API-nyckel ska behövas när officiella OAuth/App-flöden är registrerade och aktiverade av plattformsägaren.

@@ -66,9 +66,7 @@ try {
     await page.waitForFunction(() => {
       const operator = document.querySelector('#operator');
       const stylesheetLoaded = [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css'));
-      const mobileSettled = !matchMedia('(max-width: 700px)').matches ||
-        (operator?.classList.contains('mobile-collapsed') && operator.getBoundingClientRect().height <= 70);
-      return Boolean(operator) && stylesheetLoaded && mobileSettled;
+      return Boolean(operator) && stylesheetLoaded;
     }, null, { timeout: 5000 });
     const metrics = await page.evaluate(() => {
       const rect = selector => {
@@ -77,7 +75,7 @@ try {
         const box = node.getBoundingClientRect();
         return { x: box.x, y: box.y, width: box.width, height: box.height, right: box.right, bottom: box.bottom };
       };
-      const chatToggle = document.querySelector('#studioChatToggle');
+      const studioToggle = document.querySelector('#studioToggle');
       return {
         width: innerWidth,
         height: innerHeight,
@@ -91,8 +89,8 @@ try {
         sendWhiteSpace: getComputedStyle(document.querySelector('.send')).whiteSpace,
         stylesheetLoaded: [...document.styleSheets].some(sheet => sheet.href?.endsWith('/studio.css')),
         scriptLoaded: [...document.scripts].some(script => script.src.endsWith('/studio.js')),
-        chatToggleVisible: Boolean(chatToggle && getComputedStyle(chatToggle).display !== 'none'),
-        mobileCollapsed: document.querySelector('#operator').classList.contains('mobile-collapsed')
+        studioToggleVisible: Boolean(studioToggle && getComputedStyle(studioToggle).display !== 'none'),
+        studioOpen: document.querySelector('#studio').classList.contains('studio-open')
       };
     });
     assert.equal(metrics.stylesheetLoaded, true, viewport.name + ': stylesheet missing');
@@ -106,16 +104,12 @@ try {
     if (viewport.width <= 700) assert.ok(metrics.send.height >= 44 && metrics.send.width >= 44, viewport.name + ': send button is below the 44px touch target');
     assert.equal(metrics.sendWhiteSpace, 'nowrap', viewport.name + ': send label may wrap');
     if (viewport.width <= 420) assert.ok(metrics.send.width >= 68, viewport.name + ': send button is too narrow');
-    if (viewport.width > 700) {
-      assert.ok(metrics.scene.width > 360, viewport.name + ': game canvas is too narrow');
-      assert.ok(metrics.operator.width < viewport.width * 0.46, viewport.name + ': Operator consumes too much width');
-    } else {
-      assert.equal(metrics.chatToggleVisible, true, viewport.name + ': mobile chat toggle is hidden');
-      assert.equal(metrics.mobileCollapsed, true, viewport.name + ': chat drawer should start collapsed');
-      assert.ok(metrics.operator.height <= 70, viewport.name + ': collapsed drawer is too tall');
-    }
+    // The chat is the main surface: it starts with Studio closed and gets the room.
+    assert.equal(metrics.studioOpen, false, viewport.name + ': Studio should start closed');
+    assert.equal(metrics.studioToggleVisible, true, viewport.name + ': Studio toggle is hidden');
+    assert.ok(metrics.operator.width >= Math.min(360, viewport.width - 1), viewport.name + ': chat column is too narrow');
+    assert.ok(metrics.operator.height >= viewport.height - metrics.header.height - 20, viewport.name + ': chat does not fill the height');
     if (viewport.name === 'tablet-landscape-short') {
-      assert.ok(metrics.operator.width <= 311, 'short landscape: Operator should compact');
       assert.ok(metrics.header.height <= 53, 'short landscape: header should compact');
     }
     const screenshot = viewport.name + '.png';
@@ -144,33 +138,33 @@ try {
   await page.goto(baseUrl, { waitUntil: 'load' });
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.effect?.getTiming().iterations === Infinity));
   await page.screenshot({ path: resolve(OUTPUT, 'desktop-chats-menu.png') });
-  const docked = await page.evaluate(() => ({ visible: !document.querySelector('#studioRail').hidden, cls: document.querySelector('#studio').classList.contains('rail-docked'), sceneLeft: document.querySelector('#gameRoom').getBoundingClientRect().left, railRight: document.querySelector('#studioRail').getBoundingClientRect().right, backdrop: !document.querySelector('#studioMenuBackdrop').hidden }));
+  const docked = await page.evaluate(() => ({ visible: !document.querySelector('#studioRail').hidden, cls: document.querySelector('#studio').classList.contains('rail-docked'), chatLeft: document.querySelector('#operator').getBoundingClientRect().left, railRight: document.querySelector('#studioRail').getBoundingClientRect().right, backdrop: !document.querySelector('#studioMenuBackdrop').hidden }));
   assert.ok(docked.visible && docked.cls && !docked.backdrop, 'wide screens dock the chats menu: ' + JSON.stringify(docked));
-  assert.ok(Math.abs(docked.sceneLeft - docked.railRight) <= 1, 'the stage starts where the docked menu ends');
+  assert.ok(Math.abs(docked.chatLeft - docked.railRight) <= 1, 'the chat starts where the docked menu ends');
   await page.locator('#studioMenuToggle').click();
   assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the docked menu does not collapse');
   await page.reload({ waitUntil: 'load' });
   assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'a collapsed menu is remembered');
   await page.locator('#studioMenuToggle').click();
+  // Studio opens beside the chat and the chat keeps a readable column.
+  await page.locator('#studioToggle').click();
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.effect?.getTiming().iterations === Infinity));
+  const split = await page.evaluate(() => ({ chat: document.querySelector('#operator').getBoundingClientRect(), studio: document.querySelector('#gameRoom').getBoundingClientRect(), rail: document.querySelector('#studioRail').getBoundingClientRect() }));
+  assert.ok(Math.abs(split.chat.left - split.rail.right) <= 1 && Math.abs(split.chat.right - split.studio.left) <= 1, 'chat sits between the menu and Studio: ' + JSON.stringify(split));
+  assert.ok(split.chat.width >= 480, 'chat keeps a readable column beside Studio');
+  await page.screenshot({ path: resolve(OUTPUT, 'desktop-studio-open.png') });
+  await page.locator('#studioClose').click();
   await page.setViewportSize({ width: 390, height: 844 });
   report.interactions.dockedChatsMenu = 'passed';
 
   await page.reload({ waitUntil: 'load' });
-  await page.waitForFunction(() => {
-    const operator = document.querySelector('#operator');
-    return operator?.classList.contains('mobile-collapsed') && operator.getBoundingClientRect().height <= 70;
-  });
-  await page.locator('#studioChatToggle').click();
-  assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-expanded'), 'true', 'mobile chat did not expand');
-  assert.equal(await page.locator('#operator').evaluate(node => node.classList.contains('mobile-collapsed')), false);
+  await page.locator('#studioToggle').click();
+  assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'true', 'Studio did not open on the phone');
+  const phoneStudio = await page.locator('#gameRoom').boundingBox();
+  assert.ok(phoneStudio && phoneStudio.width >= 389 && phoneStudio.y <= 60, 'phone Studio is not a full screen: ' + JSON.stringify(phoneStudio));
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => {
-    const operator = document.querySelector('#operator');
-    return operator?.classList.contains('mobile-collapsed') && operator.getBoundingClientRect().height <= 70;
-  });
-  assert.equal(await page.locator('#studioChatToggle').getAttribute('aria-expanded'), 'false', 'Escape did not collapse mobile chat');
-  assert.equal(await page.locator('#operator').evaluate(node => node.classList.contains('mobile-collapsed')), true);
-  report.interactions.mobileChatDrawer = 'passed';
+  assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'false', 'Escape did not give the chat back');
+  report.interactions.phoneStudio = 'passed';
 
   assert.deepEqual(pageErrors, [], 'Studio raised uncaught browser errors');
   report.pageErrors = pageErrors;

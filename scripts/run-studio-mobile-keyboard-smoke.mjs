@@ -59,7 +59,7 @@ try {
   await page.evaluate(() => window.__keyboard(0, 0));
   await page.waitForTimeout(120);
   check('closing the keyboard puts the composer back at the bottom', await page.evaluate(() => !document.documentElement.classList.contains('keyboard-open') && document.querySelector('#operator').getBoundingClientRect().bottom > 800));
-  await page.locator('#studioChatToggle').tap();
+  // The chat is the phone's main screen: with the keyboard up it fills exactly the space above it.
   await page.evaluate(() => window.__keyboard(336, 0));
   await page.waitForTimeout(120);
   const open = await page.evaluate(() => { const op = document.querySelector('#operator').getBoundingClientRect(), input = document.querySelector('#commandInput').getBoundingClientRect(), send = document.querySelector('.send').getBoundingClientRect(); return { top: Math.round(op.top), bottom: Math.round(op.bottom), header: Math.round(document.querySelector('.studio-header').getBoundingClientRect().bottom), inputTop: Math.round(input.top), inputBottom: Math.round(input.bottom), sendBottom: Math.round(send.bottom) }; });

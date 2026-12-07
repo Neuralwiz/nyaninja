@@ -142,7 +142,7 @@ const send = async text => { await page.fill('#commandInput', text); await page.
 // 0. Empty state offers what NyaNinja can do; the composer is a real multi-line field.
 if (viewportWidth > 700) {
   const starters = await page.locator('.starter').count();
-  check('empty chat shows three starters', starters === 3, String(starters));
+  check('an empty chat offers four starters', starters === 4, String(starters));
   await page.fill('#commandInput', 'rad ett');
   await page.press('#commandInput', 'Shift+Enter');
   await page.type('#commandInput', 'rad två');

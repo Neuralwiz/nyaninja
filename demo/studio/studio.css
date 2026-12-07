@@ -112,7 +112,11 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --studio-header-base: 56px;
   --studio-header-height: calc(var(--studio-header-base) + var(--safe-top));
-  --operator-panel-width: clamp(360px, 31vw, 460px);
+  --studio-panel-width: clamp(380px, 34vw, 600px);
+  --chat-max: 760px;
+  /* The chat column sits between the menu and Studio; these move with what is open. */
+  --rail-offset: 0px;
+  --studio-offset: 0px;
   --studio-gutter: clamp(14px, 2vw, 24px);
   --studio-safe-bottom: env(safe-area-inset-bottom, 0px);
   --panel-pad: 20px;
@@ -198,7 +202,7 @@ svg { display: block; }
 }
 
 .studio-menu-toggle,
-.studio-chat-toggle {
+.studio-toggle {
   height: var(--control);
   display: inline-flex;
   align-items: center;
@@ -209,19 +213,26 @@ svg { display: block; }
   color: var(--text-2);
   transition: background var(--fast) var(--ease), color var(--fast) var(--ease);
 }
-.studio-menu-toggle:hover, .studio-chat-toggle:hover { background: var(--ink-3); color: var(--text-1); }
+.studio-menu-toggle:hover, .studio-toggle:hover { background: var(--ink-3); color: var(--text-1); }
 .studio-menu-toggle { width: var(--control); flex: 0 0 auto; flex-direction: column; gap: 5px; padding: 0; }
 .studio-menu-toggle span { width: 15px; height: 1.5px; border-radius: 2px; background: currentColor; transition: transform var(--fast) var(--ease); }
 .studio-menu-toggle span:last-child { width: 10px; margin-right: 5px; }
 .studio-menu-toggle[aria-expanded="true"] span:first-child { transform: translateY(3.25px) rotate(45deg); }
 .studio-menu-toggle[aria-expanded="true"] span:last-child { width: 15px; margin-right: 0; transform: translateY(-3.25px) rotate(-45deg); }
-.studio-chat-toggle {
-  display: none;
-  padding: 0 var(--space-3);
+.studio-toggle {
+  position: relative;
+  gap: 7px;
+  margin-left: auto;
+  padding: 0 12px 0 10px;
   font-size: var(--fs-sm);
   font-weight: 550;
-  box-shadow: 0 0 0 1px var(--line-2);
+  box-shadow: 0 0 0 1px var(--line-1);
 }
+.studio-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.studio-toggle[aria-expanded="true"] { background: var(--ink-3); color: var(--text-1); }
+/* Something new in Studio while it is closed (phones): a lantern dot on the button. */
+.studio-toggle[data-attention="true"]::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: pulse 1.4s var(--ease) infinite; }
+.studio-toggle ~ .credits { margin-left: 0; }
 
 .studio-header-state {
   margin-left: auto;
@@ -311,43 +322,52 @@ svg { display: block; }
 .credits-panel dd { margin: 0; color: var(--text-1); text-align: right; font-variant-numeric: tabular-nums; }
 .credits-note { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line-1); color: var(--text-4); font-size: var(--fs-xs); }
 
-/* 4. Stage & home ---------------------------------------------------------- */
-/* The stage owns everything left of the conversation: home, live build board or the running game. */
+/* 4. Studio panel & home ------------------------------------------------- */
+/* Studio is the panel to the right of the chat: the running game, the live build board or Förlopp.
+   Closed, it is gone and the chat takes the room. On phones it is a full screen over the chat. */
 .scene {
   position: absolute;
-  inset: var(--studio-header-height) var(--operator-panel-width) 0 0;
+  z-index: 14;
+  inset: var(--studio-header-height) 0 0 auto;
+  width: var(--studio-panel-width);
   min-width: 0;
-  display: grid;
+  display: none;
   place-items: center;
   overflow: hidden;
+  border-left: 1px solid var(--line-1);
   background:
-    radial-gradient(46% 40% at 50% 42%, rgba(244, 191, 79, .1), transparent 72%),
+    radial-gradient(60% 40% at 50% 38%, rgba(244, 191, 79, .07), transparent 72%),
     radial-gradient(120% 90% at 50% 0%, var(--ink-1) 0%, var(--ink-0) 64%);
-  transition: inset var(--slow) var(--ease);
 }
-/* The workbench: a faint dot grid that fades out toward the edges. */
-.scene::before {
-  content: "";
+.studio.studio-open .scene { display: grid; animation: studio-in var(--slow) var(--ease) both; }
+.studio-panel-head {
   position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background-image: radial-gradient(circle at 1px 1px, rgba(168, 186, 230, .16) 1px, transparent 1.5px);
-  background-size: 22px 22px;
-  -webkit-mask-image: radial-gradient(70% 62% at 50% 42%, #000 20%, transparent 78%);
-  mask-image: radial-gradient(70% 62% at 50% 42%, #000 20%, transparent 78%);
+  z-index: 2;
+  inset: 0 0 auto 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 8px 0 16px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-weight: 600;
 }
+.studio-panel-close { width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font-size: 20px; line-height: 1; }
+.studio-panel-close:hover { background: var(--ink-3); color: var(--text-1); }
+.studio-empty { position: relative; z-index: 1; max-width: 34ch; margin: 0; padding: 24px; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.6; text-align: center; }
+.studio-empty[hidden] { display: none; }
 
 .identity {
   position: relative;
-  z-index: 2;
   align-self: safe center;
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(92%, 640px);
-  padding: 28px 12px;
+  width: min(100%, 640px);
+  margin: auto;
+  padding: 24px 0;
   text-align: center;
-  transition: opacity var(--slow) var(--ease);
 }
 .ninja-emblem {
   width: clamp(76px, 7vw, 104px);
@@ -368,22 +388,6 @@ svg { display: block; }
   text-wrap: balance;
 }
 .home-sub { max-width: 46ch; margin-top: var(--space-3); color: var(--text-3); font-size: var(--fs-lg); line-height: 1.5; text-wrap: pretty; }
-.home-examples { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-6); }
-.home-example {
-  height: var(--control);
-  padding: 0 var(--space-4);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: rgba(17, 23, 34, .72);
-  box-shadow: 0 0 0 1px var(--line-2);
-  color: var(--text-2);
-  font-size: var(--fs-sm);
-  font-weight: 550;
-  backdrop-filter: blur(6px);
-  transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), color var(--fast) var(--ease);
-}
-.home-example:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); color: var(--text-1); }
-
 /* Saved games: the home shelf and "Mina spel". */
 .recent-games { width: min(720px, 96%); margin-top: 40px; }
 .recent-games[hidden] { display: none; }
@@ -454,7 +458,20 @@ svg { display: block; }
 
 /* Live build board: the stage shows the real production steps as they happen. */
 .scene.building .identity { display: none; }
-.scene:not(.building) .build-board { display: none; }
+.scene:not(.building) .build-board {
+  position: relative;
+  z-index: 3;
+  align-self: stretch;
+  width: 100%;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding: 56px 24px 28px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: rise .4s var(--ease) both;
+}
 .build-board {
   position: relative;
   z-index: 3;
@@ -534,7 +551,7 @@ svg { display: block; }
 .bb-files li:last-child { color: var(--text-1); }
 
 /* Förlopp: the open conversation's plan and what it used, where the home screen was. */
-.scene.has-progress .identity, .scene.building .progress-panel { display: none; }
+.scene.building .progress-panel, .scene:is(.building, .has-progress) .studio-empty { display: none; }
 .progress-panel {
   position: relative;
   z-index: 2;
@@ -543,7 +560,7 @@ svg { display: block; }
   gap: 28px;
   width: min(560px, 88%);
   max-height: 100%;
-  padding: clamp(28px, 7vh, 72px) 4px 40px;
+  padding: 64px 4px 40px;
   overflow-y: auto;
   animation: rise .3s var(--ease) both;
 }
@@ -557,22 +574,22 @@ svg { display: block; }
 .progress-used { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .progress-used li { padding: 5px 11px; border-radius: var(--radius-pill); box-shadow: 0 0 0 1px var(--line-2); color: var(--text-2); font-size: var(--fs-sm); }
 
-/* The conversation column. */
+/* The conversation: the main surface, between the menu and Studio, at a reading width. */
 .operator {
   position: absolute;
   z-index: 12;
   top: var(--studio-header-height);
-  right: 0;
+  right: var(--studio-offset);
   bottom: 0;
-  left: auto;
-  width: var(--operator-panel-width);
-  max-width: var(--operator-panel-width);
+  left: var(--rail-offset);
   min-width: 0;
   display: flex;
   flex-direction: column;
   padding: 0 0 max(16px, var(--studio-safe-bottom));
-  border-left: 1px solid var(--line-1);
-  background: var(--ink-1);
+  background: var(--ink-0);
+  transition: left var(--slow) var(--ease), right var(--slow) var(--ease);
+  /* Content keeps Claude's reading width however wide the column gets. */
+  --chat-gutter: max(var(--panel-pad), calc((100% - var(--chat-max)) / 2));
 }
 .prompt-shell {
   position: relative;
@@ -589,38 +606,48 @@ svg { display: block; }
   display: flex;
   align-items: center;
   min-height: 48px;
-  padding: 12px var(--panel-pad) 10px;
+  padding: 12px var(--chat-gutter) 10px;
   border-bottom: 1px solid var(--line-1);
 }
+.prompt-shell:not(:has(.chat-log.active)) .prompt-meta { display: none; }
 .prompt-title { min-width: 0; overflow: hidden; color: var(--text-1); font-size: var(--fs-md); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
 
 /* 5. Conversation ---------------------------------------------------------- */
 /* The empty state fills the column and rests its starters on the composer. */
 .operator-empty {
+  position: relative;
   flex: 1 1 auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-6) var(--panel-pad) var(--space-4);
+  padding: var(--space-6) var(--chat-gutter) var(--space-4);
+  overflow-y: auto;
 }
-.operator-empty strong { color: var(--text-1); font-size: var(--fs-lg); font-weight: 600; letter-spacing: -.01em; }
-.operator-empty > span { max-width: 38ch; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.55; }
-.starters { display: grid; gap: 2px; width: 100%; margin-top: var(--space-2); }
+/* The workbench dots belong to the empty chat: a quiet surface waiting for the first message. */
+.operator-empty::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(circle at 1px 1px, rgba(168, 186, 230, .14) 1px, transparent 1.5px);
+  background-size: 22px 22px;
+  -webkit-mask-image: radial-gradient(60% 55% at 50% 45%, #000 15%, transparent 75%);
+  mask-image: radial-gradient(60% 55% at 50% 45%, #000 15%, transparent 75%);
+}
+.starters { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-6); }
 .starter {
-  display: grid;
-  gap: 1px;
-  padding: 10px 12px;
+  height: var(--control);
+  padding: 0 var(--space-4);
   border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
+  border-radius: var(--radius-pill);
+  background: var(--ink-1);
+  box-shadow: 0 0 0 1px var(--line-2);
   color: var(--text-2);
-  text-align: left;
-  transition: background var(--fast) var(--ease);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), color var(--fast) var(--ease);
 }
-.starter b { color: var(--text-1); font-size: var(--fs-sm); font-weight: 600; }
-.starter span { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.45; }
-.starter:hover { background: var(--ink-2); }
+.starter:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); color: var(--text-1); }
 .prompt-shell:has(.chat-log.active) .operator-empty,
 .prompt-shell:has(.mission-library:not([hidden])) .operator-empty { display: none; }
 
@@ -632,7 +659,7 @@ svg { display: block; }
   max-width: 100%;
   max-height: none;
   width: 100%;
-  padding: 22px var(--panel-pad) 24px;
+  padding: 22px var(--chat-gutter) 24px;
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -1076,7 +1103,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .asset-pack-secondary:hover { box-shadow: 0 0 0 1px var(--accent-line); color: var(--text-1); }
 
 /* 8. Composer -------------------------------------------------------------- */
-.chat-attachment { display: none; align-items: center; gap: 10px; margin: 0 var(--panel-pad) 8px; padding: 7px 8px; border-radius: var(--radius-md); background: var(--ink-2); box-shadow: 0 0 0 1px var(--accent-line); }
+.chat-attachment { display: none; align-items: center; gap: 10px; margin: 0 var(--chat-gutter) 8px; padding: 7px 8px; border-radius: var(--radius-md); background: var(--ink-2); box-shadow: 0 0 0 1px var(--accent-line); }
 .chat-attachment.active { display: flex; }
 .chat-attachment img { width: 44px; height: 32px; border-radius: var(--radius-xs); object-fit: cover; }
 .chat-attachment span { flex: 1; min-width: 0; color: var(--text-2); font-size: var(--fs-xs); font-weight: 500; }
@@ -1091,7 +1118,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   min-width: 0;
   max-width: 100%;
   min-height: 56px;
-  margin: auto var(--panel-pad) 0;
+  margin: auto var(--chat-gutter) 0;
   padding: 7px 7px 7px var(--space-4);
   border-radius: var(--radius-xl);
   background: var(--ink-2);
@@ -1191,7 +1218,8 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 .studio-rail[hidden], .studio-menu-backdrop[hidden] { display: none !important; }
 .studio.rail-docked .studio-rail { box-shadow: none; animation: none; }
-.studio.rail-docked .scene { left: var(--rail-width); }
+.studio.rail-docked { --rail-offset: var(--rail-width); }
+.studio.studio-open { --studio-offset: var(--studio-panel-width); }
 .studio-rail svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .studio-rail button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .rail-top { display: flex; gap: 6px; }
@@ -1316,6 +1344,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   text-align: left;
 }
 .rail-action:hover, .rail-action[aria-expanded="true"] { background: var(--ink-2); color: var(--text-1); }
+a.rail-action { text-decoration: none; }
 .rail-action svg { color: var(--text-3); }
 .studio-menu-backdrop { position: absolute; z-index: 29; inset: var(--studio-header-height) 0 0; border: 0; background: rgba(3, 5, 9, .48); cursor: default; }
 
@@ -1325,7 +1354,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   display: flex;
   flex-direction: column;
   gap: 12px;
-  margin: 16px var(--panel-pad);
+  margin: 16px var(--chat-gutter);
   padding: 16px;
   overflow: hidden;
   border-radius: var(--radius-lg);
@@ -1491,6 +1520,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   66% { background: var(--accent-line); box-shadow: 6px 0 0 var(--accent-line), 12px 0 0 var(--accent); }
 }
 @keyframes caret { to { opacity: 0; } }
+@keyframes studio-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 @keyframes rail-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
 @keyframes emblem-arrive { from { opacity: 0; transform: translateY(10px) scale(.94); } to { opacity: 1; transform: none; } }
 
@@ -1501,16 +1531,13 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   .message-edit { opacity: .7; }
   .code-copy { opacity: .8; }
 }
+/* While Studio shows Förlopp, the plan is not repeated inside the chat. */
 @media (min-width: 701px) {
-  .turn-panel .turn-plan, .turn-panel .turn-plan-next { display: none; }
+  .studio.studio-open .turn-panel :is(.turn-plan, .turn-plan-next) { display: none; }
 }
-/* Desktop: the stage already asks the question; the panel only offers starters. */
-@media (min-width: 701px) {
-  .operator-empty strong { display: none; }
-}
-/* Tablet: keep a real stage, compact the conversation column. */
+/* Tablet: Studio gets less room so the chat keeps a readable column. */
 @media (min-width: 701px) and (max-width: 920px) {
-  :root { --operator-panel-width: clamp(300px, 40vw, 340px); --panel-pad: 14px; }
+  :root { --studio-panel-width: clamp(300px, 42vw, 360px); --panel-pad: 16px; }
   .studio-brand-context, .studio-brand-divider { display: none; }
   .recent-games-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .recent-games-list .game-card:nth-child(n+3) { display: none; }
@@ -1520,26 +1547,26 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   .ninja-emblem { width: clamp(52px, 10vh, 72px); }
   .identity { padding-block: 12px; }
   .home-prompt-title { margin-top: var(--space-4); font-size: clamp(26px, 5vh, 34px); }
-  .home-examples { margin-top: var(--space-4); }
+  .starters { margin-top: var(--space-4); }
   .recent-games { margin-top: var(--space-6); }
   .turn-panel { max-height: min(34dvh, 240px); }
 }
 @media (min-width: 701px) and (max-height: 560px) and (orientation: landscape) {
-  :root { --operator-panel-width: clamp(270px, 34vw, 300px); --studio-header-base: 50px; --panel-pad: 12px; }
+  :root { --studio-panel-width: clamp(270px, 36vw, 320px); --studio-header-base: 50px; --panel-pad: 12px; }
   .ninja-emblem { width: clamp(44px, 12vh, 60px); }
-  .home-sub, .home-examples, .recent-games { display: none; }
+  .home-sub, .recent-games { display: none; }
   .prompt-row { min-height: 50px; padding-block: 5px; }
   .chat-log { padding-block: 12px 14px; }
 }
 
-/* Phone: the stage is full-bleed and the conversation is a bottom sheet. */
+/* Phone: the chat is the screen; Studio opens over it as a full screen. */
 @media (max-width: 700px) {
-  :root { --studio-header-base: 56px; --studio-gutter: 12px; --panel-pad: 14px; --fs-display: 30px; }
+  :root { --studio-header-base: 56px; --studio-gutter: 12px; --panel-pad: 16px; --fs-display: 30px; --rail-offset: 0px; --studio-offset: 0px; }
   .studio-header { gap: 6px; }
   .studio-brand-name { font-size: var(--fs-md); }
   .studio-brand-context, .studio-brand-divider { display: none; }
-  .studio-chat-toggle { display: inline-flex; margin-left: auto; }
-  .studio-chat-toggle ~ .credits { margin-left: 0; }
+  .studio-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
+  .studio-toggle { width: var(--control-touch); padding: 0; }
   /* Phones: the balance chip drops its label and the state pill shrinks to its dot; the words stay for screen readers. */
   .credits-label { display: none; }
   .credits-chip { padding: 0 10px; }
@@ -1549,52 +1576,26 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   .studio-header-state span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
   .studio-rail { width: min(320px, 88vw); }
 
-  .scene { inset: var(--studio-header-height) 0 0 0; padding-bottom: 80px; }
+  .scene { inset: var(--studio-header-height) 0 0 0; width: auto; border-left: 0; }
+  .operator { bottom: var(--kb); padding-bottom: max(10px, var(--studio-safe-bottom)); }
   .ninja-emblem { width: clamp(56px, 16vw, 72px); }
   .home-sub { font-size: var(--fs-md); }
-  .home-examples { margin-top: var(--space-5); }
+  .starters { margin-top: var(--space-5); }
   .recent-games { margin-top: var(--space-6); }
   .recent-games-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .recent-games-list .game-card:nth-child(n+3) { display: none; }
   .game-card-play { opacity: 1; transform: none; }
 
-  .operator {
-    top: auto;
-    left: 10px;
-    right: 10px;
-    bottom: calc(max(10px, var(--studio-safe-bottom)) + var(--kb));
-    width: auto;
-    max-width: none;
-    height: min(76dvh, 680px, calc(var(--vvh) - var(--studio-header-height) - 20px));
-    padding: 0 0 10px;
-    overflow: hidden;
-    border: 0;
-    border-radius: var(--radius-xl);
-    background: var(--ink-1);
-    box-shadow: var(--shadow-pop);
-    transition: height var(--slow) var(--ease);
-  }
-  .operator::before { content: ""; position: absolute; top: 8px; left: 50%; width: 36px; height: 4px; border-radius: 4px; background: var(--line-3); transform: translateX(-50%); }
-  .prompt-meta { padding-top: 20px; }
-  .operator-empty { min-height: 0; overflow-y: auto; }
-  .operator.mobile-collapsed { height: 62px; padding: 0; }
-  .operator.mobile-collapsed::before { display: none; }
-  .operator.mobile-collapsed .prompt-shell { flex: 0 0 auto; justify-content: center; height: 100%; }
-  .operator.mobile-collapsed :is(.prompt-meta, .operator-empty, .chat-log, .mission-library, .chat-attachment) { display: none !important; }
-  .operator.mobile-collapsed .prompt-row { min-height: 62px; margin: 0; padding: 8px 8px 8px 16px; border-radius: var(--radius-xl); background: transparent; box-shadow: none; }
-  .studio:has(.operator:not(.mobile-collapsed)) .identity { opacity: 0; pointer-events: none; }
-
   .chat-message.user { max-width: 90%; }
   .turn-panel { max-height: 36dvh; }
-  .build-board { width: 100%; max-height: 100%; gap: 16px; padding: 20px 16px; border-radius: var(--radius-lg); }
+  .build-board { gap: 16px; padding: 56px 16px 20px; }
   .bb-assets { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
   .asset-pack-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .asset-pack-item.full { grid-column: span 3; }
   .preview-state { left: auto; right: 12px; max-width: calc(100% - 150px); transform: none; }
 
-  .keyboard-open .operator { bottom: calc(var(--kb) + 8px); transition: none; }
-  .keyboard-open .scene { padding-bottom: calc(80px + var(--kb)); }
-  /* While typing, the composer wins the space: starters step aside and the log scrolls. */
+  .keyboard-open .operator { top: max(var(--studio-header-height), var(--vvtop, 0px)); transition: none; }
+  /* While typing, the composer wins the space: the hero steps aside and the log scrolls. */
   .keyboard-open .operator-empty { display: none; }
 }
 @media (max-width: 420px) {
@@ -1603,17 +1604,17 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 @media (max-width: 360px) {
   .studio-brand-name { display: none; }
-  .home-example { padding: 0 12px; font-size: var(--fs-xs); }
+  .starter { padding: 0 12px; font-size: var(--fs-xs); }
 }
 @media (max-width: 700px) and (max-height: 620px) {
-  .home-sub, .home-examples { display: none; }
+  .home-sub { display: none; }
 }
 /* Phones and touch: 16 px fields so iOS never zooms, and every control a thumb hits is 44 px. */
 @media (max-width: 700px), (pointer: coarse) {
   body :is(#commandInput, input, textarea, select) { font-size: 16px; }
-  .home-example { height: var(--control-touch); }
+  .starter { height: var(--control-touch); }
   .studio-menu-toggle { width: var(--control-touch); height: var(--control-touch); }
-  .studio-chat-toggle { min-height: var(--control-touch); }
+  .studio-toggle { min-height: var(--control-touch); }
   .rail-new, .rail-action, .rail-chat-open, .rail-project-head { min-height: var(--control-touch); }
   .rail-search input { height: var(--control-touch); }
   .memory-form select, .memory-save { height: var(--control-touch); }
