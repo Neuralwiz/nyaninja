@@ -285,7 +285,7 @@ async function main() {
     if (!candidateRelativePath || candidateRelativePath === '..' || candidateRelativePath.startsWith('../') || candidateRelativePath.startsWith('..\\')) {
       throw new Error('BROWSER_GAME_CANDIDATE_PATH_OUTSIDE_REPOSITORY');
     }
-    candidateInputPath = candidateRelativePath.split('\\\\').join('/');
+    candidateInputPath = candidateRelativePath.split(String.fromCharCode(92)).join('/');
     const candidateBytes = await readFile(candidatePath);
     candidateInputSha256 = sha(candidateBytes);
     const expectedCandidateSha256 = process.env.NYANINJA_BROWSER_GAME_CANDIDATE_SHA256;
