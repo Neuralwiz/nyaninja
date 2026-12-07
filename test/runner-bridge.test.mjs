@@ -287,6 +287,6 @@ test('runner lifecycle is reconciled into the canonical Mission event stream', a
   assert.deepEqual(events.slice(1).map(event => event.payload.state),
     ['queued', 'running', 'running', 'result_submitted', 'verifying', 'completed']);
   assert.ok(events.slice(1).every(event => event.type === 'mission.runner_activity'));
-  assert.equal(events.at(-1).payload.receiptDigest, digest(JSON.stringify(events.at(-1).payload.receiptDigest)) === events.at(-1).payload.receiptDigest ? events.at(-1).payload.receiptDigest : events.at(-1).payload.receiptDigest);
+  assert.match(events.at(-1).payload.receiptDigest, /^[a-f0-9]{64}$/);
   assert.equal((await runner.listMissionOutbox({ missionId: 'mission-1', pendingOnly: true })).length, 0);
 });
