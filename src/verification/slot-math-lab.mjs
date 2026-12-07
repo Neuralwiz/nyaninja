@@ -234,3 +234,51 @@ export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
       : { declaredRtp: descriptor.game.theoreticalRtp, observedDifference: observedRtp - descriptor.game.theoreticalRtp }
   });
 }
+
+
+/**
+ * Convert a completed simulation report into portable repair evidence.
+ * The caller supplies the built artifact/evaluator/workspace identity when available;
+ * source and plan identity always come from the report itself.
+ */
+export function createRepairEvidenceFromSimulationReport({
+  report, artifactDigest = null, evaluatorDigest = null, workspaceRevision = null
+} = {}) {
+  if (!isRecord(report) || report.schema !== SLOT_SIMULATION_REPORT_SCHEMA ||
+      !isRecord(report.source) || !COMMIT.test(report.source.commit ?? '') ||
+      !/^[a-f0-9]{64}$/i.test(report.source.digest ?? '') ||
+      !isRecord(report.plan) || !/^[a-f0-9]{64}$/i.test(report.plan.digest ?? '') ||
+      !isRecord(report.findings) || !Array.isArray(report.findings.issues)) {
+    fail('SLOT_MATH_REPORT_EVIDENCE_INVALID');
+  }
+  if (artifactDigest !== null && !/^[a-f0-9]{64}$/i.test(artifactDigest)) fail('SLOT_MATH_ARTIFACT_DIGEST_INVALID');
+  if (evaluatorDigest !== null && !/^[a-f0-9]{64}$/i.test(evaluatorDigest)) fail('SLOT_MATH_EVALUATOR_DIGEST_INVALID');
+  if (workspaceRevision !== null && (!integer(workspaceRevision) || workspaceRevision < 0)) {
+    fail('SLOT_MATH_WORKSPACE_REVISION_INVALID');
+  }
+  const identity = Object.freeze({
+    artifactDigest: artifactDigest?.toLowerCase() ?? null,
+    sourceDigest: report.source.digest.toLowerCase(),
+    evaluatorDigest: evaluatorDigest?.toLowerCase() ?? null,
+    planDigest: report.plan.digest.toLowerCase(),
+    sourceCommitSha: report.source.commit.toLowerCase(),
+    workspaceRevision
+  });
+  const issues = report.findings.issues;
+  const findings = issues.length ? issues : [{ code: 'SIMULATION_FINDINGS_CLEAR', detail: 'No simulation findings were reported.' }];
+  const observations = findings.map(issue => Object.freeze({
+    source: 'math_lab',
+    kind: 'simulation_finding',
+    status: issues.length ? 'failed' : 'passed',
+    code: cleanEvidenceToken(issue?.code) ?? 'SIMULATION_FINDING_UNSPECIFIED',
+    summary: typeof issue?.detail === 'string' ? issue.detail.slice(0, 240) : null,
+    ...identity
+  }));
+  return Object.freeze({ identity, observations: Object.freeze(observations) });
+}
+
+function cleanEvidenceToken(value) {
+  return typeof value === 'string'
+    ? value.trim().toLowerCase().replace(/[^a-z0-9_.:/-]+/g, '_').slice(0, 160) || null
+    : null;
+}
