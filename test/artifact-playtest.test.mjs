@@ -56,6 +56,47 @@ test('a game without the contract stops after boot instead of burning the browse
   assert.ok(ledger.claims.slice(1).every(row => row.status === 'not_implemented'));
 });
 
+test('project-authored probes override legacy scenarios only after strict validation', async () => {
+  const { claims } = { claims: [{ id: 'movement', label: 'movement', scenario: 'move' }] };
+  const calls = [];
+  const executeBrowser = async code => {
+    calls.push(code);
+    if (calls.length === 1) return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      testPlan: { move: [{ op: 'key', key: 'KeyC', ms: 120 }, { op: 'snap', label: 'project-step' }] },
+      snaps: [{ label: 'loaded', state: { seed: 1 } }], shots: [], page: { pageErrors: [] }
+    } };
+    const id = /scenario: "([a-z-]+)"/.exec(code)[1];
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: id, contract: true,
+      snaps: [{ label: 'project-step', state: { player: { x: 1, y: 1 } } }], shots: [], page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims });
+  assert.match(calls[1], /KeyC/);
+  assert.equal(result.run.projectPlanStatus, 'accepted');
+  assert.match(result.run.projectPlanDigest, /^[a-f0-9]{64}$/);
+});
+
+test('project-authored probes reject unbounded or executable operations', async () => {
+  for (const testPlan of [
+    { move: [{ op: 'eval', code: 'window.x=1' }] },
+    { move: [{ op: 'key', key: 'F12', ms: 100 }] },
+    { move: [{ op: 'wait', ms: 60000 }] },
+    { move: [{ op: 'repeat', times: 999, body: [{ op: 'key', key: 'KeyD' }] }] }
+  ]) {
+    let calls = 0;
+    const executeBrowser = async code => {
+      calls++;
+      if (calls === 1) return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+        testPlan, snaps: [{ label: 'loaded', state: {} }], shots: [], page: { pageErrors: [] } } };
+      return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'move', contract: true,
+        snaps: [{ label: 'fallback', state: { player: { x: 1, y: 1 } } }], shots: [], page: { pageErrors: [] } } };
+    };
+    const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims: [{ id: 'movement', label: 'movement', scenario: 'move' }] });
+    assert.equal(result.run.projectPlanStatus, 'rejected');
+    assert.match(calls[1], /KeyD/);
+  }
+});
+
 test('the readability scenario measures in the page and switches to phone size through CDP, then back', () => {
   const code = buildPlaytestScenarioCode(URL_, 'readability', PLAYTEST_SCENARIOS.readability);
   assert.doesNotThrow(() => new Function('return ' + code));
