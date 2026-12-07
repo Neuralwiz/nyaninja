@@ -388,6 +388,9 @@ test('Runner settlement recovery quarantines unresolved runner outcomes', async 
     claimId: 'claim_0123456789abcdef'
   } });
   await runner.claimNext({ runnerId: 'runner-a' });
-  const recovery = await runner.listMissionTaskSettlements();
-  assert.equal(recovery.length, 0);
+  const expired = await runner.reconcileExpiredLeases();
+  assert.equal(expired.needsReconciliation, 1);
+  const [recovery] = await runner.listMissionTaskSettlements();
+  assert.equal(recovery.state, 'needs_reconciliation');
+  assert.equal(recovery.verification, null);
 });
