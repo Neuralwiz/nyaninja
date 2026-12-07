@@ -147,15 +147,21 @@ test("Studio keeps the game canvas visible beside a dedicated Operator workspace
   assert.equal(decl(".studio-chat-toggle", "display", "(max-width: 700px)"), "inline-flex");
 });
 
-test("Each assistant turn has one live status line with its real steps folded underneath", () => {
+test("Each assistant turn reads like a conversation: text, then quiet step groups that fold into one-line summaries", () => {
   assert.match(html, /function createTurn\(item,\{live=true\}=\{\}\)/);
   assert.match(html, /function turnEvent\(item,payload,\{replay=false\}=\{\}\)/);
+  assert.match(html, /function newTurnGroup\(turn/);
+  assert.match(html, /function freezeNarration\(turn\)/);
+  assert.match(html, /function groupSummary\(work\)/);
+  assert.match(html, /if\(!replay\)freezeNarration\(turn\)/, "a replayed history never reorders the saved answer");
   assert.match(html, /summary\.setAttribute\("aria-live","off"\)/);
   assert.match(html, /while\(turn\.steps\.children\.length>80\)/);
   assert.match(html, /for\(const item of activity\)turnEvent\(lastAssistant,item,\{replay:true\}\)/);
   assert.doesNotMatch(html, /class="message-status"|"agent-activity"|ARBETSFÖRLOPP/);
-  assert.ok(cssDeclarations.some(rule => rule.selector === '.turn-work[data-state="working"] .turn-dot::after' && /spin/.test(rule.props.get("animation") ?? "")), "a working turn shows a spinner");
+  assert.ok(cssDeclarations.some(rule => rule.selector === '.turn-work[data-state="working"] .turn-dot' && /dots/.test(rule.props.get("animation") ?? "")), "a working group shows the three breathing dots");
+  assert.ok(!cssDeclarations.some(rule => !rule.media && rule.selector === ".turn-work" && (rule.props.has("background") || rule.props.has("box-shadow"))), "a step group is not a boxed card");
   assert.equal(decl('.turn-work[data-signal="stale"] .turn-meta', "color"), "var(--warn)");
+  assert.match(html, /id="progressPanel"/, "the plan and what was used live in Förlopp on the stage");
 });
 
 test("Chat stays screenshot-capable without a dedicated screenshot button", () => {

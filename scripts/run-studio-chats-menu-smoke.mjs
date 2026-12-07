@@ -26,7 +26,11 @@ const journal = () => ({
   [projectB]: [{ missionId: 'm-platform', goal: 'Plattformare med två banor', updatedAt: iso(120), state: 'executing' }]
 });
 let missions = journal();
-const deletes = [], chats = [];
+const deletes = [], chats = [], memoryCalls = [];
+let memory = [
+  { id: 'mem_aaaaaaaaaaaa', kind: 'style', text: 'Mörk lyktnatt med guldaccenter', by: 'owner', pinned: true, status: 'active', updatedAt: iso(10) },
+  { id: 'mem_bbbbbbbbbbbb', kind: 'lesson', text: 'Mobilknappar under 44 px missades i speltestet', by: 'agent', pinned: false, status: 'active', updatedAt: iso(5) }
+];
 
 const server = createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
@@ -70,6 +74,19 @@ const server = createServer(async (req, res) => {
     if (!mission) return json(404, { ok: false });
     return json(200, { ok: true, mission: { missionId: id, state: 'executing' }, activity: [], pendingRun: null, messages: [
       { role: 'user', content: mission.goal }, { role: 'assistant', content: 'Svar i ' + id + '.', status: 'completed' }] });
+  }
+  const memoryMatch = /^\/v1\/projects\/[^/]+\/memory(?:\/(mem_[a-z0-9]{12}))?(\/pin)?$/.exec(path);
+  if (memoryMatch) {
+    memoryCalls.push(req.method + ' ' + path.split('/memory')[1]);
+    if (req.method === 'GET') return json(200, { ok: true, records: memory });
+    if (req.method === 'POST' && !memoryMatch[1]) {
+      const input = JSON.parse(body || '{}');
+      if (/token:/i.test(input.text)) return json(400, { ok: false, error: 'PROJECT_MEMORY_SECRET_REFUSED' });
+      const record = { id: 'mem_cccccccccccc', kind: input.kind, text: input.text, by: 'owner', pinned: false, status: 'active', updatedAt: new Date().toISOString() };
+      memory = [record, ...memory];
+      return json(201, { ok: true, created: true, record });
+    }
+    if (req.method === 'DELETE') { memory = memory.filter(item => item.id !== memoryMatch[1]); return json(200, { ok: true, forgotten: true }); }
   }
   if (path.endsWith('/games')) return json(200, { ok: true, games: [] });
   return json(404, { ok: false });
@@ -161,6 +178,31 @@ const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => item
   await page.waitForFunction(projectB => localStorage.getItem('nyaninja.project.v1') === projectB, projectB);
   await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Svar i m-platform.'));
   check('opening it switches project and continues that conversation', (await page.textContent('#projectTitle')) === 'Hoppa högt');
+  // Projektminne: what NyaNinja remembers, the owner's to read, add to and forget.
+  await page.click('#memoryToggle');
+  await page.waitForSelector('#memoryList .memory-item');
+  const groups = await page.$$eval('#memoryList .memory-group', items => items.map(group => group.querySelector('h3').textContent + ':' + group.querySelectorAll('.memory-item').length));
+  check('memory is grouped by kind', groups.join() === 'Stil:1,Lärdom:1', groups.join());
+  check('the owner\'s own records are marked as theirs', (await page.textContent('#memoryList .memory-item[data-by="owner"] .memory-meta')).startsWith('Du'));
+  await page.fill('#memoryText', 'token: abc123456789');
+  await page.click('#memoryForm .memory-save');
+  await page.waitForFunction(() => /hemlighet/.test(document.querySelector('#memoryStatus').textContent));
+  check('a secret is refused with a plain reason', true);
+  await page.fill('#memoryText', 'Svara alltid kort och på svenska');
+  await page.selectOption('#memoryKind', 'preference');
+  await page.click('#memoryForm .memory-save');
+  await page.waitForFunction(() => [...document.querySelectorAll('#memoryList .memory-item p')].some(p => p.textContent === 'Svara alltid kort och på svenska'));
+  check('adding a memory saves it as the owner\'s preference', memoryCalls.includes('POST '), memoryCalls.join());
+  await page.screenshot({ path: resolve(OUTPUT, 'desktop-memory.png') });
+  const lesson = '#memoryList .memory-item[data-by="agent"]';
+  await page.hover(lesson);
+  await page.click(lesson + ' .memory-forget');
+  check('forgetting asks once', (await page.textContent(lesson + ' .memory-forget')) === 'Glöm för alltid?');
+  await page.click(lesson + ' .memory-forget');
+  await page.waitForFunction(() => !document.querySelector('#memoryList .memory-item[data-by="agent"]'));
+  check('Glöm deletes the record on the server', memoryCalls.includes('DELETE /mem_bbbbbbbbbbbb'), memoryCalls.join());
+  await page.keyboard.press('Escape');
+  check('Escape closes the memory panel', await page.locator('#memoryPanel').evaluate(node => node.hidden));
   check('no page errors (desktop)', errors.length === 0, errors.join(' | '));
   await context.close();
 }

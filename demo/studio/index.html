@@ -44,6 +44,17 @@
       <div class="recent-games-list" id="recentGamesList"></div>
     </section>
   </div>
+  <aside class="progress-panel" id="progressPanel" hidden aria-label="Förlopp för den öppna chatten">
+    <section id="progressPlanSection" hidden>
+      <h2 class="progress-title">Förlopp</h2>
+      <ol class="turn-plan progress-steps" id="progressSteps"></ol>
+      <p class="progress-next" id="progressNext" hidden></p>
+    </section>
+    <section id="progressUsedSection" hidden>
+      <h2 class="progress-title">Använt i chatten</h2>
+      <ul class="progress-used" id="progressUsed"></ul>
+    </section>
+  </aside>
 </section>
 
 <header class="studio-header" id="studioHeader">
@@ -77,7 +88,8 @@
   </div>
   <div class="rail-foot">
     <button type="button" class="rail-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg><span>Mina spel</span></button>
-    <button type="button" class="rail-action" id="newProjectButton"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg><span>Nytt projekt</span></button>
+    <button type="button" class="rail-action" id="memoryToggle" aria-expanded="false" aria-controls="memoryPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5c-3.6 0-6.5 2.6-6.5 6 0 1.8.8 3.3 2.1 4.4V19h8.8v-4.1c1.3-1.1 2.1-2.6 2.1-4.4 0-3.4-2.9-6-6.5-6Z"/><path d="M9.5 19v1.5h5V19M12 8v4.5M9.8 10.2h4.4"/></svg><span>Projektminne</span></button>
+  <button type="button" class="rail-action" id="newProjectButton"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg><span>Nytt projekt</span></button>
   </div>
 </nav>
 
@@ -89,6 +101,21 @@
       <div class="mission-library-heading"><div><strong>Mina spel</strong><span>Varje spel NyaNinja bygger och speltestar sparas här.</span></div><button type="button" class="mission-library-close" id="gameLibraryClose" aria-label="Stäng spelbiblioteket">×</button></div>
       <p class="mission-library-status" id="gameLibraryStatus" role="status">Letar efter sparade spel…</p>
       <div class="mission-library-list" id="gameLibraryList"></div>
+    </section>
+
+    <section class="mission-library memory-panel" id="memoryPanel" hidden aria-label="Projektminne">
+      <div class="mission-library-heading"><div><strong>Projektminne</strong><span>Det NyaNinja minns om projektet i varje ny chatt. Det du säger väger tyngst och kan bara ändras av dig.</span></div><button type="button" class="mission-library-close" id="memoryClose" aria-label="Stäng projektminnet">×</button></div>
+      <form class="memory-form" id="memoryForm">
+        <label class="sr-only" for="memoryText">Något NyaNinja ska komma ihåg</label>
+        <textarea id="memoryText" rows="2" maxlength="400" placeholder="Kom ihåg att…"></textarea>
+        <div class="memory-form-row">
+          <label class="sr-only" for="memoryKind">Typ</label>
+          <select id="memoryKind"><option value="preference">Önskemål</option><option value="decision">Beslut</option><option value="style">Stil</option><option value="constraint">Begränsning</option><option value="fact">Fakta</option><option value="open_issue">Öppen fråga</option><option value="lesson">Lärdom</option></select>
+          <button type="submit" class="memory-save">Spara</button>
+        </div>
+      </form>
+      <p class="mission-library-status" id="memoryStatus" role="status"></p>
+      <div class="mission-library-list memory-list" id="memoryList"></div>
     </section>
 
     <div class="operator-empty">

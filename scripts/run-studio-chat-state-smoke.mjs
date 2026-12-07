@@ -167,29 +167,32 @@ const mid = await page.evaluate(() => {
     mode: document.querySelector('#commandForm').dataset.mode, send: document.querySelector('.send').textContent.trim() };
 });
 check('live line names the page being read', mid.label === 'Läser sv.wikipedia.org/wiki/Mount_Everest', mid.label);
-check('one status line per turn, plan progress in its meta', mid.statusLines === 1 && /plan 1\/3/.test(mid.meta), mid.meta);
+check('one live step group while working, elapsed time beside it', mid.statusLines === 1 && /^\d+ s$/.test(mid.meta), mid.meta);
 check('header pill says one short thing', /^Arbetar · \d+:\d\d$/.test(mid.header.trim()), mid.header);
 check('plumbing never reaches the chat', !/journal|Projektminne|Grok analyserar|agentkörning|Agentresultat/i.test(mid.text), mid.text.match(/journal|Projektminne|Grok analyserar|agentkörning/i)?.[0]);
 check('steps are the real actions', mid.steps.join(' | ') === 'done:Söker: mount everest höjd | working:Läser sv.wikipedia.org/wiki/Mount_Everest', mid.steps.join(' | '));
 check('interim text is shown as a draft', mid.draft);
 check('the draft renders Markdown live and hides the suggestion line', /<strong>Wikipedia<\/strong>/.test(mid.draftHtml) && !/förslag|Läck/.test(mid.draftHtml), mid.draftHtml.slice(0, 160));
 check('the send button is the stop button while working', mid.mode === 'stop' && mid.send === 'Stoppa', mid.mode + ' / ' + mid.send);
-await page.locator('.turn-work > summary').click();
 await page.screenshot({ path: resolve(OUTPUT, 'research-live.png') });
-await page.locator('.turn-work > summary').click();
 releaseResearch();
-await page.waitForFunction(() => document.querySelector('.chat-message.assistant .turn-work')?.dataset.state === 'success', null, { timeout: 10000 });
+await page.waitForFunction(() => document.querySelector('.chat-message.assistant .turn-work:last-of-type')?.dataset.state === 'success', null, { timeout: 10000 });
 const done = await page.evaluate(() => {
-  const item = document.querySelector('.chat-message.assistant'), turn = item.querySelector('.turn-work');
-  return { label: turn.querySelector('.turn-label').textContent, meta: turn.querySelector('.turn-meta').textContent, steps: turn.querySelectorAll('.turn-step').length,
-    open: turn.querySelectorAll('.turn-step[data-state="working"]').length, footer: item.querySelector('.turn-footer')?.innerText || '',
+  const item = document.querySelector('.chat-message.assistant'), groups = [...item.querySelectorAll('.turn-work')];
+  return { summaries: groups.map(group => group.querySelector('.turn-label').textContent), meta: groups.at(-1).querySelector('.turn-meta').textContent, steps: item.querySelectorAll('.turn-step').length,
+    open: item.querySelectorAll('.turn-step[data-state="working"]').length, closed: groups.every(group => !group.open),
+    order: [...item.children].map(node => node.classList.contains('turn-work') ? 'steps' : node.classList.contains('turn-narration') ? 'text:' + node.textContent : node.classList.contains('message-body') ? 'answer' : '').filter(Boolean).join(' > '),
+    progress: { visible: !document.querySelector('#progressPanel').hidden, plan: [...document.querySelectorAll('#progressSteps li')].map(li => li.dataset.status).join(','), used: [...document.querySelectorAll('#progressUsed li')].map(li => li.textContent).join(',') }, footer: item.querySelector('.turn-footer')?.innerText || '',
     receipts: [...item.querySelectorAll('.chat-receipt')].map(chip => chip.textContent), header: document.querySelector('#headerOperatorState').textContent,
     draft: item.querySelector('.message-body').classList.contains('is-draft'), strong: item.querySelector('.message-body strong')?.textContent,
     suggestions: [...item.querySelectorAll('.suggestion')].map(button => button.textContent), actions: [...item.querySelectorAll('.turn-action')].map(button => button.getAttribute('aria-label')),
     mode: document.querySelector('#commandForm').dataset.mode };
 });
-check('finished line is quiet and honest', done.label === 'Klart' && /plan 3\/3/.test(done.meta) && done.open === 0, done.label + ' · ' + done.meta);
+check('what NyaNinja wrote while working stays in the turn, between its step groups', done.order === 'steps > text:Jag läser Wikipedia först. > steps > answer', done.order);
+check('finished groups fold into plain summaries', done.summaries.join(' | ') === 'Sökte efter mount everest höjd, läste sv.wikipedia.org/wiki/Mount_Everest | Läste britannica.com/place/Mount-Everest' && done.closed && done.open === 0, done.summaries.join(' | '));
+check('…with the time it took', /^\d+ s$/.test(done.meta), done.meta);
 check('three real steps, nothing else', done.steps === 3, String(done.steps));
+check('Förlopp on the stage shows the finished plan and what was used', done.progress.visible && done.progress.plan === 'done,done,done' && done.progress.used === 'Webbsökning,Webbsidor', JSON.stringify(done.progress));
 check('footer shows sources and the source check only', /2 lästa källor/.test(done.footer) && done.receipts.length === 1 && /Källgranskat · 1 av 1 uppgifter styrkta/.test(done.receipts[0]), done.footer.replace(/\n/g, ' / '));
 check('answer rendered, not a draft', !done.draft && done.strong === '8 849 meter');
 check('header returns to a single word', done.header.trim() === 'Klart', done.header);
@@ -272,7 +275,7 @@ const restored = await page.evaluate(() => {
     steps: [...turn.querySelectorAll('.turn-step')].map(li => li.dataset.state + ':' + li.querySelector('.turn-step-label').textContent),
     text: document.querySelector('#chatLog').innerText, header: document.querySelector('#headerOperatorState').textContent };
 });
-check('restored turn is one quiet line', restored.label === 'Klart' && restored.meta === '1 steg' && restored.state === 'success', restored.label + ' · ' + restored.meta);
+check('restored turn is one quiet summary line', restored.label === 'Läste news.ycombinator.com' && restored.meta === '' && restored.state === 'success', restored.label + ' · ' + restored.meta);
 check('restored steps keep their subject', restored.steps.join(' | ') === 'done:Läser news.ycombinator.com', restored.steps.join(' | '));
 check('restored chat has no plumbing', !/Projektminne|Grok|Agenten har/.test(restored.text));
 check('header is ready after reload', restored.header.trim() === 'Redo', restored.header);

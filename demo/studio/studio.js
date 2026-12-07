@@ -176,14 +176,23 @@ function appendDraft(body,value){
  let next=String(value??"");const prior=body._raw||"";
  if(prior&&/[.!?]$/.test(prior)&&/^[A-ZÅÄÖ]/.test(next))next=" "+next;
  body._raw=prior+next;body.classList.add("is-draft");
+ if(!Number.isFinite(body._shown))body._shown=0;
  if(body._frame)return;
- body._frame=requestAnimationFrame(()=>{
+ // Text is revealed at a reading pace that speeds up when the model runs ahead, so it flows instead of jumping.
+ const tick=()=>{
   body._frame=0;if(!body.classList.contains("is-draft"))return;
-  renderChatMarkdown(body,body._raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));followChat();
- });
+  const raw=body._raw||"",backlog=raw.length-body._shown;
+  if(backlog<=0)return;
+  body._shown=Math.min(raw.length,body._shown+Math.max(3,Math.ceil(backlog/10)));
+  let shown=raw.slice(0,body._shown);
+  if(body._shown<raw.length){const cut=shown.search(/\S*$/);if(cut>0)shown=shown.slice(0,cut);}
+  renderChatMarkdown(body,shown.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));followChat();
+  if(body._shown<raw.length)body._frame=requestAnimationFrame(tick);
+ };
+ body._frame=requestAnimationFrame(tick);
 }
 /** Plain text for the body (notices, failures): never a stale draft or Markdown. */
-function setPlainBody(body,text){body._raw="";body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
+function setPlainBody(body,text){body._raw="";body._shown=0;body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
 // Safe Markdown: built only from DOM nodes and textContent, never innerHTML. Links are limited to http(s).
 function safeChatHref(raw){
  const text=String(raw||"").trim();
@@ -272,11 +281,12 @@ function renderChatMarkdown(container,text){
 }
 function chatBodyText(body){return typeof body?._markdown==="string"?body._markdown:String(body?.textContent||"");}
 /* ── Turn view ────────────────────────────────────────────────────────────────
- * Each assistant turn has exactly one status line: what NyaNinja is doing right now,
- * elapsed time and how far the plan has come. Under it, folded away, the real steps
- * (searches, pages read, files written, builds, tests) and the agent's own plan.
- * Plumbing (journal writes, memory loads, model hand-offs) never reaches the person,
- * and the header pill only states the global state in a word or two. */
+ * Each assistant turn reads like a conversation, not a dashboard. What NyaNinja says while it works is
+ * written into the turn as it goes; the steps between those sentences form a group. A working group is one
+ * quiet line (what it does right now and for how long) with its real steps listed under it; a finished
+ * group folds into one grey summary ("Sökte på webben, läste 2 sidor ›") that opens to show every step.
+ * The plan lives in "Förlopp" on the stage. Plumbing (journal writes, memory loads, model hand-offs)
+ * never reaches the person. */
 let activeTurn=null,turnTicker=null;
 function formatClock(ms){const s=Math.max(0,Math.floor(ms/1000));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");}
 function formatDuration(ms){const s=Math.max(1,Math.round(ms/1000));if(s<60)return s+" s";const m=Math.floor(s/60),r=s%60;return m+" min"+(r?" "+r+" s":"");}
@@ -304,24 +314,108 @@ function iconButton(className,label,icon,onClick){
  button.append(chatIcon(ICONS[icon]));button.addEventListener("click",onClick);return button;
 }
 function createTurn(item,{live=true}={}){
- const work=document.createElement("details");work.className="turn-work";work.dataset.state=live?"working":"restored";
+ const turn={item,groups:[],open:[],count:0,startedAt:live?Date.now():null,endedAt:null,signalAt:null,state:live?"working":"restored",planDone:0,planTotal:0,game:false};
+ const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");
+ const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;
+ Object.assign(turn,{plan,next});
+ item._turn=turn;
+ newTurnGroup(turn);
+ if(live){
+  setTurnLive(turn,"Tänker");activeTurn=turn;renderTurnMeta(turn);
+  clearInterval(turnTicker);turnTicker=setInterval(()=>{if(activeTurn)renderTurnMeta(activeTurn);else{clearInterval(turnTicker);turnTicker=null;}},1000);
+ }
+ return turn;
+}
+/** A new group of steps. The previous one folds into its summary line. */
+function newTurnGroup(turn,{before=null}={}){
+ const work=document.createElement("details");work.className="turn-work";work.dataset.state=turn.state==="restored"?"restored":"working";
  const summary=document.createElement("summary"),dot=document.createElement("span"),label=document.createElement("span"),meta=document.createElement("span");
  dot.className="turn-dot";dot.setAttribute("aria-hidden","true");label.className="turn-label";meta.className="turn-meta";
  // The line changes every few seconds; screen readers hear the final state, not each tick.
  summary.setAttribute("aria-live","off");summary.append(dot,label,meta);
  const panel=document.createElement("div");panel.className="turn-panel";
- const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");
- const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;
  const steps=document.createElement("ol");steps.className="turn-steps";steps.setAttribute("aria-label","Steg");
- panel.append(plan,next,steps);work.append(summary,panel);
- item.insertBefore(work,item.querySelector(".message-body"));
- const turn={item,work,label,meta,panel,plan,next,steps,open:[],count:0,startedAt:live?Date.now():null,endedAt:null,signalAt:null,state:live?"working":"restored",planDone:0,planTotal:0,game:false};
- item._turn=turn;
- if(live){
-  setTurnLive(turn,"Startar");activeTurn=turn;renderTurnMeta(turn);
-  clearInterval(turnTicker);turnTicker=setInterval(()=>{if(activeTurn)renderTurnMeta(activeTurn);else{clearInterval(turnTicker);turnTicker=null;}},1000);
+ panel.append(turn.plan,turn.next,steps);work.append(summary,panel);
+ turn.item.insertBefore(work,before||turn.item.querySelector(".message-body"));
+ const previous=turn.work;
+ if(previous)settleTurnGroup(previous,"done");
+ Object.assign(turn,{work,label,meta,panel,steps});turn.groups.push(work);
+ if(turn.state==="working")work.open=true;
+ return work;
+}
+function settleTurnGroup(work,state){
+ work.dataset.state=state;work.open=false;
+ const label=work.querySelector(".turn-label"),meta=work.querySelector(".turn-meta");
+ label.textContent=groupSummary(work)||label.textContent;work.title=label.textContent;meta.textContent="";
+}
+/* One plain sentence for a group of steps, the way a person would say what was done. */
+const STEP_KINDS=[
+ ["search",li=>/^(search_web|x_search)$/.test(li._toolName||"")||li._group==="web_search",(n,one)=>n===1?(one?._subject?"sökte efter "+one._subject:"sökte på webben"):"sökte "+n+" gånger"],
+ ["read",li=>/^(web_read|browser_read)$/.test(li._toolName||""),(n,one)=>n===1?"läste "+(one?._subject||"en sida"):"läste "+n+" sidor"],
+ ["browse",li=>/^browser_/.test(li._toolName||"")||li._group==="browser",()=>"använde webbläsaren"],
+ ["inspect",li=>/^(workspace_(list_files|read_file|search|analyze)|game_inspect_project)/.test(li._toolName||""),n=>n===1?"tittade i projektet":"tittade i projektet "+n+" gånger"],
+ ["write",li=>/^workspace_(write|edit|apply|append|delete|restore)/.test(li._toolName||"")||li._group==="write",n=>n===1?"ändrade en fil":"ändrade "+n+" filer"],
+ ["art",li=>/^asset:/.test(li._group||"")||/^game_asset/.test(li._toolName||""),n=>n===1?"ritade en bild":"ritade "+n+" bilder"],
+ ["math",li=>/^slot_/.test(li._toolName||""),()=>"räknade på matematiken"],
+ ["setup",li=>/^game_(install|register|save)|^web_scaffold/.test(li._toolName||""),n=>n===1?"satte upp spelkoden":"satte upp spelkoden i "+n+" steg"],
+ ["build",li=>/^stage:/.test(li._group||"")||li._toolName==="project_build"||li._group==="build",()=>"byggde projektet"],
+ ["test",li=>li._group==="gameplay"||/^gameplay_/.test(li._toolName||""),()=>"speltestade"],
+ ["terminal",li=>li._toolName==="terminal_exec"||li._group==="terminal",n=>n===1?"körde ett kommando":"körde "+n+" kommandon"],
+ ["memory",li=>li._toolName==="project_memory"||li._group==="memory",()=>"uppdaterade projektminnet"]
+];
+function groupSummary(work){
+ const items=[...work.querySelectorAll(".turn-step")];
+ if(!items.length)return "";
+ if(items.length===1){
+  const kind=STEP_KINDS.find(([,match])=>match(items[0]));
+  const text=kind?sentence(kind[2](1,items[0])):(items[0]._text||items[0].textContent);
+  return items[0].dataset.state==="failed"?text+" · misslyckades":text;
  }
- return turn;
+ const counts=new Map(),first=new Map();let other=0,failed=0;
+ for(const li of items){
+  if(li.dataset.state==="failed")failed++;
+  const kind=STEP_KINDS.find(([,match])=>match(li));
+  if(kind){counts.set(kind[0],(counts.get(kind[0])||0)+1);if(!first.has(kind[0]))first.set(kind[0],li);}else other++;
+ }
+ const parts=STEP_KINDS.filter(([id])=>counts.has(id)).map(([id,,say])=>say(counts.get(id),first.get(id)));
+ if(other)parts.push(other===1?"ett steg till":other+" steg till");
+ const text=sentence(parts.join(", "));
+ return failed?text+" · "+failed+" misslyckades":text;
+}
+/* ── Förlopp ─────────────────────────────────────────────────────────────────
+ * The open conversation's plan and what it has used so far, on the stage beside the chat (on wide
+ * screens the plan is shown only here; smaller screens keep it inside the working step group). */
+const progress={plan:null,used:new Set()};
+const USED_LABELS={math:"Slotmatematik",setup:"Spelkod",search:"Webbsökning",read:"Webbsidor",browse:"Webbläsare",inspect:"Projektfiler",write:"Kodändringar",art:"Grafik",build:"Bygge",test:"Speltest",terminal:"Terminal",memory:"Projektminne"};
+function noteStepUsed(li){
+ const kind=STEP_KINDS.find(([,match])=>match(li));
+ if(kind&&!progress.used.has(kind[0])){progress.used.add(kind[0]);renderProgressPanel();}
+}
+function resetProgress(){progress.plan=null;progress.used.clear();renderProgressPanel();}
+function renderProgressPanel(){
+ const panel=$("#progressPanel");if(!panel)return;
+ const hasPlan=Boolean(progress.plan?.steps?.length),used=[...progress.used];
+ panel.hidden=!hasPlan&&!used.length;
+ $("#gameRoom").classList.toggle("has-progress",!panel.hidden);
+ $("#progressPlanSection").hidden=!hasPlan;
+ if(hasPlan){
+  $("#progressSteps").replaceChildren(...progress.plan.steps);
+  const next=$("#progressNext");next.textContent=progress.plan.next?"Nästa: "+progress.plan.next.slice(0,300):"";next.hidden=!progress.plan.next;
+ }
+ $("#progressUsedSection").hidden=!used.length;
+ $("#progressUsed").replaceChildren(...used.map(kind=>{const li=document.createElement("li");li.dataset.kind=kind;li.textContent=USED_LABELS[kind];return li;}));
+}
+/** What NyaNinja wrote before it moved on becomes part of the turn, and the next steps start a new group. */
+function freezeNarration(turn){
+ const body=turn.item.querySelector(".message-body");
+ const text=String(body?._raw||"").replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,"").trim();
+ if(!text)return;
+ const note=document.createElement("div");note.className="turn-narration message-body markdown";
+ renderChatMarkdown(note,text);delete note._markdown;note.classList.remove("message-body");
+ cancelAnimationFrame(body._frame);body._frame=0;body._raw="";body._shown=0;body.classList.remove("is-draft","markdown");body.replaceChildren();
+ if(!turn.steps.children.length){turn.item.insertBefore(note,turn.work);return;}
+ turn.item.insertBefore(note,body);
+ newTurnGroup(turn);
 }
 function setTurnLive(turn,text){if(turn&&text){turn.label.textContent=text;turn.work.title=text;}}
 function noteTurnSignal(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();renderTurnMeta(turn);}}
@@ -330,10 +424,8 @@ function renderTurnMeta(turn){
  const silent=turn.state==="working"?now-(turn.signalAt||turn.startedAt):0;
  const stale=silent>35_000;turn.work.dataset.signal=stale?"stale":"ok";
  if(stale)parts.push("ingen signal på "+Math.round(silent/1000)+" s");
- if(turn.state==="working")parts.push(formatClock(now-turn.startedAt));
+ if(turn.state==="working")parts.push(formatDuration(now-turn.startedAt));
  else if(turn.startedAt&&turn.endedAt)parts.push(formatDuration(turn.endedAt-turn.startedAt));
- if(turn.planTotal)parts.push("plan "+turn.planDone+"/"+turn.planTotal);
- else if(turn.count)parts.push(turn.count+" steg");
  turn.meta.textContent=parts.join(" · ");
  if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen signal":"Arbetar · "+formatClock(now-turn.startedAt),stale?"warning":"working");
 }
@@ -345,7 +437,7 @@ function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject
  const time=document.createElement("time");time.className="turn-step-time";
  time.textContent=turn.startedAt?formatClock(at-turn.startedAt):new Date(at).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"});
  li.append(label,time);Object.assign(li,{_text:text,_group:group,_toolName:toolName,_subject:subject});
- turn.steps.append(li);turn.count++;if(state==="working"||state==="waiting")turn.open.push(li);
+ turn.steps.append(li);noteStepUsed(li);turn.count++;if(state==="working"||state==="waiting")turn.open.push(li);
  while(turn.steps.children.length>80)turn.steps.firstElementChild.remove();
  return li;
 }
@@ -419,6 +511,7 @@ function turnEvent(item,payload,{replay=false}={}){
  if(TURN_QUIET_PHASES.has(phase))return;
  switch(phase){
   case "thinking":case "model_started":case "model_progress":live(/webb/i.test(label)?"Söker på webben":"Tänker");return;
+  case "project_memory":return;
   case "model_output_progress":live("Skriver svaret");return;
   case "answer":live("Sammanställer svaret");closeTurnSteps(turn,li=>li._group!=="tool"&&li._group!=="handoff","done");return;
   case "answer_repair_started":live("Dubbelkollar svaret mot det som faktiskt gjordes");return;
@@ -429,11 +522,13 @@ function turnEvent(item,payload,{replay=false}={}){
   case "run_budget_exhausted":addTurnStep(turn,{text:"Tiden för körningen tog slut · sparat arbete finns kvar",state:"warning",group:"note",at});return;
   case "stall_detected":live("Byter angreppssätt");addTurnStep(turn,{text:"Kom inte vidare · byter angreppssätt",state:"warning",group:"note",at});return;
   case "stall_stop":addTurnStep(turn,{text:"Fastnade · sammanfattar vad som blockerar",state:"warning",group:"note",at});return;
+  case "memory_updated":addTurnStep(turn,{text:plainServerLabel(label)||"Sparade i projektminnet",state:"done",group:"memory",at});return;
   case "web_search":
    live("Söker på webben");
    if(!turn.open.some(li=>li._group==="web_search"))addTurnStep(turn,{text:"Söker på webben",group:"web_search",at});
    return;
   case "tool":{
+   if(!replay)freezeNarration(turn);
    closeTurnSteps(turn,li=>li._group==="web_search","done");
    const text=turnToolText(toolName,subject,label);live(text);
    addTurnStep(turn,{text,group:"tool",toolName,subject,at});return;
@@ -458,7 +553,7 @@ function turnEvent(item,payload,{replay=false}={}){
    return;
   case "handoff_released":closeTurnSteps(turn,li=>li._group==="handoff","done");live("Tar över igen");if(!replay&&turn.state==="working")turn.work.dataset.state="working";return;
   // Pictures and the game's locked style are steps of their own.
-  case "asset_item_started":{const text=subject?"Ritar "+subject:"Ritar en bild";live(text);addTurnStep(turn,{text,group:"asset:"+subject,at});return;}
+  case "asset_item_started":{if(!replay)freezeNarration(turn);const text=subject?"Ritar "+subject:"Ritar en bild";live(text);addTurnStep(turn,{text,group:"asset:"+subject,at});return;}
   case "asset_item_completed":case "asset_item_failed":case "asset_item_skipped":{
    const state=phase==="asset_item_completed"?"done":phase==="asset_item_failed"?"failed":"warning";
    const closed=closeTurnSteps(turn,li=>li._group==="asset:"+subject,state,1);
@@ -467,7 +562,7 @@ function turnEvent(item,payload,{replay=false}={}){
   }
   case "art_bible_created":case "art_bible_reused":case "art_bible_restyled":case "art_bible_anchor_set":
    addTurnStep(turn,{text:plainServerLabel(label.replace(" · ",": "))||"Spelets stil",state:phase==="art_bible_restyled"?"warning":"done",group:"style",at});return;
-  case "build_stage_started":{const text=BUILD_STAGE_TEXT[stage]||"Kör ett byggsteg";live(text);addTurnStep(turn,{text,group:"stage:"+stage,at});return;}
+  case "build_stage_started":{if(!replay)freezeNarration(turn);const text=BUILD_STAGE_TEXT[stage]||"Kör ett byggsteg";live(text);addTurnStep(turn,{text,group:"stage:"+stage,at});return;}
   case "build_stage_completed":{
    const closed=closeTurnSteps(turn,li=>li._group==="stage:"+stage,finishState,1);
    if(!closed&&finishState!=="done")addTurnStep(turn,{text:(BUILD_STAGE_TEXT[stage]||"Byggsteget")+" · misslyckades",state:finishState,at});
@@ -509,11 +604,15 @@ function finishTurn(item,{state,text},{steps=0}={}){
  // Unfinished steps are only marked done when the whole turn succeeded; otherwise they simply stopped.
  closeTurnSteps(turn,()=>true,state==="success"?"done":state==="waiting"?"waiting":"stopped");
  if(!turn.count&&steps)turn.count=steps;
- turn.work.dataset.state=state;setTurnLive(turn,text);renderTurnMeta(turn);
+ for(const work of turn.groups)if(work!==turn.work)settleTurnGroup(work,"done");
+ turn.work.dataset.state=state;turn.work.open=false;
+ // A plain success says what was done; anything else (waiting, failed, not tested, recovered) says so plainly.
+ setTurnLive(turn,text==="Klart"?(groupSummary(turn.work)||text):text);renderTurnMeta(turn);
  // A plain answer with no steps needs no work line at all.
- turn.work.hidden=state==="success"&&!turn.steps.children.length&&!turn.planTotal&&!turn.panel.querySelector(".agent-screenshot,.terminal-output");
+ turn.work.hidden=state==="success"&&!turn.steps.children.length&&!turn.panel.querySelector(".agent-screenshot,.terminal-output");
  if(activeTurn===turn){activeTurn=null;clearInterval(turnTicker);turnTicker=null;}
  setOperatorState(state==="warning"&&/Avbrutet/.test(text)?"Avbrutet":GLOBAL_STATE_TEXT[state]||"Redo",state==="waiting"?"warning":state==="success"?"success":state);
+ renderProgressPanel();
 }
 function setTurnStateText(item,text,state){
  const turn=item?._turn;if(!turn)return;
@@ -523,17 +622,19 @@ function renderMissionPlan(assistant,payload){
  const turn=assistant?._turn;if(!turn||!payload||!Array.isArray(payload.plan))return;
  const steps=payload.plan.filter(item=>item&&typeof item.title==="string"&&item.title.trim()).slice(0,30);
  const labels={pending:"väntar",in_progress:"pågår",done:"klart",blocked:"blockerat",skipped:"hoppas över"};
- turn.plan.replaceChildren(...steps.map(item=>{
+ const rows=()=>steps.map(item=>{
   const li=document.createElement("li");li.dataset.status=Object.hasOwn(labels,item.status)?item.status:"pending";
   const title=document.createElement("span");title.className="turn-plan-title";title.textContent=item.title.slice(0,160);li.append(title);
   li.setAttribute("aria-label",item.title.slice(0,160)+", "+labels[li.dataset.status]);
   if(item.note){const note=document.createElement("small");note.textContent=String(item.note).slice(0,240);li.append(note);}
   return li;
- }));
+ });
+ turn.plan.replaceChildren(...rows());
  turn.plan.hidden=!steps.length;turn.planTotal=steps.length;turn.planDone=steps.filter(item=>item.status==="done").length;
  const next=String(payload.nextStep||"").trim();
  turn.next.textContent=next?"Nästa: "+next.slice(0,300):"";turn.next.hidden=!next;
- renderTurnMeta(turn);
+ progress.plan={steps:rows(),next};
+ renderTurnMeta(turn);renderProgressPanel();
 }
 function renderTerminalOutput(assistant,payload){
  const turn=assistant?._turn;if(!turn)return;
@@ -555,17 +656,25 @@ function renderAgentScreenshot(assistant,payload){
  const mediaType=payload?.mediaType,data=payload?.data;
  if(!["image/png","image/jpeg","image/webp"].includes(mediaType)||typeof data!=="string"||
     data.length>3_000_000||!/^[A-Za-z0-9+/]*={0,2}$/.test(data))return;
- const figure=document.createElement("figure");figure.className="agent-screenshot";
- const image=document.createElement("img");image.alt="Skärmbild från NyaNinjas webbläsare";
- image.loading="lazy";image.src="data:"+mediaType+";base64,"+data;
- const caption=document.createElement("figcaption");
  const rawTitle=String(payload.title||"").slice(0,180);
- caption.textContent=/this site can't be reached|webpage not available|site can't be reached/i.test(rawTitle)
+ const caption=/this site can't be reached|webpage not available|site can't be reached/i.test(rawTitle)
   ?"Webbläsaren kunde inte nå sidan"
   :rawTitle&&rawTitle.toLowerCase()!=="browser run screenshot"?rawTitle:"Skärmbild från webbläsaren";
- figure.append(image,caption);
- // Evidence lives with the steps; the conversation itself stays readable.
- (assistant?._turn?.panel||assistant).append(figure);
+ const src="data:"+mediaType+";base64,"+data;
+ const turn=assistant?._turn;
+ // The picture belongs to the browser step that took it, as a small thumbnail on that row.
+ const step=turn?[...turn.steps.querySelectorAll(".turn-step")].reverse().find(li=>/^browser_/.test(li._toolName||"")&&!li.querySelector(".turn-step-thumb")):null;
+ if(step){
+  const thumb=document.createElement("button");thumb.type="button";thumb.className="turn-step-thumb";thumb.setAttribute("aria-label","Visa skärmbilden: "+caption);
+  const image=document.createElement("img");image.alt="";image.src=src;thumb.append(image);
+  thumb.addEventListener("click",event=>{event.preventDefault();openLedgerFrame(src,caption);});
+  step.append(thumb);return;
+ }
+ const figure=document.createElement("figure");figure.className="agent-screenshot";
+ const image=document.createElement("img");image.alt="Skärmbild från NyaNinjas webbläsare";image.loading="lazy";image.src=src;
+ const figcaption=document.createElement("figcaption");figcaption.textContent=caption;
+ figure.append(image,figcaption);
+ (turn?.panel||assistant).append(figure);
 }
 const LEDGER_STATUS={proven:{icon:"✓",word:"Bevisad"},failed:{icon:"✕",word:"Fungerar inte"},not_implemented:{icon:"–",word:"Saknas"},not_run:{icon:"○",word:"Inte testad"}};
 const LEDGER_FRAME_TEXT={start:"Start",move:"Rörelse",chase:"Fiender jagar","attack-1":"Attack","attack-2":"Träff","attack-3":"Attack",kill:"Besegrad",pickup:"Loot",inventory:"Inventarie",equip:"Utrustning",area:"Nytt område",boss:"Boss",pause:"Paus",death:"Död",restart:"Omstart","contact-sheet":"All grafik",moment:"Stor stund","moment-phone":"Stor stund · mobil","moment-desktop":"Stor stund · dator",spin:"Snurr",win:"Vinst",bonus:"Bonus"};
@@ -997,7 +1106,9 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   else if(event==="approval_required")onApprovalRequired?.(payload);
   else if(event==="session"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
+    const changed=activeMissionId!==payload.missionId;
     activeMissionId=payload.missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
+    if(changed)renderMissionLibrary();
    }
   }
   else if(event==="reset")onReset?.(payload);
@@ -1524,6 +1635,7 @@ function setGameLibraryOpen(open){
  const panel=$("#gameLibrary"),toggle=$("#gameLibraryToggle");
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
  if(open){
+  setMemoryOpen(false);
   if(mobileChatQuery.matches)setMobileChatExpanded(true);
   loadGameLibrary();
  }
@@ -1624,7 +1736,10 @@ function renderMissionLibrary({force=false}={}){
  const list=$("#missionLibraryList"),status=$("#missionLibraryStatus");
  const query=$("#missionLibrarySearch").value.trim().toLocaleLowerCase("sv");
  const matches=mission=>!query||missionTitle(mission).toLocaleLowerCase("sv").includes(query);
- const rows=missionLibraryMissions.filter(matches);
+ // The open conversation is in the list from its first message, before the journal has indexed it.
+ const listed=missionLibraryMissions.some(mission=>mission.missionId===activeMissionId);
+ const pending=!listed&&activeMissionId&&$("#chatLog").classList.contains("active")?[{missionId:activeMissionId,goal:$("#chatTitle")?.textContent||"",updatedAt:new Date().toISOString()}]:[];
+ const rows=[...pending,...missionLibraryMissions].filter(matches);
  list.replaceChildren(...rows.map(mission=>chatRow(mission)));
  status.textContent=rows.length?"":missionLibraryLoading?"Hämtar chattar…":missionLibraryError?"Chattarna kunde inte läsas just nu.":query?"Inga chattar matchar.":"Inga chattar än. Det du skriver sparas här.";
  status.hidden=!status.textContent;
@@ -1686,11 +1801,11 @@ function afterMenuChoice(){
 }
 async function openSavedMission(missionId){
  const form=$("#commandForm");if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
- if(typeof missionId!=="string"||!missionLibraryMissions.some(item=>item.missionId===missionId))return;
  if(missionId===activeMissionId&&$("#chatLog").classList.contains("active")){afterMenuChoice();return;}
+ if(typeof missionId!=="string"||!missionLibraryMissions.some(item=>item.missionId===missionId))return;
  const previousMissionId=activeMissionId;
  activeMissionId=missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
- chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);
+ chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);resetProgress();
  const restored=await restoreChatSession({showError:true});
  if(restored){
   setChatTitle(missionTitle(missionLibraryMissions.find(item=>item.missionId===missionId)));
@@ -1708,9 +1823,75 @@ function startNewMission({quiet=false}={}){
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");activeTurn=null;clearInterval(turnTicker);turnTicker=null;setOperatorState("Redo","success");
- setGameLibraryOpen(false);setChatTitle("");renderMissionLibrary();
+ setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();renderMissionLibrary();
  if(!quiet)toast("Ny chatt · NyaNinja minns fortfarande projektet");
 }
+/* ── Projektminne ───────────────────────────────────────────────────────────────
+ * What NyaNinja carries into every new chat in this project, straight from the project's memory store.
+ * The owner reads, adds, pins and forgets records here; forgetting deletes them on the server. */
+let memoryRecords=[],memoryLoading=false;
+const MEMORY_KIND_LABEL={decision:"Beslut",preference:"Önskemål",style:"Stil",fact:"Fakta",constraint:"Begränsning",open_issue:"Öppen fråga",lesson:"Lärdom"};
+const MEMORY_ERRORS={PROJECT_MEMORY_SECRET_REFUSED:"Det där ser ut som en hemlighet (lösenord eller nyckel). Sådant sparas aldrig i minnet.",PROJECT_MEMORY_FULL:"Minnet är fullt. Glöm något du inte behöver först.",PROJECT_MEMORY_TEXT_INVALID:"Skriv en mening på högst 400 tecken."};
+async function memoryRequest(path,{method="GET",body=null}={}){
+ const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/memory"+path,{method,credentials:"same-origin",cache:"no-store",
+  headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey,...(body?{"content-type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+ const payload=await response.json().catch(()=>({}));
+ if(!response.ok||payload?.ok!==true){const error=new Error(payload?.error||"PROJECT_MEMORY_FAILED");error.status=response.status;throw error;}
+ return payload;
+}
+async function loadMemory(){
+ if(memoryLoading)return;
+ memoryLoading=true;$("#memoryStatus").textContent="Hämtar projektminnet…";
+ try{memoryRecords=(await memoryRequest("")).records||[];$("#memoryStatus").textContent="";}
+ catch{$("#memoryStatus").textContent="Projektminnet kunde inte läsas just nu.";}
+ finally{memoryLoading=false;}
+ renderMemory();
+}
+function renderMemory(){
+ const list=$("#memoryList");list.replaceChildren();
+ if(!memoryRecords.length){
+  if(!$("#memoryStatus").textContent){const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inget sparat än. NyaNinja sparar beslut, stil och lärdomar här medan ni arbetar, och du kan lägga till själv.";list.append(empty);}
+  return;
+ }
+ for(const kind of Object.keys(MEMORY_KIND_LABEL)){
+  const records=memoryRecords.filter(record=>record.kind===kind);if(!records.length)continue;
+  const group=document.createElement("section");group.className="memory-group";
+  const heading=document.createElement("h3");heading.textContent=MEMORY_KIND_LABEL[kind];group.append(heading);
+  for(const record of records){
+   const item=document.createElement("article");item.className="memory-item";item.dataset.by=record.by;if(record.pinned)item.dataset.pinned="true";
+   const text=document.createElement("p");text.textContent=record.text;
+   const meta=document.createElement("span");meta.className="memory-meta";
+   meta.textContent=(record.by==="owner"?"Du":"NyaNinja")+" · "+relativeWhen(record.updatedAt)+(record.pinned?" · fäst":"");
+   const actions=document.createElement("div");actions.className="memory-actions";
+   const pin=document.createElement("button");pin.type="button";pin.className="memory-pin";pin.textContent=record.pinned?"Lossa":"Fäst";pin.setAttribute("aria-pressed",record.pinned?"true":"false");
+   pin.addEventListener("click",async()=>{pin.disabled=true;try{await memoryRequest("/"+record.id+"/pin",{method:"POST",body:{pinned:!record.pinned}});await loadMemory();}catch{pin.disabled=false;toast("Kunde inte ändra.");}});
+   const forget=document.createElement("button");forget.type="button";forget.className="memory-forget";forget.textContent="Glöm";
+   forget.addEventListener("click",async()=>{
+    if(forget.dataset.confirm!=="true"){forget.dataset.confirm="true";forget.textContent="Glöm för alltid?";return;}
+    forget.disabled=true;
+    try{await memoryRequest("/"+record.id,{method:"DELETE"});memoryRecords=memoryRecords.filter(item=>item.id!==record.id);renderMemory();toast("Glömt");}
+    catch{forget.disabled=false;toast("Kunde inte glömma just nu.");}
+   });
+   actions.append(pin,forget);item.append(text,meta,actions);group.append(item);
+  }
+  list.append(group);
+ }
+}
+function setMemoryOpen(open){
+ const panel=$("#memoryPanel"),toggle=$("#memoryToggle");if(!panel)return;
+ panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
+ if(open){setGameLibraryOpen(false);if(mobileChatQuery.matches)setMobileChatExpanded(true);loadMemory();}
+}
+$("#memoryToggle").addEventListener("click",()=>{setMemoryOpen($("#memoryPanel").hidden);if(!railDocked())setStudioMenu(false,{focus:false});if(!$("#memoryPanel").hidden)$("#memoryText").focus();});
+$("#memoryClose").addEventListener("click",()=>{setMemoryOpen(false);$("#commandInput").focus();});
+$("#memoryForm").addEventListener("submit",async event=>{
+ event.preventDefault();
+ const input=$("#memoryText"),text=input.value.trim();if(!text)return;
+ const save=$("#memoryForm .memory-save");save.disabled=true;
+ try{await memoryRequest("",{method:"POST",body:{kind:$("#memoryKind").value,text}});input.value="";toast("Sparat i projektminnet");await loadMemory();}
+ catch(error){$("#memoryStatus").textContent=MEMORY_ERRORS[error.message]||"Kunde inte spara just nu.";}
+ finally{save.disabled=false;}
+});
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
 $("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("#gameLibraryClose").focus();});
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#commandInput").focus();});
@@ -1814,8 +1995,9 @@ $("#commandForm").addEventListener("submit",async e=>{
  for(const row of document.querySelectorAll(".turn-suggestions"))row.remove();
  // A new message replaces any open approval: the old card is closed and its permit declined, never left clickable.
  supersedeOwnerApprovals("new_message",{deny:true});input.placeholder=defaultCommandPlaceholder;
- nameCurrentProject(message);if(!$("#chatLog").classList.contains("active"))setChatTitle(message||"Skärmbild");
+ nameCurrentProject(message);const firstMessage=!$("#chatLog").classList.contains("active");if(firstMessage)setChatTitle(message||"Skärmbild");
  const userItem=addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
+ if(firstMessage)renderMissionLibrary();
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
  const clientMessageId=crypto.randomUUID();
@@ -1917,6 +2099,7 @@ document.addEventListener("keydown",e=>{
  if(e.key!=="Escape")return;
  if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioChatToggle").focus();return;}
  if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#studioMenuToggle").focus();return;}
+ if(!$("#memoryPanel").hidden){setMemoryOpen(false);$("#commandInput").focus();return;}
  if(!$("#studioRail").hidden&&!railDocked()){setStudioMenu(false);return;}
  if(mobileChatQuery.matches&&!$("#operator").classList.contains("mobile-collapsed")){setMobileChatExpanded(false);return;}
 });
