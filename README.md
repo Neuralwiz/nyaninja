@@ -10,6 +10,7 @@ The repository now includes a Worker-backed xAI chat path, optional web search a
 NyaNinja is being developed as a long-term autonomous engineering capability—not primarily as a SaaS product to sell. The initial research proving ground is game engineering: understand an unfamiliar project, observe real gameplay, diagnose and repair a reproducible problem, then independently verify the exact candidate artifact.
 
 - [Mission, research and collaboration charter](docs/strategy/mission-and-collaboration-charter.md): north star, workstreams, evidence discipline, partner pathways, IP/safety and long-term stewardship.
+- [Technical collaboration brief](docs/strategy/collaboration-brief.md): a permissioned, low-risk way for studios, researchers and independent engineers to challenge the system and review its evidence.
 - [Autonomous Game Engineering Benchmark](docs/experiments/autonomous-game-engineering-benchmark.md): acceptance gates for controlled fixtures, unfamiliar external games and quality evolution.
 - [Project Rescue capability](docs/product/project-rescue.md): the flagship real-project demonstration and its technical gates. It is not a promise that NyaNinja is launch-ready or a SaaS-first sales plan.
 
