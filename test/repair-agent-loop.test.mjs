@@ -69,6 +69,7 @@ test('repair loop streams attempt lifecycle and forwards repair engine events', 
     'repair.attempt_started',
     'repair.snapshot_ready',
     'repair.attempt_completed',
+    'repair.progress_classified',
     'repair.candidate_selected',
     'repair.loop_completed'
   ]);
