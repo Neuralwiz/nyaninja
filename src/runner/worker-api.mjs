@@ -3282,14 +3282,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createSlotDesignMathTool({ projectCoordinator, emit }));
     registry.register(createGameQualityDirectorTool({
       emit,
-      persistDecision: decision => {
+      persistDecision: async decision => {
         if (!missionId || !missionRunStarted) throw new Error('MISSION_JOURNAL_UNAVAILABLE');
-        return appendChatMissionEvent(projectCoordinator, {
-          projectId, missionId, runId, attemptId,
-          type: 'game.quality_decision',
-          payload: decision,
-          idempotencyKey: 'game.quality_decision:' + runId + ':' + createHash('sha256').update(JSON.stringify(decision)).digest('hex').slice(0, 20)
+        const before = activityIndex;
+        emit({
+          type: 'gameplay.quality_decision_recorded',
+          qualityDecision: decision,
+          status: decision.status,
+          name: decision.selected?.tool ?? 'game_quality_director',
+          action: decision.selected?.id ?? 'evidence_required',
+          reviewStatus: decision.status
         });
+        if (activityIndex === before) throw new Error('MISSION_QUALITY_ACTIVITY_NOT_QUEUED');
+        while (activityBuffer.length) await flushAgentActivity();
+        await activityWriteTail;
+        if (activityPersistError || activityPersistedCount < activityIndex) {
+          throw new Error(activityPersistError ?? 'MISSION_QUALITY_DECISION_NOT_PERSISTED');
+        }
       }
     }));
     registry.register(createWebScaffoldTool({ projectCoordinator, emit }));
