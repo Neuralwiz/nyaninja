@@ -1,0 +1,195 @@
+/**
+ * Slot Math Lab — adapter contract and deterministic observation analysis.
+ *
+ * This module validates metadata and summarizes already-produced round observations.
+ * It deliberately does not load or execute project code, implement a slot RNG, or
+ * certify theoretical RTP. Untrusted project execution belongs in the isolated
+ * sandbox runner, which is a separate capability and is not implemented here.
+ */
+
+export const SLOT_MATH_ADAPTER_SCHEMA = 'nyaninja/slot-math-adapter/v1';
+export const SLOT_SIMULATION_REPORT_SCHEMA = 'nyaninja/slot-simulation-report/v1';
+
+const fail = code => { throw new Error(code); };
+const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
+const finite = value => typeof value === 'number' && Number.isFinite(value);
+const integer = value => Number.isSafeInteger(value);
+
+function requireString(value, code) {
+  if (!nonEmpty(value)) fail(code);
+  return value.trim();
+}
+
+/**
+ * Adapter descriptors are declarative. Entrypoints are identifiers for a
+ * sandbox-side resolver, never import paths to be dynamically imported here.
+ */
+export function validateSlotMathAdapter(input) {
+  if (!isRecord(input)) fail('SLOT_MATH_ADAPTER_INVALID');
+  if (input.schema !== SLOT_MATH_ADAPTER_SCHEMA) fail('SLOT_MATH_ADAPTER_SCHEMA_UNSUPPORTED');
+
+  const id = requireString(input.id, 'SLOT_MATH_ADAPTER_ID_REQUIRED');
+  const version = requireString(input.version, 'SLOT_MATH_ADAPTER_VERSION_REQUIRED');
+  const architecture = requireString(input.architecture, 'SLOT_MATH_ADAPTER_ARCHITECTURE_REQUIRED');
+  const source = input.source;
+  const round = input.round;
+  const money = input.money;
+  const game = input.game;
+
+  if (!isRecord(source) || !/^[a-f0-9]{40,64}$/i.test(source.commit ?? '') ||
+      !/^[a-f0-9]{64}$/i.test(source.digest ?? '')) fail('SLOT_MATH_ADAPTER_SOURCE_IDENTITY_INVALID');
+  if (!isRecord(round)) fail('SLOT_MATH_ADAPTER_ROUND_DESCRIPTOR_REQUIRED');
+  const roundEntrypoint = requireString(round.entrypoint, 'SLOT_MATH_ADAPTER_ENTRYPOINT_REQUIRED');
+  const rng = requireString(round.rng, 'SLOT_MATH_ADAPTER_RNG_REQUIRED');
+  if (round.seedable !== true) fail('SLOT_MATH_ADAPTER_DETERMINISTIC_SEED_REQUIRED');
+  if (!isRecord(money) || !nonEmpty(money.currency) ||
+      !integer(money.minorUnitsPerMajor) || money.minorUnitsPerMajor < 1 ||
+      !nonEmpty(money.stakeUnit) || !nonEmpty(money.payoutUnit)) {
+    fail('SLOT_MATH_ADAPTER_MONEY_CONTRACT_INVALID');
+  }
+  if (!isRecord(game) || !Array.isArray(game.modes) || !game.modes.length ||
+      game.modes.some(mode => !nonEmpty(mode))) fail('SLOT_MATH_ADAPTER_GAME_MODES_REQUIRED');
+
+  const theoreticalRtp = game.theoreticalRtp;
+  if (theoreticalRtp !== undefined && (!finite(theoreticalRtp) || theoreticalRtp < 0 || theoreticalRtp > 1)) {
+    fail('SLOT_MATH_ADAPTER_THEORETICAL_RTP_INVALID');
+  }
+  const maxPayoutMultiple = game.maxPayoutMultiple;
+  if (maxPayoutMultiple !== undefined && (!finite(maxPayoutMultiple) || maxPayoutMultiple <= 0)) {
+    fail('SLOT_MATH_ADAPTER_MAX_PAYOUT_INVALID');
+  }
+
+  return Object.freeze({
+    schema: SLOT_MATH_ADAPTER_SCHEMA,
+    id, version, architecture,
+    source: Object.freeze({ commit: source.commit.toLowerCase(), digest: source.digest.toLowerCase() }),
+    round: Object.freeze({ entrypoint: roundEntrypoint, rng, seedable: true }),
+    money: Object.freeze({
+      currency: money.currency.trim(),
+      minorUnitsPerMajor: money.minorUnitsPerMajor,
+      stakeUnit: money.stakeUnit.trim(),
+      payoutUnit: money.payoutUnit.trim()
+    }),
+    game: Object.freeze({
+      modes: Object.freeze([...new Set(game.modes.map(mode => mode.trim()))]),
+      ...(theoreticalRtp === undefined ? {} : { theoreticalRtp }),
+      ...(maxPayoutMultiple === undefined ? {} : { maxPayoutMultiple })
+    })
+  });
+}
+
+/** Build an explicit, replayable simulation request; no implicit/random seed. */
+export function createSlotSimulationPlan({ adapter, mode, seeds, roundsPerSeed, sourceDigest }) {
+  const descriptor = validateSlotMathAdapter(adapter);
+  if (!descriptor.game.modes.includes(mode)) fail('SLOT_MATH_MODE_UNSUPPORTED');
+  if (!Array.isArray(seeds) || !seeds.length || seeds.some(seed => !nonEmpty(seed))) {
+    fail('SLOT_MATH_SEEDS_REQUIRED');
+  }
+  if (new Set(seeds).size !== seeds.length) fail('SLOT_MATH_SEEDS_MUST_BE_UNIQUE');
+  if (!integer(roundsPerSeed) || roundsPerSeed < 1 || roundsPerSeed > 10_000_000) {
+    fail('SLOT_MATH_ROUND_BUDGET_INVALID');
+  }
+  if (sourceDigest !== descriptor.source.digest) fail('SLOT_MATH_SOURCE_DIGEST_MISMATCH');
+  return Object.freeze({
+    schema: 'nyaninja/slot-simulation-plan/v1',
+    adapter: Object.freeze({ id: descriptor.id, version: descriptor.version }),
+    source: descriptor.source,
+    mode,
+    seeds: Object.freeze([...seeds]),
+    roundsPerSeed,
+    totalRoundBudget: seeds.length * roundsPerSeed,
+    deterministic: true,
+    network: 'disabled',
+    sourceSnapshot: 'read_only',
+    execution: 'sandbox_required'
+  });
+}
+
+function mean(values) {
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+function sampleVariance(values, average) {
+  if (values.length < 2) return null;
+  return values.reduce((sum, value) => sum + (value - average) ** 2, 0) / (values.length - 1);
+}
+
+/**
+ * Summarize immutable observations emitted by a trusted harness.
+ * Monetary fields are integer minor units. CI is reported only for fixed-stake
+ * samples; this avoids presenting a misleading interval for mixed stake sizes.
+ */
+export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
+  const descriptor = validateSlotMathAdapter(adapter);
+  if (!isRecord(plan) || plan.schema !== 'nyaninja/slot-simulation-plan/v1' ||
+      plan.adapter?.id !== descriptor.id || plan.adapter?.version !== descriptor.version ||
+      plan.source?.digest !== descriptor.source.digest) fail('SLOT_MATH_PLAN_ADAPTER_MISMATCH');
+  if (!Array.isArray(rounds) || !rounds.length) fail('SLOT_MATH_ROUNDS_REQUIRED');
+  if (rounds.length > plan.totalRoundBudget) fail('SLOT_MATH_ROUND_BUDGET_EXCEEDED');
+
+  const ids = new Set();
+  const returns = [];
+  let totalWagerMinor = 0;
+  let totalPayoutMinor = 0;
+  let hits = 0;
+  let featureTriggers = 0;
+  let maxPayoutMultiple = 0;
+  let fixedStakeMinor = null;
+
+  for (const round of rounds) {
+    if (!isRecord(round) || !nonEmpty(round.id) || ids.has(round.id)) fail('SLOT_MATH_ROUND_ID_INVALID_OR_DUPLICATE');
+    ids.add(round.id);
+    if (!integer(round.wagerMinor) || round.wagerMinor <= 0 ||
+        !integer(round.payoutMinor) || round.payoutMinor < 0 ||
+        typeof round.featureTriggered !== 'boolean') fail('SLOT_MATH_ROUND_OBSERVATION_INVALID');
+    if (round.payoutMinor > Number.MAX_SAFE_INTEGER - totalPayoutMinor ||
+        round.wagerMinor > Number.MAX_SAFE_INTEGER - totalWagerMinor) fail('SLOT_MATH_TOTAL_OVERFLOW');
+
+    ids.add(round.id);
+    totalWagerMinor += round.wagerMinor;
+    totalPayoutMinor += round.payoutMinor;
+    if (round.payoutMinor > 0) hits++;
+    if (round.featureTriggered) featureTriggers++;
+    maxPayoutMultiple = Math.max(maxPayoutMultiple, round.payoutMinor / round.wagerMinor);
+    returns.push(round.payoutMinor / round.wagerMinor);
+    if (fixedStakeMinor === null) fixedStakeMinor = round.wagerMinor;
+    else if (fixedStakeMinor !== round.wagerMinor) fixedStakeMinor = false;
+  }
+
+  const observedRtp = totalPayoutMinor / totalWagerMinor;
+  const averageReturn = mean(returns);
+  const variance = sampleVariance(returns, averageReturn);
+  let confidence95 = null;
+  if (fixedStakeMinor !== false && variance !== null) {
+    const margin = 1.96 * Math.sqrt(variance / returns.length);
+    confidence95 = {
+      method: 'normal_approximation_fixed_stake',
+      lower: Math.max(0, averageReturn - margin),
+      upper: averageReturn + margin,
+      confidenceLevel: 0.95
+    };
+  }
+
+  return Object.freeze({
+    schema: SLOT_SIMULATION_REPORT_SCHEMA,
+    status: 'observations_summarized',
+    certification: 'none',
+    adapter: Object.freeze({ id: descriptor.id, version: descriptor.version, architecture: descriptor.architecture }),
+    source: descriptor.source,
+    mode: plan.mode,
+    sampleCount: rounds.length,
+    totalWagerMinor,
+    totalPayoutMinor,
+    observedRtp,
+    hitFrequency: hits / rounds.length,
+    featureTriggerFrequency: featureTriggers / rounds.length,
+    maxPayoutMultipleObserved: maxPayoutMultiple,
+    confidence95,
+    confidenceNote: confidence95
+      ? 'Approximate sampling interval for fixed-stake per-round returns; not a theoretical proof or regulatory certification.'
+      : 'Not reported: variable stake sizes or fewer than two observations.',
+    theoreticalComparison: descriptor.game.theoreticalRtp === undefined
+      ? null
+      : { declaredRtp: descriptor.game.theoreticalRtp, observedDifference: observedRtp - descriptor.game.theoreticalRtp }
+  });
+}
