@@ -226,6 +226,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
   let projectPlanDigest = null;
   const wantsAssets = (claims ?? []).some(claim => ['raster_visuals', 'sprite_alpha', 'animation'].includes(claim.id));
   let plan = [...ids.filter(id => !['death', 'restart'].includes(id)), ...(wantsAssets ? ['assets'] : []), ...ids.filter(id => ['death', 'restart'].includes(id))];
+  if (requirementContract && !plan.includes('boot')) plan.unshift('boot');
   let projectClaims = [];
   const run = { status: 'completed', scenarios: {}, pageErrors: [], contract: false, pageLoaded: false, seed: null, slotSpec, projectPlanStatus: 'not_provided' };
   const errorSet = new Set();
