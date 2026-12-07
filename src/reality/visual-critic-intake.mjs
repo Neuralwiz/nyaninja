@@ -75,9 +75,10 @@ export function validateVisualCriticResponse({ packet, evidence, response, model
   }
   const { evidenceSha256, ...evidenceBody } = evidence;
   const expectedEvidence = createVisualCriticEvidence({ packet });
+  const { evidenceSha256: expectedEvidenceSha256, ...expectedEvidenceBody } = expectedEvidence;
   if (sha256(canonical(evidenceBody)) !== evidenceSha256 ||
-      evidenceSha256 !== expectedEvidence.evidenceSha256 ||
-      canonical(evidenceBody) !== canonical(({ evidenceSha256: _digest, ...body }) => body)(expectedEvidence)) {
+      evidenceSha256 !== expectedEvidenceSha256 ||
+      canonical(evidenceBody) !== canonical(expectedEvidenceBody)) {
     throw new Error('VISUAL_CRITIC_EVIDENCE_DIGEST_INVALID');
   }
   const value = parseResponse(response);
