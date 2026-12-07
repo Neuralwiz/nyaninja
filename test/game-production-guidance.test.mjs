@@ -2,6 +2,17 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { gameProductionGuidance } from '../src/core/game-production-guidance.mjs';
 
+test('game production guidance registers complete owner-grounded requirements before implementation', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'game_register_requirements',
+    'complete owner-grounded requirement contract',
+    'exact sourceText excerpts',
+    'include all explicit features and constraints',
+    'do not invent genre defaults'
+  ]) assert.ok(guidance.includes(phrase), 'missing owner requirement rule: ' + phrase);
+});
+
 test('game production guidance preserves genre-defining interactions instead of genericizing games', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
