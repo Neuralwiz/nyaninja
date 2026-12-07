@@ -42,8 +42,10 @@ test('contract merges game state with render telemetry the game cannot fake with
   kit.draw(ctx, sprite, 10, 10, { type: 'player', state: 'attack' });
   kit.draw(ctx, 'missing-sprite', 10, 10, { type: 'enemy:hound' });
   kit.sfx('hit');
-  const api = kit.contract({ snapshot: () => ({ scene: 'playing', player: { x: 1, y: 2 } }), arrange: name => name === 'low_hp', controls: { attack: 'mouse' }, seed: 7 });
+  const testPlan = { move: [{ op: 'key', key: 'KeyD', ms: 120 }, { op: 'snap', label: 'after-move' }] };
+  const api = kit.contract({ snapshot: () => ({ scene: 'playing', player: { x: 1, y: 2 } }), arrange: name => name === 'low_hp', controls: { attack: 'mouse' }, testPlan, seed: 7 });
   assert.equal(root.__NYANINJA_GAMEPLAY__, api);
+  assert.deepEqual(api.testPlan, testPlan, 'project-authored probes travel through the shared runtime contract');
   const snap = api.snapshot();
   assert.equal(snap.render.entityModes.player.mode, 'sprite');
   assert.equal(snap.render.entityModes['enemy:hound'].mode, 'shape');
