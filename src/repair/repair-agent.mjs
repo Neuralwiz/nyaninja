@@ -514,6 +514,9 @@ export async function runRepairAgent({
     if (!selected) {
       const identity = {
         artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? repairContext?.artifactDigest ?? null,
+        sourceDigest: repairContext?.sourceDigest ?? null,
+        evaluatorDigest: repairContext?.evaluatorDigest ?? repairContext?.evaluator?.sha256 ?? null,
+        planDigest: repairContext?.planDigest ?? null,
         sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
         workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null
       };
@@ -759,6 +762,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     observations: input.repairContext?.observations ?? [],
     identity: {
       artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? input.repairContext?.artifactDigest ?? null,
+      sourceDigest: input.repairContext?.sourceDigest ?? null,
+      evaluatorDigest: input.repairContext?.evaluatorDigest ?? input.repairContext?.evaluator?.sha256 ?? null,
+      planDigest: input.repairContext?.planDigest ?? null,
       sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
       workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null
     }
