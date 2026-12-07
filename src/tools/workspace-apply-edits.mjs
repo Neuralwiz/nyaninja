@@ -211,6 +211,10 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
         currentSha ? 'current sha256 ' + currentSha : 'file is absent'));
       continue;
     }
+    if (mode === 'replace' && !current) {
+      errors.push(editError(index, path, 'FILE_NOT_FOUND', 'exact replacement requires an existing file'));
+      continue;
+    }
     if (mode === 'delete') {
       const removed = current.content ? current.content.split('\n').length - (current.content.endsWith('\n') ? 1 : 0) : 0;
       planned.push({ index, path, op: 'delete', oldSha256: currentSha, newSha256: null, content: null, bytes: 0, linesAdded: 0, linesRemoved: removed });
@@ -232,7 +236,7 @@ export async function planWorkspaceEdits({ coordinator, edits, allowedWritePaths
       ({ added, removed } = lineDelta(current.content, content));
     } else {
       try { ({ content, added, removed } = applyUnifiedDiff(current?.content ?? '', edit.unified_diff)); }
-      catch (error) { errors.push(editError(index, path, String(error.message).slice(0, 60)); continue; }
+      catch (error) { errors.push(editError(index, path, String(error.message).slice(0, 60))); continue; }
     }
     if (content.includes('\0')) { errors.push(editError(index, path, 'CONTENT_INVALID')); continue; }
     const bytes = byteLength(content);
@@ -293,7 +297,8 @@ export async function applyWorkspaceEdits({ coordinator, edits, dryRun = false, 
 
 /** Paths a successful batch changed (for answer policy / changed-after-build checks). */
 export function workspaceEditsChangedPaths(receipt) {
-  if (receipt?.kind !== 'tool' || receipt.status !== 'ok' || receipt.name !== WORKSPACE_APPLY_EDITS_TOOL) return [];
+  if (receipt?.kind !== 'tool' || receipt.status !== 'ok' ||
+      ![WORKSPACE_APPLY_EDITS_TOOL, 'workspace_edit_file'].includes(receipt.name)) return [];
   if (receipt.output?.status !== 'applied' || !Array.isArray(receipt.output.files)) return [];
   return receipt.output.files.filter(f => typeof f?.path === 'string')
     .map(f => ({ path: f.path, operation: f.op === 'delete' ? 'delete' : 'write' }));
