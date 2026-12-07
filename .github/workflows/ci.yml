@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: nyaninja-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve mainline verification: concurrent pushes queue instead of cancelling one another.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   verify:
