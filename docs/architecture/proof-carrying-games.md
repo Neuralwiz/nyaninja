@@ -11,11 +11,7 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
 
 ## Design
 
-1. **Claims are derived, not self-reported.** `extractGameClaims(goal)`
-   (`src/core/game-claim-ledger.mjs`) deterministically maps the owner's prompt to a
-   catalogue of 23 testable claims (movement, melee_attack, enemy_kill, loot_pickup,
-   inventory, equipment≥N, areas≥N, boss, boss_patterns≥N, pause, death, restart,
-   audio, sprite_alpha, animation …). The model cannot add or remove claims (AGENTS rule 4).
+1. **Requirements are registered from the owner's actual request.** Before implementation, the agent calls `game_register_requirements` and decomposes the request into distinct observable objectives. Each objective carries an exact contiguous `sourceText` excerpt from the owner prompt, a concise outcome and a relative importance. The Worker validates every excerpt against the original owner goal and hashes the contract. This is a per-project model-derived requirement set, not a genre checklist; registration is not implementation or proof. The older deterministic `CLAIM_CATALOGUE` remains a compatibility signal, not the complete requirement set.
 2. **Every game exposes a test contract.** `NyaKit.contract({snapshot, arrange, controls})`
    publishes `window.__NYANINJA_GAMEPLAY__`: source-owned state plus `arrange(name)` hooks
    that set up a situation (near_enemy, loot_nearby, boss_arena, low_hp …) through the real
@@ -24,7 +20,7 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
    (`src/adapters/game/artifact-playtest.mjs`) runs one Browser Run call per scenario with
    real CDP keyboard/mouse events against the signed artifact, collects before/after
    snapshots and frames, and renders an asset contact sheet.
-4. **Ledger.** `evaluateClaimLedger` turns the run into rows `proven | failed |
+4. **Ledger.** Every registered owner objective must map to a project-authored test claim and a real-input scenario. Unmapped objectives remain explicit `not_run` rows and are counted in `requirementCoverage`; they cannot disappear because the project omitted a test. The contract digest, plan digest and artifact digest are retained together. `evaluateClaimLedger` turns the run into rows `proven | failed |
    not_implemented | not_run` with evidence, method (`input` vs `arranged_input`) and
    frames; verdict `proven | partial | unplayable | not_run`.
 5. **Ledger is binding.**
@@ -69,3 +65,8 @@ A game may expose an optional `testPlan` object on the object passed to `NyaKit.
 ## Project-defined proof claims
 
 A compatible game can extend `NyaKit.contract({ snapshot, controls, testPlan })` with a `testPlan` object containing `scenarios` and optional `claims`. A project claim names an exact phrase from the owner's request (`intent`), a scenario that uses real keyboard, declared-control, or mouse input, and a read-only assertion over a before/after snapshot path. Supported predicates are `changed`, `increased`, `decreased`, `equals`, `truthy`, `falsy`, and `exists`. Paths are bounded and prototype-sensitive segments are rejected. The adapter runs each new scenario against the exact captured artifact, captures the snapshots itself, and the ledger evaluates the predicate independently; the project cannot submit a pass result. Project claims are supplemental and their intent phrase must occur in the owner's original request. A missing or invalid plan is never treated as proof.
+
+
+## Owner-derived requirement coverage
+
+`game_register_requirements` is available to the chat agent for substantial game creation in a persistent project. It accepts up to 24 objective records, but every `sourceText` must be an exact substring of the original owner request; duplicate IDs and duplicate excerpts are rejected. The contract is content-addressed against that request. The project test plan must then use a matching exact excerpt in each claim's `intent`, point to a bounded real-input scenario, and provide a read-only state assertion. The server independently revalidates the contract and plan. Requirements without a matching plan are retained as `not_run / PROJECT_REQUIREMENT_NOT_COVERED`; the coverage summary exposes total, covered and missing counts. A requirement contract is not a quality score and does not prove that the agent's decomposition is semantically complete—the agent is instructed to include all explicit requested mechanics, content, interactions and constraints, while avoiding invented defaults.
