@@ -241,7 +241,6 @@ export function createGameQualityDirectorTool({ persistDecision = null, emit = (
       const decision = evaluateGameQualityDecision(input);
       if (typeof persistDecision === 'function') {
         await persistDecision(decision);
-        emit({ type: 'game.quality_decision_recorded', status: decision.status, selected: decision.selected?.id ?? null });
         return { ...decision, journal: 'persisted' };
       }
       emit({ type: 'game.quality_decision_unpersisted', status: decision.status });
