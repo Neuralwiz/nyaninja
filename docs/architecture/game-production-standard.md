@@ -96,3 +96,14 @@ When the Worker has both `XAI_API_KEY` and the private `GAME_ASSETS` R2 binding,
 ### Asset usage evidence audit
 
 After the exact compiled artifact is opened in Browser Run, `project_build` audits each registered binary asset against three independent observations: a reference in the frozen project source, a matching path in the signed build-artifact manifest, and a matching resource URL observed by the browser. The browser probe records image/media/font resources and failed image loads. Each asset is reported as `verified`, `unreferenced`, `missing_from_build`, `browser_load_failed` or `not_observed`; the aggregate remains `inconclusive` whenever evidence is missing. A missing artifact or unobserved browser resource is never treated as success. This is delivery verification, not subjective art-quality scoring or gameplay verification.
+
+
+## Adaptive game quality director
+
+The existing Operator exposes `game_quality_director` for substantial game work. The creative contract is derived from the current game's intent and contains only the outcomes that matter for that project; it is not a fixed genre checklist or a universal quality score.
+
+The tool accepts current observations and their evidence references, plus feasible next actions through already registered Operator tools. It ranks candidate actions using project-specific objective importance, observed impact, confidence, expected gain, dependency readiness and estimated cost. The score is a relative prioritization aid, not a pass/fail threshold. A selected action is a recommendation for the Operator to execute; the tool does not dispatch tools itself.
+
+Evidence states are explicit: `verified`, `failed`, `not_run` and `inconclusive`. A verified observation must include at least one observed evidence reference. Browser observations, signed artifact digests, playtest claims, simulations, source hashes and asset audits remain distinct evidence kinds. Missing or inconclusive evidence is not a pass. The director does not independently authenticate a model-supplied evidence reference and does not certify visual quality, gameplay, gambling math or regulatory compliance; the Operator must use actual tool receipts and current artifact/source identities when constructing the input.
+
+Each decision is appended to the current mission's existing event journal as `game.quality_decision`, correlated to the mission run. This reuses the existing mission journal and does not add a second memory, agent, quality database or repair loop. The production guidance asks the Operator to execute the selected existing tool, gather fresh evidence on the resulting revision, and reassess until the project's contract is evidenced, no useful action remains, or the real task/resource budget is exhausted.
