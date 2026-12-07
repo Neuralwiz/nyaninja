@@ -172,7 +172,7 @@ test('a 100-step mission runs end to end with parallel reads, rebases and an int
   } };
   const result = await runAgent({ runId: 'hundred', goal: 'Long research mission', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true,
     policy: runPolicy({ maxSteps: 100, maxToolCalls: 300, maxRunMs: 600000, maxContextChars: 60000 }) });
-  assert.equal(result.status, 'completed');
+  assert.equal(result.status, "completed", JSON.stringify({reason: result.reason}));
   assert.equal(result.answer, 'Mission complete.');
   assert.equal(reads(), (total - 2) * 2);
   assert.ok(result.receipts.filter(receipt => receipt.kind === 'context').length >= 3, 'the context was rebased several times');
@@ -181,4 +181,21 @@ test('a 100-step mission runs end to end with parallel reads, rebases and an int
   assert.equal(await result.journal.verify(), true);
   assert.ok(receiptDigest(result.receipts).split('\n').length <= 60);
   assert.match(missionBrief(result.mission, result.receipts, { step: 97, maxSteps: 100, toolCalls: 188, maxToolCalls: 300, elapsedMs: 1000 }), /Progress: step 97 of 100/);
+});
+
+test('re-reading the same source is activity, not progress: the stall guard fires even though every call succeeds', async () => {
+  const { reg } = registry({ payloadChars: 50 });
+  const seen = [];
+  let turn = 0;
+  const model = { complete: async ({ messages, tools }) => {
+    turn++;
+    seen.push(messages.filter(message => message.role === 'system').at(-1)?.content ?? '');
+    if (turn === 1) return calls(1, plan(['Get data', 'in_progress']));
+    if (tools.length === 0) return { kind: 'final', text: 'Stopped: nothing new to learn.' };
+    return calls(turn, { name: 'read_source', arguments: { id: 7 } });
+  } };
+  const result = await runAgent({ runId: 'reread', goal: 'Get data', model, registry: reg, authorizeTool: allow, answerPolicy, missionMemory: true, policy: runPolicy({ maxSteps: 20, maxToolCalls: 20 }) });
+  assert.equal(result.status, 'completed');
+  assert.ok(seen.some(text => /^STALL NOTICE: 3 steps in a row without progress\./.test(text)), 'the agent is told it is repeating itself');
+  assert.ok(result.receipts.some(receipt => receipt.name === 'stall_notice' && /Repeated without effect|already seen/.test(receipt.output?.detail ?? '')), 'the journal records why');
 });

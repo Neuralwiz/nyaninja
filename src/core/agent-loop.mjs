@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
+import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,missionBrief,openSteps,planText,remainingPlanText} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
@@ -79,6 +80,7 @@ export async function runAgent({
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
  let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
+ let progressLedger=createProgressLedger(),lastNoProgress=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
  let baseMessages=[...messages],lastStepStart=messages.length;
  let checkpoint=null;
@@ -104,6 +106,7 @@ export async function runAgent({
    checkpointSequence=checkpoint.sequence;
    toolCalls=Number.isSafeInteger(checkpoint.toolCalls)?checkpoint.toolCalls:0;
    stalled=Number.isSafeInteger(checkpoint.stalled)?checkpoint.stalled:0;
+   progressLedger=createProgressLedger(checkpoint.progress);
    openPlanContinuations=Number.isSafeInteger(checkpoint.openPlanContinuations)?checkpoint.openPlanContinuations:0;
    forceFinal=checkpoint.forceFinal??null;
    timeNoteSent=checkpoint.timeNoteSent===true;
@@ -187,7 +190,7 @@ export async function runAgent({
   const value={
    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
    messages:structuredClone(messages),baseMessages:structuredClone(baseMessages),
-   mission:mission?structuredClone(mission):null,toolCalls,stalled,openPlanContinuations,
+   mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),openPlanContinuations,
    forceFinal,timeNoteSent,lastStepStart
   };
   const saved=await checkpointStore.save({runId:checkpointKey,expectedVersion:checkpointVersion,checkpoint:value});
@@ -572,12 +575,15 @@ export async function runAgent({
   }
   {const early=await drain();if(early)return early;}
   if(mission) {
-   const progressed=allReceipts.slice(receiptsBeforeStep).some(receipt=>receipt.kind==='tool'&&receipt.status==='ok');
+   // Progress is new evidence, not activity: a repeated result or the same failure again does not count.
+   const {progressed,transitions,counts}=progressLedger.observeStep(allReceipts.slice(receiptsBeforeStep));
+   if(transitions.length)emit({type:'agent.progress',step,progressed,counts});
+   if(!progressed)lastNoProgress=describeNoProgress(transitions);
    stalled=progressed?0:stalled+1;
    if(stalled===policy.stallNoteAfter) {
-    emit({type:'agent.stall_detected',step,stalledSteps:stalled});
-    await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled}});
-    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without a successful tool result. Do not repeat what failed. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+planText(mission)});
+    emit({type:'agent.stall_detected',step,stalledSteps:stalled,detail:lastNoProgress});
+    await record({kind:'mission',name:'stall_notice',status:'ok',input:{step},output:{stalledSteps:stalled,detail:lastNoProgress}});
+    messages.push({role:'system',content:'STALL NOTICE: '+stalled+' steps in a row without progress. '+lastNoProgress+' Do not repeat what failed or re-read what you already have. Re-read your plan, then take a materially different route: another source, another tool, a smaller step, or a different way to observe the problem. If the step is truly impossible, mark it blocked with the reason.\n'+planText(mission)});
    } else if(stalled>=policy.stallStopAfter&&!forceFinal) {
     forceFinal='STALLED';
     emit({type:'agent.stall_stop',step,stalledSteps:stalled});

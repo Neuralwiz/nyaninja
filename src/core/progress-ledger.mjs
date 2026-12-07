@@ -1,0 +1,105 @@
+/**
+ * Progress ledger: tells real progress from activity.
+ *
+ * A step that "succeeded" is not a step that moved the mission forward. Running the same
+ * failing test again, re-reading the same page or getting the same error back is activity
+ * with no information gain. The ledger fingerprints every tool receipt (the action and its
+ * outcome, with volatile fields such as ids, timestamps and durations stripped) and classifies
+ * each step against everything the run has already observed, using Omega's failure transitions:
+ *
+ *   RESOLVED    an action that failed before now succeeds
+ *   SHIFTED     the same action fails in a different way (needs a new diagnosis, but it moved)
+ *   PROGRESSED  new evidence: a successful outcome this run has not seen before
+ *   STAGNATED   the same action failed the same way again, or nothing new was observed
+ *   REGRESSED   an action that succeeded before now fails
+ *
+ * A step counts as progress only if it RESOLVED, SHIFTED or PROGRESSED something. The state is
+ * plain data so the agent checkpoint can carry it across a resume. Deterministic, no model calls.
+ */
+import {createHash} from 'node:crypto';
+
+export const PROGRESS_TRANSITIONS = Object.freeze(['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED']);
+const PROGRESSING = new Set(['RESOLVED', 'SHIFTED', 'PROGRESSED']);
+const VOLATILE_KEYS = new Set([
+ 'receipt', 'receiptId', 'executionId', 'idempotencyKey', 'requestId', 'runId', 'callId', 'toolCallId',
+ 'at', 'ts', 'time', 'timestamp', 'startedAt', 'finishedAt', 'completedAt', 'createdAt', 'updatedAt', 'fetchedAt', 'capturedAt',
+ 'durationMs', 'elapsedMs', 'latencyMs', 'tookMs', 'ms', 'leaseExpiresAt', 'expiresAt', 'nonce'
+]);
+const MAX_ACTIONS = 400;
+const sha = value => createHash('sha256').update(value).digest('hex').slice(0, 24);
+
+/** Canonical, volatile-free form of a tool payload, bounded in depth and size. */
+function stable(value, depth = 0, strip = true) {
+ if (value === null || value === undefined) return null;
+ if (typeof value === 'string') return value.length > 4000 ? value.slice(0, 4000) + '#' + value.length : value;
+ if (typeof value !== 'object') return value;
+ if (depth > 6) return '[deep]';
+ if (Array.isArray(value)) return value.slice(0, 200).map(item => stable(item, depth + 1, strip));
+ const out = {};
+ for (const key of Object.keys(value).sort()) if (!strip || !VOLATILE_KEYS.has(key)) out[key] = stable(value[key], depth + 1, strip);
+ return out;
+}
+const fingerprint = (value, strip = true) => { try { return sha(JSON.stringify(stable(value, 0, strip))); } catch { return 'unserializable'; } };
+
+/** A tool can report failure inside an ok receipt: a non-zero exit code, ok:false, a failed status. */
+function failureOf(receipt) {
+ const output = receipt?.output;
+ if (receipt.status !== 'ok') {
+  const code = typeof output?.error === 'string' ? output.error : typeof output?.reason === 'string' ? output.reason : receipt.status;
+  return String(code).slice(0, 100);
+ }
+ if (!output || typeof output !== 'object') return null;
+ if (Number.isSafeInteger(output.exitCode) && output.exitCode !== 0) return 'EXIT_' + output.exitCode + ':' + fingerprint(output);
+ if (output.ok === false) return 'NOT_OK:' + fingerprint(output);
+ if (typeof output.status === 'string' && /^(failed|failure|error|errored)$/i.test(output.status)) return 'FAILED:' + fingerprint(output);
+ return null;
+}
+
+export function createProgressLedger(state = null) {
+ // actionKey -> {outcome, failure}; outcomes is every outcome digest seen in this run.
+ const actions = new Map(Array.isArray(state?.actions) ? state.actions.filter(entry => Array.isArray(entry) && entry.length === 2) : []);
+ const outcomes = new Set(Array.isArray(state?.outcomes) ? state.outcomes : []);
+ return {
+  /**
+   * Classify one step from its tool receipts. Non-tool receipts (model, plan, notices) and
+   * idempotent duplicates carry no new evidence about the world and are ignored.
+   */
+  observeStep(receipts) {
+   const transitions = [];
+   for (const receipt of Array.isArray(receipts) ? receipts : []) {
+    if (receipt?.kind !== 'tool' || receipt.status === 'duplicate' || receipt.status === 'in_progress') continue;
+    const name = String(receipt.name || 'unknown');
+    // The call is what the agent chose to do: every argument matters. Only the result has noise.
+    const actionKey = name + ':' + fingerprint(receipt.input, false);
+    const failure = failureOf(receipt);
+    const outcome = sha(actionKey + '|' + (failure ?? 'ok:' + fingerprint(receipt.output)));
+    const before = actions.get(actionKey);
+    let transition;
+    if (before?.failure && !failure) transition = 'RESOLVED';
+    else if (before && !before.failure && failure) transition = 'REGRESSED';
+    else if (before?.failure && failure) transition = before.failure === failure ? 'STAGNATED' : 'SHIFTED';
+    // A first attempt that fails is not progress; only a new successful observation is.
+    else transition = failure || outcomes.has(outcome) ? 'STAGNATED' : 'PROGRESSED';
+    transitions.push({tool: name, transition, failure: failure ? failure.split(':')[0] : null, repeated: before !== undefined});
+    outcomes.add(outcome);
+    actions.delete(actionKey); actions.set(actionKey, {outcome, failure});
+    while (actions.size > MAX_ACTIONS) actions.delete(actions.keys().next().value);
+   }
+   while (outcomes.size > MAX_ACTIONS * 2) outcomes.delete(outcomes.values().next().value);
+   const progressed = transitions.some(item => PROGRESSING.has(item.transition));
+   const counts = Object.fromEntries(PROGRESS_TRANSITIONS.map(key => [key, transitions.filter(item => item.transition === key).length]).filter(([, n]) => n));
+   return {progressed, transitions, counts};
+  },
+  /** Plain data for the agent checkpoint. */
+  snapshot() { return {schema: 'nyaninja/progress-ledger/v1', actions: [...actions.entries()], outcomes: [...outcomes]}; }
+ };
+}
+
+/** One line for the model: what repeated without effect, so the next step can change route. */
+export function describeNoProgress(transitions) {
+ const stuck = transitions.filter(item => item.transition === 'STAGNATED' || item.transition === 'REGRESSED');
+ if (!stuck.length) return 'No tool produced a result this run has not already seen.';
+ const parts = [...new Map(stuck.map(item => [item.tool + item.transition, item])).values()].slice(0, 4)
+  .map(item => item.tool + (item.transition === 'REGRESSED' ? ' now fails where it worked before' : item.failure ? ' failed the same way again (' + item.failure + ')' : ' returned exactly what it returned before'));
+ return 'Repeated without effect: ' + parts.join('; ') + '.';
+}

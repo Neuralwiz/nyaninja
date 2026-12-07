@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createProgressLedger,describeNoProgress} from '../src/core/progress-ledger.mjs';
+
+const tool = (name, input, output, status = 'ok', extra = {}) => ({kind: 'tool', name, status, input, output, id: 'r' + Math.random(), startedAt: new Date().toISOString(), ...extra});
+
+test('the same successful result twice is activity, not progress', () => {
+ const ledger = createProgressLedger();
+ assert.equal(ledger.observeStep([tool('read_page', {url: 'a'}, {text: 'Everest 8849 m', fetchedAt: 1})]).progressed, true);
+ const again = ledger.observeStep([tool('read_page', {url: 'a'}, {text: 'Everest 8849 m', fetchedAt: 2})]);
+ assert.equal(again.progressed, false, 'volatile fields do not make an old result new');
+ assert.equal(again.transitions[0].transition, 'STAGNATED');
+});
+
+test('a test command that keeps failing the same way is stagnation even though the tool call is ok', () => {
+ const ledger = createProgressLedger();
+ const run = out => ledger.observeStep([tool('terminal', {cmd: 'npm test'}, out)]);
+ assert.equal(run({exitCode: 1, stdout: 'expected 2 got 3'}).transitions[0].transition, 'STAGNATED', 'a first failure is not progress');
+ assert.equal(run({exitCode: 1, stdout: 'expected 2 got 3', durationMs: 9}).transitions[0].transition, 'STAGNATED');
+ const shifted = run({exitCode: 1, stdout: 'TypeError at line 40'});
+ assert.equal(shifted.transitions[0].transition, 'SHIFTED');
+ assert.equal(shifted.progressed, true, 'a failure that changed character moved the diagnosis');
+ assert.equal(run({exitCode: 0, stdout: 'ok'}).transitions[0].transition, 'RESOLVED');
+ assert.equal(run({exitCode: 2, stdout: 'boom'}).transitions[0].transition, 'REGRESSED');
+});
+
+test('blocked and failed receipts are classified by their failure code, duplicates are ignored', () => {
+ const ledger = createProgressLedger();
+ ledger.observeStep([tool('fetch', {u: 1}, {error: 'HTTP_404'}, 'failed')]);
+ const same = ledger.observeStep([tool('fetch', {u: 1}, {error: 'HTTP_404'}, 'failed'), tool('fetch', {u: 1}, null, 'duplicate'), {kind: 'model', name: 'complete', status: 'ok'}]);
+ assert.equal(same.progressed, false);
+ assert.deepEqual(same.counts, {STAGNATED: 1});
+ assert.match(describeNoProgress(same.transitions), /fetch failed the same way again \(HTTP_404\)/);
+});
+
+test('arguments are part of the action: reading another source is a new observation', () => {
+ const ledger = createProgressLedger();
+ assert.equal(ledger.observeStep([tool('read_source', {id: 1}, {id: 1, text: 'x'})]).progressed, true);
+ assert.equal(ledger.observeStep([tool('read_source', {id: 2}, {id: 2, text: 'x'})]).progressed, true);
+});
+
+test('the ledger survives a checkpoint round trip', () => {
+ const first = createProgressLedger();
+ first.observeStep([tool('search', {q: 'x'}, {hits: [1]})]);
+ const resumed = createProgressLedger(JSON.parse(JSON.stringify(first.snapshot())));
+ assert.equal(resumed.observeStep([tool('search', {q: 'x'}, {hits: [1]})]).progressed, false);
+ assert.equal(resumed.observeStep([tool('search', {q: 'y'}, {hits: [2]})]).progressed, true);
+});
