@@ -112,3 +112,16 @@ test('slot guidance coordinates premium-studio disciplines without a fixed slot 
     'existing RepairAgent remains the one repair loop'
   ]) assert.ok(guidance.includes(phrase), 'missing studio standard: ' + phrase);
 });
+
+
+test('slot quality expectations are derived per game instead of fixed studio thresholds', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'game-specific math quality profile',
+    'actual creative contract',
+    'pass it as qualityProfile',
+    'Never apply universal hit-rate',
+    'absent expectations remain descriptive measurements, not failures',
+    'RTP must be compared with its own confidence interval'
+  ]) assert.ok(guidance.includes(phrase), 'missing adaptive quality guidance: ' + phrase);
+});
