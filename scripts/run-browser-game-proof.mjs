@@ -293,7 +293,7 @@ async function main() {
       throw new Error('BROWSER_GAME_CANDIDATE_INPUT_DIGEST_MISMATCH');
     }
     fixedSource = candidateBytes.toString('utf8');
-    candidateOrigin = 'external-candidate-file';
+    candidateOrigin = 'externally-supplied-file';
   } else {
     if (vulnerableSource.split(FIX_FIND).length !== 2) throw new Error('BROWSER_GAME_FIX_ANCHOR_NOT_UNIQUE');
     fixedSource = vulnerableSource.replace(FIX_FIND, FIX_REPLACE);
@@ -562,6 +562,7 @@ async function main() {
       candidateOrigin,
       candidateInputPath,
       candidateInputSha256,
+      patchStatus: candidateOrigin === 'deterministic-fixture-adapter' ? 'fixture-exact-match-recorded' : 'not-included-candidate-file-only',
       patch: candidateOrigin === 'deterministic-fixture-adapter' ? [{
         path: 'fixtures/browser-game/game.js',
         expectedSha256: sourceDigest,
@@ -587,7 +588,7 @@ async function main() {
       schema: 'nyaninja/browser-game-proof/v1',
       status: 'passed_pending_human_review',
       runId,
-      modelMode: candidateOrigin === 'deterministic-fixture-adapter' ? 'deterministic-fixture-repair-not-live-llm' : 'externally-generated-candidate-independently-browser-verified',
+      modelMode: candidateOrigin === 'deterministic-fixture-adapter' ? 'deterministic-fixture-repair-not-live-llm' : 'externally-supplied-candidate-independently-browser-verified',
       candidateOrigin,
       candidateInputSha256,
       target: 'fixtures/browser-game',
