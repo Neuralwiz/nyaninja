@@ -1467,7 +1467,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
   'build.artifact_preview_completed', 'build.project_build_completed',
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
-  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed',
+  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded',
   'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
   'project.memory_loaded', 'project.memory_unavailable'
 ]);
@@ -1558,6 +1558,29 @@ function chatAgentActivityFromEvent(event) {
     details.artifactDigest = event.artifactDigest;
   }
   if (typeof event.browserStatus === 'string') details.browserStatus = safeChatActivityText(event.browserStatus, 48);
+  if (type === 'gameplay.quality_decision_recorded' && event.qualityDecision?.schema === 'nyaninja/game-quality-decision/v1') {
+    const decision = event.qualityDecision;
+    details.gameQualityDecision = {
+      schema: decision.schema,
+      status: decision.status,
+      selected: decision.selected ? {
+        id: decision.selected.id, objectiveId: decision.selected.objectiveId,
+        type: decision.selected.type, tool: decision.selected.tool,
+        relativePriority: decision.selected.relativePriority,
+        evidenceRefs: Array.isArray(decision.selected.evidenceRefs) ? decision.selected.evidenceRefs.slice(0, 8) : []
+      } : null,
+      missingEvidence: Array.isArray(decision.missingEvidence) ? decision.missingEvidence.slice(0, 32) : [],
+      objectiveStates: Array.isArray(decision.objectiveStates) ? decision.objectiveStates.slice(0, 32).map(row => ({
+        id: row.id, status: row.status, importance: row.importance,
+        evidenceCount: row.evidenceCount,
+        evidenceRefs: Array.isArray(row.evidenceRefs) ? row.evidenceRefs.slice(0, 8) : []
+      })) : [],
+      rankedActions: Array.isArray(decision.rankedActions) ? decision.rankedActions.slice(0, 8).map(row => ({
+        id: row.id, objectiveId: row.objectiveId, type: row.type, tool: row.tool,
+        relativePriority: row.relativePriority, blocked: row.blocked
+      })) : []
+    };
+  }
 
   let label = 'Agentaktivitet';
   let tone = 'working';
@@ -1608,6 +1631,7 @@ function chatAgentActivityFromEvent(event) {
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
     case 'game.saved': label = (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel' + (safeChatActivityText(event.title, 60) ? ' · ' + safeChatActivityText(event.title, 60) : ''); tone = 'success'; break;
+    case 'gameplay.quality_decision_recorded': label = event.qualityDecision?.selected ? 'Kvalitetsledaren valde nästa förbättring · ' + safeChatActivityText(event.qualityDecision.selected.id, 64) : 'Kvalitetsledaren granskade spelbevisen'; tone = event.qualityDecision?.status === 'action_selected' ? 'success' : 'warning'; break;
     case 'slot.math_started': label = 'Räknar slotmatematiken' + (Number.isFinite(event.targetRtp) ? ' mot ' + (Math.round(event.targetRtp * 1000) / 10) + ' % RTP' : ''); break;
     case 'slot.math_completed': label = 'Matematiken klar' + (Number.isFinite(event.rtp) ? ' · RTP ' + (Math.round(event.rtp * 1000) / 10) + ' %' : ''); tone = event.ok ? 'success' : 'warning'; break;
     case 'workspace.art_bible_created': label = 'Stilen låst för spelet · ' + (safeChatActivityText(event.styleId, 64) ?? 'stil'); tone = 'success'; break;
