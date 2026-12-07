@@ -388,6 +388,57 @@ export function createRunnerBridge({
       });
     },
 
+    async reconcileExpiredLeases() {
+      const jobs = await store.list('runner-job:');
+      let requeued = 0;
+      let needsReconciliation = 0;
+      let nextLeaseExpiresAt = null;
+      for (const candidate of jobs) {
+        if (candidate.state !== 'running' || !validTime(candidate.lease?.expiresAt)) continue;
+        const expiresAt = Date.parse(candidate.lease.expiresAt);
+        if (expiresAt > Date.parse(time())) {
+          if (nextLeaseExpiresAt === null || expiresAt < Date.parse(nextLeaseExpiresAt)) {
+            nextLeaseExpiresAt = new Date(expiresAt).toISOString();
+          }
+          continue;
+        }
+        const updated = await mutate(candidate.jobId, current => {
+          if (current.state !== 'running' || !validTime(current.lease?.expiresAt) ||
+              Date.parse(current.lease.expiresAt) > Date.parse(time())) return null;
+          return {
+            ...current,
+            state: current.attempt >= maxAttempts ? 'needs_reconciliation' : 'queued',
+            lease: null,
+            lastLeaseExpiredAt: time()
+          };
+        });
+        if (updated.version > candidate.version) {
+          if (updated.state === 'queued') requeued += 1;
+          else if (updated.state === 'needs_reconciliation') needsReconciliation += 1;
+        }
+      }
+      return {
+        requeued, needsReconciliation, nextLeaseExpiresAt,
+        pendingOutbox: await countPending()
+      };
+    },
+
+    async getMissionRecoverySnapshot({ missionId } = {}) {
+      assertId(missionId, 'RUNNER_MISSION_ID_REQUIRED');
+      const jobs = await store.list('runner-job:');
+      return jobs.filter(job => job.missionId === missionId).map(job => ({
+        jobId: job.jobId, projectId: job.projectId, missionId: job.missionId,
+        runId: job.runId, state: job.state, attempt: job.attempt, version: job.version,
+        lease: job.lease ? { runnerId: job.lease.runnerId, expiresAt: job.lease.expiresAt } : null,
+        resultDigest: job.runnerReceipt?.resultDigest ?? null,
+        receiptDigest: job.runnerReceipt ? sha256(canonicalJson(job.runnerReceipt)) : null,
+        verification: job.verification ? clone(job.verification) : null,
+        pendingEvidence: (job.missionOutbox ?? []).filter(entry => !entry.deliveredAt).length,
+        lastEvidenceSeq: (job.missionOutbox ?? []).at(-1)?.sequence ?? 0,
+        updatedAt: job.updatedAt
+      }));
+    },
+
     async getJob(jobId) { return read(jobId); },
 
     /**

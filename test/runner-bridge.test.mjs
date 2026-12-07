@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRunnerBridge, memoryRunnerStore } from '../src/runner/runner-bridge.mjs';
+import { createDurableObjectRunnerStore } from '../src/runner/durable-object-store.mjs';
+import { createDurableObjectMissionStore } from '../src/core/durable-object-mission-store.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const key = Buffer.alloc(32, 7);
@@ -224,4 +226,99 @@ test('mission outbox retries idempotently and acknowledges only after journal ap
   assert.notEqual(calls[1], calls[2]);
   const events = await runner.listMissionOutbox({ missionId: 'mission-1' });
   assert.ok(events.every(event => event.deliveredAt && Number.isSafeInteger(event.journalSeq)));
+});
+
+
+function fakeStorage() {
+  let rows = new Map();
+  const kv = {
+    get(key) { const value = rows.get(key); return value === undefined ? undefined : structuredClone(value); },
+    put(key, value) { rows.set(key, structuredClone(value)); },
+    delete(key) { return rows.delete(key); },
+    list({ prefix = '', startAfter = null, reverse = false, limit = null } = {}) {
+      let entries = [...rows.entries()]
+        .filter(([key]) => key.startsWith(prefix) && (startAfter === null || key > startAfter))
+        .sort(([a], [b]) => a.localeCompare(b));
+      if (reverse) entries.reverse();
+      if (Number.isSafeInteger(limit)) entries = entries.slice(0, limit);
+      return entries.map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
+    }
+  };
+  return {
+    kv,
+    transactionSync(callback) {
+      const before = new Map([...rows.entries()].map(([key, value]) => [key, structuredClone(value)]));
+      try { return callback(); } catch (error) { rows = before; throw error; }
+    }
+  };
+}
+
+test('expired runner leases are requeued or reconciled and produce Mission evidence', async () => {
+  let clock = new Date('2026-12-03T10:00:10.000Z');
+  const runner = bridge({ now: () => clock, leaseMs: 5_000, maxAttempts: 2 });
+  await runner.enqueue(base());
+  const first = await runner.claimNext({ runnerId: 'runner-a' });
+  clock = new Date('2026-12-03T10:00:16.000Z');
+  const recovered = await runner.reconcileExpiredLeases();
+  assert.equal(recovered.requeued, 1);
+  assert.equal((await runner.getJob(first.job.jobId)).state, 'queued');
+  await runner.claimNext({ runnerId: 'runner-b' });
+  clock = new Date('2026-12-03T10:00:22.000Z');
+  const exhausted = await runner.reconcileExpiredLeases();
+  assert.equal(exhausted.needsReconciliation, 1);
+  assert.equal((await runner.getJob(first.job.jobId)).state, 'needs_reconciliation');
+  const events = await runner.listMissionOutbox({ missionId: 'mission-1' });
+  assert.deepEqual(events.map(event => event.payload.state),
+    ['queued', 'running', 'queued', 'running', 'needs_reconciliation']);
+});
+
+test('runner recovery snapshot is mission-scoped and exposes no lease capability', async () => {
+  const runner = bridge();
+  const { job } = await runner.enqueue(base());
+  const claim = await runner.claimNext({ runnerId: 'private-runner' });
+  const [snapshot] = await runner.getMissionRecoverySnapshot({ missionId: 'mission-1' });
+  assert.equal(snapshot.jobId, job.jobId);
+  assert.equal(snapshot.runId, 'run-1');
+  assert.equal(snapshot.state, 'running');
+  assert.equal(snapshot.lease.runnerId, 'private-runner');
+  assert.equal('token' in snapshot.lease, false);
+  assert.equal(JSON.stringify(snapshot).includes(claim.capability.token), false);
+});
+
+test('runner lifecycle is reconciled into the canonical Mission event stream', async () => {
+  const storage = fakeStorage();
+  const missionStore = createDurableObjectMissionStore({ storage });
+  await missionStore.append({
+    projectId: 'project-1', missionId: 'mission-1', type: 'mission.accepted',
+    actor: { kind: 'operator', id: 'commander' }, correlationId: 'mission-1',
+    idempotencyKey: 'mission-accepted-1', payload: { goal: 'Run the local evaluator' }
+  });
+  const runner = bridge({ store: createDurableObjectRunnerStore({ storage, prefix: 'nyaninja:runner:' }) });
+  const appendMissionEvent = command => missionStore.append({
+    ...command, actor: { kind: 'system', id: 'runner-bridge' }
+  });
+  const { job } = await runner.enqueue(base());
+  await runner.flushMissionOutbox({ appendMissionEvent });
+  const claim = await runner.claimNext({ runnerId: 'runner-mission' });
+  await runner.flushMissionOutbox({ appendMissionEvent });
+  await runner.heartbeat({ jobId: job.jobId, runnerId: 'runner-mission', leaseToken: claim.capability.token });
+  await runner.flushMissionOutbox({ appendMissionEvent });
+  await runner.submitResult({
+    jobId: job.jobId, runnerId: 'runner-mission', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  await runner.flushMissionOutbox({ appendMissionEvent });
+  await runner.beginVerification({ jobId: job.jobId, verifierId: 'independent-verifier' });
+  await runner.flushMissionOutbox({ appendMissionEvent });
+  await runner.completeVerification({
+    jobId: job.jobId, verifierId: 'independent-verifier', status: 'passed',
+    evaluatorSha256: job.evaluator.sha256, evidenceDigest: digest('independent-verification')
+  });
+  await runner.flushMissionOutbox({ appendMissionEvent });
+  const events = await missionStore.listEvents({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.deepEqual(events.slice(1).map(event => event.payload.state),
+    ['queued', 'running', 'running', 'result_submitted', 'verifying', 'completed']);
+  assert.ok(events.slice(1).every(event => event.type === 'mission.runner_activity'));
+  assert.match(events.at(-1).payload.receiptDigest, /^[a-f0-9]{64}$/);
+  assert.equal((await runner.listMissionOutbox({ missionId: 'mission-1', pendingOnly: true })).length, 0);
 });

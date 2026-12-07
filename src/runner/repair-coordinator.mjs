@@ -85,57 +85,60 @@ export class RepairCoordinator extends DurableObject {
 
   async syncRunnerMissionOutbox() {
     try {
-      const result = await this.bridge.flushMissionOutbox({
+      return await this.bridge.flushMissionOutbox({
         appendMissionEvent: command => this.appendMissionEvent({
           ...command,
           actor: { kind: 'system', id: 'runner-bridge' }
         })
       });
-      if (result.remaining > 0) await this.ctx.storage.setAlarm(Date.now() + 5_000);
-      return result;
     } catch {
-      try { await this.ctx.storage.setAlarm(Date.now() + 5_000); } catch {}
-      return { status: 'pending', delivered: 0 };
+      return { status: 'pending', delivered: 0, remaining: 1 };
     }
   }
 
+  async reconcileRunnerLifecycle() {
+    const recovery = await this.bridge.reconcileExpiredLeases();
+    const delivery = await this.syncRunnerMissionOutbox();
+    const pending = delivery.remaining > 0 || recovery.pendingOutbox > 0;
+    const leaseAt = recovery.nextLeaseExpiresAt ? Date.parse(recovery.nextLeaseExpiresAt) : null;
+    if (pending || leaseAt !== null) {
+      const retryAt = pending ? Date.now() + 5_000 : Number.POSITIVE_INFINITY;
+      const nextAt = leaseAt === null ? retryAt : Math.min(retryAt, leaseAt);
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 1_000, nextAt));
+    } else {
+      await this.ctx.storage.deleteAlarm();
+    }
+    return { ...recovery, delivered: delivery.delivered ?? 0, remaining: delivery.remaining ?? 0 };
+  }
+
+  async withRunnerLifecycle(operation) {
+    // Pre-arm so a crash after a durable state write but before journal delivery
+    // still leaves a wakeup capable of reconciling that write.
+    await this.ctx.storage.setAlarm(Date.now() + 5_000);
+    const result = await operation();
+    await this.reconcileRunnerLifecycle();
+    return result;
+  }
+
   async alarm() {
-    await this.syncRunnerMissionOutbox();
+    try {
+      await this.reconcileRunnerLifecycle();
+    } catch {
+      await this.ctx.storage.setAlarm(Date.now() + 5_000);
+    }
   }
 
   async enqueue(input) {
     if (!input?.missionId || !await this.getMission({ projectId: input.projectId, missionId: input.missionId })) {
       throw new Error('RUNNER_MISSION_NOT_FOUND');
     }
-    const result = await this.bridge.enqueue(input);
-    await this.syncRunnerMissionOutbox();
-    return result;
+    return this.withRunnerLifecycle(() => this.bridge.enqueue(input));
   }
-  async claimNext(input) {
-    const result = await this.bridge.claimNext(input);
-    await this.syncRunnerMissionOutbox();
-    return result;
-  }
-  async heartbeat(input) {
-    const result = await this.bridge.heartbeat(input);
-    await this.syncRunnerMissionOutbox();
-    return result;
-  }
-  async submitResult(input) {
-    const result = await this.bridge.submitResult(input);
-    await this.syncRunnerMissionOutbox();
-    return result;
-  }
-  async beginVerification(input) {
-    const result = await this.bridge.beginVerification(input);
-    await this.syncRunnerMissionOutbox();
-    return result;
-  }
-  async completeVerification(input) {
-    const result = await this.bridge.completeVerification(input);
-    await this.syncRunnerMissionOutbox();
-    return result;
-  }
+  claimNext(input) { return this.withRunnerLifecycle(() => this.bridge.claimNext(input)); }
+  heartbeat(input) { return this.withRunnerLifecycle(() => this.bridge.heartbeat(input)); }
+  submitResult(input) { return this.withRunnerLifecycle(() => this.bridge.submitResult(input)); }
+  beginVerification(input) { return this.withRunnerLifecycle(() => this.bridge.beginVerification(input)); }
+  completeVerification(input) { return this.withRunnerLifecycle(() => this.bridge.completeVerification(input)); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
