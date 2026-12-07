@@ -492,6 +492,7 @@ function projectPathValue(state, path) {
   return parts.reduce((value, key) => value && typeof value === 'object' ? value[key] : undefined, state);
 }
 function evaluateProjectClaim(claim, scenarios) {
+  if (claim.scenario === '__requirement_not_planned__') return { status: 'not_run', scenario: claim.scenario, reason: 'PROJECT_REQUIREMENT_NOT_COVERED' };
   const scenario = scenarios?.[claim.scenario];
   const snaps = (scenario?.snaps ?? []).map(item => item?.state).filter(state => state && typeof state === 'object' && !Array.isArray(state));
   if (scenario?.error || snaps.length < 2) return { status: 'not_run', scenario: claim.scenario, reason: 'PROJECT_PROBE_SNAPSHOTS_UNAVAILABLE' };
@@ -596,6 +597,7 @@ const REASON_TEXT = {
   CONTRACT_FIELD_MISSING: 'funktionen finns inte i spelets tillstånd',
   RENDER_TELEMETRY_MISSING: 'spelet ritar inte via NyaKit, så grafiken kan inte bevisas',
   PLAYTEST_CONTRACT_MISSING: 'spelet saknar testkontraktet',
+  PROJECT_REQUIREMENT_NOT_COVERED: 'kravet saknar ett eget verifierbart speltest',
   SCENARIO_NOT_RUN: 'testet kördes inte'
 };
 export const claimReasonText = reason => REASON_TEXT[String(reason ?? '').split(':')[0]] ?? 'kunde inte bevisas';
@@ -633,7 +635,7 @@ function compactEvidence(evidence) {
 export function compactLedger(ledger) {
   if (!ledger?.claims) return null;
   return { schema: ledger.schema, artifactDigest: ledger.artifactDigest, verdict: ledger.verdict, summary: ledger.summary, contractPresent: ledger.contractPresent,
-    projectPlanStatus: ledger.projectPlanStatus ?? 'not_provided', projectPlanDigest: ledger.projectPlanDigest ?? null, projectClaimCount: ledger.projectClaimCount ?? 0,
+    projectPlanStatus: ledger.projectPlanStatus ?? 'not_provided', projectPlanDigest: ledger.projectPlanDigest ?? null, projectClaimCount: ledger.projectClaimCount ?? 0, requirementContractDigest: ledger.requirementContractDigest ?? null, requirementCoverage: ledger.requirementCoverage ?? null,
     claims: ledger.claims.map(row => ({ id: row.id, label: row.label, ...(row.source ? { source: row.source } : {}), ...(row.intent ? { intent: row.intent } : {}), status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
       evidence: compactEvidence(row.evidence),
       frames: (row.frames ?? []).map(frame => frame.label) })) };
