@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { buildRepairEvidenceGraph } from '../src/repair/evidence-graph.mjs';
 import {
   SLOT_MATH_ADAPTER_SCHEMA,
   validateSlotMathAdapter,
@@ -120,6 +121,14 @@ test('simulation reports produce source and plan-bound repair observations witho
   assert.equal(evidence.observations[0].source, 'math_lab');
   assert.equal(evidence.observations[0].status, 'failed');
   assert.equal(evidence.observations[0].code, 'return_distribution_outlier');
+  const graph = buildRepairEvidenceGraph({
+    identity: evidence.identity,
+    observations: evidence.observations
+  });
+  assert.equal(graph.counts.failed, 1);
+  assert.equal(graph.counts.current, 1);
+  assert.equal(graph.counts.stale, 0);
+  assert.equal(graph.status, 'failures_observed');
   const unboundArtifact = createRepairEvidenceFromSimulationReport({ report, findings });
   assert.equal(unboundArtifact.identity.artifactDigest, null);
   assert.throws(() => createRepairEvidenceFromSimulationReport({ report, findings, artifactDigest: 'bad' }), { message: 'SLOT_MATH_ARTIFACT_DIGEST_INVALID' });
