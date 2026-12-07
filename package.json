@@ -38,7 +38,8 @@
     "slot:webagent-proof": "node scripts/run-slot-webagent-proof.mjs --game fixtures/slot-floor/flawed --game fixtures/slot-floor/sound --out artifacts/slot-webagent --desktop 8 --mobile 4 --expect fixtures/slot-floor/expect.json",
     "game:moments-proof": "node scripts/run-moments-proof.mjs",
     "slot:rounds-proof": "node scripts/run-slot-rounds-proof.mjs",
-    "web:design-proof": "node scripts/run-web-design-proof.mjs"
+    "web:design-proof": "node scripts/run-web-design-proof.mjs",
+    "web:agent-proof": "node scripts/run-web-agent-proof.mjs && node scripts/run-web-agent-proof.mjs --no-site-isolation"
   },
   "dependencies": {
     "@cloudflare/codemode": "0.5.6",

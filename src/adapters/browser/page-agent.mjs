@@ -4,12 +4,59 @@
  * `nyaninjaPage` executes in the page itself (serialized with toString), so it must stay
  * self-contained. The builders below produce the fixed async programs that the existing
  * browserTool sandbox runs; the model never supplies code, only typed action fields.
+ *
+ * Perception reaches open shadow roots and same-origin frames from inside the page, and
+ * cross-origin frames through CDP (an isolated world, or the frame's own target for
+ * out-of-process frames). Every element gets a stable ref: `e12` in the top document and
+ * `f3a9c1de12` inside a cross-origin frame (`f` + six characters of the frame id).
  */
 export function nyaninjaPage(op, input = {}) {
   const ATTR = 'data-nyaninja-ref';
   const root = document.documentElement;
+  const prefix = typeof input.prefix === 'string' ? input.prefix : '';
+  const ox = Number(input.offsetX) || 0, oy = Number(input.offsetY) || 0;
+  const vw = typeof innerWidth === 'number' ? innerWidth : 0, vh = typeof innerHeight === 'number' ? innerHeight : 0;
+  const topHeight = Number(input.topHeight) || vh, topWidth = Number(input.topWidth) || vw;
   const clean = (value, max) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
-  const byRef = ref => document.querySelector('[' + ATTR + '="' + String(ref).replace(/[^a-z0-9]/gi, '') + '"]');
+  const styleOf = el => { try { return ((el.ownerDocument && el.ownerDocument.defaultView) || window).getComputedStyle(el); } catch { return {}; } };
+
+  // Every document and open shadow root reachable from this document, with its offset in this viewport.
+  let scopeCache = null;
+  const scopes = () => {
+    if (scopeCache) return scopeCache;
+    const out = [];
+    const visit = (scope, dx, dy, depth) => {
+      if (out.length > 300 || depth > 10) return;
+      out.push({ scope, dx, dy });
+      let all = [];
+      try { all = scope.querySelectorAll('*'); } catch {}
+      let seen = 0;
+      for (const el of all) {
+        if (++seen > 40000) break;
+        if (el.shadowRoot) visit(el.shadowRoot, dx, dy, depth + 1);
+        if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+          let doc = null;
+          try { doc = el.contentDocument; } catch {}
+          if (doc && doc.documentElement) {
+            const rect = el.getBoundingClientRect();
+            visit(doc, dx + rect.left + (el.clientLeft || 0), dy + rect.top + (el.clientTop || 0), depth + 1);
+          }
+        }
+      }
+    };
+    visit(document, 0, 0, 0);
+    scopeCache = out;
+    return out;
+  };
+  const byRef = ref => {
+    const safe = String(ref).replace(/[^a-z0-9]/gi, '');
+    for (const entry of scopes()) {
+      let el = null;
+      try { el = entry.scope.querySelector('[' + ATTR + '="' + safe + '"]'); } catch {}
+      if (el) return { el, dx: entry.dx, dy: entry.dy };
+    }
+    return null;
+  };
   const implicitRole = el => {
     const tag = el.tagName.toLowerCase();
     const type = String(el.getAttribute('type') || '').toLowerCase();
@@ -20,16 +67,25 @@ export function nyaninjaPage(op, input = {}) {
     if (tag === 'select') return el.multiple ? 'listbox' : 'combobox';
     if (/^h[1-6]$/.test(tag)) return 'heading';
     if (tag === 'img') return 'img';
+    if (tag === 'canvas') return 'canvas';
+    if (tag === 'video') return 'video';
     return 'generic';
   };
   const nameOf = el => {
     if (el.getAttribute('aria-label')) return clean(el.getAttribute('aria-label'), 120);
     const labelledBy = el.getAttribute('aria-labelledby');
     if (labelledBy) {
-      const text = clean(labelledBy.split(/\s+/).map(id => document.getElementById(id)?.innerText || '').join(' '), 120);
+      const owner = el.getRootNode ? el.getRootNode() : document;
+      const lookup = id => (owner && owner.getElementById ? owner.getElementById(id) : null) || document.getElementById(id);
+      const text = clean(labelledBy.split(/\s+/).map(id => lookup(id)?.innerText || '').join(' '), 120);
       if (text) return text;
     }
-    if (el.labels && el.labels.length) return clean([...el.labels].map(label => label.innerText).join(' '), 120);
+    if (el.labels && el.labels.length) {
+      // A label that wraps its control would otherwise include the control's own text (all of a select's options).
+      const labelText = label => [...label.childNodes].map(child => child === el || (child.contains && child.contains(el)) ? '' : (child.innerText ?? child.textContent ?? '')).join(' ');
+      const text = clean([...el.labels].map(labelText).join(' '), 120);
+      if (text) return text;
+    }
     const tag = el.tagName.toLowerCase();
     if (tag === 'img') return clean(el.getAttribute('alt'), 120);
     if (tag === 'input' && ['button', 'submit', 'reset'].includes(String(el.type).toLowerCase())) return clean(el.value, 120);
@@ -42,11 +98,11 @@ export function nyaninjaPage(op, input = {}) {
   const isVisible = el => {
     const rect = el.getBoundingClientRect();
     if (rect.width < 1 || rect.height < 1) return false;
-    const style = getComputedStyle(el);
-    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0.02;
+    const style = styleOf(el);
+    return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity ?? 1) > 0.02;
   };
   const describe = el => {
-    const form = el.form || el.closest('form');
+    const form = el.form || (el.closest ? el.closest('form') : null);
     const tag = el.tagName.toLowerCase();
     const type = String(el.getAttribute('type') || '').toLowerCase();
     return {
@@ -72,66 +128,209 @@ export function nyaninjaPage(op, input = {}) {
     return out;
   };
   const digest = text => { let hash = 5381; for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0; return (hash >>> 0).toString(16); };
+  // Rendered text of the document plus every open shadow root and same-origin frame.
+  const deepText = () => {
+    const parts = [];
+    for (const entry of scopes()) {
+      const scope = entry.scope;
+      try {
+        if ('body' in scope) parts.push(scope.body ? scope.body.innerText : '');
+        else for (const child of scope.children || []) if (child.innerText) parts.push(child.innerText);
+      } catch {}
+    }
+    return parts.join('\n');
+  };
+  const deepActive = () => {
+    let active = document.activeElement;
+    for (let depth = 0; active && depth < 12; depth++) {
+      if (active.shadowRoot && active.shadowRoot.activeElement) { active = active.shadowRoot.activeElement; continue; }
+      if (active.tagName === 'IFRAME' || active.tagName === 'FRAME') {
+        let inner = null;
+        try { inner = active.contentDocument && active.contentDocument.activeElement; } catch {}
+        if (inner && inner !== active.contentDocument.body) { active = inner; continue; }
+      }
+      break;
+    }
+    return active;
+  };
+  // The page's own game contract (NyaNinja games): real state the agent can read and verify against.
+  const gameState = () => {
+    if (prefix) return null;
+    try {
+      const harness = (window.NyaKit && window.NyaKit.harness ? window.NyaKit.harness() : null) || window.__NYANINJA_GAMEPLAY__;
+      if (!harness) return null;
+      const state = typeof harness.snapshot === 'function' ? harness.snapshot() : typeof harness.getState === 'function' ? harness.getState() : harness.state;
+      return state == null ? null : JSON.stringify(state).slice(0, 4000);
+    } catch { return null; }
+  };
+  const boxOf = (el, entry) => {
+    const rect = el.getBoundingClientRect();
+    return { x: rect.left + entry.dx + ox, y: rect.top + entry.dy + oy, w: rect.width, h: rect.height, local: rect };
+  };
+  const hitTest = (el, entry) => {
+    // Is the element's centre really the element (not a banner or dialog lying over it)?
+    try {
+      const rect = el.getBoundingClientRect();
+      const scope = el.getRootNode && el.getRootNode().elementFromPoint ? el.getRootNode() : el.ownerDocument;
+      const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+      if (x < 0 || y < 0 || x > (el.ownerDocument.defaultView?.innerWidth ?? vw) || y > (el.ownerDocument.defaultView?.innerHeight ?? vh)) return null;
+      let hit = scope.elementFromPoint(x, y);
+      while (hit && hit.shadowRoot && hit !== el) { const inner = hit.shadowRoot.elementFromPoint(x, y); if (!inner || inner === hit) break; hit = inner; }
+      if (!hit || hit === el || el.contains(hit) || (hit.contains && hit.contains(el))) return null;
+      if (el.labels && [...el.labels].some(label => label === hit || label.contains(hit))) return null;
+      if (hit.tagName === 'IFRAME') return { role: 'iframe', name: clean(hit.getAttribute('title') || hit.getAttribute('src'), 60) };
+      return describe(hit);
+    } catch { return null; }
+  };
 
   if (op === 'ready') return document.readyState;
   if (op === 'snapshot') {
-    let seq = Number(root.getAttribute('data-nyaninja-ref-seq')) || 0;
-    const nodes = [];
+    const seqHolder = root;
+    let seq = Number(seqHolder.getAttribute('data-nyaninja-ref-seq')) || 0;
+    const selector = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role],[contenteditable=""],[contenteditable="true"],[onclick],[tabindex]:not([tabindex="-1"]),h1,h2,h3,img[alt],canvas,video';
+    const candidates = [];
+    const chosen = new Set();
     let total = 0;
-    const selector = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role],[contenteditable=""],[contenteditable="true"],[onclick],[tabindex]:not([tabindex="-1"]),h1,h2,h3,img[alt]';
-    for (const el of document.querySelectorAll(selector)) {
-      if (!isVisible(el)) continue;
-      total++;
-      if (nodes.length >= input.maxNodes) continue;
+    for (const entry of scopes()) {
+      let matches = [];
+      try { matches = entry.scope.querySelectorAll(selector); } catch {}
+      for (const el of matches) {
+        if (candidates.length > 1500) break;
+        if (!isVisible(el)) continue;
+        total++; chosen.add(el); candidates.push({ el, entry });
+      }
+      // Clickable elements that frameworks wire up without semantics (a div with a click handler and a pointer cursor).
+      let all = [];
+      try { all = entry.scope.querySelectorAll('div,span,li,svg,td,label,p'); } catch {}
+      let checked = 0;
+      for (const el of all) {
+        if (candidates.length > 1500 || ++checked > 4000) break;
+        if (chosen.has(el)) continue;
+        const owner = el.closest ? el.closest('a[href],button,[role]') : null;
+        if (owner && owner !== el) continue;
+        const style = styleOf(el);
+        if (style.cursor !== 'pointer') continue;
+        const parent = el.parentElement;
+        if (parent && styleOf(parent).cursor === 'pointer') continue;
+        if (!isVisible(el) || !clean(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title'), 40)) continue;
+        total++; chosen.add(el); candidates.push({ el, entry, clickable: true });
+      }
+    }
+    const scored = candidates.map(item => {
+      const box = boxOf(item.el, item.entry);
+      const inView = box.y + box.h > 0 && box.y < topHeight && box.x + box.w > 0 && box.x < topWidth &&
+        box.local.bottom > 0 && box.local.top < (item.el.ownerDocument.defaultView?.innerHeight ?? vh);
+      const distance = inView ? 0 : Math.min(Math.abs(box.y), Math.abs(box.y - topHeight));
+      return { ...item, box, inView, distance };
+    });
+    // What is on screen first, in reading order; then what is nearest the viewport.
+    scored.sort((a, b) => (a.inView === b.inView ? 0 : a.inView ? -1 : 1) || (a.inView ? (Math.round(a.box.y / 8) - Math.round(b.box.y / 8)) || (a.box.x - b.box.x) : a.distance - b.distance));
+    const limit = Math.max(1, Number(input.maxNodes) || 150);
+    const nodes = [];
+    for (const item of scored.slice(0, limit)) {
+      const el = item.el;
       let ref = el.getAttribute(ATTR);
-      if (!ref) { ref = 'e' + (++seq); el.setAttribute(ATTR, ref); }
+      if (!ref || (prefix && !ref.startsWith(prefix))) { ref = prefix + 'e' + (++seq); el.setAttribute(ATTR, ref); }
       const info = describe(el);
-      const rect = el.getBoundingClientRect();
-      const node = { ref, role: info.role, name: info.name };
+      const node = { ref, role: item.clickable && info.role === 'generic' ? 'clickable' : info.role, name: info.name };
       const state = fieldState(el);
       if ('value' in state) node.value = state.value.slice(0, 80);
       if ('checked' in state) node.checked = state.checked;
       if (info.disabled) node.disabled = true;
       if (info.sensitive) node.sensitive = true;
       if (info.href) node.href = info.href.slice(0, 160);
-      if (rect.bottom < 0 || rect.top > innerHeight) node.offscreen = true;
+      if (!item.inView) node.offscreen = true;
+      else {
+        // On screen but under something else (a cookie banner, a dialog): the model must not aim at it.
+        const cover = hitTest(el, item.entry);
+        if (cover) node.covered = clean((cover.role || 'element') + (cover.name ? ' "' + cover.name.slice(0, 40) + '"' : ''), 60);
+      }
+      node.box = [Math.round(item.box.x), Math.round(item.box.y), Math.round(item.box.w), Math.round(item.box.h)];
       nodes.push(node);
     }
-    root.setAttribute('data-nyaninja-ref-seq', String(seq));
+    seqHolder.setAttribute('data-nyaninja-ref-seq', String(seq));
+    const game = gameState();
+    let dpr = 1;
+    try { dpr = Number(window.devicePixelRatio) || 1; } catch {}
     return {
       url: location.href, title: clean(document.title, 200), readyState: document.readyState, nodes, totalNodes: total,
-      text: clean(document.body ? document.body.innerText : '', input.maxText),
-      scrollY: Math.round(scrollY), scrollHeight: root.scrollHeight, viewportHeight: innerHeight
+      text: clean(deepText(), input.maxText), scrollY: Math.round(typeof scrollY === 'number' ? scrollY : 0), scrollHeight: root.scrollHeight,
+      viewportHeight: vh, viewport: { width: vw, height: vh, dpr }, ...(game ? { game } : {})
     };
   }
   if (op === 'target') {
-    const el = byRef(input.ref);
-    if (!el) return { found: false };
+    const found = byRef(input.ref);
+    if (!found) return { found: false };
+    const el = found.el;
     if (input.scroll) el.scrollIntoView({ block: 'center', inline: 'center' });
-    const rect = el.getBoundingClientRect();
-    return { found: true, x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2), visible: isVisible(el), ...describe(el) };
+    scopeCache = null;
+    const entry = byRef(input.ref) || found;
+    const box = boxOf(el, entry);
+    const coveredBy = hitTest(el, entry);
+    return {
+      found: true, x: Math.round(box.x + box.w / 2), y: Math.round(box.y + box.h / 2), visible: isVisible(el),
+      ...(coveredBy ? { coveredBy: { role: coveredBy.role, name: coveredBy.name } } : {}), ...describe(el)
+    };
+  }
+  if (op === 'point') {
+    let x = Number(input.x), y = Number(input.y);
+    let el = document.elementFromPoint(x, y);
+    for (let depth = 0; el && depth < 12; depth++) {
+      if (el.shadowRoot) { const inner = el.shadowRoot.elementFromPoint(x, y); if (inner && inner !== el) { el = inner; continue; } }
+      if (el.tagName === 'IFRAME' || el.tagName === 'FRAME') {
+        let doc = null;
+        try { doc = el.contentDocument; } catch {}
+        if (!doc) return { found: true, crossFrame: true, role: 'iframe', name: clean(el.getAttribute('title') || el.src, 120), tag: 'iframe' };
+        const rect = el.getBoundingClientRect();
+        x -= rect.left + (el.clientLeft || 0); y -= rect.top + (el.clientTop || 0);
+        const inner = doc.elementFromPoint(x, y);
+        if (!inner) break;
+        el = inner; continue;
+      }
+      break;
+    }
+    if (!el) return { found: false };
+    // Report what the click activates: the nearest interactive ancestor, not an inner span.
+    const active = el.closest ? (el.closest('a[href],button,input,select,textarea,summary,label,[role=button],[role=link],[role=menuitem],[role=tab],[role=checkbox],[onclick]') || el) : el;
+    return { found: true, ref: active.getAttribute(ATTR), ...describe(active) };
+  }
+  if (op === 'active') {
+    const el = deepActive();
+    if (!el || el === document.body || el === root) return { found: false };
+    return { found: true, ref: el.getAttribute(ATTR), ...describe(el) };
   }
   if (op === 'state') {
-    const text = document.body ? document.body.innerText : '';
-    const active = document.activeElement;
+    const text = deepText();
+    const active = deepActive();
+    const target = input.ref ? byRef(input.ref) : null;
+    const game = gameState();
     return {
       url: location.href, title: clean(document.title, 200), readyState: document.readyState,
-      textDigest: digest(text), textLength: text.length, scrollY: Math.round(scrollY),
+      textDigest: digest(text), textLength: text.length, scrollY: Math.round(typeof scrollY === 'number' ? scrollY : 0),
       activeRef: active && active.getAttribute ? active.getAttribute(ATTR) : null,
-      target: input.ref ? fieldState(byRef(input.ref)) : null,
-      containsText: input.expectText ? text.toLowerCase().includes(String(input.expectText).toLowerCase()) : null
+      active: active && active !== document.body ? fieldState(active) : null,
+      target: input.ref ? fieldState(target ? target.el : null) : null,
+      containsText: input.expectText ? text.toLowerCase().includes(String(input.expectText).toLowerCase()) : null,
+      gameDigest: game ? digest(game) : null
     };
   }
   if (op === 'focus') {
-    const el = byRef(input.ref);
-    if (!el) return { found: false };
+    const found = byRef(input.ref);
+    if (!found) return { found: false };
+    const el = found.el;
     el.focus();
-    if (input.clear && 'value' in el) { el.value = ''; el.dispatchEvent(new Event('input', { bubbles: true })); }
-    else if (input.clear && el.isContentEditable) document.execCommand('selectAll');
+    if (input.clear && 'value' in el) {
+      // Use the native setter so frameworks that track the value (React) see the change.
+      const proto = Object.getPrototypeOf(el);
+      const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+      if (setter) setter.call(el, ''); else el.value = '';
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (input.clear && el.isContentEditable) document.execCommand('selectAll');
     return { found: true };
   }
   if (op === 'select') {
-    const el = byRef(input.ref);
+    const found = byRef(input.ref);
+    const el = found && found.el;
     if (!el || el.tagName.toLowerCase() !== 'select') return { found: Boolean(el), matched: null };
     const wanted = String(input.option).toLowerCase();
     const option = [...el.options].find(item => item.value.toLowerCase() === wanted || clean(item.text, 200).toLowerCase() === wanted);
@@ -141,31 +340,75 @@ export function nyaninjaPage(op, input = {}) {
     el.dispatchEvent(new Event('change', { bubbles: true }));
     return { found: true, matched: option.value };
   }
+  if (op === 'marks') {
+    const old = document.getElementById('__nyaninja_marks');
+    if (old) old.remove();
+    const layer = document.createElement('div');
+    layer.id = '__nyaninja_marks';
+    layer.setAttribute('aria-hidden', 'true');
+    layer.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:2147483647;contain:strict;';
+    const colors = ['#ff2d95', '#00b3ff', '#ffb000', '#00c853', '#b388ff', '#ff6d00'];
+    let drawn = 0;
+    for (const mark of (input.marks || []).slice(0, 250)) {
+      const [x, y, w, h] = mark.box || [];
+      if (!(w > 0 && h > 0) || y + h < 0 || y > vh || x + w < 0 || x > vw) continue;
+      const color = colors[drawn % colors.length];
+      const box = document.createElement('div');
+      box.style.cssText = 'position:absolute;box-sizing:border-box;border:2px solid ' + color + ';border-radius:3px;left:' + x + 'px;top:' + y + 'px;width:' + w + 'px;height:' + h + 'px;';
+      const tag = document.createElement('span');
+      tag.textContent = mark.ref;
+      tag.style.cssText = 'position:absolute;left:-2px;top:' + (y > 14 ? -15 : 0) + 'px;background:' + color + ';color:#000;font:700 11px/13px ui-monospace,monospace;padding:0 3px;border-radius:2px;white-space:nowrap;';
+      box.appendChild(tag);
+      layer.appendChild(box);
+      drawn++;
+    }
+    (document.body || root).appendChild(layer);
+    return { drawn };
+  }
+  if (op === 'unmarks') { const layer = document.getElementById('__nyaninja_marks'); if (layer) layer.remove(); return { ok: true }; }
   if (op === 'scroll') { scrollBy(0, (input.direction === 'up' ? -1 : 1) * Math.round(innerHeight * 0.8)); return { scrollY: Math.round(scrollY) }; }
   if (op === 'back') { history.back(); return { ok: true }; }
+  if (op === 'forward') { history.forward(); return { ok: true }; }
+  if (op === 'viewport') { return { width: vw, height: vh, dpr: Number(window.devicePixelRatio) || 1 }; }
   throw new Error('NYANINJA_PAGE_OP_UNKNOWN');
 }
 
-const KEYS = Object.freeze({
+const NAMED_KEYS = Object.freeze({
   Enter: { code: 'Enter', keyCode: 13, text: '\r' }, Tab: { code: 'Tab', keyCode: 9 }, Escape: { code: 'Escape', keyCode: 27 },
-  Backspace: { code: 'Backspace', keyCode: 8 }, Space: { key: ' ', code: 'Space', keyCode: 32, text: ' ' },
+  Backspace: { code: 'Backspace', keyCode: 8 }, Delete: { code: 'Delete', keyCode: 46 }, Space: { key: ' ', code: 'Space', keyCode: 32, text: ' ' },
   ArrowUp: { code: 'ArrowUp', keyCode: 38 }, ArrowDown: { code: 'ArrowDown', keyCode: 40 },
   ArrowLeft: { code: 'ArrowLeft', keyCode: 37 }, ArrowRight: { code: 'ArrowRight', keyCode: 39 },
-  PageDown: { code: 'PageDown', keyCode: 34 }, PageUp: { code: 'PageUp', keyCode: 33 }
+  PageDown: { code: 'PageDown', keyCode: 34 }, PageUp: { code: 'PageUp', keyCode: 33 }, Home: { code: 'Home', keyCode: 36 }, End: { code: 'End', keyCode: 35 },
+  Shift: { code: 'ShiftLeft', keyCode: 16 }, Control: { code: 'ControlLeft', keyCode: 17 }, Alt: { code: 'AltLeft', keyCode: 18 }
 });
-export const BROWSER_KEYS = Object.freeze(Object.keys(KEYS));
+/** Single letters and digits (game controls, shortcuts) plus the named keys. */
+export const BROWSER_KEYS = Object.freeze([...Object.keys(NAMED_KEYS), ...'abcdefghijklmnopqrstuvwxyz0123456789'.split('')]);
+export const BROWSER_MODIFIERS = Object.freeze(['Alt', 'Control', 'Meta', 'Shift']);
+
+/** CDP key-event fields for one validated key name. */
+export function keyDefinition(name, table = NAMED_KEYS) {
+  if (table[name]) return { key: table[name].key ?? name, ...table[name] };
+  if (/^[a-z]$/.test(name)) return { key: name, code: 'Key' + name.toUpperCase(), keyCode: name.toUpperCase().charCodeAt(0), text: name };
+  if (/^[0-9]$/.test(name)) return { key: name, code: 'Digit' + name, keyCode: name.charCodeAt(0), text: name };
+  return null;
+}
 
 const PRELUDE = `
+  const __name = target => target;
   const PAGE = ${JSON.stringify(nyaninjaPage.toString())};
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const pick = (response, key) => response?.[key] ?? response?.result?.[key];
+  const TOP = { sessionId: 'active', contextId: null, prefix: '', ox: 0, oy: 0 };
   // The Worker bundler (esbuild keepNames) wraps nested functions in __name(); the page has no such helper.
-  const page = async (op, arg = {}) => {
-    const response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', timeoutMs: 15000,
-      params: { expression: '(function(){const __name=function(target){return target};return (' + PAGE + ')(' + JSON.stringify(op) + ',' + JSON.stringify(arg) + ')})()', returnByValue: true, awaitPromise: true } });
+  const evaluate = async (ctx, op, arg = {}) => {
+    const params = { expression: '(function(){const __name=function(target){return target};return (' + PAGE + ')(' + JSON.stringify(op) + ',' + JSON.stringify(arg) + ')})()', returnByValue: true, awaitPromise: true };
+    if (ctx.contextId) params.contextId = ctx.contextId;
+    const response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: ctx.sessionId, timeoutMs: 15000, params });
     // Browser Run may wrap the CDP result in a { result } envelope; accept both shapes.
     if (response?.exceptionDetails || response?.result?.exceptionDetails) throw new Error('PAGE_SCRIPT_FAILED');
     return response?.result?.result?.value ?? response?.result?.value ?? null;
   };
+  const page = (op, arg = {}) => evaluate(TOP, op, arg);
   const settle = async () => {
     for (let attempt = 0; attempt < 24; attempt++) {
       await sleep(250);
@@ -174,6 +417,93 @@ const PRELUDE = `
     return false;
   };
   const safeState = async arg => { for (let i = 0; i < 3; i++) { try { return await page('state', arg); } catch { await sleep(400); } } return null; };
+  // Cross-origin frames under the top document, reached through CDP. A raw Target.attachToTarget would make the
+  // frame the scope's active tab, so the top tab is re-attached right after; nothing else changes the active tab.
+  let frameCache = null;
+  const frames = async () => {
+    if (frameCache) return frameCache;
+    frameCache = [];
+    // In-process cross-origin frames appear in the page's frame tree; out-of-process ones (site isolation)
+    // only as iframe targets. DOM.getFrameOwner on this tab succeeds only for frames inside this tab.
+    const candidates = [];
+    let topOrigin = null;
+    try {
+      const tree = pick(await browser.cdp({ method: 'Page.getFrameTree', sessionId: 'active', timeoutMs: 8000 }), 'frameTree');
+      topOrigin = tree?.frame?.securityOrigin ?? null;
+      for (const child of Array.isArray(tree?.childFrames) ? tree.childFrames : []) {
+        const frame = child?.frame;
+        if (frame?.id && /^https?:/i.test(frame.url || '') && frame.securityOrigin !== topOrigin) candidates.push({ id: frame.id, url: frame.url, inProcess: true });
+      }
+    } catch { return frameCache; }
+    if (!topOrigin) return frameCache;
+    try {
+      const infos = pick(await browser.cdp({ method: 'Target.getTargets', timeoutMs: 5000 }), 'targetInfos') ?? [];
+      for (const info of infos) if (info?.type === 'iframe' && /^https?:/i.test(info.url || '') && !candidates.some(item => item.id === info.targetId)) candidates.push({ id: info.targetId, url: info.url, inProcess: false });
+    } catch {}
+    let topTargetId = null;
+    for (const frame of candidates.slice(0, 16)) {
+      try {
+        const backendNodeId = pick(await browser.cdp({ method: 'DOM.getFrameOwner', sessionId: 'active', timeoutMs: 5000, params: { frameId: frame.id } }), 'backendNodeId');
+        if (!backendNodeId) continue;
+        const model = pick(await browser.cdp({ method: 'DOM.getBoxModel', sessionId: 'active', timeoutMs: 5000, params: { backendNodeId } }), 'model');
+        if (!model?.content || !(model.width > 2 && model.height > 2)) continue;
+        const ctx = { frameId: frame.id, url: String(frame.url).slice(0, 300), prefix: 'f' + String(frame.id).toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 6),
+          ox: model.content[0], oy: model.content[1], width: model.width, height: model.height, backendNodeId, sessionId: 'active', contextId: null };
+        if (frame.inProcess) {
+          try { ctx.contextId = pick(await browser.cdp({ method: 'Page.createIsolatedWorld', sessionId: 'active', timeoutMs: 5000, params: { frameId: frame.id, worldName: 'nyaninja' } }), 'executionContextId') ?? null; } catch {}
+          if (!ctx.contextId) continue;
+        } else {
+          if (!topTargetId) topTargetId = pick(pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active', timeoutMs: 5000 }), 'targetInfo') ?? {}, 'targetId');
+          if (!topTargetId) continue;
+          try {
+            ctx.sessionId = pick(await browser.cdp({ method: 'Target.attachToTarget', timeoutMs: 5000, params: { targetId: frame.id, flatten: true } }), 'sessionId');
+          } finally { await browser.attachToTarget({ targetId: topTargetId }); }
+          if (!ctx.sessionId) continue;
+        }
+        if (ctx.prefix.length === 7) frameCache.push(ctx);
+      } catch {}
+    }
+    return frameCache;
+  };
+  const frameFor = async ref => (await frames()).find(ctx => String(ref).startsWith(ctx.prefix + 'e')) ?? null;
+  const stripCtx = value => { if (!value || typeof value !== 'object') return value; const { ctx, ...rest } = value; return rest; };
+  // Resolve a ref anywhere (top document, shadow roots, same-origin frames, cross-origin frames).
+  const locate = async (ref, scroll) => {
+    if (!String(ref).startsWith('f')) { const target = await page('target', { ref, scroll }); return target?.found ? { ...target, ctx: TOP } : { found: false }; }
+    let ctx = await frameFor(ref);
+    if (!ctx) return { found: false };
+    let target = await evaluate(ctx, 'target', { ref, scroll, offsetX: ctx.ox, offsetY: ctx.oy });
+    if (target?.found && scroll) {
+      const view = await page('viewport');
+      if (target.y < 0 || target.y > (view?.height ?? 0)) {
+        try { await browser.cdp({ method: 'DOM.scrollIntoViewIfNeeded', sessionId: 'active', params: { backendNodeId: ctx.backendNodeId } }); } catch {}
+        frameCache = null;
+        ctx = await frameFor(ref);
+        if (!ctx) return { found: false };
+        target = await evaluate(ctx, 'target', { ref, scroll: false, offsetX: ctx.ox, offsetY: ctx.oy });
+      }
+    }
+    return target?.found ? { ...target, ctx } : { found: false };
+  };
+  // What a click at a viewport point would activate, through shadow roots and frames.
+  const atPoint = async (x, y) => {
+    const hit = await page('point', { x, y });
+    if (hit?.crossFrame) {
+      const ctx = (await frames()).find(f => x >= f.ox && x <= f.ox + f.width && y >= f.oy && y <= f.oy + f.height);
+      if (ctx) { const inner = await evaluate(ctx, 'point', { x: x - ctx.ox, y: y - ctx.oy }); if (inner?.found) return { ...inner, frameUrl: ctx.url, ctx }; }
+      return { ...hit, ctx: TOP };
+    }
+    return hit?.found ? { ...hit, ctx: TOP } : { found: false };
+  };
+  const stateIn = async (ctx, arg) => {
+    const top = await safeState(ctx === TOP ? arg : { expectText: arg.expectText });
+    if (!top || ctx === TOP) return top;
+    let sub = null;
+    try { sub = await evaluate(ctx, 'state', arg); } catch {}
+    if (!sub) return top;
+    return { ...top, textDigest: top.textDigest + '/' + sub.textDigest, target: sub.target, active: sub.active ?? top.active,
+      activeRef: sub.activeRef ?? top.activeRef, containsText: Boolean(top.containsText || sub.containsText) };
+  };
   const screenshot = async () => {
     for (const quality of [55, 30]) {
       try {
@@ -185,75 +515,241 @@ const PRELUDE = `
     }
     return null;
   };
+  // A tiny frame of the viewport, compared before/after pointer actions on canvas and other non-DOM content.
+  const thumb = async () => {
+    try {
+      const shot = await browser.cdp({ method: 'Page.captureScreenshot', sessionId: 'active', timeoutMs: 8000,
+        params: { format: 'jpeg', quality: 10, captureBeyondViewport: false } });
+      const data = shot?.data ?? shot?.result?.data;
+      if (typeof data !== 'string') return null;
+      let hash = 5381; for (let i = 0; i < data.length; i++) hash = ((hash << 5) + hash + data.charCodeAt(i)) | 0;
+      return (hash >>> 0).toString(16) + ':' + data.length;
+    } catch { return null; }
+  };
   const finish = async payload => {
     const data = await screenshot();
     return data ? { type: 'browser_screenshot', mediaType: 'image/jpeg', data, nyaninja: payload } : { type: 'nyaninja_browser_result', nyaninja: payload };
   };`;
 
-/** Fixed program: observe the active tab. */
-export function buildSnapshotProgram({ maxNodes = 150, maxText = 4000 } = {}) {
+/** Fixed program: observe the active tab, including shadow DOM and frames, with labelled marks on the screenshot. */
+export function buildSnapshotProgram({ maxNodes = 150, maxText = 4000, marks = true } = {}) {
   return `async () => {${PRELUDE}
   let snapshot = null;
   try { snapshot = await page('snapshot', ${JSON.stringify({ maxNodes, maxText })}); } catch (error) { return { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', error: 'PAGE_NOT_READABLE' } }; }
-  return finish({ kind: 'snapshot', snapshot });
+  if (!snapshot || typeof snapshot !== 'object' || !Array.isArray(snapshot.nodes)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', error: 'PAGE_NOT_READABLE' } };
+  snapshot.frames = [];
+  for (const ctx of await frames()) {
+    try {
+      const sub = await evaluate(ctx, 'snapshot', { maxNodes: ${Math.max(20, Math.floor(maxNodes / 3))}, maxText: 1500, prefix: ctx.prefix, offsetX: ctx.ox, offsetY: ctx.oy,
+        topHeight: snapshot.viewport?.height, topWidth: snapshot.viewport?.width });
+      if (sub && Array.isArray(sub.nodes)) snapshot.frames.push({ prefix: ctx.prefix, url: sub.url, title: sub.title, nodes: sub.nodes, totalNodes: sub.totalNodes, text: sub.text,
+        box: [Math.round(ctx.ox), Math.round(ctx.oy), Math.round(ctx.width), Math.round(ctx.height)] });
+    } catch {}
+  }
+  let marked = false;
+  if (${marks ? 'true' : 'false'}) {
+    const all = [...snapshot.nodes, ...snapshot.frames.flatMap(frame => frame.nodes)].filter(node => !node.offscreen && !node.covered && node.box).map(node => ({ ref: node.ref, box: node.box }));
+    try { marked = ((await page('marks', { marks: all }))?.drawn ?? 0) > 0; } catch {}
+  }
+  let result;
+  try { result = await finish({ kind: 'snapshot', snapshot, marked }); }
+  finally { if (marked) { try { await page('unmarks'); } catch {} } }
+  return result;
 }`;
 }
 
-/** Fixed program: describe one ref without acting (used by the approval gate). */
-export function buildTargetProgram(ref) {
+/** Fixed program: describe what an action would touch without acting (used by the approval gate). */
+export function buildTargetProgram(input) {
+  const spec = typeof input === 'string' ? { ref: input } : (input ?? {});
   return `async () => {${PRELUDE}
-  const target = await page('target', { ref: ${JSON.stringify(ref)}, scroll: false });
+  const spec = ${JSON.stringify({ ref: spec.ref ?? null, x: spec.x ?? null, y: spec.y ?? null, focused: spec.focused === true })};
+  let target = null;
+  if (spec.ref) target = stripCtx(await locate(spec.ref, false));
+  else if (Number.isFinite(spec.x) && Number.isFinite(spec.y)) target = stripCtx(await atPoint(spec.x, spec.y));
+  else if (spec.focused) target = await page('active');
   const state = await safeState({});
   return { type: 'nyaninja_browser_result', nyaninja: { kind: 'target', target, url: state?.url ?? null } };
 }`;
 }
 
+/**
+ * The action engine shared by one-action and sequence programs. `perform(action, gate)` resolves the
+ * target, applies the optional in-program policy gate, acts, settles and returns before/after evidence.
+ */
+const ENGINE = `
+  const NAMED_KEYS_TABLE = ${JSON.stringify(NAMED_KEYS)};
+  const KEY = name => (${keyDefinition.toString()})(name, NAMED_KEYS_TABLE);
+  const MODIFIER_BITS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+  const mouse = (type, x, y, extra = {}) => browser.cdp({ method: 'Input.dispatchMouseEvent', sessionId: 'active', params: { type, x: Math.round(x), y: Math.round(y), ...extra } });
+  const clickAt = async (x, y, count = 1) => {
+    await mouse('mouseMoved', x, y);
+    for (let i = 1; i <= count; i++) {
+      await mouse('mousePressed', x, y, { button: 'left', buttons: 1, clickCount: i });
+      await mouse('mouseReleased', x, y, { button: 'left', buttons: 0, clickCount: i });
+    }
+  };
+  // Keyboard input always goes to the active tab; Chrome routes it to the focused element, cross-origin frames included.
+  const pressKey = async (name, modifiers = [], holdMs = 0) => {
+    let bits = 0;
+    for (const modifier of modifiers) {
+      bits |= MODIFIER_BITS[modifier] ?? 0;
+      const def = KEY(modifier === 'Meta' ? 'Alt' : modifier) ?? {};
+      await browser.cdp({ method: 'Input.dispatchKeyEvent', sessionId: 'active', params: { type: 'rawKeyDown', key: modifier, code: modifier === 'Meta' ? 'MetaLeft' : def.code, windowsVirtualKeyCode: modifier === 'Meta' ? 91 : def.keyCode, modifiers: bits } });
+    }
+    const def = KEY(name);
+    const typed = def.text && !(bits & (MODIFIER_BITS.Control | MODIFIER_BITS.Alt | MODIFIER_BITS.Meta));
+    const base = { key: def.key, code: def.code, windowsVirtualKeyCode: def.keyCode, nativeVirtualKeyCode: def.keyCode, modifiers: bits };
+    await browser.cdp({ method: 'Input.dispatchKeyEvent', sessionId: 'active', params: { type: typed ? 'keyDown' : 'rawKeyDown', ...base, ...(typed ? { text: def.text, unmodifiedText: def.text } : {}) } });
+    if (holdMs > 0) await sleep(holdMs);
+    await browser.cdp({ method: 'Input.dispatchKeyEvent', sessionId: 'active', params: { type: 'keyUp', ...base } });
+    for (const modifier of [...modifiers].reverse()) {
+      bits &= ~(MODIFIER_BITS[modifier] ?? 0);
+      const def2 = KEY(modifier === 'Meta' ? 'Alt' : modifier) ?? {};
+      await browser.cdp({ method: 'Input.dispatchKeyEvent', sessionId: 'active', params: { type: 'keyUp', key: modifier, code: modifier === 'Meta' ? 'MetaLeft' : def2.code, windowsVirtualKeyCode: modifier === 'Meta' ? 91 : def2.keyCode, modifiers: bits } });
+    }
+  };
+  const POINTER = new Set(['hover', 'drag']);
+  const pointerish = action => POINTER.has(action.type) || (action.type === 'click' && !action.ref) || (action.type === 'scroll' && Number.isFinite(action.x)) || (action.type === 'press' && !action.ref);
+  const resolvePoint = async (ref, x, y, scroll) => {
+    if (ref) { const target = await locate(ref, scroll); return target?.found ? target : { found: false, ref }; }
+    const hit = await atPoint(x, y);
+    return { ...(hit?.found ? hit : { found: true, role: 'unknown', name: '' }), x, y, ctx: hit?.ctx ?? TOP };
+  };
+  const perform = async (action, gate = null) => {
+    const stateArg = { ref: action.ref ?? null, expectText: action.expect?.textIncludes ?? action.text ?? null };
+    let target = null, navigation = null, matched = null, ctx = TOP, to = null;
+    const pageUrl = (await safeState({}))?.url ?? '';
+    if (action.ref || Number.isFinite(action.x)) {
+      target = await resolvePoint(action.ref, action.x, action.y, true);
+      if (!target?.found) return { kind: 'act', target: { found: false }, before: null, after: await safeState({}) };
+      ctx = target.ctx ?? TOP;
+      if (target.disabled) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_DISABLED', before: null, after: await stateIn(ctx, stateArg) };
+      if (action.type === 'type' && target.sensitive) return { kind: 'act', target: stripCtx(target), blocked: 'SENSITIVE_FIELD_REQUIRES_HANDOFF', before: null, after: null };
+      if (['click', 'drag'].includes(action.type) && action.ref && target.coveredBy) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_COVERED', before: null, after: await stateIn(ctx, stateArg) };
+      if (action.ref) { await sleep(120); const again = await locate(action.ref, false); if (again?.found) { target = { ...target, ...again }; ctx = again.ctx ?? ctx; } }
+    } else if (action.type === 'type' || (action.type === 'press' && ['Enter', 'Space'].includes(action.key))) {
+      const focused = await page('active');
+      if (focused?.found) target = { ...focused, ctx: TOP };
+      if (action.type === 'type' && focused?.sensitive) return { kind: 'act', target: focused, blocked: 'SENSITIVE_FIELD_REQUIRES_HANDOFF', before: null, after: null };
+    }
+    if (action.type === 'drag') {
+      to = await resolvePoint(action.toRef, action.toX, action.toY, false);
+      if (!to?.found) return { kind: 'act', target: stripCtx(target), blocked: 'DRAG_DESTINATION_NOT_FOUND', before: null, after: await safeState({}) };
+    }
+    if (gate) {
+      const verdict = gate({ action, target: stripCtx(target), pageUrl });
+      if (verdict) return { kind: 'act', target: stripCtx(target), gated: verdict, before: null, after: null };
+    }
+    const before = await stateIn(ctx, stateArg);
+    let visualBefore = null, animated = false;
+    if (pointerish(action)) { const first = await thumb(); await sleep(120); visualBefore = await thumb(); animated = Boolean(first && visualBefore && first !== visualBefore); }
+    if (action.type === 'navigate') {
+      const result = await browser.cdp({ method: 'Page.navigate', sessionId: 'active', timeoutMs: 30000, params: { url: action.url } });
+      navigation = { errorText: result?.errorText ?? result?.result?.errorText ?? null };
+    } else if (action.type === 'click') {
+      await clickAt(target.x, target.y, action.clicks === 2 ? 2 : 1);
+    } else if (action.type === 'hover') {
+      await mouse('mouseMoved', target.x, target.y);
+      await sleep(250);
+    } else if (action.type === 'drag') {
+      await mouse('mouseMoved', target.x, target.y);
+      await mouse('mousePressed', target.x, target.y, { button: 'left', buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= 12; i++) { await mouse('mouseMoved', target.x + (to.x - target.x) * i / 12, target.y + (to.y - target.y) * i / 12, { button: 'left', buttons: 1 }); await sleep(16); }
+      await mouse('mouseReleased', to.x, to.y, { button: 'left', buttons: 0, clickCount: 1 });
+    } else if (action.type === 'type') {
+      if (action.ref) await evaluate(ctx, 'focus', { ref: action.ref, clear: action.clear !== false });
+      await browser.cdp({ method: 'Input.insertText', sessionId: 'active', params: { text: action.text } });
+    } else if (action.type === 'press') {
+      if (action.ref) await evaluate(ctx, 'focus', { ref: action.ref, clear: false });
+      await pressKey(action.key, action.modifiers ?? [], action.holdMs ?? 0);
+    } else if (action.type === 'select') {
+      matched = (await evaluate(ctx, 'select', { ref: action.ref, option: action.option }))?.matched ?? null;
+    } else if (action.type === 'scroll') {
+      if (Number.isFinite(action.x)) {
+        const view = await page('viewport');
+        const amount = Number.isFinite(action.amount) ? action.amount : Math.round((view?.height ?? 600) * 0.8);
+        await mouse('mouseMoved', action.x, action.y);
+        await mouse('mouseWheel', action.x, action.y, { deltaX: 0, deltaY: action.direction === 'up' ? -amount : amount });
+        await sleep(300);
+      } else if (!action.ref) await page('scroll', { direction: action.direction ?? 'down' });
+    } else if (action.type === 'back') {
+      await page('back');
+    } else if (action.type === 'forward') {
+      await page('forward');
+    } else if (action.type === 'reload') {
+      await browser.cdp({ method: 'Page.reload', sessionId: 'active', timeoutMs: 30000, params: {} });
+    } else if (action.type === 'wait') {
+      const deadline = Date.now() + action.timeoutMs;
+      while (Date.now() < deadline) { const probe = await safeState(stateArg); if (!action.expect?.textIncludes || probe?.containsText) break; await sleep(400); }
+    }
+    await settle();
+    const after = await stateIn(ctx, stateArg);
+    let visual = null;
+    if (pointerish(action) && !animated) { const now = await thumb(); visual = now && visualBefore ? now !== visualBefore : null; }
+    return { kind: 'act', target: stripCtx(target), to: stripCtx(to), before, after, navigation, matched, visual, animated, frame: ctx === TOP ? null : ctx.url };
+  };`;
+
 /** Fixed program: perform one validated action and capture before/after evidence. */
 export function buildActProgram(action) {
-  const key = action.key ? { key: action.key, ...KEYS[action.key] } : null;
-  return `async () => {${PRELUDE}
+  return `async () => {${PRELUDE}${ENGINE}
   const action = ${JSON.stringify(action)};
-  const key = ${JSON.stringify(key)};
-  const stateArg = { ref: action.ref ?? null, expectText: action.expect?.textIncludes ?? action.text ?? null };
-  let target = null, navigation = null, matched = null;
-  if (action.ref) {
-    target = await page('target', { ref: action.ref, scroll: true });
-    if (!target?.found) return finish({ kind: 'act', target: { found: false }, before: null, after: await safeState({}) });
-    if (target.disabled) return finish({ kind: 'act', target, blocked: 'TARGET_DISABLED', before: null, after: await safeState(stateArg) });
-    if (action.type === 'type' && target.sensitive) return finish({ kind: 'act', target, blocked: 'SENSITIVE_FIELD_REQUIRES_HANDOFF', before: null, after: null });
-    await sleep(150);
-    target = { ...target, ...(await page('target', { ref: action.ref, scroll: false })) };
+  return finish(await perform(action));
+}`;
+}
+
+/**
+ * Fixed program: perform up to eight validated actions in order, stopping at the first that does not
+ * demonstrably work. The risk policy and the verifier run inside the program, below the model:
+ * an action the policy would pause or block is not performed and ends the sequence.
+ */
+export function buildSequenceProgram(actions, { classify, verify, consequential, harmless }) {
+  return `async () => {${PRELUDE}${ENGINE}
+  const RISK_LABELS = { consequential: new RegExp(${JSON.stringify(consequential.source)}, ${JSON.stringify(consequential.flags)}), harmless: new RegExp(${JSON.stringify(harmless.source)}, ${JSON.stringify(harmless.flags)}) };
+  const classify = ${classify.toString()};
+  const verify = ${verify.toString()};
+  const actions = ${JSON.stringify(actions)};
+  const gate = ({ action, target, pageUrl }) => {
+    if (action.type === 'navigate' || !target) return null;
+    const risk = classify({ action, target, pageUrl, labels: RISK_LABELS });
+    return risk.level === 'routine' ? null : { level: risk.level, reasons: risk.reasons, summary: risk.summary };
+  };
+  const steps = [];
+  for (let index = 0; index < actions.length; index++) {
+    const action = actions[index];
+    let evidence;
+    try { evidence = await perform(action, gate); } catch (error) { steps.push({ index, type: action.type, status: 'failed', reason: 'BROWSER_STEP_FAILED' }); break; }
+    if (evidence.gated) { steps.push({ index, type: action.type, status: evidence.gated.level === 'blocked' ? 'blocked' : 'needs_approval', reason: evidence.gated.reasons[0] ?? null, summary: evidence.gated.summary }); break; }
+    const verdict = verify({ action, evidence });
+    steps.push({ index, type: action.type, status: verdict.status, reason: verdict.reason ?? null, url: evidence.after?.url ?? null, changes: verdict.changes ?? null });
+    if (verdict.status !== 'ok') break;
   }
-  const before = await safeState(stateArg);
-  if (action.type === 'navigate') {
-    const result = await browser.cdp({ method: 'Page.navigate', sessionId: 'active', timeoutMs: 30000, params: { url: action.url } });
-    navigation = { errorText: result?.errorText ?? result?.result?.errorText ?? null };
-  } else if (action.type === 'click') {
-    const point = { x: target.x, y: target.y };
-    await browser.cdp({ method: 'Input.dispatchMouseEvent', sessionId: 'active', params: { type: 'mouseMoved', ...point } });
-    await browser.cdp({ method: 'Input.dispatchMouseEvent', sessionId: 'active', params: { type: 'mousePressed', button: 'left', clickCount: 1, ...point } });
-    await browser.cdp({ method: 'Input.dispatchMouseEvent', sessionId: 'active', params: { type: 'mouseReleased', button: 'left', clickCount: 1, ...point } });
-  } else if (action.type === 'type') {
-    await page('focus', { ref: action.ref, clear: action.clear !== false });
-    await browser.cdp({ method: 'Input.insertText', sessionId: 'active', params: { text: action.text } });
-  } else if (action.type === 'press') {
-    if (action.ref) await page('focus', { ref: action.ref, clear: false });
-    const base = { key: key.key, code: key.code, windowsVirtualKeyCode: key.keyCode, nativeVirtualKeyCode: key.keyCode };
-    await browser.cdp({ method: 'Input.dispatchKeyEvent', sessionId: 'active', params: { type: 'keyDown', ...base, ...(key.text ? { text: key.text } : {}) } });
-    await browser.cdp({ method: 'Input.dispatchKeyEvent', sessionId: 'active', params: { type: 'keyUp', ...base } });
-  } else if (action.type === 'select') {
-    matched = (await page('select', { ref: action.ref, option: action.option }))?.matched ?? null;
-  } else if (action.type === 'scroll') {
-    if (!action.ref) await page('scroll', { direction: action.direction ?? 'down' });
-  } else if (action.type === 'back') {
-    await page('back');
-  } else if (action.type === 'wait') {
-    const deadline = Date.now() + action.timeoutMs;
-    while (Date.now() < deadline) { const probe = await safeState(stateArg); if (!action.expect?.textIncludes || probe?.containsText) break; await sleep(400); }
+  const after = await safeState({});
+  return finish({ kind: 'sequence', steps, total: actions.length, url: after?.url ?? null, title: after?.title ?? null });
+}`;
+}
+
+/** Fixed program: list, switch to or open browser tabs. Switching never touches tabs it does not name. */
+export function buildTabsProgram({ op, targetId = null, url = null }) {
+  return `async () => {${PRELUDE}
+  const op = ${JSON.stringify(op)}, targetId = ${JSON.stringify(targetId)}, url = ${JSON.stringify(url)};
+  const list = async () => {
+    const infos = pick(await browser.cdp({ method: 'Target.getTargets' }), 'targetInfos') ?? [];
+    let active = null;
+    try { active = pick(pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active' }), 'targetInfo') ?? {}, 'targetId'); } catch {}
+    return infos.filter(info => info.type === 'page').slice(0, 20).map(info => ({ targetId: info.targetId, url: String(info.url ?? '').slice(0, 300), title: String(info.title ?? '').slice(0, 160),
+      active: info.targetId === active, openedByActive: Boolean(active) && info.openerId === active }));
+  };
+  if (op === 'list') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', tabs: await list() } };
+  if (op === 'switch') {
+    const tabs = await list();
+    if (!tabs.some(tab => tab.targetId === targetId)) return { type: 'nyaninja_browser_result', nyaninja: { kind: 'tabs', error: 'TAB_NOT_FOUND', tabs } };
+    await browser.attachToTarget({ targetId });
+  } else if (op === 'open') {
+    await browser.cdp({ method: 'Target.createTarget', params: { url } });
   }
   await settle();
-  const after = await safeState(stateArg);
-  return finish({ kind: 'act', target, before, after, navigation, matched });
+  const state = await safeState({});
+  return finish({ kind: 'tabs', tabs: await list(), url: state?.url ?? null, title: state?.title ?? null });
 }`;
 }
 

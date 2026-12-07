@@ -1,0 +1,268 @@
+#!/usr/bin/env node
+/**
+ * Real-Chromium proof for NyaNinja's web agent.
+ *
+ * Runs the exact browser tools (the same fixed programs Browser Run executes) against real Chrome
+ * through a shim that behaves like Browser Run's `browser` object: `browser.cdp` with
+ * `sessionId: "active"`, `browser.attachToTarget`, Target.createTarget making a tab active, a raw
+ * Target.attachToTarget also switching the active tab, and notices for tabs a page opened.
+ *
+ * The fixture page has shadow DOM, a same-origin frame, a cross-origin consent frame, a canvas game
+ * with the NyaNinja game contract, a hover menu, a pointer slider, an inner scroll list, a POST form
+ * with a password field, a covered button, a framework-style clickable card and a target=_blank link.
+ *
+ *   node scripts/run-web-agent-proof.mjs [--chrome /usr/bin/google-chrome] [--out artifacts/web-agent] [--no-site-isolation]
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { createBrowserTools, authorizeBrowserAct } from '../src/adapters/browser/browser-tools.mjs';
+
+const args = process.argv.slice(2);
+const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : def; };
+const chromePath = opt('chrome', ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].find(file => fs.existsSync(file)));
+const out = path.resolve(opt('out', 'artifacts/web-agent'));
+const siteIsolation = !args.includes('--no-site-isolation');
+const fixtures = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../fixtures/web-agent');
+if (!chromePath) { console.error('Chrome not found: pass --chrome <path>'); process.exit(2); }
+fs.mkdirSync(out, { recursive: true });
+
+// Two origins on two different sites (127.0.0.1 vs localhost) so the consent frame is cross-site:
+// an out-of-process frame with site isolation on, an in-process cross-origin frame with it off.
+const serve = (rewrite) => new Promise(resolve => {
+  const server = http.createServer((request, response) => {
+    const name = decodeURIComponent(new URL(request.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
+    if (request.method === 'POST') { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>Skickat</h1>'); return; }
+    const file = path.join(fixtures, path.basename(name));
+    if (!fs.existsSync(file)) { response.writeHead(404); response.end('missing'); return; }
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    response.end(rewrite(fs.readFileSync(file, 'utf8')));
+  });
+  server.listen(0, '127.0.0.1', () => resolve(server));
+});
+const cross = await serve(text => text);
+const crossOrigin = 'http://localhost:' + cross.address().port;
+const main = await serve(text => text.replaceAll('__CROSS__', crossOrigin));
+const mainOrigin = 'http://127.0.0.1:' + main.address().port;
+
+// Chrome with a DevTools socket; the shim speaks flat-mode CDP over it like Browser Run does.
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'nyaninja-web-agent-'));
+const chrome = spawn(chromePath, [
+  '--headless=new', '--no-sandbox', '--no-first-run', '--no-default-browser-check', '--no-proxy-server', '--disable-gpu',
+  '--remote-debugging-port=0', '--user-data-dir=' + profile, '--window-size=1280,900',
+  ...(siteIsolation ? ['--site-per-process'] : ['--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process']),
+  'about:blank'
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+const wsUrl = await new Promise((resolve, reject) => {
+  let buffer = '';
+  const timer = setTimeout(() => reject(new Error('Chrome did not start')), 20000);
+  chrome.stderr.on('data', chunk => { buffer += chunk; const match = buffer.match(/DevTools listening on (ws:\/\/\S+)/); if (match) { clearTimeout(timer); resolve(match[1]); } });
+});
+const socket = new WebSocket(wsUrl);
+await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+let nextId = 0;
+const pending = new Map();
+socket.onmessage = event => {
+  const message = JSON.parse(event.data);
+  if (message.id && pending.has(message.id)) {
+    const { resolve, reject } = pending.get(message.id); pending.delete(message.id);
+    if (message.error) reject(new Error(message.error.message)); else resolve(message.result);
+  }
+};
+const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+  const id = ++nextId;
+  pending.set(id, { resolve, reject });
+  socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+});
+
+// Browser Run's session behaviour, reduced to what the agent depends on.
+const shimState = { active: null, attached: new Map(), workedIn: new Set() };
+const attach = async targetId => {
+  if (shimState.attached.has(targetId)) return shimState.attached.get(targetId);
+  const { sessionId } = await send('Target.attachToTarget', { targetId, flatten: true });
+  shimState.attached.set(targetId, sessionId);
+  shimState.workedIn.add(targetId);
+  return sessionId;
+};
+const pages = async () => (await send('Target.getTargets')).targetInfos.filter(info => info.type === 'page');
+{
+  const first = (await pages())[0];
+  shimState.active = first.targetId;
+}
+const browser = {
+  cdp: async ({ method, params = {}, sessionId }) => {
+    const resolved = sessionId === 'active' ? await attach(shimState.active) : sessionId;
+    const result = await send(method, params, resolved);
+    if (method === 'Target.createTarget' && result?.targetId) shimState.active = result.targetId;
+    if (method === 'Target.attachToTarget' && params.targetId) { shimState.active = params.targetId; shimState.workedIn.add(params.targetId); }
+    return result;
+  },
+  attachToTarget: async ({ targetId }) => { const sessionId = await attach(targetId); shimState.active = targetId; return { sessionId }; }
+};
+const runBrowser = async code => {
+  const before = new Set((await pages()).map(page => page.targetId));
+  try {
+    const result = await new Function('browser', 'return (' + code + ')()')(browser);
+    // A raw attach to a frame target leaves "active" on a non-page; Browser Run would then save no tab.
+    const open = await pages();
+    if (!open.some(page => page.targetId === shimState.active)) throw new Error('ACTIVE_TAB_LOST: active target is not a page (' + shimState.active + ')');
+    const opened = open.filter(page => !before.has(page.targetId) && page.openerId && shimState.workedIn.has(page.openerId));
+    const notice = opened.length ? 'New tabs opened by the page: ' + JSON.stringify(opened.map(({ targetId, url, title }) => ({ targetId, url, title }))) : undefined;
+    return { status: 'completed', result, ...(notice ? { notice } : {}) };
+  } catch (error) {
+    return { status: 'error', error: String(error?.message ?? error) };
+  }
+};
+
+const tools = Object.fromEntries(createBrowserTools({ runBrowser }).map(tool => [tool.name, tool]));
+const checks = [];
+const check = (name, ok, detail = '') => { checks.push({ name, ok: Boolean(ok), detail }); console.log((ok ? '  ok   ' : '  FAIL ') + name + (detail ? '  — ' + detail : '')); };
+const shots = (label, output) => { if (output?.screenshot?.data) fs.writeFileSync(path.join(out, label + '.jpg'), Buffer.from(output.screenshot.data, 'base64')); };
+const node = (snap, predicate) => [...snap.nodes, ...(snap.frames ?? []).flatMap(frame => frame.nodes)].find(predicate);
+const snapshot = async label => { const output = await tools.browser_snapshot.execute({ maxNodes: 200 }); shots(label, output); return output; };
+const act = input => tools.browser_act.execute(input);
+const permitsDenied = { createOwnerPermit: async () => ({ status: 'pending', actionDigest: 'x', expiresAt: null }), consumeOwnerPermit: async () => ({}) };
+const gate = input => authorizeBrowserAct({ args: input, runBrowser, permits: permitsDenied, projectId: 'p', missionId: 'm' });
+const gameScore = async () => JSON.parse((await snapshot('tmp')).snapshot.game ?? '{}');
+
+console.log('Chrome ' + (siteIsolation ? 'with' : 'without') + ' site isolation · ' + mainOrigin + ' + ' + crossOrigin);
+try {
+  check('navigate', (await act({ type: 'navigate', url: mainOrigin + '/index.html' })).status === 'ok');
+  await new Promise(resolve => setTimeout(resolve, 600));
+  let snap = (await snapshot('01-snapshot-marked')).snapshot;
+  const s1 = await tools.browser_snapshot.execute({ maxNodes: 200 });
+  check('snapshot draws ref marks on the screenshot', s1.marked === true);
+  check('snapshot reports viewport', snap.viewport?.width > 0 && snap.viewport?.height > 0, JSON.stringify(snap.viewport));
+
+  // Shadow DOM
+  const inc = node(snap, item => item.name === 'Öka räknaren');
+  check('shadow DOM button is visible to the agent', Boolean(inc), inc?.ref);
+  const r1 = inc ? await act({ type: 'click', ref: inc.ref }) : null;
+  check('clicking inside shadow DOM is verified', r1?.status === 'ok', r1 && (r1.status + ' ' + JSON.stringify(r1.changes)));
+  check('shadow DOM text is read', (await snapshot('tmp')).snapshot.text.includes('Räknare: 1'));
+
+  // Same-origin frame
+  snap = (await snapshot('tmp')).snapshot;
+  const inner = node(snap, item => item.name === 'Inre knappen');
+  check('same-origin frame button is visible', Boolean(inner), inner?.ref);
+  const r2 = inner ? await act({ type: 'click', ref: inner.ref }) : null;
+  check('clicking inside a same-origin frame is verified', r2?.status === 'ok', r2?.status);
+
+  // Cross-origin consent frame
+  const frame = snap.frames?.[0];
+  check('cross-origin frame is read', Boolean(frame && frame.prefix && frame.url.startsWith(crossOrigin)), frame && frame.prefix + ' ' + frame.url);
+  const accept = node(snap, item => /Acceptera alla kakor/.test(item.name));
+  const buy = node(snap, item => /Köp premium/.test(item.name));
+  const mail = node(snap, item => item.role === 'textbox' && /Nyhetsbrev/.test(item.name));
+  check('cross-origin frame elements get frame refs', Boolean(accept && /^f[a-z0-9]{6}e\d+$/.test(accept.ref)), accept?.ref);
+  check('a buy button inside the frame needs owner approval', buy ? Boolean((await gate({ type: 'click', ref: buy.ref })).approvalRequest) : false);
+  const typed = mail ? await act({ type: 'type', ref: mail.ref, text: 'ninja@example.com' }) : null;
+  check('typing inside a cross-origin frame is verified', typed?.status === 'ok', typed && typed.status + ' ' + typed.reason);
+  check('accepting cookies is routine', accept ? (await gate({ type: 'click', ref: accept.ref })).decision.allowed === true && !(await gate({ type: 'click', ref: accept.ref })).approvalRequest : false);
+  const r3 = accept ? await act({ type: 'click', ref: accept.ref }) : null;
+  check('clicking inside a cross-origin frame is verified', r3?.status === 'ok', r3 && r3.status + ' ' + JSON.stringify(r3.changes));
+  check('the frame click reached the page', (await snapshot('tmp')).snapshot.text.includes('Samtycke: ja'));
+  check('the active tab is still the page after frame work', (await tools.browser_tabs.execute({ action: 'list' })).tabs.find(tab => tab.active)?.url?.startsWith(mainOrigin));
+
+  // Canvas game by coordinates, verified by the page's game state
+  snap = (await snapshot('tmp')).snapshot;
+  const canvas = node(snap, item => item.role === 'canvas');
+  check('canvas is listed with its box', Boolean(canvas?.box), canvas && canvas.box.join(','));
+  if (canvas) {
+    const [x, y] = canvas.box;
+    const scoreBefore = JSON.parse(snap.game).score;
+    const hit = await act({ type: 'click', x: x + 1 + 220, y: y + 1 + 60 });
+    check('coordinate click on the canvas target is verified by game state', hit.status === 'ok' && hit.changes?.game === true, hit.status + ' ' + JSON.stringify(hit.changes));
+    check('the game score increased', (await gameScore()).score === scoreBefore + 1);
+    const miss = await act({ type: 'click', x: x + 1 + 40, y: y + 1 + 60 });
+    check('a coordinate click that does nothing is no_effect', miss.status === 'no_effect', miss.status + ' ' + JSON.stringify(miss.changes));
+    const px = (await gameScore()).player.x;
+    const held = await act({ type: 'press', key: 'd', holdMs: 400 });
+    const nx = (await gameScore()).player.x;
+    check('holding a game key moves the player and is verified', held.status === 'ok' && nx > px + 10, held.status + ' x ' + px + '→' + nx);
+  }
+
+  // Hover reveals a menu; the hidden link then becomes clickable
+  snap = (await snapshot('tmp')).snapshot;
+  const rectOf = async id => (await runBrowser(`async () => { const r = await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', params: { expression: '(() => { const el = document.getElementById(${JSON.stringify(id)}); el.scrollIntoView({ block: "center" }); return JSON.stringify(el.getBoundingClientRect()); })()', returnByValue: true } }); return JSON.parse(r.result.value); }`)).result;
+  // The agent sees the menu in the labelled screenshot and points at it.
+  const menuBox = await (async () => { const value = await runBrowser(`async () => { const r = await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', params: { expression: '(() => { const el = document.querySelector(".menu"); el.scrollIntoView({ block: "center" }); return JSON.stringify(el.getBoundingClientRect()); })()', returnByValue: true } }); return JSON.parse(r.result.value); }`); return value.result; })();
+  const hovered = await act({ type: 'hover', x: Math.round(menuBox.x + 20), y: Math.round(menuBox.y + 10) });
+  check('hover is verified', hovered.status === 'ok', hovered.status);
+  snap = (await snapshot('03-after-hover')).snapshot;
+  const hiddenLink = node(snap, item => item.name === 'Dold länk');
+  check('hover revealed the hidden link', Boolean(hiddenLink));
+
+  // Pointer drag on a slider
+  const knob = await rectOf('knob');
+  const dragged = await act({ type: 'drag', x: Math.round(knob.x + 12), y: Math.round(knob.y + 12), toX: Math.round(knob.x + 200), toY: Math.round(knob.y + 12) });
+  check('drag on a slider is verified', dragged.status === 'ok' && /Volym: [1-9]/.test((await snapshot('tmp')).snapshot.text), dragged.status);
+
+  // Mouse-wheel scroll inside a container (only the picture changes)
+  const list = await rectOf('list');
+  const wheel = await act({ type: 'scroll', x: Math.round(list.x + 50), y: Math.round(list.y + 40), direction: 'down', amount: 300 });
+  check('wheel scroll inside a container is verified by the frame comparison', wheel.status === 'ok' && wheel.changes?.visual === true, wheel.status + ' ' + JSON.stringify(wheel.changes));
+
+  // Form: a routine sequence fills it and stops before the POST submit
+  snap = (await snapshot('tmp')).snapshot;
+  const field = name => node(snap, item => item.name === name) ?? (() => { throw new Error('field not in snapshot: ' + name + ' :: ' + JSON.stringify(snap.nodes.map(n => n.name))); })();
+  const sequence = await tools.browser_act_sequence.execute({ steps: [
+    { type: 'type', ref: field('Namn').ref, text: 'Nya Ninja' },
+    { type: 'type', ref: field('E-post').ref, text: 'nya@example.com' },
+    { type: 'select', ref: field('Land').ref, option: 'Sverige' },
+    { type: 'click', ref: field('Jag godkänner villkoren').ref },
+    { type: 'click', ref: field('Skicka ansökan').ref }
+  ] });
+  shots('04-sequence', sequence);
+  check('a routine sequence performs and verifies each step', sequence.completed === 4, JSON.stringify(sequence.steps.map(step => step.status)));
+  check('the sequence stops before the form submit for approval', sequence.steps[4]?.status === 'needs_approval' && sequence.status === 'incomplete', sequence.steps[4]?.status);
+  check('the form was not submitted', !(await snapshot('tmp')).snapshot.url.includes('/submit'));
+  const pwd = node(snap, item => item.role === 'textbox' && item.sensitive);
+  check('typing a password is blocked', pwd ? (await gate({ type: 'type', ref: pwd.ref, text: 'x' })).decision.allowed === false : false);
+  const enterGate = await (async () => {
+    await act({ type: 'click', ref: field('E-post').ref });
+    return gate({ type: 'press', key: 'Enter' });
+  })();
+  check('Enter in a focused POST form field needs approval', Boolean(enterGate.approvalRequest), JSON.stringify(enterGate.decision));
+
+  // A covered button is not clicked through the overlay
+  snap = (await snapshot('tmp')).snapshot;
+  const under = node(snap, item => item.name === 'Under knappen');
+  const covered = under ? await act({ type: 'click', ref: under.ref }) : null;
+  check('a click on a covered element is blocked', covered?.status === 'blocked' && covered.reason === 'TARGET_COVERED', covered && covered.status + ' ' + covered.reason + ' ' + JSON.stringify(covered.coveredBy));
+  check('the covered button was not pressed', !(await snapshot('tmp')).snapshot.text.includes('Klickad under'));
+
+  // Framework-style clickable card
+  const card = node(snap, item => item.name === 'Välj plan Pro');
+  check('a clickable div is listed', card?.role === 'clickable', card?.role);
+  const picked = card ? await act({ type: 'click', ref: card.ref }) : null;
+  check('clicking it is verified', picked?.status === 'ok' && (await snapshot('tmp')).snapshot.text.includes('Plan vald: Pro'));
+
+  // New tab from target=_blank: notice, list, switch, read
+  snap = (await snapshot('tmp')).snapshot;
+  const link = node(snap, item => item.name === 'Öppna andra sidan');
+  const opened = link ? await act({ type: 'click', ref: link.ref }) : null;
+  check('a page-opened tab is reported in a notice', /New tabs opened by the page/.test(opened?.notice ?? ''), opened?.notice?.slice(0, 80));
+  const listed = await tools.browser_tabs.execute({ action: 'list' });
+  const second = listed.tabs.find(tab => tab.url.endsWith('/second.html'));
+  check('tabs are listed with the opener', Boolean(second?.openedByActive), JSON.stringify(listed.tabs.map(tab => [tab.title, tab.active, tab.openedByActive])));
+  const switched = second ? await tools.browser_tabs.execute({ action: 'switch', targetId: second.targetId }) : null;
+  check('switching tabs makes the new tab active', switched?.status === 'ok' && switched.url.endsWith('/second.html'));
+  check('the agent reads the new tab', (await snapshot('05-second-tab')).snapshot.text.includes('Stjärnfall'));
+  const back = listed.tabs.find(tab => tab.url.startsWith(mainOrigin + '/index'));
+  check('switching back works', (await tools.browser_tabs.execute({ action: 'switch', targetId: back.targetId })).url.startsWith(mainOrigin + '/index'));
+  const openedTab = await tools.browser_tabs.execute({ action: 'open', url: mainOrigin + '/second.html' });
+  check('opening a URL in a new tab makes it active', openedTab.status === 'ok' && openedTab.tabs.find(tab => tab.active)?.url?.endsWith('/second.html'));
+} finally {
+  socket.close();
+  chrome.kill('SIGKILL');
+  main.close(); cross.close();
+  try { fs.rmSync(path.join(out, 'tmp.jpg')); } catch {}
+  try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+}
+const failed = checks.filter(item => !item.ok);
+fs.writeFileSync(path.join(out, 'summary' + (siteIsolation ? '' : '-no-site-isolation') + '.json'), JSON.stringify({ siteIsolation, passed: checks.length - failed.length, total: checks.length, checks }, null, 2));
+console.log((failed.length ? 'FAILED ' : 'PASSED ') + (checks.length - failed.length) + '/' + checks.length);
+process.exit(failed.length ? 1 : 0);

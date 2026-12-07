@@ -3,7 +3,7 @@ import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './jour
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
-import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,missionBrief,openSteps,planText,remainingPlanText} from './mission-memory.mjs';
+import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
 const bounded=(value,limit=12000)=>{
  let text; try{text=JSON.stringify(boundedPayload(value,limit));}catch{text='[unserializable output]';}
@@ -50,18 +50,20 @@ export function memoryIdempotencyStore() {
  };
 }
 export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunMs=180000,modelTimeoutMs=120000,modelIdleTimeoutMs=null,toolTimeoutMs=30000,maxToolInputChars=16000,maxModelRetries=2,maxModelTimeoutRetries=1,retryBaseDelayMs=250,
- stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000}={}) {
+ stallNoteAfter=3,stallStopAfter=6,maxOpenPlanContinuations=2,maxContextChars=240000,budgetNoteStepsLeft=10,rebasedToolChars=6000,maxContextImages=4}={}) {
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
-  stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars};
+  stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages};
 }
-/** Keep a tool result usable after compaction: bounded text, images dropped. */
+/** Keep a tool result usable after compaction: bounded text; the step's screenshots stay so the model still sees them. */
 function compactToolMessage(message,limit) {
  if(message?.role!=='tool')return message;
  const content=message.content;
  if(typeof content==='string')return content.length>limit?{...message,content:content.slice(0,limit)+'…[compacted]'}:message;
  if(Array.isArray(content)){
-  const text=content.filter(part=>part?.type==='input_text').map(part=>String(part.text??'')).join('\n');
-  return {...message,content:text.length>limit?text.slice(0,limit)+'…[compacted]':text};
+  const raw=content.filter(part=>part?.type==='input_text').map(part=>String(part.text??'')).join('\n');
+  const text=raw.length>limit?raw.slice(0,limit)+'…[compacted]':raw;
+  const images=content.filter(isImagePart);
+  return {...message,content:images.length?[{type:'input_text',text},...images]:text};
  }
  return message;
 }
@@ -218,6 +220,7 @@ export async function runAgent({
  const withRemainingPlan=text=>mission?String(text??'')+remainingPlanText(mission):text;
  for(let step=nextStep;step<=policy.maxSteps;step++) {
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
+  if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
   if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
   if(mission) {
    const stepsLeft=policy.maxSteps-step;

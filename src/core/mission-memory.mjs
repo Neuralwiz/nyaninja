@@ -167,12 +167,52 @@ export function remainingPlanText(memory) {
 }
 
 /** Rough provider-neutral context size: characters of everything the model will receive. */
+/**
+ * An image costs the model a bounded number of tokens however many base64 characters it has, so
+ * it counts as a fixed size here. Counting its base64 text made one screenshot look like a whole
+ * context window: the loop then compacted after every browser step and dropped the very
+ * screenshot the model had just taken.
+ */
+export const IMAGE_CONTEXT_CHARS = 6000;
+export const isImagePart = part => Boolean(part) && typeof part === 'object' &&
+  (part.type === 'input_image' || part.type === 'image' || part.type === 'image_url');
+function partChars(part) {
+  if (isImagePart(part)) return IMAGE_CONTEXT_CHARS;
+  if (typeof part === 'string') return part.length;
+  if (typeof part?.text === 'string') return part.text.length + 16;
+  return JSON.stringify(part ?? '').length;
+}
+
 export function contextChars(messages) {
   let total = 0;
   for (const message of messages) {
     const content = message?.content;
-    total += typeof content === 'string' ? content.length : JSON.stringify(content ?? '').length;
+    if (typeof content === 'string') total += content.length;
+    else if (Array.isArray(content)) for (const part of content) total += partChars(part);
+    else total += JSON.stringify(content ?? '').length;
     if (Array.isArray(message?.toolCalls)) total += JSON.stringify(message.toolCalls).length;
   }
   return total;
+}
+
+export const RETIRED_IMAGE_TEXT = '[An earlier screenshot was removed from context. Take a new snapshot if you need to see the page again.]';
+/**
+ * Keep only the newest `keep` tool screenshots in context; older ones become a short note. Bounds
+ * request size and cost on long browser missions while the model always sees its latest views.
+ * Images the owner attached (user messages) are never touched.
+ */
+export function retireOldToolImages(messages, keep) {
+  let seen = 0, retired = 0;
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index];
+    if (message?.role !== 'tool' || !Array.isArray(message.content) || !message.content.some(isImagePart)) continue;
+    const parts = [];
+    for (let at = message.content.length - 1; at >= 0; at--) {
+      const part = message.content[at];
+      if (isImagePart(part) && ++seen > keep) { retired++; parts.unshift({ type: 'input_text', text: RETIRED_IMAGE_TEXT }); }
+      else parts.unshift(part);
+    }
+    if (parts.some((part, at) => part !== message.content[at])) messages[index] = { ...message, content: parts };
+  }
+  return retired;
 }

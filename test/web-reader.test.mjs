@@ -181,7 +181,7 @@ test('browser_read turns the rendered tab into the same paginated reader output'
     } } };
   };
   const tools = createBrowserTools({ runBrowser });
-  assert.deepEqual(tools.map(tool => tool.name), ['browser_snapshot', 'browser_act', 'browser_read']);
+  assert.deepEqual(tools.map(tool => tool.name), ['browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_tabs', 'browser_read']);
   const read = tools.find(tool => tool.name === 'browser_read');
   assert.equal(read.risk, 'read');
   const output = await read.execute({});

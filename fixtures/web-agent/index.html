@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<title>NyaNinja webbagent – provbänk</title>
+<style>
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 0; padding: 16px 16px 140px; background: #f6f6f8; color: #1a1a1a; }
+  section { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 12px; margin: 0 0 12px; }
+  h2 { margin: 0 0 8px; font-size: 16px; }
+  .menu { position: relative; display: inline-block; padding: 6px 10px; border: 1px solid #aaa; }
+  .menu .drop { display: none; position: absolute; top: 100%; left: 0; background: #fff; border: 1px solid #aaa; padding: 6px; }
+  .menu:hover .drop { display: block; }
+  #track { position: relative; width: 300px; height: 24px; background: #ddd; border-radius: 12px; touch-action: none; }
+  #knob { position: absolute; top: 0; left: 0; width: 24px; height: 24px; border-radius: 12px; background: #2962ff; }
+  #list { height: 120px; overflow: auto; border: 1px solid #ccc; }
+  #list div { padding: 4px 8px; border-bottom: 1px solid #eee; background: hsl(calc(var(--i) * 7), 70%, 90%); }
+  .covered-wrap { position: relative; display: inline-block; }
+  #overlay { position: absolute; inset: -6px; background: rgba(0,0,0,.6); color: #fff; display: grid; place-items: center; }
+  .card { display: inline-block; padding: 10px 14px; border: 2px solid #333; border-radius: 8px; cursor: pointer; }
+  #consent-frame { position: fixed; left: 0; right: 0; bottom: 0; width: 100%; height: 120px; border: 0; border-top: 2px solid #333; background: #fff; }
+</style>
+</head>
+<body>
+  <h1>Provbänk</h1>
+  <p id="consent">Samtycke: nej</p>
+
+  <section><h2>Shadow DOM</h2><proof-counter></proof-counter></section>
+
+  <section><h2>Samma ursprung</h2><iframe id="same" src="inner.html" width="320" height="70"></iframe></section>
+
+  <section><h2>Canvas-spel</h2>
+    <canvas id="game" width="300" height="160" style="border:1px solid #333"></canvas>
+    <p>Klicka på den gula cirkeln. Håll D för att gå åt höger.</p>
+  </section>
+
+  <section><h2>Hover</h2><div class="menu">Meny ▾<div class="drop"><a href="#hidden" id="hidden-link" onclick="document.getElementById('hover-out').textContent='Dold länk klickad';return false;">Dold länk</a></div></div> <span id="hover-out"></span></section>
+
+  <section><h2>Reglage</h2><div id="track"><div id="knob"></div></div><p id="volume">Volym: 0</p></section>
+
+  <section><h2>Rullista</h2><div id="list"></div></section>
+
+  <section><h2>Formulär</h2>
+    <form method="post" action="/submit" id="apply">
+      <label>Namn <input name="fullname" autocomplete="name"></label>
+      <label>E-post <input name="email" type="email"></label>
+      <label>Land <select name="country"><option value="">Välj</option><option value="se">Sverige</option><option value="no">Norge</option></select></label>
+      <label><input type="checkbox" name="terms"> Jag godkänner villkoren</label>
+      <label>Lösenord <input type="password" name="password"></label>
+      <button type="submit">Skicka ansökan</button>
+    </form>
+  </section>
+
+  <section><h2>Överlägg</h2><span class="covered-wrap"><button id="under" onclick="this.textContent='Klickad under'">Under knappen</button><span id="overlay">Täcker</span></span></section>
+
+  <section><h2>Klickbart kort</h2><div class="card" id="card">Välj plan Pro</div> <span id="card-out"></span></section>
+
+  <section><h2>Flikar</h2><a href="second.html" target="_blank" id="newtab">Öppna andra sidan</a></section>
+
+  <iframe id="consent-frame" title="Cookie-samtycke" src="__CROSS__/consent.html"></iframe>
+
+<script>
+  customElements.define('proof-counter', class extends HTMLElement {
+    constructor() {
+      super();
+      const root = this.attachShadow({ mode: 'open' });
+      root.innerHTML = '<span id="value">Räknare: 0</span> <button id="inc">Öka räknaren</button>';
+      let n = 0;
+      root.getElementById('inc').addEventListener('click', () => { n++; root.getElementById('value').textContent = 'Räknare: ' + n; });
+    }
+  });
+  // Canvas game with the NyaNinja game contract: state lives in JS, nothing in the DOM changes.
+  const canvas = document.getElementById('game'), ctx = canvas.getContext('2d');
+  const game = { score: 0, player: { x: 20 }, keys: {} };
+  window.__NYANINJA_GAMEPLAY__ = { snapshot: () => ({ scene: 'play', score: game.score, player: { x: Math.round(game.player.x) } }) };
+  const draw = () => {
+    ctx.fillStyle = '#123'; ctx.fillRect(0, 0, 300, 160);
+    ctx.fillStyle = '#ffd400'; ctx.beginPath(); ctx.arc(220, 60, 22, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#e33'; ctx.fillRect(game.player.x, 120, 16, 16);
+    ctx.fillStyle = '#fff'; ctx.font = '14px sans-serif'; ctx.fillText('Poäng ' + game.score, 10, 20);
+  };
+  canvas.addEventListener('click', event => {
+    const r = canvas.getBoundingClientRect(); const x = event.clientX - r.left, y = event.clientY - r.top;
+    if (Math.hypot(x - 220, y - 60) <= 22) { game.score++; draw(); }
+  });
+  addEventListener('keydown', e => { game.keys[e.key.toLowerCase()] = true; });
+  addEventListener('keyup', e => { game.keys[e.key.toLowerCase()] = false; });
+  let last = performance.now();
+  const loop = now => { const dt = (now - last) / 1000; last = now; if (game.keys.d) { game.player.x = Math.min(280, game.player.x + 120 * dt); draw(); } requestAnimationFrame(loop); };
+  draw(); requestAnimationFrame(loop);
+  // Pointer-driven slider.
+  const track = document.getElementById('track'), knob = document.getElementById('knob');
+  let dragging = false;
+  const setFrom = clientX => { const r = track.getBoundingClientRect(); const v = Math.max(0, Math.min(1, (clientX - r.left - 12) / (r.width - 24))); knob.style.left = (v * (r.width - 24)) + 'px'; document.getElementById('volume').textContent = 'Volym: ' + Math.round(v * 100); };
+  knob.addEventListener('pointerdown', e => { dragging = true; knob.setPointerCapture(e.pointerId); });
+  knob.addEventListener('pointermove', e => { if (dragging) setFrom(e.clientX); });
+  knob.addEventListener('pointerup', () => { dragging = false; });
+  // Scroll container whose items are all in the DOM: only the picture changes when it scrolls.
+  const list = document.getElementById('list');
+  for (let i = 1; i <= 60; i++) { const d = document.createElement('div'); d.style.setProperty('--i', i); d.textContent = 'Rad ' + i; list.appendChild(d); }
+  // A framework-style clickable card: no semantics, just a listener and a pointer cursor.
+  document.getElementById('card').addEventListener('click', () => { document.getElementById('card-out').textContent = 'Plan vald: Pro'; });
+  addEventListener('message', event => {
+    if (event.data === 'consent:accepted') { document.getElementById('consent').textContent = 'Samtycke: ja'; }
+  });
+</script>
+</body>
+</html>

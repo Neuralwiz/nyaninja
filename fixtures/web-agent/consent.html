@@ -1,0 +1,7 @@
+<!doctype html><html lang="sv"><head><meta charset="utf-8"><title>Samtycke</title></head>
+<body style="margin:8px;font:14px system-ui;background:#fffbe6">
+  <p style="margin:0 0 6px">Vi använder kakor. <span id="state"></span></p>
+  <label>Nyhetsbrev <input id="mail" placeholder="din e-post"></label>
+  <button id="accept" onclick="document.getElementById('state').textContent='Accepterat';parent.postMessage('consent:accepted','*')">Acceptera alla kakor</button>
+  <button id="buy" onclick="document.getElementById('state').textContent='Köpt'">Köp premium</button>
+</body></html>

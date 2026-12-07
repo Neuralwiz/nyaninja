@@ -782,3 +782,23 @@ test('only serial read tools may pause the active run budget',()=>{
   name:'unsafe_budget_pause',description:'Unsafe',risk:'write',pauseRunBudget:true,execute:async()=>({})
  }),/TOOL_BUDGET_PAUSE_REQUIRES_SERIAL_READ/);
 });
+
+test('screenshots count as a bounded image cost: the model sees each new screenshot and old ones retire',async()=>{
+ const shot='A'.repeat(260_000);
+ const registry=new ToolRegistry().register({name:'browser_snapshot',description:'Observe the page',risk:'read',inputSchema:{type:'object',properties:{},additionalProperties:false},
+  execute:async()=>({status:'ok'}),toModelOutput:()=>[{type:'input_text',text:'snapshot ok'},{type:'input_image',image_url:'data:image/jpeg;base64,'+shot}]});
+ const seen=[];let calls=0;
+ const model={complete:async input=>{
+  const tool=input.messages.filter(message=>message.role==='tool');
+  seen.push({images:tool.flatMap(message=>Array.isArray(message.content)?message.content:[]).filter(part=>part?.type==='input_image').length,
+   rebased:input.messages.some(message=>message.role==='system'&&/MISSION BRIEF/i.test(String(message.content)))});
+  calls++;
+  return calls<=6?{kind:'tool_calls',calls:[{id:'s'+calls,name:'browser_snapshot',arguments:{}}]}:{kind:'final',text:'Looked at the page six times.'};
+ }};
+ const result=await runAgent({runId:'vision-budget',goal:'Look at the page',model,registry,authorizeTool:allow,answerPolicy,missionMemory:true,
+  history:[{role:'user',content:'earlier owner turn'}],policy:runPolicy({maxSteps:12,maxToolCalls:12,maxContextImages:3})});
+ assert.equal(result.status,'completed');
+ // Every call after a snapshot carries that snapshot; never more than the newest three; no compaction caused by base64 size.
+ assert.deepEqual(seen.map(entry=>entry.images),[0,1,2,3,3,3,3]);
+ assert.equal(seen.some(entry=>entry.rebased),false);
+});
