@@ -166,9 +166,39 @@ test('initial cross-surface evidence is bound into the first proposal and retain
   }, { maxAttempts: 1 });
 
   assert.equal(seen.length, 1);
-  assert.equal(seen[0].counts.failed, 1);
-  assert.equal(seen[0].counts.current, 1);
+  assert.equal(seen[0].counts.failed, 2);
+  assert.equal(seen[0].counts.current, 2);
+  assert.equal(seen[0].observations.some(item => item.source === 'math_lab' && item.code === 'RTP_VARIANCE_HIGH'), true);
+  assert.equal(seen[0].observations.some(item => item.source === 'browser' && item.code === 'ROUND_REPLAY_MISMATCH'), true);
   assert.equal(result.repairEvidenceGraph.fingerprint, seen[0].fingerprint);
   assert.equal(result.repairLoop.attempts[0].evidenceGraph.fingerprint, seen[0].fingerprint);
   assert.equal(result.capsule.environment.repairLoop.attempts[0].evidenceGraph.fingerprint, seen[0].fingerprint);
+});
+
+
+test('math lab and browser observations flow into the shared repair evidence graph', async () => {
+  const digest = 'e'.repeat(64);
+  const commit = 'f'.repeat(40);
+  let captured;
+  await runRepairAgentLoop(async input => {
+    captured = input.repairContext.repairEvidenceGraph;
+    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'evidence-bound', candidates: [] };
+  }, {
+    goal: 'repair based on runtime and math evidence',
+    sourceCommitSha: commit,
+    workspaceRevision: 31,
+    repairContext: {
+      artifactDigest: digest,
+      observations: [
+        { source: 'math_lab', kind: 'simulation', status: 'failed', code: 'RTP_VARIANCE_HIGH', artifactDigest: digest, sourceCommitSha: commit, workspaceRevision: 31 },
+        { source: 'browser', kind: 'round_replay', status: 'failed', code: 'ROUND_REPLAY_MISMATCH', artifactDigest: digest, sourceCommitSha: commit, workspaceRevision: 31 }
+      ]
+    },
+    model: { propose: async args => args }
+  }, { maxAttempts: 1 });
+  assert.equal(captured.counts.total, 2);
+  assert.equal(captured.counts.failed, 2);
+  assert.equal(captured.counts.current, 2);
+  assert.equal(captured.counts.stale, 0);
+  assert.equal(captured.status, 'failures_observed');
 });
