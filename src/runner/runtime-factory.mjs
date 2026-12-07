@@ -30,7 +30,10 @@ export async function createProjectNyaNinjaRuntime({
   const journal = new RunJournal({
     runId,
     store,
-    now: runtimeOptions.now ?? (() => new Date())
+    now: runtimeOptions.now ?? (() => new Date()),
+    projectId: runtimeOptions.projectId ?? null,
+    missionId: runtimeOptions.missionId ?? null,
+    attemptId: runtimeOptions.attemptId ?? null
   });
   await journal.hydrate();
   return createNyaNinjaRuntime({
