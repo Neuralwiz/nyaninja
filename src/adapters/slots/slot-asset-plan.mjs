@@ -157,8 +157,8 @@ export function buildSlotAssetBatch({ spec, existingAssets = [], artDirection, s
   return result;
 }
 
-export function createSlotAssetPlanTool({ projectCoordinator } = {}) {
-  if (typeof projectCoordinator?.listWorkspaceFiles !== 'function' ||
+export function createSlotAssetPlanTool({ projectCoordinator, projectId } = {}) {
+  if (typeof projectId !== 'string' || !projectId || typeof projectCoordinator?.listWorkspaceFiles !== 'function' ||
       typeof projectCoordinator?.readWorkspaceFile !== 'function' ||
       typeof projectCoordinator?.listProjectAssets !== 'function') {
     throw new Error('SLOT_ASSET_PLAN_ADAPTERS_REQUIRED');
@@ -184,7 +184,7 @@ export function createSlotAssetPlanTool({ projectCoordinator } = {}) {
       let parsed;
       try { parsed = JSON.parse(file.content); } catch { throw new Error('SLOT_ASSET_SPEC_JSON_INVALID'); }
       const spec = parsed?.spec ?? parsed;
-      const assets = await projectCoordinator.listProjectAssets({ projectId: projectCoordinator.projectId });
+      const assets = await projectCoordinator.listProjectAssets({ projectId });
       return buildSlotAssetBatch({
         spec, existingAssets: assets, artDirection, styleBible, offset, batchSize
       });
