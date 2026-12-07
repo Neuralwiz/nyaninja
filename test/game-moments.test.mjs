@@ -75,3 +75,19 @@ test('game_install_moments writes the runtime once through the hashed write path
   assert.equal(second.unchanged, true);
   assert.ok(gameProductionGuidance().includes('game_install_moments'));
 });
+
+test('living symbols: liven/celebrate/still exist, pose drives canvas games deterministically and respects reduced motion', () => {
+  const root = {};
+  new Function('window', 'globalThis', gameMomentsSource().replace('typeof window !== "undefined" ? window : globalThis', 'window'))(root, root);
+  const M = root.NyaMoments;
+  for (const fn of ['liven', 'celebrate', 'still', 'pose']) assert.equal(typeof M[fn], 'function', fn);
+  const a = M.pose('premium', 1400, 2), b = M.pose('premium', 1400, 2), c = M.pose('premium', 1400, 3);
+  assert.deepEqual(a, b, 'same time and index → same pose');
+  assert.notDeepEqual(a, c, 'neighbours are out of step');
+  assert.ok(a.scale >= 1 && a.scale <= 1.04);
+  assert.ok(Math.abs(M.pose('wild', 600, 0).rotate) <= 0.06);
+  assert.equal(M.pose('low', 500, 0).shine, null, 'low symbols carry no light sweep');
+  M.configure({ reducedMotion: true });
+  assert.deepEqual(M.pose('scatter', 800, 1), { scale: 1, rotate: 0, dy: 0, glow: 0, shine: null });
+  assert.equal(M.liven([], { style: 'premium' }).name, 'liven');
+});

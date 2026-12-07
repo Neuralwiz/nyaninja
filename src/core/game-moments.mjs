@@ -16,7 +16,7 @@
  * the playtester measures against MOMENT_RULES below.
  *
  * Moments: bigWin (tiered big/mega/epic/legendary), bonusIntro, clusterBurst,
- * scatterTease, multiplier, symbolLand, winCountUp.
+ * scatterTease, multiplier, symbolLand, winCountUp; living symbols: liven, celebrate, still, pose.
  */
 export function installNyaMoments(root) {
   'use strict';
@@ -659,6 +659,103 @@ export function installNyaMoments(root) {
     });
   }
 
+  // ---------- living symbols ----------
+  // Generated art is a still image. Premium slots keep every symbol alive: a slow breath, a light sweep
+  // that follows the symbol's own silhouette, a sway for wilds, a pulse for scatters, and a bounce-and-glow
+  // when it wins. Pure CSS on the game's own elements, staggered so a grid never moves in lockstep.
+  const LIVING_STYLES = {
+    premium: { idle: 'nyl-breathe 2.8s ease-in-out infinite', shine: 4.6 },
+    low: { idle: 'nyl-breathe 3.8s ease-in-out infinite', shine: 0 },
+    wild: { idle: 'nyl-sway 2.4s ease-in-out infinite, nyl-glow 2.4s ease-in-out infinite', shine: 3.4 },
+    scatter: { idle: 'nyl-pulse 1.6s ease-in-out infinite, nyl-glow 1.6s ease-in-out infinite', shine: 2.8 },
+    multiplier: { idle: 'nyl-spin 6s linear infinite, nyl-glow 2s ease-in-out infinite', shine: 3 }
+  };
+  function livingCss() {
+    if (!doc || doc.getElementById('nyamoments-living')) return;
+    const st = doc.createElement('style'); st.id = 'nyamoments-living';
+    st.textContent = '.nyl{position:relative;isolation:isolate}.nyl-shine{position:absolute;inset:0;pointer-events:none;z-index:2;background:linear-gradient(105deg,transparent 38%,rgba(255,255,255,.85) 50%,transparent 62%) -160% 0/260% 100% no-repeat;-webkit-mask:var(--nyl-mask) center/contain no-repeat;mask:var(--nyl-mask) center/contain no-repeat;mix-blend-mode:screen;opacity:0}' +
+      '@keyframes nyl-breathe{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-2.5%) scale(1.035)}}' +
+      '@keyframes nyl-sway{0%,100%{transform:rotate(-3deg) scale(1.02)}50%{transform:rotate(3deg) scale(1.05)}}' +
+      '@keyframes nyl-pulse{0%,100%{transform:scale(1)}50%{transform:scale(1.08)}}' +
+      '@keyframes nyl-spin{to{transform:rotate(360deg)}}' +
+      '@keyframes nyl-glow{0%,100%{filter:drop-shadow(0 0 0 rgba(255,214,110,0))}50%{filter:drop-shadow(0 0 .35em rgba(255,214,110,.95))}}' +
+      '@keyframes nyl-shine{0%{background-position:-160% 0;opacity:0}6%{opacity:1}34%{background-position:160% 0;opacity:1}36%,100%{background-position:160% 0;opacity:0}}' +
+      '@keyframes nyl-win{0%{transform:scale(1);filter:brightness(1) drop-shadow(0 0 0 rgba(255,214,110,0))}25%{transform:scale(1.22) rotate(-4deg);filter:brightness(1.35) drop-shadow(0 0 .5em rgba(255,214,110,1))}55%{transform:scale(.95) rotate(3deg)}80%{transform:scale(1.06)}100%{transform:scale(1);filter:brightness(1) drop-shadow(0 0 .25em rgba(255,214,110,.6))}}' +
+      '@media (prefers-reduced-motion: reduce){.nyl,.nyl-shine{animation:none!important}}';
+    (doc.head || doc.documentElement).appendChild(st);
+  }
+  const elementsOf = targets => (Array.isArray(targets) ? targets : targets && typeof targets.length === 'number' && typeof targets !== 'string' ? Array.from(targets) : [targets])
+    .filter(el => el && el.nodeType === 1).slice(0, 200);
+  function imageOf(el) {
+    if (el.tagName === 'IMG' && el.currentSrc) return el.currentSrc;
+    if (el.tagName === 'IMG' && el.src) return el.src;
+    const img = el.querySelector && el.querySelector('img');
+    if (img && (img.currentSrc || img.src)) return img.currentSrc || img.src;
+    try { const bg = root.getComputedStyle(el).backgroundImage; const m = /url\(["']?([^"')]+)["']?\)/.exec(bg || ''); return m ? m[1] : null; } catch { return null; }
+  }
+  /** liven(targets, { style }) — keep symbols alive. style: premium | low | wild | scatter | multiplier. */
+  function liven(targets, o = {}) {
+    const style = LIVING_STYLES[o.style] ? o.style : 'premium';
+    const list = elementsOf(targets);
+    livingCss();
+    list.forEach((el, i) => {
+      if (cfg.reducedMotion) return;
+      const host = el.tagName === 'IMG' && el.parentElement ? el.parentElement : el;
+      host.classList.add('nyl');
+      const def = LIVING_STYLES[style];
+      // Stagger by position so neighbours never breathe in step.
+      const delay = -((i * 0.618) % 1) * 3;
+      el.style.animation = def.idle; el.style.animationDelay = delay.toFixed(2) + 's'; el.style.transformOrigin = '50% 60%'; el.style.willChange = 'transform';
+      host.querySelectorAll(':scope > .nyl-shine').forEach(n => n.remove());
+      const src = imageOf(el);
+      if (def.shine && src) {
+        const shine = doc.createElement('span'); shine.className = 'nyl-shine'; shine.setAttribute('aria-hidden', 'true');
+        shine.style.setProperty('--nyl-mask', 'url("' + String(src).replace(/"/g, '%22') + '")');
+        shine.style.animation = 'nyl-shine ' + (def.shine * (cfg.turbo ? 0.7 : 1)).toFixed(2) + 's ease-in-out infinite';
+        shine.style.animationDelay = (delay * 1.7).toFixed(2) + 's';
+        if (el !== host) { const r = el.getBoundingClientRect(), hr = host.getBoundingClientRect(); Object.assign(shine.style, { inset: 'auto', left: (r.left - hr.left) + 'px', top: (r.top - hr.top) + 'px', width: r.width + 'px', height: r.height + 'px' }); }
+        host.appendChild(shine);
+      }
+      el.dataset.nyl = style;
+    });
+    return record(newRow('liven', { style, count: list.length, durationMs: 0, endedAt: Math.round(now()), plannedMs: 0 }));
+  }
+  /** celebrate(targets) — the winning symbols bounce and glow once (≈0.9 s, half in turbo), then return to idle. */
+  function celebrate(targets, o = {}) {
+    const list = elementsOf(targets);
+    const ms = Math.round((o.durationMs || 900) * speed());
+    livingCss();
+    if (!cfg.reducedMotion) list.forEach((el, i) => {
+      const idle = el.style.animation;
+      el.style.animation = 'nyl-win ' + ms + 'ms cubic-bezier(.2,1.2,.4,1) ' + Math.round(i * 40 * speed()) + 'ms both';
+      setTimeout(() => { if (el.style.animation.startsWith('nyl-win')) { el.style.animation = idle || ''; if (el.dataset.nyl && LIVING_STYLES[el.dataset.nyl]) el.style.animation = LIVING_STYLES[el.dataset.nyl].idle; } }, ms + list.length * 40 + 50);
+    });
+    if (list.length) play('sparkle', list.length);
+    return record(newRow('celebrate', { count: list.length, plannedMs: ms, durationMs: ms, endedAt: Math.round(now() + ms) }));
+  }
+  /** still(targets) — stop living animation (e.g. while reels spin). */
+  function still(targets) {
+    for (const el of elementsOf(targets)) { el.style.animation = ''; delete el.dataset.nyl; const host = el.tagName === 'IMG' && el.parentElement ? el.parentElement : el; host.querySelectorAll(':scope > .nyl-shine').forEach(n => n.remove()); }
+  }
+  /**
+   * pose(style, timeMs, index) — the same motion for canvas games: { scale, rotate (rad), dy (fraction of size), glow 0..1, shine -1..1 or null }.
+   * Draw the symbol with ctx.translate/rotate/scale and a light band at x = shine across the symbol when it is not null.
+   */
+  function pose(style, t, index = 0) {
+    const def = LIVING_STYLES[style] ? style : 'premium';
+    if (cfg.reducedMotion) return { scale: 1, rotate: 0, dy: 0, glow: 0, shine: null };
+    const phase = (index * 0.618) % 1;
+    const wave = p => 0.5 - 0.5 * Math.cos(2 * Math.PI * (((t / 1000) / p + phase) % 1));
+    const out = { scale: 1, rotate: 0, dy: 0, glow: 0, shine: null };
+    if (def === 'premium' || def === 'low') { const w = wave(def === 'premium' ? 2.8 : 3.8); out.scale = 1 + 0.035 * w; out.dy = -0.025 * w; }
+    if (def === 'wild') { const w = wave(2.4); out.rotate = (w - 0.5) * 0.105; out.scale = 1.02 + 0.03 * w; out.glow = w; }
+    if (def === 'scatter') { const w = wave(1.6); out.scale = 1 + 0.08 * w; out.glow = w; }
+    if (def === 'multiplier') { out.rotate = ((t / 6000 + phase) % 1) * 2 * Math.PI; out.glow = wave(2); }
+    const shineP = LIVING_STYLES[def].shine;
+    if (shineP) { const p = ((t / 1000) / shineP + phase * 1.7) % 1; if (p < 0.34) out.shine = -1.6 + (p / 0.34) * 3.2; }
+    return out;
+  }
+
   // ---------- rehearsal for the playtester ----------
   const wait = ms => new Promise(r => setTimeout(r, ms));
   /**
@@ -688,7 +785,7 @@ export function installNyaMoments(root) {
   }
 
   const api = {
-    version: '1.0.0', configure, bigWin, bonusIntro, clusterBurst, scatterTease, multiplier, symbolLand, winCountUp, rehearse,
+    version: '1.1.0', configure, bigWin, bonusIntro, clusterBurst, scatterTease, multiplier, symbolLand, winCountUp, rehearse, liven, celebrate, still, pose,
     tierFor: (amount, bet) => { const i = tierIndex(Number(amount) / Number(bet)); return i < 0 ? null : cfg.tiers[i].id; },
     get busy() { return blocking > 0; },
     report: () => ({ kit: 'nyamoments/1', moments: log.map(r => ({ ...r })), sounds: soundsPlayed, config: { turbo: cfg.turbo, reducedMotion: cfg.reducedMotion, tiers: cfg.tiers.map(t => ({ id: t.id, x: t.x })) } })
@@ -698,7 +795,7 @@ export function installNyaMoments(root) {
   return api;
 }
 
-export const GAME_MOMENTS_VERSION = 'nyamoments/1.0.0';
+export const GAME_MOMENTS_VERSION = 'nyamoments/1.1.0';
 export const GAME_MOMENTS_PATH = 'nyaninja-moments.js';
 export function gameMomentsSource() {
   return '/* NyaMoments ' + GAME_MOMENTS_VERSION + ' — installed by NyaNinja. Do not edit; reinstall with game_install_moments. */\n' +
