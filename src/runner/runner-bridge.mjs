@@ -185,7 +185,7 @@ export function createRunnerBridge({
           correlationId: next.missionId,
           causationId: next.runId,
           payload: {
-            jobId: next.jobId, state: next.state, attempt: next.attempt,
+            runId: next.runId, jobId: next.jobId, state: next.state, attempt: next.attempt,
             payloadDigest: next.payloadDigest,
             sourceCommitSha: next.source.commitSha,
             evaluatorSha256: next.evaluator.sha256,
@@ -245,7 +245,7 @@ export function createRunnerBridge({
           idempotencyKey: 'runner:' + id + ':1',
           projectId: payload.projectId, missionId: payload.missionId, runId: payload.runId,
           correlationId: payload.missionId, causationId: payload.runId,
-          payload: { jobId: id, state: 'queued', attempt: 0, payloadDigest,
+          payload: { runId: payload.runId, jobId: id, state: 'queued', attempt: 0, payloadDigest,
             sourceCommitSha: payload.source.commitSha, evaluatorSha256: payload.evaluator.sha256,
             runnerId: null, leaseExpiresAt: null, receiptDigest: null, verification: null },
           createdAt, deliveredAt: null, journalSeq: null
