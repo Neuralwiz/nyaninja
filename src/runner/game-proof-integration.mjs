@@ -196,7 +196,8 @@ export function createSlotDesignMathTool({ projectCoordinator, emit = () => {} }
         await writeIfChanged(projectCoordinator, emit, directory + GAME_SLOT_SPEC_PATH, JSON.stringify({ spec: finalSpec, report }, null, 2) + '\n'),
         await writeIfChanged(projectCoordinator, emit, directory + GAME_SLOT_ENGINE_PATH, gameSlotEngineSource())
       ];
-      emit({ type: 'slot.math_completed', game: finalSpec.id, rtp: report.rtp.estimate, ok: report.findings.ok });
+      emit({ type: 'slot.math_completed', game: finalSpec.id, rtp: report.rtp.estimate, ok: report.findings.ok, hitRate: report.base.hitRate,
+        featureEvery: report.base.featureEvery, volatility: report.base.volatility, maxWinMultiple: report.base.maxWinMultiple, buyCost: report.buy?.cost ?? null });
       const b = report.base;
       return {
         ok: report.findings.ok, files: files.map(f => f.path),

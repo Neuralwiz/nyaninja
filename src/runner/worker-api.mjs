@@ -118,6 +118,14 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
   return output;
 }
 
+function executionNamespaceFor(projectId, projectKey) {
+  return 'exec-' + createHash('sha256').update(projectId + ':' + projectKey).digest('hex');
+}
+function executionAgentForProject(env, projectId, projectKey) {
+  if (typeof projectKey !== 'string' || typeof env.NYANINJA_EXECUTION?.getByName !== 'function') return null;
+  return env.NYANINJA_EXECUTION.getByName(executionNamespaceFor(projectId, projectKey));
+}
+
 export function projectPreviewUrl(requestUrl, projectId) {
   const url = new URL(requestUrl);
   url.pathname = '/v1/projects/' + encodeURIComponent(projectId) + '/preview';
@@ -1425,7 +1433,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
   'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
   'workspace.art_bible_created', 'workspace.art_bible_reused', 'workspace.art_bible_restyled', 'workspace.art_bible_anchor_set',
-  'slot.math_started', 'slot.math_completed',
+  'slot.math_started', 'slot.math_completed', 'game.saved',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
   'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
@@ -1573,6 +1581,7 @@ function chatAgentActivityFromEvent(event) {
       label = 'Bilderna klara · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
+    case 'game.saved': label = (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel' + (safeChatActivityText(event.title, 60) ? ' · ' + safeChatActivityText(event.title, 60) : ''); tone = 'success'; break;
     case 'slot.math_started': label = 'Räknar slotmatematiken' + (Number.isFinite(event.targetRtp) ? ' mot ' + (Math.round(event.targetRtp * 1000) / 10) + ' % RTP' : ''); break;
     case 'slot.math_completed': label = 'Matematiken klar' + (Number.isFinite(event.rtp) ? ' · RTP ' + (Math.round(event.rtp * 1000) / 10) + ' %' : ''); tone = event.ok ? 'success' : 'warning'; break;
     case 'workspace.art_bible_created': label = 'Stilen låst för spelet · ' + (safeChatActivityText(event.styleId, 64) ?? 'stil'); tone = 'success'; break;
@@ -2825,11 +2834,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           try { if (await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 64 })) { usesMoments = true; break; } } catch {}
         }
         // A project with slot-math.json is a NyaSlot game: every round the playtester plays is replayed against it.
-        let slotSpec = null;
+        let slotSpec = null, slotRtp = null;
         try {
           const file = await projectCoordinator.readWorkspaceFile({ path: GAME_SLOT_SPEC_PATH, offset: 0, maxChars: 400000 });
-          if (file && typeof file.content === 'string' && file.nextOffset === null) slotSpec = JSON.parse(file.content)?.spec ?? null;
+          if (file && typeof file.content === 'string' && file.nextOffset === null) {
+            const slotMath = JSON.parse(file.content);
+            slotSpec = slotMath?.spec ?? null;
+            slotRtp = Number.isFinite(slotMath?.report?.rtp?.estimate) ? slotMath.report.rtp.estimate : null;
+          }
         } catch { slotSpec = null; }
+        let playtestFrames = [];
         const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
         if (gameClaims.length && artifactPreview && browserEvidence.status !== 'failed') {
           try {
@@ -2840,6 +2854,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               claims: gameClaims, slotSpec, emit
             });
             claimLedger = playtest.ledger;
+            playtestFrames = playtest.frames;
             emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),
               frames: playtest.frames.map(frame => ({ label: frame.label, mediaType: frame.mediaType, data: frame.data, sha256: frame.sha256 })) });
             if (activeGameArtifact?.artifactDigest === artifactCapture.manifest.artifactDigest) {
@@ -2849,6 +2864,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             emit({ type: 'gameplay.playtest_completed', verdict: 'not_run', summary: { total: gameClaims.length, proven: 0 },
               reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_FAILED' });
           }
+        }
+        // Every game that built and rendered is kept in "Mina spel": its artifact is pinned against pruning,
+        // with a playtest frame as thumbnail. Saving is best-effort and never fails the build.
+        if (artifactPreview && executionAgent && browserEvidence.status !== 'failed' && typeof executionAgent.saveBuildArtifactGame === 'function') {
+          try {
+            const frame = playtestFrames.find(item => item.label === 'start') ?? playtestFrames.find(item => item.label === 'phone') ?? playtestFrames[0];
+            const shot = browserRun?.result?.screenshot;
+            const thumbnail = frame?.mediaType === 'image/jpeg' ? frame.data : shot?.mediaType === 'image/jpeg' ? shot.data : null;
+            const saved = await executionAgent.saveBuildArtifactGame({
+              artifactDigest: artifactCapture.manifest.artifactDigest,
+              title: browserEvidence.title || '', kind: slotSpec ? 'slot' : 'game',
+              verdict: claimLedger?.verdict ?? null, proven: claimLedger?.summary?.proven, total: claimLedger?.summary?.total,
+              rtp: slotRtp, workspaceRevision: snapshot.revision, thumbnail
+            });
+            emit({ type: 'game.saved', title: saved.title, kind: saved.kind });
+          } catch {}
         }
         const rawRepairContext = createBuildRepairContext({
           buildResult: result,
@@ -4266,7 +4297,7 @@ async function handleXaiChat(request, env) {
           deliver(type, data);
           if (type === 'status' && typeof data?.label === 'string') {
             const details = {};
-            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','missionCount','messageCount','memoryBackfill','revision','path','version','exitCode','toolName','subject','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status']) {
+            for (const key of ['phase','step','attempt','maxRetries','nextAttempt','fileCount','missionCount','messageCount','memoryBackfill','revision','path','version','exitCode','toolName','subject','toolPurpose','provider','model','errorCode','diagnostic','candidateId','candidateCount','selectedCandidateId','status','rtpBp','hitRateBp','featureEvery','volatility','maxWinX','buyCost','title','kind']) {
               const value = data[key];
               if (typeof value === 'string') details[key] = value.slice(0, key === 'diagnostic' ? 320 : 240);
               else if (Number.isSafeInteger(value)) details[key] = value;
@@ -4428,8 +4459,16 @@ async function handleXaiChat(request, env) {
               const item = chatAgentActivityFromEvent(event);
               const phase = event.type.startsWith('workspace.art_bible_') ? event.type.slice('workspace.'.length)
                 : 'asset_item_' + event.type.slice('workspace.asset_set_item_'.length);
-              if (item) send('status', { phase, tone: item.tone, label: item.label, subject: typeof event.assetId === 'string' ? event.assetId.slice(0, 64) : null });
+              if (item) send('status', { phase, tone: item.tone, label: item.label, subject: typeof event.assetId === 'string' ? event.assetId.slice(0, 64) : null,
+                ...(typeof event.path === 'string' && /^(?:public\/)?assets\/[A-Za-z0-9_./-]{1,200}\.(?:png|webp|jpe?g)$/i.test(event.path) && !event.path.includes('..') ? { path: event.path } : {}) });
             }
+            else if (event.type === 'slot.math_completed') send('status', { phase: 'slot_math', tone: event.ok ? 'success' : 'warning',
+              label: 'Matematiken klar' + (Number.isFinite(event.rtp) ? ' · RTP ' + (Math.round(event.rtp * 1000) / 10) + ' %' : ''),
+              ...(Number.isFinite(event.rtp) ? { rtpBp: Math.round(event.rtp * 10000) } : {}), ...(Number.isFinite(event.hitRate) ? { hitRateBp: Math.round(event.hitRate * 10000) } : {}),
+              ...(Number.isSafeInteger(event.featureEvery) ? { featureEvery: event.featureEvery } : {}), ...(typeof event.volatility === 'string' ? { volatility: event.volatility.slice(0, 20) } : {}),
+              ...(Number.isFinite(event.maxWinMultiple) ? { maxWinX: Math.round(event.maxWinMultiple) } : {}), ...(Number.isFinite(event.buyCost) ? { buyCost: Math.round(event.buyCost) } : {}) });
+            else if (event.type === 'slot.math_started') send('status', { phase: 'slot_math_started', tone: 'working', label: 'Räknar slotmatematiken' });
+            else if (event.type === 'game.saved') send('status', { phase: 'game_saved', tone: 'success', label: (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel', title: typeof event.title === 'string' ? event.title.slice(0, 100) : null, kind: event.kind === 'slot' ? 'slot' : 'game' });
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Tänker igenom nästa steg' });
             else if (event.type === 'gameplay.ledger') send('ledger', { ledger: event.ledger, frames: Array.isArray(event.frames) ? event.frames.slice(0, 14) : [] });
@@ -4958,20 +4997,68 @@ export async function handleRepairControlRequest(request, env) {
     if (parts.length >= 6 && parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method)) return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
 
 
+    if (parts.length === 6 && parts[3] === 'games' && parts[5] === 'thumbnail' && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const agent = executionAgentForProject(env, projectId, access.projectKey);
+      if (!agent || !/^[a-f0-9]{64}$/.test(parts[4])) return response(404, { ok: false, error: 'GAME_THUMBNAIL_NOT_FOUND' });
+      try {
+        const bytes = await agent.getSavedGameThumbnail({ artifactDigest: parts[4] });
+        if (!bytes) return response(404, { ok: false, error: 'GAME_THUMBNAIL_NOT_FOUND' });
+        return new Response(bytes, { status: 200, headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400, immutable', 'x-content-type-options': 'nosniff' } });
+      } catch { return response(503, { ok: false, error: 'GAME_THUMBNAIL_UNAVAILABLE' }); }
+    }
+    // The owner's own generated art (public/assets/…) for the live build view; same project access as the preview.
+    if (parts.length === 4 && parts[3] === 'asset' && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const raw = url.searchParams.get('path') ?? '';
+      const assetPath = raw.startsWith('assets/') ? 'public/' + raw : raw;
+      if (!/^public\/assets\/[A-Za-z0-9_./-]{1,200}\.(?:png|webp|jpe?g)$/i.test(assetPath) || assetPath.includes('..')) return response(400, { ok: false, error: 'PROJECT_ASSET_PATH_INVALID' });
+      if (typeof env.GAME_ASSETS?.get !== 'function') return response(503, { ok: false, error: 'PROJECT_ASSET_BUCKET_NOT_CONFIGURED' });
+      try {
+        const asset = await access.project.getProjectAssetByPath({ projectId, path: assetPath });
+        if (!asset) return response(404, { ok: false, error: 'PROJECT_ASSET_NOT_FOUND' });
+        const object = await env.GAME_ASSETS.get(asset.objectKey);
+        if (!object || object.size !== asset.size || object.customMetadata?.sha256 !== asset.sha256 || object.customMetadata?.projectId !== projectId) return response(503, { ok: false, error: 'PROJECT_ASSET_OBJECT_INTEGRITY_FAILED' });
+        return new Response(object.body, { status: 200, headers: { 'content-type': asset.contentType, 'content-length': String(asset.size), 'cache-control': 'private, max-age=300', etag: '"' + asset.sha256 + '"', 'x-content-type-options': 'nosniff' } });
+      } catch { return response(503, { ok: false, error: 'PROJECT_ASSET_READ_FAILED' }); }
+    }
     if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
+      // Saved games (pinned build artifacts) with fresh, short-lived launch links and thumbnails.
+      let saved = [];
+      const agent = executionAgentForProject(env, projectId, access.projectKey);
+      if (agent && typeof agent.listSavedGames === 'function') {
+        try {
+          const executionNamespaceId = executionNamespaceFor(projectId, access.projectKey);
+          const list = (await agent.listSavedGames()).slice(0, 60);
+          saved = (await Promise.all(list.map(async game => {
+            if (!game.entrypoint) return null;
+            const capability = await agent.createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest: game.artifactDigest }).catch(() => null);
+            if (!capability?.token) return null;
+            const base = '/v1/projects/' + encodeURIComponent(projectId);
+            return {
+              gameId: game.artifactDigest, title: game.title, kind: game.kind, verdict: game.verdict, proven: game.proven, total: game.total, rtp: game.rtp,
+              revision: game.workspaceRevision, savedAt: game.savedAt, fileCount: game.fileCount, launchable: true, saved: true,
+              artifactUrl: base + '/artifacts/' + game.artifactDigest + '/' + capability.token + '/' + game.entrypoint,
+              thumbnailUrl: game.thumbnail ? base + '/games/' + game.artifactDigest + '/thumbnail' : null
+            };
+          }))).filter(Boolean);
+        } catch { saved = []; }
+      }
       try {
         const snapshot = await access.project.getWorkspaceSnapshot();
         const entry = Array.isArray(snapshot?.files)
           ? snapshot.files.find(file => file?.path === 'index.html' && file.deleted !== true)
           : null;
         if (!entry) return response(200, {
-          ok: true, games: [], workspaceRevision: snapshot?.revision ?? 0
+          ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const html = await readCompleteWorkspaceText(access.project, 'index.html');
         if (typeof html !== 'string') return response(200, {
-          ok: true, games: [], workspaceRevision: snapshot?.revision ?? 0
+          ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const titleMatch = /<title(?:\s[^>]*)?>([\s\S]*?)<\/title>/i.exec(html);
         const title = titleMatch
@@ -4980,7 +5067,7 @@ export async function handleRepairControlRequest(request, env) {
         return response(200, {
           ok: true,
           workspaceRevision: snapshot.revision,
-          games: [{
+          games: [...saved, {
             gameId: 'current-workspace',
             title: title || 'Namnlöst spel',
             entrypoint: 'index.html',
@@ -4991,7 +5078,7 @@ export async function handleRepairControlRequest(request, env) {
           }]
         });
       } catch {
-        return response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
+        return saved.length ? response(200, { ok: true, games: saved }) : response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
       }
     }
 

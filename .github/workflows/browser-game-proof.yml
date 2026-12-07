@@ -31,6 +31,7 @@ on:
       - 'scripts/run-studio-chat-state-smoke.mjs'
       - 'scripts/run-asset-readability-proof.mjs'
       - 'scripts/run-moments-proof.mjs'
+      - 'scripts/run-studio-build-board-smoke.mjs'
       - 'scripts/run-slot-rounds-proof.mjs'
       - 'src/core/game-slot-engine.mjs'
       - 'src/core/game-slot-math.mjs'
@@ -74,6 +75,8 @@ jobs:
         run: npm run studio:browser-smoke
       - name: Verify Studio chat states (dropped connection, Markdown, approval card)
         run: npm run studio:chat-state-smoke
+      - name: Verify Studio live build board and saved games (desktop and phone)
+        run: npm run studio:build-board-smoke
       - name: Prove in-game asset readability (real NyaKit, desktop and phone)
         run: npm run game:readability-proof
       - name: Slot floor harness separates a flawed slot from a sound one (play money, desktop + phone)

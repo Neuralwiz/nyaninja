@@ -169,10 +169,22 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /function loadGameLibrary/);
   assert.match(html, /function startSavedGame/);
   assert.match(html, /game\.launchable===true/);
-  assert.match(html, /showProjectPreview\(game\.revision\)/);
+  // Saved games launch their exact pinned artifact; the bare working copy launches by revision.
+  assert.match(html, /showProjectPreview\(revision,game\.saved\?game\.artifactUrl:null\)/);
+  assert.match(html, /id="recentGames" hidden/);
+  assert.match(html, /function renderRecentGames/);
   assert.match(html, /id="closeProjectPreview"/);
   assert.match(html, /function closeProjectPreview/);
   assert.match(html, /about:blank/);
+});
+
+test("Studio turns the stage into a live build board only for game work, from streamed events", () => {
+  assert.match(html, /const buildBoard=/);
+  assert.match(html, /isGameEvent=p=>Boolean\(BOARD_TOOL_STAGE\[p\?\.toolName\]\)/);
+  assert.match(html, /buildBoard\.status\(assistant,\{\.\.\.state,label\}\)/);
+  assert.match(html, /buildBoard\.ledger\(assistant,payload\)/);
+  assert.match(html, /"\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/asset\?path="/);
+  assert.doesNotMatch(html.slice(html.indexOf('const buildBoard='), html.indexOf('return {status,ledger,finish}')), /setInterval|Math\.random|progress\s*\+=/);
 });
 
 test("Studio Escape handling closes the topmost surface and collapses the mobile chat", () => {

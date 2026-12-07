@@ -17,6 +17,12 @@ const TERMINAL_SNAPSHOT_KEY = "nyaninja:terminal:snapshot:v1";
 const WORKSPACE_SYNC_PATHS_KEY = "nyaninja:terminal:workspace-paths:v1";
 const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
 const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
+// Saved games: build artifacts the owner keeps. They are exempt from the latest-three pruning.
+const SAVED_GAMES_KEY = BUILD_ARTIFACT_PREFIX + "saved-games";
+const SAVED_GAME_THUMB_PREFIX = BUILD_ARTIFACT_PREFIX + "thumb:";
+const MAX_SAVED_GAMES = 60;
+const MAX_SAVED_GAME_THUMB_BYTES = 400_000;
+const savedGameText = (value, max) => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
 const MAX_BUILD_ARTIFACT_TRANSFER_BYTES = 12 * 1024 * 1024;
 const BUILD_ARTIFACT_TOKEN_TTL_MS = 15 * 60 * 1000;
 const MAX_WORKSPACE_BYTES = 4 * 1024 * 1024;
@@ -491,8 +497,9 @@ export class NyaNinjaExecutionAgent extends Agent {
     const previous = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
     const priorDigests = Array.isArray(previous) ? previous.filter(value => /^[a-f0-9]{64}$/.test(value)) : [];
     const retainedDigests = [artifactDigest, ...priorDigests.filter(value => value !== artifactDigest)].slice(0, 3);
+    const savedDigests = new Set(((await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? []).map(game => game?.artifactDigest).filter(Boolean));
     const retainedBlobHashes = new Set();
-    for (const digest of retainedDigests) {
+    for (const digest of [...retainedDigests, ...savedDigests]) {
       const retained = digest === artifactDigest ? manifest
         : await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
       for (const file of retained?.files ?? []) retainedBlobHashes.add(file.sha256);
@@ -520,7 +527,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     }
 
     for (const digest of priorDigests) {
-      if (retainedDigests.includes(digest)) continue;
+      if (retainedDigests.includes(digest) || savedDigests.has(digest)) continue;
       const old = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
       await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
       for (const file of old?.files ?? []) {
@@ -530,6 +537,66 @@ export class NyaNinjaExecutionAgent extends Agent {
       }
     }
     return { status: "captured", manifest };
+  }
+
+  /**
+   * Keep a built game: register it in the saved-games list (newest first, max 60) so its artifact is
+   * never pruned, with an optional JPEG thumbnail from the playtest. Re-saving the same digest updates it.
+   */
+  async saveBuildArtifactGame({ artifactDigest, title, kind, verdict, proven, total, rtp, workspaceRevision, thumbnail } = {}) {
+    const manifest = await this.getBuildArtifactManifest({ artifactDigest });
+    if (!manifest) throw new Error("SAVED_GAME_ARTIFACT_NOT_FOUND");
+    const list = ((await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? []).filter(game => game?.artifactDigest && game.artifactDigest !== artifactDigest);
+    let thumb = null;
+    if (typeof thumbnail === "string" && thumbnail.length <= MAX_SAVED_GAME_THUMB_BYTES * 1.4 && /^[A-Za-z0-9+/]+=*$/.test(thumbnail)) {
+      const bytes = Buffer.from(thumbnail, "base64");
+      if (bytes.length > 3 && bytes.length <= MAX_SAVED_GAME_THUMB_BYTES && bytes[0] === 0xff && bytes[1] === 0xd8) {
+        thumb = createHash("sha256").update(bytes).digest("hex");
+        await this.ctx.storage.put(SAVED_GAME_THUMB_PREFIX + artifactDigest, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+      }
+    }
+    const entry = {
+      artifactDigest,
+      title: savedGameText(title, 100) || "Namnlöst spel",
+      kind: kind === "slot" ? "slot" : "game",
+      verdict: ["proven", "partial", "unplayable", "not_run", "not_applicable"].includes(verdict) ? verdict : null,
+      proven: Number.isSafeInteger(proven) ? proven : null,
+      total: Number.isSafeInteger(total) ? total : null,
+      rtp: typeof rtp === "number" && Number.isFinite(rtp) && rtp > 0 && rtp < 2 ? Math.round(rtp * 10000) / 10000 : null,
+      workspaceRevision: Number.isSafeInteger(workspaceRevision) ? workspaceRevision : manifest.workspaceRevision ?? null,
+      entrypoint: manifest.files.find(file => file.path === "dist/index.html" || file.path === "build/index.html")?.path ?? null,
+      fileCount: manifest.files.length, totalBytes: manifest.totalBytes,
+      thumbnail: thumb, savedAt: Date.now()
+    };
+    const next = [entry, ...list];
+    const dropped = next.splice(MAX_SAVED_GAMES);
+    await this.ctx.storage.put(SAVED_GAMES_KEY, next);
+    // A game pushed out of the list loses its pin; its artifact is removed unless the build index still holds it.
+    const index = (await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY)) ?? [];
+    for (const old of dropped) {
+      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + old.artifactDigest);
+      if (index.includes(old.artifactDigest)) continue;
+      const keep = new Set();
+      for (const digest of [...index, ...next.map(game => game.artifactDigest)]) {
+        const kept = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+        for (const file of kept?.files ?? []) keep.add(file.sha256);
+      }
+      const oldManifest = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + old.artifactDigest);
+      await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "manifest:" + old.artifactDigest);
+      for (const file of oldManifest?.files ?? []) if (!keep.has(file.sha256)) await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
+    }
+    return entry;
+  }
+
+  async listSavedGames() {
+    const list = (await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? [];
+    return Array.isArray(list) ? list.filter(game => game && /^[a-f0-9]{64}$/.test(game.artifactDigest ?? "")) : [];
+  }
+
+  async getSavedGameThumbnail({ artifactDigest } = {}) {
+    if (typeof artifactDigest !== "string" || !/^[a-f0-9]{64}$/.test(artifactDigest)) return null;
+    const bytes = await this.ctx.storage.get(SAVED_GAME_THUMB_PREFIX + artifactDigest);
+    return bytes instanceof ArrayBuffer || ArrayBuffer.isView(bytes) ? bytes : null;
   }
 
   async getBuildArtifactManifest({ artifactDigest } = {}) {

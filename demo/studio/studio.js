@@ -112,9 +112,9 @@ function nameCurrentProject(message){
  if(!current||current.title)return;
  current.title=String(message||"").replace(/\s+/g," ").trim().slice(0,60);saveProjects(list);
 }
-function switchProject(id,{autoplay=null}={}){
+function switchProject(id,{autoplay=null,autoplayUrl=null}={}){
  if(!/^[a-f0-9]{32}$/.test(id))return;
- try{localStorage.setItem("nyaninja.project.v1",id);if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));}catch{}
+ try{localStorage.setItem("nyaninja.project.v1",id);if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));}catch{}
  location.reload();
 }
 function startNewProject(){
@@ -580,20 +580,118 @@ function openLedgerFrame(src,alt){
  const close=()=>{shade.remove();document.removeEventListener("keydown",onKey);};const onKey=e=>{if(e.key==="Escape")close();};
  shade.addEventListener("click",close);document.addEventListener("keydown",onKey);document.body.append(shade);
 }
+/**
+ * Live build board: while NyaNinja builds a game, the stage shows the real production steps as they
+ * happen — style, art (each picture as it lands), slot maths, code, build, playtest, saved. Every
+ * state comes from a streamed event; nothing is inferred, timed or estimated.
+ */
+const BOARD_STAGES=[["style","Stil"],["art","Grafik"],["math","Matematik"],["code","Kod"],["build","Bygge"],["test","Speltest"],["saved","Sparat"]];
+const BOARD_TOOL_STAGE={game_generate_asset_set:"art",game_generate_asset:"art",game_edit_asset:"art",slot_design_math:"math",project_build:"build",game_install_runtime_kit:"code",game_install_moments:"code",workspace_write_file:"code",workspace_edit_file:"code",workspace_append_file:"code"};
+const buildBoard=(()=>{
+ let turn=null,el=null,stages={},assets=new Map(),files=new Set(),seenMath=false;
+ const ensure=()=>{
+  if(el)return el;
+  el=document.createElement("section");el.className="build-board";el.id="buildBoard";el.setAttribute("aria-label","Spelbygget live");
+  el.innerHTML='<header class="bb-head"><span class="bb-kicker">BYGGER LIVE</span><strong class="bb-title">Nytt spel</strong><span class="bb-now" role="status" aria-live="polite"></span></header>'+
+   '<ol class="bb-stages"></ol><div class="bb-body"><div class="bb-col bb-art" hidden><h3>Grafik</h3><div class="bb-assets"></div></div>'+
+   '<div class="bb-col bb-math" hidden><h3>Matematik</h3><dl class="bb-math-grid"></dl></div>'+
+   '<div class="bb-col bb-test" hidden><h3>Speltest</h3><div class="bb-frames"></div><p class="bb-verdict"></p></div>'+
+   '<div class="bb-col bb-code" hidden><h3>Kod</h3><ul class="bb-files"></ul></div></div>';
+  $("#gameRoom").append(el);return el;
+ };
+ const renderStages=()=>{
+  const list=el.querySelector(".bb-stages");list.replaceChildren();
+  for(const [id,label] of BOARD_STAGES){
+   if(id==="math"&&!seenMath)continue;
+   const li=document.createElement("li");li.className="bb-stage";li.dataset.state=stages[id]||"pending";
+   li.innerHTML='<i aria-hidden="true"></i><span></span>';li.querySelector("span").textContent=label;
+   list.append(li);
+  }
+ };
+ const mark=(id,state)=>{
+  if(!id)return;
+  // A step another step takes over from is done if it produced something (code: saved files), otherwise paused.
+  if(state==="active")for(const key of Object.keys(stages))if(stages[key]==="active"&&key!==id)stages[key]=key==="code"&&files.size?"done":"paused";
+  if(stages[id]==="done"&&state==="active")return;
+  stages[id]=state;renderStages();
+ };
+ const reset=assistant=>{
+  turn=assistant;stages={};assets=new Map();files=new Set();seenMath=false;ensure();
+  el.querySelector(".bb-title").textContent="Nytt spel";el.querySelector(".bb-now").textContent="";
+  for(const sel of [".bb-assets",".bb-math-grid",".bb-frames",".bb-files"])el.querySelector(sel).replaceChildren();
+  el.querySelector(".bb-verdict").textContent="";
+  for(const col of el.querySelectorAll(".bb-col"))col.hidden=true;
+  renderStages();
+  $("#gameRoom").classList.add("building");
+ };
+ const isGameEvent=p=>Boolean(BOARD_TOOL_STAGE[p?.toolName])||/^(asset_item_|art_bible_|slot_math|playtest|game_saved|closing_build|closing_retest)/.test(String(p?.phase||""));
+ const assetTile=(id,state,path)=>{
+  const host=el.querySelector(".bb-assets");el.querySelector(".bb-art").hidden=false;
+  let tile=assets.get(id);
+  if(!tile){tile=document.createElement("figure");tile.className="bb-asset";tile.innerHTML='<span class="bb-asset-img"></span><figcaption></figcaption>';tile.querySelector("figcaption").textContent=id;host.append(tile);assets.set(id,tile);}
+  tile.dataset.state=state;
+  if(path&&state==="done"&&projectId){
+   const img=new Image();img.alt=id;img.decoding="async";
+   img.src="/v1/projects/"+encodeURIComponent(projectId)+"/asset?path="+encodeURIComponent(String(path).replace(/^public\//,""));
+   img.addEventListener("load",()=>{const slot=tile.querySelector(".bb-asset-img");slot.replaceChildren(img);tile.classList.add("loaded");},{once:true});
+  }
+ };
+ const status=(assistant,p)=>{
+  if(!p||typeof p!=="object")return;
+  if(turn!==assistant){if(!isGameEvent(p))return;reset(assistant);}
+  const phase=String(p.phase||"");
+  if(p.label)el.querySelector(".bb-now").textContent=String(p.label).slice(0,140);
+  const toolStage=BOARD_TOOL_STAGE[p.toolName];
+  if(phase==="tool"&&toolStage){if(toolStage==="math"){seenMath=true;}mark(toolStage,"active");}
+  if(phase==="tool_complete"&&toolStage)mark(toolStage,p.tone==="error"?"warn":"done");
+  if(phase.startsWith("art_bible_"))mark("style","done");
+  if(phase==="asset_item_started"){mark("art","active");assetTile(p.subject||"bild","working",null);}
+  if(phase==="asset_item_completed"){mark("art","active");assetTile(p.subject||"bild","done",p.path);}
+  if(phase==="asset_item_failed")assetTile(p.subject||"bild","failed",null);
+  if(phase==="slot_math_started"){seenMath=true;mark("math","active");}
+  if(phase==="slot_math"){
+   seenMath=true;mark("math",p.tone==="success"?"done":"warn");
+   const grid=el.querySelector(".bb-math-grid");el.querySelector(".bb-math").hidden=false;grid.replaceChildren();
+   const pct=bp=>(Math.round(bp/10)/10).toLocaleString("sv-SE")+" %";
+   const rows=[["RTP",Number.isSafeInteger(p.rtpBp)?pct(p.rtpBp):null],["Vinstfrekvens",Number.isSafeInteger(p.hitRateBp)?pct(p.hitRateBp):null],["Free spins",Number.isSafeInteger(p.featureEvery)?"1 på "+p.featureEvery:null],["Volatilitet",{low:"Låg",medium:"Medel",high:"Hög","very high":"Mycket hög"}[p.volatility]||null],["Största vinst",Number.isSafeInteger(p.maxWinX)?p.maxWinX.toLocaleString("sv-SE")+"×":null],["Feature buy",Number.isSafeInteger(p.buyCost)?p.buyCost+"× insats":null]];
+   for(const [k,v] of rows){if(!v)continue;const dt=document.createElement("dt");dt.textContent=k;const dd=document.createElement("dd");dd.textContent=v;grid.append(dt,dd);}
+  }
+  if(phase==="workspace_saved"&&typeof p.path==="string"){
+   mark("code","active");files.add(p.path);el.querySelector(".bb-code").hidden=false;
+   const ul=el.querySelector(".bb-files");ul.replaceChildren(...[...files].slice(-8).map(path=>{const li=document.createElement("li");li.textContent=path;return li;}));
+  }
+  if(phase==="closing_build")mark("build","active");
+  if(phase==="playtest"){mark("test",p.tone==="working"?"active":p.tone==="success"?"done":"warn");el.querySelector(".bb-test").hidden=false;}
+  if(phase==="game_saved"){mark("saved","done");if(p.title)el.querySelector(".bb-title").textContent=p.title;gameLibraryItems=[];loadGameLibrary();}
+ };
+ const ledger=(assistant,payload)=>{
+  if(turn!==assistant||!el)return;
+  const led=payload?.ledger;if(!led)return;
+  el.querySelector(".bb-test").hidden=false;
+  const sum=led.summary||{};
+  el.querySelector(".bb-verdict").textContent=(led.verdict==="proven"?"Allt bevisat":led.verdict==="partial"?"Delvis bevisat":led.verdict==="unplayable"?"Inte spelbart än":"Ej testat")+(Number.isSafeInteger(sum.total)?" · "+(sum.proven??0)+" av "+sum.total:"");
+  el.querySelector(".bb-verdict").dataset.verdict=String(led.verdict||"");
+  mark("test",led.verdict==="proven"?"done":"warn");
+  const frames=(Array.isArray(payload.frames)?payload.frames:[]).filter(f=>f&&f.mediaType==="image/jpeg"&&typeof f.data==="string"&&/^[A-Za-z0-9+/]+=*$/.test(f.data)).slice(0,4);
+  el.querySelector(".bb-frames").replaceChildren(...frames.map(f=>{const img=document.createElement("img");img.alt="Speltestbild "+String(f.label||"");img.src="data:image/jpeg;base64,"+f.data;return img;}));
+ };
+ const finish=assistant=>{if(turn!==assistant||!el)return;for(const key of Object.keys(stages))if(stages[key]==="active")stages[key]=key==="code"&&files.size?"done":"paused";renderStages();el.classList.add("finished");el.querySelector(".bb-kicker").textContent="SENASTE BYGGET";};
+ return {status,ledger,finish};
+})();
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
 function turnStreamHandlers(assistant,body,onDone){
  return {
   onDelta:text=>appendDraft(body,text),
-  onStatus:(label,state={})=>turnEvent(assistant,{...state,label}),
+  onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onReset:()=>setPlainBody(body,""),
   onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
-  onLedger:payload=>{renderClaimLedger(assistant,payload);followChat();},
+  onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-  onDone
+  onDone:(...args)=>{buildBoard.finish(assistant);return onDone?.(...args);}
  };
 }
 function addChatMessage(role,content,{image=null,streaming=false}={}){
@@ -1146,21 +1244,40 @@ let missionLibraryBackfillComplete=true;
 let missionLibraryLoading=false;
 let gameLibraryLoading=false;
 let gameLibraryItems=[];
+const GAME_VERDICT_LABEL={proven:"Bevisat",partial:"Delvis bevisat",unplayable:"Ospelbart",not_run:"Ej testat"};
+function gameCard(game,{compact=false}={}){
+ const button=document.createElement("button");button.type="button";button.className="game-card"+(compact?" compact":"");
+ const thumb=document.createElement("span");thumb.className="game-card-thumb";
+ if(game.thumbnailUrl){const img=document.createElement("img");img.alt="";img.loading="lazy";img.decoding="async";img.src=game.thumbnailUrl;img.addEventListener("error",()=>img.remove(),{once:true});thumb.append(img);}
+ else{const glyph=document.createElement("span");glyph.className="game-card-glyph";glyph.textContent=game.kind==="slot"?"◆":"▶";thumb.append(glyph);}
+ const badges=document.createElement("span");badges.className="game-card-badges";
+ if(game.kind==="slot"){const b=document.createElement("span");b.className="game-badge slot";b.textContent="SLOT"+(Number.isFinite(game.rtp)?(compact?" · ":" · RTP ")+(Math.round(game.rtp*1000)/10).toLocaleString("sv-SE")+" %":"");badges.append(b);}
+ if(GAME_VERDICT_LABEL[game.verdict]){const b=document.createElement("span");b.className="game-badge verdict "+game.verdict;const ratio=Number.isSafeInteger(game.proven)&&Number.isSafeInteger(game.total)&&game.total?game.proven+"/"+game.total:"";b.textContent=compact?(game.verdict==="proven"?"✓ ":game.verdict==="partial"?"◐ ":"")+(ratio||GAME_VERDICT_LABEL[game.verdict]):GAME_VERDICT_LABEL[game.verdict]+(ratio?" "+ratio:"");b.title=GAME_VERDICT_LABEL[game.verdict]+(ratio?" "+ratio:"");badges.append(b);}
+ thumb.append(badges);
+ const copy=document.createElement("span");copy.className="game-card-copy";
+ const title=document.createElement("strong");title.className="game-card-title";title.textContent=game.title&&game.title!=="index.html"?game.title:(game.projectTitle||"Namnlöst spel");
+ const meta=document.createElement("span");meta.className="game-card-meta";
+ const when=game.savedAt?new Date(game.savedAt):game.updatedAt?new Date(game.updatedAt):null;
+ meta.textContent=(game.saved?"Sparad":"Arbetsversion")+(when&&!isNaN(when)?" · "+when.toLocaleDateString("sv-SE",{day:"numeric",month:"short"}):"")+(game.current?"":" · annat projekt");
+ copy.append(title,meta);
+ const play=document.createElement("span");play.className="game-card-play";play.setAttribute("aria-hidden","true");play.textContent="▶";
+ button.append(thumb,copy,play);button.setAttribute("aria-label","Starta "+title.textContent);
+ button.addEventListener("click",()=>startSavedGame(game));
+ return button;
+}
 function renderGameLibrary(){
  const list=$("#gameLibraryList");list.replaceChildren();
  if(!gameLibraryItems.length){
-  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inget startbart spel hittades ännu. När projektet innehåller en sparad index.html visas det här.";list.append(empty);return;
+  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga spel ännu. Varje spel NyaNinja bygger och testar sparas här automatiskt.";list.append(empty);return;
  }
- for(const game of gameLibraryItems){
-  const button=document.createElement("button");button.type="button";button.className="mission-entry game-entry";
-  const copy=document.createElement("span");copy.className="game-entry-copy";
-  const title=document.createElement("strong");title.className="game-entry-title";title.textContent=game.title&&game.title!=="index.html"?game.title:(game.projectTitle||"Namnlöst spel");
-  const meta=document.createElement("span");meta.className="game-entry-meta";
-  meta.textContent=(game.current?"DETTA PROJEKT · ":"")+"VERSION "+game.revision+" · "+game.fileCount+" FILER · "+(game.updatedAt?new Date(game.updatedAt).toLocaleDateString("sv-SE"):"SPARAT");
-  copy.append(title,meta);
-  const launch=document.createElement("span");launch.className="game-entry-launch";launch.textContent="STARTA ↗";
-  button.append(copy,launch);button.addEventListener("click",()=>startSavedGame(game));list.append(button);
- }
+ for(const game of gameLibraryItems)list.append(gameCard(game));
+ renderRecentGames();
+}
+function renderRecentGames(){
+ const shelf=$("#recentGames");if(!shelf)return;
+ const items=gameLibraryItems.filter(game=>game.saved).slice(0,4);
+ shelf.hidden=!items.length;
+ const row=$("#recentGamesList");row.replaceChildren(...items.map(game=>gameCard(game,{compact:true})));
 }
 async function loadGameLibrary(){
  if(gameLibraryLoading)return;
@@ -1173,13 +1290,15 @@ async function loadGameLibrary(){
     if(!response.ok)return item.id===projectId?Promise.reject(new Error("GAME_LIBRARY_REQUEST_FAILED")):[];
     const payload=await response.json();
     if(payload?.ok!==true||!Array.isArray(payload.games))return [];
-    return payload.games.filter(game=>game&&game.launchable===true&&Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html")
-     .map(game=>({...game,projectId:item.id,projectTitle:item.title||"",current:item.id===projectId}));
+    const games=payload.games.filter(game=>game&&game.launchable===true&&(game.saved===true?typeof game.artifactUrl==="string":Number.isSafeInteger(game.revision)&&game.revision>0&&game.entrypoint==="index.html"));
+    // A project with saved builds lists those; the bare working copy only shows when nothing is saved yet.
+    const hasSaved=games.some(game=>game.saved);
+    return games.filter(game=>game.saved||!hasSaved).map(game=>({...game,projectId:item.id,projectTitle:item.title||"",current:item.id===projectId}));
    }catch(error){if(item.id===projectId)throw error;return [];}
   }));
-  gameLibraryItems=results.flat().sort((a,b)=>(b.current-a.current)||String(b.updatedAt||"").localeCompare(String(a.updatedAt||"")));
+  gameLibraryItems=results.flat().sort((a,b)=>(b.savedAt||Date.parse(b.updatedAt||"")||0)-(a.savedAt||Date.parse(a.updatedAt||"")||0));
   $("#gameLibraryStatus").textContent=gameLibraryItems.length
-   ?gameLibraryItems.length+(gameLibraryItems.length===1?" SPEL":" SPEL")+" · "+projects.length+(projects.length===1?" PROJEKT":" PROJEKT")
+   ?gameLibraryItems.length+" SPEL · "+projects.length+" PROJEKT"
    :"INGA STARTBARA SPEL ÄNNU";
   renderGameLibrary();
  }catch{
@@ -1198,14 +1317,14 @@ function setGameLibraryOpen(open){
  }
 }
 function startSavedGame(game){
- if(!game||game.launchable!==true||!Number.isSafeInteger(game.revision)||game.revision<1)return;
- if(game.projectId&&game.projectId!==projectId){switchProject(game.projectId,{autoplay:game.revision});return;}
+ if(!game||game.launchable!==true)return;
+ const revision=Number.isSafeInteger(game.revision)&&game.revision>0?game.revision:1;
+ if(game.projectId&&game.projectId!==projectId){switchProject(game.projectId,{autoplay:revision,autoplayUrl:game.saved?game.artifactUrl:null});return;}
  setGameLibraryOpen(false);setStudioMenu(false);
  if(mobileChatQuery.matches)setMobileChatExpanded(false);
- 
  $("#projectPreview").classList.add("active");
- showProjectPreview(game.revision);
- toast("Startar "+String(game.title||"spelet").slice(0,48)+" · sparad revision "+game.revision);
+ showProjectPreview(revision,game.saved?game.artifactUrl:null);
+ toast("Startar "+String(game.title||"spelet").slice(0,48));
 }
 function missionStateLabel(state){
  const labels={accepted:"MOTTAGET",understanding:"FÖRSTÅR",planned:"PLANERAT",executing:"ARBETAR",verifying:"VERIFIERAR",waiting_for_input:"VÄNTAR PÅ SVAR",waiting_for_approval:"VÄNTAR PÅ GODKÄNNANDE",paused:"PAUSAT",needs_reconciliation:"BEHÖVER AVSTÄMNING",completed:"AVSLUTAT",cancelled:"AVBRUTET",failed:"MISSLYCKAT",cancelling:"AVBRYTER"};
@@ -1286,13 +1405,16 @@ function startNewMission(){
  setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session · NyaNinja minns fortfarande projektet");
 }
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
+$("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("#gameLibraryClose").focus();});
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#studioMenuToggle").focus();});
 $("#missionLibraryToggle").addEventListener("click",()=>setMissionLibraryOpen($("#missionLibrary").hidden));
 $("#missionLibraryClose").addEventListener("click",()=>{setMissionLibraryOpen(false);$("#studioMenuToggle").focus();});
 $("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
 $("#newMissionButton").addEventListener("click",startNewMission);
 $("#newProjectButton")?.addEventListener("click",startNewProject);
-try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay"));sessionStorage.removeItem("nyaninja.autoplay");if(Number.isSafeInteger(autoplay)&&autoplay>0)setTimeout(()=>{$("#projectPreview").classList.add("active");showProjectPreview(autoplay);},300);}catch{}
+try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay")),autoplayUrl=sessionStorage.getItem("nyaninja.autoplay-url");sessionStorage.removeItem("nyaninja.autoplay");sessionStorage.removeItem("nyaninja.autoplay-url");if(Number.isSafeInteger(autoplay)&&autoplay>0)setTimeout(()=>{$("#projectPreview").classList.add("active");showProjectPreview(autoplay,autoplayUrl);},300);}catch{}
+// The home stage shows the latest saved games as soon as the page opens.
+setTimeout(()=>{if(!gameLibraryItems.length)loadGameLibrary();},400);
 function isRecoverableStreamFailure(error){
  const reason=String(error?.message||error||""),failureCode=String(error?.code||"");
  return error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|Failed to fetch|NetworkError|network|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason)||["AGENT_RUN_FAILED","XAI_UPSTREAM_FAILED","XAI_RATE_LIMITED","MODEL_TIMEOUT"].includes(failureCode);
