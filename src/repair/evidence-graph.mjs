@@ -25,12 +25,29 @@ function normalizeObservation(value, fallbackSource) {
   const rawCommit = item.sourceCommitSha ?? item.commitSha;
   const sourceCommitSha = COMMIT.test(rawCommit ?? '') ? String(rawCommit).toLowerCase() : null;
   const workspaceRevision = Number.isSafeInteger(item.workspaceRevision) && item.workspaceRevision >= 0 ? item.workspaceRevision : null;
+  const roundsDigest = DIGEST.test(item.roundsDigest ?? '') ? item.roundsDigest : null;
+  const seedDigest = DIGEST.test(item.seedDigest ?? '') ? item.seedDigest : null;
+  const sampleCount = Number.isSafeInteger(item.sampleCount) && item.sampleCount >= 0 ? item.sampleCount : null;
+  let measurements = null, measurementDigest = null;
+  if (item.measurements != null) {
+    if (!item.measurements || typeof item.measurements !== 'object' || Array.isArray(item.measurements) ||
+        Object.keys(item.measurements).length > 64 ||
+        Object.keys(item.measurements).some(key => !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(key)) ||
+        Object.values(item.measurements).some(value => typeof value !== 'number' || !Number.isFinite(value)) ||
+        !DIGEST.test(item.measurementDigest ?? '') ||
+        sha256(canonicalJson(item.measurements)) !== item.measurementDigest) {
+      throw new Error('REPAIR_EVIDENCE_MEASUREMENTS_INVALID');
+    }
+    measurements = Object.fromEntries(Object.entries(item.measurements).sort(([a], [b]) => a.localeCompare(b)));
+    measurementDigest = item.measurementDigest;
+  }
   const path = typeof item.path === 'string' ? item.path.replace(/\\/g, '/').replace(/^\.\//, '').slice(0, 240) : null;
   return {
     source, kind: cleanToken(item.kind ?? item.type ?? item.mechanic, 64), status,
     code: cleanToken(item.code ?? item.errorCode ?? item.reason ?? item.finding, 160),
     path, summary: cleanText(item.summary ?? item.message ?? item.description),
-    artifactDigest, sourceDigest, evaluatorDigest, planDigest, sourceCommitSha, workspaceRevision
+    artifactDigest, sourceDigest, evaluatorDigest, planDigest, sourceCommitSha, workspaceRevision,
+    roundsDigest, seedDigest, sampleCount, measurements, measurementDigest
   };
 }
 
