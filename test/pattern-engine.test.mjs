@@ -184,7 +184,7 @@ test('Repair Agent crystallizes a reusable strategy only after a fresh isolated 
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-pattern-holdout-'));
   try {
     await mkdir(join(root, 'src'), { recursive: true });
-    await writeFile(join(root, 'src/value.mjs'), 'export const value = 1;\\n');
+    await writeFile(join(root, 'src/value.mjs'), 'export const value = 1;\n');
     const evaluatorSha = createHash('sha256').update('frozen-evaluator').digest('hex');
     const holdoutVerifierSha = createHash('sha256').update('fresh-holdout-verifier').digest('hex');
     const engine = createPatternEngine({ journal: journal('repair-holdout-crystallization') });
