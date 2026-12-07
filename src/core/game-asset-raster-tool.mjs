@@ -56,7 +56,7 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
    if(bytes.byteLength!==source.size||sha256(bytes)!==source.sha256)fail('PROJECT_ASSET_HASH_MISMATCH');
    const dimensions=inspectRasterImage(bytes,source.contentType);
    if(!sliceSpec){
-    const processed=await runRasterOps(bytes,normalizedOps);
+    const processed=await runRasterOps(bytes,operations);
     if(processed.png.byteLength>MAX_OUTPUT_BYTES)fail('GAME_ASSET_PROCESS_OUTPUT_TOO_LARGE');
     const saved=await projectCoordinator.putProjectAsset({projectId,assetId:outputAssetId,kind:source.kind,
      role:String(outputRole||((source.role||'game asset')+' · processed')).slice(0,180),path:outputPath,binding:source.binding,
