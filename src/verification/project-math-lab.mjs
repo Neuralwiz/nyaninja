@@ -32,7 +32,8 @@ function validateSeeds(trainSeeds, holdoutSeeds, priorSeeds) {
       !holdoutSeeds.every(seed => typeof seed === 'string' && seed.length > 0 && seed.length <= 160) ||
       new Set(holdoutSeeds).size !== holdoutSeeds.length) fail('PROJECT_MATH_HOLDOUT_SEEDS_INVALID');
   const previous = new Set(Array.isArray(priorSeeds) ? priorSeeds : []);
-  if (new Set([...trainSeeds, ...holdoutSeeds]).size !== trainSeeds.length + holdoutSeeds.length ||
+  if (trainSeeds.length + holdoutSeeds.length > 32 ||
+      new Set([...trainSeeds, ...holdoutSeeds]).size !== trainSeeds.length + holdoutSeeds.length ||
       holdoutSeeds.some(seed => previous.has(seed))) fail('PROJECT_MATH_HOLDOUT_SEEDS_NOT_FRESH');
   return { trainSeeds: [...trainSeeds], holdoutSeeds: [...holdoutSeeds] };
 }
@@ -99,7 +100,9 @@ function validateRoundBatch(batch, seed, roundsPerSeed) {
     return Object.freeze({ index, id: round.id, stateDigest: round.stateDigest,
       metrics: Object.freeze({ ...round.metrics }), events: Object.freeze([...round.events]) });
   });
-  return Object.freeze({ seed, rounds: Object.freeze(rounds), roundsDigest: sha256(canonicalJson(rounds)) });
+  const roundsDigest = sha256(canonicalJson(rounds));
+  if (batch.roundsDigest !== roundsDigest) fail('PROJECT_MATH_ROUND_BATCH_DIGEST_MISMATCH');
+  return Object.freeze({ seed, rounds: Object.freeze(rounds), roundsDigest });
 }
 
 function validateExecution(execution, plan) {
@@ -160,7 +163,7 @@ export async function runProjectMathLab({
   }));
   const analysis = await evaluator.evaluate({ profile, adapter: descriptor, plan,
     batches: verified.batches, metricSummary });
-  if (!isRecord(analysis) || !Array.isArray(analysis.findings) || analysis.findings.length > 64) {
+  if (!isRecord(analysis) || !Array.isArray(analysis.findings) || analysis.findings.length > 32) {
     fail('PROJECT_MATH_EVALUATOR_RESULT_INVALID');
   }
   const identity = {
