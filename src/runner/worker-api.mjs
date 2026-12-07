@@ -27,6 +27,7 @@ import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
+import { createRepositoryRepairTool } from '../repair/repository-repair-tool.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
@@ -946,7 +947,7 @@ const TOOL_LABELS = Object.freeze({
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
-  workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
+  workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', repository_repair: 'Undersöker och reparerar projektfel', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
   workspace_write_file: 'Skriver kod', workspace_apply_edits: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil'
 });
 /** Pages the run actually read (web_read/browser_read receipts), deduplicated, newest kept, max 40. */
@@ -3294,6 +3295,25 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         readFile: input => projectCoordinator.readWorkspaceFile(input)
       })
     });
+    if (executionAgent && missionId) {
+      registry.register(createRepositoryRepairTool({
+        getSnapshot: () => projectCoordinator.getWorkspaceExecutionSnapshot(),
+        getFailurePacket: async () => {
+          const entries = [...projectBuildResults.entries()].reverse();
+          const match = entries.find(([, value]) =>
+            Array.isArray(value?.repairContext?.diagnostics) && value.repairContext.diagnostics.length > 0
+          );
+          if (!match) return null;
+          const [cacheKey, value] = match;
+          return { cacheKey, repairContext: value.repairContext, priorRepair: value.repairAgent ?? null };
+        },
+        runRepair: input => runIntegratedRepair(input),
+        rememberResult: async (packet, result) => {
+          const current = projectBuildResults.get(packet.cacheKey);
+          if (current) projectBuildResults.set(packet.cacheKey, { ...current, repairAgent: result });
+        }
+      }));
+    }
     registry.register({
       name: 'workspace_analyze_product_experience',
       description: 'Inspect the current web/app project for evidence about its actual product surface: page and route hints, stylesheets, visual assets, design tokens, responsive rules, typography, semantic landmarks, headings, forms, accessible-name hints, image alternatives, focus states and reduced-motion support. Reads bounded source files and verifies their hashes. It does not choose a framework, template or visual style; it does not score aesthetics, prove routes render, prove controls work or claim WCAG conformance. Use before substantial website or web-app changes, then use project_build and inspect its exact-artifact browser evidence.',
