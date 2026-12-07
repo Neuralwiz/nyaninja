@@ -102,6 +102,12 @@ test('a model-chosen URL is data inside the fixed program, never code', () => {
   assert.doesNotThrow(() => new Function('browser', `return (${code})`));
 });
 
+test('interactive slot playtest is classified as a state-changing browser action', () => {
+  const tool = createSlotPlaytestTool({ runBrowser: async () => done({}) });
+  assert.equal(tool.risk, 'write');
+  assert.ok(tool.capabilities.includes('browser.interact'));
+});
+
 test('receipt keeps the ledger and screenshot metadata, never image bytes', () => {
   const tool = createSlotPlaytestTool({ runBrowser: async () => done({}) });
   const receipt = tool.toReceiptOutput({ output: { status: 'ok', mode: 'protocol', ledger: { verdict: 'failed' }, screenshots: [{ label: 'final', mediaType: 'image/jpeg', data: 'QUJD' }] } });
