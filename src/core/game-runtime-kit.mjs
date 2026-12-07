@@ -548,6 +548,8 @@ export function installNyaKit(root) {
       version: 2,
       seed: o.seed ?? null,
       controls: o.controls || null,
+      // Project-authored, bounded real-input probes; the browser adapter validates every operation.
+      testPlan: o.testPlan && typeof o.testPlan === 'object' ? o.testPlan : null,
       snapshot() {
         const s = o.snapshot() || {};
         const out = { ...s };
