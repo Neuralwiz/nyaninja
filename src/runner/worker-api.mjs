@@ -1645,6 +1645,7 @@ function chatAgentActivityFromEvent(event) {
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
     case 'game.saved': label = (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel' + (safeChatActivityText(event.title, 60) ? ' · ' + safeChatActivityText(event.title, 60) : ''); tone = 'success'; break;
+    case 'gameplay.requirements_contract_registered': label = 'Spelkraven är registrerade'; tone = 'success'; break;
     case 'gameplay.quality_decision_recorded': label = event.qualityDecision?.selected ? 'Kvalitetsledaren valde nästa förbättring · ' + safeChatActivityText(event.qualityDecision.selected.id, 64) : 'Kvalitetsledaren granskade spelbevisen'; tone = event.qualityDecision?.status === 'action_selected' ? 'success' : 'warning'; break;
     case 'slot.math_started': label = 'Räknar slotmatematiken' + (Number.isFinite(event.targetRtp) ? ' mot ' + (Math.round(event.targetRtp * 1000) / 10) + ' % RTP' : ''); break;
     case 'slot.math_completed': label = 'Matematiken klar' + (Number.isFinite(event.rtp) ? ' · RTP ' + (Math.round(event.rtp * 1000) / 10) + ' %' : ''); tone = event.ok ? 'success' : 'warning'; break;
