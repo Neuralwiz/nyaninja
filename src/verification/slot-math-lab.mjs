@@ -242,13 +242,13 @@ export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
  * source and plan identity always come from the report itself.
  */
 export function createRepairEvidenceFromSimulationReport({
-  report, artifactDigest = null, evaluatorDigest = null, workspaceRevision = null
+  report, findings = report?.findings?.issues ?? [], artifactDigest = null, evaluatorDigest = null, workspaceRevision = null
 } = {}) {
   if (!isRecord(report) || report.schema !== SLOT_SIMULATION_REPORT_SCHEMA ||
       !isRecord(report.source) || !COMMIT.test(report.source.commit ?? '') ||
       !/^[a-f0-9]{64}$/i.test(report.source.digest ?? '') ||
       !isRecord(report.plan) || !/^[a-f0-9]{64}$/i.test(report.plan.digest ?? '') ||
-      !isRecord(report.findings) || !Array.isArray(report.findings.issues)) {
+      !Array.isArray(findings)) {
     fail('SLOT_MATH_REPORT_EVIDENCE_INVALID');
   }
   if (artifactDigest !== null && !/^[a-f0-9]{64}$/i.test(artifactDigest)) fail('SLOT_MATH_ARTIFACT_DIGEST_INVALID');
@@ -264,7 +264,7 @@ export function createRepairEvidenceFromSimulationReport({
     sourceCommitSha: report.source.commit.toLowerCase(),
     workspaceRevision
   });
-  const issues = report.findings.issues;
+  const issues = findings;
   const findings = issues.length ? issues : [{ code: 'SIMULATION_FINDINGS_CLEAR', detail: 'No simulation findings were reported.' }];
   const observations = findings.map(issue => Object.freeze({
     source: 'math_lab',
