@@ -110,9 +110,9 @@ test('simulation reports produce source and plan-bound repair observations witho
     { id: 'r1', wagerMinor: 100, payoutMinor: 0, featureTriggered: false },
     { id: 'r2', wagerMinor: 100, payoutMinor: 200, featureTriggered: true }
   ] });
-  report.findings = { issues: [{ code: 'RETURN_DISTRIBUTION_OUTLIER', detail: 'Observed return exceeds declared envelope.' }] };
+  const findings = [{ code: 'RETURN_DISTRIBUTION_OUTLIER', detail: 'Observed return exceeds declared envelope.' }];
   const evidence = createRepairEvidenceFromSimulationReport({
-    report, artifactDigest: 'c'.repeat(64), evaluatorDigest: 'd'.repeat(64), workspaceRevision: 42
+    report, findings, artifactDigest: 'c'.repeat(64), evaluatorDigest: 'd'.repeat(64), workspaceRevision: 42
   });
   assert.equal(evidence.identity.sourceDigest, 'b'.repeat(64));
   assert.equal(evidence.identity.planDigest, plan.planDigest);
@@ -120,7 +120,7 @@ test('simulation reports produce source and plan-bound repair observations witho
   assert.equal(evidence.observations[0].source, 'math_lab');
   assert.equal(evidence.observations[0].status, 'failed');
   assert.equal(evidence.observations[0].code, 'return_distribution_outlier');
-  const unboundArtifact = createRepairEvidenceFromSimulationReport({ report });
+  const unboundArtifact = createRepairEvidenceFromSimulationReport({ report, findings });
   assert.equal(unboundArtifact.identity.artifactDigest, null);
-  assert.throws(() => createRepairEvidenceFromSimulationReport({ report, artifactDigest: 'bad' }), { message: 'SLOT_MATH_ARTIFACT_DIGEST_INVALID' });
+  assert.throws(() => createRepairEvidenceFromSimulationReport({ report, findings, artifactDigest: 'bad' }), { message: 'SLOT_MATH_ARTIFACT_DIGEST_INVALID' });
 });
