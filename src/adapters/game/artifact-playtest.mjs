@@ -153,32 +153,47 @@ export function buildPlaytestFrameFetchCode(label) {
   return 'async () => { const r = await browser.cdp({ method: "Runtime.evaluate", params: { expression: ' + JSON.stringify(expression) + ', returnByValue: true }, sessionId: "active", timeoutMs: 10000 }); const data = r?.result?.result?.value ?? r?.result?.value ?? ""; return { type: "browser_screenshot", mediaType: "image/jpeg", data: typeof data === "string" ? data : "" }; }';
 }
 
-function validateProjectPlanOps(ops, depth = 0, budget = { count: 0 }) {
+function validateProjectPlanOps(ops, depth = 0, budget = { count: 0, durationMs: 0, shots: 0 }) {
   if (!Array.isArray(ops) || ops.length < 1 || ops.length > 40 || depth > 2) throw new Error('PROJECT_TEST_PLAN_INVALID');
   budget.count += ops.length;
   if (budget.count > 120) throw new Error('PROJECT_TEST_PLAN_BUDGET');
   for (const op of ops) {
     if (!op || typeof op !== 'object' || Array.isArray(op)) throw new Error('PROJECT_TEST_PLAN_OP_INVALID');
+    let cost = 0;
     if (op.op === 'repeat') {
       if (!Number.isSafeInteger(op.times) || op.times < 1 || op.times > 12 || !Array.isArray(op.body)) throw new Error('PROJECT_TEST_PLAN_REPEAT_INVALID');
       if (op.until != null && (!Array.isArray(op.until) || op.until.length < 1 || op.until.length > 4 || !op.until.every(path => typeof path === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(path)))) throw new Error('PROJECT_TEST_PLAN_PATH_INVALID');
+      const before = budget.durationMs;
       validateProjectPlanOps(op.body, depth + 1, budget);
+      const bodyCost = budget.durationMs - before;
+      budget.durationMs += bodyCost * (op.times - 1);
     } else if (op.op === 'key') {
       if (!Object.hasOwn(PLAYTEST_KEYS, op.key) || !Number.isSafeInteger(op.ms ?? 120) || (op.ms ?? 120) < 40 || (op.ms ?? 120) > 1500) throw new Error('PROJECT_TEST_PLAN_KEY_INVALID');
+      cost = (op.ms ?? 120) + 60;
     } else if (op.op === 'control') {
       if (!/^[a-z][a-z0-9_-]{0,31}$/.test(op.name || '') || !Number.isSafeInteger(op.ms ?? 90) || (op.ms ?? 90) < 40 || (op.ms ?? 90) > 1500) throw new Error('PROJECT_TEST_PLAN_CONTROL_INVALID');
+      cost = (op.ms ?? 90) * 2 + 120;
     } else if (op.op === 'wait') {
       if (!Number.isSafeInteger(op.ms) || op.ms < 0 || op.ms > 5000) throw new Error('PROJECT_TEST_PLAN_WAIT_INVALID');
+      cost = op.ms;
     } else if (op.op === 'snap' || op.op === 'shot') {
       if (!safeLabel(op.label)) throw new Error('PROJECT_TEST_PLAN_LABEL_INVALID');
+      if (op.op === 'shot' && ++budget.shots > 12) throw new Error('PROJECT_TEST_PLAN_FRAME_BUDGET');
+      if (op.op === 'shot') cost = 1000;
     } else if (op.op === 'mouse') {
       if (!['enemy', 'boss', 'loot', 'center', 'restart', 'item'].includes(op.target)) throw new Error('PROJECT_TEST_PLAN_MOUSE_INVALID');
+      cost = 150;
     } else if (op.op === 'arrange') {
       if (!/^[a-z][a-z0-9_-]{0,39}$/.test(op.name || '')) throw new Error('PROJECT_TEST_PLAN_ARRANGE_INVALID');
+      cost = 80;
     } else if (op.op === 'waitUntil') {
       if (!Array.isArray(op.paths) || op.paths.length < 1 || op.paths.length > 4 || !op.paths.every(path => typeof path === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(path)) ||
         !Array.isArray(op.equals) || op.equals.length > 12 || !Number.isSafeInteger(op.ms) || op.ms < 100 || op.ms > 10000) throw new Error('PROJECT_TEST_PLAN_WAIT_UNTIL_INVALID');
-    } else if (op.op !== 'start') throw new Error('PROJECT_TEST_PLAN_OP_NOT_ALLOWED');
+      cost = op.ms;
+    } else if (op.op === 'start') cost = 1000;
+    else throw new Error('PROJECT_TEST_PLAN_OP_NOT_ALLOWED');
+    budget.durationMs += cost;
+    if (budget.durationMs > 120000) throw new Error('PROJECT_TEST_PLAN_TIME_BUDGET');
   }
   return true;
 }
