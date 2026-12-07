@@ -96,6 +96,7 @@ test('director persists each selected decision through the existing mission jour
   });
   assert.equal(tool.name, 'game_quality_director');
   assert.equal(tool.risk, 'write');
+  assert.deepEqual(tool.capabilities, ['workspace.write']);
   const result = await tool.execute({ contract, observations, actions });
   assert.equal(result.journal, 'persisted');
   assert.equal(persisted.length, 1);
@@ -108,4 +109,31 @@ test('director reports journal unavailability instead of claiming a durable deci
   const result = await tool.execute({ contract, observations, actions });
   assert.equal(result.journal, 'unavailable');
   assert.equal(result.status, 'action_selected');
+});
+
+
+test('director requires evidence for failed claims and rejects action references it cannot trace', () => {
+  assert.throws(() => evaluateGameQualityDecision({
+    contract: { intent: 'Test game', objectives: [{ id: 'loop.primary', outcome: 'The core loop works.', importance: 1 }] },
+    observations: [{ objectiveId: 'loop.primary', status: 'failed', impact: 1, confidence: 1, evidence: [] }],
+    actions: []
+  }), /GAME_QUALITY_EVIDENCE_REQUIRED/);
+  assert.throws(() => evaluateGameQualityDecision({
+    contract: { intent: 'Test game', objectives: [{ id: 'loop.primary', outcome: 'The core loop works.', importance: 1 }] },
+    observations: [{ objectiveId: 'loop.primary', status: 'failed', impact: 1, confidence: 1, evidence: [
+      { kind: 'browser_observation', ref: 'browser:failure', status: 'failed' }
+    ] }],
+    actions: [{ id: 'fix.loop', objectiveId: 'loop.primary', type: 'repair', tool: 'workspace_edit_file',
+      description: 'Repair the observed issue.', rationale: 'Evidence points to a source defect.',
+      expectedGain: 0.8, confidence: 0.8, cost: 0.2, dependenciesReady: true, evidenceRefs: ['browser:other'] }]
+  }), /GAME_QUALITY_ACTION_EVIDENCE_UNKNOWN/);
+});
+
+test('Worker exposes the director only in the owned durable project registry and journals decisions', () => {
+  const source = readFileSync(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /import \{ createGameQualityDirectorTool \} from '\.\.\/core\/game-quality-director\.mjs';/);
+  assert.match(source, /registry\.register\(createGameQualityDirectorTool\(/);
+  assert.match(source, /type: 'game\.quality_decision'/);
+  assert.match(source, /persistDecision: decision =>/);
+  assert.match(source, /MISSION_JOURNAL_UNAVAILABLE/);
 });
