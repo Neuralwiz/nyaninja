@@ -175,7 +175,7 @@ export function evaluateGameQualityDecision(input = {}) {
 }
 
 /** Operator tool that records each decision in the existing mission journal. */
-export function createGameQualityDirectorTool({ persistDecision = null, emit = () => {} } = {}) {
+export function createGameQualityDirectorTool({ persistDecision = null, emit = () => {}, isToolAvailable = null } = {}) {
   return {
     name: 'game_quality_director',
     description: 'Evaluate a game-specific creative contract against current evidence and rank the next improvement using expected gain, importance, confidence, dependencies and cost. Objectives and priorities must come from this game, not a fixed genre checklist. Evidence status must reflect actual source/build/browser/playtest/simulation/asset observations; not_run and inconclusive are never passes. Returns one recommended existing tool action and persists the decision in the current mission journal. It does not execute the selected action or certify quality.',
@@ -235,6 +235,9 @@ export function createGameQualityDirectorTool({ persistDecision = null, emit = (
       required: ['contract','observations','actions'], additionalProperties: false
     },
     execute: async input => {
+      if (typeof isToolAvailable === 'function' && input.actions.some(action => !isToolAvailable(action.tool))) {
+        throw new Error('GAME_QUALITY_ACTION_TOOL_UNAVAILABLE');
+      }
       const decision = evaluateGameQualityDecision(input);
       if (typeof persistDecision === 'function') {
         await persistDecision(decision);
