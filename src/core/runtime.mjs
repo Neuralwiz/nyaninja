@@ -17,7 +17,7 @@ export function createNyaNinjaRuntime({
   missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
-  const sharedJournal = journal ?? new RunJournal({ runId, store, now });
+  const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId });
   if (sharedJournal.runId && sharedJournal.runId !== runId) throw new Error('RUNTIME_JOURNAL_RUN_MISMATCH');
 
   const patternEngine = createPatternEngine({
