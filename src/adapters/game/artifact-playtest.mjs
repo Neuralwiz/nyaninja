@@ -264,7 +264,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
                   typeof claim.scenario !== 'string' || !Object.hasOwn(scenarioMap, claim.scenario) ||
                   !claim.assertion || typeof claim.assertion !== 'object') return false;
                 const assertion = claim.assertion;
-                if (!/^[A-Za-z][A-Za-z0-9_-]*(?:\\.[A-Za-z][A-Za-z0-9_-]*){0,7}$/.test(assertion.path || '') ||
+                if (!/^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*){0,7}$/.test(assertion.path || '') ||
                   assertion.path.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part)) ||
                   !['changed', 'increased', 'decreased', 'equals', 'truthy', 'falsy', 'exists'].includes(assertion.op)) return false;
                 if (assertion.op === 'equals' && !['string', 'number', 'boolean'].includes(typeof assertion.value) && assertion.value !== null) return false;
