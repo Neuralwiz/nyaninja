@@ -30,6 +30,7 @@
     "studio:browser-smoke": "node scripts/run-studio-browser-smoke.mjs",
     "studio:chat-state-smoke": "node scripts/run-studio-chat-state-smoke.mjs",
     "studio:build-board-smoke": "node scripts/run-studio-build-board-smoke.mjs",
+    "studio:mobile-keyboard-smoke": "node scripts/run-studio-mobile-keyboard-smoke.mjs",
     "game:readability-proof": "node scripts/run-asset-readability-proof.mjs",
     "slot:floor-proof": "node scripts/run-slot-floor.mjs --game fixtures/slot-floor/flawed --game fixtures/slot-floor/sound --out artifacts/slot-floor --desktop 10 --mobile 5 --quiet 500 --expect fixtures/slot-floor/expect.json",
     "slot:webagent-proof": "node scripts/run-slot-webagent-proof.mjs --game fixtures/slot-floor/flawed --game fixtures/slot-floor/sound --out artifacts/slot-webagent --desktop 8 --mobile 4 --expect fixtures/slot-floor/expect.json",

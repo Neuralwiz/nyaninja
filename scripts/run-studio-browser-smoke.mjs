@@ -99,7 +99,8 @@ try {
     assert.ok(metrics.operator && metrics.operator.width <= viewport.width, viewport.name + ': Operator exceeds viewport');
     assert.ok(metrics.header && metrics.header.height <= viewport.height, viewport.name + ': header exceeds viewport');
     assert.ok(metrics.identity && metrics.identity.y >= metrics.header.bottom + 4, viewport.name + ': identity overlaps the header');
-    assert.ok(metrics.send && metrics.send.height <= 42, viewport.name + ': send button is too tall');
+    assert.ok(metrics.send && metrics.send.height <= 48, viewport.name + ': send button is too tall');
+    if (viewport.width <= 700) assert.ok(metrics.send.height >= 44 && metrics.send.width >= 44, viewport.name + ': send button is below the 44px touch target');
     assert.equal(metrics.sendWhiteSpace, 'nowrap', viewport.name + ': send label may wrap');
     if (viewport.width <= 420) assert.ok(metrics.send.width >= 68, viewport.name + ': send button is too narrow');
     if (viewport.width > 700) {

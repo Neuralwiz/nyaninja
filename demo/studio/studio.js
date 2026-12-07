@@ -1593,6 +1593,28 @@ const mobileChatQuery=window.matchMedia("(max-width: 700px)");
 if(mobileChatQuery.matches)setMobileChatExpanded(false);
 mobileChatQuery.addEventListener?.("change",event=>setMobileChatExpanded(!event.matches));
 $("#studioChatToggle").addEventListener("click",()=>setMobileChatExpanded($("#operator").classList.contains("mobile-collapsed")));
+// iOS Safari keeps the layout behind the on-screen keyboard and pans the page to the focused field.
+// Follow the visual viewport instead: the chat sits on the keyboard, the studio never scrolls.
+(()=>{
+ const vv=window.visualViewport;if(!vv)return;
+ const root=document.documentElement;let raf=0;
+ const update=()=>{
+  raf=0;
+  const kb=Math.max(0,Math.round(window.innerHeight-vv.height-vv.offsetTop));
+  const open=kb>60;
+  root.style.setProperty("--kb",(open?kb:0)+"px");
+  root.style.setProperty("--vvh",Math.round(vv.height)+"px");
+  root.classList.toggle("keyboard-open",open);
+ };
+ const schedule=()=>{if(!raf)raf=requestAnimationFrame(update);};
+ vv.addEventListener("resize",schedule);vv.addEventListener("scroll",schedule);update();
+ document.addEventListener("focusin",event=>{
+  if(!event.target?.matches?.("input,textarea"))return;
+  setTimeout(()=>{if(window.scrollY||document.documentElement.scrollTop||document.body.scrollTop){window.scrollTo(0,0);document.body.scrollTop=0;}schedule();},60);
+  setTimeout(schedule,350);
+ });
+ document.addEventListener("focusout",()=>setTimeout(schedule,120));
+})();
 function setStudioMenu(open){
  const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
  menu.hidden=!open;backdrop.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");

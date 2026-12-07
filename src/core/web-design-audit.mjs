@@ -124,7 +124,7 @@ export const WEB_DESIGN_AUDIT_EXPRESSION = `JSON.stringify((() => {
 })())`;
 
 export const WEB_DESIGN_RULES = Object.freeze({
-  minFontPx: 12, minBodyPhonePx: 15, maxFamilies: 3, maxSizes: 12, maxLineChars: 95, maxCls: 0.1, maxLcpMs: 3000
+  minFontPx: 11, minBodyPhonePx: 15, maxFamilies: 3, maxSizes: 12, maxLineChars: 95, maxCls: 0.1, maxLcpMs: 3000
 });
 
 /**
@@ -141,7 +141,7 @@ export function webDesignFindings(audits, rules = WEB_DESIGN_RULES) {
       'Raise text contrast: use the ink / ink-muted tokens on surfaces (ink-subtle only for large text), or darken/lighten the background behind the failing text.');
     if (phone && d.touch?.small > 0) add('DESIGN_TOUCH_TARGET_SMALL', v, d.touch.small + ' control(s) under 44 px, e.g. ' + (d.touch.examples || []).slice(0, 3).map(e => '"' + e.text + '" ' + e.width + '×' + e.height).join(', '),
       'Give every button, link-button and input at least 44 × 44 px on phones (min-h-11 / padding), spacing them so they do not overlap.');
-    if (d.type?.minFontPx != null && d.type.minFontPx < rules.minFontPx) add('DESIGN_TEXT_TOO_SMALL', v, 'smallest text ' + d.type.minFontPx + ' px', 'Nothing readable below ' + rules.minFontPx + ' px; use text-xs (12 px) as the floor.');
+    if (d.type?.minFontPx != null && d.type.minFontPx < rules.minFontPx) add('DESIGN_TEXT_TOO_SMALL', v, 'smallest text ' + d.type.minFontPx + ' px', 'Nothing readable below ' + rules.minFontPx + ' px (Apple’s minimum); keep small labels at 11–12 px and body text at 16 px.');
     if (phone && d.type?.bodyFontPx != null && d.type.bodyFontPx < rules.minBodyPhonePx) add('DESIGN_BODY_TEXT_SMALL', v, 'body text ' + d.type.bodyFontPx + ' px on a phone', 'Body copy should be 16 px (at least ' + rules.minBodyPhonePx + ') on phones.');
     if (d.type?.familyCount > rules.maxFamilies) add('DESIGN_TOO_MANY_FONTS', v, d.type.familyCount + ' font families: ' + d.type.families.join(', '), 'Use the design system’s display and body fonts only (two families, plus mono for code).');
     if (d.type?.sizeCount > rules.maxSizes) add('DESIGN_TYPE_SCALE_LOOSE', v, d.type.sizeCount + ' distinct font sizes', 'Collapse font sizes onto the type scale (xs, sm, base, lg, xl, 2xl… ) instead of one-off pixel values.');
