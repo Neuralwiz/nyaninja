@@ -265,8 +265,8 @@ export function createRepairEvidenceFromSimulationReport({
     workspaceRevision
   });
   const issues = findings;
-  const findings = issues.length ? issues : [{ code: 'SIMULATION_FINDINGS_CLEAR', detail: 'No simulation findings were reported.' }];
-  const observations = findings.map(issue => Object.freeze({
+  const findingsToEmit = issues.length ? issues : [{ code: 'SIMULATION_FINDINGS_CLEAR', detail: 'No simulation findings were reported.' }];
+  const observations = findingsToEmit.map(issue => Object.freeze({
     source: 'math_lab',
     kind: 'simulation_finding',
     status: issues.length ? 'failed' : 'passed',
