@@ -3283,6 +3283,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createSlotDesignMathTool({ projectCoordinator, emit }));
     registry.register(createGameQualityDirectorTool({
       emit,
+      isToolAvailable: name => Boolean(registry.get(name)),
       persistDecision: async decision => {
         if (!missionId || !missionRunStarted) throw new Error('MISSION_JOURNAL_UNAVAILABLE');
         const before = activityIndex;
