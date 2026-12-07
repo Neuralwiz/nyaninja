@@ -45,6 +45,22 @@ The workflow is `.github/workflows/browser-game-proof.yml`. It uploads `artifact
 - Browser execution used Chromium 159.0.8154.6: four Red exploit runs, four Blue candidate runs, four stable replay pairs, two negative-control runs; ratchet result `eligible_for_tcb_review`.
 - Proof artifact: [nyaninja-browser-game-proof](https://github.com/Neuralwiz/nyaninja/actions/runs/47018858665/artifacts/15678545931).
 
+## Candidate artifact input
+
+The same frozen Playwright evaluator can now consume a complete candidate `game.js` file instead of always applying the deterministic fixture replacement. This is an evaluator input seam, not yet the live Qwen-to-browser integration.
+
+Provide a candidate file inside the checked-out repository and its independently computed SHA-256:
+
+```sh
+NYANINJA_BROWSER_GAME_CANDIDATE_FILE=artifacts/model-candidate/game.js \
+NYANINJA_BROWSER_GAME_CANDIDATE_SHA256="$(sha256sum artifacts/model-candidate/game.js | cut -d' ' -f1)" \
+npm run game:browser-proof
+```
+
+The runner resolves the file, rejects paths escaping the repository, requires the supplied digest to match the exact bytes, serves those bytes to Chromium, and records the candidate origin, relative input path, input digest, served-source digest and built-page artifact digest in the proof. The candidate must satisfy the same desktop/mobile replay and negative-control checks as the fixture candidate. For this input mode the receipt explicitly records that the patch itself was not included; it does not fabricate a model identity or patch provenance.
+
+This does **not** yet call `runRepairAgentLoop`, generate a candidate with Qwen, or establish a complete same-Mission Repair-to-Browser lifecycle. That remains the next integration gate.
+
 ## Trust and claim boundaries
 
 - This is a real Chromium/Playwright execution of a browser game target, not a screenshot mock or a direct unit-test call.
