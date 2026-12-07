@@ -220,7 +220,8 @@ test('mission outbox retries idempotently and acknowledges only after journal ap
   const delivered = await runner.flushMissionOutbox({ appendMissionEvent });
   assert.equal(delivered.delivered, 2);
   assert.equal(delivered.remaining, 0);
-  assert.equal(calls[0], calls[1] === calls[0] ? calls[0] : calls[0]);
+  assert.equal(calls[0], calls[1]);
+  assert.notEqual(calls[1], calls[2]);
   const events = await runner.listMissionOutbox({ missionId: 'mission-1' });
   assert.ok(events.every(event => event.deliveredAt && Number.isSafeInteger(event.journalSeq)));
 });
