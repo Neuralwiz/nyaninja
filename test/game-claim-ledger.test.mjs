@@ -116,7 +116,7 @@ test('project-intent claims also guard unproven feature statements', () => {
     { state: { world: { door: { state: 'closed' } } } }, { state: { world: { door: { state: 'closed' } } } }
   ] } } };
   const ledger = evaluateClaimLedger({ claims: [], projectClaims, run, artifactDigest: digest });
-  assert.deepEqual(unprovenClaimsInAnswer('The ancient door opens now.', ledger), ['UNPROVEN_GAME_CLAIM:project:door-opens']);
+  assert.deepEqual(unprovenClaimsInAnswer('You can open the ancient door now.', ledger), ['UNPROVEN_GAME_CLAIM:project:door-opens']);
   assert.deepEqual(unprovenClaimsInAnswer('The ancient door does not open yet.', ledger), []);
 });
 
