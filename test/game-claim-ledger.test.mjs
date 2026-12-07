@@ -81,6 +81,31 @@ test('missing contract fields are not_implemented, never passed, and no run is n
   assert.throws(() => evaluateClaimLedger({ claims, run: bare, artifactDigest: 'nope' }), /DIGEST_INVALID/);
 });
 
+test('project-defined generic assertions prove real state transitions without adding mechanic-specific evaluator code', () => {
+  const projectClaims = [
+    { id: 'door-opens', label: 'The ancient door opens', intent: 'open the ancient door', scenario: 'door-check', assertion: { op: 'equals', path: 'world.door.state', value: 'open' } },
+    { id: 'relic-count', label: 'Relics increase', intent: 'collect a relic', scenario: 'relic-check', assertion: { op: 'increased', path: 'inventory.relicCount' } }
+  ];
+  const run = { status: 'completed', contract: true, pageErrors: [], scenarios: {
+    'door-check': { snaps: [{ state: { world: { door: { state: 'closed' } } } }, { state: { world: { door: { state: 'open' } } }] },
+    'relic-check': { snaps: [{ state: { inventory: { relicCount: 2 } } }, { state: { inventory: { relicCount: 3 } } }] }
+  } };
+  const ledger = evaluateClaimLedger({ claims: [], projectClaims, run, artifactDigest: digest });
+  assert.equal(ledger.verdict, 'proven');
+  assert.equal(ledger.summary.proven, 2);
+  assert.equal(ledger.claims[0].method, 'project_state_transition');
+  assert.equal(ledger.claims[1].evidence.after, 3);
+});
+
+test('project assertions cannot traverse prototype-sensitive paths and never pass without two snapshots', () => {
+  const projectClaims = [{ id: 'bad-path', label: 'Bad path', intent: 'open door', scenario: 'door-check', assertion: { op: 'exists', path: 'constructor.prototype' } }];
+  const run = { status: 'completed', contract: true, pageErrors: [], scenarios: { 'door-check': { snaps: [{ state: {} }, { state: {} }] } } };
+  const ledger = evaluateClaimLedger({ claims: [], projectClaims, run, artifactDigest: digest });
+  assert.equal(ledger.claims[0].status, 'failed');
+  const notRun = evaluateClaimLedger({ claims: [], projectClaims, run: { status: 'completed', contract: true, scenarios: { 'door-check': { snaps: [{ state: {} }] } } }, artifactDigest: digest });
+  assert.equal(notRun.claims[0].status, 'not_run');
+});
+
 test('shapes instead of sprites and unkeyed backgrounds are refuted from render telemetry', () => {
   const claims = [{ id: 'raster_visuals', scenario: 'global', label: 'x' }, { id: 'sprite_alpha', scenario: 'global', label: 'y' }];
   const state = { render: { entityModes: { player: { mode: 'sprite' }, 'enemy:hound': { mode: 'shape' } }, assets: [{ id: 'hero', kind: 'sprite', keyed: false, hadAlpha: false, issues: ['BACKGROUND_NOT_REMOVED'] }] } };
