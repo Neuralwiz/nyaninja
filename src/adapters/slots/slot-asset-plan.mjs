@@ -70,10 +70,6 @@ function requiredAssets(spec) {
     'Create the premium reel-window frame for this slot theme. Front-facing, clean readable inner window, refined material and ornament, transparent-looking dark interior, no text, no numbers, no symbols.', '16:9');
   add('slot-title-logo', 'ui', 'ui/title-logo',
     'Create a distinctive original title-logo treatment for this slot theme. Decorative lettering may be omitted; make the central emblem and silhouette recognizable, with no readable words, no trademarks and no watermark.', '3:2');
-  if (spec.freeSpins || spec.buy || spec.multipliers) {
-    add('slot-feature-panel', 'ui', 'ui/feature-panel',
-      'Create a matching feature and bonus presentation panel for this slot. Design a clear focal area for free-spin, multiplier and feature information; no text, numbers or symbols.', '16:9');
-  }
   for (const symbol of spec.symbols) {
     const label = symbolLabel(symbol.id);
     const kindLabel = symbol.kind === 'high' ? 'premium high-pay symbol' :
@@ -82,6 +78,10 @@ function requiredAssets(spec) {
       symbol.kind === 'scatter' ? 'scatter feature-trigger symbol' : 'multiplier symbol';
     add('slot-symbol-' + symbol.id, 'icon', 'symbols/' + symbol.id,
       'Create one unique original slot-reel symbol: ' + label + ' (' + kindLabel + '). It must have a bold distinctive silhouette, polished collectible-object detail and excellent readability at small mobile reel size. Keep it visually distinct from every other symbol while matching the shared art direction. No letters, words, numbers, pay values, border text or watermark.');
+  }
+  if (spec.freeSpins || spec.buy || spec.multipliers) {
+    add('slot-feature-panel', 'ui', 'ui/feature-panel',
+      'Create a matching feature and bonus presentation panel for this slot. Design a clear focal area for free-spin, multiplier and feature information; no text, numbers or symbols.', '16:9');
   }
   return items;
 }
