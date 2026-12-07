@@ -93,3 +93,12 @@ Current integration boundaries:
 - Artifact production, candidate promotion, rollback and deployment are separate workflows; task DAG completion alone does not authorize them.
 
 The scheduler and conditional Commander bridge must not be reported as proof that the Runner Bridge, external verifier service, or full production lifecycle is deployed.
+
+
+## Deferred Runner settlement
+
+A trusted execution adapter may return a bounded deferred receipt with a Runner job ID. The request-scoped scheduler leaves that task in `running`, preserves its exact Mission claim, and does not invoke its synchronous verifier or unlock dependent tasks.
+
+Runner heartbeats renew that exact task lease in the same project Durable Object. When the independent Runner verifier completes, the coordinator settles the original task using the immutable `missionId/projectId/planDigest/taskId/claimId` tuple. A passed verification unlocks dependents; a failed verification blocks them; `needs_human`, expired leases, and claim mismatches remain quarantined.
+
+This implements the durable lifecycle contract, not an assertion that all Commander tasks are already dispatched to a provisioned Runner. The trusted capability/tool binding that enqueues a Runner job with the exact `missionTask` tuple remains an explicit integration requirement.

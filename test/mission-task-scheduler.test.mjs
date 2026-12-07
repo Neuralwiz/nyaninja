@@ -206,14 +206,16 @@ test('project coordinator remote adapter forwards durable task operations withou
   const coordinator = {
     async getMissionTaskStates(input) { calls.push(['get', input]); return { task: { status: 'running' } }; },
     async claimMissionTask(input) { calls.push(['claim', input]); return { claimed: true }; },
-    async settleMissionTask(input) { calls.push(['settle', input]); return { settled: true }; }
+    async settleMissionTask(input) { calls.push(['settle', input]); return { settled: true }; },
+    async renewMissionTaskLease(input) { calls.push(['renew', input]); return { renewed: true }; }
   };
   const store = createRemoteDurableObjectMissionTaskStore({ coordinator });
   const identity = { projectId: 'p', missionId: 'm', planDigest: 'a'.repeat(64) };
   assert.deepEqual(await store.getTaskStates(identity), { task: { status: 'running' } });
   assert.deepEqual(await store.claimTask({ ...identity, taskId: 'task', claimId: 'c' }), { claimed: true });
   assert.deepEqual(await store.settleTask({ ...identity, taskId: 'task', claimId: 'c', state: { status: 'completed' } }), { settled: true });
-  assert.deepEqual(calls.map(call => call[0]), ['get', 'claim', 'settle']);
+  assert.deepEqual(await store.renewTaskLease({ ...identity, taskId: 'task', claimId: 'c' }), { renewed: true });
+  assert.deepEqual(calls.map(call => call[0]), ['get', 'claim', 'settle', 'renew']);
 });
 
 test('authorization denial is reported as blocked instead of generic claim contention', async () => {
@@ -226,4 +228,49 @@ test('authorization denial is reported as blocked instead of generic claim conte
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'CAPABILITY_NOT_GRANTED');
   assert.deepEqual(result.taskStates, {});
+});
+
+
+test('deferred Runner work remains running until the exact claim is independently settled', async () => {
+  const compiled = plan([task('remote-build'), task('release', ['remote-build'])]);
+  const store = createMemoryMissionTaskStore();
+  const first = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async () => ({ deferred: true, runnerJobId: 'a'.repeat(32) }),
+    verifyTask: async () => { throw new Error('deferred work must not be verified by the request worker'); }
+  });
+  assert.equal(first.status, 'in_progress');
+  assert.equal(first.taskStates['remote-build'].status, 'running');
+  assert.ok(Date.parse(first.taskStates['remote-build'].leaseExpiresAt) > Date.now());
+  assert.equal(first.taskStates.release, undefined);
+  const claimId = first.taskStates['remote-build'].claimId;
+  await store.settleTask({
+    missionId: compiled.missionId, projectId: compiled.projectId, planDigest: compiled.planDigest,
+    taskId: 'remote-build', claimId,
+    state: { status: 'completed', verification: { status: 'passed', verifierId: 'independent' } },
+    now: Date.now()
+  });
+  const resumed = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async ({ task }) => ({ taskId: task.id }),
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest, verifierId: 'independent' })
+  });
+  assert.equal(resumed.status, 'completed');
+  assert.equal(resumed.taskStates['remote-build'].verification.status, 'passed');
+});
+
+test('deferred task leases can only be renewed by the exact active claim', async () => {
+  const compiled = plan([task('remote')]);
+  const store = createMemoryMissionTaskStore();
+  const first = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async () => ({ deferred: true, runnerJobId: 'b'.repeat(32) }),
+    verifyTask: async () => ({ status: 'passed' })
+  });
+  await assert.rejects(store.renewTaskLease({
+    missionId: compiled.missionId, projectId: compiled.projectId, planDigest: compiled.planDigest,
+    taskId: 'remote', claimId: 'wrong-claim',
+    leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(), now: Date.now()
+  }), /MISSION_TASK_CLAIM_MISMATCH/);
+  assert.equal(first.taskStates.remote.status, 'running');
 });

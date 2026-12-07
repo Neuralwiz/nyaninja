@@ -95,7 +95,8 @@ export function createMissionTaskDispatcher({
       missionId: input.missionId,
       projectId: input.projectId,
       planDigest: input.planDigest,
-      taskId: task.id,
+      taskId: input.taskId,
+      claimId: input.claimId,
       capability: structuredClone(task.capability)
     });
     if (!isRecord(output)) fail('MISSION_TOOL_OUTPUT_INVALID');

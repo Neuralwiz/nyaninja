@@ -114,6 +114,19 @@ export async function runMissionTaskGraph({
           signal: controller.signal
         }));
         const rawResult = await Promise.race([execution, timeout]);
+        if (isRecord(rawResult) && rawResult.deferred === true) {
+          if (typeof rawResult.runnerJobId !== 'string' || !/^[a-f0-9]{32}$/.test(rawResult.runnerJobId) ||
+              typeof store.renewTaskLease !== 'function') fail('MISSION_TASK_DEFERRED_EXECUTION_INVALID');
+          const deferredLeaseMs = Number.isSafeInteger(rawResult.leaseMs) ? rawResult.leaseMs : 5 * 60_000;
+          if (deferredLeaseMs < 30_000 || deferredLeaseMs > 15 * 60_000) fail('MISSION_TASK_DEFERRED_LEASE_INVALID');
+          await store.renewTaskLease({
+            missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+            planDigest: compiledPlan.planDigest, taskId, claimId,
+            leaseExpiresAt: new Date(now() + deferredLeaseMs).toISOString(), now: now()
+          });
+          emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId });
+          return { taskId, claimed: true, deferred: true, runnerJobId: rawResult.runnerJobId, status: 'in_progress' };
+        }
         const result = boundedRecord(rawResult, 'MISSION_TASK_RESULT_INVALID');
         const resultDigest = digest(canonicalJson(result));
         let verification;
@@ -233,6 +246,26 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       });
       return result;
     },
+    async renewTaskLease(input) {
+      const key = rowKey(input);
+      if (typeof input.claimId !== 'string' || !Number.isFinite(input.now) ||
+          !Number.isFinite(Date.parse(input.leaseExpiresAt)) || Date.parse(input.leaseExpiresAt) <= input.now) fail('MISSION_TASK_LEASE_RENEWAL_INVALID');
+      let renewed = false;
+      let leaseExpired = false;
+      storage.transactionSync(() => {
+        const current = storage.kv.get(key);
+        if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
+        if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
+          storage.kv.put(key, { ...current, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+          leaseExpired = true;
+          return;
+        }
+        storage.kv.put(key, { ...current, state: { ...current.state, leaseExpiresAt: input.leaseExpiresAt } });
+        renewed = true;
+      });
+      if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
+      return { renewed };
+    },
     async settleTask(input) {
       const key = rowKey(input);
       if (!isRecord(input.state) || !['completed', 'failed', 'unknown'].includes(input.state.status) ||
@@ -267,13 +300,14 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
 
 /** Remote adapter to the same project's existing RepairCoordinator Durable Object. */
 export function createRemoteDurableObjectMissionTaskStore({ coordinator } = {}) {
-  for (const method of ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask']) {
+  for (const method of ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask', 'renewMissionTaskLease']) {
     if (typeof coordinator?.[method] !== 'function') fail('MISSION_TASK_COORDINATOR_INVALID');
   }
   return Object.freeze({
     async getTaskStates(input) { return coordinator.getMissionTaskStates(input); },
     async claimTask(input) { return coordinator.claimMissionTask(input); },
-    async settleTask(input) { return coordinator.settleMissionTask(input); }
+    async settleTask(input) { return coordinator.settleMissionTask(input); },
+    async renewTaskLease(input) { return coordinator.renewMissionTaskLease(input); }
   });
 }
 
@@ -309,6 +343,16 @@ export function createMemoryMissionTaskStore() {
         status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
       } });
       return { claimed: true };
+    },
+    async renewTaskLease(input) {
+      const row = rows.get(keyOf(input));
+      if (!row || row.state.status !== 'running' || row.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
+      if (Date.parse(row.state.leaseExpiresAt) <= input.now) {
+        row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
+        fail('MISSION_TASK_LEASE_EXPIRED');
+      }
+      row.state.leaseExpiresAt = input.leaseExpiresAt;
+      return { renewed: true };
     },
     async settleTask(input) {
       const row = rows.get(keyOf(input));

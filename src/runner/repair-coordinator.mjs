@@ -1,4 +1,6 @@
 import { Buffer } from 'node:buffer';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../core/journal.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
 import { createDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
@@ -135,10 +137,52 @@ export class RepairCoordinator extends DurableObject {
     return this.withRunnerLifecycle(() => this.bridge.enqueue(input));
   }
   claimNext(input) { return this.withRunnerLifecycle(() => this.bridge.claimNext(input)); }
-  heartbeat(input) { return this.withRunnerLifecycle(() => this.bridge.heartbeat(input)); }
+  async heartbeat(input) {
+    return this.withRunnerLifecycle(async () => {
+      const job = await this.bridge.getJob(input.jobId);
+      const renewed = await this.bridge.heartbeat(input);
+      if (job?.missionTask) await this.missionTaskStore.renewTaskLease({
+        projectId: job.projectId, missionId: job.missionId,
+        planDigest: job.missionTask.planDigest, taskId: job.missionTask.taskId,
+        claimId: job.missionTask.claimId,
+        leaseExpiresAt: new Date(Date.now() + 2 * 60_000).toISOString(), now: Date.now()
+      });
+      return renewed;
+    });
+  }
   submitResult(input) { return this.withRunnerLifecycle(() => this.bridge.submitResult(input)); }
   beginVerification(input) { return this.withRunnerLifecycle(() => this.bridge.beginVerification(input)); }
-  completeVerification(input) { return this.withRunnerLifecycle(() => this.bridge.completeVerification(input)); }
+  async completeVerification(input) {
+    return this.withRunnerLifecycle(async () => {
+      const job = await this.bridge.getJob(input.jobId);
+      const completed = await this.bridge.completeVerification(input);
+      if (job?.missionTask) {
+        const taskState = input.status === 'needs_human'
+          ? { status: 'unknown', reason: 'RUNNER_VERIFICATION_NEEDS_HUMAN' }
+          : {
+              status: 'completed',
+              result: {
+                runnerJobId: job.jobId,
+                resultDigest: job.runnerReceipt?.resultDigest ?? null,
+                receiptDigest: job.runnerReceipt ? createHash('sha256').update(canonicalJson(job.runnerReceipt)).digest('hex') : null
+              },
+              verification: {
+                status: input.status === 'passed' ? 'passed' : 'failed',
+                verifierId: completed.verification.verifierId,
+                evaluatorSha256: completed.verification.evaluatorSha256,
+                evidenceDigest: completed.verification.evidenceDigest
+              },
+              completedAt: completed.updatedAt
+            };
+        await this.missionTaskStore.settleTask({
+          projectId: job.projectId, missionId: job.missionId,
+          planDigest: job.missionTask.planDigest, taskId: job.missionTask.taskId,
+          claimId: job.missionTask.claimId, state: taskState, now: Date.now()
+        });
+      }
+      return completed;
+    });
+  }
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
@@ -163,6 +207,7 @@ export class RepairCoordinator extends DurableObject {
   getMissionTaskStates(input) { return this.missionTaskStore.getTaskStates(input); }
   claimMissionTask(input) { return this.missionTaskStore.claimTask(input); }
   settleMissionTask(input) { return this.missionTaskStore.settleTask(input); }
+  renewMissionTaskLease(input) { return this.missionTaskStore.renewTaskLease(input); }
   claimMissionRun(input) { return this.missionRunLeaseStore.claim(input); }
   heartbeatMissionRun(input) { return this.missionRunLeaseStore.heartbeat(input); }
   settleMissionRun(input) { return this.missionRunLeaseStore.settle(input); }
