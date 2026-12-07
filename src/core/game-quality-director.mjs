@@ -167,7 +167,8 @@ export function evaluateGameQualityDecision(input = {}) {
     objectiveStates: objectives.map(row => ({
       id: row.id, status: observationById.get(row.id)?.status ?? 'not_run',
       importance: row.importance,
-      evidenceCount: observationById.get(row.id)?.evidence.length ?? 0
+      evidenceCount: observationById.get(row.id)?.evidence.length ?? 0,
+      evidenceRefs: (observationById.get(row.id)?.evidence ?? []).map(item => item.ref).slice(0, 8)
     })),
     caveat: 'Relative action ranking only. This decision does not certify game quality, prove an observation, or execute the selected tool.'
   };
