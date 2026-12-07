@@ -680,3 +680,48 @@ test('too many tool calls in one step is recovered instead of ending the run',as
  assert.deepEqual(ran,[1]);
  assert.ok(result.receipts.some(r=>r.name==='protocol'&&r.status==='recovered'));
 });
+
+
+test('agent exposes the committed Mission DAG only with trusted executor and independent verifier bindings',async()=>{
+ const seen=[];
+ const registry=new ToolRegistry()
+  .register({name:'mission_commit_plan',description:'Commit a bounded Mission plan',risk:'write',capabilities:['mission.plan.commit'],inputSchema:{type:'object',properties:{plan:{type:'object'}},required:['plan'],additionalProperties:false},execute:async()=>({created:true})})
+  .register({name:'mission_execute_committed',description:'Execute the committed Mission plan',risk:'write',capabilities:['mission.execute'],inputSchema:{type:'object',properties:{},additionalProperties:false},execute:async()=>({status:'completed'})});
+ const model={complete:async input=>{seen.push(structuredClone(input));return {kind:'final',text:'I inspected the available execution path.'};}};
+ const result=await runAgent({
+  runId:'mission-dag-guidance',goal:'Implement a multi-stage feature',model,registry,authorizeTool:allow,answerPolicy,
+  missionMemory:true,
+  missionIdentity:{projectId:'project-1',missionId:'mission-1'},
+  missionExecutionCatalog:[{
+   capabilityId:'workspace.edit',capabilityVersion:'1.0.0',toolName:'workspace_write_file',toolVersion:'1.0.0',
+   risk:'write',description:'Write one project file',
+   inputSchema:{type:'object',properties:{path:{type:'string'},content:{type:'string'}},required:['path','content']},
+   verifierToolName:'workspace_verify_file',verifierToolVersion:'1.0.0'
+  }],
+  toolCapabilities:['mission.plan.commit','mission.execute']
+ });
+ assert.equal(result.status,'completed');
+ const guidance=seen[0].messages.find(message=>message.role==='system'&&message.content.startsWith('MISSION DAG EXECUTION CONTEXT'));
+ assert.ok(guidance);
+ assert.match(guidance.content,/"projectId":"project-1"/);
+ assert.match(guidance.content,/"missionId":"mission-1"/);
+ assert.match(guidance.content,/"capabilityId":"workspace.edit"/);
+ assert.match(guidance.content,/independentVerifier/);
+ assert.match(guidance.content,/mission_commit_plan/);
+ assert.match(guidance.content,/mission_execute_committed/);
+});
+
+test('agent does not advertise Mission DAG execution when trusted bindings are unavailable',async()=>{
+ let received;
+ const registry=new ToolRegistry();
+ const model={complete:async input=>{received=input;return {kind:'final',text:'Ordinary task completed.'};}};
+ const result=await runAgent({
+  runId:'mission-dag-unavailable',goal:'Answer a small question',model,registry,authorizeTool:allow,answerPolicy,
+  missionMemory:true,
+  missionIdentity:{projectId:'project-1',missionId:'mission-1'},
+  missionExecutionCatalog:[{capabilityId:'x',capabilityVersion:'1',toolName:'write',verifierToolName:'verify',inputSchema:{type:'object'}}],
+  toolCapabilities:[]
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(received.messages.some(message=>message.role==='system'&&message.content.startsWith('MISSION DAG EXECUTION CONTEXT')),false);
+});
