@@ -23,3 +23,12 @@ Baseline and holdout seeds are disjoint. Callers must also provide prior seed va
 runProjectMathLab is an orchestration contract, not a sandbox implementation. Production wiring must supply a runner backed by the existing isolated execution fabric and must populate its receipt from independently measured boundary probes. The module refuses to execute when that capability is absent and never treats an adapter declaration as proof of safety or correctness.
 
 A green result means the pinned evaluator accepted the supplied observations; it is not a universal proof that every mechanic is correct. Missing, stale, incomplete or unbound evidence must remain non-passing.
+
+
+## RepairAgent handoff and fresh holdout
+
+The Math Lab handoff includes the exact observation array, source/evaluator/plan digests, commit, workspace revision, and a seed ledger covering both baseline and holdout seeds. RepairAgent computes failure intelligence from these observations before calling the proposal model and includes the evidence graph, hypotheses, contradictions, and uncertainty rules in the proposal context.
+
+The handoff marks fresh holdout verification as required. RepairAgent will not mark a candidate eligible from its ordinary evaluator result alone: it requires a pinned holdout verifier and a completed receipt that binds the unchanged baseline and candidate digests, evaluator, source commit, workspace revision, newly generated non-reused seeds, plan digest, observation digest, and all four isolation properties. Missing, stale, reused-seed, failed, or incomplete receipts make the candidate ineligible.
+
+The verifier is an injected execution capability, not a local fallback. The production integration still has to supply that capability from the isolated runner fabric; until it does, Math Lab-originated repairs correctly stop rather than claim holdout validation.
