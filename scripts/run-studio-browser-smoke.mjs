@@ -12,7 +12,10 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
-  ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']]
+  ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
+  ['/credits.js', ['credits.js', 'text/javascript; charset=utf-8']],
+  ['/fonts/geist.woff2', ['fonts/geist.woff2', 'font/woff2']],
+  ['/fonts/geist-mono.woff2', ['fonts/geist-mono.woff2', 'font/woff2']]
 ]);
 
 const server = createServer(async (request, response) => {

@@ -68,7 +68,7 @@ test("Studio loads its deferred application script as a separate asset", () => {
 });
 
 test("Studio has one token-driven design system and responsive layout contract", () => {
-  for (const token of ["--ink-0", "--ink-1", "--ink-2", "--text-1", "--text-3", "--copper", "--ok", "--warn", "--bad", "--radius-md", "--font-sans", "--font-mono", "--studio-header-height", "--operator-panel-width"]) {
+  for (const token of ["--ink-0", "--ink-1", "--ink-2", "--text-1", "--text-3", "--accent", "--ok", "--warn", "--bad", "--radius-md", "--font-sans", "--font-mono", "--studio-header-height", "--operator-panel-width"]) {
     assert.ok(decl(":root", token), "missing design token " + token);
   }
   assert.ok(cssDeclarations.some(rule => rule.selector === ":root" && rule.props.get("--studio-safe-bottom") === "env(safe-area-inset-bottom, 0px)"));
@@ -228,8 +228,8 @@ test("Launching a saved game collapses the mobile Operator drawer to reveal game
 
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
   assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\)/);
-  assert.equal(decl(".game-entry", "flex-direction"), "row");
-  assert.equal(decl(".game-entry", "align-items"), "center");
+  assert.equal(decl(".game-library .mission-library-list", "display"), "grid");
+  assert.equal(decl(".game-card", "flex-direction"), "column");
   assert.ok(cssDeclarations.some(rule => rule.media === "(max-width: 700px)" && /^\.operator\.mobile-collapsed :is\(.*\.mission-library/.test(rule.selector) && rule.props.get("display") === "none"));
 });
 

@@ -42,7 +42,7 @@ function addCost({missionId,epoch,seq,costUsd,kind,estimated}){
 const root=document.createElement("div");root.className="credits";root.id="credits";
 root.innerHTML=
  '<button type="button" class="credits-stop" id="creditsStop" hidden aria-label="Stoppa körningen"><i aria-hidden="true"></i><span>Stoppa</span></button>'+
- '<button type="button" class="credits-chip" id="creditsChip" aria-expanded="false" aria-controls="creditsPanel" aria-label="xAI-krediter"><span class="credits-label">xAI</span><b class="credits-value" id="creditsValue"><span class="credits-long">…</span><span class="credits-short" hidden>xAI ?</span></b><em class="credits-run" id="creditsRun" hidden></em></button>'+
+ '<button type="button" class="credits-chip" id="creditsChip" aria-expanded="false" aria-controls="creditsPanel" aria-label="xAI-krediter"><span class="credits-label">xAI</span><b class="credits-value" id="creditsValue">…</b><em class="credits-run" id="creditsRun" hidden></em></button>'+
  '<section class="credits-panel" id="creditsPanel" hidden aria-label="xAI-krediter och kostnad">'+
   '<dl>'+
    '<div><dt>Kvar att använda</dt><dd id="creditsRemaining">…</dd></div>'+
@@ -53,8 +53,6 @@ root.innerHTML=
  '</section>';
 const anchor=document.getElementById("headerOperatorState");
 header.insertBefore(root,anchor||null);
-// The header state pill keeps its auto margin; the credits group sits just before it.
-if(anchor)root.style.marginLeft="auto",anchor.style.marginLeft="0";
 const $=id=>document.getElementById(id);
 const chip=$("creditsChip"),panel=$("creditsPanel"),stop=$("creditsStop");
 
@@ -67,7 +65,7 @@ function missionTotal(){
 }
 function render(){
  const mission=missionTotal();
- const value=$("creditsValue").querySelector(".credits-long"),run=$("creditsRun");
+ const value=$("creditsValue"),run=$("creditsRun");
  if(!snapshot)value.textContent="…";
  else if(snapshot.connected&&Number.isFinite(snapshot.remainingUsd))value.textContent=usd(snapshot.remainingUsd);
  else if(snapshot.connected)value.textContent="– kvar";

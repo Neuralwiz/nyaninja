@@ -127,7 +127,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   const post = state.chatPosts[0] ?? {};
   check('that request carries project, mission and its own message id', post.projectId === projectId && post.missionId === 'm-ashen' && /^[A-Za-z0-9_-]{16,80}$/.test(post.clientMessageId || ''), JSON.stringify({ p: post.projectId?.slice(0, 4), m: post.missionId, c: post.clientMessageId?.slice(0, 6) }));
   await page.click('#creditsChip');
-  const money = await page.evaluate(() => ({ chip: document.querySelector('#creditsValue .credits-long').textContent, mission: document.querySelector('#creditsMission').textContent, remaining: document.querySelector('#creditsRemaining').textContent, today: document.querySelector('#creditsToday').textContent }));
+  const money = await page.evaluate(() => ({ chip: document.querySelector('#creditsValue').textContent, mission: document.querySelector('#creditsMission').textContent, remaining: document.querySelector('#creditsRemaining').textContent, today: document.querySelector('#creditsToday').textContent }));
   check('header shows the real remaining credits', /\$12,50/.test(money.chip), money.chip);
   check('panel shows remaining and today', /\$12,50/.test(money.remaining) && /\$0,43/.test(money.today), JSON.stringify(money));
   check('mission cost is the sum of each call, "~" because one was estimated', /^~\$0,063 · modell \$0,063$/.test(money.mission), money.mission);
@@ -178,7 +178,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
 {
   state.credits = 'off';
   const { page, context, errors } = await open('idle', { viewport: { width: 390, height: 780 } });
-  await page.waitForFunction(() => document.querySelector('#creditsValue .credits-long').textContent === 'ej kopplat', null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('#creditsValue').textContent === 'ej kopplat', null, { timeout: 10000 });
   await page.click('#creditsChip');
   const note = await page.evaluate(() => document.querySelector('#creditsNote').textContent);
   check('not connected says where to create the key', /console\.x\.ai/.test(note) && /XAI_MANAGEMENT_KEY/.test(note), note.slice(0, 80));

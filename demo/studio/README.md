@@ -1,42 +1,40 @@
 # NyaNinja Studio
 
-The dependency-free Studio shell is served from `demo/studio/index.html`, with its visual system and application logic in separately cached `demo/studio/studio.css` and `demo/studio/studio.js` assets. The primary workspace has one clear composition: the game canvas and the Operator conversation. Project libraries and mission history are available from the project menu.
+The Studio is the dependency-free web app served by the `nyaninja-repair-control` Worker at `nyaninja.cryptchat.chat` (Workers static assets, this folder). It is four files plus fonts:
 
-## Design system (v3)
+| File | Role |
+| --- | --- |
+| `index.html` | The shell: header, stage, conversation column and composer. |
+| `studio.css` | The whole design system (v4 "Nattstudio"). |
+| `studio.js` | Chat streaming, turn view, build board, libraries, preview and recovery. |
+| `credits.js` | The xAI balance chip, per-mission cost and the visible Stoppa in the header. |
+| `fonts/` | Self-hosted Geist and Geist Mono (SIL OFL 1.1, see `fonts/OFL.txt`). |
 
-`studio.css` is one token-driven stylesheet, ordered: tokens → base → shell layout → home scene → conversation → live work trace → evidence cards → composer → libraries & menu → preview/toast → responsive → motion preferences.
+## Layout
 
-- **Tokens first.** Surfaces (`--ink-0…4`), text (`--text-1…4`), one accent (`--copper`), semantic states (`--ok`, `--warn`, `--bad`), radii, type and motion live in `:root`. Components reference tokens, never raw colours. All text tokens meet WCAG AA (≥ 4.5:1) on every surface.
-- **Each component is defined once.** Breakpoints change tokens or layout only. `test/studio-layout.test.mjs` enforces this: core selectors may have exactly one base rule outside media queries, and `!important` is reserved for `[hidden]`, the collapsed mobile drawer and reduced motion. Do not add override passes at the end of the file; edit the component's own rule.
-- **Layout contract.** `--studio-header-height` and `--operator-panel-width` drive the canvas/Operator split. The game canvas starts below the header at every size; on phones the Operator is a bottom sheet that collapses to the composer.
-- **Hierarchy.** The header pill is the single global live state; the transcript is unboxed; the work trace is a timeline; evidence (receipts, approvals, browser hand-off, screenshots) uses shared card styles.
-- Layout and interaction are verified in a real browser by `npm run studio:browser-smoke` at desktop, laptop, tablet, short landscape, phone and compact-phone sizes.
+- **Header** — project menu, the NyaNinja mark, the current project's name, xAI credits and the one global state pill.
+- **Stage** (left) — the home screen, the live build board while a game is being built, or the running game in a sandboxed iframe.
+- **Conversation** (right) — the transcript, each turn's live work line with its real steps folded underneath, and the composer. On phones it becomes a bottom sheet that collapses to the composer.
+- **Project menu** — new game, my games, project history and a new chat in the same project. Nothing else; there are no placeholder rooms.
 
-## Connected behavior
+## Design system
 
-- Chat submits to `POST /api/chat` and streams model output and status events.
-- The browser can attach a compressed screenshot by pasting from the clipboard or dragging and dropping an image onto the chat composer. There is intentionally no dedicated screenshot button.
-- With durable Worker configuration, chat can inspect and mutate the current project workspace through hash-checked file tools.
-- A saved `index.html` can be loaded in the sandboxed preview iframe; local text assets resolve from the same project workspace.
-- Canvas screenshots and preview runtime exceptions can trigger one bounded visual-review turn.
-- Chat stream events carry sequence numbers. The client rejects gaps and lets the existing bounded reconciliation path inspect the saved workspace.
-- The Operator is a persistent workspace column on desktop and a collapsible, safe-area-aware drawer on mobile. Tablet and short-landscape sizing give the game canvas and conversation usable space without creating a third navigation mode.
-- The project menu exposes only connected actions: saved games, mission history and a new mission. Non-functional concept rooms and simulated command routing are intentionally not presented as live tools.
-- Browser CI opens the real Studio shell at desktop, tablet, phone and short-landscape sizes, checks for horizontal overflow and verifies the mobile menu/chat interactions; screenshots are retained as a CI artifact.
+`studio.css` is ordered: fonts & tokens → base → shell & header → stage & home → conversation → work trace → evidence cards → composer → libraries & menu → preview & toast → responsive → motion preferences (always last).
 
-## Truth and security boundaries
+- **Tokens first.** Midnight surfaces (`--ink-0…4`), text (`--text-1…4`, all WCAG AA on `--ink-2`), one accent (`--accent`, lantern gold) and semantic states (`--ok`, `--warn`, `--bad`). Components reference tokens, never raw colours. The accent marks the brand, live state and links; state colours are never decoration.
+- **Each component is defined once.** Breakpoints change tokens or layout only. `test/studio-layout.test.mjs` enforces one base rule per core selector and reserves `!important` for `[hidden]`, the collapsed mobile sheet and reduced motion.
+- **Layout contract.** `--studio-header-height` and `--operator-panel-width` drive the stage/conversation split.
+- **Truthful UI.** Every status comes from a streamed event or the journal. Nothing on the build board is timed, estimated or simulated.
 
-- The preview screenshot bridge runs inside the project iframe. Treat its messages as diagnostics, not trusted evidence; an independent Playwright runner must capture authoritative browser evidence.
-- A Canvas screenshot is not a full-page screenshot and does not prove gameplay, accessibility, performance or correctness.
-- The preview is HTML execution with a restrictive CSP, not a general package/build environment. External network access is intentionally disabled.
-- User turns create or continue a durable Mission; initial goals, follow-up messages and final assistant responses are persisted and replayed as model context on the next turn. The visible chat view remains in browser memory. Tool receipts, per-run lifecycle, plan/task execution and checkpoints are not yet fully projected into Mission events.
-- The Runner Bridge remains a separate authenticated control-plane API; chat does not yet dispatch project builds to it.
-- Project IDs are browser-generated identifiers, not user authentication. The current preview endpoints do not establish a complete private multi-user ownership boundary. Do not put secrets in project files or use this preview as a confidential workspace.
-- There is no general build executor or automated Playwright/gameplay runner for arbitrary chat projects. The existing Browser Game Proof is a deterministic fixture workflow, not proof of a newly generated chat project.
-- A preview opening, canvas capture or successful chat response is not proof that a game is playable. Gameplay status must come from an independent browser/gameplay verifier.
+## Verification
 
-## Local use
+- `npm test` — markup, script and stylesheet contracts.
+- `npm run studio:browser-smoke` — real Chromium at desktop, laptop, tablet, short landscape, phone and compact phone: no overflow, touch targets, menu and sheet interactions; screenshots in `artifacts/studio-layout/`.
+- `npm run studio:chat-state-smoke`, `studio:build-board-smoke`, `studio:no-autospend-smoke`, `studio:mobile-keyboard-smoke` — conversation states, the live build board, "nothing paid starts by itself", and the iOS keyboard.
 
-Open `index.html` in a modern browser for the static shell and its adjacent `studio.css` and `studio.js` assets. To exercise Worker-backed chat and preview, run the Worker with its required environment and Durable Object bindings and serve the Studio through the Worker asset route. A static file server alone cannot provide `/api/chat` or the project API.
+## Boundaries
 
-The CI Worker dry-run validates bundling and the static asset manifest. It is not a deployment. Do not attach the production custom domain or claim production readiness until secrets, project ownership, Worker deployment, runner execution and independent verification have been tested end to end.
+- A preview opening, a canvas capture or a finished chat turn is not proof that a game is playable; gameplay status comes from the playtester's claim ledger.
+- The preview screenshot bridge runs inside project content and is diagnostic, not evidence.
+- Project IDs and keys are generated in this browser. They scope access to a project; they are not user accounts.
+- A static file server can show the shell, but chat, projects and previews need the Worker.

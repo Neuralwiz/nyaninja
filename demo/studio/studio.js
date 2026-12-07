@@ -15,12 +15,11 @@ function offerPreviewInspection(patch){
 }
 function clearPreviewInspectionOffer(){pendingInspection=null;const button=document.getElementById("previewInspect");if(button)button.hidden=true;}
 function setPreviewState(label,tone="working"){const state=$("#previewState");state.textContent=label;state.dataset.tone=tone;}
+/** The header pill is the one global live state. */
 function setOperatorState(label,tone="working"){
- const state=$("#operatorState");if(!state)return;
- state.dataset.tone=["success","warning","error"].includes(tone)?tone:"working";
- const text=sentence(String(label||"Redo").replace(/\s+/g," ").slice(0,64));
- if(state.lastChild)state.lastChild.textContent=" "+text;
- const header=$("#headerOperatorState");if(header){header.dataset.tone=state.dataset.tone;header.querySelector("span").textContent=text;}
+ const header=$("#headerOperatorState");if(!header)return;
+ header.dataset.tone=["success","warning","error"].includes(tone)?tone:"working";
+ header.querySelector("span").textContent=sentence(String(label||"Redo").replace(/\s+/g," ").slice(0,64));
 }
 function closeProjectPreview(){
  $("#projectPreview").classList.remove("active");$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
@@ -127,8 +126,21 @@ saveProjects(knownProjects());
 function nameCurrentProject(message){
  const list=knownProjects(),current=list.find(item=>item.id===projectId);
  if(!current||current.title)return;
- current.title=String(message||"").replace(/\s+/g," ").trim().slice(0,60);saveProjects(list);
+ current.title=String(message||"").replace(/\s+/g," ").trim().slice(0,60);saveProjects(list);renderProjectTitle();
 }
+/** The header names the project you are in; a new one is named by its first message. */
+function renderProjectTitle(){
+ const el=$("#projectTitle");if(!el)return;
+ const title=knownProjects().find(item=>item.id===projectId)?.title||"";
+ el.textContent=title||"Nytt projekt";el.title=title||"Aktuellt projekt";
+}
+/** A saved game names its project. */
+function titleCurrentProject(title){
+ const clean=String(title||"").replace(/\s+/g," ").trim().slice(0,60);if(!clean)return;
+ const list=knownProjects(),current=list.find(item=>item.id===projectId);if(!current)return;
+ current.title=clean;saveProjects(list);renderProjectTitle();
+}
+renderProjectTitle();
 function switchProject(id,{autoplay=null,autoplayUrl=null}={}){
  if(!/^[a-f0-9]{32}$/.test(id))return;
  try{localStorage.setItem("nyaninja.project.v1",id);if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));}catch{}
@@ -149,6 +161,8 @@ let activeMissionId=(()=>{try{
 }catch{}return null;})();
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 const chatHistory=[];
+/** Web search is always offered to the model; it decides per turn whether to use it. */
+const WEB_SEARCH=true;
 let pendingScreenshot=null;
 let activeChatController=null;
 function normalizeChatSpacing(value){
@@ -719,7 +733,7 @@ const buildBoard=(()=>{
   }
   if(phase==="closing_build")mark("build","active");
   if(phase==="playtest"){mark("test",p.tone==="working"?"active":p.tone==="success"?"done":"warn");el.querySelector(".bb-test").hidden=false;}
-  if(phase==="game_saved"){mark("saved","done");if(p.title)el.querySelector(".bb-title").textContent=p.title;gameLibraryItems=[];loadGameLibrary();}
+  if(phase==="game_saved"){mark("saved","done");if(p.title){el.querySelector(".bb-title").textContent=p.title;titleCurrentProject(p.title);}gameLibraryItems=[];loadGameLibrary();}
  };
  const ledger=(assistant,payload)=>{
   if(turn!==assistant||!el)return;
@@ -898,15 +912,15 @@ $("#commandForm").addEventListener("paste",async e=>{
  const item=[...(e.clipboardData?.items||[])].find(x=>x.type.startsWith("image/"));
  if(!item)return;
  e.preventDefault();const file=item.getAsFile();if(!file)return;
- try{setAttachment(await compressScreenshot(file),"Clipboard screenshot");toast("Skärmbilden klistrades in i chatten");}
- catch(error){toast(error.message||"Screenshot could not be attached");}
+ try{setAttachment(await compressScreenshot(file),"Skärmbild från urklipp");toast("Skärmbilden klistrades in i chatten");}
+ catch(error){toast(error.message||"Skärmbilden kunde inte bifogas");}
 });
-$("#commandForm").addEventListener("dragover",e=>{e.preventDefault();$("#commandForm").style.borderColor="#d58b68"});
-$("#commandForm").addEventListener("dragleave",()=>$("#commandForm").style.borderColor="");
+$("#commandForm").addEventListener("dragover",e=>{e.preventDefault();$("#commandForm").classList.add("drag-over");});
+$("#commandForm").addEventListener("dragleave",()=>$("#commandForm").classList.remove("drag-over"));
 $("#commandForm").addEventListener("drop",async e=>{
- e.preventDefault();$("#commandForm").style.borderColor="";const file=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith("image/"));if(!file)return;
+ e.preventDefault();$("#commandForm").classList.remove("drag-over");const file=[...(e.dataTransfer?.files||[])].find(x=>x.type.startsWith("image/"));if(!file)return;
  try{setAttachment(await compressScreenshot(file),file.name);toast("Skärmbilden är bifogad till nästa meddelande");}
- catch(error){toast(error.message||"Screenshot could not be attached");}
+ catch(error){toast(error.message||"Skärmbilden kunde inte bifogas");}
 });
 
 function chatHttpFailureCopy(code){
@@ -1354,7 +1368,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
   }
   // Nothing is left to follow. Sending the message again starts a new, paid run, so only a click does it.
   if(!explicit){showPausedRun(assistant,pendingRun);return;}
-  await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,signal,
+  await streamChat({message:pendingRun.message,history:[],image:null,webSearch:WEB_SEARCH,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  }catch(error){
   if(signal.aborted||error?.name==="AbortError"){
@@ -1648,7 +1662,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
  const historyPath="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(activeMissionId)+"/chat";
  const restream=async()=>{
   lastRestream=Date.now();restreams++;setPlainBody(body,"");
-  await streamChat({clientMessageId,message,history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,signal,
+  await streamChat({clientMessageId,message,history:chatHistory.slice(-4),image,webSearch:WEB_SEARCH,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  };
  const stillRunning=error=>/MISSION_RUN_ALREADY_ACTIVE|MISSION_RUN_LEASE/.test(String(error?.code||"")+" "+String(error?.message||"")+" "+String(error?.diagnostic||""));
@@ -1713,7 +1727,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  try{
   await streamChat({
    clientMessageId,signal,message:effectiveMessage,
-   history:chatHistory.slice(-3,-1),image,webSearch:$("#webSearchToggle").checked,
+   history:chatHistory.slice(-3,-1),image,webSearch:WEB_SEARCH,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta))
   });
  }catch(error){
