@@ -98,10 +98,61 @@ export class RepairCoordinator extends DurableObject {
     }
   }
 
+  async reconcileRunnerTaskSettlements() {
+    const candidates = await this.bridge.listMissionTaskSettlements({ limit: 1000 });
+    let settled = 0;
+    let pending = 0;
+    for (const job of candidates) {
+      const link = job.missionTask;
+      const identity = {
+        projectId: job.projectId, missionId: job.missionId,
+        planDigest: link.planDigest, taskId: link.taskId
+      };
+      const states = await this.missionTaskStore.getTaskStates(identity);
+      const current = states?.[link.taskId];
+      // A settled, expired, erased or otherwise terminal claim is never replayed.
+      if (!current || current.status !== 'running' || current.claimId !== link.claimId) continue;
+      const verification = job.verification;
+      const state = job.state === 'needs_reconciliation' || !verification ||
+        verification.status === 'needs_human'
+        ? { status: 'unknown', reason: verification?.status === 'needs_human'
+            ? 'RUNNER_VERIFICATION_NEEDS_HUMAN' : 'RUNNER_OUTCOME_REQUIRES_RECONCILIATION' }
+        : {
+            status: 'completed',
+            result: {
+              runnerJobId: job.jobId,
+              resultDigest: job.resultDigest,
+              receiptDigest: job.receiptDigest
+            },
+            verification: {
+              status: verification.status === 'passed' ? 'passed' : 'failed',
+              verifierId: verification.verifierId,
+              evaluatorSha256: verification.evaluatorSha256,
+              evidenceDigest: verification.evidenceDigest
+            },
+            completedAt: job.updatedAt
+          };
+      try {
+        const result = await this.missionTaskStore.settleTask({
+          ...identity, claimId: link.claimId, state, now: Date.now()
+        });
+        if (result?.settled) settled++;
+      } catch {
+        // Keep retrying only while the same claim is still live. Expiry or a
+        // competing terminal transition is quarantined by the task store.
+        const after = await this.missionTaskStore.getTaskStates(identity);
+        if (after?.[link.taskId]?.status === 'running' &&
+            after[link.taskId]?.claimId === link.claimId) pending++;
+      }
+    }
+    return { settled, pending };
+  }
+
   async reconcileRunnerLifecycle() {
     const recovery = await this.bridge.reconcileExpiredLeases();
+    const taskSettlement = await this.reconcileRunnerTaskSettlements();
     const delivery = await this.syncRunnerMissionOutbox();
-    const pending = delivery.remaining > 0 || recovery.pendingOutbox > 0;
+    const pending = taskSettlement.pending > 0 || delivery.remaining > 0 || recovery.pendingOutbox > 0;
     const leaseAt = recovery.nextLeaseExpiresAt ? Date.parse(recovery.nextLeaseExpiresAt) : null;
     if (pending || leaseAt !== null) {
       const retryAt = pending ? Date.now() + 5_000 : Number.POSITIVE_INFINITY;
@@ -110,7 +161,8 @@ export class RepairCoordinator extends DurableObject {
     } else {
       await this.ctx.storage.deleteAlarm();
     }
-    return { ...recovery, delivered: delivery.delivered ?? 0, remaining: delivery.remaining ?? 0 };
+    return { ...recovery, taskSettlements: taskSettlement.settled, taskSettlementsPending: taskSettlement.pending,
+      delivered: delivery.delivered ?? 0, remaining: delivery.remaining ?? 0 };
   }
 
   async withRunnerLifecycle(operation) {
@@ -152,37 +204,7 @@ export class RepairCoordinator extends DurableObject {
   }
   submitResult(input) { return this.withRunnerLifecycle(() => this.bridge.submitResult(input)); }
   beginVerification(input) { return this.withRunnerLifecycle(() => this.bridge.beginVerification(input)); }
-  async completeVerification(input) {
-    return this.withRunnerLifecycle(async () => {
-      const job = await this.bridge.getJob(input.jobId);
-      const completed = await this.bridge.completeVerification(input);
-      if (job?.missionTask) {
-        const taskState = input.status === 'needs_human'
-          ? { status: 'unknown', reason: 'RUNNER_VERIFICATION_NEEDS_HUMAN' }
-          : {
-              status: 'completed',
-              result: {
-                runnerJobId: job.jobId,
-                resultDigest: job.runnerReceipt?.resultDigest ?? null,
-                receiptDigest: job.runnerReceipt ? createHash('sha256').update(canonicalJson(job.runnerReceipt)).digest('hex') : null
-              },
-              verification: {
-                status: input.status === 'passed' ? 'passed' : 'failed',
-                verifierId: completed.verification.verifierId,
-                evaluatorSha256: completed.verification.evaluatorSha256,
-                evidenceDigest: completed.verification.evidenceDigest
-              },
-              completedAt: completed.updatedAt
-            };
-        await this.missionTaskStore.settleTask({
-          projectId: job.projectId, missionId: job.missionId,
-          planDigest: job.missionTask.planDigest, taskId: job.missionTask.taskId,
-          claimId: job.missionTask.claimId, state: taskState, now: Date.now()
-        });
-      }
-      return completed;
-    });
-  }
+  completeVerification(input) { return this.withRunnerLifecycle(() => this.bridge.completeVerification(input)); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }

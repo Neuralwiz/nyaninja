@@ -347,3 +347,47 @@ test('runner lifecycle is reconciled into the canonical Mission event stream', a
   assert.match(events.at(-1).payload.receiptDigest, /^[a-f0-9]{64}$/);
   assert.equal((await runner.listMissionOutbox({ missionId: 'mission-1', pendingOnly: true })).length, 0);
 });
+
+
+test('terminal Runner verification exposes a minimal Mission-task settlement recovery record', async () => {
+  const runner = bridge();
+  const missionTask = {
+    taskId: 'repair-source', planDigest: digest('compiled-plan'),
+    claimId: 'claim_0123456789abcdef'
+  };
+  const { job } = await runner.enqueue({ ...base(), missionTask });
+  const claim = await runner.claimNext({ runnerId: 'runner-a' });
+  await runner.submitResult({
+    jobId: job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token,
+    result: result(claim.job)
+  });
+  await runner.beginVerification({ jobId: job.jobId, verifierId: 'separate-verifier' });
+  await runner.completeVerification({
+    jobId: job.jobId, verifierId: 'separate-verifier', status: 'passed',
+    evaluatorSha256: job.evaluator.sha256, evidenceDigest: digest('proof')
+  });
+  const [record] = await runner.listMissionTaskSettlements();
+  assert.equal(record.jobId, job.jobId);
+  assert.equal(record.projectId, 'project-1');
+  assert.equal(record.missionId, 'mission-1');
+  assert.deepEqual(record.missionTask, missionTask);
+  assert.equal(record.state, 'completed');
+  assert.equal(record.verification.status, 'passed');
+  assert.equal(record.resultDigest, job.runnerReceipt.resultDigest);
+  assert.equal('lease' in record, false);
+  assert.equal(JSON.stringify(record).includes(claim.capability.token), false);
+});
+
+test('Runner settlement recovery quarantines unresolved runner outcomes', async () => {
+  const runner = bridge({ maxAttempts: 1, leaseMs: 5_000, now: (() => {
+    let ms = Date.parse('2026-12-03T10:00:10.000Z');
+    return () => new Date(ms += 6_000);
+  })() });
+  await runner.enqueue({ ...base(), missionTask: {
+    taskId: 'repair-source', planDigest: digest('compiled-plan'),
+    claimId: 'claim_0123456789abcdef'
+  } });
+  await runner.claimNext({ runnerId: 'runner-a' });
+  const recovery = await runner.listMissionTaskSettlements();
+  assert.equal(recovery.length, 0);
+});

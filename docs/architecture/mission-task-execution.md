@@ -102,3 +102,10 @@ A trusted execution adapter may return a bounded deferred receipt with a Runner 
 Runner heartbeats renew that exact task lease in the same project Durable Object. When the independent Runner verifier completes, the coordinator settles the original task using the immutable `missionId/projectId/planDigest/taskId/claimId` tuple. A passed verification unlocks dependents; a failed verification blocks them; `needs_human`, expired leases, and claim mismatches remain quarantined.
 
 This implements the durable lifecycle contract, not an assertion that all Commander tasks are already dispatched to a provisioned Runner. The trusted capability/tool binding that enqueues a Runner job with the exact `missionTask` tuple remains an explicit integration requirement.
+
+
+## Runner-to-Mission settlement recovery
+
+Runner terminal state and Mission task settlement are separate durable writes. The project Durable Object now reconciles that boundary from the Runner job's immutable task link. Its alarm scans terminal Runner jobs, confirms the exact task is still running under the same claim, and idempotently settles it from the stored independent-verifier result and signed receipt digests. If the Runner outcome is unresolved or requires a human, the task is quarantined as `unknown`; expired or replaced claims are never overwritten.
+
+The alarm is armed before Runner lifecycle mutations, so a crash after the Runner verification commit but before task settlement leaves a durable retry. This closes the previously documented crash window without adding a second queue or evidence store.

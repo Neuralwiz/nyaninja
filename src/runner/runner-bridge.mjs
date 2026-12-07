@@ -454,6 +454,25 @@ export function createRunnerBridge({
       }));
     },
 
+    // Minimal terminal-job projection for repairing the Runner -> Mission task
+    // settlement gap. Never expose lease tokens, source contents or job arguments.
+    async listMissionTaskSettlements({ limit = 500 } = {}) {
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) fail('RUNNER_SETTLEMENT_LIMIT_INVALID');
+      const jobs = await store.list('runner-job:');
+      return jobs.filter(job => job.missionTask &&
+        ['completed', 'failed', 'needs_reconciliation'].includes(job.state))
+        .slice(0, limit)
+        .map(job => ({
+          jobId: job.jobId, projectId: job.projectId, missionId: job.missionId,
+          runId: job.runId, state: job.state,
+          missionTask: clone(job.missionTask),
+          resultDigest: job.runnerReceipt?.resultDigest ?? null,
+          receiptDigest: job.runnerReceipt ? sha256(canonicalJson(job.runnerReceipt)) : null,
+          verification: job.verification ? clone(job.verification) : null,
+          updatedAt: job.updatedAt
+        }));
+    },
+
     async getJob(jobId) { return read(jobId); },
 
     /**
