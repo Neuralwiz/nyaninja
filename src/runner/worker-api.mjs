@@ -13,7 +13,7 @@ import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
-import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
@@ -900,7 +900,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
-  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)',
+  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
@@ -1027,7 +1027,7 @@ export function summarizeProjectOutcome(receipts, goal = '') {
   }
   const changedAfterBuild = rows.slice(buildIndex + 1).some(receipt => {
     if (receipt?.status !== 'ok') return false;
-    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','workspace_edit_file','game_install_runtime_kit','game_install_moments'].includes(receipt.name)) {
+    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','workspace_edit_file','game_install_runtime_kit','game_install_moments','slot_design_math'].includes(receipt.name)) {
       return true;
     }
     if (receipt.name === 'terminal_exec') {
@@ -1424,6 +1424,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
   'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
   'workspace.art_bible_created', 'workspace.art_bible_reused', 'workspace.art_bible_restyled', 'workspace.art_bible_anchor_set',
+  'slot.math_started', 'slot.math_completed',
   'workspace.write_completed', 'workspace.append_started', 'workspace.restore_started',
   'execution.terminal_started', 'execution.terminal_output', 'execution.terminal_completed',
   'execution.browser_started', 'execution.browser_completed', 'browser.handoff',
@@ -1571,6 +1572,8 @@ function chatAgentActivityFromEvent(event) {
       label = 'Bilderna klara · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
+    case 'slot.math_started': label = 'Räknar slotmatematiken' + (Number.isFinite(event.targetRtp) ? ' mot ' + (Math.round(event.targetRtp * 1000) / 10) + ' % RTP' : ''); break;
+    case 'slot.math_completed': label = 'Matematiken klar' + (Number.isFinite(event.rtp) ? ' · RTP ' + (Math.round(event.rtp * 1000) / 10) + ' %' : ''); tone = event.ok ? 'success' : 'warning'; break;
     case 'workspace.art_bible_created': label = 'Stilen låst för spelet · ' + (safeChatActivityText(event.styleId, 64) ?? 'stil'); tone = 'success'; break;
     case 'workspace.art_bible_reused': label = 'Följer spelets låsta stil · ' + (safeChatActivityText(event.styleId, 64) ?? 'stil'); tone = 'success'; break;
     case 'workspace.art_bible_restyled': label = 'Ny stil för spelet · ' + (safeChatActivityText(event.styleId, 64) ?? 'stil'); tone = 'warning'; break;
@@ -3188,6 +3191,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
     registry.register(createGameMomentsTool({ projectCoordinator, emit }));
+    registry.register(createSlotDesignMathTool({ projectCoordinator, emit }));
     registry.register({
       name: 'game_validate_assets',
       description: 'Validate assets/asset-manifest.json against exact text-workspace files. Checks stable IDs, public paths, SHA-256 hashes, SVG dimensions, a restricted safe SVG subset, sprite-sheet frame layouts and animation frame references. This validates manifest-backed SVG/text assets only; use game_asset_list for the separate private-R2 binary inventory and project_build assetAudit for packaged/browser delivery evidence. It does not judge artistic quality or gameplay, and does not claim that binary formats are validated by this manifest tool.',

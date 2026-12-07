@@ -1,0 +1,22 @@
+{
+  "schema": "nyaslot/v1",
+  "id": "copper-crown",
+  "name": "Copper Crown",
+  "version": "1",
+  "grid": { "reels": 5, "rows": 3 },
+  "money": { "currency": "EUR", "minorPerMajor": 100, "bets": [10, 20, 50, 100], "defaultBet": 20 },
+  "pays": "lines",
+  "lines": [[1,1,1,1,1],[0,0,0,0,0],[2,2,2,2,2],[0,1,2,1,0],[2,1,0,1,2],[1,0,0,0,1],[1,2,2,2,1],[0,0,1,2,2],[2,2,1,0,0],[1,0,1,2,1]],
+  "symbols": [
+    { "id": "crown", "kind": "high", "weight": 3, "pays": { "3": 2.5, "4": 10, "5": 50 } },
+    { "id": "ring",  "kind": "high", "weight": 4, "pays": { "3": 1.5, "4": 5, "5": 20 } },
+    { "id": "bell",  "kind": "low",  "weight": 7, "pays": { "3": 0.5, "4": 1.5, "5": 5 } },
+    { "id": "ace",   "kind": "low",  "weight": 9, "pays": { "3": 0.3, "4": 1, "5": 3 } },
+    { "id": "king",  "kind": "low",  "weight": 10, "pays": { "3": 0.2, "4": 0.8, "5": 2 } },
+    { "id": "wild",  "kind": "wild", "weight": [0, 1.4, 1.4, 1.4, 0], "pays": { "5": 100 } },
+    { "id": "star",  "kind": "scatter", "weight": 0.9, "pays": { "3": 1, "4": 5, "5": 25 } }
+  ],
+  "freeSpins": { "trigger": 3, "spins": 8, "retrigger": { "count": 3, "spins": 4 } },
+  "maxWinMultiple": 2500,
+  "targetRtp": 0.96
+}

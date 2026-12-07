@@ -8,8 +8,10 @@ import { extractGameClaims, unprovenClaimsInAnswer, ledgerAnswerSection } from '
 import { createHash } from 'node:crypto';
 import { gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH, GAME_RUNTIME_KIT_VERSION } from '../core/game-runtime-kit.mjs';
 import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../core/game-moments.mjs';
+import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_VERSION, GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
+import { tuneSlotSpec, verifySlotSpec } from '../core/game-slot-math.mjs';
 
-const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'workspace_edit_file', 'game_install_runtime_kit', 'game_install_moments']);
+const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'workspace_edit_file', 'game_install_runtime_kit', 'game_install_moments', 'slot_design_math']);
 const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
 const mutated = receipt => {
   if (!isOkTool(receipt)) return false;
@@ -143,6 +145,75 @@ export function createGameRuntimeKitTool({ projectCoordinator, emit = () => {} }
       return {
         path, sha256: result.sha256, version: GAME_RUNTIME_KIT_VERSION,
         usage: kitUsage(path)
+      };
+    }
+  };
+}
+
+async function writeIfChanged(projectCoordinator, emit, path, content) {
+  let current = null;
+  try { current = await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 200 }); } catch { current = null; }
+  const digest = createHash('sha256').update(content, 'utf8').digest('hex');
+  if (current?.sha256 === digest) return { path, sha256: digest, unchanged: true };
+  emit({ type: 'workspace.write_started', path, mode: current?.sha256 ? 'replace' : 'create' });
+  const result = await projectCoordinator.writeWorkspaceFile({ path, content, mode: current?.sha256 ? 'replace' : 'create', expectedSha256: current?.sha256 ?? null });
+  emit({ type: 'workspace.write_completed', path, sha256: result.sha256, version: result.version });
+  return { path, sha256: result.sha256 };
+}
+
+const pct = v => (Math.round(v * 10000) / 100).toFixed(2) + ' %';
+
+/**
+ * The slot Mathematician as a tool: validate a NyaSlot spec, tune its paytable to the target RTP,
+ * price the feature buy, verify on a separate sample, and write slot-math.json (spec + report)
+ * plus the NyaSlot engine into the project. The model designs the game; the engine owns the maths.
+ */
+export function createSlotDesignMathTool({ projectCoordinator, emit = () => {} }) {
+  return {
+    name: 'slot_design_math',
+    description: 'Design-time maths for a slot NyaNinja builds. Pass a NyaSlot spec (schema "nyaslot/v1": grid {reels, rows}; money {currency, minorPerMajor, bets [minor units], defaultBet}; pays "lines" | "ways" | "cluster" | "anywhere" (+ lines for paylines, minCluster for clusters); tumble; symbols [{id, kind: high|low|wild|scatter|multiplier, weight (number or per reel), freeWeight?, pays {count: bet multiple}}]; freeSpins {trigger, spins, retrigger?}; multipliers {values [[value, weight]], in ["free"|"base"], accumulate}; maxWinMultiple; buy {cost}; targetRtp). The tool tunes only the paytable to the target RTP, prices the feature buy so it returns the same RTP, verifies on a separate sample and writes ' + GAME_SLOT_SPEC_PATH + ' and ' + GAME_SLOT_ENGINE_PATH + ' (' + GAME_SLOT_ENGINE_VERSION + '). Returns RTP with a 95 % interval, hit rate, feature frequency, volatility, max win and findings with fixes. Never write slot maths by hand.',
+    risk: 'write', version: '1.0.0',
+    capabilities: ['workspace.write'], effects: ['workspace.write'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        spec: { type: 'object' },
+        targetRtp: { type: 'number', minimum: 0.8, maximum: 0.995 },
+        directory: { type: 'string', pattern: '^(?:[A-Za-z0-9_-]+/){0,3}$', maxLength: 80 },
+        tune: { type: 'boolean', description: 'false = only verify the spec as given (no paytable change).' }
+      },
+      required: ['spec'], additionalProperties: false
+    },
+    execute: async ({ spec, targetRtp, directory = '', tune = true } = {}) => {
+      try { nyaSlot().validate(spec); }
+      catch (error) { return { ok: false, error: error.code || 'NYASLOT_SPEC_INVALID', detail: String(error.message).slice(0, 200), hint: 'Fix the spec and call slot_design_math again; nothing was written.' }; }
+      emit({ type: 'slot.math_started', game: spec.id, targetRtp: targetRtp ?? spec.targetRtp ?? null });
+      // Budget sized for one Worker request (~12 s CPU); CI and offline proofs use larger samples.
+      const budget = { rounds: 100000, featureRounds: 30000 };
+      const { spec: finalSpec, report } = tune ? tuneSlotSpec(spec, { targetRtp, ...budget, seed: 'design:' + spec.id })
+        : { spec, report: verifySlotSpec(spec, { ...budget, seed: 'verify:' + spec.id }) };
+      const files = [
+        await writeIfChanged(projectCoordinator, emit, directory + GAME_SLOT_SPEC_PATH, JSON.stringify({ spec: finalSpec, report }, null, 2) + '\n'),
+        await writeIfChanged(projectCoordinator, emit, directory + GAME_SLOT_ENGINE_PATH, gameSlotEngineSource())
+      ];
+      emit({ type: 'slot.math_completed', game: finalSpec.id, rtp: report.rtp.estimate, ok: report.findings.ok });
+      const b = report.base;
+      return {
+        ok: report.findings.ok, files: files.map(f => f.path),
+        summary: {
+          rtp: pct(report.rtp.estimate) + ' (95 %: ' + pct(report.rtp.ci95[0]) + '–' + pct(report.rtp.ci95[1]) + ', target ' + pct(report.targetRtp ?? report.rtp.estimate) + ')',
+          hitRate: pct(b.hitRate), freeSpinsEvery: b.featureEvery ? '1 in ' + b.featureEvery : 'never', volatility: b.volatility,
+          maxWinSeen: Math.round(b.maxWinMultiple) + '×', buy: report.buy ? report.buy.cost + '× bet, returns ' + pct(report.buy.rtp) : null,
+          split: 'base ' + pct(report.rtp.baseComponent) + ' + feature ' + pct(report.rtp.estimate - report.rtp.baseComponent)
+        },
+        findings: report.findings.issues, fixes: report.findings.fixes,
+        usage: {
+          load: '<script src="' + directory + GAME_SLOT_ENGINE_PATH + '"></script>, then fetch("' + directory + GAME_SLOT_SPEC_PATH + '") and const engine = NyaSlot.create(json.spec).',
+          spin: 'const round = engine.spin({ betMinor }) (or { betMinor, mode: "buy" }). Present round.base.steps (grid, wins with cells, tumbles), round.base.multipliers, round.free[] spin by spin, and round.totalWinMinor. Never compute a win in the client.',
+          record: 'After presenting, call __NYANINJA_SLOT__.record(round, { win: winElement.textContent, balanceBeforeMinor, balanceAfterMinor, balance: balanceElement.textContent }) and once at start __NYANINJA_SLOT__.bind({ spin: spinButton, win: winElement, balance: balanceElement, idle: () => !spinning }). The playtester clicks spin for real and replays every recorded round against slot-math.json.',
+          money: 'All amounts are integer minor units; show them with engine.format(minor, locale). Big wins: NyaMoments.bigWin({ amount: round.totalWinMinor / minorPerMajor, bet: betMinor / minorPerMajor }).'
+        },
+        certification: report.certification
       };
     }
   };
