@@ -100,6 +100,46 @@ test('project-authored probes reject unbounded or executable operations', async 
   }
 });
 
+test('project-defined claims can introduce a new bounded scenario and generic state assertion', async () => {
+  const ownerGoal = 'Create a puzzle game. The player can open the ancient door and collect a relic.';
+  const calls = [];
+  const executeBrowser = async code => {
+    calls.push(code);
+    if (calls.length === 1) return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      testPlan: {
+        scenarios: { 'door-check': [{ op: 'key', key: 'KeyE', ms: 120 }, { op: 'wait', ms: 150 }] },
+        claims: [{ id: 'door-opens', label: 'The ancient door opens', intent: 'open the ancient door', scenario: 'door-check',
+          assertion: { op: 'equals', path: 'world.door.state', value: 'open' } }]
+      },
+      snaps: [{ label: 'loaded', state: { scene: 'playing' } }], shots: [], page: { pageErrors: [] }
+    } };
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'door-check', contract: true,
+      snaps: [{ label: 'before', state: { world: { door: { state: 'closed' } } } }, { label: 'after', state: { world: { door: { state: 'open' } } } }],
+      shots: [], page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest,
+    claims: [{ id: 'game_starts', label: 'starts', scenario: 'boot' }], ownerGoal });
+  assert.equal(result.run.projectPlanStatus, 'accepted');
+  assert.ok(calls[1].includes('KeyE'));
+  assert.equal(result.ledger.claims.find(row => row.id === 'project:door-opens').status, 'proven');
+  assert.equal(result.ledger.projectClaimCount, 1);
+});
+
+test('project claims outside the owner request are rejected, not silently trusted', async () => {
+  let calls = 0;
+  const executeBrowser = async () => ({ status: 'completed', result: {
+    type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+    testPlan: { scenarios: { 'custom-test': [{ op: 'key', key: 'KeyE' }] },
+      claims: [{ id: 'unasked', label: 'Unasked feature', intent: 'teleport to mars', scenario: 'custom-test', assertion: { op: 'truthy', path: 'player.teleport' } }] },
+    snaps: [{ label: 'loaded', state: { scene: 'playing' } }], shots: [], page: { pageErrors: [] }
+  } });
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest,
+    claims: [{ id: 'game_starts', label: 'starts', scenario: 'boot' }], ownerGoal: 'Create a puzzle game.' });
+  assert.equal(result.run.projectPlanStatus, 'rejected');
+  assert.equal(result.ledger.projectClaimCount, 0);
+});
+
 test('the readability scenario measures in the page and switches to phone size through CDP, then back', () => {
   const code = buildPlaytestScenarioCode(URL_, 'readability', PLAYTEST_SCENARIOS.readability);
   assert.doesNotThrow(() => new Function('return ' + code));
