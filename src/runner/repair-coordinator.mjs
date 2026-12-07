@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import { createDurableObjectRunnerDeviceStore } from './durable-object-runner-device-store.mjs';
 import { DurableObject } from 'cloudflare:workers';
 import { createDurableObjectRunnerStore } from './durable-object-store.mjs';
 import { createDurableObjectJournalStore } from '../core/durable-object-journal-store.mjs';
@@ -76,6 +77,7 @@ export class RepairCoordinator extends DurableObject {
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:' });
     this.missionRunLeaseStore = createDurableObjectMissionRunLeaseStore({ storage: ctx.storage, prefix: 'nyaninja:mission-run-lease:', leaseMs: 2 * 60_000 });
+    this.runnerDeviceStore = createDurableObjectRunnerDeviceStore({ storage: ctx.storage, prefix: 'nyaninja:runner-devices:' });
     this.bridge = createRunnerBridge({
       store: createDurableObjectRunnerStore({ storage: ctx.storage, prefix: 'nyaninja:runner:' }),
       signingKey,
@@ -141,6 +143,12 @@ export class RepairCoordinator extends DurableObject {
   completeVerification(input) { return this.withRunnerLifecycle(() => this.bridge.completeVerification(input)); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
+  createRunnerPairing(input) { return this.runnerDeviceStore.createPairing(input); }
+  completeRunnerPairing(input) { return this.runnerDeviceStore.completePairing(input); }
+  authenticateRunnerDevice(input) { return this.runnerDeviceStore.authenticate(input); }
+  rotateRunnerDeviceCredential(input) { return this.runnerDeviceStore.rotateCredential(input); }
+  revokeRunnerDevice(input) { return this.runnerDeviceStore.revoke(input); }
+  listRunnerDevices() { return this.runnerDeviceStore.list(); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
   getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }
