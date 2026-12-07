@@ -13,6 +13,7 @@ export const LIVE_RUN_RULES = Object.freeze({
   retainMs: 15 * 60_000,       // how long a finished run's events stay replayable
   heartbeatMs: 15_000,         // keep-alive for subscribers while the agent is quiet
   maxFrames: 20_000,           // replay window; older frames make a late subscriber fall back to the journal
+  maxReplayBytes: 8 * 1024 * 1024, // bound retained SSE payload memory as well as frame count
   maxRelaunches: 20            // relaunches after resets (lease waits included) before the host gives up
 });
 
@@ -91,7 +92,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
   const encoder = new TextEncoder();
   // In-memory state. A Durable Object is unique, so "pump is set" means the run is alive right here.
   let pump = null;            // { epoch, message, clientMessageId, requestFingerprint, reader, stopped }
-  let epoch = null, seq = 0, frames = [], finished = null;
+  let epoch = null, seq = 0, frames = [], replayBytes = 0, replayFloor = 0, finished = null;
   const subscribers = new Set();
   let heartbeat = null;
 
@@ -119,8 +120,21 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
   const publish = (event, data) => {
     seq += 1;
     const text = formatSseFrame(event, { ...data, seq, epoch }, seq);
-    frames.push({ seq, text });
-    if (frames.length > rules.maxFrames) frames.splice(0, frames.length - rules.maxFrames);
+    const bytes = encoder.encode(text).byteLength;
+    // Oversized events are still delivered live, but never retained in the replay buffer.
+    // Advancing the floor makes a reconnecting client receive an explicit truncation response.
+    if (bytes > rules.maxReplayBytes) {
+      replayFloor = Math.max(replayFloor, seq);
+    } else {
+      frames.push({ seq, text, bytes });
+      replayBytes += bytes;
+      while (frames.length > rules.maxFrames || replayBytes > rules.maxReplayBytes) {
+        const removed = frames.shift();
+        if (!removed) break;
+        replayBytes -= removed.bytes;
+        replayFloor = Math.max(replayFloor, removed.seq);
+      }
+    }
     for (const subscriber of [...subscribers]) send(subscriber, text);
   };
 
@@ -190,7 +204,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     }
     if (epoch !== runEpoch) {
       // A new epoch restarts numbering; subscribers that were waiting hear the reset first.
-      epoch = runEpoch; seq = 0; frames = []; finished = null;
+      epoch = runEpoch; seq = 0; frames = []; replayBytes = 0; replayFloor = 0; finished = null;
       for (const subscriber of [...subscribers]) send(subscriber, formatSseFrame('live_reset', { epoch }));
     }
     pump = { epoch: runEpoch, message: record.message, clientMessageId: record.clientMessageId ?? null, requestFingerprint: record.requestFingerprint ?? null, reader: response.body.getReader(), stopped: false };
@@ -203,7 +217,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     const prefix = [];
     if (knownEpoch !== epoch || start > seq) { prefix.push(formatSseFrame('live_reset', { epoch })); start = 0; }
     const first = frames[0]?.seq ?? seq + 1;
-    if (start + 1 < first) return json(410, { ok: false, error: 'LIVE_RUN_TRUNCATED' });
+    if (start < replayFloor || start + 1 < first) return json(410, { ok: false, error: 'LIVE_RUN_TRUNCATED', replayFloor });
     const replay = frames.filter(frame => frame.seq > start).map(frame => frame.text);
     let self;
     const stream = new ReadableStream({
@@ -303,9 +317,9 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       const finishedAt = record.finishedAt ?? 0;
       if (now() - finishedAt >= rules.retainMs) {
         await storage.delete(LIVE_RUN_RECORD_KEY);
-        if (!pump) { frames = []; finished = null; epoch = null; seq = 0; }
+        if (!pump) { frames = []; replayBytes = 0; replayFloor = 0; finished = null; epoch = null; seq = 0; }
       } else await setAlarm(finishedAt + rules.retainMs);
     },
-    state() { return { live: Boolean(pump), epoch, seq, frames: frames.length, subscribers: subscribers.size, finished }; }
+    state() { return { live: Boolean(pump), epoch, seq, frames: frames.length, replayBytes, replayFloor, subscribers: subscribers.size, finished }; }
   };
 }

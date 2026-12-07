@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { createChatLiveRunHost, formatSseFrame, parseSseFrame, LIVE_RUN_RECORD_KEY } from '../src/core/chat-live-run.mjs';
+import { createChatLiveRunHost, formatSseFrame, parseSseFrame, LIVE_RUN_RECORD_KEY, LIVE_RUN_RULES } from '../src/core/chat-live-run.mjs';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const settle = async (n = 6) => { for (let i = 0; i < n; i++) await tick(); };
@@ -101,6 +101,43 @@ test('the run belongs to the host: a subscriber that disconnects only stops list
   assert.equal(record.status, 'completed');
   assert.equal(record.headers, undefined, 'the project key is forgotten when the run finishes');
   assert.equal(record.body, undefined);
+});
+
+
+test('replay retention is bounded by bytes and reports gaps without hiding later contiguous events', async () => {
+  const run = fakeRun();
+  const { host } = harness({ runs: [run] });
+  // Keep the replay budget deliberately small to exercise byte eviction deterministically.
+  const bounded = createChatLiveRunHost({
+    storage: memoryStorage(),
+    runChat: async () => run.response(),
+    setAlarm: () => {},
+    waitUntil: () => {},
+    now: () => 1_000,
+    randomId: () => 'epoch-bounded',
+    rules: { ...LIVE_RUN_RULES, maxFrames: 20, maxReplayBytes: 220 }
+  });
+  const active = await bounded.start({
+    url: 'https://nyaninja.test/api/chat', headers: {},
+    body: body('Bounded replay', { clientMessageId: 'bounded-message-01' })
+  });
+  await active.body.cancel();
+  run.emit('status', { label: 'first-' + 'a'.repeat(70) });
+  run.emit('status', { label: 'second-' + 'b'.repeat(70) });
+  await settle();
+  const state = bounded.state();
+  assert.ok(state.replayBytes <= 220, 'retained replay bytes never exceed the configured budget');
+  assert.ok(state.replayFloor >= 1, 'evicted sequence numbers advance the replay floor');
+  const stale = await bounded.subscribe({ after: 0, epoch: 'epoch-bounded' });
+  assert.equal(stale.status, 410, 'a cursor before the retained floor is explicitly rejected');
+  assert.equal((await stale.json()).error, 'LIVE_RUN_TRUNCATED');
+
+  // A new event after the floor remains replayable from the exact floor cursor.
+  run.emit('status', { label: 'tail' });
+  await settle();
+  const caughtUp = reader(await bounded.subscribe({ after: bounded.state().replayFloor, epoch: 'epoch-bounded' }));
+  await settle();
+  assert.deepEqual(caughtUp.frames.map(frame => frame.data.label), ['tail']);
 });
 
 test('a late subscriber of a finished run gets the replay and the end marker', async () => {
