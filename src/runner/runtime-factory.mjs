@@ -24,7 +24,10 @@ export async function createProjectNyaNinjaRuntime({
   const agentCheckpointStore = checkpointCoordinatorReady
     ? createRemoteDurableObjectAgentCheckpointStore({ coordinator })
     : null;
-  const missionTaskStore = ['getMissionTaskStates', 'claimMissionTask', 'settleMissionTask'].every(method => typeof coordinator?.[method] === 'function')
+  const missionTaskCoordinatorReady = [
+    'getMissionTaskStates', 'claimMissionTask', 'settleMissionTask', 'renewMissionTaskLease'
+  ].every(method => typeof coordinator?.[method] === 'function');
+  const missionTaskStore = missionTaskCoordinatorReady
     ? createRemoteDurableObjectMissionTaskStore({ coordinator })
     : null;
   const journal = new RunJournal({
