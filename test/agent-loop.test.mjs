@@ -705,7 +705,7 @@ test('agent exposes the committed Mission DAG only with trusted executor and ind
  assert.ok(guidance);
  assert.match(guidance.content,/"projectId":"project-1"/);
  assert.match(guidance.content,/"missionId":"mission-1"/);
- assert.match(guidance.content,/"capabilityId":"workspace.edit"/);
+ assert.match(guidance.content,/"id":"workspace.edit"/);
  assert.match(guidance.content,/independentVerifier/);
  assert.match(guidance.content,/mission_commit_plan/);
  assert.match(guidance.content,/mission_execute_committed/);
