@@ -1,3 +1,6 @@
+import { createWebScaffoldTool } from './web-studio-integration.mjs';
+import { webProductionGuidance } from '../core/web-production-guidance.mjs';
+import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
@@ -288,6 +291,14 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
       params: { source: ${JSON.stringify(probe)} },
       sessionId: 'active'
     });
+    await browser.cdp({ method: 'Page.addScriptToEvaluateOnNewDocument', params: { source: ${JSON.stringify(WEB_PERF_PROBE)} }, sessionId: 'active' });
+    const designAudit = async () => {
+      try {
+        const evaluated = await browser.cdp({ method: 'Runtime.evaluate', params: { expression: ${JSON.stringify(WEB_DESIGN_AUDIT_EXPRESSION)}, returnByValue: true }, sessionId: 'active' });
+        const raw = evaluated?.result?.result?.value ?? evaluated?.result?.value ?? null;
+        return typeof raw === 'string' ? JSON.parse(raw) : null;
+      } catch { return null; }
+    };
     await browser.cdp({ method: 'Page.navigate', params: { url: ${JSON.stringify(target)} }, sessionId: 'active', timeoutMs: 30_000 });
     await new Promise(resolve => setTimeout(resolve, 1400));
     const inspect = async () => {
@@ -333,7 +344,10 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
         });
         await new Promise(resolve => setTimeout(resolve, 120));
         const sample = await inspect();
+        // Design checks at the two reference sizes only: phone and desktop.
+        const design = profile.name === 'mobile' || profile.name === 'desktop' ? await designAudit() : null;
         viewportAudits.push({
+          ...(design ? { design } : {}),
           profile: profile.name, width: profile.width, height: profile.height,
           breakpoint: profile.breakpoint ?? null, edge: profile.edge ?? null,
           horizontalOverflow: sample?.viewport?.horizontalOverflow ?? null,
@@ -406,6 +420,15 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
       descriptionMetaPresent: inspection.semantics.descriptionMetaPresent === true
     } : null,
     viewportAudits: Array.isArray(inspection.viewportAudits) ? inspection.viewportAudits.slice(0, 9) : [],
+    // Things premium products never get wrong, measured in the built page: contrast, touch size, type, overflow, CLS/LCP, placeholders.
+    designAudit: (() => {
+      const audits = (Array.isArray(inspection.viewportAudits) ? inspection.viewportAudits : []).filter(item => item?.design && typeof item.design === 'object').map(item => ({ profile: item.profile, design: item.design }));
+      if (!audits.length) return { status: 'not_run', issues: [], fixes: [] };
+      const findings = webDesignFindings(audits);
+      return { status: findings.ok ? 'passed' : 'issues_found', summary: findings.summary, issues: findings.issues.slice(0, 12), fixes: findings.fixes.slice(0, 10),
+        metrics: audits.map(({ profile, design }) => ({ profile, contrastChecked: design.contrast?.checked ?? 0, contrastFailures: design.contrast?.failures ?? 0, smallTouchTargets: design.touch?.small ?? 0,
+          minFontPx: design.type?.minFontPx ?? null, bodyFontPx: design.type?.bodyFontPx ?? null, fontFamilies: design.type?.families ?? [], fontSizes: design.type?.sizeCount ?? 0, lcpMs: design.perf?.lcpMs ?? null, cls: design.perf?.cls ?? null })) };
+    })(),
     responsiveProbe: inspection.responsiveProbe && typeof inspection.responsiveProbe === 'object' ? {
       source: inspection.responsiveProbe.source === 'rendered-stylesheet-media-queries' ? inspection.responsiveProbe.source : 'unknown',
       discoveredBreakpoints: Array.isArray(inspection.responsiveProbe.discoveredBreakpoints) ? inspection.responsiveProbe.discoveredBreakpoints.filter(Number.isSafeInteger).slice(0, 40) : [],
@@ -911,7 +934,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
-  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken', slot_asset_plan: 'Planerar slotgrafiken',
+  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
@@ -1038,7 +1061,7 @@ export function summarizeProjectOutcome(receipts, goal = '') {
   }
   const changedAfterBuild = rows.slice(buildIndex + 1).some(receipt => {
     if (receipt?.status !== 'ok') return false;
-    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','workspace_edit_file','game_install_runtime_kit','game_install_moments','slot_design_math'].includes(receipt.name)) {
+    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','workspace_edit_file','game_install_runtime_kit','game_install_moments','slot_design_math','web_scaffold_app'].includes(receipt.name)) {
       return true;
     }
     if (receipt.name === 'terminal_exec') {
@@ -3232,6 +3255,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
     registry.register(createGameMomentsTool({ projectCoordinator, emit }));
     registry.register(createSlotDesignMathTool({ projectCoordinator, emit }));
+    registry.register(createWebScaffoldTool({ projectCoordinator, emit }));
     registry.register({
       name: 'game_validate_assets',
       description: 'Validate assets/asset-manifest.json against exact text-workspace files. Checks stable IDs, public paths, SHA-256 hashes, SVG dimensions, a restricted safe SVG subset, sprite-sheet frame layouts and animation frame references. This validates manifest-backed SVG/text assets only; use game_asset_list for the separate private-R2 binary inventory and project_build assetAudit for packaged/browser delivery evidence. It does not judge artistic quality or gameplay, and does not claim that binary formats are validated by this manifest tool.',
@@ -4061,6 +4085,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'For game creation requests, call game_inspect_project before changing files whenever a persistent project workspace is available. Use its bounded source map to identify the actual engine/framework, entry points, scripts, existing gameplay systems and assets; then read the exact relevant files before editing. Use workspace_search to find related symbols, callers, event handlers and tests, then read those exact files before deciding the edit. Treat its signals as source evidence, not proof that mechanics work. Do not replace an existing project with a generic template or silently switch engines. Infer the intended genre, camera, core loop, combat, progression, atmosphere and visual direction from the request and your general knowledge. Named games are high-level creative references, not permission to copy protected characters, maps, names, art, music, story text or assets. Produce an original game with the requested broad feel.',
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
       gameProductionGuidance(),
+      webProductionGuidance(),
       'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
       'Create files incrementally so completed work is durable even if a later model call or network request fails. Prefer a small cohesive implementation over scaffolding many empty files. Inspect existing files first and preserve unrelated user work. The live preview serves index.html plus text-based local project files through relative paths; prefer local CSS and JavaScript modules or a self-contained Canvas implementation. Do not depend on external CDNs or network APIs because preview network access is deliberately disabled.',
       'Dependency installation: normal project-declared npm dependencies may be installed automatically by project_build inside the isolated Linux computer. This is a bounded project-local action, not a global/system install; never expose secrets to package scripts. Do not ask the owner for routine dependency installation approval. Ask before global/system changes or external account/security actions.',

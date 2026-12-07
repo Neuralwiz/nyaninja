@@ -11,7 +11,7 @@ import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../c
 import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_VERSION, GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { tuneSlotSpec, verifySlotSpec } from '../core/game-slot-math.mjs';
 
-const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'workspace_edit_file', 'game_install_runtime_kit', 'game_install_moments', 'slot_design_math']);
+const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'workspace_edit_file', 'game_install_runtime_kit', 'game_install_moments', 'slot_design_math', 'web_scaffold_app']);
 const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
 const mutated = receipt => {
   if (!isOkTool(receipt)) return false;

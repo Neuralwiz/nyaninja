@@ -33,6 +33,9 @@ on:
       - 'scripts/run-moments-proof.mjs'
       - 'scripts/run-studio-build-board-smoke.mjs'
       - 'scripts/run-slot-rounds-proof.mjs'
+      - 'scripts/run-web-design-proof.mjs'
+      - 'src/core/web-design-system.mjs'
+      - 'src/core/web-design-audit.mjs'
       - 'src/core/game-slot-engine.mjs'
       - 'src/core/game-slot-math.mjs'
       - 'fixtures/nyaslot/**'
@@ -87,6 +90,8 @@ jobs:
         run: npm run game:moments-proof
       - name: Prove NyaSlot rounds (real spins, replay against the spec, cheating games refuted)
         run: npm run slot:rounds-proof
+      - name: Prove NyaUI web apps (every direction built with Vite and design-audited, bad page refuted)
+        run: npm run web:design-proof
       - name: Reproduce browser exploit, verify candidate repair and ratchet
         run: npm run game:browser-proof
       - name: Upload browser proof, screenshots and receipts

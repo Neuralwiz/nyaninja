@@ -586,7 +586,7 @@ function openLedgerFrame(src,alt){
  * state comes from a streamed event; nothing is inferred, timed or estimated.
  */
 const BOARD_STAGES=[["style","Stil"],["art","Grafik"],["math","Matematik"],["code","Kod"],["build","Bygge"],["test","Speltest"],["saved","Sparat"]];
-const BOARD_TOOL_STAGE={game_generate_asset_set:"art",game_generate_asset:"art",game_edit_asset:"art",slot_design_math:"math",project_build:"build",game_install_runtime_kit:"code",game_install_moments:"code",workspace_write_file:"code",workspace_edit_file:"code",workspace_append_file:"code"};
+const BOARD_TOOL_STAGE={web_scaffold_app:"style",game_generate_asset_set:"art",game_generate_asset:"art",game_edit_asset:"art",slot_design_math:"math",project_build:"build",game_install_runtime_kit:"code",game_install_moments:"code",workspace_write_file:"code",workspace_edit_file:"code",workspace_append_file:"code"};
 const buildBoard=(()=>{
  let turn=null,el=null,stages={},assets=new Map(),files=new Set(),seenMath=false;
  const ensure=()=>{
