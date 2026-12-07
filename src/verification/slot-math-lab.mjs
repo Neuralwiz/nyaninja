@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * Slot Math Lab — adapter contract and deterministic observation analysis.
  *
@@ -15,6 +16,7 @@ const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const integer = value => Number.isSafeInteger(value);
+const sha256 = value => createHash('sha256').update(value, 'utf8').digest('hex');
 
 function requireString(value, code) {
   if (!nonEmpty(value)) fail(code);
@@ -91,18 +93,24 @@ export function createSlotSimulationPlan({ adapter, mode, seeds, roundsPerSeed, 
     fail('SLOT_MATH_ROUND_BUDGET_INVALID');
   }
   if (sourceDigest !== descriptor.source.digest) fail('SLOT_MATH_SOURCE_DIGEST_MISMATCH');
-  return Object.freeze({
+  const semantic = {
     schema: 'nyaninja/slot-simulation-plan/v1',
-    adapter: Object.freeze({ id: descriptor.id, version: descriptor.version }),
+    adapter: { id: descriptor.id, version: descriptor.version },
     source: descriptor.source,
     mode,
-    seeds: Object.freeze([...seeds]),
+    seeds: [...seeds],
     roundsPerSeed,
     totalRoundBudget: seeds.length * roundsPerSeed,
     deterministic: true,
     network: 'disabled',
     sourceSnapshot: 'read_only',
     execution: 'sandbox_required'
+  };
+  return Object.freeze({
+    ...semantic,
+    adapter: Object.freeze(semantic.adapter),
+    seeds: Object.freeze(semantic.seeds),
+    planDigest: sha256(JSON.stringify(semantic))
   });
 }
 
@@ -133,7 +141,20 @@ export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
       !integer(plan.roundsPerSeed) || plan.roundsPerSeed < 1 ||
       plan.totalRoundBudget !== plan.seeds.length * plan.roundsPerSeed ||
       plan.deterministic !== true || plan.network !== 'disabled' ||
-      plan.sourceSnapshot !== 'read_only' || plan.execution !== 'sandbox_required') {
+      plan.sourceSnapshot !== 'read_only' || plan.execution !== 'sandbox_required' ||
+      plan.planDigest !== sha256(JSON.stringify({
+        schema: plan.schema,
+        adapter: plan.adapter,
+        source: plan.source,
+        mode: plan.mode,
+        seeds: plan.seeds,
+        roundsPerSeed: plan.roundsPerSeed,
+        totalRoundBudget: plan.totalRoundBudget,
+        deterministic: plan.deterministic,
+        network: plan.network,
+        sourceSnapshot: plan.sourceSnapshot,
+        execution: plan.execution
+      }))) {
     fail('SLOT_MATH_PLAN_INVALID');
   }
   if (!Array.isArray(rounds) || !rounds.length) fail('SLOT_MATH_ROUNDS_REQUIRED');
@@ -188,6 +209,13 @@ export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
     certification: 'none',
     adapter: Object.freeze({ id: descriptor.id, version: descriptor.version, architecture: descriptor.architecture }),
     source: descriptor.source,
+    plan: Object.freeze({
+      digest: plan.planDigest,
+      mode: plan.mode,
+      seedCount: plan.seeds.length,
+      roundsPerSeed: plan.roundsPerSeed,
+      totalRoundBudget: plan.totalRoundBudget
+    }),
     mode: plan.mode,
     sampleCount: rounds.length,
     totalWagerMinor,
