@@ -632,8 +632,8 @@ function compactEvidence(evidence) {
 export function compactLedger(ledger) {
   if (!ledger?.claims) return null;
   return { schema: ledger.schema, artifactDigest: ledger.artifactDigest, verdict: ledger.verdict, summary: ledger.summary, contractPresent: ledger.contractPresent,
-    projectPlanStatus: ledger.projectPlanStatus ?? 'not_provided', projectPlanDigest: ledger.projectPlanDigest ?? null,
-    claims: ledger.claims.map(row => ({ id: row.id, label: row.label, status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
+    projectPlanStatus: ledger.projectPlanStatus ?? 'not_provided', projectPlanDigest: ledger.projectPlanDigest ?? null, projectClaimCount: ledger.projectClaimCount ?? 0,
+    claims: ledger.claims.map(row => ({ id: row.id, label: row.label, ...(row.source ? { source: row.source } : {}), ...(row.intent ? { intent: row.intent } : {}), status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
       evidence: compactEvidence(row.evidence),
       frames: (row.frames ?? []).map(frame => frame.label) })) };
 }
@@ -655,7 +655,7 @@ const NEGATION = /\b(inte|ej|saknas|saknar|misslyck\w*|kunde inte|återstår|obe
 /** Sentences that present an unproven ledger feature as working. */
 export function unprovenClaimsInAnswer(answer, ledger) {
   if (typeof answer !== 'string' || !ledger?.claims?.length) return [];
-  const open = ledger.claims.filter(row => row.status !== 'proven' && CLAIM_WORDS[row.id]);
+  const open = ledger.claims.filter(row => row.status !== 'proven' && (CLAIM_WORDS[row.id] || (row.source === 'project_intent' && typeof row.intent === 'string' && row.intent.length >= 8)));
   const provenIds = new Set(ledger.claims.filter(row => row.status === 'proven').map(row => row.id));
   if (!open.length) return [];
   const sentences = answer.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
@@ -663,7 +663,8 @@ export function unprovenClaimsInAnswer(answer, ledger) {
   for (const sentence of sentences) {
     if (NEGATION.test(sentence)) continue;
     for (const row of open) {
-      if (!CLAIM_WORDS[row.id].test(sentence)) continue;
+      const matchesIntent = row.source === 'project_intent' && typeof row.intent === 'string' && sentence.toLocaleLowerCase().includes(row.intent.toLocaleLowerCase());
+      if (!matchesIntent && !(CLAIM_WORDS[row.id]?.test(sentence))) continue;
       // A word shared with a proven claim (e.g. "loot") is fine when the sentence is about that proven claim.
       const sharedProven = [...provenIds].some(id => CLAIM_WORDS[id]?.test(sentence));
       if (sharedProven && ['loot_drop', 'loot_pickup'].includes(row.id)) continue;
