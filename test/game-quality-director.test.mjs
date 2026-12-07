@@ -101,7 +101,7 @@ test('director persists each selected decision through the existing mission jour
   assert.equal(result.journal, 'persisted');
   assert.equal(persisted.length, 1);
   assert.equal(persisted[0].selected.id, 'fix.enemy-contrast');
-  assert.deepEqual(events, [{ type: 'game.quality_decision_recorded', status: 'action_selected', selected: 'fix.enemy-contrast' }]);
+  assert.deepEqual(events, [], 'the Worker persistence callback owns the single durable activity event');
 });
 
 test('director reports journal unavailability instead of claiming a durable decision', async () => {
