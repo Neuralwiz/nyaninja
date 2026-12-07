@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { buildPlaytestScenarioCode, buildPlaytestFrameFetchCode, runArtifactPlaytest, PLAYTEST_KEYS, ASSET_SCENARIO } from '../src/adapters/game/artifact-playtest.mjs';
 import { PLAYTEST_SCENARIOS, SCENARIO_ORDER, extractGameClaims } from '../src/core/game-claim-ledger.mjs';
+import { validateGameRequirementContract } from '../src/core/game-requirement-contract.mjs';
 
 const digest = createHash('sha256').update('artifact').digest('hex');
 const URL_ = 'https://nyaninja.example/v1/projects/p/artifacts/x/y/dist/index.html';
@@ -125,6 +126,57 @@ test('project-defined claims can introduce a new bounded scenario and generic st
   assert.match(calls[1], /scenario: "door-check"/);
   assert.equal(result.ledger.claims.find(row => row.id === 'project:door-opens').status, 'proven');
   assert.equal(result.ledger.projectClaimCount, 1);
+});
+
+test('registered owner requirements must each be covered by an exact-artifact project probe', async () => {
+  const ownerGoal = 'Create a puzzle game. The player can open the ancient door and collect a relic.';
+  const requirementContract = validateGameRequirementContract({ objectives: [
+    { id: 'door-open', sourceText: 'open the ancient door', outcome: 'The ancient door opens', importance: 0.9 },
+    { id: 'relic-collect', sourceText: 'collect a relic', outcome: 'The relic enters inventory', importance: 0.8 }
+  ] }, ownerGoal);
+  let calls = 0;
+  const executeBrowser = async code => {
+    calls++;
+    if (calls === 1) return { status: 'completed', result: {
+      type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      testPlan: {
+        scenarios: { 'door-check': [{ op: 'key', key: 'KeyE', ms: 120 }] },
+        claims: [{ id: 'door-open', label: 'The ancient door opens', intent: 'open the ancient door',
+          scenario: 'door-check', assertion: { op: 'equals', path: 'world.door.state', value: 'open' } }]
+      },
+      snaps: [{ label: 'loaded', state: { scene: 'playing' } }], shots: [], page: { pageErrors: [] }
+    } };
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'door-check', contract: true,
+      snaps: [{ label: 'before', state: { world: { door: { state: 'closed' } } } },
+        { label: 'after', state: { world: { door: { state: 'open' } } } }],
+      shots: [], page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest,
+    claims: [], ownerGoal, requirementContract });
+  assert.equal(calls, 2);
+  assert.equal(result.ledger.requirementCoverage.total, 2);
+  assert.equal(result.ledger.requirementCoverage.covered, 1);
+  assert.equal(result.ledger.requirementCoverage.missing, 1);
+  assert.equal(result.ledger.requirementCoverage.status, 'gaps');
+  assert.equal(result.ledger.claims.find(row => row.id === 'project:door-open').status, 'proven');
+  const missing = result.ledger.claims.find(row => row.id === 'project:relic-collect');
+  assert.equal(missing.status, 'not_run');
+  assert.equal(missing.reason, 'PROJECT_REQUIREMENT_NOT_COVERED');
+});
+
+test('registered requirements remain visible as not-run when the project provides no test plan', async () => {
+  const ownerGoal = 'Create a puzzle game. Open the ancient door.';
+  const requirementContract = validateGameRequirementContract({ objectives: [
+    { id: 'door-open', sourceText: 'Open the ancient door', outcome: 'The door opens', importance: 1 }
+  ] }, ownerGoal);
+  const executeBrowser = async () => ({ status: 'completed', result: {
+    type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+    snaps: [{ label: 'loaded', state: { scene: 'playing' } }], shots: [], page: { pageErrors: [] }
+  } });
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest,
+    claims: [], ownerGoal, requirementContract });
+  assert.equal(result.ledger.requirementCoverage.status, 'gaps');
+  assert.equal(result.ledger.claims.find(row => row.id === 'project:door-open').status, 'not_run');
 });
 
 test('project claims outside the owner request are rejected, not silently trusted', async () => {
