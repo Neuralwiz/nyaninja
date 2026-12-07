@@ -544,3 +544,50 @@ test('repair agent executes one allowlisted holdout diagnostic and binds its res
     assert.equal(result.capsule.promotion.status, 'not_run');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+
+test('RepairAgent receives Math Lab hypotheses and hash-bound graph before proposing targeted edits', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-math-evidence-repair-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const source = 'export const speed = 1;\n';
+    await writeFile(join(root, 'src/game.mjs'), source);
+    const evaluatorSha = sha('math-evaluator');
+    const sourceDigest = sha('math-source');
+    const planDigest = sha('math-plan');
+    const artifactDigest = sha('math-artifact');
+    const commit = 'a'.repeat(40);
+    let received;
+    const result = await runRepairAgent({
+      goal: 'Repair the observed game-state progression defect',
+      projectRoot: root, inspectPaths: ['src/game.mjs'], writablePaths: ['src'],
+      sourceCommitSha: commit, workspaceRevision: 12,
+      repairContext: {
+        sourceDigest, evaluatorDigest: evaluatorSha, planDigest, artifactDigest,
+        sourceCommitSha: commit, workspaceRevision: 12,
+        observations: [{
+          source: 'math_lab', kind: 'game_analysis_finding', status: 'failed',
+          code: 'game_state_stall', summary: 'The game state did not progress after a valid action.',
+          artifactDigest, sourceDigest, evaluatorDigest: evaluatorSha, planDigest,
+          sourceCommitSha: commit, workspaceRevision: 12
+        }]
+      },
+      evaluator: { id: 'math-evaluator', sha256: evaluatorSha },
+      model: { propose: async input => {
+        received = input;
+        return { candidates: [{ id: 'targeted-fix', hypothesis: 'Restore the state transition after the accepted action', edits: [{
+          path: 'src/game.mjs', expectedSha256: input.files[0].sha256,
+          find: 'speed = 1', replace: 'speed = 2'
+        }]}] };
+      }},
+      executor: { evaluate: async ({ evaluator }) => ({
+        status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluator.sha256
+      }) }
+    });
+    assert.equal(result.status, 'candidate_selected_pending_review');
+    assert.equal(received.constraints.repairEvidenceGraph.counts.current, 1);
+    assert.ok(received.constraints.failureIntelligence.hypotheses.length > 0);
+    assert.equal(received.constraints.repairEvidenceRules.staleEvidence.includes('never'), true);
+    assert.equal(result.capsule.environment.failureIntelligence.hypotheses.length, 0);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
