@@ -148,6 +148,8 @@ test('gameplay contracts are derived from the inspected project instead of fixed
     'Design verification from the actual game contract',
     'source-owned state',
     'derive the probe sequence from the project’s actual controls',
+    'project-owned testPlan',
+    'records its digest against the exact artifact',
     'Use the project’s existing engine, simulation and test harness',
     'do not force a new runtime',
     'Derive the probe contract from the requested mechanics',
