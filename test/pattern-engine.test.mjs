@@ -180,6 +180,66 @@ test('repair candidate results become source-bound observations, never automatic
 });
 
 
+test('Repair Agent crystallizes a reusable strategy only after a fresh isolated holdout passes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-pattern-holdout-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    await writeFile(join(root, 'src/value.mjs'), 'export const value = 1;\\n');
+    const evaluatorSha = createHash('sha256').update('frozen-evaluator').digest('hex');
+    const holdoutVerifierSha = createHash('sha256').update('fresh-holdout-verifier').digest('hex');
+    const engine = createPatternEngine({ journal: journal('repair-holdout-crystallization') });
+    const result = await runRepairAgent({
+      goal: 'Change a value safely', projectRoot: root, inspectPaths: ['src/value.mjs'],
+      writablePaths: ['src'], evaluator: { id: 'frozen', sha256: evaluatorSha },
+      sourceCommitSha: 'a'.repeat(40), workspaceRevision: 7,
+      repairContext: { requireFreshHoldout: true, seedLedger: ['prior-seed'] },
+      holdoutVerifier: {
+        id: 'fresh-holdout', sha256: holdoutVerifierSha,
+        evaluate: async ({ baseline, candidate, evaluator, sourceCommitSha, workspaceRevision }) => {
+          const holdoutSeeds = ['fresh-seed-01'];
+          return {
+            schema: 'nyaninja/fresh-holdout-receipt/v1',
+            status: 'completed', executed: true, passed: true,
+            baselineExecuted: true, candidateExecuted: true, candidatePassed: true,
+            regressions: 0, evaluatorSha256: evaluator.sha256,
+            sourceCommitSha, workspaceRevision,
+            baselineDigest: baseline.digest, candidateDigest: candidate.digest,
+            holdoutSeeds,
+            holdoutSeedDigest: createHash('sha256').update(JSON.stringify([...holdoutSeeds].sort())).digest('hex'),
+            planDigest: 'b'.repeat(64), observationDigest: 'c'.repeat(64),
+            isolation: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true, credentialsWithheld: true }
+          };
+        }
+      },
+      model: { propose: async ({ files }) => ({ candidates: [{
+        id: 'repair-with-holdout', hypothesis: 'Change the value while preserving the frozen evaluator contract',
+        edits: [{ path: 'src/value.mjs', expectedSha256: files[0].sha256, find: 'value = 1', replace: 'value = 2' }]
+      }] }) },
+      executor: { evaluate: async ({ evaluator }) => ({
+        status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluator.sha256,
+        artifactDigest: 'd'.repeat(64), logsDigest: 'e'.repeat(64)
+      }) },
+      patternEngine: engine
+    });
+
+    assert.equal(result.status, 'candidate_selected_pending_review');
+    assert.equal(result.patternLearning.crystallizationStatus, 'supported');
+    assert.equal(result.patternLearning.supportedPatternIds.length, 1);
+    const patterns = await engine.retrieve({ query: 'change value frozen evaluator', domain: 'source-repair' });
+    assert.equal(patterns.length, 1);
+    assert.equal(patterns[0].maturity, 'supported');
+    assert.equal(patterns[0].sourceObservationIds.length, 1);
+    const outcome = engine.listOutcomes(patterns[0].patternId)[0];
+    assert.equal(outcome.verificationStatus, 'passed');
+    assert.equal(outcome.independentVerifier, false, 'supported is not mislabeled as independently proven');
+    assert.deepEqual(outcome.evidenceRefs.length, 4);
+    assert.equal(await engine.listObservations().length, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+
 test('NyaNinja runtime wires Operator, Pattern Engine and SubNinja to one journal', async () => {
   const runtime = createNyaNinjaRuntime({ runId: 'one-operator-runtime' });
   await runtime.patternEngine.recordObservation({

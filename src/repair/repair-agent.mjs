@@ -756,12 +756,20 @@ export async function runRepairAgent({
       rollback: { status: 'not_run' },
       verificationLearning: { status: 'not_run' }
     });
-    let patternLearning = { status: 'not_connected', observationIds: [] };
+    let patternLearning = {
+      status: 'not_connected', observationIds: [], supportedPatternIds: [],
+      crystallizationStatus: 'not_run', failures: []
+    };
     if (patternEngine != null) {
       if (typeof patternEngine.recordObservation !== 'function') {
-        patternLearning = { status: 'unavailable', observationIds: [], reason: 'PATTERN_ENGINE_ADAPTER_INVALID' };
+        patternLearning = {
+          status: 'unavailable', observationIds: [], supportedPatternIds: [],
+          crystallizationStatus: 'unavailable', failures: ['PATTERN_ENGINE_ADAPTER_INVALID']
+        };
       } else {
         const observationIds = [];
+        const observationByCandidate = new Map();
+        const supportedPatternIds = [];
         const failures = [];
         for (const candidate of results) {
           try {
@@ -776,7 +784,7 @@ export async function runRepairAgent({
                 digest: capsule.baseline?.sourceSha256 ?? null
               },
               payload: {
-                candidateId: candidate.id,
+                projectId, missionId, candidateId: candidate.id,
                 eligible: candidate.eligible === true,
                 reason: candidate.reason ?? null,
                 evaluation: candidate.evaluation ?? { status: 'not_run' },
@@ -784,13 +792,95 @@ export async function runRepairAgent({
               }
             });
             observationIds.push(observation.id);
+            observationByCandidate.set(candidate.id, observation);
           } catch (error) {
             failures.push(String(error?.code ?? error?.name ?? 'PATTERN_OBSERVATION_FAILED').slice(0, 120));
+          }
+        }
+
+        // A tested candidate is not a reusable strategy by itself. Crystallize only
+        // the selected candidate after a fresh, isolated holdout has passed.
+        let crystallizationStatus = 'not_eligible';
+        const selectedHoldout = selected?.evaluation?.freshHoldout;
+        const canCrystallize = selected &&
+          selected.evaluation?.status === 'completed' &&
+          selected.evaluation?.exitCode === 0 &&
+          selected.evaluation?.testsPassed === true &&
+          selected.evaluation?.evaluatorTrusted === true &&
+          selected.eligible === true &&
+          selectedHoldout?.status === 'completed' &&
+          selectedHoldout?.passed === true &&
+          typeof selectedHoldout.planDigest === 'string' &&
+          typeof selectedHoldout.observationDigest === 'string';
+        if (canCrystallize) {
+          if (typeof patternEngine.createPattern !== 'function' ||
+              typeof patternEngine.recordOutcome !== 'function') {
+            crystallizationStatus = 'unavailable';
+          } else {
+            const observation = observationByCandidate.get(selected.id);
+            if (!observation) {
+              crystallizationStatus = 'unknown';
+              failures.push('PATTERN_SELECTED_OBSERVATION_MISSING');
+            } else {
+              try {
+                const candidateDigest = sha256(JSON.stringify(
+                  selected.files.map(({ path, sha256: fileDigest }) => ({ path, sha256: fileDigest }))
+                ));
+                const pattern = await patternEngine.createPattern({
+                  title: ('Verified repair: ' + selected.id).slice(0, 180),
+                  purpose: 'A source-repair hypothesis that passed the pinned evaluator and a fresh isolated holdout for one exact baseline',
+                  mechanism: String(selected.hypothesis || 'Selected source-repair candidate').slice(0, 2400),
+                  invariants: [
+                    'Baseline digest: ' + baselineDigest,
+                    'Evaluator digest: ' + evaluator.sha256,
+                    'Fresh holdout verifier digest: ' + holdoutVerifier.sha256
+                  ],
+                  preconditions: [
+                    'Source baseline matches ' + baselineDigest,
+                    'Pinned evaluator matches ' + evaluator.sha256
+                  ],
+                  targetEngine: 'repair',
+                  applicability: ['source-repair'],
+                  falsificationTest: 'Replay the candidate against the same pinned evaluator and a new isolated holdout; reject on any regression or digest mismatch',
+                  blastRadius: 'The exact source snapshot and candidate workspace only',
+                  tradeoffs: ['Evidence is scoped to this baseline and evaluator; it is not proof for other repositories or environments'],
+                  sourceObservationIds: [observation.id]
+                });
+                await patternEngine.recordOutcome({
+                  patternId: pattern.patternId,
+                  outcome: 'supported',
+                  evidenceRefs: [
+                    'change-capsule:' + capsule.capsuleSha256,
+                    'candidate-patch:' + selected.patchSha256,
+                    'holdout-plan:' + selectedHoldout.planDigest,
+                    'holdout-observation:' + selectedHoldout.observationDigest
+                  ],
+                  scope: 'source-repair',
+                  verificationStatus: 'passed',
+                  baselineDigest,
+                  candidateDigest,
+                  metricSummary: {
+                    evaluatorSha256: evaluator.sha256,
+                    holdoutVerifierSha256: holdoutVerifier.sha256,
+                    holdoutSeedDigest: selectedHoldout.holdoutSeedDigest ?? null,
+                    regressions: selectedHoldout.regressions
+                  },
+                  conclusion: 'Selected candidate passed the pinned evaluator and a fresh isolated holdout; support is limited to the recorded baseline and verifier'
+                });
+                supportedPatternIds.push(pattern.patternId);
+                crystallizationStatus = 'supported';
+              } catch (error) {
+                crystallizationStatus = 'unknown';
+                failures.push(String(error?.code ?? error?.message ?? error?.name ?? 'PATTERN_OUTCOME_RECORD_FAILED').slice(0, 120));
+              }
+            }
           }
         }
         patternLearning = {
           status: failures.length ? (observationIds.length ? 'partial' : 'unknown') : 'recorded',
           observationIds,
+          supportedPatternIds,
+          crystallizationStatus,
           failures
         };
       }
