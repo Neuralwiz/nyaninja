@@ -158,6 +158,8 @@ test('gameplay contracts are derived from the inspected project instead of fixed
     'progression.foodEaten',
     'game.restartCount',
     'For every canvas game call game_install_runtime_kit',
-    'the player must be at least 28 px tall'
+    'the player must be at least 28 px tall',
+    'stable player.x/player.y, combat.attacks/hits/damageDealt/kills',
+    'progression.xp/level/wave/checkpoints fields'
   ]) assert.ok(!guidance.includes(phrase), 'fixed project-independent rule remains: ' + phrase);
 });
