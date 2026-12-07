@@ -107,7 +107,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     // An earlier scenario may have killed the player (enemies keep attacking). Precondition repair is a
     // fresh reload of the same artifact, never a state edit, and it is recorded in the trace.
     (scenarioId !== 'restart' && scenarioId !== 'boot') ? 'if (/^(dead|gameover|game_over|död|death|lost)$/.test(String(last.state && (last.state.scene || last.state.state || (last.state.game && last.state.game.state)) || "").toLowerCase())) { await call("Page.reload", {}, 30000); const until = Date.now() + 8000; while (Date.now() < until) { const r = await evalValue("document.readyState + (window.__NYANINJA_GAMEPLAY__ ? \':c\' : \'\')"); if (r === "complete:c") break; await delay(200); } out.trace.push("reloaded-after-death"); out.reloaded = true; last = await read(); START_PENDING = true; }' : '',
-    'const controlKeys = name => { const declared = out.controls && out.controls[name]; const list = (Array.isArray(declared) ? declared : declared ? [declared] : DEFAULTS[name] || []).filter(k => k === "mouse" || Object.prototype.hasOwnProperty.call(KEYS, k)); return list.length ? list.slice(0, 2) : (DEFAULTS[name] || []); };',
+    'const controlKeys = name => { const declared = out.controls && out.controls[name]; const fallback = out.testPlan ? [] : (DEFAULTS[name] || []); const list = (Array.isArray(declared) ? declared : declared ? [declared] : fallback).filter(k => k === "mouse" || Object.prototype.hasOwnProperty.call(KEYS, k)); return list.length ? list.slice(0, 2) : fallback; };',
     'const press = async (name, ms) => { const k = KEYS[name]; if (!k) return; await call("Input.dispatchKeyEvent", { type: "keyDown", key: k.key, code: k.code, windowsVirtualKeyCode: k.virtualKeyCode, text: k.key.length === 1 ? k.key : undefined }); try { await delay(ms); } finally { await call("Input.dispatchKeyEvent", { type: "keyUp", key: k.key, code: k.code, windowsVirtualKeyCode: k.virtualKeyCode }); } await delay(60); };',
     'const click = async (x, y) => { x = Math.round(x); y = Math.round(y); await call("Input.dispatchMouseEvent", { type: "mouseMoved", x, y }); await call("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 }); await delay(50); await call("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", buttons: 0, clickCount: 1 }); await delay(40); };',
     'const elementCenter = async selectorSource => { const v = await evalValue("(() => { const visible = el => el && el.getClientRects().length > 0 && !el.disabled; const el = (" + selectorSource + ")(visible); if (!el) return null; const r = el.getBoundingClientRect(); return JSON.stringify({ x: r.left + r.width / 2, y: r.top + r.height / 2 }); })()"); try { return v ? JSON.parse(v) : null; } catch { return null; } };',
@@ -230,7 +230,8 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
             if (entries.length > 0 && entries.length <= 12 && entries.every(([scenario, scenarioOps]) =>
               Object.hasOwn(PLAYTEST_SCENARIOS, scenario) && scenario !== 'boot' && scenario !== 'slotplay' && scenario !== 'moments' &&
               Array.isArray(scenarioOps) && scenarioOps.length <= 40)) {
-              for (const [, scenarioOps] of entries) validateProjectPlanOps(scenarioOps);
+              const planBudget = { count: 0 };
+              for (const [, scenarioOps] of entries) validateProjectPlanOps(scenarioOps, 0, planBudget);
               projectPlan = Object.fromEntries(entries);
               projectPlanDigest = createHash('sha256').update(JSON.stringify(projectPlan)).digest('hex');
               run.projectPlanStatus = 'accepted';
@@ -265,8 +266,10 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
   }
   run.pageErrors = [...errorSet].slice(0, 12);
   const ledger = evaluateClaimLedger({ claims, run, artifactDigest, inspectedAt: now() });
+  ledger.projectPlanStatus = run.projectPlanStatus;
+  ledger.projectPlanDigest = run.projectPlanDigest ?? null;
   ledger.durationMs = now() - started;
   ledger.scenarioTrace = Object.fromEntries(Object.entries(run.scenarios).map(([id, item]) => [id, { arranged: item.arranged === true, trace: item.trace ?? [], error: item.error ?? null }]));
-  emit({ type: 'gameplay.playtest_completed', artifactDigest, verdict: ledger.verdict, summary: ledger.summary, durationMs: ledger.durationMs });
+  emit({ type: 'gameplay.playtest_completed', artifactDigest, verdict: ledger.verdict, summary: ledger.summary, projectPlanStatus: ledger.projectPlanStatus, projectPlanDigest: ledger.projectPlanDigest, durationMs: ledger.durationMs });
   return { ledger, frames, run };
 }
