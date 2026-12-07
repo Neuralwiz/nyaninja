@@ -91,6 +91,7 @@ function validateRoundBatch(batch, seed, roundsPerSeed) {
     if (!isRecord(round) || round.index !== index || typeof round.id !== 'string' || !round.id ||
         ids.has(round.id) || !SHA256.test(round.stateDigest ?? '') || !isRecord(round.metrics) ||
         Object.keys(round.metrics).length > 64 ||
+        Object.keys(round.metrics).some(key => !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(key)) ||
         Object.values(round.metrics).some(value => typeof value !== 'number' || !Number.isFinite(value)) ||
         !Array.isArray(round.events) || round.events.length > 128 ||
         !round.events.every(event => typeof event === 'string' && event.length <= 160)) {
@@ -173,12 +174,18 @@ export async function runProjectMathLab({
     planDigest: plan.planDigest, sourceCommitSha: snapshot.sourceCommitSha,
     workspaceRevision: snapshot.revision
   };
-  const observations = metricSummary.map(batch => ({
-    source: 'math_lab', kind: 'game_round_batch', status: 'passed',
-    code: 'round_batch_' + batch.roundsDigest,
-    summary: 'seed=' + batch.seed + '; role=' + batch.role + '; rounds=' + plan.roundsPerSeed,
-    ...identity
-  }));
+  const observations = metricSummary.map(batch => {
+    const measurements = Object.fromEntries(batch.metrics.map(metric => [metric.key + '.mean', metric.mean]));
+    return {
+      source: 'math_lab', kind: 'game_round_batch', status: 'passed',
+      code: 'round_batch_' + batch.roundsDigest,
+      summary: 'seed=' + batch.seed + '; role=' + batch.role + '; rounds=' + plan.roundsPerSeed,
+      roundsDigest: batch.roundsDigest, seedDigest: sha256(batch.seed),
+      sampleCount: plan.roundsPerSeed, measurements,
+      measurementDigest: sha256(canonicalJson(measurements)),
+      ...identity
+    };
+  });
   for (const finding of analysis.findings) observations.push({
     source: 'math_lab', kind: 'game_analysis_finding',
     status: finding?.status === 'passed' ? 'passed' : 'failed',
