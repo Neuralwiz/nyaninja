@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer';
 import { GAMEPLAY_KEYS, isProjectResourceError } from './artifact-gameplay-probe.mjs';
 import { screenshotIssue } from '../../core/screenshot-image.mjs';
 import { PLAYTEST_SCENARIOS, DEFAULT_CONTROLS, scenariosForClaims, evaluateClaimLedger } from '../../core/game-claim-ledger.mjs';
+import { validateGameRequirementContract } from '../../core/game-requirement-contract.mjs';
 
 /**
  * Autonomous playtester: drives the exact signed build artifact in Browser Run
@@ -209,10 +210,17 @@ const frameDigest = shot => (shot?.mediaType === 'image/jpeg' && !screenshotIssu
  * Run the full playtest against a signed artifact and return the claim ledger plus frames.
  * executeBrowser(code) → { status:'completed', result } | { status:'error', error }
  */
-export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifactDigest, claims, ownerGoal = '', slotSpec = null, emit = () => {}, maxMs = 150_000, now = () => Date.now() } = {}) {
+export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifactDigest, claims, ownerGoal = '', requirementContract = null, slotSpec = null, emit = () => {}, maxMs = 150_000, now = () => Date.now() } = {}) {
   if (typeof executeBrowser !== 'function') throw new Error('PLAYTEST_BROWSER_REQUIRED');
   if (!SHA256.test(artifactDigest ?? '')) throw new Error('PLAYTEST_ARTIFACT_DIGEST_INVALID');
   const started = now();
+  let validatedRequirements = null;
+  if (requirementContract) {
+    const checked = validateGameRequirementContract({ objectives: requirementContract.objectives }, ownerGoal);
+    if (requirementContract.schema !== checked.schema || requirementContract.sourceDigest !== checked.sourceDigest ||
+        requirementContract.digest !== checked.digest) throw new Error('PLAYTEST_REQUIREMENT_CONTRACT_INVALID');
+    validatedRequirements = checked;
+  }
   const ids = scenariosForClaims(claims);
   let projectPlan = null;
   let projectPlanDigest = null;
@@ -256,7 +264,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
             if (entries.length > 0 && entries.length <= 12 && entries.every(([scenario, scenarioOps]) =>
               /^[a-z][a-z0-9_-]{1,31}$/.test(scenario) && scenario !== 'boot' && scenario !== 'slotplay' && scenario !== 'moments' &&
               Array.isArray(scenarioOps) && scenarioOps.length <= (Object.hasOwn(PLAYTEST_SCENARIOS, scenario) ? 40 : 38)) &&
-              claimsInput.length <= 12 && claimsInput.every(claim => {
+              claimsInput.length <= 24 && claimsInput.every(claim => {
                 if (!claim || typeof claim !== 'object' || !/^[a-z][a-z0-9_-]{1,31}$/.test(claim.id || '') ||
                   typeof claim.label !== 'string' || claim.label.length < 2 || claim.label.length > 120 ||
                   typeof claim.intent !== 'string' || claim.intent.length < 8 || claim.intent.length > 500 ||
@@ -277,7 +285,18 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
               for (const [, scenarioOps] of entries) validateProjectPlanOps(scenarioOps, 0, planBudget);
               for (const scenario of customEntries.map(([id]) => id)) if (!claimsInput.some(claim => claim.scenario === scenario)) throw new Error('PROJECT_TEST_SCENARIO_WITHOUT_CLAIM');
               projectPlan = { scenarios: Object.fromEntries(entries), claims: claimsInput };
-              projectClaims = claimsInput.map(claim => ({ ...claim, assertion: { ...claim.assertion } }));
+              const submittedClaims = claimsInput.map(claim => ({ ...claim, assertion: { ...claim.assertion } }));
+              if (validatedRequirements) {
+                projectClaims = validatedRequirements.objectives.map(objective => {
+                  const matched = submittedClaims.find(claim => claim.intent === objective.sourceText);
+                  return matched
+                    ? { ...matched, id: objective.id, label: objective.outcome, intent: objective.sourceText }
+                    : { id: objective.id, label: objective.outcome, intent: objective.sourceText,
+                        scenario: '__requirement_not_planned__', assertion: { op: 'exists', path: '__missing__' } };
+                });
+                projectClaims.push(...submittedClaims.filter(claim =>
+                  !validatedRequirements.objectives.some(objective => objective.sourceText === claim.intent)));
+              } else projectClaims = submittedClaims;
               projectPlanDigest = createHash('sha256').update(JSON.stringify(projectPlan)).digest('hex');
               run.projectPlanStatus = 'accepted';
               run.projectPlanDigest = projectPlanDigest;
@@ -311,13 +330,30 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     }
     emit({ type: 'gameplay.playtest_scenario_completed', scenario: id, index: index + 1, count: plan.length, ok: !run.scenarios[id].error });
   }
+  if (validatedRequirements && projectClaims.length === 0) {
+    projectClaims = validatedRequirements.objectives.map(objective => ({
+      id: objective.id, label: objective.outcome, intent: objective.sourceText,
+      scenario: '__requirement_not_planned__', assertion: { op: 'exists', path: '__missing__' }
+    }));
+  }
+  run.requirementContractDigest = validatedRequirements?.digest ?? null;
+  run.requirementCount = validatedRequirements?.objectives.length ?? 0;
+  run.requirementCoveredCount = validatedRequirements
+    ? validatedRequirements.objectives.filter(objective => projectClaims.some(claim =>
+      claim.id === objective.id && claim.scenario !== '__requirement_not_planned__')).length : 0;
   run.pageErrors = [...errorSet].slice(0, 12);
   const ledger = evaluateClaimLedger({ claims, projectClaims, run, artifactDigest, inspectedAt: now() });
   ledger.projectPlanStatus = run.projectPlanStatus;
   ledger.projectClaimCount = projectClaims.length;
+  ledger.requirementContractDigest = run.requirementContractDigest;
+  ledger.requirementCoverage = validatedRequirements ? {
+    total: run.requirementCount, covered: run.requirementCoveredCount,
+    missing: run.requirementCount - run.requirementCoveredCount,
+    status: run.requirementCoveredCount === run.requirementCount ? 'covered' : 'gaps'
+  } : null;
   ledger.projectPlanDigest = run.projectPlanDigest ?? null;
   ledger.durationMs = now() - started;
   ledger.scenarioTrace = Object.fromEntries(Object.entries(run.scenarios).map(([id, item]) => [id, { arranged: item.arranged === true, trace: item.trace ?? [], error: item.error ?? null }]));
-  emit({ type: 'gameplay.playtest_completed', artifactDigest, verdict: ledger.verdict, summary: ledger.summary, projectPlanStatus: ledger.projectPlanStatus, projectPlanDigest: ledger.projectPlanDigest, durationMs: ledger.durationMs });
+  emit({ type: 'gameplay.playtest_completed', artifactDigest, verdict: ledger.verdict, summary: ledger.summary, projectPlanStatus: ledger.projectPlanStatus, projectPlanDigest: ledger.projectPlanDigest, requirementCoverage: ledger.requirementCoverage, durationMs: ledger.durationMs });
   return { ledger, frames, run };
 }
