@@ -255,7 +255,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
             const claimsInput = Array.isArray(candidate.claims) ? candidate.claims : [];
             if (entries.length > 0 && entries.length <= 12 && entries.every(([scenario, scenarioOps]) =>
               /^[a-z][a-z0-9_-]{1,31}$/.test(scenario) && scenario !== 'boot' && scenario !== 'slotplay' && scenario !== 'moments' &&
-              Array.isArray(scenarioOps) && scenarioOps.length <= 40) &&
+              Array.isArray(scenarioOps) && scenarioOps.length <= (Object.hasOwn(PLAYTEST_SCENARIOS, scenario) ? 40 : 38)) &&
               claimsInput.length <= 12 && claimsInput.every(claim => {
                 if (!claim || typeof claim !== 'object' || !/^[a-z][a-z0-9_-]{1,31}$/.test(claim.id || '') ||
                   typeof claim.label !== 'string' || claim.label.length < 2 || claim.label.length > 120 ||
