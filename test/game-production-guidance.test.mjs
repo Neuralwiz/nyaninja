@@ -86,6 +86,19 @@ test('slot production guidance protects canonical math, deterministic replay and
 });
 
 
+test('slot art production is routed through the existing Asset Studio set pipeline', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'SLOT ASSET STUDIO BRIDGE',
+    'call slot_asset_plan',
+    'game_asset_generate_set',
+    'exact existing asset IDs and hashes',
+    'matching NyaSlot symbol ID',
+    'generated paths loaded',
+    'A planned or generated image is not an integrated asset'
+  ]) assert.ok(guidance.includes(phrase), 'missing slot asset integration guidance: ' + phrase);
+});
+
 test('slot guidance coordinates premium-studio disciplines without a fixed slot template', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
