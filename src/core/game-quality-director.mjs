@@ -127,7 +127,7 @@ export function evaluateGameQualityDecision(input = {}) {
     const readiness = action.dependenciesReady ? 1 : 0;
     const score = readiness
       ? objective.importance * Math.max(gap, action.type === 'improve' ? 0.25 : 0) *
-        (observation?.impact ?? 0.5) * observation?.confidence * action.expectedGain *
+        (observation?.impact ?? 0.5) * (observation?.confidence ?? 0.5) * action.expectedGain *
         action.confidence * (0.5 + evidenceConfidence * 0.5) / (0.05 + action.cost)
       : 0;
     return { ...action, score: Number(score.toFixed(8)), blocked: !action.dependenciesReady };
