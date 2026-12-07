@@ -1,0 +1,29 @@
+# Game asset production pipeline
+
+NyaNinja uses one project-owned binary asset inventory. Generated, edited and processed files remain in the existing private R2 store and are indexed through the project coordinator. This pipeline does not introduce another asset registry, job engine or art database.
+
+## Production path
+
+1. **Understand and direct** — inspect the project, its existing asset inventory and the game contract. Derive a compact art direction and stable game-object identities from the actual project rather than selecting a fixed genre template.
+2. **Generate or edit** — use the existing `game_asset_generate`, `game_asset_edit` and `game_asset_generate_set` tools. Their budget reservations, style bible, content-addressed storage and compare-and-swap behavior remain authoritative.
+3. **Process non-destructively** — `game_asset_process` reads a hash-verified source object, applies deterministic raster operations and writes a new PNG derivative. The original object is never overwritten.
+4. **Extract animation frames** — the same tool can slice an explicitly described grid into real PNG frame objects. It requires exact divisibility and distinct IDs/paths, and binds each frame to the same game object, animation state and sequence with contiguous indices.
+5. **Compile the sequence** — `game_asset_sequence` independently reloads every stored frame, verifies its object metadata, bytes, SHA-256, dimensions and binding, then returns the runtime descriptor.
+6. **Integrate and prove** — the game source must use the descriptor in its actual update/render loop. A project build and Browser Run must then verify packaging, resource loading and visible frame changes. A successful processing call alone is not proof of game integration or visual quality.
+
+## Current raster processor contract
+
+- Inputs: project-owned PNG and JPEG game assets only.
+- Outputs: PNG derivatives in `public/assets/`.
+- Operations: crop, alpha trim, border-flood-fill cutout, resize, pad, flip, rotate, colour adjustment, outline and seamless-texture preparation.
+- Sprite-sheet slicing: explicit rows/columns, 2–64 frames, exact grid division, one stable ID/path per frame.
+- Bounds: 4 MiB source, 8 MiB per output, 4096 pixels per edge, 16,777,216 decoded pixels and at most 12 operations per request.
+- Integrity: source SHA-256 and R2 metadata are checked before processing; derivatives are new immutable asset records; frame bindings use the existing project coordinator and CAS path.
+
+The pixel algorithms are adapted from the raster toolkit in `Neuralwiz/Ninja`. The adaptation deliberately omits chat-text-to-operation heuristics: the Operator selects explicit operations from inspected image dimensions, composition and intended use. The toolkit uses platform compression streams and adds no runtime image-processing dependency.
+
+## Explicit limitations
+
+The current processor does not decode WebP, AVIF or animated GIF/video; it does not infer an unknown sheet grid, invent missing animation poses, pack multiple loose sprites into a compact atlas, estimate semantic pivots/collision polygons, or certify temporal consistency. It also cannot determine whether a cutout is aesthetically clean in every image. Unsupported inputs and ambiguous layouts must fail closed rather than be guessed.
+
+These are extension points, not claims of existing capability. The next production-quality increments are broader decoder coverage, alignment-preserving alpha trimming across frame batches, measured pivot/anchor metadata, atlas packing with edge extrusion, frame-to-frame identity/motion diagnostics and visual Browser Run evidence. They should extend the same asset records and animation contracts.

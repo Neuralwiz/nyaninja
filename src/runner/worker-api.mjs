@@ -8,6 +8,7 @@ import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
+import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
@@ -911,7 +912,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
   project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken', slot_asset_plan: 'Planerar slotgrafiken',
-  game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', update_plan: 'Uppdaterar planen',
+  game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
@@ -3416,6 +3417,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           return { ...buildGameAssetAnimationSequence({ assets: verified, name, fps, loop }), binding: { gameObjectId, animationState, sequenceId: name } };
         }
       });
+      // Free deterministic raster processing is available independently of paid image generation.
+      if (typeof env.GAME_ASSETS?.get === 'function') registry.register(createGameAssetRasterTool({ projectCoordinator, bucket: env.GAME_ASSETS, projectId }));
       // Paid image generation is available to the Operator whenever configured; the durable budget governs spend.
       // Do not make the user explicitly request art: the Operator selects paid assets
       // when the game brief needs them, under the existing durable project budget.

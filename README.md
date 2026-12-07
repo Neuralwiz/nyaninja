@@ -175,6 +175,7 @@ The existing Runner Bridge is now exposed through a standalone authenticated Clo
 
 - [Core–Adapter–Product Boundary](docs/architecture/core-adapter-product-boundary.md): one verification core for internal NyaNinja products and future external integrations.
 - [Reality-Closed-Loop Intelligence](docs/architecture/reality-closed-loop-intelligence.md): state, critic, policy, evidence and adversarial-loop design.
+- [Game Asset Production](docs/architecture/game-asset-production.md): the shared generation, raster processing, frame extraction, animation and browser-proof path.
 
 
 ## Verified mission task execution (implemented core + Durable Object adapter)
