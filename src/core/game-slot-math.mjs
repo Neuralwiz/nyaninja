@@ -21,8 +21,9 @@ const round4 = v => Math.round(v * 10000) / 10000;
  * Only explicitly declared expectations can produce design findings.
  */
 export function validateSlotQualityProfile(profile) {
+  const fail = code => { const error = new Error(code); error.code = code; throw error; };
   if (profile == null) return null;
-  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) throw new Error('SLOT_QUALITY_PROFILE_INVALID');
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) fail('SLOT_QUALITY_PROFILE_INVALID');
   const out = {};
   if (typeof profile.rationale === 'string' && profile.rationale.trim()) out.rationale = profile.rationale.trim().slice(0, 500);
   const range = (value, code, min = 0, max = Infinity) => {
@@ -35,8 +36,8 @@ export function validateSlotQualityProfile(profile) {
   if (profile.featureIntervalSpins !== undefined) out.featureIntervalSpins = range(profile.featureIntervalSpins, 'SLOT_QUALITY_FEATURE_INTERVAL_INVALID', 1);
   if (profile.maxWinMultipleRange !== undefined) out.maxWinMultipleRange = range(profile.maxWinMultipleRange, 'SLOT_QUALITY_MAX_WIN_RANGE_INVALID', 1);
   if (profile.buyRtpRange !== undefined) out.buyRtpRange = range(profile.buyRtpRange, 'SLOT_QUALITY_BUY_RTP_RANGE_INVALID', 0);
-  if (!Object.keys(out).some(key => key !== 'rationale')) throw new Error('SLOT_QUALITY_PROFILE_EXPECTATION_REQUIRED');
-  if (!out.rationale) throw new Error('SLOT_QUALITY_PROFILE_RATIONALE_REQUIRED');
+  if (!Object.keys(out).some(key => key !== 'rationale')) fail('SLOT_QUALITY_PROFILE_EXPECTATION_REQUIRED');
+  if (!out.rationale) fail('SLOT_QUALITY_PROFILE_RATIONALE_REQUIRED');
   return Object.freeze(out);
 }
 
