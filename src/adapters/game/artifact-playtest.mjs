@@ -163,10 +163,14 @@ function validateProjectPlanOps(ops, depth = 0, budget = { count: 0, durationMs:
     if (op.op === 'repeat') {
       if (!Number.isSafeInteger(op.times) || op.times < 1 || op.times > 12 || !Array.isArray(op.body)) throw new Error('PROJECT_TEST_PLAN_REPEAT_INVALID');
       if (op.until != null && (!Array.isArray(op.until) || op.until.length < 1 || op.until.length > 4 || !op.until.every(path => typeof path === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(path)))) throw new Error('PROJECT_TEST_PLAN_PATH_INVALID');
-      const before = budget.durationMs;
+      const before = budget.durationMs, beforeCount = budget.count, beforeShots = budget.shots;
       validateProjectPlanOps(op.body, depth + 1, budget);
       const bodyCost = budget.durationMs - before;
+      const bodyCount = budget.count - beforeCount, bodyShots = budget.shots - beforeShots;
       budget.durationMs += bodyCost * (op.times - 1);
+      budget.count += bodyCount * (op.times - 1);
+      budget.shots += bodyShots * (op.times - 1);
+      if (budget.count > 120 || budget.shots > 12) throw new Error('PROJECT_TEST_PLAN_BUDGET');
     } else if (op.op === 'key') {
       if (!Object.hasOwn(PLAYTEST_KEYS, op.key) || !Number.isSafeInteger(op.ms ?? 120) || (op.ms ?? 120) < 40 || (op.ms ?? 120) > 1500) throw new Error('PROJECT_TEST_PLAN_KEY_INVALID');
       cost = (op.ms ?? 120) + 60;
