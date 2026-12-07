@@ -123,7 +123,19 @@ export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
   const descriptor = validateSlotMathAdapter(adapter);
   if (!isRecord(plan) || plan.schema !== 'nyaninja/slot-simulation-plan/v1' ||
       plan.adapter?.id !== descriptor.id || plan.adapter?.version !== descriptor.version ||
-      plan.source?.digest !== descriptor.source.digest) fail('SLOT_MATH_PLAN_ADAPTER_MISMATCH');
+      plan.source?.commit !== descriptor.source.commit || plan.source?.digest !== descriptor.source.digest) {
+    fail('SLOT_MATH_PLAN_ADAPTER_MISMATCH');
+  }
+  if (!descriptor.game.modes.includes(plan.mode) ||
+      !Array.isArray(plan.seeds) || !plan.seeds.length ||
+      plan.seeds.some(seed => !nonEmpty(seed)) ||
+      new Set(plan.seeds).size !== plan.seeds.length ||
+      !integer(plan.roundsPerSeed) || plan.roundsPerSeed < 1 ||
+      plan.totalRoundBudget !== plan.seeds.length * plan.roundsPerSeed ||
+      plan.deterministic !== true || plan.network !== 'disabled' ||
+      plan.sourceSnapshot !== 'read_only' || plan.execution !== 'sandbox_required') {
+    fail('SLOT_MATH_PLAN_INVALID');
+  }
   if (!Array.isArray(rounds) || !rounds.length) fail('SLOT_MATH_ROUNDS_REQUIRED');
   if (rounds.length > plan.totalRoundBudget) fail('SLOT_MATH_ROUND_BUDGET_EXCEEDED');
 
@@ -145,7 +157,6 @@ export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
     if (round.payoutMinor > Number.MAX_SAFE_INTEGER - totalPayoutMinor ||
         round.wagerMinor > Number.MAX_SAFE_INTEGER - totalWagerMinor) fail('SLOT_MATH_TOTAL_OVERFLOW');
 
-    ids.add(round.id);
     totalWagerMinor += round.wagerMinor;
     totalPayoutMinor += round.payoutMinor;
     if (round.payoutMinor > 0) hits++;
@@ -159,6 +170,7 @@ export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
   const observedRtp = totalPayoutMinor / totalWagerMinor;
   const averageReturn = mean(returns);
   const variance = sampleVariance(returns, averageReturn);
+  const returnStdDev = variance === null ? null : Math.sqrt(variance);
   let confidence95 = null;
   if (fixedStakeMinor !== false && variance !== null) {
     const margin = 1.96 * Math.sqrt(variance / returns.length);
@@ -184,6 +196,7 @@ export function summarizeSlotSimulation({ adapter, plan, rounds } = {}) {
     hitFrequency: hits / rounds.length,
     featureTriggerFrequency: featureTriggers / rounds.length,
     maxPayoutMultipleObserved: maxPayoutMultiple,
+    returnStdDev,
     confidence95,
     confidenceNote: confidence95
       ? 'Approximate sampling interval for fixed-stake per-round returns; not a theoretical proof or regulatory certification.'
