@@ -756,6 +756,9 @@ async function requireRunnerCredential(request, project, credentialMaps, env) {
   const identity = request.headers.get('x-runner-id') ?? '';
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(identity)) throw new Error('RUNNER_IDENTITY_INVALID');
   const token = bearer(request);
+  const staticIdentity = Object.entries(credentialMaps.runners)
+    .find(([, credential]) => constantTimeEqual(token, credential))?.[0] ?? null;
+  if (staticIdentity && staticIdentity !== identity) throw new Error('REPAIR_CONTROL_UNAUTHORIZED');
   if (Object.hasOwn(credentialMaps.runners, identity)) {
     if (!constantTimeEqual(token, credentialMaps.runners[identity])) throw new Error('REPAIR_CONTROL_UNAUTHORIZED');
     return identity;
