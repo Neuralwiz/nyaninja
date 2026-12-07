@@ -29,7 +29,7 @@ export function validateSlotQualityProfile(profile) {
   const range = (value, code, min = 0, max = Infinity) => {
     if (!Array.isArray(value) || value.length !== 2 ||
         !value.every(n => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max) ||
-        value[0] > value[1]) throw new Error(code);
+        value[0] > value[1]) fail(code);
     return [...value];
   };
   if (profile.hitRateRange !== undefined) out.hitRateRange = range(profile.hitRateRange, 'SLOT_QUALITY_HIT_RATE_RANGE_INVALID', 0, 1);
