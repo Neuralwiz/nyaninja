@@ -16,6 +16,7 @@ const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.
 const nonEmpty = value => typeof value === 'string' && value.trim().length > 0;
 const finite = value => typeof value === 'number' && Number.isFinite(value);
 const integer = value => Number.isSafeInteger(value);
+const COMMIT = /^[a-f0-9]{40,64}$/i;
 const sha256 = value => createHash('sha256').update(value, 'utf8').digest('hex');
 
 function requireString(value, code) {
