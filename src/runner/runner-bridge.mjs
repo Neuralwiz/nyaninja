@@ -102,7 +102,7 @@ function validateJobInput(input) {
       !input.evaluator.argv.every(arg => typeof arg === 'string' && arg.length <= 500)) {
     fail('RUNNER_EVALUATOR_ARGV_INVALID');
   }
-  if (input.missionId != null) assertId(input.missionId, 'RUNNER_MISSION_ID_INVALID');
+  assertId(input.missionId, 'RUNNER_MISSION_ID_REQUIRED');
   if (input.workspaceSnapshot != null && (!isRecord(input.workspaceSnapshot) ||
       !/^[a-f0-9]{32}$/.test(input.workspaceSnapshot.snapshotId ?? '') ||
       !Number.isSafeInteger(input.workspaceSnapshot.revision) || input.workspaceSnapshot.revision < 0 ||
@@ -163,12 +163,40 @@ export function createRunnerBridge({
   const time = () => now().toISOString();
   const jobKey = id => 'runner-job:' + id;
   const read = id => store.get(jobKey(id));
+  async function countPending() {
+    const jobs = await store.list('runner-job:');
+    return jobs.reduce((sum, job) => sum + (job.missionOutbox ?? []).filter(entry => !entry.deliveredAt).length, 0);
+  }
   async function mutate(id, update) {
     for (let attempt = 0; attempt < maxCasRetries; attempt++) {
       const current = await read(id);
       if (!current) fail('RUNNER_JOB_NOT_FOUND');
       const next = update(clone(current));
       if (!next) return current;
+      if (next.state !== current.state && next.missionId) {
+        const sequence = (next.missionOutbox?.length ?? 0) + 1;
+        next.missionOutbox = [...(next.missionOutbox ?? []), {
+          sequence,
+          type: 'runner.job_state_changed',
+          idempotencyKey: 'runner:' + next.jobId + ':' + sequence,
+          projectId: next.projectId,
+          missionId: next.missionId,
+          runId: next.runId,
+          correlationId: next.missionId,
+          causationId: next.runId,
+          payload: {
+            jobId: next.jobId, state: next.state, attempt: next.attempt,
+            payloadDigest: next.payloadDigest,
+            sourceCommitSha: next.source.commitSha,
+            evaluatorSha256: next.evaluator.sha256,
+            receiptDigest: next.runnerReceipt ? sha256(canonicalJson(next.runnerReceipt)) : null,
+            verification: next.verification ? clone(next.verification) : null
+          },
+          createdAt: time(),
+          deliveredAt: null,
+          journalSeq: null
+        }];
+      }
       next.version = current.version + 1;
       next.updatedAt = time();
       if (await store.compareAndSwap(jobKey(id), current.version, next)) return next;
@@ -204,12 +232,22 @@ export function createRunnerBridge({
         idempotencyKey: input.idempotencyKey
       };
       const payloadDigest = sha256(canonicalJson(payload));
-      const id = sha256('nyaninja:runner-idempotency:v1:' + input.idempotencyKey).slice(0, 32);
+      const id = sha256('nyaninja:runner-idempotency:v2:' + input.projectId + ':' + input.missionId + ':' + input.idempotencyKey).slice(0, 32);
       const createdAt = time();
       const record = {
         ...payload, jobId: id, payloadDigest, state: 'queued', version: 1,
         attempt: 0, createdAt, updatedAt: createdAt, lease: null,
-        runnerResult: null, runnerReceipt: null, verification: null
+        runnerResult: null, runnerReceipt: null, verification: null,
+        missionOutbox: [{
+          sequence: 1, type: 'runner.job_state_changed',
+          idempotencyKey: 'runner:' + id + ':1',
+          projectId: payload.projectId, missionId: payload.missionId, runId: payload.runId,
+          correlationId: payload.missionId, causationId: payload.runId,
+          payload: { jobId: id, state: 'queued', attempt: 0, payloadDigest,
+            sourceCommitSha: payload.source.commitSha, evaluatorSha256: payload.evaluator.sha256,
+            receiptDigest: null, verification: null },
+          createdAt, deliveredAt: null, journalSeq: null
+        }]
       };
       const stored = await store.putIfAbsent(jobKey(id), record);
       if (stored.value.payloadDigest !== payloadDigest) fail('RUNNER_IDEMPOTENCY_CONFLICT');
@@ -347,6 +385,59 @@ export function createRunnerBridge({
     },
 
     async getJob(jobId) { return read(jobId); },
+
+    /**
+     * At-least-once delivery into the canonical Mission journal. The journal
+     * append MUST honor idempotencyKey; a crash after append but before ack
+     * deliberately retries the same event rather than losing it.
+     */
+    async flushMissionOutbox({ appendMissionEvent, limit = 100 } = {}) {
+      if (typeof appendMissionEvent !== 'function') fail('RUNNER_MISSION_JOURNAL_ADAPTER_REQUIRED');
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 500) fail('RUNNER_OUTBOX_LIMIT_INVALID');
+      let delivered = 0;
+      const jobs = await store.list('runner-job:');
+      for (const job of jobs) {
+        for (const entry of (job.missionOutbox ?? [])) {
+          if (delivered >= limit) return { delivered, remaining: await countPending() };
+          if (entry.deliveredAt) continue;
+          const result = await appendMissionEvent({
+            projectId: entry.projectId, missionId: entry.missionId,
+            type: entry.type, payload: clone(entry.payload),
+            correlationId: entry.correlationId, causationId: entry.causationId,
+            idempotencyKey: entry.idempotencyKey
+          });
+          const journalSeq = Number.isSafeInteger(result?.event?.seq) ? result.event.seq :
+            Number.isSafeInteger(result?.seq) ? result.seq : null;
+          for (let attempt = 0; attempt < maxCasRetries; attempt++) {
+            const current = await read(job.jobId);
+            if (!current) break;
+            const pending = (current.missionOutbox ?? []).find(item => item.sequence === entry.sequence);
+            if (!pending || pending.deliveredAt) break;
+            const next = clone(current);
+            next.missionOutbox = next.missionOutbox.map(item => item.sequence === entry.sequence
+              ? { ...item, deliveredAt: time(), journalSeq } : item);
+            next.version = current.version + 1;
+            next.updatedAt = time();
+            if (await store.compareAndSwap(jobKey(job.jobId), current.version, next)) {
+              delivered++;
+              break;
+            }
+          }
+        }
+      }
+      return { delivered, remaining: await countPending() };
+    },
+
+    async listMissionOutbox({ missionId, pendingOnly = false, limit = 500 } = {}) {
+      assertId(missionId, 'RUNNER_MISSION_ID_REQUIRED');
+      if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1000) fail('RUNNER_OUTBOX_LIMIT_INVALID');
+      const jobs = await store.list('runner-job:');
+      return jobs.flatMap(job => (job.missionOutbox ?? [])
+        .filter(entry => entry.missionId === missionId && (!pendingOnly || !entry.deliveredAt))
+        .map(entry => clone(entry)))
+        .sort((a, b) => a.sequence - b.sequence || a.createdAt.localeCompare(b.createdAt))
+        .slice(0, limit);
+    },
     async authorizeWorkspaceSnapshot({ jobId, runnerId, leaseToken } = {}) {
       const job = await read(jobId);
       if (!job) fail('RUNNER_JOB_NOT_FOUND');

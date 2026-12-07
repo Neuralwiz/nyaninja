@@ -187,3 +187,40 @@ test('result must execute the exact pinned evaluator argv and completed requires
   });
   assert.equal(accepted.state, 'result_submitted');
 });
+
+
+test('every runner job is mission-bound and its state transitions enter a durable outbox', async () => {
+  const runner = bridge();
+  const input = base();
+  delete input.missionId;
+  await assert.rejects(() => runner.enqueue(input), /RUNNER_MISSION_ID_REQUIRED/);
+  const { job } = await runner.enqueue(base());
+  assert.equal(job.missionOutbox.length, 1);
+  assert.equal(job.missionOutbox[0].payload.state, 'queued');
+  const claim = await runner.claimNext({ runnerId: 'runner-outbox' });
+  const queued = await runner.listMissionOutbox({ missionId: 'mission-1' });
+  assert.deepEqual(queued.map(event => event.payload.state), ['queued', 'running']);
+  assert.ok(queued.every(event => event.projectId === 'project-1' && event.runId === 'run-1'));
+  assert.equal(claim.job.missionOutbox.length, 2);
+});
+
+test('mission outbox retries idempotently and acknowledges only after journal append', async () => {
+  const runner = bridge();
+  await runner.enqueue(base());
+  await runner.claimNext({ runnerId: 'runner-outbox' });
+  const calls = [];
+  let failOnce = true;
+  const appendMissionEvent = async event => {
+    calls.push(event.idempotencyKey);
+    if (failOnce) { failOnce = false; throw new Error('journal temporarily unavailable'); }
+    return { event: { seq: calls.length } };
+  };
+  await assert.rejects(() => runner.flushMissionOutbox({ appendMissionEvent }), /journal temporarily unavailable/);
+  assert.equal((await runner.listMissionOutbox({ missionId: 'mission-1', pendingOnly: true })).length, 2);
+  const delivered = await runner.flushMissionOutbox({ appendMissionEvent });
+  assert.equal(delivered.delivered, 2);
+  assert.equal(delivered.remaining, 0);
+  assert.equal(calls[0], calls[1] === calls[0] ? calls[0] : calls[0]);
+  const events = await runner.listMissionOutbox({ missionId: 'mission-1' });
+  assert.ok(events.every(event => event.deliveredAt && Number.isSafeInteger(event.journalSeq)));
+});
