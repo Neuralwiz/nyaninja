@@ -41,6 +41,14 @@ The Self-repair proof workflow composes these adapters through the existing NyaN
 
 runRepairAgentLoop wraps the existing runRepairAgent callback; it does not create a second agent, queue or executor. It reuses the same project baseline, write policy, model adapter, executor and runtime Pattern Engine for up to five configured attempts (the self-repair proof uses three). Failed candidate diagnostics are bounded and passed back as untrusted evidence. Every attempt is retained with its Change Capsule hash, and the final capsule binds the retry summary. A retry never inherits a failed candidate workspace or baseline mutation.
 
+## Evidence-gated Pattern Engine learning
+
+Every repair candidate remains a source-bound observation. An observation alone never becomes a reusable strategy. The selected candidate is crystallized into a source-repair Pattern Engine card only when it passed the pinned evaluator and a fresh isolated holdout receipt verifies the same baseline digest, candidate digest, evaluator digest, source revision and workspace revision, with new holdout seeds and the required isolation properties.
+
+The resulting outcome is recorded as `supported`, not `proven_in_scope`: it is reusable reference material for repair planning, but it is not an independent proof of general correctness, a promotion decision, or permission to write. The card retains the originating observation and evidence references to the Change Capsule, patch, holdout plan and holdout observation. Evidence that lacks a completed fresh holdout remains an observation only and is not eligible for strategy retrieval.
+
+Pattern Engine promotion eligibility remains separate and tenant-scoped. No strategy is globally promoted by this learning path, and the Repair Agent's selected Change Capsule remains pending owner review.
+
 ## Game Skeptic → verifier ratchet bridge
 
 `src/reality/game-skeptic-ratchet-bridge.mjs` is the explicit hand-off from Browser Run measurements to the existing game-skeptic verifier ratchet. It accepts only source- and artifact-bound evidence packets for desktop and mobile, evaluates them with the current skeptic, and then asks the ratchet to prove all four properties: known-good behavior is retained, historical exploits remain rejected, the V1 blind spot is reproduced, and V2 blocks that new exploit.
