@@ -169,3 +169,9 @@ test('the visible mission timer excludes browser owner handoff time',()=>{
  assert.match(source,/formatDuration\(elapsed\)/);
  assert.match(source,/formatClock\(elapsed\)/);
 });
+
+
+test('browser handoff release is correlated to its durable handoff identity',()=>{
+ assert.match(source,/body:JSON\.stringify\(\{message:text,handoffId:handoff\.handoffId\|\|undefined\}\)/);
+ assert.match(source,/pendingHandoff=\{missionId:payload\.missionId\|\|activeMissionId,handoffId:payload\.handoffId\|\|null,assistant,card:panel\}/);
+});

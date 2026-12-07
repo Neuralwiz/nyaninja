@@ -90,3 +90,14 @@ test('a completed run without a persisted assistant response resumes to finish t
   {seq:3,type:'mission.agent_run_completed',payload:{runId:'run-stable',status:'completed'}}
  ],'Build a site'),{status:'resume',runId:'run-stable'});
 });
+
+
+test('a browser handoff reply is a control signal, not a new mission goal',()=>{
+ const rows=[
+  {seq:1,type:'mission.accepted',payload:{goal:'Build a site'}},
+  {seq:2,type:'mission.agent_run_started',payload:{runId:'run-stable'}},
+  {seq:3,type:'mission.message_received',actor:{kind:'owner',id:'studio-handoff'},payload:{message:'Klar',handoffId:'handoff_'+'a'.repeat(32)}}
+ ];
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Build a site'),{status:'resume',runId:'run-stable'});
+ assert.deepEqual(resolveChatMissionRecovery(rows,'Klar'),{status:'blocked',reason:'MISSION_RECOVERY_REQUIRED'});
+});

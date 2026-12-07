@@ -1326,7 +1326,8 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
       messages.push(lastUserMessage = {
         id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
         role: 'user', content: payload.message.slice(0, 8_000),
-        occurredAt: event.occurredAt ?? null, imageAttached: payload.imageAttached === true
+        occurredAt: event.occurredAt ?? null, imageAttached: payload.imageAttached === true,
+        ...(event.actor?.id === 'studio-handoff' ? { handoff: true } : {})
       });
     } else if (event?.type === 'mission.assistant_response' && typeof payload.message === 'string') {
       const anchor = typeof payload.runId === 'string' ? runAnchors.get(payload.runId) : null;
@@ -3322,20 +3323,37 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const target = view?.targets?.[0];
         if (!target) return { handoffRequired: false, reason: 'BROWSER_SESSION_NOT_ACTIVE' };
         const canWait = Boolean(projectCoordinator && projectId && missionId && typeof projectCoordinator.listMissionEvents === 'function');
-        const baseline = canWait ? (await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null))?.length ?? null : null;
-        emit({ type: 'browser.handoff', url: target.url, pageUrl: target.pageUrl, title: target.title, reason, waiting: canWait && baseline !== null, missionId });
-        if (!canWait || baseline === null) return { handoffRequired: true, status: 'handed_over', pageUrl: target.pageUrl, title: target.title, reason };
+        const handoffId = 'handoff_' + createHash('sha256')
+          .update([String(context.runId ?? ''), String(context.step ?? 0), String(context.toolCallIndex ?? 0)].join(':'))
+          .digest('hex').slice(0, 32);
+        const initialEvents = canWait ? await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null) : null;
+        const baseline = Array.isArray(initialEvents) ? initialEvents.length : null;
+        const findReply = events => Array.isArray(events) ? events.find(event =>
+          event?.type === 'mission.message_received' && event.actor?.id === 'studio-handoff' &&
+          (event.payload?.handoffId === handoffId || (!event.payload?.handoffId && Number.isSafeInteger(event.seq) && event.seq > baseline)) &&
+          typeof event.payload?.message === 'string'
+        ) : null;
+        emit({ type: 'browser.handoff', handoffId, url: target.url, pageUrl: target.pageUrl, title: target.title, reason, waiting: canWait && baseline !== null, missionId });
+        if (!canWait || baseline === null) return { handoffRequired: true, status: 'handed_over', handoffId, pageUrl: target.pageUrl, title: target.title, reason };
+        // A Worker/DO restart may replay this exact tool call. Match the durable owner reply
+        // by deterministic handoff identity instead of only watching events after this attempt.
+        const priorReply = findReply(initialEvents);
+        if (priorReply) {
+          const ownerMessage = priorReply.payload.message.trim().slice(0, 1000);
+          emit({ type: 'browser.handoff_released', handoffId, ownerMessage, waitedMs: 0, recovered: true });
+          return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: 0, pageUrl: target.pageUrl, title: target.title, reason, recovered: true };
+        }
         const started = Date.now();
         let lastNotice = started;
         while (Date.now() - started < HANDOFF_WAIT_MS) {
           if (context.signal?.aborted) throw new Error('AGENT_ABORTED');
           await new Promise(resolve => setTimeout(resolve, HANDOFF_POLL_MS));
           const events = await projectCoordinator.listMissionEvents({ projectId, missionId }).catch(() => null);
-          const reply = Array.isArray(events) ? events.slice(baseline).find(event => event?.type === 'mission.message_received' && typeof event.payload?.message === 'string') : null;
+          const reply = findReply(events);
           if (reply) {
             const ownerMessage = reply.payload.message.trim().slice(0, 1000);
-            emit({ type: 'browser.handoff_released', ownerMessage, waitedMs: Date.now() - started });
-            return { handoffRequired: true, status: 'released', ownerMessage, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
+            emit({ type: 'browser.handoff_released', handoffId, ownerMessage, waitedMs: Date.now() - started });
+            return { handoffRequired: true, status: 'released', handoffId, ownerMessage, waitedMs: Date.now() - started, pageUrl: target.pageUrl, title: target.title, reason };
           }
           if (Date.now() - lastNotice >= 20_000) { lastNotice = Date.now(); emit({ type: 'browser.handoff_waiting', waitedMs: Date.now() - started }); }
         }
@@ -4828,7 +4846,7 @@ export async function handleXaiChat(request, env) {
             else if (event.type === 'agent.stall_stop') send('status', { phase: 'stall_stop', tone: 'warning', label: 'Fastnat · sammanfattar läget och vad som blockerar' });
             else if (event.type === 'agent.context_rebased') send('status', { phase: 'context_rebased', tone: 'working', label: 'Komprimerar arbetsminnet · plan, fynd och kvitton behålls' });
             else if (event.type === 'browser.handoff') {
-              send('handoff', { url: event.url, pageUrl: event.pageUrl, title: event.title, reason: event.reason, waiting: event.waiting === true, missionId: event.missionId ?? null });
+              send('handoff', { handoffId: event.handoffId ?? null, url: event.url, pageUrl: event.pageUrl, title: event.title, reason: event.reason, waiting: event.waiting === true, missionId: event.missionId ?? null });
               if (event.waiting === true) send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · skriv "klar" när du är färdig' });
             }
             else if (event.type === 'browser.handoff_waiting') send('status', { phase: 'handoff_waiting', tone: 'warning', label: 'Väntar på dig i webbläsaren · ' + Math.max(1, Math.round((event.waitedMs ?? 0) / 60000)) + ' min' });
@@ -5617,7 +5635,11 @@ export async function handleRepairControlRequest(request, env) {
       let body;
       try { body = await readJson(request, 8 * 1024); } catch (error) { return errorResponse(error); }
       const message = typeof body?.message === 'string' ? body.message.replace(/\s+/g, ' ').trim() : '';
+      const handoffId = body?.handoffId === undefined ? null : body.handoffId;
       if (!message || message.length > 2000) return response(400, { ok: false, error: 'HANDOFF_MESSAGE_INVALID' });
+      if (handoffId !== null && (typeof handoffId !== 'string' || !/^handoff_[a-f0-9]{32}$/.test(handoffId))) {
+        return response(400, { ok: false, error: 'HANDOFF_ID_INVALID' });
+      }
       try {
         const mission = await access.project.getMission({ projectId, missionId });
         if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
@@ -5626,8 +5648,8 @@ export async function handleRepairControlRequest(request, env) {
           projectId, missionId, type: 'mission.message_received',
           actor: { kind: 'owner', id: 'studio-handoff' },
           correlationId: missionId, causationId: null,
-          idempotencyKey: 'handoff-release:' + randomUUID(),
-          payload: { message }
+          idempotencyKey: 'handoff-release:' + (handoffId ?? randomUUID()),
+          payload: { message, ...(handoffId ? { handoffId } : {}) }
         });
         return response(202, { ok: true, missionId, seq: result?.event?.seq ?? null });
       } catch {
@@ -5738,7 +5760,7 @@ export async function handleRepairControlRequest(request, env) {
           attemptId: typeof latestRunPayload.attemptId === 'string' ? latestRunPayload.attemptId : undefined
         })
         : [];
-      const latestUser = [...messages].reverse().find(item => item.role === 'user') ?? null;
+      const latestUser = [...messages].reverse().find(item => item.role === 'user' && item.handoff !== true) ?? null;
       const recovery = latestUser ? resolveChatMissionRecovery(events, latestUser.content) : { status: 'fresh' };
       const pendingRun = recovery.status === 'resume'
         ? { status: 'resume', runId: recovery.runId, message: latestUser.content, imageAttached: latestUser.imageAttached === true }

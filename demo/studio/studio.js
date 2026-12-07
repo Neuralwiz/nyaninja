@@ -972,7 +972,7 @@ async function releaseHandoff(message){
  for(const button of handoff.card.querySelectorAll("button.button-primary"))button.disabled=true;
  handoff.card._status.textContent="Skickar till NyaNinja…";
  try{
-  const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(handoff.missionId)+"/handoff/release",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({message:text})});
+  const response=await fetch("/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(handoff.missionId)+"/handoff/release",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",body:JSON.stringify({message:text,handoffId:handoff.handoffId||undefined})});
   if(!response.ok)throw new Error("HTTP_"+response.status);
   const log=$("#chatLog"),assistant=handoff.assistant,item=addChatMessage("user",text);
   if(assistant?.isConnected){log.insertBefore(item,assistant.nextSibling);}
@@ -1011,7 +1011,7 @@ function renderBrowserHandoff(assistant,payload){
   stop.addEventListener("click",()=>{endHandoffWaiting("ended");stopActiveRun();});panel._stop=stop;
   panel._status.textContent="Logga in eller fyll i det känsliga direkt i webbläsaren – NyaNinja ser aldrig ditt lösenord. Agenten är pausad och fortsätter i samma session när du svarar.";
   setTurnClockPaused(assistant._turn,true);
-  pendingHandoff={missionId:payload.missionId||activeMissionId,assistant,card:panel};setHandoffWaiting(true);
+  pendingHandoff={missionId:payload.missionId||activeMissionId,handoffId:payload.handoffId||null,assistant,card:panel};setHandoffWaiting(true);
   toast("NyaNinja väntar på dig i webbläsaren");
  }else{
   done.textContent="Lämna tillbaka till Ninja";

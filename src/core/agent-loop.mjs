@@ -555,7 +555,7 @@ export async function runAgent({
     emit({type:'agent.active_budget_resumed',tool:tool.name,pausedMs,remainingActiveMs:remainingRunMs()});
    };
    if(pausesRunBudget)emit({type:'agent.active_budget_paused',tool:tool.name,remainingActiveMs:remainingRunMs()});
-   const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
+   const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,toolCallIndex:toolCalls,signal:controller.signal,onEvent:emit}));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(toolTimeoutCode));},toolTimeoutMs);});
    const aborted=signal?new Promise((_,reject)=>{
     abortListener=()=>{controller.abort();reject(new Error('AGENT_ABORTED'));};

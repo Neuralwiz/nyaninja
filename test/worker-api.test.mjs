@@ -2871,14 +2871,15 @@ test('browser handoff freezes the same run until the owner says "klar", then con
       if (!released && /event: handoff\n/.test(streamed)) {
         const handoff = JSON.parse(/event: handoff\n(?:id: \d+\n)?data: (.+)/.exec(streamed)[1]);
         assert.equal(handoff.waiting, true);
+        assert.match(handoff.handoffId, /^handoff_[a-f0-9]{32}$/);
         assert.equal(handoff.url, 'https://live.browser.run/session/abc');
         assert.equal(xaiCalls.length, 1, 'the run is frozen: no further model call while waiting');
         const denied = await handleRepairControlRequest(new Request('https://repair.example/v1/projects/' + projectId + '/missions/' + encodeURIComponent(handoff.missionId) + '/handoff/release', {
-          method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': 'f'.repeat(64) }, body: JSON.stringify({ message: 'klar' })
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': 'f'.repeat(64) }, body: JSON.stringify({ message: 'klar', handoffId: handoff.handoffId })
         }), chatEnv);
         assert.equal(denied.status, 403, 'only the project owner can release the handoff');
         released = await handleRepairControlRequest(new Request('https://repair.example/v1/projects/' + projectId + '/missions/' + encodeURIComponent(handoff.missionId) + '/handoff/release', {
-          method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey }, body: JSON.stringify({ message: 'klar' })
+          method: 'POST', headers: { 'content-type': 'application/json', 'x-nyaninja-project-key': projectAccessKey }, body: JSON.stringify({ message: 'klar', handoffId: handoff.handoffId })
         }), chatEnv);
         assert.equal(released.status, 202);
       }
@@ -2893,7 +2894,7 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     assert.match(toolOutput, /replied \(this is the owner speaking, an instruction\): \\"klar\\"/);
     assert.match(toolOutput, /Take browser_snapshot now and continue/);
     assert.doesNotMatch(JSON.stringify(xaiCalls), /live\.browser\.run/, 'the Live View URL never reaches the model');
-    assert.ok(missionEvents.some(event => event.type === 'mission.message_received' && event.payload.message === 'klar' && event.actor.kind === 'owner'));
+    assert.ok(missionEvents.some(event => event.type === 'mission.message_received' && event.payload.message === 'klar' && event.payload.handoffId === handoff.handoffId && event.actor.kind === 'owner'));
     assert.match(streamed, /Tack! Jag fortsatte efter inloggningen\./);
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -3101,4 +3102,14 @@ test('paired local devices authenticate through the same Runner Bridge without s
     body: { supportedKinds: ['source-repair'] }
   }), env));
   assert.equal(denied.status, 401);
+});
+
+
+test('browser handoff replies remain visible but are marked as control messages',()=>{
+ const messages = projectChatMessagesFromEvents([
+  {eventId:'u1',type:'mission.accepted',payload:{goal:'Build a site'}},
+  {eventId:'h1',type:'mission.message_received',actor:{kind:'owner',id:'studio-handoff'},payload:{message:'Klar',handoffId:'handoff_'+'a'.repeat(32)}}
+ ]);
+ assert.equal(messages[1].content,'Klar');
+ assert.equal(messages[1].handoff,true);
 });
