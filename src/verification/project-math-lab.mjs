@@ -146,7 +146,7 @@ export async function runProjectMathLab({
   const profile = await inspectProjectIntelligence({ files, readFile });
   if (profile.status !== 'inspected' || profile.inventory.manifestSha256 !== snapshot.manifestSha256 ||
       profile.inventory.truncated) fail('PROJECT_MATH_PROJECT_DISCOVERY_INCOMPLETE');
-  const discovered = await discoverAdapter({ profile, files });
+  const discovered = await discoverAdapter({ profile, files, readFile });
   if (!isRecord(discovered) || typeof discovered.source !== 'string' ||
       sha256(discovered.source) !== discovered.sourceSha256) fail('PROJECT_MATH_ADAPTER_SOURCE_UNPINNED');
   const descriptor = validateAdapterContractDescriptor(discovered.contract);
