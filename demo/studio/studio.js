@@ -134,7 +134,6 @@ function renderProjectTitle(){
  const el=$("#projectTitle");if(!el)return;
  const title=knownProjects().find(item=>item.id===projectId)?.title||"";
  el.textContent=title||"Nytt projekt";el.title=title||"Aktuellt projekt";
- const heading=$("#railCurrentTitle");if(heading)heading.textContent=title||"Det här projektet";
 }
 /** A saved game names its project. */
 function titleCurrentProject(title){
@@ -860,7 +859,9 @@ const buildBoard=(()=>{
   el.querySelector(".bb-frames").replaceChildren(...frames.map(f=>{const img=document.createElement("img");img.alt="Speltestbild "+String(f.label||"");img.src="data:image/jpeg;base64,"+f.data;return img;}));
  };
  const finish=assistant=>{if(turn!==assistant||!el)return;for(const key of Object.keys(stages))if(stages[key]==="active")stages[key]=key==="code"&&files.size?"done":"paused";renderStages();el.classList.add("finished");el.querySelector(".bb-kicker").textContent="Senaste bygget";};
- return {status,ledger,finish};
+ /** A build belongs to its conversation: switching chats takes it off Studio. */
+ const clear=()=>{el?.remove();el=null;turn=null;$("#gameRoom").classList.remove("building");$("#studioEmpty").hidden=studioHasContent();};
+ return {status,ledger,finish,clear};
 })();
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
 function turnStreamHandlers(assistant,body,onDone){
@@ -1672,7 +1673,7 @@ function projectKeyFor(id){
  try{const key=localStorage.getItem("nyaninja.project-key.v1:"+id);return /^[a-f0-9]{64}$/.test(key||"")?key:null;}catch{return null;}
 }
 function missionTitle(mission){return String(mission?.goal||"").replace(/\s+/g," ").trim().slice(0,90)||"Chatt utan titel";}
-/** The open conversation's name, in the chat header (and on phones, the sheet's title). */
+/** The open conversation's name, above the chat. */
 function setChatTitle(text){const el=$("#chatTitle");if(el){const title=String(text||"").replace(/\s+/g," ").trim().slice(0,90)||"Ny chatt";el.textContent=title;el.title=title;}}
 async function fetchMissions(id){
  const key=projectKeyFor(id);if(!key)throw new Error("PROJECT_KEY_MISSING");
@@ -1806,8 +1807,9 @@ async function openSavedMission(missionId){
  if(typeof missionId!=="string"||!missionLibraryMissions.some(item=>item.missionId===missionId))return;
  const previousMissionId=activeMissionId;
  activeMissionId=missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
- chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);resetProgress();
+ chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);resetProgress();buildBoard.clear();
  const restored=await restoreChatSession({showError:true});
+ if(!studioHasContent())setStudioOpen(false,{auto:true});
  if(restored){
   setChatTitle(missionTitle(missionLibraryMissions.find(item=>item.missionId===missionId)));
   renderMissionLibrary();afterMenuChoice();
@@ -1824,7 +1826,7 @@ function startNewMission({quiet=false}={}){
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");activeTurn=null;clearInterval(turnTicker);turnTicker=null;setOperatorState("Redo","success");
- setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();studioDismissed=false;if(!studioHasContent())setStudioOpen(false,{auto:true});renderMissionLibrary();
+ setGameLibraryOpen(false);setMemoryOpen(false);setChatTitle("");resetProgress();buildBoard.clear();studioDismissed=false;if(!studioHasContent())setStudioOpen(false,{auto:true});renderMissionLibrary();
  if(!quiet)toast("Ny chatt · NyaNinja minns fortfarande projektet");
 }
 /* ── Projektminne ───────────────────────────────────────────────────────────────
@@ -1997,7 +1999,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  // A new message replaces any open approval: the old card is closed and its permit declined, never left clickable.
  supersedeOwnerApprovals("new_message",{deny:true});input.placeholder=defaultCommandPlaceholder;
  nameCurrentProject(message);const firstMessage=!$("#chatLog").classList.contains("active");if(firstMessage)setChatTitle(message||"Skärmbild");
- const userItem=addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
+ addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
  if(firstMessage)renderMissionLibrary();
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);

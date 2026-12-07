@@ -128,7 +128,7 @@ const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => item
   check('the docked menu lists every conversation, newest first', list.map(item => item.id).join() === 'm-slot,m-busy,m-cafe', list.map(item => item.id).join());
   check('the open conversation is marked', list[0].current === true);
   check('the chat header names the open conversation', (await page.textContent('#chatTitle')) === 'Bygg ett slotspel med lyktor och free spins');
-  check('the current project is the section heading', (await page.textContent('#railCurrentTitle')) === 'Lantern Tide');
+  check('the project is named once, in the header; the menu lists its chats', (await page.textContent('#projectTitle')) === 'Lantern Tide' && (await page.textContent('#railCurrentTitle')) === 'Chattar');
   await page.screenshot({ path: resolve(OUTPUT, 'desktop-menu.png') });
 
   await page.click('#missionLibraryList .rail-chat[data-mission-id="m-cafe"] .rail-chat-open');
@@ -223,7 +223,7 @@ const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => item
   await page.tap('#missionLibraryList .rail-chat[data-mission-id="m-cafe"] .rail-chat-open');
   await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Svar i m-cafe.'));
   check('opening a conversation closes the drawer', await page.locator('#studioRail').evaluate(node => node.hidden));
-  check('…and shows the conversation in the chat sheet', !(await page.locator('#operator').evaluate(node => node.classList.contains('mobile-collapsed'))));
+  check('…and shows the conversation, not Studio', await page.locator('#chatLog').isVisible() && !(await page.locator('#studio').evaluate(node => node.classList.contains('studio-open'))));
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.effect?.getTiming().iterations === Infinity));
   await page.waitForTimeout(400);
   await page.screenshot({ path: resolve(OUTPUT, 'phone-open-chat.png') });

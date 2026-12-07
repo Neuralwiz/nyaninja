@@ -85,7 +85,7 @@ test("Studio components are defined once, never layered with overriding passes",
     const baseRules = cssDeclarations.filter(rule => !rule.media && rule.selector === selector);
     assert.equal(baseRules.length, 1, selector + " must have exactly one base rule outside media queries (found " + baseRules.length + ")");
   }
-  assert.ok(!/!important/.test(cssSource.replace(/@media \(prefers-reduced-motion: reduce\)[\s\S]*$/, "").replace(/\[hidden\][^{]*\{[^}]*\}/g, "").replace(/\.operator\.mobile-collapsed :is\([^)]*\)\s*\{[^}]*\}/g, "")),
+  assert.ok(!/!important/.test(cssSource.replace(/@media \(prefers-reduced-motion: reduce\)[\s\S]*$/, "").replace(/\[hidden\][^{]*\{[^}]*\}/g, "")),
     "!important is reserved for [hidden], collapsed drawer and reduced-motion overrides");
   assert.ok(Buffer.byteLength(cssSource) < 140 * 1024, "stylesheet stays within the 140 KB budget");
 });
@@ -204,10 +204,12 @@ test("Studio turns the stage into a live build board only for game work, from st
   assert.match(html, /buildBoard\.status\(assistant,\{\.\.\.state,label\}\)/);
   assert.match(html, /buildBoard\.ledger\(assistant,payload\)/);
   assert.match(html, /"\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/asset\?path="/);
-  assert.doesNotMatch(html.slice(html.indexOf('const buildBoard='), html.indexOf('return {status,ledger,finish}')), /setInterval|Math\.random|progress\s*\+=/);
+  assert.doesNotMatch(html.slice(html.indexOf('const buildBoard='), html.indexOf('return {status,ledger,finish,clear}')), /setInterval|Math\.random|progress\s*\+=/);
+  assert.match(html, /resetProgress\(\);buildBoard\.clear\(\);studioDismissed=false;/, "a new chat takes the old build off Studio");
+  assert.match(html, /setGameLibraryOpen\(false\);resetProgress\(\);buildBoard\.clear\(\);/, "so does opening another chat");
 });
 
-test("Studio Escape handling closes the topmost surface and collapses the mobile chat", () => {
+test("Studio Escape handling closes the topmost surface, Studio included", () => {
   assert.match(html, /if\(\$\("#projectPreview"\)\.classList\.contains\("active"\)\)\{closeProjectPreview\(\)/);
   assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\)/);
   assert.match(html, /if\(!\$\("#studioRail"\)\.hidden&&!railDocked\(\)\)\{setStudioMenu\(false\)/);

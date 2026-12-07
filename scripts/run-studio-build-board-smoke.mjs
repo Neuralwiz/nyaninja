@@ -132,7 +132,7 @@ try {
     check(label + ': saved games show on the home stage', await page.locator('#recentGames .game-card').count() >= 2);
     check(label + ': a slot card carries its RTP', /96 %/.test(await page.locator('#recentGames .game-badge.slot').first().textContent().catch(() => '')));
     await page.screenshot({ path: OUTPUT + '/' + label + '-home.png' });
-    const send = async text => { if (label === 'phone') await page.locator('#studioChatToggle').click().catch(() => {}); await page.fill('#commandInput', text); await page.press('#commandInput', 'Enter'); };
+    const send = async text => { await page.fill('#commandInput', text); await page.press('#commandInput', 'Enter'); };
     await send('Vad är huvudstaden i Peru?');
     await page.waitForTimeout(700);
     check(label + ': a research answer does not open the build board', !(await page.locator('#gameRoom.building').count()));
@@ -157,6 +157,11 @@ try {
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });
     if (label === 'desktop') {
+      const head = await page.evaluate(() => { const close = document.querySelector('#studioClose'); const r = close.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); const board = document.querySelector('.build-board').getBoundingClientRect(); const panel = document.querySelector('#gameRoom').getBoundingClientRect();
+        return { closeOnTop: top === close || close.contains(top), boardFills: Math.abs(board.top - panel.top) < 2 && Math.abs(board.width - panel.width) < 2 }; });
+      check('desktop: the finished board fills Studio and never covers its close button', head.closeOnTop && head.boardFills, JSON.stringify(head));
+    }
+    if (label === 'desktop') {
       if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.locator('#studioMenuToggle').click(); await page.locator('#gameLibraryToggle').click();
       await page.waitForSelector('#gameLibraryList .game-card', { timeout: 4000 }).catch(() => {});
       check('desktop: "Mina spel" lists the new game first as a card', (await page.locator('#gameLibraryList .game-card .game-card-title').first().textContent().catch(() => '')) === 'Lantern Tide');
@@ -164,6 +169,12 @@ try {
       await page.locator('#gameLibraryList .game-card').first().click();
       await page.waitForTimeout(300);
       check('desktop: starting a saved game opens its exact artifact', ((await page.locator('#projectPreviewFrame').getAttribute('src')) || '').includes('/artifacts/' + 'a'.repeat(64) + '/'));
+    }
+    if (label === 'desktop') {
+      if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.locator('#studioMenuToggle').click();
+      await page.locator('#newMissionButton').click();
+      await page.waitForTimeout(300);
+      check('desktop: a new chat takes the old build off Studio', !(await page.locator('#buildBoard').count()) && !(await page.locator('#gameRoom.building').count()));
     }
     scenario = 'pack';
     await send('Skapa ett nytt asset pack till ett slotspel');
