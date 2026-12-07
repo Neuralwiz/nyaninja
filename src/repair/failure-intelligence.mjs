@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from '../core/journal.mjs';
 import { selectRepairExperiment } from './experiment-planner.mjs';
 import { buildRepairEvidenceGraph } from './evidence-graph.mjs';
+import { createProgressLedger } from '../core/progress-ledger.mjs';
 
 export const FAILURE_INTELLIGENCE_SCHEMA = 'nyaninja/failure-intelligence/v1';
 
@@ -161,6 +162,61 @@ function hypothesesFor(signals, candidates) {
   return hypotheses;
 }
 
+/**
+ * Reuse the Operator's progress semantics for ordered, trusted repair evaluations.
+ * Candidate identity is deliberately excluded from the action key: competing patches are
+ * experiments against the same pinned baseline/evaluator, so only observed outcomes
+ * distinguish RESOLVED, SHIFTED, STAGNATED and REGRESSED.
+ */
+function classifyCandidateProgress(candidates, identity = {}) {
+  const ledger = createProgressLedger();
+  const action = {
+    sourceCommitSha: identity.sourceCommitSha ?? null,
+    workspaceRevision: identity.workspaceRevision ?? null,
+    artifactDigest: identity.artifactDigest ?? null,
+    evaluatorDigest: identity.evaluatorDigest ?? null
+  };
+  const receipts = [];
+  for (const candidate of Array.isArray(candidates) ? candidates : []) {
+    const evaluation = candidate?.evaluation ?? {};
+    if (evaluation.status !== 'completed' || !Number.isInteger(evaluation.exitCode) ||
+        evaluation.evaluatorTrusted !== true) continue;
+    const sandbox = evaluation.sandbox ?? {};
+    const suite = sandbox.projectTestSuite ?? sandbox.testSuite ?? null;
+    const holdoutKnown = Number.isInteger(sandbox.holdoutPassed) && Number.isInteger(sandbox.holdoutTotal);
+    const holdoutPassed = !holdoutKnown || sandbox.holdoutPassed === sandbox.holdoutTotal;
+    const passed = evaluation.exitCode === 0 && evaluation.testsPassed === true &&
+      (!suite || (suite.passed === true && suite.exitCode === 0)) && holdoutPassed;
+    receipts.push({
+      kind: 'tool', name: 'repair.candidate.evaluate', status: 'ok', input: action,
+      output: {
+        ok: passed, status: passed ? 'passed' : 'failed',
+        exitCode: evaluation.exitCode, testsPassed: evaluation.testsPassed === true,
+        errorCode: cleanCode(evaluation.errorCode),
+        testSuite: suite ? {
+          passed: suite.passed === true,
+          exitCode: Number.isInteger(suite.exitCode) ? suite.exitCode : null,
+          errorCode: cleanCode(suite.errorCode)
+        } : null,
+        holdout: holdoutKnown ? {
+          passed: sandbox.holdoutPassed, total: sandbox.holdoutTotal,
+          failures: (Array.isArray(sandbox.holdoutFailures) ? sandbox.holdoutFailures : [])
+            .map(item => typeof item === 'string' ? cleanCode(item) : cleanCode(item?.reason ?? item?.errorCode ?? item?.caseId))
+            .filter(Boolean).sort()
+        } : null
+      }
+    });
+  }
+  const observed = ledger.observeStep(receipts);
+  return Object.freeze({
+    schema: 'nyaninja/repair-candidate-progress/v1',
+    evaluatedCount: receipts.length,
+    progressed: observed.progressed,
+    counts: observed.counts,
+    transitions: observed.transitions
+  });
+}
+
 function buildFailureCausalGraph({ evidenceGraph, signals, hypotheses }) {
   const nodes = [];
   const edges = [];
@@ -225,6 +281,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   if (!Array.isArray(candidates) || candidates.length > 6) throw new Error('FAILURE_INTELLIGENCE_CANDIDATES_INVALID');
   if (!Array.isArray(diagnosticResults) || diagnosticResults.length > 8) throw new Error('FAILURE_INTELLIGENCE_DIAGNOSTIC_RESULTS_INVALID');
   const normalizedError = cleanCode(errorCode);
+  const candidateProgress = classifyCandidateProgress(candidates, identity);
   const trustedDiagnosticObservations = diagnosticResults
     .filter(item => item?.status === 'completed' && item?.executionStatus === 'completed' &&
       ['supports_hypothesis', 'refutes_hypothesis', 'inconclusive'].includes(item.outcome) &&
@@ -320,6 +377,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
       status: cleanCode(item?.status), outcome: cleanCode(item?.outcome),
       evidenceSha256: /^[a-f0-9]{64}$/.test(item?.evidenceSha256 ?? '') ? item.evidenceSha256 : null
     })),
+    candidateProgress,
     experimentPlan,
     nextExperiment: experimentPlan.selected ?? null,
     baselineComparison,

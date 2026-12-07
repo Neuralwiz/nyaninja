@@ -10,6 +10,7 @@ import { analyzeRepairFailure } from './failure-intelligence.mjs';
 import { inspectRepairPatchIntegrity } from './repair-integrity-guard.mjs';
 import { buildRepairEvidenceGraph } from './evidence-graph.mjs';
 import { executeRepairDiagnostic } from './diagnostic-executor.mjs';
+import { createProgressLedger } from '../core/progress-ledger.mjs';
 
 const inside = (root, path) => path === root || path.startsWith(root + sep);
 const MAX_FILE_BYTES = 256 * 1024;
@@ -991,6 +992,23 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
   const attempts = [];
   let previousFailure = null;
   let previousFailureSignature = null;
+  const repairProgressLedger = createProgressLedger();
+  const repairProgressAction = {
+    goalDigest: sha256(String(input.goal ?? '')),
+    projectId: input.projectId ?? null,
+    missionId: input.missionId ?? null,
+    sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
+    workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null
+  };
+  const observeAttemptProgress = ({ failureSignature, errorCode = null, selected = false }) => {
+    const receipt = {
+      kind: 'tool', name: 'repair.attempt', status: 'ok', input: repairProgressAction,
+      output: selected
+        ? { ok: true, status: 'passed' }
+        : { ok: false, status: 'failed', failureSignature: failureSignature ?? null, errorCode }
+    };
+    return repairProgressLedger.observeStep([receipt]).transitions[0] ?? null;
+  };
   let stalled = false;
   let cancelled = false;
   let finalResult = null;
@@ -1062,20 +1080,27 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
         }
       });
       const signature = failureIntelligence.fingerprint;
+      const progressTransition = observeAttemptProgress({ failureSignature: signature, errorCode });
+      const repeatedStagnation = progressTransition?.transition === 'STAGNATED' && progressTransition.repeated === true;
       const progress = previousFailureSignature === null ? 'initial' :
-        previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
+        progressTransition?.transition === 'SHIFTED' ? 'changed_failure' :
+        repeatedStagnation ? 'no_progress' :
+        progressTransition?.transition === 'REGRESSED' ? 'regressed' :
+        progressTransition?.transition === 'RESOLVED' || progressTransition?.transition === 'PROGRESSED' ? 'progress' : 'unknown';
       attempts.push({
         attempt, status: 'error', errorCode, failureSignature: signature, failureIntelligence, progress,
+        progressTransition,
         evidenceGraph: failureIntelligence.evidenceGraph ?? initialEvidenceGraph,
         selectedCandidateId: null, capsuleSha256: null, capsule: null, candidates: []
       });
-      previousFailure = { attempt, status: 'error', errorCode, failureSignature: signature, progress, failureIntelligence };
+      previousFailure = { attempt, status: 'error', errorCode, failureSignature: signature, progress, progressTransition, failureIntelligence };
       previousFailureSignature = signature;
+      emit({ type: 'repair.progress_classified', attempt, transition: progressTransition?.transition ?? 'unknown', progressed: ['RESOLVED','SHIFTED','PROGRESSED'].includes(progressTransition?.transition), repeated: progressTransition?.repeated === true });
       emit({ type: 'repair.attempt_failed', attempt, errorCode, progress, failureSignature: signature });
       console.log('REPAIR_LOOP_ATTEMPT: ' + JSON.stringify({
-        attempt, status: 'error', errorCode, progress
+        attempt, status: 'error', errorCode, progress, transition: progressTransition?.transition ?? 'unknown'
       }) + '\n');
-      if (progress === 'no_progress') { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
+      if (repeatedStagnation) { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
       emit({ type: 'repair.retry_scheduled', attempt, nextAttempt: attempt + 1, reason: 'NEW_FAILURE_SIGNATURE' });
       continue;
     }
@@ -1105,10 +1130,18 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
           }
         });
     const signature = failureIntelligence?.fingerprint ?? null;
+    const selected = result.status === 'candidate_selected_pending_review' && Boolean(result.selectedCandidateId);
+    const progressTransition = observeAttemptProgress({ failureSignature: signature, selected });
+    const repeatedStagnation = progressTransition?.transition === 'STAGNATED' && progressTransition.repeated === true;
     const progress = previousFailureSignature === null ? 'initial' :
-      previousFailureSignature === signature ? 'no_progress' : 'changed_failure';
+      progressTransition?.transition === 'SHIFTED' ? 'changed_failure' :
+      repeatedStagnation ? 'no_progress' :
+      progressTransition?.transition === 'REGRESSED' ? 'regressed' :
+      progressTransition?.transition === 'RESOLVED' || progressTransition?.transition === 'PROGRESSED' ? 'progress' : 'unknown';
+    emit({ type: 'repair.progress_classified', attempt, transition: progressTransition?.transition ?? 'unknown', progressed: ['RESOLVED','SHIFTED','PROGRESSED'].includes(progressTransition?.transition), repeated: progressTransition?.repeated === true });
     attempts.push({
       attempt, status: result.status, failureSignature: signature, failureIntelligence, progress,
+      progressTransition,
       diagnosticExecution: result.diagnosticExecution ?? null,
       evidenceGraph: failureIntelligence?.evidenceGraph ?? initialEvidenceGraph,
       selectedCandidateId: result.selectedCandidateId ?? null,
@@ -1142,7 +1175,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       diagnosticExecution: result.diagnosticExecution ?? null,
       candidates: candidateSummaries
     };
-    if (progress === 'no_progress') { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
+    if (repeatedStagnation) { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
     if (attempt < maxAttempts) emit({ type: 'repair.retry_scheduled', attempt, nextAttempt: attempt + 1, reason: 'CANDIDATES_NOT_ELIGIBLE' });
   }
 
@@ -1151,6 +1184,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
   const loopEvidence = {
     maxAttempts,
     baseCapsuleSha256,
+    progressLedger: repairProgressLedger.snapshot(),
     attempts: attempts.map(item => ({
       attempt: item.attempt,
       status: item.status,
@@ -1159,6 +1193,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       errorCode: item.errorCode ?? null,
       failureSignature: item.failureSignature ?? null,
       progress: item.progress ?? 'unknown',
+      progressTransition: item.progressTransition ?? null,
       failureIntelligence: item.failureIntelligence ?? null,
       diagnosticExecution: item.diagnosticExecution ?? null,
       evidenceGraph: item.evidenceGraph ?? item.failureIntelligence?.evidenceGraph ?? initialEvidenceGraph,

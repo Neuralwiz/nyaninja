@@ -302,3 +302,38 @@ test('trusted diagnostic history is carried into planning and retires a refuted 
   assert.equal(result.experimentPlan.reason, 'ALL_HYPOTHESES_RESOLVED_BY_TRUSTED_DIAGNOSTICS');
   assert.equal(result.rootCause, 'unknown');
 });
+
+
+test('repair Failure Intelligence uses shared progress transitions across trusted candidate evaluations', () => {
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    identity: {
+      sourceCommitSha: 'd'.repeat(40), workspaceRevision: 7,
+      artifactDigest: 'c'.repeat(64), evaluatorDigest: 'e'.repeat(64)
+    },
+    candidates: [
+      { patchSha256: patchA, evaluation: { status: 'completed', exitCode: 1, testsPassed: false, evaluatorTrusted: true, errorCode: 'ASSERTION_A' } },
+      { patchSha256: patchB, evaluation: { status: 'completed', exitCode: 1, testsPassed: false, evaluatorTrusted: true, errorCode: 'ASSERTION_A' } },
+      { patchSha256: 'f'.repeat(64), evaluation: { status: 'completed', exitCode: 1, testsPassed: false, evaluatorTrusted: true, errorCode: 'ASSERTION_B' } },
+      { patchSha256: '9'.repeat(64), evaluation: { status: 'completed', exitCode: 0, testsPassed: true, evaluatorTrusted: true } }
+    ]
+  });
+  assert.equal(result.candidateProgress.schema, 'nyaninja/repair-candidate-progress/v1');
+  assert.equal(result.candidateProgress.evaluatedCount, 4);
+  assert.deepEqual(result.candidateProgress.transitions.map(item => item.transition), ['STAGNATED', 'STAGNATED', 'SHIFTED', 'RESOLVED']);
+  assert.equal(result.candidateProgress.progressed, true);
+  assert.deepEqual(result.candidateProgress.counts, { RESOLVED: 1, SHIFTED: 1, STAGNATED: 2 });
+});
+
+test('repair candidate progress ignores untrusted or incomplete evaluator outcomes', () => {
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [
+      { evaluation: { status: 'completed', exitCode: 0, testsPassed: true, evaluatorTrusted: false } },
+      { evaluation: { status: 'not_run', exitCode: null, testsPassed: false, evaluatorTrusted: true } }
+    ]
+  });
+  assert.equal(result.candidateProgress.evaluatedCount, 0);
+  assert.deepEqual(result.candidateProgress.transitions, []);
+  assert.equal(result.candidateProgress.progressed, false);
+});
