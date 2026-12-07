@@ -55,7 +55,7 @@ function validGameQualityDecision(value) {
       !['inspect', 'verify', 'repair', 'create', 'integrate', 'improve'].includes(row.type) ||
       typeof row.tool !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(row.tool) ||
       !validPriority(row.relativePriority) || typeof row.blocked !== 'boolean')) return false;
-  try { return canonicalJson(value).length <= 12000; } catch { return false; }
+  try { return canonicalJson(value).length <= 24000; } catch { return false; }
 }
 
 const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
