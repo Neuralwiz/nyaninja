@@ -284,3 +284,23 @@ De här diffarna är inte del av NyaNinja och ska inte automatiskt läggas in el
 6. Först därefter fastställ adapterkrav och börja Math & Simulation Lab med Aurelion, The Grift och Ashfall Phoenix som olika arkitekturfamiljer.
 
 **Beslutsgräns:** inga Frankstudio-diffar pushas av NyaNinja-arbetet utan uttryckligt godkännande. Inga produktionsresultat, matematikcertifieringar eller breda kompatibilitetspåståenden får härledas enbart från lokala tester eller skärmbilder.
+
+## 14. Implementation progress – first Math Lab foundation
+
+**Implemented in main (code foundation, not a complete simulation runner):**
+- `src/verification/slot-math-lab.mjs` defines a declarative, versioned adapter contract.
+- The adapter binds a project architecture to exact source commit and SHA-256 digest, canonical round entrypoint identifier, RNG identity, deterministic seed support, money units and declared game modes.
+- Simulation plans require explicit unique seeds, a bounded round budget, an exact source digest, read-only source snapshot, disabled network and sandbox-required execution.
+- The report summarizer accepts integer minor-unit observations and calculates observed RTP, hit frequency, feature-trigger frequency, observed maximum payout multiple and return dispersion.
+- A 95% normal-approximation interval is emitted only for fixed-stake samples with at least two observations. It is explicitly labeled approximate and is not a theoretical proof or regulatory certification.
+- Plan/adapter mismatches, tampered plans, duplicate round IDs, invalid money observations and budget overruns fail closed.
+- Regression coverage is in `test/slot-math-lab.test.mjs`.
+
+**Not implemented yet:**
+- No project adapter currently executes Aurelion, The Grift or Ashfall Phoenix.
+- No sandbox-side resolver invokes a project's canonical round function yet.
+- No Monte Carlo runner, exact enumerator, per-feature decomposition or independent payout evaluator is wired to this module.
+- No slot Math Lab tool/API is exposed to the agent yet.
+- No result is connected to RepairAgent or the evidence graph yet.
+
+**Next engineering slice:** implement the sandbox-side adapter resolver by reusing the existing Bubblewrap execution boundary and immutable project snapshots. It must resolve only an adapter identifier from a reviewed descriptor, never dynamically import a model-supplied path. First target a local deterministic fixture and prove seed replay; then add the Aurelion adapter, followed by The Grift and Ashfall Phoenix. The independent evaluator must be separate from the project's payout function and compare selected traces and accounting invariants. Do not mark the Math Lab as operational until this vertical slice passes CI and a reproducible sandbox proof.
