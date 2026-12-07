@@ -125,3 +125,18 @@ test('slot quality expectations are derived per game instead of fixed studio thr
     'RTP must be compared with its own confidence interval'
   ]) assert.ok(guidance.includes(phrase), 'missing adaptive quality guidance: ' + phrase);
 });
+
+
+test('game production loop delegates project-specific next-step decisions to the shared quality director', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'ADAPTIVE QUALITY DIRECTOR',
+    'objectives must describe outcomes that matter to this game',
+    'call game_quality_director',
+    'Mark evidence verified only when',
+    'failed, not_run or inconclusive honestly',
+    'existing mission journal',
+    'does not execute tools or certify quality',
+    'real task/resource budget'
+  ]) assert.ok(guidance.includes(phrase), 'missing adaptive director workflow: ' + phrase);
+});
