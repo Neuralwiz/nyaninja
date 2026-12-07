@@ -41,7 +41,7 @@ function sameVector(left, right) {
 
 /** Build a deterministic, model-free evidence packet from one verified capture. */
 export function createEvidencePacket({
-  capture, imageArtifacts, engineXraySamples
+  capture, missionId = null, imageArtifacts, engineXraySamples
 } = {}) {
   if (!verifyRuntimeCapture(capture) ||
       !Array.isArray(imageArtifacts) || imageArtifacts.length !== capture.frames.length ||
@@ -148,8 +148,12 @@ export function createEvidencePacket({
     throw new Error('EVIDENCE_PACKET_TEMPORAL_COVERAGE_INVALID');
   }
 
+  if (missionId != null && (typeof missionId !== 'string' || !missionId.trim() || missionId.length > 128)) {
+    throw new Error('EVIDENCE_PACKET_MISSION_ID_INVALID');
+  }
   const body = {
     schema: EVIDENCE_PACKET_SCHEMA,
+    ...(missionId ? { missionId } : {}),
     captureId: capture.captureId,
     captureDigest: capture.evidenceSha256,
     trigger: {
@@ -173,6 +177,7 @@ export function createEvidencePacket({
 export function verifyEvidencePacket(packet) {
   try {
     if (!packet || packet.schema !== EVIDENCE_PACKET_SCHEMA ||
+        (packet.missionId != null && (typeof packet.missionId !== 'string' || !packet.missionId.trim() || packet.missionId.length > 128)) ||
         typeof packet.captureId !== 'string' || !packet.captureId.trim() ||
         !digestPattern.test(packet.captureDigest ?? '') ||
         !digestPattern.test(packet.packetSha256 ?? '') ||

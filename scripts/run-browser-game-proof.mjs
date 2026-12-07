@@ -179,10 +179,11 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId, missionId }) {
 
     const packet = createEvidencePacket({
       capture,
+      missionId,
       imageArtifacts,
       engineXraySamples: capture.frames.map(frame => xraySamples.get(frame.tick))
     });
-    if (!verifyEvidencePacket(packet) || packet.capture?.missionId !== missionId) throw new Error('EVIDENCE_PACKET_VERIFICATION_FAILED');
+    if (!verifyEvidencePacket(packet) || packet.missionId !== missionId) throw new Error('EVIDENCE_PACKET_VERIFICATION_FAILED');
     const packetPath = resolve(OUTPUT_DIR, 'runtime-capture/evidence-packet.json');
     await writeFile(packetPath, JSON.stringify(packet, null, 2) + '\n', 'utf8');
     const persistedPacket = JSON.parse(await readFile(packetPath, 'utf8'));
