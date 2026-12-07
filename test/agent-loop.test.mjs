@@ -687,7 +687,7 @@ test('agent exposes the committed Mission DAG only with trusted executor and ind
  const registry=new ToolRegistry()
   .register({name:'mission_commit_plan',description:'Commit a bounded Mission plan',risk:'write',capabilities:['mission.plan.commit'],inputSchema:{type:'object',properties:{plan:{type:'object'}},required:['plan'],additionalProperties:false},execute:async()=>({created:true})})
   .register({name:'mission_execute_committed',description:'Execute the committed Mission plan',risk:'write',capabilities:['mission.execute'],inputSchema:{type:'object',properties:{},additionalProperties:false},execute:async()=>({status:'completed'})});
- const model={complete:async input=>{seen.push(structuredClone(input));return {kind:'final',text:'I inspected the available execution path.'};}};
+ const model={complete:async input=>{seen.push({messages:structuredClone(input.messages)});return {kind:'final',text:'I inspected the available execution path.'};}};
  const result=await runAgent({
   runId:'mission-dag-guidance',goal:'Implement a multi-stage feature',model,registry,authorizeTool:allow,answerPolicy,
   missionMemory:true,
