@@ -508,7 +508,7 @@ function evaluateProjectClaim(claim, scenarios) {
   else if (op === 'decreased') passed = Number.isFinite(before) && Number.isFinite(after) && after < before;
   const observed = { path: claim.assertion.path, op, before: before === undefined ? null : before, after: after === undefined ? null : after };
   return passed
-    ? { status: 'proven', scenario: claim.scenario, method: 'project_state_transition', evidence: observed }
+    ? { status: 'proven', scenario: claim.scenario, method: scenario.arranged === true ? 'arranged_input' : 'project_state_transition', evidence: observed }
     : { status: 'failed', scenario: claim.scenario, reason: 'PROJECT_ASSERTION_NOT_MET', observed };
 }
 
