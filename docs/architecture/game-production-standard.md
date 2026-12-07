@@ -10,6 +10,12 @@ The first delivery should be a complete playable vertical slice: start state, re
 
 Implementation quality includes coherent visual direction, readable silhouettes, camera framing, animation/state feedback, stable input and timing, responsive layout, and avoiding duplicate animation loops/listeners on restart. Existing source and assets must be inspected and preserved before edits.
 
+## Owner-grounded requirement contract
+
+Before implementation in a persistent project, the agent registers a per-request contract through `game_register_requirements`. Each objective contains an exact excerpt from the owner's prompt, an observable intended outcome and a relative importance. The Worker validates the excerpts and hashes the contract against the original request. The model is instructed to include all explicit mechanics, interactions, content and delivery constraints, without inventing genre defaults.
+
+The exact-artifact playtester requires every registered objective to map to a project-authored claim, a bounded real-input scenario and a read-only state assertion. An objective without a test remains visible as `not_run`, and the ledger reports requirement coverage separately from gameplay proof. The requirement contract is not itself proof and cannot certify that the model's decomposition is semantically complete.
+
 ## Verification boundary
 
 The agent should build/test and inspect the exact current preview or built artifact when those capabilities are available. It should exercise the defining mechanic, restart and a success/failure transition with real browser input where supported. Render inspection is not gameplay proof; unavailable interaction testing must be reported as unverified.
