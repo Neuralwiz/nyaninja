@@ -3,22 +3,23 @@
 // The browser used to *be* the run: the agent loop executed inside the /api/chat request, so a
 // phone that locked its screen or switched tab cancelled the work and left a lease that blocked
 // the retry for minutes. Here the run is a stream the host reads itself. Browsers only subscribe:
-// they replay the events they missed (by seq, within one epoch) and then follow live. If the host
-// itself is reset (deploy, runtime update) the watchdog alarm relaunches the same message, and the
-// server's mission recovery reuses every journaled tool result, so nothing runs twice.
+// they replay the events they missed (by seq, within one epoch) and then follow live.
+//
+// Nothing here may spend model credits on its own. A run starts only from an explicit POST /start
+// (a message the owner sent). If the host is reset (deploy, runtime update) or the run is cut, the
+// run is marked "paused": viewing it, the watchdog alarm and page loads never relaunch it. The owner
+// resumes by sending/continuing explicitly, and the server's mission recovery then reuses every
+// journaled tool result, so nothing runs twice.
 
 export const LIVE_RUN_RULES = Object.freeze({
   watchdogMs: 30_000,          // how often a running host checks that its run is still alive
-  wakeMs: 1_000,               // how soon a subscriber that finds no live run asks for a relaunch
   retainMs: 15 * 60_000,       // how long a finished run's events stay replayable
   heartbeatMs: 15_000,         // keep-alive for subscribers while the agent is quiet
   maxFrames: 20_000,           // replay window; older frames make a late subscriber fall back to the journal
-  maxReplayBytes: 8 * 1024 * 1024, // bound retained SSE payload memory as well as frame count
-  maxRelaunches: 20            // relaunches after resets (lease waits included) before the host gives up
+  maxReplayBytes: 8 * 1024 * 1024 // bound retained SSE payload memory as well as frame count
 });
 
 export const LIVE_RUN_RECORD_KEY = 'nyaninja:live-run:v1';
-const LEASE_BUSY = /MISSION_RUN_ALREADY_ACTIVE|MISSION_RUN_LEASE/;
 const TERMINAL_EVENTS = new Set(['done', 'error']);
 const SSE_HEADERS = Object.freeze({
   'content-type': 'text/event-stream; charset=utf-8',
@@ -47,10 +48,6 @@ function json(status, body) {
 function isEventStream(response) {
   return response instanceof Response && response.ok && response.body &&
     /^text\/event-stream/i.test(response.headers.get('content-type') ?? '');
-}
-
-function leaseBusy(data) {
-  return LEASE_BUSY.test(String(data?.error ?? '') + ' ' + String(data?.message ?? '') + ' ' + String(data?.diagnostic?.message ?? ''));
 }
 
 function canonicalJson(value) {
@@ -138,9 +135,9 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     for (const subscriber of [...subscribers]) send(subscriber, text);
   };
 
-  async function drain(reader, runEpoch, relaunch) {
+  async function drain(reader, runEpoch) {
     const decoder = new TextDecoder();
-    let buffer = '', terminal = null, published = 0;
+    let buffer = '', terminal = null;
     const handle = raw => {
       const frame = parseSseFrame(raw);
       if (!frame || pump?.epoch !== runEpoch) return;
@@ -150,9 +147,6 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         for (const subscriber of [...subscribers]) send(subscriber, formatSseFrame('heartbeat', { alive: true, live: true }));
         return;
       }
-      // A relaunch that meets the dead attempt's lease is not an answer: wait for the lease instead.
-      if (relaunch && published === 0 && event === 'error' && leaseBusy(data)) { terminal = 'lease_busy'; return; }
-      published += 1;
       publish(event, data);
       if (TERMINAL_EVENTS.has(event)) terminal = event;
     };
@@ -176,30 +170,31 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     if (!record || record.epoch !== runEpoch) return;
     if (stopped || terminal === 'done' || terminal === 'error') {
       finished = { status: stopped ? 'stopped' : terminal === 'done' ? 'completed' : 'failed', at: now() };
-      // The project key is only needed to relaunch; a finished run forgets it.
-      const { headers: _headers, body: _body, ...rest } = record;
-      await storage.put(LIVE_RUN_RECORD_KEY, { ...rest, status: finished.status, finishedAt: finished.at });
+      await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at });
       await setAlarm(finished.at + rules.retainMs);
       endAll(finished.status);
       return;
     }
-    // The stream ended without an answer (lease still held, or the run was cut): the watchdog relaunches.
-    await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'interrupted' });
-    await setAlarm(now() + (terminal === 'lease_busy' ? rules.watchdogMs : rules.wakeMs));
+    // The stream ended without an answer (the run was cut). It is NOT relaunched: it stays paused until the owner continues.
+    finished = { status: 'paused', at: now() };
+    await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
+    await setAlarm(finished.at + rules.retainMs);
+    endAll('paused');
   }
 
-  async function launch(record, { relaunch, requestBody = null }) {
+  /** The only way a model run begins: called from start(), i.e. from a message the owner sent. */
+  async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint }) {
     const runEpoch = randomId();
-    const next = { ...record, epoch: runEpoch, status: 'running', startedAt: now(), relaunches: relaunch ? (record.relaunches ?? 0) + 1 : 0 };
-    delete next.finishedAt;
+    // Only metadata is kept: no project key and no request body outlive the request they belong to.
+    const next = { epoch: runEpoch, status: 'running', startedAt: now(), message, clientMessageId, requestFingerprint };
     await storage.put(LIVE_RUN_RECORD_KEY, next);
     await setAlarm(now() + rules.watchdogMs);
     let response;
-    try { response = await runChat({ url: record.url, headers: record.headers, body: requestBody ?? JSON.stringify(record.body) }); }
+    try { response = await runChat({ url, headers, body: requestBody }); }
     catch (error) { response = json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }); }
     if (!isEventStream(response)) {
       // Rejected before any agent step (auth, validation, rate limit): nothing to keep alive.
-      if (!relaunch) await storage.put(LIVE_RUN_RECORD_KEY, { ...next, headers: undefined, body: undefined, status: 'rejected', finishedAt: now() });
+      await storage.put(LIVE_RUN_RECORD_KEY, { ...next, status: 'rejected', finishedAt: now() });
       return { response };
     }
     if (epoch !== runEpoch) {
@@ -207,8 +202,8 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       epoch = runEpoch; seq = 0; frames = []; replayBytes = 0; replayFloor = 0; finished = null;
       for (const subscriber of [...subscribers]) send(subscriber, formatSseFrame('live_reset', { epoch }));
     }
-    pump = { epoch: runEpoch, message: record.message, clientMessageId: record.clientMessageId ?? null, requestFingerprint: record.requestFingerprint ?? null, reader: response.body.getReader(), stopped: false };
-    waitUntil(drain(pump.reader, runEpoch, relaunch));
+    pump = { epoch: runEpoch, message, clientMessageId: clientMessageId ?? null, requestFingerprint: requestFingerprint ?? null, reader: response.body.getReader(), stopped: false };
+    waitUntil(drain(pump.reader, runEpoch));
     return { response: null };
   }
 
@@ -260,15 +255,12 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       }
       if (record && !record.clientMessageId && !(body.clientMessageId ?? null) &&
           record.requestFingerprint === fingerprint && finished && frames.length) return subscribe(0, null);
-      const { images: _images, ...durableBody } = body;
       const result = await launch({
-        url, headers,
-        // Images live in the mission's attachment store; a relaunch reloads them from there.
-        body: { ...durableBody, images: [] },
+        url, headers, requestBody: JSON.stringify(body),
         message: body.message,
         clientMessageId: body.clientMessageId ?? null,
         requestFingerprint: fingerprint
-      }, { relaunch: false, requestBody: JSON.stringify(body) }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }));
+      }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }));
       if (result.response) return result.response;
       return subscribe(0, epoch);
     },
@@ -277,10 +269,14 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       if (pump || frames.length || finished) return subscribe(after, knownEpoch);
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (record && ['running', 'interrupted'].includes(record.status)) {
-        // This instance was reset while the run was live: hold the subscriber and relaunch right away.
-        await setAlarm(now() + rules.wakeMs);
-        return subscribe(0, null);
+        // This instance was reset while the run was live. Looking at it must never restart it (that spends
+        // model credits): it is recorded as paused and the viewer is told so. The owner continues explicitly.
+        finished = { status: 'paused', at: now() };
+        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
+        await setAlarm(finished.at + rules.retainMs);
+        return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen pausades när servern startades om. Den startas inte om automatiskt.' });
       }
+      if (record?.status === 'paused') return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen är pausad. Den startas inte om automatiskt.' });
       return json(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
     },
     async stop() {
@@ -290,28 +286,25 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         try { await pump.reader.cancel('stopped by owner'); } catch {}
         return json(202, { ok: true, stopped: true });
       }
-      if (record && ['running', 'interrupted'].includes(record.status)) {
-        const { headers: _headers, body: _body, ...rest } = record;
-        await storage.put(LIVE_RUN_RECORD_KEY, { ...rest, status: 'stopped', finishedAt: now() });
+      if (record && ['running', 'interrupted', 'paused'].includes(record.status)) {
+        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'stopped', finishedAt: now() });
         return json(202, { ok: true, stopped: true });
       }
       return json(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
     },
-    /** Watchdog: relaunches a run whose host was reset; forgets finished runs after the replay window. */
+    /**
+     * Watchdog. It never starts model work: a run whose host was reset is marked paused, and finished or
+     * paused runs are forgotten after the replay window.
+     */
     async alarm() {
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (!record) return;
       if (['running', 'interrupted'].includes(record.status)) {
         if (pump) { await setAlarm(now() + rules.watchdogMs); return; }
-        if ((record.relaunches ?? 0) >= rules.maxRelaunches || !record.body || !record.headers) {
-          const { headers: _headers, body: _body, ...rest } = record;
-          await storage.put(LIVE_RUN_RECORD_KEY, { ...rest, status: 'abandoned', finishedAt: now() });
-          finished = { status: 'abandoned', at: now() };
-          endAll('abandoned');
-          await setAlarm(now() + rules.retainMs);
-          return;
-        }
-        await launch(record, { relaunch: true });
+        finished = { status: 'paused', at: now() };
+        await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
+        endAll('paused');
+        await setAlarm(finished.at + rules.retainMs);
         return;
       }
       const finishedAt = record.finishedAt ?? 0;

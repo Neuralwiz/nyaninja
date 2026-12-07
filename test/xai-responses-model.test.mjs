@@ -144,3 +144,17 @@ test('spent xAI credits are named as such, are not retried and do not leak the t
     return true;
   });
 });
+
+test('every model call reports what it cost: the provider figure when present, otherwise an estimate from tokens', async () => {
+  const reply = usage => sse({ type: 'response.completed', response: { usage, output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }] } });
+  const run = async usage => {
+    const model = createXaiResponsesModel({ apiKey: 'xai-test-secret', fetchImpl: async () => reply(usage) });
+    return (await model.complete({ messages: [{ role: 'user', content: 'Hej' }] })).telemetry;
+  };
+  const billed = await run({ input_tokens: 1000, output_tokens: 200, cost_in_usd_ticks: 250_000_000 });
+  assert.deepEqual({ costUsd: billed.costUsd, costSource: billed.costSource, inputTokens: billed.inputTokens }, { costUsd: 0.025, costSource: 'provider', inputTokens: 1000 });
+  const estimated = await run({ input_tokens: 100_000, output_tokens: 10_000, input_tokens_details: { cached_tokens: 40_000 } });
+  assert.deepEqual({ costUsd: estimated.costUsd, costSource: estimated.costSource, cachedInputTokens: estimated.cachedInputTokens }, { costUsd: 0.2, costSource: 'estimate', cachedInputTokens: 40_000 });
+  const unknown = await run(undefined);
+  assert.deepEqual({ costUsd: unknown.costUsd, costSource: unknown.costSource }, { costUsd: null, costSource: null });
+});

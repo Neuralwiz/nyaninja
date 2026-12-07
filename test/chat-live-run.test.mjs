@@ -232,60 +232,61 @@ test('stop reaches the agent run through the host', async () => {
   assert.equal(live.frames.at(-1).data.status, 'stopped');
 });
 
-test('a host reset relaunches the same message without the image, and subscribers hear the new epoch', async () => {
+test('a host reset never restarts the run: viewers and the watchdog only mark it paused, and no project key is kept', async () => {
   const first = fakeRun();
   const storage = memoryStorage();
-  const alarms = [];
   let calls = [];
   const make = runs => createChatLiveRunHost({
     storage,
     runChat: async input => { calls.push(input); return runs.shift().response(); },
-    setAlarm: at => { alarms.push(at); }, waitUntil: () => {}, now: () => 5_000,
-    randomId: (() => { let i = 0; return () => 'epoch-' + (++i) + '-' + runs.length; })()
+    setAlarm: () => {}, waitUntil: () => {}, now: () => 5_000,
+    randomId: (() => { let i = 0; return () => 'epoch-' + (++i); })()
   });
   const before = make([first]);
   await (await before.start({ url: 'https://nyaninja.test/api/chat', headers: { 'x-nyaninja-project-key': 'k'.repeat(64) }, body: body('Bygg', { images: ['data:image/png;base64,AAAA'] }) })).body.cancel();
-  assert.match(calls[0].body, /AAAA/, 'the first launch carries the image');
+  assert.equal(calls.length, 1, 'the owner\'s message started exactly one run');
+  assert.doesNotMatch(JSON.stringify(await storage.get(LIVE_RUN_RECORD_KEY)), /kkkk|AAAA|Bygg"?,"images/, 'neither the project key nor the image is stored');
   first.emit('status', { label: 'a' });
   await settle();
   // Deploy: the object is reset. Its memory is gone; storage says the run was live.
-  const second = fakeRun();
-  const after = make([second]);
   calls = [];
-  const waiting = reader(await after.subscribe({ after: 1, epoch: 'epoch-1-0' }));
-  assert.equal(alarms.at(-1), 5_000 + 1_000, 'a subscriber that finds no live run asks for a relaunch at once');
+  const spare = fakeRun();
+  const after = make([spare]);
+  const viewed = await after.subscribe({ after: 1, epoch: 'epoch-1' });
+  assert.equal(viewed.status, 404, 'looking at a dead run does not hold a stream open waiting for a relaunch');
+  assert.equal((await viewed.json()).error, 'LIVE_RUN_PAUSED');
   await after.alarm();
-  assert.equal(calls.length, 1);
-  const relaunched = JSON.parse(calls[0].body);
-  assert.equal(relaunched.message, 'Bygg');
-  assert.deepEqual(relaunched.images, [], 'images are reloaded from the mission attachment store, not kept here');
-  assert.equal(calls[0].headers['x-nyaninja-project-key'], 'k'.repeat(64));
-  second.emit('status', { label: 'Fortsätter' });
-  await settle();
-  const events = waiting.frames.map(f => f.event);
-  assert.equal(events.filter(e => e === 'live_reset').length >= 1, true);
-  assert.equal(events.at(-1), 'status');
-  assert.equal(waiting.frames.at(-1).data.seq, 1, 'a new epoch numbers from one');
-  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).relaunches, 1);
+  await (await after.subscribe({ after: 0, epoch: null })).text().catch(() => '');
+  await after.alarm();
+  assert.equal(calls.length, 0, 'viewing and the watchdog started no model run');
+  const record = await storage.get(LIVE_RUN_RECORD_KEY);
+  assert.equal(record.status, 'paused');
+  assert.equal(record.headers, undefined);
+  assert.equal(record.body, undefined);
 });
 
-test('a relaunch that meets the dead attempt\'s lease waits instead of reporting an error', async () => {
-  const storage = memoryStorage();
-  await storage.put(LIVE_RUN_RECORD_KEY, { status: 'running', epoch: 'old', url: 'https://nyaninja.test/api/chat', headers: { 'x-nyaninja-project-key': 'k'.repeat(64) }, body: body('Bygg'), message: 'Bygg', relaunches: 0 });
-  const busy = fakeRun();
-  const alarms = [];
-  const host = createChatLiveRunHost({
-    storage, runChat: async () => busy.response(), setAlarm: at => { alarms.push(at); },
-    waitUntil: () => {}, now: () => 10_000, randomId: () => 'epoch-new'
-  });
-  const waiting = reader(await host.subscribe({ after: 0, epoch: null }));
+test('the watchdog alarm of a live run only re-arms itself; a run that is cut stays paused', async () => {
+  const run = fakeRun();
+  const { host, storage, alarms, calls } = harness({ runs: [run] });
+  const live = reader(await start(host));
+  run.emit('status', { label: 'arbetar' });
+  await settle();
   await host.alarm();
-  busy.emit('error', { error: 'AGENT_RUN_FAILED', diagnostic: { message: 'MISSION_RUN_ALREADY_ACTIVE' } });
-  busy.end();
+  assert.equal(calls.length, 1, 'the alarm of a live run starts nothing');
+  assert.ok(alarms.length >= 2, 'it re-arms the watchdog');
+  // The upstream stream ends without an answer (cut).
+  run.end();
   await settle(12);
-  assert.equal(waiting.frames.some(f => f.event === 'error'), false, 'the lease wait is not shown as a failure');
-  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'interrupted');
-  assert.equal(alarms.at(-1), 10_000 + 30_000, 'the watchdog tries again after the lease interval');
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'paused');
+  assert.equal(live.frames.at(-1).event, 'live_end');
+  assert.equal(live.frames.at(-1).data.status, 'paused');
+  await host.alarm();
+  await host.alarm();
+  assert.equal(calls.length, 1, 'a cut run is not relaunched by any alarm');
+  assert.equal((await host.subscribe({ after: 0, epoch: 'epoch-1' })).status, 200, 'the replay of what happened is still viewable');
+  const stopped = await host.stop();
+  assert.equal(stopped.status, 202, 'a paused run can be closed');
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'stopped');
 });
 
 test('a rejected start (auth, validation) is returned as is and keeps nothing alive', async () => {

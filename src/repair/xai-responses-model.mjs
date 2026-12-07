@@ -1,3 +1,4 @@
+import { modelCallCost } from '../core/xai-credits.mjs';
 function parseSseFrame(frame) {
   let data = '';
   for (const line of frame.split(/\r?\n/)) if (line.startsWith('data:')) data += (data ? '\n' : '') + line.slice(5).trim();
@@ -140,10 +141,12 @@ function providerError(response, payload) {
   if (typeof requestId === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(requestId)) error.requestId = requestId;
   return error;
 }
-function modelTelemetry(result) {
+function modelTelemetry(result, model) {
   const usage = result?.usage ?? {};
   const count = value => Number.isSafeInteger(value) ? value : null;
+  const { costUsd, costSource } = modelCallCost({ model, usage });
   return {
+    costUsd, costSource, cachedInputTokens: count(usage.input_tokens_details?.cached_tokens),
     durationMs: result?.streamStats?.durationMs ?? null, firstFrameMs: result?.streamStats?.firstFrameMs ?? null,
     frames: result?.streamStats?.frames ?? null, frameTypes: result?.streamStats?.types ?? null,
     inputTokens: count(usage.input_tokens), outputTokens: count(usage.output_tokens),
@@ -193,7 +196,7 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         try { args = JSON.parse(item.arguments ?? '{}'); } catch { throw new Error('XAI_FUNCTION_ARGUMENTS_INVALID'); }
         return { id: item.call_id, name: item.name, arguments: args };
       });
-      const telemetry = { ...modelTelemetry(result), reasoningEffort: effort ?? 'default' };
+      const telemetry = { ...modelTelemetry(result, model), reasoningEffort: effort ?? 'default' };
       if (calls.length) return { kind: 'tool_calls', calls, usage: result.usage ?? null, telemetry };
       const text = outputText(result);
       return text.trim() ? { kind: 'final', text, usage: result.usage ?? null, telemetry } : { kind: 'final', text: 'Jag fick inget textinnehåll från modellen.', telemetry };

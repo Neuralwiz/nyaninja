@@ -24,6 +24,7 @@ import { validateGameRequirementContract } from '../core/game-requirement-contra
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
+import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
@@ -4451,6 +4452,12 @@ export async function handleXaiChat(request, env) {
   const images = Array.isArray(body.images) ? body.images : [];
   if (images.length > 1 || images.some(image => !validChatImage(image))) return response(400, { ok: false, error: 'CHAT_IMAGES_INVALID' });
   if (body.webSearch != null && typeof body.webSearch !== 'boolean') return response(400, { ok: false, error: 'CHAT_WEB_SEARCH_INVALID' });
+  // Every model call (chat, tools, search, image generation) runs inside this handler, so this is the one gate:
+  // spending xAI credits requires a message the owner sent into a project mission, with its own message id.
+  // Nothing that merely loads a page, views a run or reconnects can satisfy this.
+  if (body.projectId == null || body.missionId == null || body.clientMessageId == null) {
+    return response(400, { ok: false, error: 'MODEL_CALL_REQUIRES_USER_MISSION', message: 'Modellanrop kräver ett meddelande du själv skickat i ett uppdrag.' });
+  }
   chatRate.set(ip, prior && now - prior.startedAt < 60_000
     ? { startedAt: prior.startedAt, count: prior.count + 1 } : { startedAt: now, count: 1 });
   if (chatRate.size > 1000) for (const [key, value] of chatRate) if (now - value.startedAt > 60_000) chatRate.delete(key);
@@ -5166,10 +5173,35 @@ async function routeChat(request, env) {
   if (hosted.ok) result.headers.set('set-cookie', projectAccessCookieHeader(projectId, projectKey));
   return result;
 }
+/**
+ * The owner's real xAI credits (prepaid balance and today's spend) from the xAI Management API.
+ * Read-only: it spends nothing and starts nothing. The management key stays in the Worker.
+ */
+const creditsReaders = new Map();
+async function handleCredits(request, env) {
+  const url = new URL(request.url);
+  const projectId = url.searchParams.get('projectId');
+  const projectKey = request.headers.get('x-nyaninja-project-key');
+  if (!/^[a-f0-9]{32}$/.test(projectId ?? '') || !/^[a-f0-9]{64}$/.test(projectKey ?? '')) return response(401, { ok: false, error: 'PROJECT_ACCESS_KEY_REQUIRED' });
+  try {
+    const access = await coordinator(env, projectId).authorizeProjectAccess({ projectId, projectKey });
+    if (!access?.authorized) return response(403, { ok: false, error: 'PROJECT_ACCESS_DENIED' });
+  } catch { return response(503, { ok: false, error: 'PROJECT_ACCESS_STORE_UNAVAILABLE' }); }
+  // One reader per key keeps the short cache alive between requests inside the same isolate.
+  const cacheKey = String(env.XAI_MANAGEMENT_KEY ?? '') + '|' + String(env.XAI_TEAM_ID ?? '');
+  let reader = creditsReaders.get(cacheKey);
+  if (!reader) {
+    if (creditsReaders.size > 4) creditsReaders.clear();
+    reader = createXaiCredits({ managementKey: env.XAI_MANAGEMENT_KEY, teamId: env.XAI_TEAM_ID });
+    creditsReaders.set(cacheKey, reader);
+  }
+  return response(200, { ok: true, ...(await reader.read()) });
+}
 export async function handleRepairControlRequest(request, env) {
   try {
     const url = new URL(request.url);
     if (url.pathname === '/api/chat') return await routeChat(request, env);
+    if (url.pathname === '/api/credits' && request.method === 'GET') return await handleCredits(request, env);
     if (url.pathname === '/health' && request.method === 'GET') {
       const version = env.CF_VERSION_METADATA;
       return response(200, {
@@ -5767,6 +5799,8 @@ export function publicRepairControlEnvironment(env) {
     GAME_ASSETS: env.GAME_ASSETS,
     CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     XAI_API_KEY: env.XAI_API_KEY,
+    XAI_MANAGEMENT_KEY: env.XAI_MANAGEMENT_KEY,
+    XAI_TEAM_ID: env.XAI_TEAM_ID,
     RECEIPT_SIGNING_KEY_CONFIGURED: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY)
   });
 }

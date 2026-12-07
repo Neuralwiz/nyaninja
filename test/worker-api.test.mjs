@@ -837,7 +837,7 @@ test('durable Mission events, not browser memory, rebuild prior chat context', a
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.97', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001',
         message: 'Make the ranged enemy smarter.',
         projectId: 'e'.repeat(32),
         missionId,
@@ -885,7 +885,7 @@ test('first durable chat turn creates and starts a Mission in the existing proje
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.96', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001',
         message: 'Create an original dark fantasy game prototype.',
         projectId: 'f'.repeat(32),
         missionId,
@@ -955,7 +955,7 @@ test('durable project chat stores image attachments before journaling and forwar
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.112', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Use this image as the visual reference.', images: [image], projectId, missionId, webSearch: false })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', message: 'Use this image as the visual reference.', images: [image], projectId, missionId, webSearch: false })
     });
     const response = await handleRepairControlRequest(req, chatEnv);
     const stream = await response.text();
@@ -1016,7 +1016,7 @@ test('resumed durable chat reloads its mission image from private attachment sto
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.113', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Inspect this image and improve the game.', projectId, missionId, webSearch: false })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', message: 'Inspect this image and improve the game.', projectId, missionId, webSearch: false })
     });
     const response = await handleRepairControlRequest(req, chatEnv);
     const stream = await response.text();
@@ -1063,7 +1063,7 @@ test('public chat runs the durable agent, invokes web search and forwards screen
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.71', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001',
         message: 'What is the latest game engine news?',
         history: [{ role: 'user', content: 'Earlier question' }, { role: 'assistant', content: 'Earlier answer' }],
         images: ['data:image/jpeg;base64,AAAA'], webSearch: true, stream: true, projectId: 'a'.repeat(32)
@@ -1148,10 +1148,10 @@ test('public chat automatically recovers a transient provider outage and clears 
   ].join(''),{headers:{'content-type':'text/event-stream'}});
  };
  try{
-  const chatEnv={...env,XAI_API_KEY:'xai-test-secret'};
+  const chatEnv={...env,XAI_API_KEY:'xai-test-secret',RECEIPT_SIGNING_KEY_CONFIGURED:true};
   const req=new Request('https://repair.example/api/chat',{
-   method:'POST',headers:{'content-type':'application/json','cf-connecting-ip':'198.51.100.91'},
-   body:JSON.stringify({message:'Continue despite a temporary provider outage.',history:[],webSearch:false})
+   method:'POST',headers:{'content-type':'application/json','cf-connecting-ip':'198.51.100.91','x-nyaninja-project-key':projectAccessKey},
+   body:JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001', projectId: 'e'.repeat(32),message:'Continue despite a temporary provider outage.',history:[],webSearch:false})
   });
   const result=await handleRepairControlRequest(req,chatEnv);
   const stream=await result.text();
@@ -1193,7 +1193,7 @@ test('chat agent can call the persistent project workspace through its normal to
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.94', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Inspect my project files.', projectId, history: [], webSearch: false })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001', message: 'Inspect my project files.', projectId, history: [], webSearch: false })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
@@ -1242,7 +1242,7 @@ test('chat writes generated source into the durable workspace with a live saved 
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.95', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Create a small playable game.', projectId, history: [], webSearch: false })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001', message: 'Create a small playable game.', projectId, history: [], webSearch: false })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
@@ -1343,7 +1343,7 @@ test('chat fails closed before model or tools when the durable run-start event c
         'cf-connecting-ip': '198.51.100.111',
         'x-nyaninja-project-key': projectAccessKey
       },
-      body: JSON.stringify({
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001',
         message: 'Create a small game.',
         projectId: previewProjectId,
         missionId: 'mission-start-write-fails',
@@ -1419,7 +1419,7 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     };
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST', headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.98', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Outline the game.', projectId, missionId, webSearch: false })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', message: 'Outline the game.', projectId, missionId, webSearch: false })
     });
     const response = await handleRepairControlRequest(req, chatEnv);
     const reader = response.body.getReader();
@@ -1980,7 +1980,7 @@ test('project chat requires its owner key before creating a project session', as
  const originalFetch=globalThis.fetch;
  globalThis.fetch=async()=>{modelCalls++;throw new Error('must not call model');};
  try{
-  const req=new Request('https://repair.example/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({message:'Read my project',projectId:previewProjectId})});
+  const req=new Request('https://repair.example/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001',message:'Read my project',projectId:previewProjectId})});
   const result=await handleRepairControlRequest(req,{...env,XAI_API_KEY:'xai-test-secret',RECEIPT_SIGNING_KEY_CONFIGURED:true});
   assert.equal(result.status,401);
   assert.equal((await result.json()).error,'PROJECT_ACCESS_KEY_REQUIRED');
@@ -2637,7 +2637,7 @@ test('public chat reads a web page with web_read, fences it for the model and st
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.72', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Vad är nytt i Godot 4.5? Läs release notes.', history: [], images: [], webSearch: false, stream: true, projectId: 'b'.repeat(32) })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001', message: 'Vad är nytt i Godot 4.5? Läs release notes.', history: [], images: [], webSearch: false, stream: true, projectId: 'b'.repeat(32) })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
@@ -2691,7 +2691,7 @@ test('public chat streams the mission plan live and never hides open steps in th
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.73', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Jämför Godot 4.4 och 4.5 grundligt.', history: [], images: [], webSearch: false, stream: true, projectId: 'c'.repeat(32) })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001', message: 'Jämför Godot 4.4 och 4.5 grundligt.', history: [], images: [], webSearch: false, stream: true, projectId: 'c'.repeat(32) })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
@@ -2727,7 +2727,7 @@ test('research answers are source-checked: an invented price is sent back, then 
     const req = new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.74', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Vad är nytt i Godot 4.5?', history: [], images: [], webSearch: false, stream: true, projectId: 'd'.repeat(32) })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001', message: 'Vad är nytt i Godot 4.5?', history: [], images: [], webSearch: false, stream: true, projectId: 'd'.repeat(32) })
     });
     const result = await handleRepairControlRequest(req, chatEnv);
     const stream = await result.text();
@@ -2779,7 +2779,7 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     const chat = handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.75', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Logga in på banken och läs saldot.', history: [], images: [], webSearch: false, stream: true, projectId })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0001', missionId: 'guard-mission-0001', message: 'Logga in på banken och läs saldot.', history: [], images: [], webSearch: false, stream: true, projectId })
     }), chatEnv);
     const result = await chat;
     const reader = result.body.getReader();
@@ -2914,4 +2914,62 @@ test('chat exposes workspace_apply_edits and commits a model-issued multi-file d
     stub.readWorkspaceFile = originalRead;
     delete stub.applyWorkspaceEdits;
   }
+
+test('credit guard: a model call needs a project, a mission and a message id; no request without them reaches xAI', async () => {
+  const originalFetch = globalThis.fetch;
+  const outbound = [];
+  globalThis.fetch = async (url) => { outbound.push(String(url)); throw new Error('xAI must not be called'); };
+  const projectId = 'f'.repeat(32);
+  const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+  const post = body => handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.201', 'x-nyaninja-project-key': projectAccessKey },
+    body: JSON.stringify(body)
+  }), chatEnv);
+  try {
+    const base = { message: 'Fortsätt där du var', history: [], webSearch: false };
+    for (const incomplete of [
+      base,
+      { ...base, projectId },
+      { ...base, projectId, missionId: 'm-guard-1' },
+      { ...base, missionId: 'm-guard-1', clientMessageId: 'guard-client-message-0002' }
+    ]) {
+      const result = await parsed(await post(incomplete));
+      assert.equal(result.status, 400);
+      assert.equal(result.body.error, 'MODEL_CALL_REQUIRES_USER_MISSION');
+    }
+    assert.deepEqual(outbound, [], 'a rejected request made no call to xAI');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('credit guard: opening the app (history, live follow, games, missions, project list) never calls xAI', async () => {
+  const originalFetch = globalThis.fetch;
+  const outbound = [];
+  globalThis.fetch = async (url) => { outbound.push(String(url)); throw new Error('no outbound call is allowed while only viewing'); };
+  const projectId = 'f'.repeat(32);
+  const missionId = 'm-viewing-1';
+  let liveStarts = 0;
+  const viewEnv = {
+    ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true,
+    CHAT_RUN_HOST: { getByName() { return { async fetch(url) { if (String(url).endsWith('/start')) liveStarts++; return new Response('{"ok":false,"error":"LIVE_RUN_PAUSED"}', { status: 404, headers: { 'content-type': 'application/json' } }); } }; } },
+    REPAIR_COORDINATOR: { getByName() { return { ...stub, async getMission() { return null; }, async listMissionEvents() { return []; }, async listMissions() { return []; }, async listProjectMissions() { return []; } }; } }
+  };
+  const get = (path) => handleRepairControlRequest(new Request('https://repair.example' + path, {
+    headers: { 'x-nyaninja-project-key': projectAccessKey, accept: 'application/json' }
+  }), viewEnv);
+  try {
+    for (const path of [
+      '/v1/projects/' + projectId + '/missions/' + missionId + '/live?after=0&epoch=',
+      '/v1/projects/' + projectId + '/missions/' + missionId + '/chat',
+      '/v1/projects/' + projectId + '/games',
+      '/v1/projects/' + projectId + '/missions',
+      '/health'
+    ]) {
+      const result = await get(path);
+      await result.text();
+      assert.ok(result.status < 600);
+    }
+    assert.deepEqual(outbound, [], 'only viewing made no outbound call at all');
+    assert.equal(liveStarts, 0, 'following a run never starts one');
+  } finally { globalThis.fetch = originalFetch; }
 });
