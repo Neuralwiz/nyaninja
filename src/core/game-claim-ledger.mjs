@@ -595,6 +595,7 @@ function compactEvidence(evidence) {
 export function compactLedger(ledger) {
   if (!ledger?.claims) return null;
   return { schema: ledger.schema, artifactDigest: ledger.artifactDigest, verdict: ledger.verdict, summary: ledger.summary, contractPresent: ledger.contractPresent,
+    projectPlanStatus: ledger.projectPlanStatus ?? 'not_provided', projectPlanDigest: ledger.projectPlanDigest ?? null,
     claims: ledger.claims.map(row => ({ id: row.id, label: row.label, status: row.status, reason: row.reason ?? null, reasonText: row.status !== 'proven' && row.reason ? claimReasonText(row.reason) : null, method: row.method ?? null,
       evidence: compactEvidence(row.evidence),
       frames: (row.frames ?? []).map(frame => frame.label) })) };
