@@ -97,6 +97,16 @@ test('project-defined generic assertions prove real state transitions without ad
   assert.equal(ledger.claims[1].evidence.after, 3);
 });
 
+test('project-intent claims also guard unproven feature statements', () => {
+  const projectClaims = [{ id: 'door-opens', label: 'The ancient door opens', intent: 'open the ancient door', scenario: 'door-check', assertion: { op: 'equals', path: 'world.door.state', value: 'open' } }];
+  const run = { status: 'completed', contract: true, pageErrors: [], scenarios: { 'door-check': { snaps: [
+    { state: { world: { door: { state: 'closed' } } } }, { state: { world: { door: { state: 'closed' } } } }
+  ] } } };
+  const ledger = evaluateClaimLedger({ claims: [], projectClaims, run, artifactDigest: digest });
+  assert.deepEqual(unprovenClaimsInAnswer('The ancient door opens now.', ledger), ['UNPROVEN_GAME_CLAIM:project:door-opens']);
+  assert.deepEqual(unprovenClaimsInAnswer('The ancient door does not open yet.', ledger), []);
+});
+
 test('project assertions cannot traverse prototype-sensitive paths and never pass without two snapshots', () => {
   const projectClaims = [{ id: 'bad-path', label: 'Bad path', intent: 'open door', scenario: 'door-check', assertion: { op: 'exists', path: 'constructor.prototype' } }];
   const run = { status: 'completed', contract: true, pageErrors: [], scenarios: { 'door-check': { snaps: [{ state: {} }, { state: {} }] } } };
