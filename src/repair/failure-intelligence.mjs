@@ -304,7 +304,7 @@ export function analyzeRepairFailure({ status = 'unknown', candidates = [], erro
   }
   fingerprintInput.baselineComparison = baselineComparison;
   const fingerprint = sha256(canonicalJson(fingerprintInput));
-  const experimentPlan = selectRepairExperiment({ hypotheses, attemptedKinds: attemptedExperimentKinds });
+  const experimentPlan = selectRepairExperiment({ hypotheses, attemptedKinds: attemptedExperimentKinds, diagnosticResults });
   const causalGraph = buildFailureCausalGraph({ evidenceGraph, signals, hypotheses });
 
   return Object.freeze({

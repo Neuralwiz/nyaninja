@@ -29,14 +29,35 @@ function normalizeExperiment(hypothesis) {
 }
 
 /** Select at most one plan with stable tie-breaking and explicit execution status. */
-export function selectRepairExperiment({ hypotheses = [], attemptedKinds = [] } = {}) {
+export function selectRepairExperiment({ hypotheses = [], attemptedKinds = [], attemptedExperiments = [], diagnosticResults = [] } = {}) {
   if (!Array.isArray(hypotheses) || hypotheses.length > 12) throw new Error('REPAIR_EXPERIMENT_HYPOTHESES_INVALID');
   if (!Array.isArray(attemptedKinds) || attemptedKinds.length > 24 ||
       attemptedKinds.some(value => typeof value !== 'string')) throw new Error('REPAIR_EXPERIMENT_HISTORY_INVALID');
 
+  if (!Array.isArray(attemptedExperiments) || attemptedExperiments.length > 24 ||
+      attemptedExperiments.some(item => !item || typeof item !== 'object' ||
+        typeof item.kind !== 'string' || typeof item.hypothesisId !== 'string')) {
+    throw new Error('REPAIR_EXPERIMENT_HISTORY_INVALID');
+  }
+  if (!Array.isArray(diagnosticResults) || diagnosticResults.length > 8) {
+    throw new Error('REPAIR_EXPERIMENT_HISTORY_INVALID');
+  }
+
   const attempted = [...new Set(attemptedKinds)].sort();
+  const attemptedPairs = new Set([
+    ...attemptedExperiments.map(item => item.hypothesisId + ':' + item.kind),
+    ...diagnosticResults
+      .filter(item => item && typeof item.kind === 'string' && typeof item.hypothesisId === 'string' && item.status !== 'not_run')
+      .map(item => item.hypothesisId + ':' + item.kind)
+  ]);
   const normalized = hypotheses.map(normalizeExperiment).filter(Boolean);
-  const remaining = normalized.filter(item => !attempted.includes(item.kind));
+  const unresolved = normalized.filter(item => {
+    const hypothesis = hypotheses.find(candidate => candidate?.id === item.hypothesisId);
+    return !['supported_by_trusted_diagnostic', 'refuted_by_trusted_diagnostic'].includes(hypothesis?.status);
+  });
+  const remaining = unresolved.filter(item =>
+    !attempted.includes(item.kind) && !attemptedPairs.has(item.hypothesisId + ':' + item.kind)
+  );
   // An experiment without two distinct predicted outcomes cannot discriminate
   // between hypotheses. Keep it visible as a rejected plan, never selectable.
   const ranking = remaining.filter(item => item.falsifiable).map(item => ({
@@ -53,9 +74,11 @@ export function selectRepairExperiment({ hypotheses = [], attemptedKinds = [] } 
   if (!ranking.length) return Object.freeze({
     schema: 'nyaninja/repair-experiment-plan/v1',
     status: 'inconclusive',
-    reason: remaining.length === 0 && normalized.length > 0
-      ? 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED'
-      : 'NO_VALID_FALSIFIABLE_EXPERIMENT',
+    reason: unresolved.length === 0 && normalized.length > 0
+      ? 'ALL_HYPOTHESES_RESOLVED_BY_TRUSTED_DIAGNOSTICS'
+      : remaining.length === 0 && normalized.length > 0
+        ? 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED'
+        : 'NO_VALID_FALSIFIABLE_EXPERIMENT',
     selected: null, ranking: [], attemptedKinds: attempted
   });
 

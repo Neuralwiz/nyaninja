@@ -69,3 +69,41 @@ test('planner rejects oversized or malformed experiment history', () => {
   assert.throws(() => selectRepairExperiment({ hypotheses: Array(13).fill({}) }), /REPAIR_EXPERIMENT_HYPOTHESES_INVALID/);
   assert.throws(() => selectRepairExperiment({ attemptedKinds: [1] }), /REPAIR_EXPERIMENT_HISTORY_INVALID/);
 });
+
+
+test('planner scopes diagnostic history to its hypothesis instead of globally blacklisting an operation', () => {
+  const hypotheses = [
+    hypothesis('first-cause', 'verify_evaluator_binding', 'read_only', 'Digest differs.', 'Digests match.'),
+    hypothesis('second-cause', 'verify_evaluator_binding', 'read_only', 'Binding differs.', 'Binding matches.')
+  ];
+  const result = selectRepairExperiment({
+    hypotheses,
+    attemptedExperiments: [{ hypothesisId: 'first-cause', kind: 'verify_evaluator_binding' }]
+  });
+  assert.equal(result.status, 'selected');
+  assert.equal(result.selected.hypothesisId, 'second-cause');
+  assert.equal(result.selected.kind, 'verify_evaluator_binding');
+});
+
+test('planner never repeats a diagnostic for the same hypothesis', () => {
+  const hypotheses = [hypothesis('cause', 'repeat_boundary_probe', 'read_only', 'Boundary fails.', 'Boundary passes.')];
+  const result = selectRepairExperiment({
+    hypotheses,
+    diagnosticResults: [{
+      status: 'completed', executionStatus: 'completed',
+      hypothesisId: 'cause', kind: 'repeat_boundary_probe', outcome: 'inconclusive'
+    }]
+  });
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.reason, 'ALL_DIAGNOSTIC_EXPERIMENTS_ALREADY_ATTEMPTED');
+});
+
+test('planner retires hypotheses conclusively supported or refuted by trusted diagnostics', () => {
+  const hypotheses = [
+    { ...hypothesis('resolved', 'repeat_boundary_probe', 'read_only', 'A', 'B'), status: 'refuted_by_trusted_diagnostic' },
+    { ...hypothesis('confirmed', 'verify_evaluator_binding', 'read_only', 'C', 'D'), status: 'supported_by_trusted_diagnostic' }
+  ];
+  const result = selectRepairExperiment({ hypotheses });
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.reason, 'ALL_HYPOTHESES_RESOLVED_BY_TRUSTED_DIAGNOSTICS');
+});

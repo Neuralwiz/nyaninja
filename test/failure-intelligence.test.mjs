@@ -265,3 +265,40 @@ test('trusted diagnostic outcomes update only the targeted hypothesis and remain
   assert.equal(result.diagnosticResults[0].outcome, 'SUPPORTS_HYPOTHESIS');
   assert.equal(result.rootCause, 'unknown');
 });
+
+
+test('trusted diagnostic history is carried into planning and retires a refuted hypothesis', () => {
+  const identity = {
+    artifactDigest: 'c'.repeat(64),
+    sourceCommitSha: 'd'.repeat(40),
+    workspaceRevision: 7
+  };
+  const result = analyzeRepairFailure({
+    status: 'no_candidate',
+    candidates: [{
+      patchSha256: patchA,
+      evaluation: { status: 'failed', sandbox: { holdoutPassed: 1, holdoutTotal: 2, holdoutFailures: ['edge-case'] } }
+    }],
+    identity,
+    diagnosticResults: [{
+      status: 'completed', executionStatus: 'completed',
+      kind: 'holdout_failure_reproduction',
+      hypothesisId: 'candidate_breaks_hidden_scenario',
+      outcome: 'refutes_hypothesis',
+      evidenceSha256: patchB,
+      observation: {
+        source: 'trusted_repair_diagnostic',
+        status: 'unknown',
+        executionStatus: 'completed',
+        code: 'DIAGNOSTIC_REFUTES_HYPOTHESIS',
+        artifactDigest: identity.artifactDigest,
+        sourceCommitSha: identity.sourceCommitSha,
+        workspaceRevision: identity.workspaceRevision
+      }
+    }]
+  });
+  assert.equal(result.hypotheses[0].status, 'refuted_by_trusted_diagnostic');
+  assert.equal(result.experimentPlan.status, 'inconclusive');
+  assert.equal(result.experimentPlan.reason, 'ALL_HYPOTHESES_RESOLVED_BY_TRUSTED_DIAGNOSTICS');
+  assert.equal(result.rootCause, 'unknown');
+});

@@ -305,7 +305,8 @@ export async function runRepairAgent({
         status: 'no_candidate', candidates: [],
         repairEvidence: incomingRepairEvidence,
         identity: incomingEvidenceIdentity,
-        attemptedExperimentKinds: repairContext?.attemptedExperimentKinds ?? []
+        attemptedExperimentKinds: repairContext?.attemptedExperimentKinds ?? [],
+        diagnosticResults: Array.isArray(repairContext?.diagnosticHistory) ? repairContext.diagnosticHistory.slice(-8) : []
       })
     : null;
   if (preRepairFailureIntelligence) {
@@ -653,7 +654,8 @@ export async function runRepairAgent({
           observations: repairContext?.observations ?? []
         },
         identity,
-        attemptedExperimentKinds: repairContext?.attemptedExperimentKinds ?? []
+        attemptedExperimentKinds: repairContext?.attemptedExperimentKinds ?? [],
+        diagnosticResults: Array.isArray(repairContext?.diagnosticHistory) ? repairContext.diagnosticHistory.slice(-8) : []
       };
       const initialFailureIntelligence = analyzeRepairFailure(failureInput);
       const plan = initialFailureIntelligence.experimentPlan?.selected;
@@ -685,16 +687,15 @@ export async function runRepairAgent({
         status: failureInput.status,
         repairEvidence: failureInput.repairEvidence,
         identity,
-        attemptedExperimentKinds: [
-          ...failureInput.attemptedExperimentKinds,
-          ...(diagnosticExecution.status !== 'not_run' && diagnosticExecution.kind ? [diagnosticExecution.kind] : [])
-        ]
+        attemptedExperimentKinds: failureInput.attemptedExperimentKinds
       };
       failureIntelligence = analyzeRepairFailure({
         ...failureInput,
         ...failureIntelligenceInput,
-        diagnosticResults: diagnosticExecution.status === 'completed' || diagnosticExecution.status === 'inconclusive'
-          ? [diagnosticExecution] : []
+        diagnosticResults: [
+          ...(failureInput.diagnosticResults ?? []),
+          ...(diagnosticExecution.status !== 'not_run' && diagnosticExecution.kind ? [diagnosticExecution] : [])
+        ].slice(-8)
       });
     }
     emit({ type: 'repair.capsule_started' });
@@ -927,9 +928,12 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     try {
       const attemptRepairContext = {
         ...(input.repairContext ?? {}),
-        attemptedExperimentKinds: attempts
-          .filter(item => item.diagnosticExecution && item.diagnosticExecution.status !== 'not_run')
-          .map(item => item.diagnosticExecution.kind).filter(Boolean),
+        attemptedExperimentKinds: input.repairContext?.attemptedExperimentKinds ?? [],
+        diagnosticHistory: [
+          ...(Array.isArray(input.repairContext?.diagnosticHistory) ? input.repairContext.diagnosticHistory : []),
+          ...attempts.map(item => item.diagnosticExecution)
+            .filter(item => item && item.status !== 'not_run' && item.kind && item.hypothesisId)
+        ].slice(-8),
         repairEvidenceGraph: previousFailure?.failureIntelligence?.evidenceGraph ?? initialEvidenceGraph,
         ...(previousFailure ? {
           failureIntelligence: previousFailure.failureIntelligence ?? input.repairContext?.failureIntelligence ?? null,
@@ -952,9 +956,12 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
           failureEvidence: input.repairContext?.failureEvidence ?? null,
           observations: input.repairContext?.observations ?? []
         },
-        attemptedExperimentKinds: attempts
-          .filter(item => item.diagnosticExecution && item.diagnosticExecution.status !== 'not_run')
-          .map(item => item.diagnosticExecution.kind).filter(Boolean),
+        attemptedExperimentKinds: input.repairContext?.attemptedExperimentKinds ?? [],
+        diagnosticResults: [
+          ...(Array.isArray(input.repairContext?.diagnosticHistory) ? input.repairContext.diagnosticHistory : []),
+          ...attempts.map(item => item.diagnosticExecution)
+            .filter(item => item && item.status !== 'not_run' && item.kind && item.hypothesisId)
+        ].slice(-8),
         identity: {
           artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
           sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
@@ -992,9 +999,12 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
           failureEvidence: input.repairContext?.failureEvidence ?? null,
           observations: input.repairContext?.observations ?? []
         },
-          attemptedExperimentKinds: attempts
-            .filter(item => item.diagnosticExecution && item.diagnosticExecution.status !== 'not_run')
-            .map(item => item.diagnosticExecution.kind).filter(Boolean),
+          attemptedExperimentKinds: input.repairContext?.attemptedExperimentKinds ?? [],
+          diagnosticResults: [
+            ...(Array.isArray(input.repairContext?.diagnosticHistory) ? input.repairContext.diagnosticHistory : []),
+            ...attempts.map(item => item.diagnosticExecution)
+              .filter(item => item && item.status !== 'not_run' && item.kind && item.hypothesisId)
+          ].slice(-8),
           identity: {
             artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
             sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,

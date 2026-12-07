@@ -207,3 +207,62 @@ test('math lab and browser observations flow into the shared repair evidence gra
   assert.equal(captured.counts.stale, 0);
   assert.equal(captured.status, 'failures_observed');
 });
+
+
+test('repair loop carries trusted diagnostic evidence into the next attempt context', async () => {
+  const diagnosticExecution = {
+    schema: 'nyaninja/trusted-diagnostic-execution/v1',
+    status: 'completed', executionStatus: 'completed',
+    kind: 'holdout_failure_reproduction',
+    hypothesisId: 'candidate_breaks_hidden_scenario',
+    outcome: 'supports_hypothesis',
+    evidenceSha256: sha256('diagnostic-evidence'),
+    identity: { artifactDigest: sha256('artifact'), workspaceRevision: 9 },
+    evidence: { operationId: 'holdout_failure_reproduction', outcome: 'supports_hypothesis' },
+    observation: {
+      source: 'trusted_repair_diagnostic', status: 'unknown',
+      executionStatus: 'completed', code: 'DIAGNOSTIC_SUPPORTS_HYPOTHESIS',
+      artifactDigest: sha256('artifact'), workspaceRevision: 9
+    }
+  };
+  let secondAttemptHistory = null;
+  let call = 0;
+  const result = await runRepairAgentLoop(async input => {
+    call++;
+    if (call === 1) return {
+      status: 'no_candidate', candidates: [],
+      diagnosticExecution,
+      failureIntelligence: { fingerprint: sha256('first-failure'), evidenceGraph: { fingerprint: sha256('graph') } }
+    };
+    secondAttemptHistory = input.repairContext.diagnosticHistory;
+    return { status: 'repair_loop_exhausted', candidates: [] };
+  }, {
+    goal: 'diagnose a regression',
+    model: { propose: async args => args }
+  }, { maxAttempts: 2 });
+  assert.equal(result.repairLoop.attempts.length, 2);
+  assert.equal(secondAttemptHistory.length, 1);
+  assert.equal(secondAttemptHistory[0].evidenceSha256, diagnosticExecution.evidenceSha256);
+  assert.equal(secondAttemptHistory[0].outcome, 'supports_hypothesis');
+});
+
+test('repair loop preserves diagnostic history when a Mission is resumed', async () => {
+  const prior = {
+    status: 'completed', executionStatus: 'completed',
+    kind: 'verify_evaluator_binding', hypothesisId: 'evaluator_identity_mismatch',
+    outcome: 'refutes_hypothesis', evidenceSha256: sha256('prior-diagnostic'),
+    observation: { source: 'trusted_repair_diagnostic', status: 'unknown', executionStatus: 'completed', code: 'DIAGNOSTIC_REFUTES_HYPOTHESIS' }
+  };
+  let seen = null;
+  const result = await runRepairAgentLoop(async input => {
+    seen = input.repairContext.diagnosticHistory;
+    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'candidate-resume', candidates: [] };
+  }, {
+    goal: 'resume repair with existing evidence',
+    repairContext: { diagnosticHistory: [prior] },
+    model: { propose: async args => args }
+  }, { maxAttempts: 1 });
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].evidenceSha256, prior.evidenceSha256);
+  assert.equal(result.status, 'candidate_selected_pending_review');
+});
