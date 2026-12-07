@@ -16,7 +16,7 @@ export const GAME_ASSET_PROCESS_INPUT_SCHEMA=Object.freeze({
    margin:{type:'number'},feather:{type:'number'},color:{type:'array',minItems:3,maxItems:3,items:{type:'integer',minimum:0,maximum:255}},
    fit:{type:'string',enum:['contain','cover','stretch']},pixelArt:{type:'boolean'},square:{type:'boolean'},axis:{type:'string',enum:['x','y']},
    degrees:{type:'number'},brightness:{type:'number'},contrast:{type:'number'},saturation:{type:'number'},hue:{type:'number'},
-   temperature:{type:'number'},gamma:{type:'number'},blend:{type:'number}
+   temperature:{type:'number'},gamma:{type:'number'},blend:{type:'number'}
   },required:['op'],additionalProperties:false}},
   outputAssetId:{type:'string',pattern:'^[a-z0-9][a-z0-9._-]{1,63}$'},outputPath:{type:'string',minLength:16,maxLength:220},
   outputRole:{type:'string',minLength:1,maxLength:180},
@@ -24,7 +24,7 @@ export const GAME_ASSET_PROCESS_INPUT_SCHEMA=Object.freeze({
    cols:{type:'integer',minimum:1,maximum:16},rows:{type:'integer',minimum:1,maximum:16},
    outputAssetIds:{type:'array',minItems:2,maxItems:64,items:{type:'string',pattern:'^[a-z0-9][a-z0-9._-]{1,63}$'}},
    outputPathBase:{type:'string',minLength:16,maxLength:210},animationState:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,31}$'},
-   sequenceId:{type:'string',minLength:2,maxLength:64},fps:{type:'integer',minimum:1,maximum:24},loop:{type:'boolean}
+   sequenceId:{type:'string',minLength:2,maxLength:64},fps:{type:'integer',minimum:1,maximum:24},loop:{type:'boolean'}
   },required:['cols','rows','outputAssetIds','outputPathBase','animationState','sequenceId'],additionalProperties:false}
  },required:['sourceAssetId','expectedSha256','operations'],additionalProperties:false
 });
