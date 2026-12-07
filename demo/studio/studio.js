@@ -2105,3 +2105,5 @@ document.addEventListener("keydown",e=>{
 });
 
 void restoreChatSession().then(()=>loadMissionLibrary());
+const connectionDraft=new URLSearchParams(location.search).get("draft");
+if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}
