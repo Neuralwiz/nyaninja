@@ -379,3 +379,47 @@ test('agent run completion rejects invalid receipt evidence and unrecognized sta
     runId: 'chat-run-43', status: 'failed', receiptCount: 0, receiptDigest: 'bad'
   }), /MISSION_AGENT_RUN_RECEIPT_DIGEST_INVALID/);
 });
+
+
+test('mission journal stores bounded adaptive game quality decisions with their evidence references', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'game-quality-run', attemptId: 'game-quality-attempt' });
+  const gameQualityDecision = {
+    schema: 'nyaninja/game-quality-decision/v1',
+    status: 'action_selected',
+    selected: {
+      id: 'repair.mobile-contrast', objectiveId: 'visual.mobile-readability',
+      type: 'repair', tool: 'workspace_edit_file', relativePriority: 1.82,
+      evidenceRefs: ['browser:artifact:phone:frame-04']
+    },
+    missingEvidence: ['gameplay.progression'],
+    objectiveStates: [{
+      id: 'visual.mobile-readability', status: 'failed', importance: 1,
+      evidenceCount: 1, evidenceRefs: ['browser:artifact:phone:frame-04']
+    }],
+    rankedActions: [{
+      id: 'repair.mobile-contrast', objectiveId: 'visual.mobile-readability',
+      type: 'repair', tool: 'workspace_edit_file', relativePriority: 1.82, blocked: false
+    }]
+  };
+  m = apply(m, 'mission.agent_activity', {
+    runId: 'game-quality-run', attemptId: 'game-quality-attempt',
+    firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{
+      index: 1, activityType: 'gameplay.quality_decision_recorded',
+      label: 'Kvalitetsledaren valde nästa förbättring · repair.mobile-contrast',
+      tone: 'success', details: { gameQualityDecision }
+    }]
+  });
+  assert.equal(m.lastAgentRun.activityCount, 1);
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    runId: 'game-quality-run', attemptId: 'game-quality-attempt',
+    firstActivityIndex: 2, lastActivityIndex: 2,
+    items: [{
+      index: 2, activityType: 'gameplay.quality_decision_recorded',
+      label: 'Ogiltigt kvalitetsbeslut', tone: 'success',
+      details: { gameQualityDecision: { ...gameQualityDecision, status: 'certified' } }
+    }]
+  }), /MISSION_ACTIVITY_DETAIL_INVALID/);
+});
