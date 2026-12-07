@@ -4188,6 +4188,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (!binding || !verifierBinding || !executorTool || executorTool.availability !== true ||
             !verifierTool || verifierTool.availability !== true ||
             executorTool.name === verifierTool.name || verifierTool.risk !== 'read' ||
+            verifierTool.approvalPolicy === 'always' ||
+            verifierTool.version !== verifierBinding.toolVersion ||
+            !Array.isArray(verifierBinding.toolCapabilities) ||
+            verifierTool.capabilities.length !== verifierBinding.toolCapabilities.length ||
+            verifierTool.capabilities.some(capability => !verifierBinding.toolCapabilities.includes(capability)) ||
             !executorTool.inputSchema || typeof executorTool.inputSchema !== 'object') return [];
         return [{
           capabilityId: binding.capabilityId,
