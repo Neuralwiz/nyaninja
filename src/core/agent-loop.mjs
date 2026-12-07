@@ -79,6 +79,9 @@ export async function runAgent({
     typeof answerPolicy?.strip!=='function'||!registry||typeof registry.get!=='function')throw new Error('AGENT_ADAPTERS_REQUIRED');
  if(checkpointStore&&(!checkpointStore.get||!checkpointStore.save||!checkpointStore.clear))throw new Error('AGENT_CHECKPOINT_STORE_INVALID');
  const started=now(),goalDigest=digest(goal),allReceipts=[...(journal.entries??[])];
+ // The run budget is active execution time, not wall-clock time. Persist its remainder
+ // with the checkpoint so owner handoffs and Worker restarts do not consume it.
+ let activeBudgetMs=policy.maxRunMs,activeStartedAt=started;
  let checkpointVersion=0,checkpointSequence=0,nextStep=1,toolCalls=0,stalled=0,openPlanContinuations=0,finishGuardContinuations=0,protocolRecoveries=0,forceFinal=null,timeNoteSent=false,checkpointDisabled=false;
  let progressLedger=createProgressLedger(),lastNoProgress=null;
  let messages=[...history,{role:'user',content:goal}],mission=missionMemory?createMissionMemory({goal}):null;
@@ -89,6 +92,8 @@ export async function runAgent({
   if(stored) {
    checkpointVersion=stored.version;
    checkpoint=stored.checkpoint;
+   if(Number.isFinite(checkpoint.remainingActiveMs)) activeBudgetMs=Math.max(0,Math.min(policy.maxRunMs,checkpoint.remainingActiveMs));
+   activeStartedAt=now();
    if(checkpoint.runId!==checkpointKey||checkpoint.goalDigest!==goalDigest)throw new Error('AGENT_CHECKPOINT_CONTEXT_MISMATCH');
    if(checkpoint.workspaceRevision!==null&&checkpoint.workspaceRevision!==undefined) {
     if(typeof getWorkspaceRevision!=='function')throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
@@ -175,7 +180,7 @@ export async function runAgent({
  }
  const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
  const emit=event=>{try{onEvent?.(event);}catch{}};
- const remainingRunMs=()=>Math.max(0,policy.maxRunMs-(now()-started));
+ const remainingRunMs=()=>Math.max(0,activeBudgetMs-(now()-activeStartedAt));
  const saveCheckpoint=async step=>{
   if(!checkpointStore||checkpointDisabled)return;
   const sequence=checkpointSequence+1;
@@ -191,7 +196,8 @@ export async function runAgent({
    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
    messages:structuredClone(messages),baseMessages:structuredClone(baseMessages),
    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),openPlanContinuations,
-   forceFinal,timeNoteSent,lastStepStart
+   forceFinal,timeNoteSent,lastStepStart,
+   remainingActiveMs:remainingRunMs()
   };
   const saved=await checkpointStore.save({runId:checkpointKey,expectedVersion:checkpointVersion,checkpoint:value});
   if(saved?.saved!==true)throw new Error(saved?.reason||'AGENT_CHECKPOINT_PERSIST_FAILED');
@@ -506,7 +512,17 @@ export async function runAgent({
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED'),idempotencyKey:key}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name,status});
     if(status==='awaiting_approval'){await drain();}
-    if(status==='awaiting_approval')return {status,pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id},receipts:allReceipts,journal};
+    if(status==='awaiting_approval'){
+     // Persist the exact continuation point before yielding to the owner. The next
+     // attempt resumes this Mission with the remaining active-time budget, not a new clock.
+     let checkpointSaved=false;
+     try { await saveCheckpoint(step); checkpointSaved=checkpointVersion>0; }
+     catch(error) {
+      emit({type:'agent.handoff_checkpoint_failed',step,reason:String(error?.message??'AGENT_CHECKPOINT_PERSIST_FAILED')});
+     }
+     emit({type:'agent.run_budget_paused',step,remainingActiveMs:remainingRunMs(),checkpointSaved,reason:'OWNER_HANDOFF'});
+     return {status,pending:{tool:tool.name,arguments:call.arguments,idempotencyKey:key,receipt:receipt.id},remainingActiveMs:remainingRunMs(),checkpointSaved,receipts:allReceipts,journal};
+    }
     continue;
    }
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.

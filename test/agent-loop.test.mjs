@@ -725,3 +725,28 @@ test('agent does not advertise Mission DAG execution when trusted bindings are u
  assert.equal(result.status,'completed');
  assert.equal(received.messages.some(message=>message.role==='system'&&message.content.startsWith('MISSION DAG EXECUTION CONTEXT')),false);
 });
+
+
+test('active run time freezes at owner approval and resumes from the same durable checkpoint',async()=>{
+ let clock=10_000,modelCalls=0,executions=0;
+ const checkpointRows=new Map();
+ const checkpointStore={
+  async get({runId}){const row=checkpointRows.get(runId);return row?structuredClone(row):null;},
+  async save({runId,expectedVersion=0,checkpoint}){const prior=checkpointRows.get(runId);const version=prior?.version??0;if(version!==expectedVersion)return {saved:false,reason:'AGENT_CHECKPOINT_VERSION_CONFLICT',version};checkpointRows.set(runId,{version:version+1,checkpoint:structuredClone(checkpoint)});return {saved:true,version:version+1};},
+  async clear({runId,expectedVersion}){const prior=checkpointRows.get(runId);if(!prior||prior.version!==expectedVersion)return {cleared:false};checkpointRows.delete(runId);return {cleared:true};}
+ };
+ const registry=new ToolRegistry().register({name:'owner_gate',description:'Wait for owner approval',risk:'external',execute:async()=>{executions++;return {ok:true};}});
+ const model={complete:async()=>{modelCalls++;if(modelCalls===1){clock+=40;return {kind:'tool_calls',calls:[{id:'owner-1',name:'owner_gate',arguments:{}}]};}return {kind:'final',text:'Continued after owner handoff.'};}};
+ const first=await runAgent({runId:'handoff-run',checkpointKey:'handoff-run',goal:'Continue after owner approval',model,registry,authorizeTool:allow,answerPolicy,checkpointStore,now:()=>clock,policy:runPolicy({maxRunMs:100})});
+ assert.equal(first.status,'awaiting_approval');
+ assert.equal(first.remainingActiveMs,60);
+ assert.equal(first.checkpointSaved,true);
+ assert.equal(executions,0);
+ assert.equal(checkpointRows.get('handoff-run').checkpoint.remainingActiveMs,60);
+ // A long wait for the owner must not consume the agent's active budget.
+ clock+=24*60*60*1000;
+ const second=await runAgent({runId:'handoff-run',checkpointKey:'handoff-run',goal:'Continue after owner approval',model,registry,authorizeTool:allow,answerPolicy,checkpointStore,now:()=>clock,policy:runPolicy({maxRunMs:100})});
+ assert.equal(second.status,'completed');
+ assert.equal(second.answer,'Continued after owner handoff.');
+ assert.equal(executions,0);
+});
