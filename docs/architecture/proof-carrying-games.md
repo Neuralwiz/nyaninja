@@ -59,3 +59,8 @@ game's assets because "Nytt uppdrag" only rotated the mission inside the same pr
   `--broken` fixture refutes attack/kill/XP/loot/boss/equipment with traces.
 - Unit tests: `test/game-claim-ledger.test.mjs`, `test/artifact-playtest.test.mjs`,
   `test/game-runtime-kit.test.mjs`, `test/game-proof-integration.test.mjs`.
+
+
+## Project-derived browser probes
+
+A game may expose an optional `testPlan` object on the object passed to `NyaKit.contract({ ... })`. Keys are existing proof-ledger scenario IDs (for example `move`, `attack`, or `inventory`); values are ordered arrays of real-input operations. The browser runner validates the plan before use: keyboard codes must be allowlisted, controls and arrange names are bounded identifiers, waits and repeats are capped, state paths are read-only, and arbitrary JavaScript is never accepted. Plans are bound to the exact captured artifact and their SHA-256 digest is recorded in the playtest receipt. Missing or invalid plans retain the compatibility path; they never become proof by themselves. A plan describes how to exercise a mechanic, not what result should count as success: the ledger still evaluates source-owned snapshots and evidence.
