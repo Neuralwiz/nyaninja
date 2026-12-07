@@ -3056,9 +3056,10 @@ test('paired local devices authenticate through the same Runner Bridge without s
   assert.equal(result.status, 200);
   assert.ok(calls.some(call => call[0] === 'authenticateRunnerDevice' &&
     call[1].runnerId === 'local-device-1' && call[1].credential === 'device-secret'));
-  await assert.rejects(async () => handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+  const denied = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
     method: 'POST', token: operatorToken,
     identityHeader: 'x-runner-id', identity: 'local-device-1',
     body: { supportedKinds: ['source-repair'] }
-  }), env), /REPAIR_CONTROL_UNAUTHORIZED/);
+  }), env));
+  assert.equal(denied.status, 401);
 });

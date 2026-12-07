@@ -5723,7 +5723,7 @@ export async function handleRepairControlRequest(request, env) {
       return response(200, { ok: true, devices });
     }
 
-    const runnerDeviceAction = /^\\/v1\\/projects\\/[^/]+\\/runner\\/devices\\/([A-Za-z0-9._:-]{1,120})\\/(rotate|revoke)$/.exec(url.pathname);
+    const runnerDeviceAction = /^\/v1\/projects\/[^/]+\/runner\/devices\/([A-Za-z0-9._:-]{1,120})\/(rotate|revoke)$/.exec(url.pathname);
     if (runnerDeviceAction && request.method === 'POST') {
       requireSingleCredential(request, env.OPERATOR_API_TOKEN);
       const project = coordinator(env, projectId);
