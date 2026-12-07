@@ -1480,8 +1480,6 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
   'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded', 'gameplay.requirements_contract_registered',
   'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
-  'repair.attempt_started', 'repair.attempt_failed', 'repair.progress_classified', 'repair.retry_scheduled',
-  'repair.retry_stopped', 'repair.attempt_completed', 'repair.candidate_selected', 'repair.loop_completed',
   'project.memory_loaded', 'project.memory_unavailable', 'project.memory_updated'
 ]);
 
@@ -1506,7 +1504,7 @@ function chatAgentActivityFromEvent(event) {
     ? stageCandidate : null;
   const details = {};
   const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
-    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'generationNumber', 'generationLimit', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics', 'candidateCount'];
+    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'generationNumber', 'generationLimit', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics'];
   for (const key of ['budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd']) {
     if (typeof event[key] === 'number' && Number.isFinite(event[key]) && event[key] >= 0) details[key] = Math.round(event[key] * 1e6) / 1e6;
   }
@@ -1531,16 +1529,13 @@ function chatAgentActivityFromEvent(event) {
   if (status) details.status = status;
   if (stage) details.stage = stage;
   if (reason) details.reason = reason;
-  for (const key of ['action','reviewStatus','selectedCandidateId']) {
+  for (const key of ['action','reviewStatus']) {
     const value = safeChatActivityText(event[key], 48);
     if (value) details[key] = value;
   }
   if (typeof event.backfillComplete === 'boolean') details.memoryBackfillComplete = event.backfillComplete;
   if (typeof event.visualFrameChanged === 'boolean') details.visualFrameChanged = event.visualFrameChanged;
   if (typeof event.verification === 'string') details.verification = safeChatActivityText(event.verification, 48);
-  if (['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(event.transition)) details.transition = event.transition;
-  if (typeof event.progressed === 'boolean') details.progressed = event.progressed;
-  if (typeof event.repeated === 'boolean') details.repeated = event.repeated;
   if (Array.isArray(event.mechanicResults)) {
     details.mechanicResults = event.mechanicResults
       .filter(item => item && ['movement','combat','collision','progression','score','restart'].includes(item.mechanic) &&
@@ -1744,18 +1739,6 @@ function chatAgentActivityFromEvent(event) {
       break;
     case 'repair.agent_failed': label = 'Lagningsagenten misslyckades'; tone = 'error'; break;
     case 'repair.agent_skipped': label = 'Lagningsagenten kunde inte starta'; tone = 'warning'; break;
-    case 'repair.attempt_started': label = 'Repair startar försök ' + String(event.attempt ?? ''); break;
-    case 'repair.progress_classified':
-      label = 'Repair bedömer framsteg: ' + String(event.transition ?? 'unknown');
-      tone = event.transition === 'RESOLVED' ? 'success' : event.transition === 'REGRESSED' ? 'error'
-        : ['STAGNATED', 'unknown'].includes(event.transition) ? 'warning' : 'working';
-      break;
-    case 'repair.attempt_failed': label = 'Reparationsförsöket hittade fortfarande ett fel'; tone = 'warning'; break;
-    case 'repair.retry_scheduled': label = 'Nytt reparationsförsök planerat'; break;
-    case 'repair.retry_stopped': label = 'Repair stoppade upprepade försök'; tone = 'warning'; break;
-    case 'repair.attempt_completed': label = 'Reparationsförsöket är klart'; tone = 'success'; break;
-    case 'repair.candidate_selected': label = 'En reparationskandidat valdes för granskning'; tone = 'success'; break;
-    case 'repair.loop_completed': label = 'Repair-loopen är klar'; tone = 'success'; break;
   }
   return { activityType: type, label: label.slice(0, 220), tone, details };
 }
@@ -1773,7 +1756,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
           !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
       const details = {};
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'subject', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
-        'reason', 'action', 'reviewStatus', 'transition', 'progressed', 'repeated', 'selectedCandidateId', 'candidateCount', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
+        'reason', 'action', 'reviewStatus', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus', 'responsiveStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
         const value = item.details?.[key];
