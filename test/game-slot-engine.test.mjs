@@ -121,10 +121,12 @@ test('slot_design_math tunes, writes spec and engine, and rejects invalid specs 
   const tool = createSlotDesignMathTool({ projectCoordinator: pc });
   const bad = await tool.execute({ spec: { ...fixture('classic-lines'), pays: 'diagonal' } });
   assert.equal(bad.ok, false); assert.equal(bad.error, 'NYASLOT_PAY_MODEL_INVALID'); assert.equal(files.size, 0);
-  const good = await tool.execute({ spec: fixture('classic-lines') });
+  const qualityProfile = { rationale: 'The creative brief wants a broad, forgiving reward rhythm.', hitRateRange: [0, 1] };
+  const good = await tool.execute({ spec: fixture('classic-lines'), qualityProfile });
   assert.deepEqual(good.files, ['slot-math.json', 'nyaninja-slot.js']);
   const saved = JSON.parse(files.get('slot-math.json').content);
   assert.equal(saved.report.specDigest.length, 64);
+  assert.deepEqual(saved.report.qualityProfile, qualityProfile);
   assert.ok(good.summary.rtp.includes('target 96.00 %'));
   assert.ok(good.usage.spin.includes('Never compute a win in the client'));
 });
