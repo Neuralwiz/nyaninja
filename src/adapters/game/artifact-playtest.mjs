@@ -209,7 +209,7 @@ const frameDigest = shot => (shot?.mediaType === 'image/jpeg' && !screenshotIssu
  * Run the full playtest against a signed artifact and return the claim ledger plus frames.
  * executeBrowser(code) → { status:'completed', result } | { status:'error', error }
  */
-export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifactDigest, claims, slotSpec = null, emit = () => {}, maxMs = 150_000, now = () => Date.now() } = {}) {
+export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifactDigest, claims, ownerGoal = '', slotSpec = null, emit = () => {}, maxMs = 150_000, now = () => Date.now() } = {}) {
   if (typeof executeBrowser !== 'function') throw new Error('PLAYTEST_BROWSER_REQUIRED');
   if (!SHA256.test(artifactDigest ?? '')) throw new Error('PLAYTEST_ARTIFACT_DIGEST_INVALID');
   const started = now();
@@ -217,7 +217,8 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
   let projectPlan = null;
   let projectPlanDigest = null;
   const wantsAssets = (claims ?? []).some(claim => ['raster_visuals', 'sprite_alpha', 'animation'].includes(claim.id));
-  const plan = [...ids.filter(id => !['death', 'restart'].includes(id)), ...(wantsAssets ? ['assets'] : []), ...ids.filter(id => ['death', 'restart'].includes(id))];
+  let plan = [...ids.filter(id => !['death', 'restart'].includes(id)), ...(wantsAssets ? ['assets'] : []), ...ids.filter(id => ['death', 'restart'].includes(id))];
+  let projectClaims = [];
   const run = { status: 'completed', scenarios: {}, pageErrors: [], contract: false, pageLoaded: false, seed: null, slotSpec, projectPlanStatus: 'not_provided' };
   const errorSet = new Set();
   const frames = [];
@@ -230,7 +231,9 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     emit({ type: 'gameplay.playtest_scenario_started', scenario: id, index: index + 1, count: plan.length });
     let result;
     try {
-      const ops = id === 'assets' ? ASSET_SCENARIO : (projectPlan?.[id] ?? PLAYTEST_SCENARIOS[id]);
+      const selectedOps = id === 'assets' ? ASSET_SCENARIO : (projectPlan?.scenarios?.[id] ?? projectPlan?.[id] ?? PLAYTEST_SCENARIOS[id]);
+      const dynamicScenario = projectPlan?.scenarios && Object.hasOwn(projectPlan.scenarios, id) && !Object.hasOwn(PLAYTEST_SCENARIOS, id);
+      const ops = dynamicScenario ? [{ op: 'snap', label: 'before' }, ...selectedOps, { op: 'snap', label: 'after' }] : selectedOps;
       result = await executeBrowser(buildPlaytestScenarioCode(artifactUrl, id, ops, { navigate: index === 0 }));
     } catch (error) {
       result = { status: 'error', error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_BROWSER_FAILED' };
@@ -245,18 +248,43 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         const candidate = raw.testPlan;
         if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
           try {
-            const entries = Object.entries(candidate);
+            const scenarioMap = candidate.scenarios && typeof candidate.scenarios === 'object' && !Array.isArray(candidate.scenarios)
+              ? candidate.scenarios : candidate;
+            const entries = Object.entries(scenarioMap);
+            const customEntries = entries.filter(([scenario]) => !Object.hasOwn(PLAYTEST_SCENARIOS, scenario));
+            const claimsInput = Array.isArray(candidate.claims) ? candidate.claims : [];
             if (entries.length > 0 && entries.length <= 12 && entries.every(([scenario, scenarioOps]) =>
-              Object.hasOwn(PLAYTEST_SCENARIOS, scenario) && scenario !== 'boot' && scenario !== 'slotplay' && scenario !== 'moments' &&
-              Array.isArray(scenarioOps) && scenarioOps.length <= 40)) {
+              /^[a-z][a-z0-9_-]{1,31}$/.test(scenario) && scenario !== 'boot' && scenario !== 'slotplay' && scenario !== 'moments' &&
+              Array.isArray(scenarioOps) && scenarioOps.length <= 40) &&
+              claimsInput.length <= 12 && claimsInput.every(claim => {
+                if (!claim || typeof claim !== 'object' || !/^[a-z][a-z0-9_-]{1,31}$/.test(claim.id || '') ||
+                  typeof claim.label !== 'string' || claim.label.length < 2 || claim.label.length > 120 ||
+                  typeof claim.intent !== 'string' || claim.intent.length < 8 || claim.intent.length > 500 ||
+                  !String(ownerGoal).toLocaleLowerCase().includes(claim.intent.toLocaleLowerCase()) ||
+                  typeof claim.scenario !== 'string' || !Object.hasOwn(scenarioMap, claim.scenario) ||
+                  !claim.assertion || typeof claim.assertion !== 'object') return false;
+                const assertion = claim.assertion;
+                if (!/^[A-Za-z][A-Za-z0-9_-]*(?:\\.[A-Za-z][A-Za-z0-9_-]*){0,7}$/.test(assertion.path || '') ||
+                  assertion.path.split('.').some(part => ['__proto__', 'prototype', 'constructor'].includes(part)) ||
+                  !['changed', 'increased', 'decreased', 'equals', 'truthy', 'falsy', 'exists'].includes(assertion.op)) return false;
+                if (assertion.op === 'equals' && !['string', 'number', 'boolean'].includes(typeof assertion.value) && assertion.value !== null) return false;
+                const ops = scenarioMap[claim.scenario];
+                const hasInput = list => list.some(op => op.op === 'key' || op.op === 'control' || op.op === 'mouse' ||
+                  (op.op === 'repeat' && Array.isArray(op.body) && hasInput(op.body)));
+                return hasInput(ops);
+              })) {
               const planBudget = { count: 0 };
               for (const [, scenarioOps] of entries) validateProjectPlanOps(scenarioOps, 0, planBudget);
-              projectPlan = Object.fromEntries(entries);
+              for (const scenario of customEntries.map(([id]) => id)) if (!claimsInput.some(claim => claim.scenario === scenario)) throw new Error('PROJECT_TEST_SCENARIO_WITHOUT_CLAIM');
+              projectPlan = { scenarios: Object.fromEntries(entries), claims: claimsInput };
+              projectClaims = claimsInput.map(claim => ({ ...claim, assertion: { ...claim.assertion } }));
               projectPlanDigest = createHash('sha256').update(JSON.stringify(projectPlan)).digest('hex');
               run.projectPlanStatus = 'accepted';
               run.projectPlanDigest = projectPlanDigest;
+              const additions = customEntries.map(([scenario]) => scenario).filter(scenario => !plan.includes(scenario));
+              plan = [...plan, ...additions];
             } else run.projectPlanStatus = 'rejected';
-          } catch { run.projectPlanStatus = 'rejected'; }
+          } catch { run.projectPlanStatus = 'rejected'; projectClaims = []; }
         }
       }
       run.seed ??= raw.snaps?.find(snap => snap?.state?.seed !== undefined)?.state?.seed ?? null;
@@ -284,8 +312,9 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     emit({ type: 'gameplay.playtest_scenario_completed', scenario: id, index: index + 1, count: plan.length, ok: !run.scenarios[id].error });
   }
   run.pageErrors = [...errorSet].slice(0, 12);
-  const ledger = evaluateClaimLedger({ claims, run, artifactDigest, inspectedAt: now() });
+  const ledger = evaluateClaimLedger({ claims, projectClaims, run, artifactDigest, inspectedAt: now() });
   ledger.projectPlanStatus = run.projectPlanStatus;
+  ledger.projectClaimCount = projectClaims.length;
   ledger.projectPlanDigest = run.projectPlanDigest ?? null;
   ledger.durationMs = now() - started;
   ledger.scenarioTrace = Object.fromEntries(Object.entries(run.scenarios).map(([id, item]) => [id, { arranged: item.arranged === true, trace: item.trace ?? [], error: item.error ?? null }]));
