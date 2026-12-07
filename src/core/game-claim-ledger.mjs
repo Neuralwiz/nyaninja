@@ -610,9 +610,10 @@ export function ledgerRepairBrief(ledger) {
     const steps = row.scenario && PLAYTEST_SCENARIOS[row.scenario] ? PLAYTEST_SCENARIOS[row.scenario].filter(op => !['snap', 'shot'].includes(op.op)).map(op => op.op + (op.key ? ':' + op.key : op.name ? ':' + op.name : op.target ? ':' + op.target : '')).join(' → ') : '';
     if (Array.isArray(row.observed?.fixes) && row.observed.fixes.length) lines.push('- ' + row.id + ' [' + row.status + '] fix: ' + row.observed.fixes.join(' '));
     lines.push('- ' + row.id + ' [' + row.status + '] ' + (row.reason ?? '') +
+      (row.intent ? ' · owner intent: ' + row.intent : '') +
       (row.fields ? ' · expose: ' + row.fields.join(', ') : '') +
       (row.observed ? ' · observed: ' + JSON.stringify(row.observed).slice(0, 220) : '') +
-      (steps ? ' · scenario: ' + steps : ''));
+      (steps ? ' · scenario: ' + steps : ledger.scenarioTrace?.[row.scenario]?.trace?.length ? ' · observed trace: ' + ledger.scenarioTrace[row.scenario].trace.slice(0, 8).join(' → ') : ''));
   }
   lines.push('Fix the simulation (not the snapshot) so the scenario produces the signal, keep arrange() a pure test set-up, rebuild, and the playtest runs again automatically on the new artifact.');
   return lines.join('\n');
