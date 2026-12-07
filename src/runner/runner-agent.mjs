@@ -80,8 +80,16 @@ export async function runRunnerOnce({
 
   let workspace;
   let heartbeatBusy = false;
+  let heartbeatPromise = null;
   let leaseLost = null;
   let heartbeatTimer;
+  const stopHeartbeat = async () => {
+    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    heartbeatTimer = null;
+    // Do not race a lease renewal against result submission. A failed in-flight
+    // heartbeat means ownership is uncertain and the result must not be submitted.
+    if (heartbeatPromise) await heartbeatPromise;
+  };
   try {
     const snapshotResponse = await api.snapshot(job.jobId, capability.token);
     if (!snapshotResponse.snapshot ||
@@ -96,7 +104,7 @@ export async function runRunnerOnce({
     heartbeatTimer = setInterval(() => {
       if (heartbeatBusy || leaseLost) return;
       heartbeatBusy = true;
-      api.heartbeat(job.jobId, capability.token)
+      heartbeatPromise = api.heartbeat(job.jobId, capability.token)
         .catch(error => { leaseLost = error; })
         .finally(() => { heartbeatBusy = false; });
     }, heartbeatIntervalMs);
@@ -106,14 +114,18 @@ export async function runRunnerOnce({
       argv: job.evaluator.argv,
       timeoutMs: config.timeoutMs
     });
+    await stopHeartbeat();
     if (!execution || execution.executed !== true || !Number.isInteger(execution.exitCode)) {
       return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: execution?.errorCode ?? 'RUNNER_EXECUTION_NOT_CONFIRMED' });
     }
     if (leaseLost) return Object.freeze({ status: 'needs_reconciliation', jobId: job.jobId, reason: 'RUNNER_LEASE_LOST' });
 
     const finishedAt = now().toISOString();
+    const uncertainExecution = execution.timedOut === true || execution.overflow === true;
     const result = {
-      status: execution.exitCode === 0 && !execution.timedOut && !execution.overflow ? 'completed' : 'failed',
+      // A timeout/output cap is not a trustworthy ordinary failure, even if the
+      // process happened to expose exit code zero before the limit was enforced.
+      status: uncertainExecution ? 'unknown' : execution.exitCode === 0 ? 'completed' : 'failed',
       executed: true,
       sourceCommitSha: job.source.commitSha,
       evaluatorSha256: job.evaluator.sha256,
@@ -134,7 +146,7 @@ export async function runRunnerOnce({
       receipt: submitted.job?.runnerReceipt ?? null
     });
   } finally {
-    if (heartbeatTimer) clearInterval(heartbeatTimer);
+    await stopHeartbeat();
     await workspace?.cleanup();
   }
 }

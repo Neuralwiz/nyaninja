@@ -16,7 +16,7 @@ The first implementation is a provider-neutral Runner Bridge contract with a SQL
 - A claim returns a random job-scoped bearer capability. Only its SHA-256 digest is persisted.
 - The capability is bound to one job, runner identity, source commit, evaluator digest, write roots and lease expiry.
 - Heartbeats extend a live lease. Expired work can be claimed again within a bounded attempt budget.
-- Results must bind the original source commit and pinned evaluator, exact argv, execution timestamps and artifact/log digests.
+- Results must bind the original source commit and pinned evaluator, exact argv, execution timestamps and artifact/log digests. A timeout or output-limit termination is recorded as `unknown`, never converted into a normal failed result solely from a possibly misleading exit code.
 - The bridge signs an immutable receipt over the accepted result. This proves the bridge accepted those bytes; it does not prove that the runner told the truth or that the code is safe.
 - A distinct verifier identity must evaluate the returned artifact. The runner cannot verify its own work.
 - A pass requires a completed zero-exit runner result, a candidate artifact digest, the pinned evaluator digest and an independent verifier evidence digest.

@@ -120,3 +120,16 @@ test('long-running poll loop returns bounded summary instead of retaining every 
   assert.deepEqual(summary, { processed: 1, lastOutcome: { status: 'idle' }, hadError: false });
   assert.deepEqual(seen, ['idle']);
 });
+
+
+for (const limit of ['timedOut', 'overflow']) {
+  test('runner classifies a zero-exit ' + limit + ' as unknown rather than a false pass/failure', async () => {
+    const state = setup({ execution: { [limit]: true } });
+    const outcome = await runRunnerOnce({ ...state, now: () => new Date('2026-12-03T10:00:05.000Z') });
+    assert.equal(outcome.status, 'result_submitted');
+    const submitted = state.calls.find(call => call.path.endsWith('/result')).body.result;
+    assert.equal(submitted.status, 'unknown');
+    assert.equal(submitted.exitCode, 0);
+    assert.equal(submitted.executed, true);
+  });
+}
