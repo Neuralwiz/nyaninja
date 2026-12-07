@@ -240,9 +240,9 @@ test("Studio exposes an owner-scoped Mission Library and an explicit new-session
   assert.match(html, /x-nyaninja-project-key/);
   assert.match(html, /function openSavedMission/);
   assert.match(html, /function startNewMission/);
-  assert.match(html, /Fortsätter där körningen avbröts/);
-  assert.match(html, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
-  assert.doesNotMatch(html, /textContent="Återuppta körning"/);
+  assert.match(html, /Pausad · väntar på ditt val/);
+  assert.doesNotMatch(html, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
+  assert.match(html, /textContent="Fortsätt uppdraget"/);
   assert.match(html, /NyaNinja minns fortfarande projektet/);
 });
 
