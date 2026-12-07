@@ -301,7 +301,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
               projectPlanDigest = createHash('sha256').update(JSON.stringify(projectPlan)).digest('hex');
               run.projectPlanStatus = 'accepted';
               run.projectPlanDigest = projectPlanDigest;
-              const additions = customEntries.map(([scenario]) => scenario).filter(scenario => !plan.includes(scenario));
+              const additions = [...new Set([...customEntries.map(([scenario]) => scenario), ...claimsInput.map(claim => claim.scenario)])].filter(scenario => !plan.includes(scenario));
               plan = [...plan, ...additions];
             } else run.projectPlanStatus = 'rejected';
           } catch { run.projectPlanStatus = 'rejected'; projectClaims = []; }
