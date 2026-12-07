@@ -112,3 +112,24 @@ test('slot_design_math tunes, writes spec and engine, and rejects invalid specs 
   assert.ok(good.summary.rtp.includes('target 96.00 %'));
   assert.ok(good.usage.spin.includes('Never compute a win in the client'));
 });
+
+test('slot_rounds is judged by replaying recorded rounds, without the snapshot contract', async () => {
+  const { evaluateClaimLedger, extractGameClaims, PLAYTEST_SCENARIOS } = await import('../src/core/game-claim-ledger.mjs');
+  const { buildPlaytestScenarioCode } = await import('../src/adapters/game/artifact-playtest.mjs');
+  const spec = fixture('classic-lines'), engine = N.create(spec);
+  assert.ok(extractGameClaims('Gör en slot med 10 linjer').some(c => c.id === 'slot_rounds'));
+  assert.equal(extractGameClaims('ett plattformsspel', { usesNyaSlot: true }).find(c => c.id === 'slot_rounds').source, 'project');
+  const recorded = seed => { const r = engine.spin({ seed }); return { seed, mode: 'base', betMinor: 20, wagerMinor: 20, totalWinMinor: r.totalWinMinor, shownWin: engine.format(r.totalWinMinor), balanceBeforeMinor: 1000, balanceAfterMinor: 980 + r.totalWinMinor }; };
+  const claims = [{ id: 'slot_rounds', label: 'x', scenario: 'slotplay' }];
+  const judge = (slotplay, slotSpec = spec) => evaluateClaimLedger({ claims, artifactDigest: 'c'.repeat(64), run: { status: 'completed', contract: false, pageLoaded: true, pageErrors: [], slotSpec, scenarios: { boot: { snaps: [] }, slotplay } } }).claims[0];
+  const good = { snaps: [], trace: ['slot:desktop:2', 'slot:phone:1'], slotRounds: { desktop: [recorded('s1'), recorded('s2')], phone: [recorded('s3')] } };
+  assert.equal(judge(good).status, 'proven');
+  assert.equal(judge(good, null).reason, 'SLOT_SPEC_MISSING');
+  assert.equal(judge({ ...good, slotRounds: { desktop: good.slotRounds.desktop } }).reason, 'PHONE_VIEWPORT_NOT_MEASURED');
+  assert.equal(judge({ snaps: [], trace: ['slot:desktop:unbound'] }).reason, 'SLOT_RUNTIME_NOT_BOUND');
+  assert.equal(judge({ snaps: [], trace: ['slot:desktop:no-round-0'], slotRounds: { desktop: [] } }).reason, 'SLOT_SPIN_DID_NOTHING');
+  const cheat = judge({ ...good, slotRounds: { ...good.slotRounds, phone: [{ ...recorded('s3'), totalWinMinor: 99999 }] } });
+  assert.equal(cheat.status, 'failed'); assert.equal(cheat.observed.mismatches[0].code, 'SLOT_WIN_NOT_ENGINE_RESULT');
+  assert.doesNotThrow(() => new Function('browser', 'return (' + buildPlaytestScenarioCode('https://a.example/x/', 'slotplay', PLAYTEST_SCENARIOS.slotplay) + ')'));
+  assert.throws(() => buildPlaytestScenarioCode('https://a.example/x/', 'slotplay', [{ op: 'slotSpins', label: 'x', count: 99 }]), /PLAYTEST_SLOT_SPINS_INVALID/);
+});

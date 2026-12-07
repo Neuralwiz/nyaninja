@@ -304,3 +304,23 @@ De här diffarna är inte del av NyaNinja och ska inte automatiskt läggas in el
 - No result is connected to RepairAgent or the evidence graph yet.
 
 **Next engineering slice:** implement the sandbox-side adapter resolver by reusing the existing Bubblewrap execution boundary and immutable project snapshots. It must resolve only an adapter identifier from a reviewed descriptor, never dynamically import a model-supplied path. First target a local deterministic fixture and prove seed replay; then add the Aurelion adapter, followed by The Grift and Ashfall Phoenix. The independent evaluator must be separate from the project's payout function and compare selected traces and accounting invariants. Do not mark the Math Lab as operational until this vertical slice passes CI and a reproducible sandbox proof.
+
+## 15. Implementation progress – NyaSlot (fas 4: slots som NyaNinja bygger)
+
+**Implementerat i main (vertikal skiva med bevis):**
+- `src/core/game-slot-engine.mjs` – **NyaSlot**, en deterministisk rundmotor för spel NyaNinja skapar. Samma källkod körs i webbläsaren (`nyaninja-slot.js`, `window.NyaSlot`) och i Worker/Node. Deklarativ spec `nyaslot/v1`: vinstmodellerna `lines`, `ways`, `cluster` och `anywhere`, wilds, tumble, scatter → free spins med retrigger, multiplikatorsymboler (per spin eller ackumulerande), feature buy och maxvinsttak. Varje runda är en ren funktion av (spec, seed, insats, läge). Pengar räknas i heltal minor units. Klienten presenterar `round.base.steps`/`round.free` och räknar aldrig själv. RNG:n (sfc32/cyrb128) duger för lekpengar och simulering, men är **inte certifierad**.
+- `src/core/game-slot-math.mjs` – stratifierad RTP-skattning: basspelets bidrag plus triggerfrekvens × featurens snittvinst, där snittvinsten mäts på köpta features. Den görs för att free spins annars dominerar variansen. Vinsttabellen skalas i ett steg mot mål-RTP (vikter lämnas orörda), feature buy prissätts till samma RTP och kontrollen görs på separata seeds. Fynden har åtgärdsförslag. Observationerna summeras via `summarizeSlotSimulation` (samma rapportformat som Math Lab). `replaySlotRounds` spelar om webbläsarens rundor.
+- Verktyget `slot_design_math` skriver `slot-math.json` (spec + rapport) och `nyaninja-slot.js` via den hashade skrivvägen. Budgeten är anpassad för en Worker-request (cirka 6 s), med ett bredare intervall än i CI.
+- Claim `slot_rounds` och scenariot `slotplay`: speltestaren klickar på spelets bundna snurrknapp på dator och 390 × 844 och trycker igenom NyaMoments-överlägg. Ledgern spelar sedan om varje registrerad runda mot projektets `slot-math.json` och kontrollerar vinst, visad text och saldo. Claimet kräver inte gameplay-kontraktet. `game_starts` godtar en slots tillstånd (saldo + insats/rutnät) i stället för en spelarfigur.
+- Riktlinjerna kräver NyaSlot för varje slot. Ingen hjul-, vinsttabell- eller RTP-kod får skrivas för hand.
+
+**Bevis:**
+- `test/game-slot-engine.test.mjs`: determinism, att webbläsarbygget ger samma runda, de fyra vinstmodellerna på handgjorda rutnät, tumble/free spins/köp/tak, felkoder, inställning mot mål, fynd, omspelning och ledger-bedömning.
+- `npm run slot:rounds-proof` (i CI): en ärlig slot bevisas med 9 rundor (6 desktop + 3 mobil), alla med visning och saldo kontrollerade. Underkända fall: ett spel som visar och krediterar mer än motorn betalade, ett spel som räknar egna vinster och en död snurrknapp. Ett obundet spel ger `not_implemented`.
+- Originalfixturen Lantern Tide (6×5 anywhere, tumble, multiplikatorer, köp) ställs in mot 96,5 %. Kontrollen gav 96,4–97,0 % över tre seeds, med intervall på ±1,1 pp vid 300 000 basrundor + 100 000 features.
+
+**Inte gjort / gränser:**
+- Ingen exakt enumerering. Allt är Monte Carlo med redovisat intervall och ingen certifiering.
+- Ingen adapter för externa spel (Aurelion/The Grift/Ashfall). Det är fortsatt Math Lab-arbetet i avsnitt 14; NyaSlot ersätter det inte.
+- Feature-läget har inga separata volatilitetsprofiler eller ante-läge ännu. Hold & Win och Megaways-liknande variabla hjul saknas.
+- Inget originalt referensspel med full grafik, animation och ljud är byggt från tomt workspace ännu (nästa steg i fas 4).

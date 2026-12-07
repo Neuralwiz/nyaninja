@@ -1,3 +1,4 @@
+import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -2823,14 +2824,20 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         for (const path of [GAME_MOMENTS_PATH, 'public/' + GAME_MOMENTS_PATH]) {
           try { if (await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 64 })) { usesMoments = true; break; } } catch {}
         }
-        const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments });
+        // A project with slot-math.json is a NyaSlot game: every round the playtester plays is replayed against it.
+        let slotSpec = null;
+        try {
+          const file = await projectCoordinator.readWorkspaceFile({ path: GAME_SLOT_SPEC_PATH, offset: 0, maxChars: 400000 });
+          if (file && typeof file.content === 'string' && file.nextOffset === null) slotSpec = JSON.parse(file.content)?.spec ?? null;
+        } catch { slotSpec = null; }
+        const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
         if (gameClaims.length && artifactPreview && browserEvidence.status !== 'failed') {
           try {
             const playtest = await runArtifactPlaytest({
               executeBrowser: code => executionAgent.executeBrowser({ code }),
               artifactUrl: artifactPreview.url,
               artifactDigest: artifactCapture.manifest.artifactDigest,
-              claims: gameClaims, emit
+              claims: gameClaims, slotSpec, emit
             });
             claimLedger = playtest.ledger;
             emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),

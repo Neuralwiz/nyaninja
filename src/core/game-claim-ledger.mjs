@@ -1,4 +1,5 @@
 import { momentFindings } from './game-moments.mjs';
+import { replaySlotRounds } from './game-slot-math.mjs';
 /**
  * Proof-carrying games: the feature-claim ledger.
  *
@@ -48,6 +49,7 @@ export const CLAIM_CATALOGUE = Object.freeze([
   { id: 'sprite_alpha', label: 'Sprites har genomskinlig bakgrund', match: /\b(assets?|sprites?|grafik|riktiga spelassets)/i, scenario: 'global' },
   { id: 'animation', label: 'Animationer syns (gång, attack)', match: /\b(animation\w*|animera\w*|animated)/i, scenario: 'global' },
   { id: 'asset_readability', label: 'Grafiken syns tydligt i spelet, även på mobil', match: /\b(assets?|grafik|sprites?|riktiga|detaljerad|snygg\w*|graphics|mobil\w*|telefon|phone|mobile|läsbar\w*|tydlig\w*)/i, scenario: 'readability' },
+  { id: 'slot_rounds', label: 'Varje runda i spelet är exakt motorns resultat (vinst, visning, saldo)', match: /\b(slot\w*|casino\w*|kasino\w*|rtp|enarmad\w*|spelautomat\w*)\b/i, scenario: 'slotplay' },
   { id: 'big_moments', label: 'De stora stunderna (stor vinst, bonus) håller studionivå', match: /\b(slot\w*|casino|kasino|big ?win\w*|stor\w* vinst\w*|storvinst\w*|free ?spins?|frispel\w*|bonus\w*|jackpot\w*|pragmatic|studionivå|wow)/i, scenario: 'moments' }
 ]);
 
@@ -59,6 +61,7 @@ const GAME_WORDS = /\b(game|gameplay|spel(?:et|en|ar|a)?|rpg|rollspel|platformer
  * facts.hasGeneratedArt: the project holds generated or uploaded game images (or a locked art bible),
  * so the owner never has to say "graphics" for them to be shown as sprites, cut out and readable on a phone.
  * facts.usesMoments: the project loads NyaMoments, so its big moments are held to MOMENT_RULES.
+ * facts.usesNyaSlot: the project has slot-math.json, so every played round is replayed against it.
  */
 const ART_CLAIMS = Object.freeze(['raster_visuals', 'sprite_alpha', 'asset_readability']);
 export function extractGameClaims(goal = '', facts = {}) {
@@ -82,6 +85,10 @@ export function extractGameClaims(goal = '', facts = {}) {
       const entry = CLAIM_CATALOGUE.find(item => item.id === id);
       rows.push({ id, label: entry.label, scenario: entry.scenario, source: 'project' });
     }
+  }
+  if (facts?.usesNyaSlot === true && !has('slot_rounds')) {
+    const entry = CLAIM_CATALOGUE.find(item => item.id === 'slot_rounds');
+    rows.push({ id: entry.id, label: entry.label, scenario: entry.scenario, source: 'project' });
   }
   if (facts?.usesMoments === true && !has('big_moments')) {
     const entry = CLAIM_CATALOGUE.find(item => item.id === 'big_moments');
@@ -126,6 +133,12 @@ export const PLAYTEST_SCENARIOS = Object.freeze({
   readability: [{ op: 'measure', on: true }, { op: 'wait', ms: 1500 }, { op: 'snap', label: 'desktop' },
     { op: 'viewport', width: 390, height: 844, mobile: true }, { op: 'wait', ms: 1800 }, { op: 'snap', label: 'phone' }, { op: 'shot', label: 'phone' },
     { op: 'viewport', reset: true }, { op: 'wait', ms: 500 }, { op: 'measure', on: false }],
+  // Real clicks on the game's own spin button (bound with __NYANINJA_SLOT__.bind) at desktop and phone size;
+  // every round the player saw is then replayed in the Worker against slot-math.json.
+  slotplay: [{ op: 'slotSpins', label: 'desktop', count: 6 },
+    { op: 'viewport', width: 390, height: 844, mobile: true }, { op: 'wait', ms: 600 },
+    { op: 'slotSpins', label: 'phone', count: 3 },
+    { op: 'viewport', reset: true }, { op: 'wait', ms: 300 }],
   // The game's own NyaMoments, rehearsed through the same code paths at desktop and phone size:
   // full sequences for pacing and frame times, one tapped big win for skip latency.
   moments: [{ op: 'rehearse', label: 'desktop', names: ['bigWin', 'bonusIntro', 'multiplier', 'clusterBurst'], shotAtMs: 2600, shot: 'moment-desktop' },
@@ -138,7 +151,7 @@ export const PLAYTEST_SCENARIOS = Object.freeze({
   restart: [{ op: 'snap', label: 'before' }, { op: 'mouse', target: 'restart' }, { op: 'wait', ms: 300 }, { op: 'control', name: 'restart', ms: 90 }, { op: 'wait', ms: 700 }, { op: 'snap', label: 'after' }, { op: 'shot', label: 'restart' }]
 });
 /** Fixed scenario order: destructive scenarios (death, restart) run last. */
-export const SCENARIO_ORDER = Object.freeze(['boot', 'move', 'chase', 'attack', 'kill', 'pickup', 'inventory', 'equip', 'area', 'boss', 'readability', 'moments', 'pause', 'death', 'restart']);
+export const SCENARIO_ORDER = Object.freeze(['boot', 'slotplay', 'move', 'chase', 'attack', 'kill', 'pickup', 'inventory', 'equip', 'area', 'boss', 'readability', 'moments', 'pause', 'death', 'restart']);
 
 /**
  * When is a figure readable in a real game? Heuristics, stated openly: the player must be at least
@@ -251,7 +264,8 @@ function evaluateClaim(claim, run) {
   switch (claim.id) {
     case 'game_starts': {
       const scene = sceneOf(a);
-      const ok = (anyField([a], PLAYER_X) || anyField([a], ['player'])) && !SCENES_DEAD.has(scene) && run.pageErrors.length === 0;
+      // A slot has no player figure: its live state is the balance, the bet and the grid.
+      const ok = (anyField([a], PLAYER_X) || anyField([a], ['player']) || anyField([a], ['balance', 'credit', 'balanceMinor']) && anyField([a], ['bet', 'betMinor', 'grid', 'reels'])) && !SCENES_DEAD.has(scene) && run.pageErrors.length === 0;
       return ok ? proven('boot', { signal: 'scene', after: scene || 'playing', errors: 0 })
         : failed('boot', run.pageErrors.length ? 'PAGE_ERRORS' : 'PLAYER_STATE_MISSING_AFTER_START', { scene, pageErrors: run.pageErrors.slice(0, 3) });
     }
@@ -443,6 +457,29 @@ function evaluateClaim(claim, run) {
  * Evaluate a playtest run into the ledger.
  * run: { status, scenarios: { id: { snaps:[{label,state}], shots:[{label,sha256}], arranged, arrangeResults, error } }, pageErrors:[], contract:boolean }
  */
+/**
+ * slot_rounds does not need the gameplay snapshot contract: its evidence is the rounds the page recorded
+ * after real clicks, replayed against the project's own spec. The page cannot grade itself here — the
+ * replay runs in the Worker with the engine NyaNinja ships.
+ */
+function evaluateSlotRounds(scenarios, slotSpec) {
+  const sc = scenarios.slotplay;
+  if (!sc) return { status: 'not_run', scenario: 'slotplay', reason: 'SCENARIO_NOT_RUN' };
+  if (sc.error) return { status: 'not_run', scenario: 'slotplay', reason: String(sc.error).slice(0, 120) };
+  if (!slotSpec) return { status: 'not_implemented', reason: 'SLOT_SPEC_MISSING', fields: ['slot-math.json (slot_design_math)'] };
+  const trace = (sc.trace ?? []).map(String);
+  if (trace.some(item => /^slot:[a-z]+:unbound$/.test(item))) return { status: 'not_implemented', reason: 'SLOT_RUNTIME_NOT_BOUND', fields: ['__NYANINJA_SLOT__.bind({ spin, win, balance, idle })', '__NYANINJA_SLOT__.record(round, shown)'] };
+  const desktop = sc.slotRounds?.desktop ?? [], phone = sc.slotRounds?.phone ?? [];
+  if (!desktop.length && !phone.length) return { status: 'failed', scenario: 'slotplay', reason: 'SLOT_SPIN_DID_NOTHING', observed: { trace: trace.slice(0, 6) } };
+  let replay;
+  try { replay = replaySlotRounds(slotSpec, [...desktop, ...phone]); }
+  catch (error) { return { status: 'failed', scenario: 'slotplay', reason: 'SLOT_SPEC_INVALID', observed: { detail: String(error.message).slice(0, 120) } }; }
+  if (replay.mismatches.length) return { status: 'failed', scenario: 'slotplay', reason: 'SLOT_ROUNDS_DISAGREE', observed: { checked: replay.checked, mismatches: replay.mismatches.slice(0, 6) } };
+  if (!replay.shownChecked) return { status: 'not_implemented', reason: 'SLOT_SHOWN_WIN_NOT_RECORDED', fields: ['__NYANINJA_SLOT__.record(round, { win: winElement.textContent })'] };
+  if (!phone.length) return { status: 'not_run', scenario: 'slotplay', reason: 'PHONE_VIEWPORT_NOT_MEASURED' };
+  return { status: 'proven', scenario: 'slotplay', method: 'input', evidence: { signal: '__NYANINJA_SLOT__', rounds: replay.checked, shownChecked: replay.shownChecked, balanceChecked: replay.balanceChecked, desktop: desktop.length, phone: phone.length } };
+}
+
 export function evaluateClaimLedger({ claims, run, artifactDigest, inspectedAt = Date.now() } = {}) {
   if (!Array.isArray(claims)) fail('CLAIM_LEDGER_CLAIMS_INVALID');
   if (typeof artifactDigest !== 'string' || !/^[a-f0-9]{64}$/.test(artifactDigest)) fail('CLAIM_LEDGER_ARTIFACT_DIGEST_INVALID');
@@ -454,6 +491,7 @@ export function evaluateClaimLedger({ claims, run, artifactDigest, inspectedAt =
   const rows = claims.map(claim => {
     let result;
     if (run?.status !== 'completed') result = { status: 'not_run', reason: String(run?.reason ?? 'PLAYTEST_NOT_RUN').slice(0, 120) };
+    else if (claim.id === 'slot_rounds') result = evaluateSlotRounds(scenarios, run?.slotSpec ?? null);
     else if (!contractPresent) result = claim.id === 'game_starts' && pageErrors.length === 0 && run?.pageLoaded === true
       ? { status: 'failed', scenario: 'boot', reason: 'PLAYTEST_CONTRACT_MISSING' }
       : { status: 'not_implemented', reason: 'PLAYTEST_CONTRACT_MISSING', fields: ['window.__NYANINJA_GAMEPLAY__.snapshot()'] };
@@ -506,6 +544,11 @@ const REASON_TEXT = {
   ASSETS_HARD_TO_READ: 'några figurer är för små, för stora eller smälter in i bakgrunden',
   PHONE_VIEWPORT_NOT_MEASURED: 'mobilstorleken gick inte att mäta',
   MOMENTS_RUNTIME_MISSING: 'spelet laddar inte NyaMoments',
+  SLOT_SPEC_MISSING: 'spelet saknar slot-math.json',
+  SLOT_RUNTIME_NOT_BOUND: 'spelet har inte kopplat sin snurrknapp till NyaSlot',
+  SLOT_SPIN_DID_NOTHING: 'ett riktigt tryck på snurrknappen gav ingen runda',
+  SLOT_ROUNDS_DISAGREE: 'rundorna spelaren såg stämmer inte med motorns resultat',
+  SLOT_SHOWN_WIN_NOT_RECORDED: 'spelet rapporterar inte vilken vinst som visades',
   MOMENTS_NOT_REHEARSED: 'stunderna gick inte att spela upp i testet',
   MOMENTS_BELOW_BAR: 'stunderna håller inte måttet (tempo, text, hopp-över eller bildflyt)',
   PLAYER_STATE_MISSING_AFTER_START: 'spelet startade inte till ett spelbart läge',

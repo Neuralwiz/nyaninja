@@ -115,7 +115,7 @@ export function appendLedgerToAnswer(answer, receipts) {
 const SCENARIO_TEXT = {
   boot: 'startar spelet', move: 'går runt med WASD', chase: 'ser om fienderna jagar', attack: 'attackerar en fiende', kill: 'försöker besegra en fiende',
   pickup: 'plockar upp loot', inventory: 'öppnar inventariet', equip: 'tar på utrustning', area: 'går till nästa område', boss: 'möter bossen',
-  pause: 'pausar spelet', assets: 'granskar grafiken', readability: 'mäter grafiken på dator och mobil', moments: 'spelar upp de stora stunderna', death: 'låter spelaren dö', restart: 'startar om'
+  pause: 'pausar spelet', assets: 'granskar grafiken', readability: 'mäter grafiken på dator och mobil', moments: 'spelar upp de stora stunderna', slotplay: 'snurrar och räknar om varje runda', death: 'låter spelaren dö', restart: 'startar om'
 };
 export function playtestStatusLabel(event) {
   if (event?.type === 'gameplay.playtest_started') return 'Speltestaren spelar bygget · ' + (event.claimCount ?? 0) + ' funktioner att bevisa';

@@ -31,6 +31,10 @@ on:
       - 'scripts/run-studio-chat-state-smoke.mjs'
       - 'scripts/run-asset-readability-proof.mjs'
       - 'scripts/run-moments-proof.mjs'
+      - 'scripts/run-slot-rounds-proof.mjs'
+      - 'src/core/game-slot-engine.mjs'
+      - 'src/core/game-slot-math.mjs'
+      - 'fixtures/nyaslot/**'
       - 'src/core/game-moments.mjs'
       - 'src/core/game-runtime-kit.mjs'
       - 'src/core/game-claim-ledger.mjs'
@@ -78,6 +82,8 @@ jobs:
         run: npm run slot:webagent-proof
       - name: Prove studio-level big moments (real NyaMoments, real tap, desktop and phone)
         run: npm run game:moments-proof
+      - name: Prove NyaSlot rounds (real spins, replay against the spec, cheating games refuted)
+        run: npm run slot:rounds-proof
       - name: Reproduce browser exploit, verify candidate repair and ratchet
         run: npm run game:browser-proof
       - name: Upload browser proof, screenshots and receipts
