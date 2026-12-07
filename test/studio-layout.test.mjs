@@ -90,18 +90,23 @@ test("Studio components are defined once, never layered with overriding passes",
   assert.ok(Buffer.byteLength(cssSource) < 140 * 1024, "stylesheet stays within the 140 KB budget");
 });
 
-test("Studio navigation lives in an accessible top header with a dismissible side menu", () => {
+test("Studio navigation is a chats & projects menu: docked on wide screens, a dismissible drawer elsewhere", () => {
   assert.match(html, /id="studioHeader"/);
   assert.match(html, /id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail"/);
-  assert.match(html, /id="studioRail" aria-label="Projektmeny" hidden/);
+  assert.match(html, /id="studioRail" aria-label="Chattar och projekt" hidden/);
   assert.match(html, /id="studioMenuBackdrop"/);
   assert.match(html, /id="headerOperatorState"/);
-  assert.match(html, /id="missionLibraryToggle"/);
   assert.match(html, /id="newMissionButton"/);
+  assert.match(html, /id="missionLibrarySearch" type="search"/);
+  assert.match(html, /id="missionLibraryList"/);
+  assert.match(html, /id="railProjectList"/);
   assert.match(html, /function setStudioMenu/);
-  assert.match(html, /studio-rail-heading">Projekt/);
+  assert.match(html, /const railDockQuery=window\.matchMedia\("\(min-width: 1200px\)"\)/);
+  assert.match(html, /\$\("#studio"\)\.classList\.toggle\("rail-docked",open&&docked\)/);
+  assert.match(html, /backdrop\.hidden=!open\|\|docked/);
+  assert.ok(cssDeclarations.some(rule => rule.selector === ".studio.rail-docked .scene" && rule.props.get("left") === "var(--rail-width)"));
   assert.match(html, /id="gameLibraryToggle"/);
-  assert.match(html, /id="missionLibraryToggle"/);
+  assert.doesNotMatch(html, /id="missionLibraryToggle"|id="missionLibrary"/, "the history panel inside the chat is replaced by the menu");
   assert.doesNotMatch(html, /data-room=/);
   assert.doesNotMatch(html, /id="(?:realityRoom|codeRoom|worldRoom)"/);
   assert.doesNotMatch(html, /function runCommand/);
@@ -191,18 +196,15 @@ test("Studio turns the stage into a live build board only for game work, from st
 test("Studio Escape handling closes the topmost surface and collapses the mobile chat", () => {
   assert.match(html, /if\(\$\("#projectPreview"\)\.classList\.contains\("active"\)\)\{closeProjectPreview\(\)/);
   assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\)/);
-  assert.match(html, /if\(!\$\("#missionLibrary"\)\.hidden\)\{setMissionLibraryOpen\(false\)/);
-  assert.match(html, /if\(!\$\("#studioRail"\)\.hidden\)\{setStudioMenu\(false\)/);
+  assert.match(html, /if\(!\$\("#studioRail"\)\.hidden&&!railDocked\(\)\)\{setStudioMenu\(false\)/);
   assert.match(html, /if\(mobileChatQuery.matches&&!\$\("#operator"\).classList.contains\("mobile-collapsed"\)\)\{setMobileChatExpanded\(false\)/);
-  assert.doesNotMatch(html, /docked|takeControl|function wake/);
+  assert.doesNotMatch(html, /operator\.docked|takeControl|function wake/);
 });
 
 test("Studio menu actions transfer focus into the opened surface", () => {
   assert.match(html, /if\(action\.id==="gameLibraryToggle"\)\$\("#gameLibraryClose"\)\.focus\(\)/);
-  assert.match(html, /else if\(action\.id==="missionLibraryToggle"\)\$\("#missionLibrarySearch"\)\.focus\(\)/);
   assert.match(html, /if\(mobileChatQuery\.matches\)setMobileChatExpanded\(true\);\$\("#commandInput"\)\.focus\(\)/);
   assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\);\$\("#studioMenuToggle"\)\.focus\(\)/);
-  assert.match(html, /if\(!\$\("#missionLibrary"\)\.hidden\)\{setMissionLibraryOpen\(false\);\$\("#studioMenuToggle"\)\.focus\(\)/);
 });
 
 test("Studio exposes its command input and header status with correct semantics", () => {
@@ -233,10 +235,14 @@ test("Studio reveals both project libraries on mobile and keeps game launch cont
   assert.ok(cssDeclarations.some(rule => rule.media === "(max-width: 700px)" && /^\.operator\.mobile-collapsed :is\(.*\.mission-library/.test(rule.selector) && rule.props.get("display") === "none"));
 });
 
-test("Studio exposes an owner-scoped Mission Library and an explicit new-session action", () => {
-  assert.match(html, /id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"/);
-  assert.match(html, /id="missionLibrary" hidden/);
+test("Studio lists every conversation per project, continues it in place and deletes it for real", () => {
   assert.match(html, /id="missionLibrarySearch" type="search"/);
+  assert.match(html, /method:"DELETE"/, "deleting goes to the server, not just out of the list");
+  assert.match(html, /Radera för alltid\?/, "a delete asks once, in place, and says it cannot be undone");
+  assert.match(html, /response\.status===409/, "a running conversation is not deleted under its feet");
+  assert.match(html, /if\(isOpen\)startNewMission\(\{quiet:true\}\)/, "deleting the open conversation leaves an empty new chat");
+  assert.match(html, /function openOtherProjectChat/);
+  assert.match(html, /function refreshChatMenu/);
   assert.match(html, /\/missions\?limit=30/);
   assert.match(html, /x-nyaninja-project-key/);
   assert.match(html, /function openSavedMission/);

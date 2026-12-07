@@ -47,28 +47,43 @@
 </section>
 
 <header class="studio-header" id="studioHeader">
-  <button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Öppna projektmenyn"><span></span><span></span></button>
+  <button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Visa chattar och projekt"><span></span><span></span></button>
   <div class="studio-brand">
     <span class="studio-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z"/><path class="studio-brand-band" d="M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.3 13Q14.7 11.9 12 12.7 9.3 11.9 6.7 13Z"/></svg></span>
     <span class="studio-brand-name">NyaNinja</span>
     <span class="studio-brand-divider" aria-hidden="true"></span>
     <span class="studio-brand-context" id="projectTitle" title="Aktuellt projekt">Nytt projekt</span>
   </div>
-  <nav class="studio-rail" id="studioRail" aria-label="Projektmeny" hidden>
-    <div class="studio-rail-heading">Projekt</div>
-    <button type="button" class="studio-menu-action" id="newProjectButton"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg></span><span>Nytt spel</span></button>
-    <button type="button" class="studio-menu-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg></span><span>Mina spel</span></button>
-    <button type="button" class="studio-menu-action" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5v3.8h3.8"/><path d="M12 8v4.3l2.8 1.7"/></svg></span><span>Projekthistorik</span></button>
-    <button type="button" class="studio-menu-action" id="newMissionButton"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6.5h14M5 12h9M5 17.5h6"/><path d="M17.5 14.5v6M14.5 17.5h6"/></svg></span><span>Ny chatt i projektet</span></button>
-  </nav>
   <button type="button" class="studio-chat-toggle" id="studioChatToggle" aria-expanded="false" aria-controls="operator" aria-label="Öppna chatten">Chatt</button>
   <div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite" data-tone="success"><i aria-hidden="true"></i><span>Redo</span></div>
 </header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
 
+<nav class="studio-rail" id="studioRail" aria-label="Chattar och projekt" hidden>
+  <div class="rail-top">
+    <button type="button" class="rail-new" id="newMissionButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Ny chatt</span></button>
+  </div>
+  <label class="rail-search"><span class="sr-only">Sök bland chattarna</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök chattar"></label>
+  <div class="rail-scroll">
+    <section class="rail-section" aria-labelledby="railCurrentTitle">
+      <h2 class="rail-heading" id="railCurrentTitle">Det här projektet</h2>
+      <ol class="rail-chats" id="missionLibraryList"></ol>
+      <p class="rail-status" id="missionLibraryStatus" role="status"></p>
+    </section>
+    <section class="rail-section" id="railProjects" aria-labelledby="railProjectsTitle" hidden>
+      <h2 class="rail-heading" id="railProjectsTitle">Andra projekt</h2>
+      <ol class="rail-projects" id="railProjectList"></ol>
+    </section>
+  </div>
+  <div class="rail-foot">
+    <button type="button" class="rail-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg><span>Mina spel</span></button>
+    <button type="button" class="rail-action" id="newProjectButton"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg><span>Nytt projekt</span></button>
+  </div>
+</nav>
+
 <div class="operator" id="operator">
   <div class="prompt-shell">
-    <div class="prompt-meta"><span class="prompt-title">Chatt</span></div>
+    <div class="prompt-meta"><span class="prompt-title" id="chatTitle">Ny chatt</span></div>
 
     <section class="mission-library game-library" id="gameLibrary" hidden aria-label="Mina spel">
       <div class="mission-library-heading"><div><strong>Mina spel</strong><span>Varje spel NyaNinja bygger och speltestar sparas här.</span></div><button type="button" class="mission-library-close" id="gameLibraryClose" aria-label="Stäng spelbiblioteket">×</button></div>
@@ -88,12 +103,6 @@
 
     <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false" aria-label="Konversation med NyaNinja"></div>
 
-    <section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik">
-      <div class="mission-library-heading"><div><strong>Projekthistorik</strong><span>Öppna tidigare arbete utan att starta om något.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div>
-      <label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i historiken…"></label>
-      <p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar projekthistorik…</p>
-      <div class="mission-library-list" id="missionLibraryList"></div>
-    </section>
 
     <div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">Skärmbild redo</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div>
     <button type="button" class="jump-latest" id="jumpToLatest" hidden>Till senaste ↓</button>

@@ -133,6 +133,7 @@ function renderProjectTitle(){
  const el=$("#projectTitle");if(!el)return;
  const title=knownProjects().find(item=>item.id===projectId)?.title||"";
  el.textContent=title||"Nytt projekt";el.title=title||"Aktuellt projekt";
+ const heading=$("#railCurrentTitle");if(heading)heading.textContent=title||"Det här projektet";
 }
 /** A saved game names its project. */
 function titleCurrentProject(title){
@@ -141,9 +142,10 @@ function titleCurrentProject(title){
  current.title=clean;saveProjects(list);renderProjectTitle();
 }
 renderProjectTitle();
-function switchProject(id,{autoplay=null,autoplayUrl=null}={}){
+function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false}={}){
  if(!/^[a-f0-9]{32}$/.test(id))return;
- try{localStorage.setItem("nyaninja.project.v1",id);if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));}catch{}
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+ try{if(newChat){localStorage.removeItem("nyaninja.mission.v1:"+id);localStorage.removeItem("nyaninja.mission.v1:"+id+":confirmed");}localStorage.setItem("nyaninja.project.v1",id);if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));}catch{}
  location.reload();
 }
 function startNewProject(){
@@ -287,7 +289,7 @@ function followChat(force=false){
 $("#chatLog").addEventListener("scroll",()=>{const log=$("#chatLog");log._pinned=log.scrollHeight-log.scrollTop-log.clientHeight<96;if(log._pinned)$("#jumpToLatest").hidden=true;},{passive:true});
 const SVG_NS="http://www.w3.org/2000/svg";
 function chatIcon(paths){const svg=document.createElementNS(SVG_NS,"svg");svg.setAttribute("viewBox","0 0 16 16");svg.setAttribute("aria-hidden","true");for(const d of paths){const path=document.createElementNS(SVG_NS,"path");path.setAttribute("d",d);svg.append(path);}return svg;}
-const ICONS={copy:["M5.5 5.5h7v7h-7z","M3.5 10.5v-7h7"],retry:["M12.8 6.2A5 5 0 1 0 13 9.5","M13 3v3.4H9.6"],edit:["M3 13l.6-2.6 7-7 2 2-7 7z","M9.6 4.4l2 2"],check:["M3.5 8.4 6.4 11.3 12.5 4.8"]};
+const ICONS={copy:["M5.5 5.5h7v7h-7z","M3.5 10.5v-7h7"],retry:["M12.8 6.2A5 5 0 1 0 13 9.5","M13 3v3.4H9.6"],edit:["M3 13l.6-2.6 7-7 2 2-7 7z","M9.6 4.4l2 2"],check:["M3.5 8.4 6.4 11.3 12.5 4.8"],trash:["M3 4.5h10","M6.3 4.5V3h3.4v1.5","M4.6 4.5l.7 8.5h5.4l.7-8.5"]};
 async function copyText(text,button){
  try{await navigator.clipboard.writeText(String(text||""));
   if(button){
@@ -1245,6 +1247,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome?.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
  else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||outcome.status==="passed"||outcome.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"))showProjectPreview(meta.workspaceRevision);
  const finalText=chatBodyText(body);if(finalText.trim()){chatHistory.push({role:"assistant",content:finalText});while(chatHistory.length>8)chatHistory.shift();}
+ refreshChatMenu();
  followChat();
 }
 /** Copy and "Gör om" sit quietly at the end of the answer's row. "Gör om" only shows on the newest answer. */
@@ -1407,6 +1410,7 @@ async function restoreChatSession({showError=false}={}){
   log.dataset.missionId=restoringMissionId;
   const restoredMessageIds=new Set();
   let lastAssistant=null;
+  setChatTitle(payload.messages.find(message=>message?.role==="user"&&typeof message.content==="string")?.content||"");
   for(const message of payload.messages){
    if(!["user","assistant"].includes(message.role)||typeof message.content!=="string")continue;
    const stableId=typeof message.id==="string"&&message.id.length<=200?message.id:null;
@@ -1449,8 +1453,8 @@ async function restoreChatSession({showError=false}={}){
 }
 
 let missionLibraryMissions=[];
-let missionLibraryBackfillComplete=true;
 let missionLibraryLoading=false;
+let missionLibraryError=false;
 let gameLibraryLoading=false;
 let gameLibraryItems=[];
 const GAME_VERDICT_LABEL={proven:"Bevisat",partial:"Delvis bevisat",unplayable:"Ospelbart",not_run:"Ej testat"};
@@ -1520,7 +1524,6 @@ function setGameLibraryOpen(open){
  const panel=$("#gameLibrary"),toggle=$("#gameLibraryToggle");
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
  if(open){
-  setMissionLibraryOpen(false);
   if(mobileChatQuery.matches)setMobileChatExpanded(true);
   loadGameLibrary();
  }
@@ -1529,97 +1532,190 @@ function startSavedGame(game){
  if(!game||game.launchable!==true)return;
  const revision=Number.isSafeInteger(game.revision)&&game.revision>0?game.revision:1;
  if(game.projectId&&game.projectId!==projectId){switchProject(game.projectId,{autoplay:revision,autoplayUrl:game.saved?game.artifactUrl:null});return;}
- setGameLibraryOpen(false);setStudioMenu(false);
+ setGameLibraryOpen(false);if(!railDocked())setStudioMenu(false,{focus:false});
  if(mobileChatQuery.matches)setMobileChatExpanded(false);
  $("#projectPreview").classList.add("active");
  showProjectPreview(revision,game.saved?game.artifactUrl:null);
  toast("Startar "+String(game.title||"spelet").slice(0,48));
 }
-function missionStateLabel(state){
- const labels={accepted:"Mottaget",understanding:"Förstår",planned:"Planerat",executing:"Arbetar",verifying:"Verifierar",waiting_for_input:"Väntar på svar",waiting_for_approval:"Väntar på godkännande",paused:"Pausat",needs_reconciliation:"Behöver avstämning",completed:"Avslutat",cancelled:"Avbrutet",failed:"Misslyckat",cancelling:"Avbryter"};
- return labels[state]||"Status okänd";
+/* ── Chats & projects menu ─────────────────────────────────────────────────────
+ * Every conversation of this project, newest first, straight from the project's journal, plus the
+ * other projects in this browser. Opening a chat continues that same conversation; deleting one
+ * erases it on the server for real (DELETE /missions/:id). Wide screens keep the menu docked beside
+ * the stage; phones and tablets open it as a drawer. */
+const RAIL_PREF_KEY="nyaninja.rail.v1";
+const railDockQuery=window.matchMedia("(min-width: 1200px)");
+const otherProjectChats=new Map();
+function railDocked(){return railDockQuery.matches;}
+function relativeWhen(iso){
+ const time=Date.parse(iso||"");if(!Number.isFinite(time))return "";
+ const date=new Date(time),now=new Date(),yesterday=new Date(now);yesterday.setDate(now.getDate()-1);
+ if(date.toDateString()===now.toDateString())return date.toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"});
+ if(date.toDateString()===yesterday.toDateString())return "igår";
+ return date.toLocaleDateString("sv-SE",{day:"numeric",month:"short"});
 }
-function renderMissionLibrary(){
- const list=$("#missionLibraryList"),query=$("#missionLibrarySearch").value.trim().toLocaleLowerCase();
- list.replaceChildren();
- const filtered=missionLibraryMissions.filter(mission=>(String(mission.goal||"")+" "+String(mission.missionId||"")).toLocaleLowerCase().includes(query));
- if(!filtered.length){
-  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent=query?"Inga uppdrag matchar sökningen.":"Ingen sparad projekthistorik hittades ännu.";list.append(empty);return;
- }
- for(const mission of filtered){
-  const button=document.createElement("button");button.type="button";button.className="mission-entry";button.dataset.missionId=mission.missionId;
-  button.setAttribute("aria-current",mission.missionId===activeMissionId?"true":"false");
-  const title=document.createElement("span");title.className="mission-entry-title";title.textContent=mission.goal||"Uppdrag utan titel";
-  const meta=document.createElement("span");meta.className="mission-entry-meta";
-  const state=document.createElement("span");state.className="mission-entry-state";state.textContent=missionStateLabel(mission.state);
-  const counts=document.createElement("span");counts.textContent=String(mission.messageCount||0)+" meddelanden";
-  const updated=document.createElement("span");let timestamp="Datum okänt";if(typeof mission.updatedAt==="string"){const date=new Date(mission.updatedAt);if(Number.isFinite(date.getTime()))timestamp=date.toLocaleString("sv-SE",{dateStyle:"medium",timeStyle:"short"});}updated.textContent=timestamp;
-  meta.append(state,counts,updated);button.append(title,meta);
-  button.addEventListener("click",()=>openSavedMission(mission.missionId));
-  list.append(button);
- }
+function projectKeyFor(id){
+ if(id===projectId)return projectAccessKey;
+ try{const key=localStorage.getItem("nyaninja.project-key.v1:"+id);return /^[a-f0-9]{64}$/.test(key||"")?key:null;}catch{return null;}
 }
-async function loadMissionLibrary(force=false){
- if(missionLibraryLoading)return;
- if(!force&&missionLibraryMissions.length){renderMissionLibrary();return;}
- missionLibraryLoading=true;$("#missionLibraryStatus").textContent="Hämtar sparad projekthistorik…";
+function missionTitle(mission){return String(mission?.goal||"").replace(/\s+/g," ").trim().slice(0,90)||"Chatt utan titel";}
+/** The open conversation's name, in the chat header (and on phones, the sheet's title). */
+function setChatTitle(text){const el=$("#chatTitle");if(el){const title=String(text||"").replace(/\s+/g," ").trim().slice(0,90)||"Ny chatt";el.textContent=title;el.title=title;}}
+async function fetchMissions(id){
+ const key=projectKeyFor(id);if(!key)throw new Error("PROJECT_KEY_MISSING");
+ const response=await fetch("/v1/projects/"+encodeURIComponent(id)+"/missions?limit=30",{headers:{accept:"application/json","x-nyaninja-project-key":key},credentials:"same-origin",cache:"no-store"});
+ if(!response.ok)throw new Error("MISSION_LIBRARY_REQUEST_FAILED");
+ const payload=await response.json();
+ if(payload?.ok!==true||!Array.isArray(payload.missions))throw new Error("MISSION_LIBRARY_RESPONSE_INVALID");
+ return payload.missions.filter(mission=>mission&&typeof mission.missionId==="string"&&mission.projectId===id);
+}
+function chatRow(mission,ownerProjectId=projectId){
+ const li=document.createElement("li");li.className="rail-chat";li.dataset.missionId=mission.missionId;
+ if(ownerProjectId===projectId&&mission.missionId===activeMissionId)li.setAttribute("aria-current","true");
+ const open=document.createElement("button");open.type="button";open.className="rail-chat-open";open.title=missionTitle(mission);
+ const title=document.createElement("span");title.className="rail-chat-title";title.textContent=missionTitle(mission);
+ const when=document.createElement("span");when.className="rail-chat-when";when.textContent=relativeWhen(mission.updatedAt);
+ open.append(title,when);
+ open.addEventListener("click",()=>ownerProjectId===projectId?openSavedMission(mission.missionId):openOtherProjectChat(ownerProjectId,mission.missionId));
+ const remove=iconButton("rail-chat-delete","Radera chatten "+missionTitle(mission),"trash",()=>confirmChatErase(li,mission,ownerProjectId));
+ li.append(open,remove);
+ return li;
+}
+/** Deleting asks once, in place, and says plainly that it cannot be undone. */
+function confirmChatErase(li,mission,ownerProjectId){
+ if(li.querySelector(".rail-confirm"))return;
+ const bar=document.createElement("div");bar.className="rail-confirm";bar.setAttribute("role","group");bar.setAttribute("aria-label","Bekräfta radering");
+ const text=document.createElement("span");text.className="rail-confirm-text";text.textContent="Radera för alltid?";
+ const yes=document.createElement("button");yes.type="button";yes.className="rail-confirm-yes";yes.textContent="Radera";
+ const no=document.createElement("button");no.type="button";no.className="rail-confirm-no";no.textContent="Avbryt";
+ const close=()=>{bar.remove();li.querySelector(".rail-chat-delete")?.focus();if(railRenderDeferred)renderMissionLibrary({force:true});};
+ no.addEventListener("click",close);
+ bar.addEventListener("keydown",event=>{if(event.key==="Escape"){event.stopPropagation();close();}});
+ yes.addEventListener("click",()=>eraseChat(li,mission,ownerProjectId,{yes,no,text}));
+ bar.append(text,yes,no);li.append(bar);yes.focus();
+}
+async function eraseChat(li,mission,ownerProjectId,{yes,no,text}){
+ const isOpen=ownerProjectId===projectId&&mission.missionId===activeMissionId;
+ if(isOpen&&$("#commandForm").classList.contains("busy")){text.textContent="Stoppa körningen först.";return;}
+ yes.disabled=true;no.disabled=true;text.textContent="Raderar…";
  try{
-  const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions?limit=30";
-  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
-  if(!response.ok)throw new Error("MISSION_LIBRARY_REQUEST_FAILED");
-  const payload=await response.json();
-  if(payload?.ok!==true||!Array.isArray(payload.missions))throw new Error("MISSION_LIBRARY_RESPONSE_INVALID");
-  missionLibraryMissions=payload.missions.filter(m=>m&&typeof m.missionId==="string"&&typeof m.projectId==="string"&&m.projectId===projectId);
-  missionLibraryBackfillComplete=payload.backfillComplete===true;
-  $("#missionLibraryStatus").textContent=missionLibraryBackfillComplete
-   ?missionLibraryMissions.length+" senaste uppdrag · projektjournal"
-   :missionLibraryMissions.length+" uppdrag · äldre historik indexeras fortfarande";
-  renderMissionLibrary();
- }catch{
-  $("#missionLibraryStatus").textContent="Historiken kunde inte läsas";
-  $("#missionLibraryList").replaceChildren();
-  const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Projektägarskapet kunde inte verifieras eller historiken är tillfälligt otillgänglig.";$("#missionLibraryList").append(note);
- }finally{missionLibraryLoading=false;}
+  const response=await fetch("/v1/projects/"+encodeURIComponent(ownerProjectId)+"/missions/"+encodeURIComponent(mission.missionId),{method:"DELETE",headers:{accept:"application/json","x-nyaninja-project-key":projectKeyFor(ownerProjectId)||""},credentials:"same-origin"});
+  if(response.status===409){text.textContent="Chatten arbetar just nu. Stoppa den först.";yes.disabled=false;no.disabled=false;return;}
+  // 404: already gone on the server, so it goes from the list too.
+  if(!response.ok&&response.status!==404)throw new Error("HTTP_"+response.status);
+  try{
+   localStorage.removeItem("nyaninja.cost.v1:"+mission.missionId);
+   const key="nyaninja.mission.v1:"+ownerProjectId;
+   if(localStorage.getItem(key)===mission.missionId){localStorage.removeItem(key);localStorage.removeItem(key+":confirmed");}
+  }catch{}
+  if(ownerProjectId===projectId)missionLibraryMissions=missionLibraryMissions.filter(item=>item.missionId!==mission.missionId);
+  else{const entry=otherProjectChats.get(ownerProjectId);if(entry?.missions)entry.missions=entry.missions.filter(item=>item.missionId!==mission.missionId);}
+  li.remove();
+  if(isOpen)startNewMission({quiet:true});
+  renderMissionLibrary({force:true});
+  toast("Chatten är raderad");
+ }catch{text.textContent="Kunde inte radera. Försök igen.";yes.disabled=false;no.disabled=false;}
 }
-function setMissionLibraryOpen(open){
- const panel=$("#missionLibrary"),toggle=$("#missionLibraryToggle");
- panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
- if(open){
-  setGameLibraryOpen(false);
-  if(mobileChatQuery.matches)setMobileChatExpanded(true);
-  loadMissionLibrary(true);$("#missionLibrarySearch").focus();
+let railRenderDeferred=false;
+function renderMissionLibrary({force=false}={}){
+ // A background refresh never pulls the list out from under an open "Radera för alltid?".
+ if(!force&&document.querySelector("#studioRail .rail-confirm")){railRenderDeferred=true;return;}
+ railRenderDeferred=false;
+ const list=$("#missionLibraryList"),status=$("#missionLibraryStatus");
+ const query=$("#missionLibrarySearch").value.trim().toLocaleLowerCase("sv");
+ const matches=mission=>!query||missionTitle(mission).toLocaleLowerCase("sv").includes(query);
+ const rows=missionLibraryMissions.filter(matches);
+ list.replaceChildren(...rows.map(mission=>chatRow(mission)));
+ status.textContent=rows.length?"":missionLibraryLoading?"Hämtar chattar…":missionLibraryError?"Chattarna kunde inte läsas just nu.":query?"Inga chattar matchar.":"Inga chattar än. Det du skriver sparas här.";
+ status.hidden=!status.textContent;
+ renderOtherProjects(matches);
+}
+function renderOtherProjects(matches){
+ const others=knownProjects().filter(item=>item.id!==projectId&&projectKeyFor(item.id));
+ $("#railProjects").hidden=!others.length;
+ const host=$("#railProjectList");host.replaceChildren();
+ for(const project of others){
+  const state=otherProjectChats.get(project.id)||{open:false,missions:null,loading:false,error:false};
+  const li=document.createElement("li");li.className="rail-project";
+  const head=document.createElement("button");head.type="button";head.className="rail-project-head";head.setAttribute("aria-expanded",state.open?"true":"false");
+  const name=document.createElement("span");name.className="rail-project-name";name.textContent=project.title||"Namnlöst projekt";
+  head.append(name);head.addEventListener("click",()=>toggleOtherProject(project.id));
+  li.append(head);
+  if(state.open){
+   const chats=document.createElement("ol");chats.className="rail-chats";
+   const go=document.createElement("li");go.className="rail-chat rail-chat-start";
+   const start=document.createElement("button");start.type="button";start.className="rail-chat-open";start.textContent="Ny chatt i projektet";
+   start.addEventListener("click",()=>switchProject(project.id,{newChat:true}));go.append(start);chats.append(go);
+   if(state.loading||state.error){const note=document.createElement("li");note.className="rail-status";note.textContent=state.loading?"Hämtar chattar…":"Chattarna kunde inte läsas.";chats.append(note);}
+   else for(const mission of (state.missions||[]).filter(matches))chats.append(chatRow(mission,project.id));
+   li.append(chats);
+  }
+  host.append(li);
  }
+}
+async function toggleOtherProject(id){
+ const state=otherProjectChats.get(id)||{open:false,missions:null,loading:false,error:false};
+ state.open=!state.open;otherProjectChats.set(id,state);
+ if(state.open&&!state.missions&&!state.loading){
+  state.loading=true;state.error=false;renderMissionLibrary();
+  try{state.missions=await fetchMissions(id);}catch{state.error=true;}
+  state.loading=false;
+ }
+ renderMissionLibrary();
+}
+async function loadMissionLibrary(){
+ if(missionLibraryLoading)return;
+ missionLibraryLoading=true;renderMissionLibrary();
+ try{missionLibraryMissions=await fetchMissions(projectId);missionLibraryError=false;}
+ catch{missionLibraryError=true;}
+ finally{missionLibraryLoading=false;}
+ renderMissionLibrary();
+ const open=missionLibraryMissions.find(mission=>mission.missionId===activeMissionId);
+ if(open)setChatTitle(missionTitle(open));
+}
+let chatMenuRefresh=0;
+/** After each finished turn the list picks up the new or reordered conversation. */
+function refreshChatMenu(){clearTimeout(chatMenuRefresh);chatMenuRefresh=setTimeout(()=>loadMissionLibrary(),600);}
+function openOtherProjectChat(id,missionId){
+ try{localStorage.setItem("nyaninja.mission.v1:"+id,missionId);localStorage.setItem("nyaninja.mission.v1:"+id+":confirmed",missionId);}catch{}
+ switchProject(id);
+}
+function afterMenuChoice(){
+ if(!railDocked())setStudioMenu(false,{focus:false});
+ if(mobileChatQuery.matches)setMobileChatExpanded(true);
 }
 async function openSavedMission(missionId){
  const form=$("#commandForm");if(form.classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
  if(typeof missionId!=="string"||!missionLibraryMissions.some(item=>item.missionId===missionId))return;
+ if(missionId===activeMissionId&&$("#chatLog").classList.contains("active")){afterMenuChoice();return;}
  const previousMissionId=activeMissionId;
  activeMissionId=missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
- chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
- setMissionLibraryOpen(false);
+ chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);
  const restored=await restoreChatSession({showError:true});
- if(restored){renderMissionLibrary();toast("Sparad session öppnad · historiken är skrivskyddad tills du skickar ett nytt meddelande.");}
- else{
+ if(restored){
+  setChatTitle(missionTitle(missionLibraryMissions.find(item=>item.missionId===missionId)));
+  renderMissionLibrary();afterMenuChoice();
+  if(!window.matchMedia("(hover: none)").matches)$("#commandInput").focus();
+ }else{
   activeMissionId=previousMissionId;try{if(activeMissionId){localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}else{localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);}}catch{}
   chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");
   await restoreChatSession();
  }
 }
-function startNewMission(){
+function startNewMission({quiet=false}={}){
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");activeTurn=null;clearInterval(turnTicker);turnTicker=null;setOperatorState("Redo","success");
- setMissionLibraryOpen(false);renderMissionLibrary();toast("Ny session · NyaNinja minns fortfarande projektet");
+ setGameLibraryOpen(false);setChatTitle("");renderMissionLibrary();
+ if(!quiet)toast("Ny chatt · NyaNinja minns fortfarande projektet");
 }
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
 $("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("#gameLibraryClose").focus();});
-$("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#studioMenuToggle").focus();});
-$("#missionLibraryToggle").addEventListener("click",()=>setMissionLibraryOpen($("#missionLibrary").hidden));
-$("#missionLibraryClose").addEventListener("click",()=>{setMissionLibraryOpen(false);$("#studioMenuToggle").focus();});
-$("#missionLibrarySearch").addEventListener("input",renderMissionLibrary);
-$("#newMissionButton").addEventListener("click",startNewMission);
+$("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#commandInput").focus();});
+$("#missionLibrarySearch").addEventListener("input",()=>renderMissionLibrary({force:true}));
+$("#newMissionButton").addEventListener("click",()=>startNewMission());
 $("#newProjectButton")?.addEventListener("click",startNewProject);
 try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay")),autoplayUrl=sessionStorage.getItem("nyaninja.autoplay-url");sessionStorage.removeItem("nyaninja.autoplay");sessionStorage.removeItem("nyaninja.autoplay-url");if(Number.isSafeInteger(autoplay)&&autoplay>0)setTimeout(()=>{$("#projectPreview").classList.add("active");showProjectPreview(autoplay,autoplayUrl);},300);}catch{}
 // The home stage shows the latest saved games as soon as the page opens.
@@ -1718,7 +1814,8 @@ $("#commandForm").addEventListener("submit",async e=>{
  for(const row of document.querySelectorAll(".turn-suggestions"))row.remove();
  // A new message replaces any open approval: the old card is closed and its permit declined, never left clickable.
  supersedeOwnerApprovals("new_message",{deny:true});input.placeholder=defaultCommandPlaceholder;
- nameCurrentProject(message);const userItem=addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
+ nameCurrentProject(message);if(!$("#chatLog").classList.contains("active"))setChatTitle(message||"Skärmbild");
+ const userItem=addChatMessage("user",message||"Analysera den bifogade skärmbilden.",{image});
  chatHistory.push({role:"user",content:image?[{type:"input_text",text:message||"Please inspect this screenshot."},{type:"input_image",image_url:image}]:(message||"Please inspect this screenshot.")});while(chatHistory.length>8)chatHistory.shift();
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
  const clientMessageId=crypto.randomUUID();
@@ -1790,21 +1887,29 @@ $("#studioChatToggle").addEventListener("click",()=>setMobileChatExpanded($("#op
  });
  document.addEventListener("focusout",()=>setTimeout(schedule,120));
 })();
-function setStudioMenu(open){
+function setStudioMenu(open,{remember=true,focus=true}={}){
  const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
- menu.hidden=!open;backdrop.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
- toggle.setAttribute("aria-label",open?"Stäng sidomeny":"Öppna sidomeny");
+ const docked=railDocked();
+ menu.hidden=!open;backdrop.hidden=!open||docked;
+ $("#studio").classList.toggle("rail-docked",open&&docked);
+ toggle.setAttribute("aria-expanded",open?"true":"false");
+ toggle.setAttribute("aria-label",open?"Dölj chattar och projekt":"Visa chattar och projekt");
+ if(docked&&remember){try{localStorage.setItem(RAIL_PREF_KEY,open?"open":"closed");}catch{}}
+ if(open&&!missionLibraryMissions.length&&!missionLibraryLoading)loadMissionLibrary();
+ if(!focus||docked)return;
  if(open)menu.querySelector("button:not([disabled])")?.focus();
  else toggle.focus();
 }
+function railPreferredOpen(){try{return localStorage.getItem(RAIL_PREF_KEY)!=="closed";}catch{return true;}}
+setStudioMenu(railDocked()&&railPreferredOpen(),{remember:false,focus:false});
+railDockQuery.addEventListener?.("change",()=>setStudioMenu(railDocked()&&railPreferredOpen(),{remember:false,focus:false}));
 $("#studioMenuToggle").addEventListener("click",()=>setStudioMenu($("#studioRail").hidden));
 $("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
 $("#studioRail").addEventListener("click",e=>{
- const action=e.target.closest("#gameLibraryToggle,#missionLibraryToggle,#newMissionButton,#newProjectButton");
+ const action=e.target.closest("#gameLibraryToggle,#newMissionButton,#newProjectButton");
  if(!action)return;
- setStudioMenu(false);
+ if(!railDocked())setStudioMenu(false,{focus:false});
  if(action.id==="gameLibraryToggle")$("#gameLibraryClose").focus();
- else if(action.id==="missionLibraryToggle")$("#missionLibrarySearch").focus();
  else{if(mobileChatQuery.matches)setMobileChatExpanded(true);$("#commandInput").focus();}
 });
 document.addEventListener("keydown",e=>{
@@ -1812,9 +1917,8 @@ document.addEventListener("keydown",e=>{
  if(e.key!=="Escape")return;
  if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioChatToggle").focus();return;}
  if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#studioMenuToggle").focus();return;}
- if(!$("#missionLibrary").hidden){setMissionLibraryOpen(false);$("#studioMenuToggle").focus();return;}
- if(!$("#studioRail").hidden){setStudioMenu(false);return;}
+ if(!$("#studioRail").hidden&&!railDocked()){setStudioMenu(false);return;}
  if(mobileChatQuery.matches&&!$("#operator").classList.contains("mobile-collapsed")){setMobileChatExpanded(false);return;}
 });
 
-void restoreChatSession();
+void restoreChatSession().then(()=>loadMissionLibrary());

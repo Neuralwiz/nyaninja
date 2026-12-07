@@ -12,10 +12,10 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 
 ## Layout
 
-- **Header** — project menu, the NyaNinja mark, the current project's name, xAI credits and the one global state pill.
+- **Header** — menu toggle, the NyaNinja mark, the current project's name, xAI credits and the one global state pill.
+- **Chats & projects menu** (left) — Ny chatt, search, every conversation of this project newest first, the other projects in this browser with their conversations, Mina spel and Nytt projekt. Opening a conversation continues it in place. Deleting asks "Radera för alltid?" and sends `DELETE /v1/projects/:id/missions/:missionId`, which erases the conversation on the server (messages, events, attached images, permits, its runs' journal chains, checkpoints and tool records); project files and saved games stay. A running conversation is refused. Docked at ≥ 1200 px (collapsible, remembered), a drawer below that.
 - **Stage** (left) — the home screen, the live build board while a game is being built, or the running game in a sandboxed iframe.
 - **Conversation** (right) — the transcript, each turn's live work line with its real steps folded underneath, and the composer. On phones it becomes a bottom sheet that collapses to the composer.
-- **Project menu** — new game, my games, project history and a new chat in the same project. Nothing else; there are no placeholder rooms.
 
 ## Design system
 
@@ -30,7 +30,7 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 
 - `npm test` — markup, script and stylesheet contracts.
 - `npm run studio:browser-smoke` — real Chromium at desktop, laptop, tablet, short landscape, phone and compact phone: no overflow, touch targets, menu and sheet interactions; screenshots in `artifacts/studio-layout/`.
-- `npm run studio:chat-state-smoke`, `studio:build-board-smoke`, `studio:no-autospend-smoke`, `studio:mobile-keyboard-smoke` — conversation states, the live build board, "nothing paid starts by itself", and the iOS keyboard.
+- `npm run studio:chat-state-smoke`, `studio:build-board-smoke`, `studio:no-autospend-smoke`, `studio:mobile-keyboard-smoke`, `studio:chats-menu-smoke` — conversation states, the live build board, "nothing paid starts by itself", the iOS keyboard, and the chats menu (open, continue, delete, refusal while running, other projects, phone drawer).
 
 ## Boundaries
 

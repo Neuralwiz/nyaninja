@@ -157,7 +157,7 @@ try {
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });
     if (label === 'desktop') {
-      await page.locator('#studioMenuToggle').click(); await page.locator('#gameLibraryToggle').click();
+      if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.locator('#studioMenuToggle').click(); await page.locator('#gameLibraryToggle').click();
       await page.waitForSelector('#gameLibraryList .game-card', { timeout: 4000 }).catch(() => {});
       check('desktop: "Mina spel" lists the new game first as a card', (await page.locator('#gameLibraryList .game-card .game-card-title').first().textContent().catch(() => '')) === 'Lantern Tide');
       await page.screenshot({ path: OUTPUT + '/desktop-library.png' });

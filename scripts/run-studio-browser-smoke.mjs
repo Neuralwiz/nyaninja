@@ -126,14 +126,34 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(baseUrl, { waitUntil: 'load' });
   await page.locator('#studioMenuToggle').click();
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), false, 'project menu did not open');
-  await page.locator('#missionLibraryToggle').click();
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'project menu did not dismiss after action');
-  assert.equal(await page.locator('#missionLibrary').evaluate(node => node.hidden), false, 'mission library did not open');
-  assert.equal(await page.locator('#missionLibrarySearch').evaluate(node => document.activeElement === node), true, 'mission search did not receive focus');
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), false, 'chats menu did not open');
+  await page.waitForFunction(() => document.querySelector('#studioRail').getAnimations().every(animation => animation.playState === 'finished'));
+  await page.screenshot({ path: resolve(OUTPUT, 'phone-chats-menu.png') });
+  const drawer = await page.locator('#studioRail').evaluate(node => { const box = node.getBoundingClientRect(); return { left: box.left, right: box.right, height: box.height }; });
+  assert.ok(drawer.left >= 0 && drawer.right <= 390 && drawer.height > 600, 'phone drawer does not fit the screen: ' + JSON.stringify(drawer));
+  assert.equal(await page.locator('#studioMenuBackdrop').evaluate(node => node.hidden), false, 'phone drawer has no backdrop');
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('#missionLibrary').evaluate(node => node.hidden), true, 'Escape did not close mission library');
-  report.interactions.projectMenuAndMissionLibrary = 'passed';
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'Escape did not close the chats menu');
+  await page.locator('#studioMenuToggle').click();
+  await page.locator('#newMissionButton').click();
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the drawer did not close after Ny chatt');
+  assert.equal(await page.locator('#commandInput').evaluate(node => document.activeElement === node), true, 'Ny chatt did not focus the composer');
+  report.interactions.chatsMenuDrawer = 'passed';
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(baseUrl, { waitUntil: 'load' });
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.effect?.getTiming().iterations === Infinity));
+  await page.screenshot({ path: resolve(OUTPUT, 'desktop-chats-menu.png') });
+  const docked = await page.evaluate(() => ({ visible: !document.querySelector('#studioRail').hidden, cls: document.querySelector('#studio').classList.contains('rail-docked'), sceneLeft: document.querySelector('#gameRoom').getBoundingClientRect().left, railRight: document.querySelector('#studioRail').getBoundingClientRect().right, backdrop: !document.querySelector('#studioMenuBackdrop').hidden }));
+  assert.ok(docked.visible && docked.cls && !docked.backdrop, 'wide screens dock the chats menu: ' + JSON.stringify(docked));
+  assert.ok(Math.abs(docked.sceneLeft - docked.railRight) <= 1, 'the stage starts where the docked menu ends');
+  await page.locator('#studioMenuToggle').click();
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the docked menu does not collapse');
+  await page.reload({ waitUntil: 'load' });
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'a collapsed menu is remembered');
+  await page.locator('#studioMenuToggle').click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  report.interactions.dockedChatsMenu = 'passed';
 
   await page.reload({ waitUntil: 'load' });
   await page.waitForFunction(() => {
