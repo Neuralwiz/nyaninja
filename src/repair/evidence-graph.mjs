@@ -19,6 +19,9 @@ function normalizeObservation(value, fallbackSource) {
   const statusValue = cleanToken(item.status ?? item.result ?? item.outcome, 32);
   const status = ({ error: 'failed', fail: 'failed', ok: 'passed', success: 'passed', skipped: 'not_run' })[statusValue] ?? statusValue ?? 'unknown';
   const artifactDigest = DIGEST.test(item.artifactDigest ?? '') ? item.artifactDigest : null;
+  const sourceDigest = DIGEST.test(item.sourceDigest ?? '') ? item.sourceDigest : null;
+  const evaluatorDigest = DIGEST.test(item.evaluatorDigest ?? '') ? item.evaluatorDigest : null;
+  const planDigest = DIGEST.test(item.planDigest ?? '') ? item.planDigest : null;
   const rawCommit = item.sourceCommitSha ?? item.commitSha;
   const sourceCommitSha = COMMIT.test(rawCommit ?? '') ? String(rawCommit).toLowerCase() : null;
   const workspaceRevision = Number.isSafeInteger(item.workspaceRevision) && item.workspaceRevision >= 0 ? item.workspaceRevision : null;
@@ -27,7 +30,7 @@ function normalizeObservation(value, fallbackSource) {
     source, kind: cleanToken(item.kind ?? item.type ?? item.mechanic, 64), status,
     code: cleanToken(item.code ?? item.errorCode ?? item.reason ?? item.finding, 160),
     path, summary: cleanText(item.summary ?? item.message ?? item.description),
-    artifactDigest, sourceCommitSha, workspaceRevision
+    artifactDigest, sourceDigest, evaluatorDigest, planDigest, sourceCommitSha, workspaceRevision
   };
 }
 
@@ -38,6 +41,9 @@ export function buildRepairEvidenceGraph({ diagnostics = [], failureEvidence = n
   }
   const expected = {
     artifactDigest: DIGEST.test(identity.artifactDigest ?? '') ? identity.artifactDigest : null,
+    sourceDigest: DIGEST.test(identity.sourceDigest ?? '') ? identity.sourceDigest : null,
+    evaluatorDigest: DIGEST.test(identity.evaluatorDigest ?? '') ? identity.evaluatorDigest : null,
+    planDigest: DIGEST.test(identity.planDigest ?? '') ? identity.planDigest : null,
     sourceCommitSha: COMMIT.test(identity.sourceCommitSha ?? '') ? identity.sourceCommitSha.toLowerCase() : null,
     workspaceRevision: Number.isSafeInteger(identity.workspaceRevision) && identity.workspaceRevision >= 0 ? identity.workspaceRevision : null
   };
@@ -57,7 +63,7 @@ export function buildRepairEvidenceGraph({ diagnostics = [], failureEvidence = n
   for (const record of records) {
     const mismatches = [];
     let matched = 0, expectedCount = 0;
-    for (const key of ['artifactDigest', 'sourceCommitSha', 'workspaceRevision']) {
+    for (const key of ['artifactDigest', 'sourceDigest', 'evaluatorDigest', 'planDigest', 'sourceCommitSha', 'workspaceRevision']) {
       if (expected[key] === null) continue;
       expectedCount++;
       if (record[key] === null) continue;
