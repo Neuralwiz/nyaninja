@@ -64,6 +64,8 @@ test('Math Lab discovers a foreign project and emits hash-bound round batches in
   assert.match(result.repairContext.observations[0].code, /^round_batch_[a-f0-9]{64}$/);
   assert.equal(result.repairContext.sourceCommitSha, 'a'.repeat(40));
   assert.equal(result.report.execution.isolation.networkBlocked, true);
+  assert.equal(result.repairContext.requireFreshHoldout, true);
+  assert.deepEqual(result.repairContext.seedLedger, ['train-1', 'holdout-1']);
 });
 
 test('Math Lab refuses missing isolation proof and has no host-execution fallback', async () => {
