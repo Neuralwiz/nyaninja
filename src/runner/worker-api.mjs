@@ -2120,7 +2120,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
   const runtime = durableProjectReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId })
-    : createNyaNinjaRuntime({ runId, projectId, missionId });
+    : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
