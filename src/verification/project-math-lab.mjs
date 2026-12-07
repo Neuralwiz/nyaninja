@@ -91,7 +91,7 @@ function validateRoundBatch(batch, seed, roundsPerSeed) {
     if (!isRecord(round) || round.index !== index || typeof round.id !== 'string' || !round.id ||
         ids.has(round.id) || !SHA256.test(round.stateDigest ?? '') || !isRecord(round.metrics) ||
         Object.keys(round.metrics).length > 64 ||
-        Object.keys(round.metrics).some(key => !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(key)) ||
+        Object.keys(round.metrics).some(key => !/^[A-Za-z][A-Za-z0-9_.:-]{0,71}$/.test(key)) ||
         Object.values(round.metrics).some(value => typeof value !== 'number' || !Number.isFinite(value)) ||
         !Array.isArray(round.events) || round.events.length > 128 ||
         !round.events.every(event => typeof event === 'string' && event.length <= 160)) {
