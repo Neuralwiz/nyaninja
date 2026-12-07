@@ -25,6 +25,7 @@ import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
+import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
 import { runPolicy } from '../core/agent-loop.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
@@ -3953,6 +3954,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async ({ path, version, offset = 0, maxChars = 12000 }) =>
         projectCoordinator.readWorkspaceFileVersion({ path, version, offset, maxChars })
     });
+    for (const tool of createWorkspaceEditTools({ projectCoordinator, emit })) registry.register(tool);
     registry.register({
       name: 'workspace_write_file',
       description: 'Create or replace a text file in the persistent project workspace. Creating requires expectedSha256:null; replacing requires the exact current sha256 from a prior read. Never overwrite blindly.',
