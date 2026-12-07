@@ -44,7 +44,8 @@ test('project runtime hydrates and appends the same RunJournal through Durable O
 
   const firstRuntime = await createProjectNyaNinjaRuntime({
     runId: 'durable-runtime-test',
-    coordinator
+    coordinator,
+    projectId: 'project-alpha', missionId: 'mission-42', attemptId: 'attempt-1'
   });
   const firstReceipt = await firstRuntime.journal.append({
     kind: 'test',
@@ -53,11 +54,15 @@ test('project runtime hydrates and appends the same RunJournal through Durable O
     input: { value: 1 }
   });
   assert.equal(firstReceipt.seq, 1);
+  assert.equal(firstReceipt.projectId, 'project-alpha');
+  assert.equal(firstReceipt.missionId, 'mission-42');
+  assert.equal(firstReceipt.attemptId, 'attempt-1');
   assert.equal(await firstRuntime.journal.verify(), true);
 
   const restartedRuntime = await createProjectNyaNinjaRuntime({
     runId: 'durable-runtime-test',
-    coordinator
+    coordinator,
+    projectId: 'project-alpha', missionId: 'mission-42', attemptId: 'attempt-2'
   });
   assert.equal(restartedRuntime.journal.entries.length, 1);
   assert.equal(restartedRuntime.journal.entries[0].hash, firstReceipt.hash);
@@ -69,6 +74,10 @@ test('project runtime hydrates and appends the same RunJournal through Durable O
   });
 
   assert.equal(secondReceipt.seq, 2);
+  assert.equal(secondReceipt.projectId, 'project-alpha');
+  assert.equal(secondReceipt.missionId, 'mission-42');
+  assert.equal(secondReceipt.attemptId, 'attempt-2');
+  assert.equal(restartedRuntime.journal.entries[0].attemptId, 'attempt-1');
   assert.equal(await restartedRuntime.journal.verify(), true);
   assert.equal(restartedRuntime.journal.entries.length, 2);
   await assert.rejects(
