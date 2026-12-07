@@ -3314,9 +3314,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'gameplay.requirements_contract_registered', contractDigest: contract.digest,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })) });
+        const expectedActivityIndex = activityIndex;
         await flushAgentActivity();
         await activityWriteTail;
-        if (activityPersistError || activityPersistedCount < beforeActivity) throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
+        if (expectedActivityIndex <= beforeActivity || activityPersistError || activityPersistedCount < expectedActivityIndex) {
+          throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
+        }
         return { status: 'registered', schema: contract.schema, digest: contract.digest,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })),
