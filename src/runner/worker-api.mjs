@@ -752,6 +752,25 @@ function assertRoleCredentialSeparation(env) {
   return { runners, verifiers };
 }
 
+async function requireRunnerCredential(request, project, credentialMaps, env) {
+  const identity = request.headers.get('x-runner-id') ?? '';
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(identity)) throw new Error('RUNNER_IDENTITY_INVALID');
+  const token = bearer(request);
+  if (Object.hasOwn(credentialMaps.runners, identity)) {
+    if (!constantTimeEqual(token, credentialMaps.runners[identity])) throw new Error('REPAIR_CONTROL_UNAUTHORIZED');
+    return identity;
+  }
+  if (constantTimeEqual(token, env.OPERATOR_API_TOKEN) ||
+      Object.values(credentialMaps.verifiers).some(value => constantTimeEqual(token, value))) {
+    throw new Error('REPAIR_CONTROL_UNAUTHORIZED');
+  }
+  const device = await project.authenticateRunnerDevice({ runnerId: identity, credential: token });
+  if (!device || device.status !== 'active' || device.runnerId !== identity) {
+    throw new Error('REPAIR_CONTROL_UNAUTHORIZED');
+  }
+  return identity;
+}
+
 function requireMappedCredential(request, credentials, identityHeader, role) {
   const identity = request.headers.get(identityHeader) ?? '';
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(identity)) {
@@ -5682,6 +5701,41 @@ export async function handleRepairControlRequest(request, env) {
       });
     }
 
+    if (parts.length === 5 && parts[3] === 'runner' && parts[4] === 'pairings' && request.method === 'POST') {
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const project = coordinator(env, projectId);
+      const pairing = await project.createRunnerPairing({ projectId });
+      return response(201, { ok: true, ...pairing, capabilities: ['source-repair'] });
+    }
+
+    if (parts.length === 5 && parts[3] === 'runner' && parts[4] === 'pair' && request.method === 'POST') {
+      const body = await readJson(request);
+      const paired = await coordinator(env, projectId).completeRunnerPairing({
+        projectId, pairingCode: body.pairingCode, deviceName: body.deviceName,
+        platform: body.platform ?? 'linux', capabilities: body.capabilities ?? ['source-repair']
+      });
+      return response(201, { ok: true, ...paired });
+    }
+
+    if (parts.length === 5 && parts[3] === 'runner' && parts[4] === 'devices' && request.method === 'GET') {
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const devices = await coordinator(env, projectId).listRunnerDevices();
+      return response(200, { ok: true, devices });
+    }
+
+    const runnerDeviceAction = /^\\/v1\\/projects\\/[^/]+\\/runner\\/devices\\/([A-Za-z0-9._:-]{1,120})\\/(rotate|revoke)$/.exec(url.pathname);
+    if (runnerDeviceAction && request.method === 'POST') {
+      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      const project = coordinator(env, projectId);
+      const runnerId = runnerDeviceAction[1];
+      if (runnerDeviceAction[2] === 'revoke') {
+        const device = await project.revokeRunnerDevice({ runnerId });
+        return response(200, { ok: true, device });
+      }
+      const rotated = await project.rotateRunnerDeviceCredential({ runnerId });
+      return response(200, { ok: true, ...rotated });
+    }
+
     if (parts.length === 4 && parts[3] === 'jobs' && request.method === 'POST') {
       assertRoleCredentialSeparation(env);
       requireSingleCredential(request, env.OPERATOR_API_TOKEN);
@@ -5695,11 +5749,10 @@ export async function handleRepairControlRequest(request, env) {
 
     if (parts.length === 5 && parts[3] === 'runner' && parts[4] === 'claim' && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
-      const runnerId = requireMappedCredential(
-        request, credentialMaps.runners, 'x-runner-id', 'RUNNER'
-      );
+      const project = coordinator(env, projectId);
+      const runnerId = await requireRunnerCredential(request, project, credentialMaps, env);
       const body = await readJson(request);
-      const claim = await coordinator(env, projectId).claimNext({
+      const claim = await project.claimNext({
         runnerId, supportedKinds: body.supportedKinds ?? []
       });
       return response(200, claim ? { ok: true, ...claim } : { ok: true, claim: null });
@@ -5863,27 +5916,27 @@ export async function handleRepairControlRequest(request, env) {
     const workspaceSnapshotAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/workspace-snapshot$/.exec(url.pathname);
     if (workspaceSnapshotAction && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
-      const runnerId = requireMappedCredential(request, credentialMaps.runners, 'x-runner-id', 'RUNNER');
+      const project = coordinator(env, projectId);
+      const runnerId = await requireRunnerCredential(request, project, credentialMaps, env);
       const jobId = jobFromPath(workspaceSnapshotAction[1]);
       const body = await readJson(request);
-      const snapshot = await coordinator(env, projectId).readWorkspaceExecutionSnapshotForRunner({ jobId, runnerId, leaseToken: body.leaseToken });
+      const snapshot = await project.readWorkspaceExecutionSnapshotForRunner({ jobId, runnerId, leaseToken: body.leaseToken });
       return response(200, { ok: true, snapshot });
     }
 
     const runnerAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/(heartbeat|result)$/.exec(url.pathname);
     if (runnerAction && request.method === 'POST') {
       const credentialMaps = assertRoleCredentialSeparation(env);
-      const runnerId = requireMappedCredential(
-        request, credentialMaps.runners, 'x-runner-id', 'RUNNER'
-      );
+      const project = coordinator(env, projectId);
+      const runnerId = await requireRunnerCredential(request, project, credentialMaps, env);
       const jobId = jobFromPath(runnerAction[1]);
       const body = await readJson(request);
       if (runnerAction[2] === 'heartbeat') {
-        return response(200, { ok: true, job: await coordinator(env, projectId).heartbeat({
+        return response(200, { ok: true, job: await project.heartbeat({
           jobId, runnerId, leaseToken: body.leaseToken
         }) });
       }
-      return response(202, { ok: true, job: await coordinator(env, projectId).submitResult({
+      return response(202, { ok: true, job: await project.submitResult({
         jobId, runnerId, leaseToken: body.leaseToken, result: body.result
       }) });
     }

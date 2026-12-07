@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
 const clone = value => structuredClone(value);

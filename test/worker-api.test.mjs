@@ -49,6 +49,24 @@ const stub = {
   async getJob(id) { calls.push(['getJob', id]); return { jobId: id }; },
   async appendMissionEvent(command) { calls.push(['appendMissionEvent', command]); return { created: true, event: { seq: 1 }, mission: { missionId: command.missionId, state: 'accepted' } }; },
   async getMission(query) { calls.push(['getMission', query]); return { missionId: query.missionId, state: 'accepted' }; },
+  async createRunnerPairing(input) {
+    calls.push(['createRunnerPairing', input]);
+    return { pairingId: 'pairing-1', pairingCode: 'p'.repeat(43), expiresAt: '2026-12-07T18:00:00.000Z' };
+  },
+  async completeRunnerPairing(input) {
+    calls.push(['completeRunnerPairing', input]);
+    return { device: { runnerId: 'local-device-1', status: 'active' }, credential: 'device-secret' };
+  },
+  async listRunnerDevices() { calls.push(['listRunnerDevices']); return [{ runnerId: 'local-device-1', status: 'active' }]; },
+  async rotateRunnerDeviceCredential(input) {
+    calls.push(['rotateRunnerDeviceCredential', input]);
+    return { device: { runnerId: input.runnerId, status: 'active', credentialVersion: 2 }, credential: 'rotated-secret' };
+  },
+  async revokeRunnerDevice(input) { calls.push(['revokeRunnerDevice', input]); return { runnerId: input.runnerId, status: 'revoked' }; },
+  async authenticateRunnerDevice(input) {
+    calls.push(['authenticateRunnerDevice', input]);
+    return input.credential === 'device-secret' ? { runnerId: input.runnerId, status: 'active' } : null;
+  },
   async listMissionEvents(query) { calls.push(['listMissionEvents', query]); return [{ seq: 1 }]; },
   async getMissionRecoverySnapshot(input) {
     calls.push(['getMissionRecoverySnapshot', input]);
@@ -2995,4 +3013,52 @@ test('credit guard: opening the app (history, live follow, games, missions, proj
     assert.deepEqual(outbound, [], 'only viewing made no outbound call at all');
     assert.equal(liveStarts, 0, 'following a run never starts one');
   } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test('local runner pairing is one-time and device credentials can be rotated or revoked by the owner', async () => {
+  const pairing = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/pairings', {
+    method: 'POST', token: operatorToken
+  }), env));
+  assert.equal(pairing.status, 201);
+  assert.equal(pairing.body.pairingCode, 'p'.repeat(43));
+  assert.deepEqual(pairing.body.capabilities, ['source-repair']);
+
+  const paired = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/pair', {
+    method: 'POST', body: { pairingCode: pairing.body.pairingCode, deviceName: 'Linux workstation' }
+  }), env));
+  assert.equal(paired.status, 201);
+  assert.equal(paired.body.credential, 'device-secret');
+  assert.equal(calls.find(call => call[0] === 'completeRunnerPairing')[1].projectId, 'project-1');
+
+  const listed = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/devices', {
+    method: 'GET', token: operatorToken
+  }), env));
+  assert.equal(listed.body.devices[0].runnerId, 'local-device-1');
+
+  const rotated = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/devices/local-device-1/rotate', {
+    method: 'POST', token: operatorToken
+  }), env));
+  assert.equal(rotated.body.credential, 'rotated-secret');
+
+  const revoked = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/devices/local-device-1/revoke', {
+    method: 'POST', token: operatorToken
+  }), env));
+  assert.equal(revoked.body.device.status, 'revoked');
+});
+
+test('paired local devices authenticate through the same Runner Bridge without static credential files', async () => {
+  const result = await parsed(await handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+    method: 'POST', token: 'device-secret',
+    identityHeader: 'x-runner-id', identity: 'local-device-1',
+    body: { supportedKinds: ['source-repair'] }
+  }), env));
+  assert.equal(result.status, 200);
+  assert.ok(calls.some(call => call[0] === 'authenticateRunnerDevice' &&
+    call[1].runnerId === 'local-device-1' && call[1].credential === 'device-secret'));
+  await assert.rejects(async () => handleRepairControlRequest(request('/v1/projects/project-1/runner/claim', {
+    method: 'POST', token: operatorToken,
+    identityHeader: 'x-runner-id', identity: 'local-device-1',
+    body: { supportedKinds: ['source-repair'] }
+  }), env), /REPAIR_CONTROL_UNAUTHORIZED/);
 });
