@@ -459,7 +459,7 @@ export async function runAgent({
       prior={...prior,status:'in_progress'};
      } else {
       // The persisted execution lease expired without a terminal receipt: reconcile as unknown.
-      await idempotency.update(key,{
+      await idempotency.update(key,{runId,
        ...prior,status:'unknown',recoveryReason:'EXECUTION_LEASE_EXPIRED_OUTCOME_UNKNOWN'
       });
       prior=await idempotency.get(key)??{...prior,status:'unknown'};
@@ -499,7 +499,7 @@ export async function runAgent({
    catch{decision={allowed:false,reason:'POLICY_EVALUATION_FAILED'};}
    if(!decision?.allowed||tool.risk==='external'||tool.approvalPolicy==='always'||decision?.requiresApproval) {
     const status=decision?.allowed?'awaiting_approval':'blocked';
-    await idempotency.create(key,{status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
+    await idempotency.create(key,{runId,status:status==='blocked'?'blocked':'pending_approval',tool:tool.name,arguments:call.arguments});
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{reason:decision?.reason||(status==='awaiting_approval'?'OWNER_APPROVAL_REQUIRED':'TOOL_POLICY_DENIED'),idempotencyKey:key}});
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:bounded({status,receipt:receipt.id})}); emit({type:'agent.tool_blocked',name:tool.name,status});
     if(status==='awaiting_approval'){await drain();}
@@ -514,13 +514,13 @@ export async function runAgent({
    const toolTimeoutCode=remainingToolBudget<=configuredToolTimeout?'RUN_TIME_BUDGET':'TOOL_TIMEOUT_UNKNOWN';
    const executionId=randomUUID();
    const toolStartedAt=new Date(now()).toISOString();
-   await idempotency.create(key,{
+   await idempotency.create(key,{runId,
     status:'started',executionId,startedAt:toolStartedAt,
     leaseExpiresAt:new Date(now()+toolTimeoutMs+5000).toISOString(),
     tool:tool.name,arguments:call.arguments
    });
    const controller=new AbortController(); let timer,abortListener;
-   if(signal?.aborted){await drain();await idempotency.update(key,{status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
+   if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(toolTimeoutCode));},toolTimeoutMs);});
    const aborted=signal?new Promise((_,reject)=>{
@@ -539,7 +539,7 @@ export async function runAgent({
     let receiptOutput=output;
     try { if (typeof tool.toReceiptOutput === 'function') receiptOutput=tool.toReceiptOutput({output}); }
     catch { receiptOutput={status:'output_redacted',reason:'RECEIPT_TRANSFORM_FAILED'}; }
-    await idempotency.update(key,{status:'completed',executionId,tool:tool.name,arguments:call.arguments,output:receiptOutput});
+    await idempotency.update(key,{runId,status:'completed',executionId,tool:tool.name,arguments:call.arguments,output:receiptOutput});
     const receipt=await record({kind:'tool',name:tool.name,status:'ok',input:call.arguments,output:receiptOutput,startedAt:toolStartedAt});
     let modelContent=bounded({output:receiptOutput,receipt:receipt.id});
     try {
@@ -552,7 +552,7 @@ export async function runAgent({
     emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
    } catch(error) {
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID')?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
-    await idempotency.update(key,{status,executionId,tool:tool.name,arguments:call.arguments});
+    await idempotency.update(key,{runId,status,executionId,tool:tool.name,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);
     const receipt=await record({kind:'tool',name:tool.name,status,input:call.arguments,output:{error:diagnostic,idempotencyKey:key,...(error?.validation?{validation:error.validation}:{})},startedAt:toolStartedAt});
     const rawFailure=String(error?.message||'TOOL_EXECUTION_FAILED');

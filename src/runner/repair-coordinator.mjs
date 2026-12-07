@@ -109,6 +109,38 @@ export class RepairCoordinator extends DurableObject {
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
   listRecentMissions(query) { return this.missionStore.listRecentMissions(query); }
 
+  /**
+   * The owner deletes a conversation for real. Everything that exists only because of this Mission goes:
+   * its events and messages, attached images (metadata and R2 bytes), owner permits, task rows, the
+   * journal chains and checkpoints of its runs, their tool-call records and the run lease. Project files,
+   * assets and saved games belong to the project and stay. Refused while a run of this Mission is active.
+   * The Mission's own state is erased last, so an interrupted erasure can simply be repeated.
+   */
+  async eraseMission({ projectId, missionId, now = Date.now() } = {}) {
+    const mission = await this.missionStore.getMission({ projectId, missionId });
+    if (!mission) return { ok: false, error: 'MISSION_NOT_FOUND' };
+    const lease = await this.missionRunLeaseStore.erase({ missionId, now });
+    if (!lease.erased) return { ok: false, error: lease.reason };
+    const events = await this.missionStore.listEvents({ projectId, missionId });
+    const runIds = [...new Set(events.flatMap(event => [event?.payload?.runId, event?.causationId])
+      .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id)))];
+    const erased = { events: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, attachments: 0, attachmentObjectsPending: 0 };
+    for (const runId of runIds) {
+      erased.journalEntries += (await this.journalStore.eraseRun(runId)).erased;
+      if ((await this.agentCheckpointStore.clear({ runId })).cleared) erased.checkpoints += 1;
+    }
+    erased.toolRecords = (await this.agentIdempotencyStore.eraseRuns(runIds)).erased;
+    erased.permits = (await this.ownerPermitStore.eraseMission({ projectId, missionId })).erased;
+    erased.tasks = (await this.missionTaskStore.eraseMission({ projectId, missionId })).erased;
+    if (this.assetBucket) {
+      const attachments = await this.missionAttachmentStoreFor(projectId).eraseMission({ missionId });
+      erased.attachments = attachments.erased;
+      erased.attachmentObjectsPending = attachments.objectsPending;
+    }
+    erased.events = (await this.missionStore.eraseMission({ projectId, missionId })).events;
+    return { ok: true, erased };
+  }
+
   projectAssetStoreFor(projectId) {
     return createDurableObjectProjectAssetStore({ storage: this.storage, bucket: this.assetBucket, projectId });
   }

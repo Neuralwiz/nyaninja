@@ -178,7 +178,9 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         prefix: eventPrefix(missionId),
         ...(limit !== null ? { reverse: true, limit } : {})
       });
+      // Mission IDs may contain ':', so a key prefix alone could also match another Mission's events.
       const events = Array.from(rows).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+        .filter(([, value]) => value?.missionId === missionId)
         .map(([, value]) => clone(value));
       return limit === null ? events : events.slice(-limit);
     },
@@ -278,6 +280,34 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         if (missions.length >= limit) break;
       }
       return clone({ missions, backfillComplete });
+    },
+    /**
+     * Owner erasure of one Mission: its state, every event, its idempotency records and its place in the
+     * project timeline. Values are checked, not just key prefixes, because Mission IDs may contain ':'.
+     */
+    async eraseMission({ projectId, missionId } = {}) {
+      if (!PROJECT_ID.test(projectId || '') || !MISSION_ID.test(missionId || '')) fail('MISSION_COMMAND_IDENTITY_INVALID');
+      let result = { erased: false, events: 0 };
+      storage.transactionSync(() => {
+        const mission = storage.kv.get(stateKey(missionId));
+        if (!mission || mission.projectId !== projectId) return;
+        let events = 0;
+        for (const [rowKey, event] of Array.from(storage.kv.list({ prefix: eventPrefix(missionId) }))) {
+          if (event?.missionId !== missionId) continue;
+          storage.kv.delete(rowKey); events += 1;
+        }
+        for (const [rowKey, row] of Array.from(storage.kv.list({ prefix: key('idempotency:' + missionId + ':') }))) {
+          if (row?.event?.missionId === missionId) storage.kv.delete(rowKey);
+        }
+        const pointerKey = projectTimelinePointer(projectId, missionId);
+        const indexKey = storage.kv.get(pointerKey);
+        if (typeof indexKey === 'string' && indexKey.startsWith(projectTimelinePrefix(projectId)) &&
+            indexKey.endsWith(sha256(missionId))) storage.kv.delete(indexKey);
+        storage.kv.delete(pointerKey);
+        storage.kv.delete(stateKey(missionId));
+        result = { erased: true, events };
+      });
+      return result;
     }
   });
 }

@@ -64,6 +64,21 @@ export function createDurableObjectMissionRunLeaseStore({
       });
       return { renewed };
     },
+    /** Forget the lease of an erased Mission. Refuses while an attempt still holds it. */
+    async erase({ missionId, now = Date.now() } = {}) {
+      let result;
+      storage.transactionSync(() => {
+        const key = keyOf(missionId);
+        const prior = storage.kv.get(key);
+        if (prior?.status === 'running' && Date.parse(prior.leaseExpiresAt) > now) {
+          result = { erased: false, reason: 'MISSION_RUN_ALREADY_ACTIVE' };
+          return;
+        }
+        if (prior !== undefined) storage.kv.delete(key);
+        result = { erased: true };
+      });
+      return result;
+    },
     async settle(input = {}) {
       validateInput(input);
       if (!['completed', 'failed', 'cancelled', 'unknown'].includes(input.status)) fail('MISSION_RUN_LEASE_SETTLEMENT_INVALID');

@@ -5516,6 +5516,28 @@ export async function handleRepairControlRequest(request, env) {
       if (!Number.isSafeInteger(after) || after < 0 || !/^[A-Za-z0-9-]{0,64}$/.test(epoch)) return response(400, { ok: false, error: 'LIVE_RUN_CURSOR_INVALID' });
       return host.fetch('https://live-run/live?after=' + after + '&epoch=' + encodeURIComponent(epoch));
     }
+    // The owner deletes one conversation for real (see RepairCoordinator.eraseMission for what that covers).
+    if (parts.length === 5 && parts[3] === 'missions' && request.method === 'DELETE') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let missionId;
+      try { missionId = decodeURIComponent(parts[4]); } catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
+      if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId)) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+      if (typeof access.project.eraseMission !== 'function') return response(503, { ok: false, error: 'MISSION_ERASE_UNAVAILABLE' });
+      const host = LIVE_MISSION_ID.test(missionId) ? liveRunHost(env, projectId, missionId) : null;
+      if (host) {
+        const forgot = await host.fetch('https://live-run/forget', { method: 'POST' });
+        if (forgot.status === 409) return response(409, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE' });
+      }
+      try {
+        const result = await access.project.eraseMission({ projectId, missionId });
+        if (result?.ok === true) return response(200, { ok: true, missionId, erased: result.erased });
+        const error = typeof result?.error === 'string' ? result.error : 'MISSION_ERASE_FAILED';
+        return response(error === 'MISSION_NOT_FOUND' ? 404 : error === 'MISSION_RUN_ALREADY_ACTIVE' ? 409 : 503, { ok: false, error });
+      } catch {
+        return response(503, { ok: false, error: 'MISSION_ERASE_FAILED' });
+      }
+    }
     const chatHistoryRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/chat$/.exec(url.pathname);
     if (chatHistoryRoute && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);

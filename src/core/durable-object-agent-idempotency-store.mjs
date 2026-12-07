@@ -98,6 +98,19 @@ export function createDurableObjectAgentIdempotencyStore({
           value: clone(value)
         });
       });
+    },
+    /** Owner erasure: tool-call records of the given runs (records written before runId was stored stay). */
+    async eraseRuns(runIds) {
+      const runs = new Set((Array.isArray(runIds) ? runIds : []).filter(id => typeof id === 'string' && id));
+      let erased = 0;
+      if (!runs.size) return { erased };
+      storage.transactionSync(() => {
+        for (const [rowKey, row] of Array.from(storage.kv.list({ prefix }))) {
+          if (!runs.has(row?.value?.runId)) continue;
+          storage.kv.delete(rowKey); erased += 1;
+        }
+      });
+      return { erased };
     }
   });
 }

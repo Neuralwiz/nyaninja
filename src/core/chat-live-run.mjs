@@ -292,6 +292,14 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       }
       return json(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
     },
+    /** The owner deleted this conversation: drop the retained replay and its record. Refused while a run is live. */
+    async forget() {
+      if (pump) return json(409, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE' });
+      await storage.delete(LIVE_RUN_RECORD_KEY);
+      endAll('forgotten');
+      frames = []; replayBytes = 0; replayFloor = 0; finished = null; epoch = null; seq = 0;
+      return json(200, { ok: true, forgotten: true });
+    },
     /**
      * Watchdog. It never starts model work: a run whose host was reset is marked paused, and finished or
      * paused runs are forgotten after the replay window.

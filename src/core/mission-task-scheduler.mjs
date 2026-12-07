@@ -250,6 +250,15 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       });
       if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
       return { settled };
+    },
+    /** Owner erasure: every task row of one Mission, for every plan it ever committed. */
+    async eraseMission({ projectId, missionId } = {}) {
+      const missionPrefix = prefix + safePart(projectId) + ':' + safePart(missionId) + ':';
+      let erased = 0;
+      storage.transactionSync(() => {
+        for (const [rowKey] of Array.from(storage.kv.list({ prefix: missionPrefix }))) { storage.kv.delete(rowKey); erased += 1; }
+      });
+      return { erased };
     }
   });
 }

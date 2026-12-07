@@ -91,6 +91,23 @@ export function createDurableObjectMissionAttachmentStore({ storage, bucket, pro
         fail('MISSION_ATTACHMENT_HASH_MISMATCH');
       }
       return { ...clone(row), bytes };
+    },
+    /** Owner erasure: every image attached to one Mission, metadata first, then the private R2 objects. */
+    async eraseMission({ missionId } = {}) {
+      if (!MISSION_ID.test(missionId || '')) fail('MISSION_ATTACHMENT_ID_INVALID');
+      const objectKeys = [];
+      storage.transactionSync(() => {
+        for (const [rowKey, row] of Array.from(storage.kv.list({ prefix }))) {
+          if (row?.projectId !== projectId || row.missionId !== missionId) continue;
+          if (typeof row.objectKey === 'string') objectKeys.push(row.objectKey);
+          storage.kv.delete(rowKey);
+        }
+      });
+      let objectsPending = 0;
+      for (const objectKey of objectKeys) {
+        try { await bucket.delete(objectKey); } catch { objectsPending += 1; }
+      }
+      return { erased: objectKeys.length, objectsPending };
     }
   });
 }

@@ -42,6 +42,19 @@ export function createDurableObjectJournalStore({
       return Array.from(entries)
         .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
         .map(([, value]) => clone(value));
+    },
+    /**
+     * The journal stays append-only for every writer. The one exception is the owner erasing a Mission:
+     * that removes the whole hash chain of each run the Mission owned (never part of a chain, never
+     * another run's entries; run IDs cannot contain ':').
+     */
+    async eraseRun(runId) {
+      if (typeof runId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(runId)) throw new Error('JOURNAL_RUN_ID_INVALID');
+      let erased = 0;
+      storage.transactionSync(() => {
+        for (const [rowKey] of Array.from(storage.kv.list({ prefix: keyOf('run:' + runId + ':') }))) { storage.kv.delete(rowKey); erased += 1; }
+      });
+      return { erased };
     }
   });
 }

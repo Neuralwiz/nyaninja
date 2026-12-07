@@ -198,6 +198,17 @@ export function createDurableObjectOwnerPermitStore({
         result = updated;
       });
       return clone(result);
+    },
+    /** Owner erasure: every permit, in any state, that belongs to one Mission. */
+    async eraseMission({ projectId, missionId } = {}) {
+      let erased = 0;
+      storage.transactionSync(() => {
+        for (const [rowKey, row] of Array.from(storage.kv.list({ prefix }))) {
+          if (row?.permit?.projectId !== projectId || row.permit.missionId !== missionId) continue;
+          storage.kv.delete(rowKey); erased += 1;
+        }
+      });
+      return { erased };
     }
   });
 }
