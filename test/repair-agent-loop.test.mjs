@@ -187,14 +187,20 @@ test('math lab and browser observations flow into the shared repair evidence gra
     workspaceRevision: 31,
     repairContext: {
       artifactDigest: digest,
+      sourceDigest: '1'.repeat(64),
+      evaluatorDigest: '2'.repeat(64),
+      planDigest: '3'.repeat(64),
       observations: [
-        { source: 'math_lab', kind: 'simulation', status: 'failed', code: 'RTP_VARIANCE_HIGH', artifactDigest: digest, sourceCommitSha: commit, workspaceRevision: 31 },
-        { source: 'browser', kind: 'round_replay', status: 'failed', code: 'ROUND_REPLAY_MISMATCH', artifactDigest: digest, sourceCommitSha: commit, workspaceRevision: 31 }
+        { source: 'math_lab', kind: 'simulation', status: 'failed', code: 'RTP_VARIANCE_HIGH', artifactDigest: digest, sourceDigest: '1'.repeat(64), evaluatorDigest: '2'.repeat(64), planDigest: '3'.repeat(64), sourceCommitSha: commit, workspaceRevision: 31 },
+        { source: 'browser', kind: 'round_replay', status: 'failed', code: 'ROUND_REPLAY_MISMATCH', artifactDigest: digest, sourceDigest: '1'.repeat(64), evaluatorDigest: '2'.repeat(64), planDigest: '3'.repeat(64), sourceCommitSha: commit, workspaceRevision: 31 }
       ]
     },
     model: { propose: async args => args }
   }, { maxAttempts: 1 });
   assert.equal(captured.identity.artifactDigest, digest);
+  assert.equal(captured.identity.sourceDigest, '1'.repeat(64));
+  assert.equal(captured.identity.evaluatorDigest, '2'.repeat(64));
+  assert.equal(captured.identity.planDigest, '3'.repeat(64));
   assert.equal(captured.counts.total, 2);
   assert.equal(captured.counts.failed, 2);
   assert.equal(captured.counts.current, 2);
