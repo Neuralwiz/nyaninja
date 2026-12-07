@@ -32,6 +32,7 @@ import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mj
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, splitAnswerSuggestions } from '../core/chat-experience.mjs';
+import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
@@ -855,6 +856,7 @@ const WORKSPACE_TOOL_CAPABILITIES = Object.freeze([
   'workspace.read', 'workspace.write', 'workspace.history.read', 'workspace.delete'
 ]);
 const MISSION_TOOL_CAPABILITIES = Object.freeze(['mission.plan.commit']);
+const MEMORY_TOOL_CAPABILITIES = Object.freeze(['project.memory']);
 const MISSION_EXECUTION_TOOL_CAPABILITIES = Object.freeze(['mission.execute']);
 const EXECUTION_TOOL_CAPABILITIES = Object.freeze([
   'process.execute', 'project.build', 'artifact.create',
@@ -1476,7 +1478,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
   'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded', 'gameplay.requirements_contract_registered',
   'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
-  'project.memory_loaded', 'project.memory_unavailable'
+  'project.memory_loaded', 'project.memory_unavailable', 'project.memory_updated'
 ]);
 
 function safeChatActivityText(value, maxLength = 180) {
@@ -1680,6 +1682,9 @@ function chatAgentActivityFromEvent(event) {
       break;
     case 'project.memory_unavailable':
       label = 'Tidigare projektminne kunde inte hämtas'; tone = 'warning'; break;
+    case 'project.memory_updated':
+      label = event.action === 'forget' ? 'Glömde en minnesanteckning' : event.action === 'resolve' ? 'Markerade en öppen fråga som löst' : 'Sparade i projektminnet';
+      tone = 'success'; break;
     case 'build.plan_ready': label = 'Byggplan klar'; tone = 'success'; break;
     case 'build.plan_started': label = 'Bygger spelet'; break;
     case 'build.command_started': label = 'Byggsteg' + (stage ? ': ' + stage : ''); break;
@@ -2071,6 +2076,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
 
   let projectMemoryContext = null;
+  // Curated records (Project Memory v2) are read first and on their own: a failure of the older
+  // conversation-excerpt retrieval never hides what the owner told NyaNinja to remember.
+  let projectMemoryRecords = null;
+  if (projectCoordinator && missionId && typeof projectCoordinator.listProjectMemory === 'function') {
+    try { projectMemoryRecords = await projectCoordinator.listProjectMemory({ projectId }); }
+    catch { projectMemoryRecords = null; }
+  }
   if (projectCoordinator && missionId && typeof projectCoordinator.listRecentMissions === 'function') {
     try {
       const recentMissionResult = await projectCoordinator.listRecentMissions({
@@ -2101,6 +2113,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       if (projectMemoryContext) {
         emit({
           type: 'project.memory_loaded',
+          recordCount: Array.isArray(projectMemoryRecords) ? projectMemoryRecords.length : 0,
           missionCount: projectMemoryContext.missionCount,
           messageCount: projectMemoryContext.messageCount,
           revision: projectMemoryContext.workspaceRevision,
@@ -3956,6 +3969,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         projectCoordinator.readWorkspaceFileVersion({ path, version, offset, maxChars })
     });
     for (const tool of createWorkspaceEditTools({ projectCoordinator, emit })) registry.register(tool);
+    if (missionId) for (const tool of createProjectMemoryTools({ projectCoordinator, projectId, missionId, getRunId: () => runId, emit })) registry.register(tool);
     registry.register({
       name: 'workspace_write_file',
       description: 'Create or replace a text file in the persistent project workspace. Creating requires expectedSha256:null; replacing requires the exact current sha256 from a prior read. Never overwrite blindly.',
@@ -4074,6 +4088,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (requiresAll(MISSION_TOOL_CAPABILITIES) && missionExecutionReady) return { allowed: true };
     if (requiresAll(MISSION_EXECUTION_TOOL_CAPABILITIES) && missionExecutionReady) return { allowed: true };
     if (requiresAll(['web.search']) && tool.risk === 'read') return { allowed: true };
+    // Project memory lives in the owner's own project; the store enforces what the agent may change.
+    if (capabilities.size === 1 && requiresAll(MEMORY_TOOL_CAPABILITIES) && projectCoordinator && projectOwned && missionId) return { allowed: true };
     if (requiresAll(['web.read']) && tool.risk === 'read' && [...capabilities].every(value => value === 'web.read')) return { allowed: true };
     const executionCapabilities = new Set([...EXECUTION_TOOL_CAPABILITIES, ...WORKSPACE_TOOL_CAPABILITIES]);
     if (executionAgent && projectCoordinator && capabilities.size > 0 && [...capabilities].every(value => executionCapabilities.has(value))) {
@@ -4224,6 +4240,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'Conversation first: answer ordinary questions naturally and directly; do not invoke an agent workflow or call tools unless the user request genuinely needs external information or action.',
       'For substantial tasks, infer the smallest useful plan, execute it rather than stopping at the plan, and adapt when real tool output changes the best route. Work in an observe → decide → act → inspect → adapt loop.',
       'Use terminal_exec for real repository inspection, file operations, builds and tests; project_build automatically resolves declared npm dependencies inside the isolated Linux container before building, without global installation or source-manifest mutation; use browser_snapshot and browser_act for actual website navigation, interaction and screenshots; use search_web for current external facts. Inspect before editing and verify meaningful results.',
+      'Project memory: a PROJECT MEMORY block with curated records is loaded at the start of every run. OWNER records are the owner\'s standing decisions and preferences; follow them unless the latest message changes them, and never contradict them silently. Keep memory useful with project_memory, quietly: when the owner states a lasting decision, preference, quality bar or art direction, remember it with ownerStated:true; when you establish how the project is built, a hard constraint, the root cause of a failure, or an unresolved problem, remember it as an agent record. Update your own outdated records instead of adding near-duplicates, resolve open issues you fix, forget your own records that proved wrong. Never store progress chatter, guesses, one-off details or secrets, and do not narrate memory bookkeeping in the answer unless asked what you remember.',
       'Long missions: for any task that needs more than a few steps, call update_plan first with a concrete step plan (one step in_progress), update it as steps finish, and record established findings with the receipt ids that prove them. It is free and survives context compaction. Work the plan to the end; you cannot finish while steps are open, so complete them or mark them blocked/skipped with a reason. If several steps in a row fail, change approach instead of repeating.',
       'Research like a senior analyst: break the question into the facts you need; search_web to find candidate pages; then call web_read on the 3-6 best primary sources in the same step — those calls really run concurrently (official docs, original reporting, papers, filings, changelogs) rather than trusting search summaries; page long documents with offset or jump with find; cross-check important claims across at least two independent sources and say plainly when sources disagree or are missing; prefer the newest dated source for anything that changes. Use browser_act and browser_read only when a page needs JavaScript, login or interaction. In the answer, state findings with their source URLs and dates, and never present unread pages or search snippets as verified.',
       'After a tool failure, use its exact bounded diagnostic to identify the cause. Do not blindly repeat the same failed action; choose a materially different safe recovery path or explain the blocker. Continue independently through ordinary reversible project-local steps within the available authorization.',
@@ -4246,6 +4263,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'Be concise, precise and transparent. Distinguish source saved, build executed, preview launched, gameplay verified and publication as separate states.',
       chatConversationGuidance({ webSearchEnabled: webSearch })
     ].join(' ') },
+    ...(Array.isArray(projectMemoryRecords) ? [{
+      role: 'system',
+      content: renderProjectMemoryRecords(projectMemoryRecords)
+    }] : []),
     ...(projectMemoryContext?.content ? [{
       role: 'system',
       content: projectMemoryContext.content
@@ -4271,6 +4292,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'web.search',
       'web.read',
       ...(projectCoordinator && projectOwned ? WORKSPACE_TOOL_CAPABILITIES : []),
+      ...(projectCoordinator && projectOwned && missionId ? MEMORY_TOOL_CAPABILITIES : []),
       ...(executionAgent && projectCoordinator ? EXECUTION_TOOL_CAPABILITIES : []),
       ...(missionExecutionReady ? [...MISSION_TOOL_CAPABILITIES, ...MISSION_EXECUTION_TOOL_CAPABILITIES] : [])
     ],
@@ -4518,6 +4540,10 @@ export async function handleXaiChat(request, env) {
               missionCount: event.missionCount, messageCount: event.messageCount,
               memoryBackfill: event.backfillComplete === false ? 'incomplete' : 'complete',
               revision: event.revision, fileCount: event.fileCount
+            });
+            else if (event.type === 'project.memory_updated') send('status', {
+              phase: 'memory_updated', tone: 'success', action: event.action, kind: event.kind,
+              label: event.action === 'forget' ? 'Glömde en minnesanteckning' : event.action === 'resolve' ? 'Markerade en öppen fråga som löst' : 'Sparade i projektminnet'
             });
             else if (event.type === 'project.memory_unavailable') send('status', {
               phase: 'project_memory', tone: 'warning',
@@ -5515,6 +5541,41 @@ export async function handleRepairControlRequest(request, env) {
       const epoch = url.searchParams.get('epoch') ?? '';
       if (!Number.isSafeInteger(after) || after < 0 || !/^[A-Za-z0-9-]{0,64}$/.test(epoch)) return response(400, { ok: false, error: 'LIVE_RUN_CURSOR_INVALID' });
       return host.fetch('https://live-run/live?after=' + after + '&epoch=' + encodeURIComponent(epoch));
+    }
+    // Project memory, owned and curated by the project owner (see src/core/project-memory.mjs).
+    if (parts[3] === 'memory' && (parts.length === 4 || parts.length === 5 || (parts.length === 6 && parts[5] === 'pin'))) {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      if (typeof access.project.listProjectMemory !== 'function') return response(503, { ok: false, error: 'PROJECT_MEMORY_UNAVAILABLE' });
+      const memoryId = parts[4] ?? null;
+      if (memoryId !== null && !/^mem_[a-z0-9]{12}$/.test(memoryId)) return response(400, { ok: false, error: 'PROJECT_MEMORY_ID_INVALID' });
+      const failure = error => {
+        const code = /^PROJECT_MEMORY_[A-Z_]+$/.test(String(error?.message)) ? error.message : 'PROJECT_MEMORY_FAILED';
+        return response(code === 'PROJECT_MEMORY_NOT_FOUND' ? 404 : code === 'PROJECT_MEMORY_FAILED' ? 503 : 400, { ok: false, error: code });
+      };
+      try {
+        if (parts.length === 4 && request.method === 'GET') {
+          const records = await access.project.listProjectMemory({ projectId, includeArchived: url.searchParams.get('archived') === '1' });
+          return response(200, { ok: true, kinds: PROJECT_MEMORY_KINDS, records });
+        }
+        if (parts.length === 4 && request.method === 'POST') {
+          let body;
+          try { body = await readJson(request, 8 * 1024); } catch { return response(400, { ok: false, error: 'PROJECT_MEMORY_BODY_INVALID' }); }
+          const result = await access.project.rememberProjectMemory({
+            projectId, kind: body?.kind, text: body?.text, by: 'owner', pinned: body?.pinned === true, source: {}
+          });
+          return response(result.created ? 201 : 200, { ok: true, ...result });
+        }
+        if (parts.length === 6 && request.method === 'POST') {
+          let body;
+          try { body = await readJson(request, 8 * 1024); } catch { return response(400, { ok: false, error: 'PROJECT_MEMORY_BODY_INVALID' }); }
+          return response(200, { ok: true, record: await access.project.pinProjectMemory({ projectId, id: memoryId, pinned: body?.pinned === true, by: 'owner' }) });
+        }
+        if (parts.length === 5 && request.method === 'DELETE') {
+          return response(200, { ok: true, ...(await access.project.forgetProjectMemory({ projectId, id: memoryId, by: 'owner' })) });
+        }
+      } catch (error) { return failure(error); }
+      return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
     }
     // The owner deletes one conversation for real (see RepairCoordinator.eraseMission for what that covers).
     if (parts.length === 5 && parts[3] === 'missions' && request.method === 'DELETE') {

@@ -12,6 +12,7 @@ import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object
 import { createDurableObjectProjectAssetStore } from '../core/durable-object-project-asset-store.mjs';
 import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-game-asset-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
+import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
 
@@ -67,6 +68,7 @@ export class RepairCoordinator extends DurableObject {
       prefix: 'nyaninja:missions:',
       capabilityProfiles: missionCapabilityProfilesFromEnvironment(env)
     });
+    this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:' });
     this.missionRunLeaseStore = createDurableObjectMissionRunLeaseStore({ storage: ctx.storage, prefix: 'nyaninja:mission-run-lease:', leaseMs: 2 * 60_000 });
     this.bridge = createRunnerBridge({
@@ -109,9 +111,15 @@ export class RepairCoordinator extends DurableObject {
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
   listRecentMissions(query) { return this.missionStore.listRecentMissions(query); }
 
+  listProjectMemory(input) { return this.projectMemoryStore.list(input); }
+  rememberProjectMemory(input) { return this.projectMemoryStore.remember(input); }
+  resolveProjectMemory(input) { return this.projectMemoryStore.resolve(input); }
+  pinProjectMemory(input) { return this.projectMemoryStore.pin(input); }
+  forgetProjectMemory(input) { return this.projectMemoryStore.forget(input); }
+
   /**
    * The owner deletes a conversation for real. Everything that exists only because of this Mission goes:
-   * its events and messages, attached images (metadata and R2 bytes), owner permits, task rows, the
+   * its events and messages, what was learned only from it (project memory records it sourced), attached images (metadata and R2 bytes), owner permits, task rows, the
    * journal chains and checkpoints of its runs, their tool-call records and the run lease. Project files,
    * assets and saved games belong to the project and stay. Refused while a run of this Mission is active.
    * The Mission's own state is erased last, so an interrupted erasure can simply be repeated.
@@ -124,7 +132,7 @@ export class RepairCoordinator extends DurableObject {
     const events = await this.missionStore.listEvents({ projectId, missionId });
     const runIds = [...new Set(events.flatMap(event => [event?.payload?.runId, event?.causationId])
       .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id)))];
-    const erased = { events: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, attachments: 0, attachmentObjectsPending: 0 };
+    const erased = { events: 0, memories: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, attachments: 0, attachmentObjectsPending: 0 };
     for (const runId of runIds) {
       erased.journalEntries += (await this.journalStore.eraseRun(runId)).erased;
       if ((await this.agentCheckpointStore.clear({ runId })).cleared) erased.checkpoints += 1;
@@ -132,6 +140,7 @@ export class RepairCoordinator extends DurableObject {
     erased.toolRecords = (await this.agentIdempotencyStore.eraseRuns(runIds)).erased;
     erased.permits = (await this.ownerPermitStore.eraseMission({ projectId, missionId })).erased;
     erased.tasks = (await this.missionTaskStore.eraseMission({ projectId, missionId })).erased;
+    erased.memories = (await this.projectMemoryStore.eraseMission({ projectId, missionId })).erased;
     if (this.assetBucket) {
       const attachments = await this.missionAttachmentStoreFor(projectId).eraseMission({ missionId });
       erased.attachments = attachments.erased;

@@ -1,4 +1,18 @@
-# Project Memory v1
+# Project Memory
+
+Two layers, both inside the project's own RepairCoordinator Durable Object: **v2 curated records** (below) and the **v1 retrieved conversation excerpts** that follow it.
+
+## v2: curated records (`src/core/project-memory.mjs`)
+
+What NyaNinja should know at the start of every conversation in a project, as typed records: `decision`, `preference`, `style`, `fact`, `constraint`, `open_issue`, `lesson`. Each record keeps who stated it (`owner` or `agent`), where it came from (Mission and run, bound by code, never by the model), its status (`active`, `resolved`, `superseded`), whether the owner pinned it, and timestamps.
+
+- **Written by** the agent through the `project_memory` tool (remember, update, resolve, forget) and by the owner in Studio (Projektminne) through `GET/POST /v1/projects/:id/memory`, `POST /memory/:recordId/pin` and `DELETE /memory/:recordId` (project owner key).
+- **Enforced in the store, not the prompt:** the agent cannot rewrite, resolve, pin or forget an owner record; facts and lessons cannot be marked as owner-stated; text that looks like a credential is refused; at most 120 active records, so memory has to stay curated; an identical active record is refreshed, not duplicated; superseded and resolved records stay as bounded history (200) and are not injected.
+- **Read** at the start of every chat run, on its own (a failure of the v1 retrieval never hides it), and rendered as a budgeted `PROJECT MEMORY — CURATED RECORDS` block: pinned first, then by kind and recency, record text JSON-quoted as data. Owner records are standing decisions; agent records are notes to re-check against current files and receipts.
+- **Erased** with the conversation it came from: deleting a chat removes the records whose source is that Mission. Forgetting a record deletes it.
+- **Visible** in the chat as a step ("Sparade i projektminnet") and in Studio's Projektminne panel.
+
+## v1: retrieved conversation excerpts
 
 ## Purpose
 
@@ -30,8 +44,6 @@ The timeline index is a derived index inside the existing `nyaninja:missions:` K
 
 The index is only an acceleration/retrieval structure. The Mission event log and current Mission projection remain authoritative.
 
-## Current limits
+## Limits
 
-Project Memory v1 is retrieval-based, not an LLM-written project summary. It carries recent user intent and historical assistant responses with explicit source labels. It does not yet extract durable decisions, architecture facts, TODOs, unresolved hypotheses, or evidence-backed claims into typed memory records. Those belong in a later version with explicit provenance, freshness, applicability and invalidation rules.
-
-The current Studio indicator reports how many prior sessions and message excerpts were loaded. The full Mission Library/search/switcher is a separate follow-up; this feature does not yet expose a conversation browser.
+The v1 layer is retrieval-based: recent user intent and historical replies with source labels. Durable knowledge belongs in v2 records. Memory is per project; there is no cross-project owner memory yet, because projects are separate owner keys with no shared account.

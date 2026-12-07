@@ -84,7 +84,7 @@ test('erasing a conversation removes everything it owns and nothing that belongs
   const result = await coordinator.eraseMission({ projectId, missionId: 'mission-1' });
   assert.equal(result.ok, true);
   assert.deepEqual(result.erased, {
-    events: 3, runs: 1, journalEntries: 1, checkpoints: 1, toolRecords: 1,
+    events: 3, memories: 0, runs: 1, journalEntries: 1, checkpoints: 1, toolRecords: 1,
     permits: 1, tasks: 0, attachments: 1, attachmentObjectsPending: 0
   });
 
