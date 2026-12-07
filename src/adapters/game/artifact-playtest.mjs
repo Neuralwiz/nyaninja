@@ -58,7 +58,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
       if (op.op === 'wait' && (!Number.isSafeInteger(op.ms) || op.ms < 0 || op.ms > 5000)) throw new Error('PLAYTEST_WAIT_INVALID');
       if (op.op === 'snap' && !safeLabel(op.label)) throw new Error('PLAYTEST_SNAPSHOT_LABEL_INVALID');
       if (op.op === 'repeat') {
-        if (!Array.isArray(op.body) || !Number.isSafeInteger(op.times) || op.times < 1 || op.times > 12 ||
+        if (!Array.isArray(op.body) || !Number.isSafeInteger(op.times) || op.times < 1 || op.times > 20 ||
           (op.until != null && (!Array.isArray(op.until) || op.until.length < 1 || op.until.length > 4 || !op.until.every(path => typeof path === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(path))))) throw new Error('PLAYTEST_REPEAT_INVALID');
         validateOps(op.body, depth + 1);
       }
