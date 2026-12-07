@@ -95,7 +95,7 @@ export function evaluateGameQualityDecision(input = {}) {
   if (!Array.isArray(input.actions) || input.actions.length > 64) throw new Error('GAME_QUALITY_ACTIONS_INVALID');
   const actions = input.actions.map(row => {
     if (!row || !ID.test(row.id ?? '') || !objectiveById.has(row.objectiveId) ||
-        !ACTION_TYPES.has(row.type) || !TOOL.test(row.tool ?? '')) throw new Error('GAME_QUALITY_ACTION_INVALID');
+        !ACTION_TYPES.has(row.type) || !TOOL.test(row.tool ?? '') || row.tool === 'game_quality_director') throw new Error('GAME_QUALITY_ACTION_INVALID');
     const evidenceRefs = Array.isArray(row.evidenceRefs) ? row.evidenceRefs : [];
     if (evidenceRefs.length > 12 || evidenceRefs.some(ref => typeof ref !== 'string' || ref.length > 240)) {
       throw new Error('GAME_QUALITY_ACTION_EVIDENCE_INVALID');
