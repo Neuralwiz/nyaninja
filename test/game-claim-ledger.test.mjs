@@ -86,10 +86,23 @@ test('project-defined generic assertions prove real state transitions without ad
     { id: 'door-opens', label: 'The ancient door opens', intent: 'open the ancient door', scenario: 'door-check', assertion: { op: 'equals', path: 'world.door.state', value: 'open' } },
     { id: 'relic-count', label: 'Relics increase', intent: 'collect a relic', scenario: 'relic-check', assertion: { op: 'increased', path: 'inventory.relicCount' } }
   ];
-  const run = { status: 'completed', contract: true, pageErrors: [], scenarios: {
-    'door-check': { snaps: [{ state: { world: { door: { state: 'closed' } } } }, { state: { world: { door: { state: 'open' } } }] },
-    'relic-check': { snaps: [{ state: { inventory: { relicCount: 2 } } }, { state: { inventory: { relicCount: 3 } } }] }
-  } };
+  const run = {
+    status: 'completed', contract: true, pageErrors: [],
+    scenarios: {
+      'door-check': {
+        snaps: [
+          { state: { world: { door: { state: 'closed' } } } },
+          { state: { world: { door: { state: 'open' } } } }
+        ]
+      },
+      'relic-check': {
+        snaps: [
+          { state: { inventory: { relicCount: 2 } } },
+          { state: { inventory: { relicCount: 3 } } }
+        ]
+      }
+    }
+  };
   const ledger = evaluateClaimLedger({ claims: [], projectClaims, run, artifactDigest: digest });
   assert.equal(ledger.verdict, 'proven');
   assert.equal(ledger.summary.proven, 2);
