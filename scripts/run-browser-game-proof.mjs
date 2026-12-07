@@ -34,6 +34,7 @@ const FIX_REPLACE = `// Fixed: reject attacks before the deterministic cooldown 
     state.attacks += 1;`;
 
 async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
+  const missionId = runId + ':browser-game-proof';
   const context = await browser.newContext({ viewport: { width: 640, height: 480 } });
   const page = await context.newPage();
   const buffer = createRuntimeTriggeredCaptureBuffer({
@@ -197,16 +198,19 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
       ledger: captureLedger,
       runId: runId + '-runtime-capture',
       projectId: 'fixtures/browser-game',
+      missionId,
       capture
     });
     const packetEntry = await appendEvidencePacket({
       ledger: captureLedger,
       runId: runId + '-runtime-capture',
       projectId: 'fixtures/browser-game',
+      missionId,
       packet
     });
     const ledgerVerification = await verifyEvidenceJournal(captureJournal);
     if (ledgerVerification.integrity !== 'verified' || ledgerVerification.entriesChecked !== 2 ||
+        ledgerEntry.evidence.missionId !== missionId || packetEntry.evidence.missionId !== missionId ||
         !ledgerEntry.evidence.references.some(ref => ref.kind === 'engine-xray-snapshot') ||
         !ledgerEntry.evidence.references.some(ref => ref.kind === 'engine-xray-overlay') ||
         !packetEntry.evidence.references.some(ref => ref.kind === 'runtime-frame-png')) {
@@ -216,6 +220,7 @@ async function runRuntimeCaptureProof({ browser, baseUrl, runId }) {
     const summary = {
       schema: 'nyaninja/playwright-runtime-capture-proof/v1',
       status: 'passed',
+      missionId,
       trigger: capture.trigger,
       frameCount: capture.frameCount,
       inputEventCount: capture.inputEventCount,
