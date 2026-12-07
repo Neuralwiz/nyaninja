@@ -602,7 +602,7 @@ test('RepairAgent receives Math Lab hypotheses and hash-bound graph before propo
           passed: true, baselineExecuted: true, candidateExecuted: true, candidatePassed: true,
           regressions: 0, evaluatorSha256: evaluatorSha, sourceCommitSha: commit, workspaceRevision: 12,
           baselineDigest: baseline.digest, candidateDigest: candidate.digest,
-          holdoutSeeds: ['fresh-holdout-seed-1'], holdoutSeedDigest: sha(['fresh-holdout-seed-1']),
+          holdoutSeeds: ['fresh-holdout-seed-1'], holdoutSeedDigest: sha(JSON.stringify(['fresh-holdout-seed-1'])),
           planDigest: sha('fresh-holdout-plan'), observationDigest: sha('fresh-holdout-observations'),
           isolation: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true, credentialsWithheld: true }
         })
@@ -613,5 +613,8 @@ test('RepairAgent receives Math Lab hypotheses and hash-bound graph before propo
     assert.ok(received.constraints.failureIntelligence.hypotheses.length > 0);
     assert.equal(received.constraints.repairEvidenceRules.staleEvidence.includes('never'), true);
     assert.ok(result.capsule.environment.failureIntelligence.hypotheses.length > 0);
+    assert.equal(result.candidates[0].evaluation.freshHoldout.passed, true);
+    assert.deepEqual(result.candidates[0].evaluation.freshHoldout.holdoutSeeds, ['fresh-holdout-seed-1']);
+    assert.equal(result.capsule.environment.holdoutVerifier.id, 'foreign-project-holdout-v1');
   } finally { await rm(root, { recursive: true, force: true }); }
 });
