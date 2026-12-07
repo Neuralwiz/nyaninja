@@ -18,7 +18,7 @@ test('Studio external application script is deferred and parses as valid JavaScr
 test('interrupted missions never resume on page load and require an explicit owner action', () => {
   assert.doesNotMatch(studio, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
   assert.match(studio, /textContent="Fortsätt uppdraget"/);
-  assert.match(studio, /resumeButton\.addEventListener\("click",\(\)=>\{resumeButton\.disabled=true;resumeButton\.textContent="Ansluter…";resumeInterruptedChat\(pending,assistant\)\},\{once:true\}\)/);
+  assert.match(studio, /resumeButton\\.addEventListener\\("click",\\(\\)=>\\{resumeButton\\.disabled=true;resumeButton\\.textContent="Ansluter…";resumeInterruptedChat\\(pending,assistant\\);?\\},\\s*\\{once:true\\}\\)/);
   assert.match(studio, /attempt<2/);
   assert.match(studio, /recoveringMissionRunId/);
 });
