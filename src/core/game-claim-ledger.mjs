@@ -483,11 +483,40 @@ function evaluateSlotRounds(scenarios, slotSpec) {
   return { status: 'proven', scenario: 'slotplay', method: 'input', evidence: { signal: '__NYANINJA_SLOT__', rounds: replay.checked, shownChecked: replay.shownChecked, balanceChecked: replay.balanceChecked, desktop: desktop.length, phone: phone.length } };
 }
 
-export function evaluateClaimLedger({ claims, run, artifactDigest, inspectedAt = Date.now() } = {}) {
-  if (!Array.isArray(claims)) fail('CLAIM_LEDGER_CLAIMS_INVALID');
+const PROJECT_PATH = /^[A-Za-z][A-Za-z0-9_-]*(?:\\.[A-Za-z][A-Za-z0-9_-]*){0,7}$/;
+const PROJECT_BLOCKED_PATHS = new Set(['__proto__', 'prototype', 'constructor']);
+function projectPathValue(state, path) {
+  if (typeof path !== 'string' || !PROJECT_PATH.test(path)) return undefined;
+  const parts = path.split('.');
+  if (parts.some(part => PROJECT_BLOCKED_PATHS.has(part))) return undefined;
+  return parts.reduce((value, key) => value && typeof value === 'object' ? value[key] : undefined, state);
+}
+function evaluateProjectClaim(claim, scenarios) {
+  const scenario = scenarios?.[claim.scenario];
+  const snaps = (scenario?.snaps ?? []).map(item => item?.state).filter(state => state && typeof state === 'object' && !Array.isArray(state));
+  if (scenario?.error || snaps.length < 2) return { status: 'not_run', scenario: claim.scenario, reason: 'PROJECT_PROBE_SNAPSHOTS_UNAVAILABLE' };
+  const before = projectPathValue(snaps[0], claim.assertion.path);
+  const after = projectPathValue(snaps[snaps.length - 1], claim.assertion.path);
+  const { op, value } = claim.assertion;
+  let passed = false;
+  if (op === 'exists') passed = after !== undefined && after !== null;
+  else if (op === 'truthy') passed = Boolean(after);
+  else if (op === 'falsy') passed = !after;
+  else if (op === 'equals') passed = after === value;
+  else if (op === 'changed') passed = before !== undefined && after !== undefined && JSON.stringify(before) !== JSON.stringify(after);
+  else if (op === 'increased') passed = Number.isFinite(before) && Number.isFinite(after) && after > before;
+  else if (op === 'decreased') passed = Number.isFinite(before) && Number.isFinite(after) && after < before;
+  const observed = { path: claim.assertion.path, op, before: before === undefined ? null : before, after: after === undefined ? null : after };
+  return passed
+    ? { status: 'proven', scenario: claim.scenario, method: 'project_state_transition', evidence: observed }
+    : { status: 'failed', scenario: claim.scenario, reason: 'PROJECT_ASSERTION_NOT_MET', observed };
+}
+
+export function evaluateClaimLedger({ claims, projectClaims = [], run, artifactDigest, inspectedAt = Date.now() } = {}) {
+  if (!Array.isArray(claims) || !Array.isArray(projectClaims)) fail('CLAIM_LEDGER_CLAIMS_INVALID');
   if (typeof artifactDigest !== 'string' || !/^[a-f0-9]{64}$/.test(artifactDigest)) fail('CLAIM_LEDGER_ARTIFACT_DIGEST_INVALID');
   const scenarios = run?.scenarios && typeof run.scenarios === 'object' ? run.scenarios : {};
-  const allStates = SCENARIO_ORDER.flatMap(id => (scenarios[id]?.snaps ?? []).map(item => item?.state)).filter(s => s && typeof s === 'object' && !Array.isArray(s));
+  const allStates = Object.values(scenarios).flatMap(item => (item?.snaps ?? []).map(snap => snap?.state)).filter(s => s && typeof s === 'object' && !Array.isArray(s));
   const pageErrors = Array.isArray(run?.pageErrors) ? run.pageErrors.map(String).slice(0, 12) : [];
   const ctx = { scenarios, allStates, pageErrors };
   const contractPresent = run?.contract === true && allStates.length > 0;
@@ -502,6 +531,14 @@ export function evaluateClaimLedger({ claims, run, artifactDigest, inspectedAt =
     const shots = result.scenario && scenarios[result.scenario]?.shots ? scenarios[result.scenario].shots.slice(0, 4) : [];
     return { id: claim.id, label: claim.label, ...(claim.min ? { min: claim.min } : {}), ...result, frames: shots.map(shot => ({ label: shot.label, sha256: shot.sha256 ?? null })) };
   });
+  for (const claim of projectClaims) {
+    const result = run?.status !== 'completed'
+      ? { status: 'not_run', reason: String(run?.reason ?? 'PLAYTEST_NOT_RUN').slice(0, 120) }
+      : !contractPresent
+        ? { status: 'not_implemented', reason: 'PLAYTEST_CONTRACT_MISSING', fields: ['NyaKit.contract({ snapshot, testPlan })'] }
+        : evaluateProjectClaim(claim, scenarios);
+    rows.push({ id: 'project:' + claim.id, label: claim.label, source: 'project_intent', intent: claim.intent, ...result, frames: [] });
+  }
   const count = status => rows.filter(row => row.status === status).length;
   const summary = { total: rows.length, proven: count('proven'), failed: count('failed'), notImplemented: count('not_implemented'), notRun: count('not_run') };
   const verdict = !rows.length ? 'not_applicable'
