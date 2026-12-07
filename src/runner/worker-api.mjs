@@ -26,6 +26,7 @@ import { chatConversationGuidance, chatFailureMessage, splitAnswerSuggestions } 
 import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
+import { createSlotAssetPlanTool } from '../adapters/slots/slot-asset-plan.mjs';
 import { validateGameAssetManifest } from '../core/game-asset-pipeline.mjs';
 import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
@@ -909,7 +910,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
-  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken',
+  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken', slot_asset_plan: 'Planerar slotgrafiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
@@ -3717,6 +3718,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           },
           emit
         }));
+        registry.register(createSlotAssetPlanTool({ projectCoordinator, projectId }));
       }
       registry.register({
         name: 'game_asset_upload',
