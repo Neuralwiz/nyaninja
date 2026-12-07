@@ -167,3 +167,44 @@ test('a readability failure tells the agent exactly what to change', async () =>
     run: { status: 'completed', contract: true, pageLoaded: true, pageErrors: [], scenarios: { boot: { snaps: [snap('loaded', {})] }, readability: { snaps: [snap('desktop', { player: { cssHeight: 60 } }), snap('phone', { player: { cssHeight: 17 } })] } } } });
   assert.match(ledgerRepairBrief(ledger), /asset_readability \[failed\] fix: Make player at least ×1\.65 larger/);
 });
+
+
+test('slot rounds are proven only with complete desktop and phone samples, shown wins and balance equations', async () => {
+  const { nyaSlot } = await import('../src/core/game-slot-engine.mjs');
+  const spec = JSON.parse(readFileSync(new URL('../fixtures/nyaslot/lantern-tide.json', import.meta.url), 'utf8'));
+  const engine = nyaSlot().create(spec);
+  let balance = 100000;
+  const makeRound = (seed, includeShown = true, includeBalance = true) => {
+    const betMinor = spec.money.defaultBet;
+    const before = balance;
+    const round = engine.spin({ seed, betMinor, trace: false });
+    balance = before - round.wagerMinor + round.totalWinMinor;
+    return {
+      seed, mode: round.mode, betMinor, wagerMinor: round.wagerMinor, totalWinMinor: round.totalWinMinor,
+      ...(includeShown ? { shownWin: engine.format(round.totalWinMinor, 'sv-SE') } : {}),
+      ...(includeBalance ? { balanceBeforeMinor: before, balanceAfterMinor: balance } : {})
+    };
+  };
+  const makeRun = (desktop, phone) => ({
+    status: 'completed', contract: false, pageErrors: [],
+    scenarios: { slotplay: { slotRounds: { desktop, phone }, trace: ['slot:desktop:3', 'slot:phone:3'] } },
+    slotSpec: spec
+  });
+  const claims = [{ id: 'slot_rounds', label: 'slot', scenario: 'slotplay' }];
+  const evaluate = run => evaluateClaimLedger({ claims, run, artifactDigest: digest }).claims[0];
+  const goodDesktop = [makeRound('desk-1'), makeRound('desk-2'), makeRound('desk-3')];
+  const goodPhone = [makeRound('phone-1'), makeRound('phone-2'), makeRound('phone-3')];
+  const good = evaluate(makeRun(goodDesktop, goodPhone));
+  assert.equal(good.status, 'proven');
+  assert.equal(good.evidence.desktop, 3);
+  assert.equal(good.evidence.phone, 3);
+  assert.equal(good.evidence.balanceChecked, 6);
+  assert.equal(evaluate(makeRun(goodDesktop, [])).reason, 'PHONE_VIEWPORT_NOT_MEASURED');
+  assert.equal(evaluate(makeRun([], goodPhone)).reason, 'DESKTOP_VIEWPORT_NOT_MEASURED');
+  const noBalance = evaluate(makeRun([makeRound('no-balance', true, false)], [makeRound('phone-no-balance', true, false)]));
+  assert.equal(noBalance.status, 'not_implemented');
+  assert.equal(noBalance.reason, 'SLOT_BALANCE_NOT_RECORDED');
+  const noShown = evaluate(makeRun([makeRound('no-shown', false, true)], [makeRound('phone-no-shown', false, true)]));
+  assert.equal(noShown.status, 'not_implemented');
+  assert.equal(noShown.reason, 'SLOT_SHOWN_WIN_NOT_RECORDED');
+});
