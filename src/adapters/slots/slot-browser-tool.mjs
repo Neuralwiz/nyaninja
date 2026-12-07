@@ -336,7 +336,7 @@ export function createSlotPlaytestTool({ runBrowser, emit = () => {}, blockedHos
   return {
     name: 'slot_playtest',
     description: 'Test and analyse a slot game in the real browser. Opens the URL, gives the game a NyaNinja play-money wallet on its own origin when it speaks the frank.* lobby protocol, plays rounds with real mouse input on desktop (1440×900) and touch on a phone (390×844), reads balance/bet/win, and checks accounting (balance after = before − stake + win), öre precision (round log vs wallet), screen vs wallet, duplicate round ids, stuck rounds, JS errors, balance-below-stake behaviour, touch targets ≥44 px and text ≥10 px. Returns a feature-claim ledger (proven/failed/not_implemented/not_run) with evidence and screenshots. Games without the protocol are only observed (UI checks); they are spun only if the owner asked (allowDisplaySpins) and the page shows a demo/play-money marker. Never certifies RTP or RNG.',
-    risk: 'read', version: '1.0.0', idempotency: 'per_call',
+    risk: 'write', version: '1.0.0', idempotency: 'per_call',
     capabilities: ['browser.inspect', 'browser.interact'], effects: ['browser', 'network'],
     inputSchema: SLOT_PLAYTEST_INPUT_SCHEMA,
     execute: async (input = {}) => {
