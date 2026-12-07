@@ -132,6 +132,53 @@ test('the same message again attaches to the running run; another message is ref
   assert.equal((await other.json()).error, 'MISSION_RUN_ALREADY_ACTIVE');
 });
 
+test('active-run idempotency binds the client message ID to the complete request payload', async () => {
+  const run = fakeRun();
+  const { host, calls } = harness({ runs: [run] });
+  const firstBody = body('Bygg', { options: { theme: 'dark', seed: 7 }, images: ['data:image/png;base64,AAAA'] });
+  const first = await host.start({ url: 'https://nyaninja.test/api/chat', headers: {}, body: firstBody });
+  await first.body.cancel();
+
+  // Object key order is irrelevant, but the complete semantic payload must match.
+  const reordered = body('Bygg', { options: { seed: 7, theme: 'dark' }, images: ['data:image/png;base64,AAAA'] });
+  const attached = await host.start({ url: 'https://nyaninja.test/api/chat', headers: {}, body: reordered });
+  assert.equal(attached.status, 200);
+  assert.equal(calls.length, 1, 'identical requests attach instead of starting another agent');
+
+  const changedImage = await host.start({
+    url: 'https://nyaninja.test/api/chat', headers: {},
+    body: body('Bygg', { options: { theme: 'dark', seed: 7 }, images: ['data:image/png;base64,BBBB'] })
+  });
+  assert.equal(changedImage.status, 409);
+  assert.equal((await changedImage.json()).error, 'LIVE_RUN_IDEMPOTENCY_CONFLICT',
+    'same visible prompt and client ID with different image content must not attach');
+  assert.equal(calls.length, 1);
+});
+
+test('same prompt with a different client message ID is not mistaken for the same run', async () => {
+  const run = fakeRun();
+  const { host, calls } = harness({ runs: [run] });
+  const first = await start(host);
+  await first.body.cancel();
+  const second = await start(host, 'Bygg ett slotspel', { clientMessageId: 'client-message-0002' });
+  assert.equal(second.status, 409);
+  assert.equal((await second.json()).error, 'MISSION_RUN_ALREADY_ACTIVE');
+  assert.equal(calls.length, 1);
+});
+
+test('a completed client message ID cannot be replayed with altered content', async () => {
+  const run = fakeRun();
+  const { host, calls } = harness({ runs: [run] });
+  await (await start(host)).body.cancel();
+  run.emit('done', { status: 'completed', answer: 'klart' });
+  run.end();
+  await settle(12);
+  const conflict = await start(host, 'Bygg ett slotspel', { options: { difficulty: 'hard' } });
+  assert.equal(conflict.status, 409);
+  assert.equal((await conflict.json()).error, 'LIVE_RUN_IDEMPOTENCY_CONFLICT');
+  assert.equal(calls.length, 1);
+});
+
 test('stop reaches the agent run through the host', async () => {
   const run = fakeRun();
   const { host, storage } = harness({ runs: [run] });

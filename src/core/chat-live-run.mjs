@@ -52,6 +52,31 @@ function leaseBusy(data) {
   return LEASE_BUSY.test(String(data?.error ?? '') + ' ' + String(data?.message ?? '') + ' ' + String(data?.diagnostic?.message ?? ''));
 }
 
+function canonicalJson(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  return '{' + Object.keys(value).sort()
+    .filter(key => value[key] !== undefined)
+    .map(key => JSON.stringify(key) + ':' + canonicalJson(value[key]))
+    .join(',') + '}';
+}
+
+async function fingerprintRequest(body) {
+  const bytes = new TextEncoder().encode(canonicalJson(body));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function sameRequest(record, body, fingerprint) {
+  return Boolean(record) &&
+    (record.clientMessageId ?? null) === (body.clientMessageId ?? null) &&
+    record.requestFingerprint === fingerprint;
+}
+
+function requestConflict(message = 'Det här meddelande-ID:t har redan använts med ett annat innehåll.') {
+  return json(409, { ok: false, error: 'LIVE_RUN_IDEMPOTENCY_CONFLICT', message });
+}
+
 /**
  * @param {object} deps
  * @param {{get(key:string):Promise<any>, put(key:string, value:any):Promise<void>, delete(key:string):Promise<any>}} deps.storage
@@ -65,7 +90,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
   }
   const encoder = new TextEncoder();
   // In-memory state. A Durable Object is unique, so "pump is set" means the run is alive right here.
-  let pump = null;            // { epoch, message, reader, stopped }
+  let pump = null;            // { epoch, message, clientMessageId, requestFingerprint, reader, stopped }
   let epoch = null, seq = 0, frames = [], finished = null;
   const subscribers = new Set();
   let heartbeat = null;
@@ -168,7 +193,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       epoch = runEpoch; seq = 0; frames = []; finished = null;
       for (const subscriber of [...subscribers]) send(subscriber, formatSseFrame('live_reset', { epoch }));
     }
-    pump = { epoch: runEpoch, message: record.message, reader: response.body.getReader(), stopped: false };
+    pump = { epoch: runEpoch, message: record.message, clientMessageId: record.clientMessageId ?? null, requestFingerprint: record.requestFingerprint ?? null, reader: response.body.getReader(), stopped: false };
     waitUntil(drain(pump.reader, runEpoch, relaunch));
     return { response: null };
   }
@@ -202,19 +227,33 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     /** Starts a run, or attaches to the identical one already running. Returns the subscriber stream or the rejection. */
     async start({ url, headers, body }) {
       if (!body || typeof body.message !== 'string') return json(400, { ok: false, error: 'CHAT_MESSAGE_INVALID' });
+      const fingerprint = await fingerprintRequest(body);
+      const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (pump) {
-        if (pump.message === body.message) return subscribe(0, null);
+        if (sameRequest({ clientMessageId: pump.clientMessageId, requestFingerprint: pump.requestFingerprint }, body, fingerprint)) {
+          return subscribe(0, null);
+        }
+        if (pump.clientMessageId && pump.clientMessageId === (body.clientMessageId ?? null)) return requestConflict();
         return json(409, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE', message: 'NyaNinja arbetar redan med ett annat meddelande i den här sessionen. Vänta tills det är klart eller stoppa det.' });
       }
-      const record = await storage.get(LIVE_RUN_RECORD_KEY);
-      // The same message sent again right after it finished: replay that answer instead of running it twice.
-      if (record && finished && record.clientMessageId && record.clientMessageId === body.clientMessageId && frames.length) return subscribe(0, null);
+      // A client message ID is an idempotency key, not a hint based on visible prompt text.
+      if (record && record.clientMessageId && record.clientMessageId === (body.clientMessageId ?? null)) {
+        if (record.requestFingerprint !== fingerprint) return requestConflict();
+        if (finished && frames.length) return subscribe(0, null);
+        if (['completed', 'failed', 'stopped', 'abandoned'].includes(record.status)) {
+          return json(409, { ok: false, error: 'LIVE_RUN_RESULT_NOT_REPLAYABLE', message: 'Det här uppdraget är redan avslutat. Hämta resultatet från uppdragshistoriken i stället för att starta om det.' });
+        }
+      }
+      if (record && !record.clientMessageId && !(body.clientMessageId ?? null) &&
+          record.requestFingerprint === fingerprint && finished && frames.length) return subscribe(0, null);
       const { images: _images, ...durableBody } = body;
       const result = await launch({
         url, headers,
         // Images live in the mission's attachment store; a relaunch reloads them from there.
         body: { ...durableBody, images: [] },
-        message: body.message, clientMessageId: body.clientMessageId ?? null
+        message: body.message,
+        clientMessageId: body.clientMessageId ?? null,
+        requestFingerprint: fingerprint
       }, { relaunch: false, requestBody: JSON.stringify(body) }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }));
       if (result.response) return result.response;
       return subscribe(0, epoch);
