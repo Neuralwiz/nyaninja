@@ -42,6 +42,11 @@ export function toolCallSubject(name, args) {
   if (tool === 'web_read' || tool.startsWith('browser_')) {
     return displayUrl(args.url ?? args.pageUrl ?? args.startUrl);
   }
+  if (tool === 'workspace_apply_edits') {
+    const edits = Array.isArray(args.edits) ? args.edits : [];
+    const first = toolCallSubject('workspace_write_file', { path: edits[0]?.path });
+    return first ? (edits.length > 1 ? first + ' +' + (edits.length - 1) : first) : null;
+  }
   if (PATH_TOOL.test(tool)) {
     const path = clean(args.path ?? args.filePath, 120);
     return path && /^[\w./@+-][\w ./@+-]*$/.test(path) && !path.includes('..') ? path : null;

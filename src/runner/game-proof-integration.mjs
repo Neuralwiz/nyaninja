@@ -11,11 +11,12 @@ import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../c
 import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_VERSION, GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { tuneSlotSpec, verifySlotSpec, validateSlotQualityProfile } from '../core/game-slot-math.mjs';
 
-const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'workspace_edit_file', 'game_install_runtime_kit', 'game_install_moments', 'slot_design_math', 'web_scaffold_app']);
+const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'game_install_runtime_kit', 'game_install_moments', 'slot_design_math', 'web_scaffold_app']);
 const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
 const mutated = receipt => {
   if (!isOkTool(receipt)) return false;
   if (WRITE_TOOLS.has(receipt.name)) return true;
+  if (receipt.name === 'workspace_apply_edits') return receipt.output?.status === 'applied';
   if (receipt.name === 'terminal_exec') {
     const sync = receipt.output?.workspaceSync;
     return Boolean(sync && ((sync.saved?.length ?? 0) || (sync.deleted?.length ?? 0)));

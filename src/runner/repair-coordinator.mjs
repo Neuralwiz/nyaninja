@@ -130,6 +130,7 @@ export class RepairCoordinator extends DurableObject {
   readWorkspaceFileVersion(input) { return this.projectWorkspaceStore.readFileVersion(input); }
   writeWorkspaceFile(input) { return this.projectWorkspaceStore.writeFile(input); }
   applyWorkspaceRepairEdits(input) { return this.projectWorkspaceStore.applyRepairEdits(input); }
+  applyWorkspaceEdits(input) { return this.projectWorkspaceStore.applyEdits(input); }
   getWorkspaceRepairApplication(input) { return this.projectWorkspaceStore.getRepairApplication(input); }
   appendWorkspaceFile(input) { return this.projectWorkspaceStore.appendFile(input); }
   restoreWorkspaceFile(input) { return this.projectWorkspaceStore.restoreFile(input); }

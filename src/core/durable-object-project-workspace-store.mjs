@@ -9,6 +9,7 @@ const MAX_FILES = 300;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
 const MAX_EXECUTION_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 const MAX_REVISION_EVENTS = 5000;
+const MAX_EDIT_BATCH = 24;
 const DEFAULT_WRITE_PATHS = USER_PROJECT_WRITE_PATHS;
 const fail = code => { throw new Error(code); };
 
@@ -221,6 +222,87 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
           previousRevision: expectedRevision, revision: meta.revision, appliedAt, files
         };
         storage.kv.put(applyKey, { actionDigest, capsuleSha256, candidateId, receipt });
+        result = receipt;
+      });
+      return clone(result);
+    },
+    /**
+     * Atomic multi-file CAS batch (create/replace/delete). Every expected hash, the policy,
+     * file-count, revision and blob limits are checked inside one storage transaction before
+     * anything is written; any failure rolls the whole batch back.
+     */
+    async applyEdits({ batchId, edits, allowedWritePaths = DEFAULT_WRITE_PATHS } = {}) {
+      if (typeof batchId !== 'string' || !/^[a-f0-9]{32}$/.test(batchId)) fail('PROJECT_WORKSPACE_EDIT_BATCH_ID_INVALID');
+      if (!Array.isArray(edits) || edits.length < 1 || edits.length > MAX_EDIT_BATCH) fail('PROJECT_WORKSPACE_EDIT_BATCH_INVALID');
+      const seen = new Set();
+      const normalized = edits.map(edit => {
+        if (!edit || typeof edit !== 'object' || Array.isArray(edit)) fail('PROJECT_WORKSPACE_EDIT_INVALID');
+        const path = validatePath(edit.path);
+        writeAuthorization(path, allowedWritePaths);
+        if (seen.has(path)) fail('PROJECT_WORKSPACE_EDIT_DUPLICATE_PATH');
+        seen.add(path);
+        if (!['create', 'replace', 'delete'].includes(edit.op)) fail('PROJECT_WORKSPACE_EDIT_OP_INVALID');
+        validateExpected(edit.expectedSha256);
+        if ((edit.op === 'create') !== (edit.expectedSha256 === null)) fail('PROJECT_WORKSPACE_EXPECTED_HASH_INVALID');
+        if (edit.op === 'delete') return { path, op: 'delete', expectedSha256: edit.expectedSha256 };
+        const size = validateContent(edit.content);
+        return { path, op: edit.op, expectedSha256: edit.expectedSha256, content: edit.content, size, sha256: sha256(edit.content) };
+      });
+      const batchKey = key('edit-batch:' + batchId);
+      const editsDigest = sha256(JSON.stringify(normalized.map(({ path, op, expectedSha256, sha256: digest = null }) => [path, op, expectedSha256, digest])));
+      let result;
+      storage.transactionSync(() => {
+        const prior = storage.kv.get(batchKey);
+        if (prior !== undefined) {
+          if (prior.editsDigest !== editsDigest) fail('PROJECT_WORKSPACE_EDIT_BATCH_ID_CONFLICT');
+          result = { ...clone(prior.receipt), replayed: true };
+          return;
+        }
+        const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+        const currents = normalized.map(edit => {
+          const current = storage.kv.get(fileKey(edit.path));
+          const exists = Boolean(current && !current.deleted);
+          if (edit.op === 'create' && exists) fail('PROJECT_WORKSPACE_FILE_ALREADY_EXISTS');
+          if (edit.op !== 'create' && !exists) fail('PROJECT_WORKSPACE_FILE_NOT_FOUND');
+          if ((exists ? current.sha256 : null) !== edit.expectedSha256) fail('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
+          return current ?? null;
+        });
+        if (meta.revision + normalized.length > MAX_REVISION_EVENTS) fail('PROJECT_WORKSPACE_REVISION_LIMIT');
+        const creates = normalized.filter(edit => edit.op === 'create').length;
+        const deletes = normalized.filter(edit => edit.op === 'delete').length;
+        if (creates > deletes && meta.fileCount + creates - deletes > MAX_FILES) fail('PROJECT_WORKSPACE_FILE_COUNT_LIMIT');
+        const newBlobs = new Map();
+        for (const edit of normalized) {
+          if (edit.op !== 'delete' && !newBlobs.has(edit.sha256) && storage.kv.get(blobKey(edit.sha256)) === undefined) newBlobs.set(edit.sha256, edit);
+        }
+        const additional = [...newBlobs.values()].reduce((sum, edit) => sum + edit.size, 0);
+        if (meta.blobBytes + additional > MAX_BLOB_BYTES) fail('PROJECT_WORKSPACE_STORAGE_QUOTA');
+        const appliedAt = new Date().toISOString();
+        const previousRevision = meta.revision;
+        const files = [];
+        for (const [digest, edit] of newBlobs) storage.kv.put(blobKey(digest), edit.content);
+        meta.blobBytes += additional;
+        normalized.forEach((edit, index) => {
+          const current = currents[index];
+          const version = (current?.version ?? 0) + 1;
+          const seq = meta.revision + 1;
+          const deleted = edit.op === 'delete';
+          const row = deleted
+            ? { path: edit.path, sha256: current.sha256, size: current.size, version, updatedAt: appliedAt, deleted: true }
+            : { path: edit.path, sha256: edit.sha256, size: edit.size, version, updatedAt: appliedAt, deleted: false };
+          const type = edit.op === 'create' ? 'file.created' : deleted ? 'file.deleted' : 'file.replaced';
+          storage.kv.put(fileKey(edit.path), row);
+          storage.kv.put(historyKey(edit.path, version), { ...row, blobKey: blobKey(row.sha256) });
+          storage.kv.put(revisionKey(seq), { seq, type, path: edit.path, version, previousSha256: current && !current.deleted ? current.sha256 : null,
+            sha256: deleted ? null : edit.sha256, batchId, occurredAt: appliedAt });
+          meta.revision = seq;
+          files.push({ path: edit.path, op: edit.op, previousSha256: edit.expectedSha256, sha256: deleted ? null : edit.sha256,
+            size: deleted ? 0 : edit.size, version, revision: seq });
+        });
+        meta.fileCount = Math.max(0, meta.fileCount + creates - deletes);
+        storage.kv.put(metaKey, meta);
+        const receipt = { status: 'applied', batchId, editsDigest, previousRevision, revision: meta.revision, appliedAt, files };
+        storage.kv.put(batchKey, { batchId, editsDigest, receipt });
         result = receipt;
       });
       return clone(result);

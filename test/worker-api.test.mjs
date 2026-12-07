@@ -2855,3 +2855,63 @@ test('a refused build after the attempt limit does not hide the last real build 
   assert.notEqual(outcome.reason, 'LATEST_PROJECT_BUILD_UNAVAILABLE');
   assert.equal(outcome.artifactDigest, digest);
 });
+
+test('chat exposes workspace_apply_edits and commits a model-issued multi-file diff atomically', async () => {
+  const { createDurableObjectProjectWorkspaceStore } = await import('../src/core/durable-object-project-workspace-store.mjs');
+  let rows = new Map();
+  const storage = {
+    kv: {
+      get: key => structuredClone(rows.get(key)),
+      put: (key, value) => { rows.set(key, structuredClone(value)); },
+      list: ({ prefix = '' } = {}) => [...rows.entries()].filter(([key]) => key.startsWith(prefix))[Symbol.iterator]()
+    },
+    transactionSync(callback) { const before = new Map(rows); try { return callback(); } catch (error) { rows = before; throw error; } }
+  };
+  const store = createDurableObjectProjectWorkspaceStore({ storage });
+  const game = 'let speed = 1;\nloop(speed);\n';
+  await store.writeFile({ path: 'src/game.js', content: game, mode: 'create', expectedSha256: null });
+  const originalRead = stub.readWorkspaceFile;
+  const originalFetch = globalThis.fetch;
+  stub.readWorkspaceFile = input => store.readFile(input);
+  stub.applyWorkspaceEdits = input => { calls.push(['applyWorkspaceEdits', input]); return store.applyEdits(input); };
+  const xaiCalls = [];
+  globalThis.fetch = async (url, init) => {
+    xaiCalls.push(JSON.parse(init.body));
+    if (xaiCalls.length === 1) {
+      return new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output: [{
+        type: 'function_call', call_id: 'apply-edits-1', name: 'workspace_apply_edits',
+        arguments: JSON.stringify({ edits: [
+          { path: 'src/game.js', expected_sha256: createHash('sha256').update(game).digest('hex'), unified_diff: '@@ -1 +1 @@\n-let speed = 1;\n+let speed = 2;\n' },
+          { path: 'src/hud.js', expected_sha256: null, new_content: 'export const hud = true;\n' }
+        ] })
+      }] } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    }
+    return new Response([
+      'data: ' + JSON.stringify({ type: 'response.output_text.delta', delta: 'Speed is now 2 and a HUD module exists.' }) + '\n\n',
+      'data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7',
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'Speed is now 2 and a HUD module exists.' }] }] } }) + '\n\n'
+    ].join(''), { headers: { 'content-type': 'text/event-stream' } });
+  };
+  calls.length = 0; journalRows.clear(); idempotencyRows.clear(); checkpointRows.clear();
+  try {
+    const chatEnv = { ...env, XAI_API_KEY: 'xai-test-secret', RECEIPT_SIGNING_KEY_CONFIGURED: true };
+    const result = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.97', 'x-nyaninja-project-key': projectAccessKey },
+      body: JSON.stringify({ message: 'Double the speed and add a HUD module.', projectId: 'e'.repeat(32), history: [], webSearch: false })
+    }), chatEnv);
+    const stream = await result.text();
+    assert.equal(result.status, 200);
+    assert.ok(xaiCalls[0].tools.some(tool => tool.name === 'workspace_apply_edits'));
+    assert.equal(xaiCalls[0].tools.some(tool => tool.name === 'workspace_edit_file'), false);
+    assert.equal(calls.filter(item => item[0] === 'applyWorkspaceEdits').length, 1);
+    assert.equal((await store.readFile({ path: 'src/game.js' })).content, 'let speed = 2;\nloop(speed);\n');
+    assert.equal((await store.readFile({ path: 'src/hud.js' })).content, 'export const hud = true;\n');
+    assert.match(stream, /Ändringar sparade · src\/game\.js, src\/hud\.js/);
+    assert.match(stream, /"status":"completed"/);
+  } finally {
+    globalThis.fetch = originalFetch;
+    stub.readWorkspaceFile = originalRead;
+    delete stub.applyWorkspaceEdits;
+  }
+});
