@@ -2902,7 +2902,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               executeBrowser: code => executionAgent.executeBrowser({ code }),
               artifactUrl: artifactPreview.url,
               artifactDigest: artifactCapture.manifest.artifactDigest,
-              claims: gameClaims, slotSpec, emit
+              claims: gameClaims, ownerGoal, slotSpec, emit
             });
             claimLedger = playtest.ledger;
             playtestFrames = playtest.frames;
