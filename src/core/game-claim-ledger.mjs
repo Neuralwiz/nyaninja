@@ -483,7 +483,7 @@ function evaluateSlotRounds(scenarios, slotSpec) {
   return { status: 'proven', scenario: 'slotplay', method: 'input', evidence: { signal: '__NYANINJA_SLOT__', rounds: replay.checked, shownChecked: replay.shownChecked, balanceChecked: replay.balanceChecked, desktop: desktop.length, phone: phone.length } };
 }
 
-const PROJECT_PATH = /^[A-Za-z][A-Za-z0-9_-]*(?:\\.[A-Za-z][A-Za-z0-9_-]*){0,7}$/;
+const PROJECT_PATH = /^[A-Za-z][A-Za-z0-9_-]*(?:\.[A-Za-z][A-Za-z0-9_-]*){0,7}$/;
 const PROJECT_BLOCKED_PATHS = new Set(['__proto__', 'prototype', 'constructor']);
 function projectPathValue(state, path) {
   if (typeof path !== 'string' || !PROJECT_PATH.test(path)) return undefined;
