@@ -2898,7 +2898,7 @@ test('chat exposes workspace_apply_edits and commits a model-issued multi-file d
     const result = await handleRepairControlRequest(new Request('https://repair.example/api/chat', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'cf-connecting-ip': '198.51.100.97', 'x-nyaninja-project-key': projectAccessKey },
-      body: JSON.stringify({ message: 'Double the speed and add a HUD module.', projectId: 'e'.repeat(32), history: [], webSearch: false })
+      body: JSON.stringify({ clientMessageId: 'guard-client-message-0002', missionId: 'a'.repeat(32), message: 'Double the speed and add a HUD module.', projectId: 'e'.repeat(32), history: [], webSearch: false })
     }), chatEnv);
     const stream = await result.text();
     assert.equal(result.status, 200);
@@ -2914,6 +2914,7 @@ test('chat exposes workspace_apply_edits and commits a model-issued multi-file d
     stub.readWorkspaceFile = originalRead;
     delete stub.applyWorkspaceEdits;
   }
+});
 
 test('credit guard: a model call needs a project, a mission and a message id; no request without them reaches xAI', async () => {
   const originalFetch = globalThis.fetch;
