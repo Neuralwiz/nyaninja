@@ -514,9 +514,9 @@ export async function runRepairAgent({
     if (!selected) {
       const identity = {
         artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? repairContext?.artifactDigest ?? null,
-        sourceDigest: repairContext?.sourceDigest ?? null,
-        evaluatorDigest: repairContext?.evaluatorDigest ?? repairContext?.evaluator?.sha256 ?? null,
-        planDigest: repairContext?.planDigest ?? null,
+        ...(repairContext?.sourceDigest ? { sourceDigest: repairContext.sourceDigest } : {}),
+        ...((repairContext?.evaluatorDigest ?? repairContext?.evaluator?.sha256) ? { evaluatorDigest: repairContext.evaluatorDigest ?? repairContext.evaluator.sha256 } : {}),
+        ...(repairContext?.planDigest ? { planDigest: repairContext.planDigest } : {}),
         sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
         workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null
       };
