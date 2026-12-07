@@ -725,7 +725,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onHeartbeat:()=>noteTurnSignal(assistant),
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
-  onReset:()=>setPlainBody(body,""),
+  onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
   onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
   onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
@@ -773,6 +773,11 @@ function renderComposer(){
 function setComposerBusy(on){const form=$("#commandForm");form.classList.toggle("busy",on);if(!on)delete form.dataset.stopping;renderComposer();}
 function stopActiveRun(){
  if(!activeChatController)return;
+ // The run lives on the server now; closing this connection alone would only stop listening.
+ if(liveCursor&&liveCursor.missionId===activeMissionId){
+  fetch(liveRunPath(liveCursor.missionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
+  liveCursor=null;
+ }
  $("#commandForm").dataset.stopping="true";renderComposer();activeChatController.abort();
 }
 function fitComposer(){const input=$("#commandInput");input.style.height="";if(input.value)input.style.height=Math.min(Math.max(input.scrollHeight,40),168)+"px";}
@@ -894,19 +899,49 @@ function chatHttpFailureCopy(code){
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
- const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
- if(!response.ok){let detail={};try{detail=await response.json()}catch{}const code=detail.error||"CHAT_REQUEST_FAILED";throw new Error(detail.message||chatHttpFailureCopy(code));}
+/**
+ * Where this browser is in the mission's live run: the host's epoch and the last event seen.
+ * A dropped connection re-attaches from exactly here instead of sending the message again.
+ */
+let liveCursor=null;
+let liveStream=null;
+const STREAM_STALL_MS=40_000;
+function liveRunPath(missionId){return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/live";}
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
+ const missionId=activeMissionId;
+ const response=attach
+  ?await fetch(liveRunPath(missionId)+"?after="+attach.after+"&epoch="+encodeURIComponent(attach.epoch||""),{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal})
+  :await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
+ if(!response.ok){
+  let detail={};try{detail=await response.json()}catch{}
+  const code=detail.error||"CHAT_REQUEST_FAILED";
+  const failure=new Error(attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":(detail.message||chatHttpFailureCopy(code)));
+  failure.code=attach&&(response.status===404||response.status===410)?"LIVE_RUN_NOT_FOUND":code;throw failure;
+ }
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
- const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=0;
+ const epoch=response.headers.get("x-nyaninja-live-epoch");
+ // Only a hosted run can be re-attached; the direct path keeps the journal recovery.
+ if(epoch!==null)liveCursor={missionId,epoch,seq:attach&&attach.epoch===epoch?attach.after:0};
+ else if(!attach)liveCursor=null;
+ const reader=response.body.getReader(),decoder=new TextDecoder();let buffer="",finished=false,lastSequence=attach&&liveCursor?liveCursor.seq:0,ended=null;
+ // A suspended phone can leave the socket open but silent; heartbeats arrive every 15 s, so 40 s of nothing is a dead line.
+ const watch={lastByteAt:Date.now(),stalled:false,cancel:()=>{watch.stalled=true;reader.cancel().catch(()=>{});}};
+ liveStream=watch;
+ const stallTimer=setInterval(()=>{if(Date.now()-watch.lastByteAt>STREAM_STALL_MS)watch.cancel();},5_000);
  const handle=frame=>{
   if(finished)return;
   let event="message",data="";
   for(const line of frame.split(/\r?\n/)){if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim();}
   if(!data)return;let payload;try{payload=JSON.parse(data)}catch{return}
+  if(event==="live_reset"){
+   // The host started a new attempt (or this browser had nothing yet): numbering restarts and the draft is rebuilt.
+   lastSequence=0;if(liveCursor){liveCursor.epoch=typeof payload.epoch==="string"?payload.epoch:liveCursor.epoch;liveCursor.seq=0;}
+   onReset?.({live:true,fresh:!attach?.epoch});return;
+  }
+  if(event==="live_end"){ended=payload.status||"ended";return;}
   if(Number.isSafeInteger(payload.seq)){
    if(payload.seq!==lastSequence+1)throw new Error("XAI_STREAM_SEQUENCE_GAP");
-   lastSequence=payload.seq;
+   lastSequence=payload.seq;if(liveCursor&&liveCursor.missionId===missionId)liveCursor.seq=payload.seq;
   }
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
@@ -930,16 +965,65 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){
     activeMissionId=payload.missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);}catch{}
    }
-   finished=true;onDone(payload);
+   liveCursor=null;finished=true;onDone(payload);
   }
-  else if(event==="error"){const failure=new Error(payload.message||payload.error||"XAI_STREAM_FAILED");failure.code=payload.error||"XAI_STREAM_FAILED";failure.diagnostic=String(payload.diagnostic?.message||"").slice(0,180);throw failure;}
+  else if(event==="error"){liveCursor=null;const failure=new Error(payload.message||payload.error||"XAI_STREAM_FAILED");failure.code=payload.error||"XAI_STREAM_FAILED";failure.fromServer=true;failure.diagnostic=String(payload.diagnostic?.message||"").slice(0,180);throw failure;}
  };
- while(true){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
-  // The answer is final once done arrives: release the connection now instead of waiting for the server to close it.
-  if(finished){reader.cancel().catch(()=>{});return;}}
- buffer+=decoder.decode();if(buffer.trim())handle(buffer);
- if(!finished)throw new Error("XAI_STREAM_INCOMPLETE");
+ try{
+  while(true){
+   let chunk;
+   try{chunk=await reader.read();}catch(error){if(watch.stalled)throw new Error("STREAM_STALLED");throw error;}
+   const {value,done}=chunk;if(done)break;watch.lastByteAt=Date.now();
+   buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
+   // The answer is final once done arrives: release the connection now instead of waiting for the server to close it.
+   if(finished){reader.cancel().catch(()=>{});return;}
+  }
+  if(watch.stalled)throw new Error("STREAM_STALLED");
+  buffer+=decoder.decode();if(buffer.trim())handle(buffer);
+  if(!finished){
+   if(ended){liveCursor=null;const failure=new Error("LIVE_RUN_ENDED");failure.code="LIVE_RUN_NOT_FOUND";failure.status=ended;throw failure;}
+   throw new Error("XAI_STREAM_INCOMPLETE");
+  }
+ }finally{clearInterval(stallTimer);if(liveStream===watch)liveStream=null;}
 }
+/** Wait before the next re-attach, but go at once when the phone wakes up or gets its network back. */
+function waitForReconnectChance(ms,signal){
+ return new Promise((resolve,reject)=>{
+  const done=()=>{clearTimeout(timer);document.removeEventListener("visibilitychange",onVisible);window.removeEventListener("online",done);signal?.removeEventListener("abort",abort);resolve();};
+  const onVisible=()=>{if(document.visibilityState==="visible")done();};
+  const abort=()=>{done();reject(new DOMException("Aborted","AbortError"));};
+  if(signal?.aborted)return reject(new DOMException("Aborted","AbortError"));
+  const timer=setTimeout(done,ms);
+  document.addEventListener("visibilitychange",onVisible);window.addEventListener("online",done);signal?.addEventListener("abort",abort,{once:true});
+ });
+}
+/**
+ * Re-attach to the hosted run from the last event this browser saw. The agent never depended on this
+ * connection, so this is only about catching up: no message is sent again and no step can run twice.
+ * Returns false when there is no live run to follow (finished long ago, or never hosted).
+ */
+async function followLiveRun({assistant,body,signal,onDone,windowMs=45*60_000}){
+ const started=Date.now();let attempt=0;
+ while(Date.now()-started<windowMs){
+  const cursor=liveCursor;
+  if(!cursor||cursor.missionId!==activeMissionId)return false;
+  setTurnLive(assistant._turn,attempt?"Ansluter igen · NyaNinja jobbar vidare på servern":"Hämtar det du missade …");
+  try{
+   await streamChat({attach:{after:cursor.seq,epoch:cursor.epoch},signal,...turnStreamHandlers(assistant,body,onDone)});
+   return true;
+  }catch(error){
+   if(signal?.aborted||error?.name==="AbortError")throw error;
+   if(error?.code==="LIVE_RUN_NOT_FOUND")return false;
+   if(error?.fromServer||!isRecoverableStreamFailure(error))throw error;
+  }
+  attempt++;
+  await waitForReconnectChance(Math.min(600*2**Math.min(attempt,5),15_000),signal);
+ }
+ return false;
+}
+// Coming back to the tab: a socket that iOS froze in the background is cut now instead of after the stall timeout.
+document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&liveStream&&Date.now()-liveStream.lastByteAt>20_000)liveStream.cancel();});
+window.addEventListener("online",()=>{if(liveStream&&Date.now()-liveStream.lastByteAt>5_000)liveStream.cancel();});
 
 const defaultCommandPlaceholder=$("#commandInput")?.placeholder||"Beskriv vad du vill skapa…";
 const APPROVAL_WAITING_PLACEHOLDER="Godkänn eller avvisa ovan, eller skriv nytt";
@@ -1200,6 +1284,12 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
  setTurnLive(assistant._turn,attempt?"Ansluter igen · försök "+(attempt+1):"Fortsätter där körningen avbröts");
  try{
+  if(attempt===0){
+   // A run that is still going on the server is followed, not restarted: the whole run so far is replayed.
+   liveCursor={missionId:activeMissionId,epoch:"",seq:0};
+   try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})}))return;}
+   catch(followError){if(signal.aborted||followError?.name==="AbortError"||followError?.fromServer)throw followError;}
+  }
   await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  }catch(error){
@@ -1458,7 +1548,7 @@ try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay")),autoplayU
 setTimeout(()=>{if(!gameLibraryItems.length)loadGameLibrary();},400);
 function isRecoverableStreamFailure(error){
  const reason=String(error?.message||error||""),failureCode=String(error?.code||"");
- return error instanceof TypeError||/STREAM_UNAVAILABLE|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|Failed to fetch|NetworkError|network|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason)||["AGENT_RUN_FAILED","XAI_UPSTREAM_FAILED","XAI_RATE_LIMITED","MODEL_TIMEOUT"].includes(failureCode);
+ return error instanceof TypeError||/STREAM_UNAVAILABLE|STREAM_STALLED|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|Failed to fetch|NetworkError|network|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason)||["AGENT_RUN_FAILED","XAI_UPSTREAM_FAILED","XAI_RATE_LIMITED","MODEL_TIMEOUT"].includes(failureCode);
 }
 function waitUnlessAborted(ms,signal){
  return new Promise((resolve,reject)=>{
@@ -1497,7 +1587,7 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
   await streamChat({clientMessageId,message,history:chatHistory.slice(-4),image,webSearch:$("#webSearchToggle").checked,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  };
- const stillRunning=error=>/MISSION_RUN_ALREADY_ACTIVE|MISSION_RUN_LEASE/.test(String(error?.message||"")+" "+String(error?.diagnostic||""));
+ const stillRunning=error=>/MISSION_RUN_ALREADY_ACTIVE|MISSION_RUN_LEASE/.test(String(error?.code||"")+" "+String(error?.message||"")+" "+String(error?.diagnostic||""));
  try{
   while(Date.now()-started<RECOVERY_WINDOW_MS){
    await waitUnlessAborted(polls++===0?400:POLL_MS,signal);
@@ -1567,7 +1657,14 @@ $("#commandForm").addEventListener("submit",async e=>{
    finishTurn(assistant,{state:"warning",text:"Avbrutet"});setPlainBody(body,"Du avbröt körningen. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");
    return;
   }
-  if(isRecoverableStreamFailure(error)){
+  if(!error?.fromServer&&liveCursor&&isRecoverableStreamFailure(error)){
+   try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})}))return;}
+   catch(followError){
+    if(signal.aborted||followError?.name==="AbortError"){finishTurn(assistant,{state:"warning",text:"Avbrutet"});setPlainBody(body,"Du avbröt körningen. Det som redan sparats finns kvar, men resultatet är inte kontrollerat.");return;}
+    error=followError;
+   }
+  }
+  if(isRecoverableStreamFailure(error)||error?.code==="LIVE_RUN_NOT_FOUND"){
    await recoverDroppedTurn({assistant,body,message:effectiveMessage,clientMessageId,image,signal});
   }else{
    finishTurn(assistant,{state:"error",text:"Kunde inte slutföras"});body.classList.remove("is-draft");

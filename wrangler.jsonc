@@ -46,6 +46,10 @@
       {
         "name": "NYANINJA_REPAIR_SANDBOX",
         "class_name": "NyaNinjaRepairSandbox"
+      },
+      {
+        "name": "CHAT_RUN_HOST",
+        "class_name": "NyaNinjaChatRunHost"
       }
     ]
   },
@@ -66,6 +70,12 @@
       "tag": "v3",
       "new_sqlite_classes": [
         "NyaNinjaRepairSandbox"
+      ]
+    },
+    {
+      "tag": "v4",
+      "new_sqlite_classes": [
+        "NyaNinjaChatRunHost"
       ]
     }
   ],

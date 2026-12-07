@@ -36,7 +36,7 @@ test('recovered stream completion does not append the same assistant reply twice
 });
 
 test('SSE frames received after the terminal done event cannot mutate or duplicate the completed turn', () => {
-  const handle = source.slice(source.indexOf('const handle=frame=>'), source.indexOf('while(true){const {value,done}=await reader.read()', source.indexOf('const handle=frame=>')));
+  const handle = source.slice(source.indexOf('const handle=frame=>'), source.indexOf('let chunk;', source.indexOf('const handle=frame=>')));
   assert.match(handle, /if\(finished\)return/);
   assert.match(handle, /finished=true;onDone\(payload\)/);
 });

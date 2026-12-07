@@ -314,7 +314,9 @@ test('one Worker: production config pins the custom domain, has no staging env a
   assert.equal(config.workers_dev, false);
   assert.equal(config.env, undefined, 'there is no second (staging) Worker');
   assert.deepEqual(config.routes, [{ pattern: 'nyaninja.cryptchat.chat', custom_domain: true }]);
-  assert.deepEqual(config.migrations.map(item => item.tag), ['v1', 'v2', 'v3']);
+  // Existing migrations are never rewritten; new Durable Object classes are appended after them.
+  assert.deepEqual(config.migrations.map(item => item.tag), ['v1', 'v2', 'v3', 'v4']);
+  assert.deepEqual(config.migrations[3].new_sqlite_classes, ['NyaNinjaChatRunHost']);
   assert.equal(config.r2_buckets[0].bucket_name, 'nyaninja-game-assets');
   const ids = config.ratelimits.map(item => item.namespace_id);
   assert.equal(new Set(ids).size, ids.length);

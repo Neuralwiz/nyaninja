@@ -4309,7 +4309,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     })()
   };
 }
-async function handleXaiChat(request, env) {
+export async function handleXaiChat(request, env) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
@@ -5027,10 +5027,45 @@ async function serveProjectPreview(projectId, request, env) {
   });
 }
 
+/**
+ * Project chats run in the mission's live run host (a Durable Object), not in this request: the
+ * browser only subscribes, so a locked phone or a dropped connection no longer stops the agent.
+ * Anything that is not a well-formed, owner-authorized project chat keeps the direct path, which
+ * also produces the exact same validation errors as before.
+ */
+const LIVE_MISSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+function liveRunHost(env, projectId, missionId) {
+  return typeof env.CHAT_RUN_HOST?.getByName === 'function' ? env.CHAT_RUN_HOST.getByName(projectId + ':' + missionId) : null;
+}
+async function routeChat(request, env) {
+  if (request.method !== 'POST' || typeof env.CHAT_RUN_HOST?.getByName !== 'function') return handleXaiChat(request, env);
+  const origin = request.headers.get('origin');
+  if (origin && origin !== new URL(request.url).origin) return handleXaiChat(request, env);
+  if (typeof env.XAI_API_KEY !== 'string' || !env.XAI_API_KEY.trim()) return handleXaiChat(request, env);
+  const projectKey = request.headers.get('x-nyaninja-project-key');
+  let body;
+  try { body = await readJson(request.clone(), CHAT_BODY_LIMIT); } catch { return handleXaiChat(request, env); }
+  const projectId = typeof body?.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId) ? body.projectId : null;
+  const missionId = typeof body?.missionId === 'string' && LIVE_MISSION_ID.test(body.missionId) ? body.missionId : null;
+  if (!projectId || !missionId || typeof projectKey !== 'string' || !/^[a-f0-9]{64}$/.test(projectKey) ||
+      env.RECEIPT_SIGNING_KEY_CONFIGURED !== true || typeof body.message !== 'string') return handleXaiChat(request, env);
+  try {
+    const access = await coordinator(env, projectId).authorizeProjectAccess({ projectId, projectKey });
+    if (!access?.authorized) return handleXaiChat(request, env);
+  } catch { return handleXaiChat(request, env); }
+  const ip = request.headers.get('cf-connecting-ip') || 'unknown';
+  const hosted = await liveRunHost(env, projectId, missionId).fetch('https://live-run/start', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ url: request.url, headers: { 'cf-connecting-ip': ip, 'x-nyaninja-project-key': projectKey }, body })
+  });
+  const result = new Response(hosted.body, hosted);
+  if (hosted.ok) result.headers.set('set-cookie', projectAccessCookieHeader(projectId, projectKey));
+  return result;
+}
 export async function handleRepairControlRequest(request, env) {
   try {
     const url = new URL(request.url);
-    if (url.pathname === '/api/chat') return await handleXaiChat(request, env);
+    if (url.pathname === '/api/chat') return await routeChat(request, env);
     if (url.pathname === '/health' && request.method === 'GET') {
       const version = env.CF_VERSION_METADATA;
       return response(200, {
@@ -5329,6 +5364,22 @@ export async function handleRepairControlRequest(request, env) {
         return response(503, { ok: false, error: 'HANDOFF_RELEASE_UNAVAILABLE' });
       }
     }
+    // Follow (or stop) the mission's live run from where this browser left it.
+    const liveRunRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/live(\/stop)?$/.exec(url.pathname);
+    if (liveRunRoute && ((liveRunRoute[2] && request.method === 'POST') || (!liveRunRoute[2] && request.method === 'GET'))) {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let missionId;
+      try { missionId = decodeURIComponent(liveRunRoute[1]); } catch { return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' }); }
+      if (!LIVE_MISSION_ID.test(missionId)) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
+      const host = liveRunHost(env, projectId, missionId);
+      if (!host) return response(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
+      if (liveRunRoute[2]) return host.fetch('https://live-run/stop', { method: 'POST' });
+      const after = Number(url.searchParams.get('after') ?? 0);
+      const epoch = url.searchParams.get('epoch') ?? '';
+      if (!Number.isSafeInteger(after) || after < 0 || !/^[A-Za-z0-9-]{0,64}$/.test(epoch)) return response(400, { ok: false, error: 'LIVE_RUN_CURSOR_INVALID' });
+      return host.fetch('https://live-run/live?after=' + after + '&epoch=' + encodeURIComponent(epoch));
+    }
     const chatHistoryRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/chat$/.exec(url.pathname);
     if (chatHistoryRoute && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
@@ -5608,6 +5659,7 @@ export function publicRepairControlEnvironment(env) {
     REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
     NYANINJA_EXECUTION: env.NYANINJA_EXECUTION,
     NYANINJA_REPAIR_SANDBOX: env.NYANINJA_REPAIR_SANDBOX,
+    CHAT_RUN_HOST: env.CHAT_RUN_HOST,
     GAME_ASSETS: env.GAME_ASSETS,
     CF_VERSION_METADATA: env.CF_VERSION_METADATA,
     XAI_API_KEY: env.XAI_API_KEY,
