@@ -15,15 +15,30 @@ const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
 const clone = value => JSON.parse(JSON.stringify(value));
 const round4 = v => Math.round(v * 10000) / 10000;
 
-/** Studio expectations for the maths. Volatility bands follow the per-spin return standard deviation. */
-export const SLOT_MATH_RULES = Object.freeze({
-  rtpTolerance: 0.006,          // |measured − target| on the verification sample
-  maxCiHalfWidth: 0.02,         // wider than this and the sample cannot support an RTP claim
-  hitRate: [0.12, 0.6],
-  featureEveryMax: 600,         // a free-spins game whose feature is rarer than 1 in 600 feels dead
-  buyRtpTolerance: 0.02,        // the feature buy should return about what the base game does
-  minMaxWinMultiple: 500        // a premium slot needs real top-end potential in simulation
-});
+/**
+ * A quality profile is authored from this game's creative contract by the Operator.
+ * No universal hit-rate, feature-frequency or max-win target is assumed here.
+ * Only explicitly declared expectations can produce design findings.
+ */
+export function validateSlotQualityProfile(profile) {
+  if (profile == null) return null;
+  if (!profile || typeof profile !== 'object' || Array.isArray(profile)) throw new Error('SLOT_QUALITY_PROFILE_INVALID');
+  const out = {};
+  if (typeof profile.rationale === 'string' && profile.rationale.trim()) out.rationale = profile.rationale.trim().slice(0, 500);
+  const range = (value, code, min = 0, max = Infinity) => {
+    if (!Array.isArray(value) || value.length !== 2 ||
+        !value.every(n => typeof n === 'number' && Number.isFinite(n) && n >= min && n <= max) ||
+        value[0] > value[1]) throw new Error(code);
+    return [...value];
+  };
+  if (profile.hitRateRange !== undefined) out.hitRateRange = range(profile.hitRateRange, 'SLOT_QUALITY_HIT_RATE_RANGE_INVALID', 0, 1);
+  if (profile.featureIntervalSpins !== undefined) out.featureIntervalSpins = range(profile.featureIntervalSpins, 'SLOT_QUALITY_FEATURE_INTERVAL_INVALID', 1);
+  if (profile.maxWinMultipleRange !== undefined) out.maxWinMultipleRange = range(profile.maxWinMultipleRange, 'SLOT_QUALITY_MAX_WIN_RANGE_INVALID', 1);
+  if (profile.buyRtpRange !== undefined) out.buyRtpRange = range(profile.buyRtpRange, 'SLOT_QUALITY_BUY_RTP_RANGE_INVALID', 0);
+  if (!Object.keys(out).some(key => key !== 'rationale')) throw new Error('SLOT_QUALITY_PROFILE_EXPECTATION_REQUIRED');
+  if (!out.rationale) throw new Error('SLOT_QUALITY_PROFILE_RATIONALE_REQUIRED');
+  return Object.freeze(out);
+}
 
 export function slotSpecDigest(spec) { return sha256(JSON.stringify(spec)); }
 export function slotEngineDigest() { return sha256(gameSlotEngineSource()); }
@@ -89,7 +104,7 @@ export function tuneSlotSpec(input, options = {}) {
     spec.buy = { cost };
     buy = { cost, averageFeatureMultiple: estimate.featureMultiple };
   }
-  const report = verifySlotSpec(spec, { rounds: options.verifyRounds ?? rounds, featureRounds, seed: seed + ':verify', tuning: { passes, buy } });
+  const report = verifySlotSpec(spec, { rounds: options.verifyRounds ?? rounds, featureRounds, seed: seed + ':verify', tuning: { passes, buy }, qualityProfile: options.qualityProfile });
   return { spec, report };
 }
 
@@ -123,31 +138,68 @@ export function verifySlotSpec(spec, options = {}) {
     base: summary, buy: buySim ? { cost: S.buy.cost, rtp: buySim.rtp, rtpCi95: buySim.rtpCi95, rounds: buySim.rounds, maxWinMultiple: buySim.maxWinMultiple } : null,
     lab: { schema: lab.schema, status: lab.status, certification: lab.certification, sampleCount: lab.sampleCount, observedRtp: lab.observedRtp, hitFrequency: lab.hitFrequency, featureTriggerFrequency: lab.featureTriggerFrequency, confidence95: lab.confidence95 ?? null },
     ...(options.tuning ? { tuning: options.tuning } : {}),
+    ...(options.qualityProfile ? { qualityProfile: validateSlotQualityProfile(options.qualityProfile) } : {}),
     certification: 'none — Monte Carlo estimate on play money; real-money release needs a certified RNG and an accredited lab'
   };
-  report.findings = slotMathFindings(report);
+  report.findings = slotMathFindings(report, report.qualityProfile ?? null);
   return report;
 }
 
-/** Judge a report against SLOT_MATH_RULES and the spec's own declared intent. Pure. */
-export function slotMathFindings(report, rules = SLOT_MATH_RULES) {
+/**
+ * Evaluate only expectations declared for this game's creative contract.
+ * RTP is compared with its own confidence interval; subjective distribution targets
+ * are never inferred from genre labels or a studio-wide constant.
+ */
+export function slotMathFindings(report, qualityProfile = report?.qualityProfile ?? null) {
   const issues = [], fixes = [];
-  const add = (code, detail, fix) => { issues.push({ code, detail }); if (fix && !fixes.includes(fix)) fixes.push(fix); };
+  const add = (code, detail, fix, severity = 'warning') => {
+    issues.push({ code, detail, severity });
+    if (fix && !fixes.includes(fix)) fixes.push(fix);
+  };
   const b = report?.base;
-  if (!b) return { issues: [{ code: 'SLOT_MATH_NOT_SIMULATED', detail: 'no simulation' }], fixes: ['Run slot_design_math before claiming anything about the maths.'], ok: false };
-  const rtp = report.rtp?.estimate ?? b.rtp, ci = report.rtp?.ci95 ?? b.rtpCi95;
-  const half = (ci[1] - ci[0]) / 2;
-  if (report.targetRtp != null && Math.abs(rtp - report.targetRtp) > Math.max(rules.rtpTolerance, half))
-    add('SLOT_RTP_OFF_TARGET', 'measured ' + (rtp * 100).toFixed(2) + ' % vs target ' + (report.targetRtp * 100).toFixed(2) + ' %', 'Retune the paytable with slot_design_math (it scales pays only).');
-  if (half > rules.maxCiHalfWidth) add('SLOT_RTP_UNCERTAIN', '±' + (half * 100).toFixed(2) + ' pp', 'Simulate more rounds before stating an RTP; this volatility needs a larger sample.');
-  if (b.hitRate < rules.hitRate[0] || b.hitRate > rules.hitRate[1]) add('SLOT_HIT_RATE_ODD', (b.hitRate * 100).toFixed(1) + ' % of spins win', b.hitRate < rules.hitRate[0] ? 'Raise low-symbol weights or lower their minimum count so more spins land a small win.' : 'Too many spins win: lower low-symbol weights or raise their minimum count.');
-  if (b.featureEvery != null && b.featureEvery > rules.featureEveryMax) add('SLOT_FEATURE_TOO_RARE', 'free spins every ' + b.featureEvery + ' spins', 'Raise the scatter weight slightly so free spins arrive within about 1 in ' + rules.featureEveryMax + '.');
-  if (b.featureRate === 0) add('SLOT_FEATURE_NEVER_TRIGGERED', 'no free spins in ' + b.rounds + ' spins', 'Check the scatter weight and freeSpins.trigger: the feature never triggered.');
-  if (report.buy && Math.abs(report.buy.rtp - rtp) > Math.max(rules.buyRtpTolerance, (report.buy.rtpCi95[1] - report.buy.rtpCi95[0]) / 2))
-    add('SLOT_BUY_MISPRICED', 'buy returns ' + (report.buy.rtp * 100).toFixed(1) + ' % vs base ' + (rtp * 100).toFixed(1) + ' %', 'Reprice the feature buy with slot_design_math so it returns the same RTP as the base game.');
-  if (b.maxWinMultiple < rules.minMaxWinMultiple && !(report.buy && report.buy.maxWinMultiple >= rules.minMaxWinMultiple))
-    add('SLOT_TOP_END_FLAT', 'largest simulated win ' + Math.round(b.maxWinMultiple) + '×', 'Add top-end potential (bigger multipliers in free spins or higher premium pays) — the biggest win seen is small.');
-  return { issues, fixes, ok: issues.length === 0 };
+  if (!b) return { issues: [{ code: 'SLOT_MATH_NOT_SIMULATED', detail: 'no simulation', severity: 'blocked' }], fixes: ['Run slot_design_math before claiming anything about the maths.'], ok: false };
+  const profile = qualityProfile == null ? null : validateSlotQualityProfile(qualityProfile);
+  const rtp = report.rtp?.estimate ?? b.rtp;
+  const ci = report.rtp?.ci95 ?? b.rtpCi95;
+  if (report.targetRtp != null && Array.isArray(ci) && ci.length === 2 &&
+      (report.targetRtp < ci[0] || report.targetRtp > ci[1])) {
+    add('SLOT_RTP_TARGET_OUTSIDE_INTERVAL',
+      'target ' + (report.targetRtp * 100).toFixed(2) + ' % is outside the observed 95 % interval ' +
+      (ci[0] * 100).toFixed(2) + '–' + (ci[1] * 100).toFixed(2) + ' %',
+      'Revisit the paytable and run a fresh seeded verification sample.');
+  }
+  if (!Array.isArray(ci) || ci.length !== 2 || !ci.every(Number.isFinite)) {
+    add('SLOT_RTP_UNCERTAINTY_UNAVAILABLE', 'the current sample does not support a confidence interval',
+      'Use a fixed-stake reproducible sample with enough independent observations to estimate uncertainty.', 'needs_more_evidence');
+  }
+  if (profile?.hitRateRange && (b.hitRate < profile.hitRateRange[0] || b.hitRate > profile.hitRateRange[1])) {
+    add('SLOT_HIT_RATE_OUTSIDE_GAME_PROFILE',
+      (b.hitRate * 100).toFixed(2) + ' %; expected ' +
+      (profile.hitRateRange[0] * 100).toFixed(1) + '–' + (profile.hitRateRange[1] * 100).toFixed(1) + ' %',
+      'Revisit symbol weights and pay thresholds against the intended reward rhythm.');
+  }
+  if (profile?.featureIntervalSpins && b.featureEvery != null &&
+      (b.featureEvery < profile.featureIntervalSpins[0] || b.featureEvery > profile.featureIntervalSpins[1])) {
+    add('SLOT_FEATURE_INTERVAL_OUTSIDE_GAME_PROFILE',
+      'observed interval 1 in ' + b.featureEvery + '; expected 1 in ' +
+      profile.featureIntervalSpins[0] + '–' + profile.featureIntervalSpins[1],
+      'Revisit the feature trigger and scatter distribution against the intended pacing.');
+  }
+  if (profile?.maxWinMultipleRange &&
+      (b.maxWinMultiple < profile.maxWinMultipleRange[0] || b.maxWinMultiple > profile.maxWinMultipleRange[1])) {
+    add('SLOT_MAX_WIN_OUTSIDE_GAME_PROFILE',
+      'observed maximum ' + b.maxWinMultiple + '×; expected ' +
+      profile.maxWinMultipleRange[0] + '–' + profile.maxWinMultipleRange[1] + '×',
+      'Revisit the premium-pay and multiplier distribution against the intended top-end experience.');
+  }
+  if (profile?.buyRtpRange && report.buy &&
+      (report.buy.rtp < profile.buyRtpRange[0] || report.buy.rtp > profile.buyRtpRange[1])) {
+    add('SLOT_BUY_RTP_OUTSIDE_GAME_PROFILE',
+      'observed buy RTP ' + (report.buy.rtp * 100).toFixed(2) + ' %; expected ' +
+      (profile.buyRtpRange[0] * 100).toFixed(1) + '–' + (profile.buyRtpRange[1] * 100).toFixed(1) + ' %',
+      'Revisit the feature-buy price and feature payout distribution.');
+  }
+  return { issues, fixes, ok: issues.length === 0, profileApplied: Boolean(profile) };
 }
 
 /** Replay rounds the browser recorded and compare them with the engine. Pure apart from the engine. */
