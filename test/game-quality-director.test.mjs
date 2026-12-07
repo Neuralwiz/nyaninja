@@ -134,8 +134,9 @@ test('Worker exposes the director only in the owned durable project registry and
   assert.match(source, /import \{ createGameQualityDirectorTool \} from '\.\.\/core\/game-quality-director\.mjs';/);
   assert.match(source, /registry\.register\(createGameQualityDirectorTool\(/);
   assert.match(source, /type: 'game\.quality_decision'/);
-  assert.match(source, /persistDecision: decision =>/);
+  assert.match(source, /persistDecision: async decision =>/);
   assert.match(source, /while \(activityBuffer\.length\) await flushAgentActivity\(\)/);
+  assert.match(source, /activityPersistedCount < activityIndex/);
 });
 
 
