@@ -373,7 +373,8 @@ test('terminal Runner verification exposes a minimal Mission-task settlement rec
   assert.deepEqual(record.missionTask, missionTask);
   assert.equal(record.state, 'completed');
   assert.equal(record.verification.status, 'passed');
-  assert.equal(record.resultDigest, job.runnerReceipt.resultDigest);
+  const terminalJob = await runner.getJob(job.jobId);
+  assert.equal(record.resultDigest, terminalJob.runnerReceipt.resultDigest);
   assert.equal('lease' in record, false);
   assert.equal(JSON.stringify(record).includes(claim.capability.token), false);
 });
