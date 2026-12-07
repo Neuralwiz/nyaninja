@@ -758,7 +758,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
     failureEvidence: input.repairContext?.failureEvidence ?? null,
     observations: input.repairContext?.observations ?? [],
     identity: {
-      artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
+      artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? input.repairContext?.artifactDigest ?? null,
       sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
       workspaceRevision: input.workspaceRevision ?? input.repairContext?.workspaceRevision ?? null
     }
