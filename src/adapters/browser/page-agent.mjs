@@ -393,6 +393,15 @@ export function keyDefinition(name, table = NAMED_KEYS) {
   return null;
 }
 
+/**
+ * Largest program executeBrowser accepts. Programs are fixed code built here (the model never writes browser
+ * code); the bound mainly covers an upload's embedded file (1 MiB, base64) plus the page engine.
+ */
+export const MAX_BROWSER_PROGRAM_CHARS = 2_000_000;
+
+/** Placeholder image (a PNG signature) for the payload envelope; never a deliverable screenshot. */
+export const CARRIER_IMAGE = 'iVBORw0KGgo=';
+
 const PRELUDE = `
   const __name = target => target;
   const PAGE = ${JSON.stringify(nyaninjaPage.toString())};
@@ -526,9 +535,12 @@ const PRELUDE = `
       return (hash >>> 0).toString(16) + ':' + data.length;
     } catch { return null; }
   };
+  // Browser Run cuts any result that is not a screenshot to about 24,000 characters (and redacts base64), so large
+  // payloads ride on a screenshot-shaped envelope with a placeholder image that the tools never show in chat.
+  const carry = payload => ({ type: 'browser_screenshot', mediaType: 'image/png', data: ${JSON.stringify(CARRIER_IMAGE)}, nyaninja: { ...payload, carrier: true } });
   const finish = async payload => {
     const data = await screenshot();
-    return data ? { type: 'browser_screenshot', mediaType: 'image/jpeg', data, nyaninja: payload } : { type: 'nyaninja_browser_result', nyaninja: payload };
+    return data ? { type: 'browser_screenshot', mediaType: 'image/jpeg', data, nyaninja: payload } : carry(payload);
   };`;
 
 /** Fixed program: observe the active tab, including shadow DOM and frames, with labelled marks on the screenshot. */
@@ -762,6 +774,83 @@ export function buildReadProgram({ maxHtmlChars = 2_000_000 } = {}) {
     params: { expression: '({ url: location.href, title: document.title, html: document.documentElement.outerHTML.slice(0, ${limit}) })', returnByValue: true } });
   const value = response?.result?.result?.value ?? response?.result?.value ?? null;
   if (!value || typeof value.html !== 'string') return { type: 'nyaninja_browser_result', nyaninja: { kind: 'read', error: 'PAGE_NOT_READABLE' } };
-  return { type: 'nyaninja_browser_result', nyaninja: { kind: 'read', url: String(value.url).slice(0, 2000), title: String(value.title).slice(0, 300), html: value.html } };
+  return carry({ kind: 'read', url: String(value.url).slice(0, 2000), title: String(value.title).slice(0, 300), html: value.html });
+}`;
+}
+
+/**
+ * Fixed program: download a URL (or a link ref's href) with the page's own session (cookies, login) and return
+ * one chunk of its bytes. The whole response is kept in the tab between chunk calls, keyed by the request.
+ */
+export function buildDownloadProgram({ url = null, ref = null, offset = 0, chunkBytes = 2 * 1024 * 1024, maxBytes = 8 * 1024 * 1024 }) {
+  return `async () => {${PRELUDE}
+  const spec = ${JSON.stringify({ url, ref, offset, chunkBytes, maxBytes })};
+  let href = spec.url;
+  if (spec.ref) {
+    const target = stripCtx(await locate(spec.ref, false));
+    if (!target?.found) return carry({ kind: 'download', error: 'REF_NOT_ON_PAGE' });
+    if (!target.href) return carry({ kind: 'download', error: 'REF_IS_NOT_A_LINK' });
+    href = target.href;
+  }
+  const expression = '(' + (async (href, offset, chunkBytes, maxBytes) => {
+    const store = window.__nyaninjaDownloads || (window.__nyaninjaDownloads = new Map());
+    const absolute = new URL(href, location.href);
+    if (!/^https?:$/.test(absolute.protocol)) return { error: 'DOWNLOAD_URL_INVALID' };
+    const key = absolute.href;
+    let entry = offset > 0 ? store.get(key) : null;
+    if (!entry) {
+      let response;
+      try { response = await fetch(absolute.href, { credentials: 'include', redirect: 'follow' }); }
+      catch (error) { return { error: 'DOWNLOAD_FETCH_FAILED', detail: String(error && error.message || error).slice(0, 160) }; }
+      if (!response.ok) return { error: 'DOWNLOAD_HTTP_' + response.status };
+      const length = Number(response.headers.get('content-length') || 0);
+      if (length > maxBytes) return { error: 'DOWNLOAD_TOO_LARGE', size: length };
+      const blob = await response.blob();
+      if (blob.size > maxBytes) return { error: 'DOWNLOAD_TOO_LARGE', size: blob.size };
+      const disposition = response.headers.get('content-disposition') || '';
+      const named = /filename\\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+      entry = { blob, url: response.url, contentType: blob.type || response.headers.get('content-type') || '', filename: named ? decodeURIComponent(named[1]) : decodeURIComponent(new URL(response.url).pathname.split('/').pop() || '') };
+      store.set(key, entry);
+    }
+    const slice = entry.blob.slice(offset, offset + chunkBytes);
+    const dataUrl = await new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = () => reject(reader.error); reader.readAsDataURL(slice); });
+    const next = offset + slice.size < entry.blob.size ? offset + slice.size : null;
+    if (next === null) store.delete(key);
+    return { url: entry.url, contentType: entry.contentType, filename: entry.filename, size: entry.blob.size, offset, next, chunk: String(dataUrl).split(',')[1] || '' };
+  }).toString() + ')(' + JSON.stringify(href) + ',' + spec.offset + ',' + spec.chunkBytes + ',' + spec.maxBytes + ')';
+  const response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', timeoutMs: 90000, params: { expression, returnByValue: true, awaitPromise: true } });
+  if (response?.exceptionDetails || response?.result?.exceptionDetails) return carry({ kind: 'download', error: 'DOWNLOAD_SCRIPT_FAILED' });
+  const value = response?.result?.result?.value ?? response?.result?.value ?? null;
+  return carry({ kind: 'download', ...(value || { error: 'DOWNLOAD_FAILED' }) });
+}`;
+}
+
+/** Fixed program: put a file (bytes from the Linux computer) into a file input, like a person choosing it. */
+export function buildUploadProgram({ ref, filename, mediaType, contentBase64 }) {
+  return `async () => {${PRELUDE}
+  const spec = ${JSON.stringify({ ref, filename, mediaType })};
+  const content = ${JSON.stringify(contentBase64)};
+  const target = await locate(spec.ref, true);
+  if (!target?.found) return carry({ kind: 'upload', error: 'REF_NOT_ON_PAGE' });
+  if (target.tag !== 'input' || target.type !== 'file') return carry({ kind: 'upload', error: 'REF_IS_NOT_A_FILE_INPUT', target: stripCtx(target) });
+  const ctx = target.ctx ?? TOP;
+  const expression = '(' + ((ref, name, type, base64) => {
+    const find = root => { let hit = root.querySelector('[data-nyaninja-ref="' + ref + '"]'); if (hit) return hit; for (const el of root.querySelectorAll('*')) { if (el.shadowRoot) { hit = find(el.shadowRoot); if (hit) return hit; } } return null; };
+    const input = find(document);
+    if (!input) return { error: 'REF_NOT_ON_PAGE' };
+    const raw = atob(base64); const bytes = new Uint8Array(raw.length); for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([bytes], name, { type }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+    return { files: input.files.length, name: input.files[0] ? input.files[0].name : null, size: input.files[0] ? input.files[0].size : 0 };
+  }).toString() + ')(' + JSON.stringify(spec.ref) + ',' + JSON.stringify(spec.filename) + ',' + JSON.stringify(spec.mediaType) + ',' + JSON.stringify(content) + ')';
+  const params = { expression, returnByValue: true };
+  if (ctx.contextId) params.contextId = ctx.contextId;
+  const response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: ctx.sessionId, timeoutMs: 30000, params });
+  const value = response?.result?.result?.value ?? response?.result?.value ?? null;
+  await settle();
+  return finish({ kind: 'upload', ...(value || { error: 'UPLOAD_FAILED' }) });
 }`;
 }

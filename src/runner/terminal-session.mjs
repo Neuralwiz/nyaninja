@@ -1,0 +1,290 @@
+/**
+ * NyaNinja's terminal as a real working shell: a persistent session (cwd + exported env), full head+tail output
+ * capture that never cancels a running command, detached background jobs (dev servers, watchers, long builds)
+ * and bounded file moves between the browser and the container. Pure module: the execution agent runs these
+ * scripts inside the isolated Linux container; nothing here touches Worker secrets.
+ */
+const decoder = new TextDecoder();
+const encoder = new TextEncoder();
+export const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
+export const MAX_TERMINAL_TIMEOUT_SECONDS = 300;
+// Terminal output keeps the start and, above all, the end of a long run (test summaries, the last error).
+export const TERMINAL_HEAD_CHARS = 2_000;
+const TERMINAL_TAIL_CHARS = MAX_TERMINAL_OUTPUT_CHARS - TERMINAL_HEAD_CHARS;
+export const MAX_JOB_WAIT_SECONDS = 120;
+export const MAX_RUNNING_JOBS = 6;
+export const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 1024 * 1024;
+export const RESERVED_PREVIEW_PORTS = new Set([22]);
+
+/**
+ * The persistent shell session: the working directory and exported variables (a venv, nvm, PATH, project
+ * env vars) carry from one terminal command to the next, like a real terminal. $1 = command, $2 = explicit cwd.
+ */
+export const TERMINAL_SESSION_WRAPPER = [
+  'S="${NYANINJA_STATE:-/root/.nyaninja}/session"; mkdir -p "$S"',
+  '[ -f "$S/env" ] && . "$S/env" >/dev/null 2>&1',
+  'if [ -n "$2" ]; then cd "$2" || exit 97; elif [ -f "$S/cwd" ] && [ -d "$(cat "$S/cwd")" ]; then cd "$(cat "$S/cwd")"; fi',
+  '__nyaninja_save() { __nyaninja_status=$?; pwd > "$S/cwd" 2>/dev/null; export -p | grep -v -E "^declare -x (PWD|OLDPWD|SHLVL|_)=" > "$S/env.tmp" 2>/dev/null && mv "$S/env.tmp" "$S/env"; return $__nyaninja_status; }',
+  'trap __nyaninja_save EXIT',
+  'eval "$1"'
+].join("\n");
+
+/** A background job starts from the session (read-only) and records its exit code. $1 = command, $2 = cwd, $3 = exit file. */
+export const TERMINAL_JOB_WRAPPER = [
+  'S="${NYANINJA_STATE:-/root/.nyaninja}/session"',
+  '[ -f "$S/env" ] && . "$S/env" >/dev/null 2>&1',
+  'if [ -n "$2" ]; then cd "$2" || { echo 97 > "$3"; exit 97; }; elif [ -f "$S/cwd" ] && [ -d "$(cat "$S/cwd")" ]; then cd "$(cat "$S/cwd")"; fi',
+  // A subshell, so an `exit` inside the command still records its status.
+  '( eval "$1" ); __nyaninja_status=$?; echo $__nyaninja_status > "$3"; exit $__nyaninja_status'
+].join("\n");
+
+/** Background jobs live in the container: start detached, inspect, wait for text/port/exit, stop the whole group. */
+export const TERMINAL_JOB_SCRIPT = String.raw`
+import json, os, sys, time, signal, subprocess, re
+data = json.load(sys.stdin)
+root = os.environ.get('NYANINJA_STATE', '/root/.nyaninja') + '/jobs'
+os.makedirs(root, exist_ok=True)
+op = data.get('op')
+def path(i, ext): return os.path.join(root, i + ext)
+def load(i):
+    try:
+        with open(path(i, '.json')) as f: return json.load(f)
+    except Exception: return None
+def save(i, meta):
+    with open(path(i, '.json'), 'w') as f: json.dump(meta, f)
+def alive(pid):
+    try:
+        with open('/proc/%d/stat' % pid) as f: return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+    except Exception: return False
+def exit_code(i):
+    try:
+        with open(path(i, '.exit')) as f: return int(f.read().strip())
+    except Exception: return None
+def listening(port):
+    found = []
+    for table in ('/proc/net/tcp', '/proc/net/tcp6'):
+        try:
+            with open(table) as f: lines = f.read().splitlines()[1:]
+        except Exception: continue
+        for line in lines:
+            parts = line.split()
+            if len(parts) < 4 or parts[3] != '0A': continue
+            address, hexport = parts[1].split(':')
+            if int(hexport, 16) == port: found.append(address)
+    return found
+LOOPBACK = ('0100007F', '00000000000000000000000001000000', '0000000000000000FFFF00000100007F')
+def tail(i, limit, since=None):
+    p = path(i, '.log')
+    try: size = os.path.getsize(p)
+    except Exception: return {'text': '', 'size': 0, 'from': 0}
+    start = max(0, size - limit) if since is None else min(max(0, int(since)), size)
+    if size - start > limit: start = size - limit
+    with open(p, 'rb') as f:
+        f.seek(start)
+        raw = f.read(limit)
+    return {'text': raw.decode('utf-8', 'replace'), 'size': size, 'from': start}
+def describe(i):
+    meta = load(i)
+    if not meta: return None
+    running = alive(meta['pid'])
+    code = exit_code(i)
+    state = 'running' if running else ('stopped' if meta.get('stoppedAt') else ('exited' if code is not None else 'lost'))
+    out = {'jobId': i, 'name': meta.get('name'), 'command': meta['command'][:300], 'state': state, 'exitCode': code,
+           'startedAt': meta['startedAt'], 'runtimeSeconds': round(((meta.get('stoppedAt') or time.time() * 1000) - meta['startedAt']) / 1000) if running or meta.get('stoppedAt') else None}
+    if meta.get('port'):
+        addresses = listening(meta['port'])
+        out['port'] = meta['port']
+        out['listening'] = bool(addresses)
+        out['loopbackOnly'] = bool(addresses) and all(a in LOOPBACK for a in addresses)
+    return out
+def running_count():
+    n = 0
+    for name in os.listdir(root):
+        if name.endswith('.json'):
+            meta = load(name[:-5])
+            if meta and alive(meta['pid']): n += 1
+    return n
+def wait(i, seconds, pattern, since):
+    deadline = time.time() + seconds
+    try: regex = re.compile(pattern) if pattern else None
+    except re.error: regex = re.compile(re.escape(pattern))
+    meta = load(i)
+    matched = False
+    while True:
+        info = describe(i)
+        if regex:
+            chunk = tail(i, 2000000, since)
+            if regex.search(chunk['text']): matched = True; break
+        if info['state'] != 'running': break
+        if meta.get('port') and not regex and info.get('listening'): break
+        if time.time() >= deadline: break
+        time.sleep(0.5)
+    return matched
+result = {}
+if op == 'start':
+    i = data['id']
+    if running_count() >= data.get('maxRunning', 6):
+        print(json.dumps({'error': 'TOO_MANY_RUNNING_JOBS'})); sys.exit(0)
+    log = open(path(i, '.log'), 'ab')
+    proc = subprocess.Popen(['bash', '-lc', data['wrapper'], 'nyaninja', data['command'], data.get('cwd') or '', path(i, '.exit')],
+                            stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=os.environ.get('NYANINJA_WORKSPACE', '/workspace'))
+    save(i, {'pid': proc.pid, 'command': data['command'], 'name': data.get('name'), 'startedAt': int(time.time() * 1000), 'port': data.get('port')})
+    matched = wait(i, data.get('waitSeconds', 3), data.get('waitFor'), 0)
+    result = {'job': describe(i), 'matched': matched, 'log': tail(i, data.get('tailChars', 6000))}
+elif op in ('status', 'logs', 'wait'):
+    i = data['id']
+    if not load(i):
+        print(json.dumps({'error': 'JOB_NOT_FOUND'})); sys.exit(0)
+    matched = None
+    if op == 'wait': matched = wait(i, data.get('waitSeconds', 30), data.get('waitFor'), data.get('since'))
+    result = {'job': describe(i), 'matched': matched, 'log': tail(i, data.get('tailChars', 6000), data.get('since'))}
+elif op == 'stop':
+    i = data['id']
+    meta = load(i)
+    if not meta:
+        print(json.dumps({'error': 'JOB_NOT_FOUND'})); sys.exit(0)
+    if alive(meta['pid']):
+        try: os.killpg(meta['pid'], signal.SIGTERM)
+        except Exception: pass
+        for _ in range(20):
+            if not alive(meta['pid']): break
+            time.sleep(0.25)
+        if alive(meta['pid']):
+            try: os.killpg(meta['pid'], signal.SIGKILL)
+            except Exception: pass
+            time.sleep(0.2)
+        meta['stoppedAt'] = int(time.time() * 1000)
+        save(i, meta)
+    result = {'job': describe(i), 'log': tail(i, data.get('tailChars', 3000))}
+elif op == 'list':
+    jobs = []
+    for name in sorted(os.listdir(root)):
+        if name.endswith('.json'):
+            info = describe(name[:-5])
+            if info: jobs.append(info)
+    jobs.sort(key=lambda job: job['startedAt'], reverse=True)
+    result = {'jobs': jobs[:20]}
+elif op == 'port':
+    addresses = listening(int(data['port']))
+    result = {'port': int(data['port']), 'listening': bool(addresses), 'loopbackOnly': bool(addresses) and all(a in LOOPBACK for a in addresses)}
+else:
+    result = {'error': 'JOB_OP_INVALID'}
+print(json.dumps(result))
+`;
+
+/** Bounded files moved between the browser and the container live outside the project workspace. */
+export const CONTAINER_FILE_SCRIPT = String.raw`
+import json, os, sys, base64, hashlib
+data = json.load(sys.stdin)
+target = os.path.realpath(data['path'])
+# Binary files inside /workspace would make the text workspace export incomplete, so writes go to downloads or /tmp.
+allowed = ('/root/downloads/', '/tmp/') if data['op'] == 'write' else ('/root/downloads/', '/workspace/', '/tmp/')
+if not any(target.startswith(prefix) for prefix in allowed):
+    print(json.dumps({'error': 'CONTAINER_PATH_NOT_ALLOWED'})); sys.exit(0)
+if data['op'] == 'write':
+    raw = base64.b64decode(data['contentBase64'])
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    mode = 'ab' if data.get('append') else 'wb'
+    with open(target, mode) as f: f.write(raw)
+    with open(target, 'rb') as f: whole = f.read()
+    print(json.dumps({'path': target, 'size': len(whole), 'sha256': hashlib.sha256(whole).hexdigest()}))
+elif data['op'] == 'read':
+    if not os.path.isfile(target):
+        print(json.dumps({'error': 'CONTAINER_FILE_NOT_FOUND'})); sys.exit(0)
+    size = os.path.getsize(target)
+    if size > data['maxBytes']:
+        print(json.dumps({'error': 'CONTAINER_FILE_TOO_LARGE', 'size': size})); sys.exit(0)
+    with open(target, 'rb') as f: raw = f.read()
+    print(json.dumps({'path': target, 'size': size, 'sha256': hashlib.sha256(raw).hexdigest(), 'contentBase64': base64.b64encode(raw).decode('ascii')}))
+`;
+
+/**
+ * Read a whole output stream without ever cancelling it (a cancelled pipe can kill the command), keeping the
+ * first `headBytes` and the last `tailBytes`. The end of a long run is where the result and the error are.
+ */
+export async function readHeadTail(stream, headBytes, tailBytes) {
+  if (!stream) return { head: "", tail: "", totalBytes: 0, truncated: false };
+  const reader = stream.getReader();
+  const head = [];
+  let headSize = 0, total = 0;
+  let tail = [], tailSize = 0;
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (!value?.byteLength) continue;
+      total += value.byteLength;
+      let chunk = value;
+      if (headSize < headBytes) {
+        const take = Math.min(headBytes - headSize, chunk.byteLength);
+        head.push(chunk.subarray(0, take)); headSize += take;
+        chunk = chunk.subarray(take);
+      }
+      if (chunk.byteLength) {
+        tail.push(chunk); tailSize += chunk.byteLength;
+        while (tailSize - tail[0].byteLength >= tailBytes) { tailSize -= tail[0].byteLength; tail.shift(); }
+      }
+    }
+  } finally { try { reader.releaseLock(); } catch {} }
+  const join = (parts, size) => { const bytes = new Uint8Array(size); let offset = 0; for (const part of parts) { bytes.set(part, offset); offset += part.byteLength; } return bytes; };
+  let tailJoined = join(tail, tailSize);
+  if (tailJoined.byteLength > tailBytes) tailJoined = tailJoined.subarray(tailJoined.byteLength - tailBytes);
+  return { head: decoder.decode(join(head, headSize)), tail: decoder.decode(tailJoined), totalBytes: total, truncated: total > headSize + tailJoined.byteLength };
+}
+
+/** The head and tail of an output stream as one bounded text, marking what was left out. */
+export function terminalText(captured, maxChars = MAX_TERMINAL_OUTPUT_CHARS) {
+  const whole = captured.head + captured.tail;
+  if (!captured.truncated && whole.length <= maxChars) return whole;
+  const head = captured.head.slice(0, TERMINAL_HEAD_CHARS);
+  const omitted = Math.max(0, captured.totalBytes - encoder.encode(head).byteLength - encoder.encode(captured.tail.slice(-TERMINAL_TAIL_CHARS)).byteLength);
+  return head + "\n…[" + omitted + " bytes of output omitted; the end of the output follows]…\n" + captured.tail.slice(-TERMINAL_TAIL_CHARS);
+}
+
+/** The terminal's working-directory rule: inside /workspace, no parent segments. */
+export function validateTerminalCwd(cwd) {
+  if (typeof cwd !== "string" || !(cwd === "/workspace" || cwd.startsWith("/workspace/")) || cwd.split(/[\\/]+/).includes("..")) {
+    throw new Error("TERMINAL_CWD_OUTSIDE_WORKSPACE");
+  }
+  return cwd;
+}
+
+/** One typed background-job request; the command is the only free text and runs only in the container. */
+export function validateJobInput(input = {}) {
+  const op = input.op;
+  if (!["start", "status", "logs", "wait", "stop", "list", "preview"].includes(op)) throw new Error("JOB_OP_INVALID");
+  const request = { op };
+  if (op === "preview" || input.port !== undefined) {
+    if (!Number.isInteger(input.port) || input.port < 1 || input.port > 65535 || RESERVED_PREVIEW_PORTS.has(input.port)) throw new Error("JOB_PORT_INVALID");
+    request.port = input.port;
+  }
+  if (op === "preview") return request;
+  if (op === "list") return request;
+  if (typeof input.id !== "string" || !/^j[a-f0-9]{8}$/.test(input.id)) throw new Error("JOB_ID_INVALID");
+  request.id = input.id;
+  if (op === "start") {
+    if (typeof input.command !== "string" || !input.command.trim() || input.command.length > 20_000) throw new Error("JOB_COMMAND_INVALID");
+    request.command = input.command;
+    if (input.cwd !== undefined) request.cwd = validateTerminalCwd(input.cwd);
+    if (input.name !== undefined) request.name = String(input.name).replace(/[\u0000-\u001f]/g, " ").slice(0, 60);
+  }
+  if (input.waitSeconds !== undefined) {
+    if (!Number.isInteger(input.waitSeconds) || input.waitSeconds < 0 || input.waitSeconds > MAX_JOB_WAIT_SECONDS) throw new Error("JOB_WAIT_INVALID");
+    request.waitSeconds = input.waitSeconds;
+  }
+  if (input.waitFor !== undefined) {
+    if (typeof input.waitFor !== "string" || !input.waitFor || input.waitFor.length > 200) throw new Error("JOB_WAIT_FOR_INVALID");
+    request.waitFor = input.waitFor;
+  }
+  if (input.since !== undefined) {
+    if (!Number.isSafeInteger(input.since) || input.since < 0) throw new Error("JOB_SINCE_INVALID");
+    request.since = input.since;
+  }
+  if (input.tailChars !== undefined) {
+    if (!Number.isInteger(input.tailChars) || input.tailChars < 500 || input.tailChars > 12_000) throw new Error("JOB_TAIL_INVALID");
+    request.tailChars = input.tailChars;
+  }
+  return request;
+}
+

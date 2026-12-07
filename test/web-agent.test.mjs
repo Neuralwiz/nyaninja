@@ -1,13 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classifyBrowserActionRisk, claimsScreenshot, fenceUntrusted, hasDeliveredScreenshot, snapshotModelText,
+  classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, snapshotModelText,
   toolOutcomeTone, validateBrowserAction, verifyBrowserAct
 } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
-import { buildActProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram } from '../src/adapters/browser/page-agent.mjs';
+import { CARRIER_IMAGE, MAX_BROWSER_PROGRAM_CHARS, buildActProgram, buildDownloadProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from '../src/adapters/browser/page-agent.mjs';
 import { RISK_LABELS } from '../src/adapters/browser/web-agent-policy.mjs';
-import { validateBrowserSequence, validateBrowserTabs } from '../src/adapters/browser/browser-tools.mjs';
+import { authorizeBrowserUpload, safeDownloadName, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, validateBrowserUpload } from '../src/adapters/browser/browser-tools.mjs';
 import { createDurableObjectOwnerPermitStore } from '../src/core/durable-object-owner-permit-store.mjs';
 import { runAgent } from '../src/core/agent-loop.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
@@ -283,4 +283,67 @@ test('tabs: only list, switch to a target id, or open an http(s) URL; browser no
   const text = act.toModelOutput({ output })[0].text;
   assert.match(text, /Browser notice: New tabs opened by the page/);
   assert.equal((text.match(/<\/untrusted_page_content>/g) ?? []).length, 1, 'the notice cannot close its fence');
+});
+
+
+test('every fixed browser program fits the size executeBrowser accepts, an upload of the largest file included', () => {
+  const programs = [
+    buildSnapshotProgram(), buildActProgram({ type: 'drag', x: 1, y: 1, toX: 2, toY: 2 }), buildTargetProgram({ x: 1, y: 1 }), buildTabsProgram({ op: 'list' }), buildReadProgram(),
+    buildSequenceProgram(Array.from({ length: 8 }, () => ({ type: 'click', ref: 'e1' })), { classify: classifyBrowserActionRisk, verify: verifyBrowserAct, ...RISK_LABELS }),
+    buildDownloadProgram({ url: 'https://a.example/x.csv' }),
+    buildUploadProgram({ ref: 'e1', filename: 'a.bin', mediaType: 'application/octet-stream', contentBase64: 'A'.repeat(Math.ceil(1024 * 1024 / 3) * 4) })
+  ];
+  for (const program of programs) {
+    assert.ok(program.length <= MAX_BROWSER_PROGRAM_CHARS, 'program of ' + program.length + ' chars');
+    assert.doesNotThrow(() => new Function('browser', 'return (' + program + ')'));
+  }
+});
+
+test('large payloads ride a placeholder envelope that is never shown as a screenshot', async () => {
+  assert.equal(deliverableScreenshot({ type: 'browser_screenshot', mediaType: 'image/png', data: CARRIER_IMAGE, nyaninja: { carrier: true } }), null);
+  const html = '<html><head><script>' + 'x'.repeat(50_000) + '</script></head><body><main><h1>Ordrar</h1><p>Order 1042 levererad.</p></main></body></html>';
+  const browser = { cdp: async ({ method }) => method === 'Runtime.evaluate' ? { result: { type: 'object', value: { url: 'https://app.example/', title: 'App', html, readyState: 'complete' } } } : {} };
+  const out = await new Function('browser', 'return (' + buildReadProgram() + ')()')(browser);
+  assert.equal(out.type, 'browser_screenshot');
+  assert.equal(out.nyaninja.carrier, true);
+  assert.equal(out.nyaninja.html, html);
+  const [, , , , read] = createBrowserTools({ runBrowser: async () => ({ status: 'completed', result: out }) });
+  const output = await read.execute({});
+  assert.match(output.text, /Order 1042 levererad/);
+});
+
+test('downloads are fetched in chunks into /root/downloads and fail honestly', async () => {
+  const writes = [];
+  const files = { write: async input => { writes.push(input); const size = writes.reduce((sum, item) => sum + Buffer.from(item.contentBase64, 'base64').length, 0); return { path: input.path, size, sha256: 'f'.repeat(64) }; }, read: async () => ({}) };
+  const chunks = [Buffer.from('a,b\n'), Buffer.from('1,2\n')];
+  let call = 0;
+  const runBrowser = async code => {
+    const index = call++;
+    assert.match(code, index === 0 ? /"offset":0/ : /"offset":4/);
+    return { status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/png', data: CARRIER_IMAGE, nyaninja: { kind: 'download', carrier: true, url: 'https://app.example/r?id=1', filename: 'Rapport Q3.csv', contentType: 'text/csv', size: 8, offset: index * 4, next: index === 0 ? 4 : null, chunk: chunks[index].toString('base64') } } };
+  };
+  const tools = Object.fromEntries(createBrowserTools({ runBrowser, files }).map(tool => [tool.name, tool]));
+  const output = await tools.browser_download.execute({ url: 'https://app.example/r?id=1' });
+  assert.equal(output.status, 'ok');
+  assert.equal(output.path, '/root/downloads/Rapport_Q3.csv');
+  assert.deepEqual(writes.map(item => item.append), [false, true]);
+  const failed = await Object.fromEntries(createBrowserTools({ runBrowser: async () => ({ status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'download', error: 'DOWNLOAD_HTTP_403' } } }), files }).map(tool => [tool.name, tool])).browser_download.execute({ ref: 'e4' });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.reason, 'DOWNLOAD_HTTP_403');
+  assert.equal(toolOutcomeTone(failed), 'error');
+  for (const bad of [{}, { url: 'https://a.example', ref: 'e1' }, { url: 'file:///etc/passwd' }]) assert.throws(() => validateBrowserDownload(bad));
+  assert.equal(safeDownloadName('../../.env secrets.csv'), 'env_secrets.csv');
+  assert.equal(createBrowserTools({ runBrowser }).some(tool => tool.name === 'browser_download'), false, 'without the Linux computer there are no file tools');
+});
+
+test('uploading a file to a site needs a single-use owner permit; the agent\'s own preview does not', async () => {
+  const { permits } = permitsFor();
+  const ids = { projectId: 'c'.repeat(32), missionId: 'mission-3' };
+  const at = url => async () => ({ status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'target', target: { found: true, role: 'textbox', name: 'Bifoga', tag: 'input', type: 'file' }, url } } });
+  const outside = await authorizeBrowserUpload({ args: { ref: 'e3', path: '/root/downloads/a.csv' }, runBrowser: at('https://forms.example/apply'), permits, ...ids });
+  assert.equal(outside.decision.requiresApproval, true);
+  assert.deepEqual(outside.approvalRequest.reasons, ['FILE_UPLOAD']);
+  const own = await authorizeBrowserUpload({ args: { ref: 'e3', path: '/workspace/dist/a.png' }, runBrowser: at('http://preview.internal/upload'), permits, ...ids });
+  assert.deepEqual(own.decision, { allowed: true });
+  for (const bad of [{ ref: 'e3', path: '/etc/passwd' }, { ref: 'e3', path: '/workspace/../root/.ssh/id' }, { ref: 'x', path: '/tmp/a' }]) assert.throws(() => validateBrowserUpload(bad));
 });

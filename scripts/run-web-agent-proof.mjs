@@ -18,7 +18,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { createBrowserTools, authorizeBrowserAct } from '../src/adapters/browser/browser-tools.mjs';
+import { createBrowserTools, authorizeBrowserAct, authorizeBrowserUpload } from '../src/adapters/browser/browser-tools.mjs';
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { MAX_BROWSER_PROGRAM_CHARS } from '../src/adapters/browser/page-agent.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf('--' + name); return i >= 0 ? args[i + 1] : def; };
@@ -37,7 +40,8 @@ const serve = (rewrite) => new Promise(resolve => {
     if (request.method === 'POST') { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>Skickat</h1>'); return; }
     const file = path.join(fixtures, path.basename(name));
     if (!fs.existsSync(file)) { response.writeHead(404); response.end('missing'); return; }
-    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    const type = { '.csv': 'text/csv; charset=utf-8', '.json': 'application/json' }[path.extname(file)] ?? 'text/html; charset=utf-8';
+    response.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
     response.end(rewrite(fs.readFileSync(file, 'utf8')));
   });
   server.listen(0, '127.0.0.1', () => resolve(server));
@@ -101,7 +105,37 @@ const browser = {
   },
   attachToTarget: async ({ targetId }) => { const sessionId = await attach(targetId); shimState.active = targetId; return { sessionId }; }
 };
+// Browser Run's own result transformation (agents/browser): results that are not screenshots are cut to a
+// budget and base64 is redacted. Applying it here makes the proof see what production sees.
+const transformBrowserResult = await (async () => {
+  const dir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../node_modules/agents/dist');
+  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!/^tool-helpers-.*\.js$/.test(name)) continue;
+    const module = await import(pathToFileURL(path.join(dir, name)).href);
+    const found = Object.values(module).find(value => typeof value === 'function' && String(value).includes('browserScreenshotOutput(value) ? value'));
+    if (found) return found;
+  }
+  return null;
+})();
+if (!transformBrowserResult) console.log('note: agents result transformation not found; results are not budget-cut as in production');
+// The Linux computer's file moves, as a local directory.
+const filesRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nyaninja-files-'));
+const local = file => path.join(filesRoot, file);
+const files = {
+  write: async ({ path: file, contentBase64, append }) => {
+    fs.mkdirSync(path.dirname(local(file)), { recursive: true });
+    (append ? fs.appendFileSync : fs.writeFileSync)(local(file), Buffer.from(contentBase64, 'base64'));
+    const whole = fs.readFileSync(local(file));
+    return { path: file, size: whole.length, sha256: createHash('sha256').update(whole).digest('hex') };
+  },
+  read: async ({ path: file }) => {
+    const whole = fs.readFileSync(local(file));
+    return { path: file, size: whole.length, sha256: createHash('sha256').update(whole).digest('hex'), contentBase64: whole.toString('base64') };
+  }
+};
 const runBrowser = async code => {
+  // The same bound the execution agent enforces in production.
+  if (typeof code !== 'string' || code.length > MAX_BROWSER_PROGRAM_CHARS) return { status: 'error', error: 'BROWSER_CODE_INVALID' };
   const before = new Set((await pages()).map(page => page.targetId));
   try {
     const result = await new Function('browser', 'return (' + code + ')()')(browser);
@@ -110,13 +144,13 @@ const runBrowser = async code => {
     if (!open.some(page => page.targetId === shimState.active)) throw new Error('ACTIVE_TAB_LOST: active target is not a page (' + shimState.active + ')');
     const opened = open.filter(page => !before.has(page.targetId) && page.openerId && shimState.workedIn.has(page.openerId));
     const notice = opened.length ? 'New tabs opened by the page: ' + JSON.stringify(opened.map(({ targetId, url, title }) => ({ targetId, url, title }))) : undefined;
-    return { status: 'completed', result, ...(notice ? { notice } : {}) };
+    return { status: 'completed', result: transformBrowserResult ? transformBrowserResult(result) : result, ...(notice ? { notice } : {}) };
   } catch (error) {
     return { status: 'error', error: String(error?.message ?? error) };
   }
 };
 
-const tools = Object.fromEntries(createBrowserTools({ runBrowser }).map(tool => [tool.name, tool]));
+const tools = Object.fromEntries(createBrowserTools({ runBrowser, files }).map(tool => [tool.name, tool]));
 const checks = [];
 const check = (name, ok, detail = '') => { checks.push({ name, ok: Boolean(ok), detail }); console.log((ok ? '  ok   ' : '  FAIL ') + name + (detail ? '  — ' + detail : '')); };
 const shots = (label, output) => { if (output?.screenshot?.data) fs.writeFileSync(path.join(out, label + '.jpg'), Buffer.from(output.screenshot.data, 'base64')); };
@@ -240,6 +274,25 @@ try {
   const picked = card ? await act({ type: 'click', ref: card.ref }) : null;
   check('clicking it is verified', picked?.status === 'ok' && (await snapshot('tmp')).snapshot.text.includes('Plan vald: Pro'));
 
+  // Files: download with the page's session into the Linux computer, then upload it into a file input
+  snap = (await snapshot('tmp')).snapshot;
+  const report = node(snap, item => item.name === 'Ladda ned rapporten');
+  const downloaded = report ? await tools.browser_download.execute({ ref: report.ref }) : null;
+  const csv = fs.readFileSync(path.join(fixtures, 'data.csv'));
+  check('a linked file downloads into /root/downloads with the right bytes', downloaded?.status === 'ok' && downloaded.path === '/root/downloads/data.csv' &&
+    downloaded.sha256 === createHash('sha256').update(csv).digest('hex'), downloaded && JSON.stringify({ status: downloaded.status, reason: downloaded.reason, path: downloaded.path, size: downloaded.size }));
+  const attach = node(snap, item => item.role === 'textbox' && /Bifoga fil/.test(item.name)) ?? node(snap, item => /Bifoga fil/.test(item.name));
+  const uploadGate = attach ? await authorizeBrowserUpload({ args: { ref: attach.ref, path: '/root/downloads/data.csv' }, runBrowser, permits: permitsDenied, projectId: 'p', missionId: 'm' }) : null;
+  check('uploading to a site needs owner approval', Boolean(uploadGate?.approvalRequest), uploadGate && JSON.stringify(uploadGate.decision));
+  const uploaded = attach ? await tools.browser_upload.execute({ ref: attach.ref, path: '/root/downloads/data.csv' }) : null;
+  check('the file reaches the page through the file input', uploaded?.status === 'ok' && (await snapshot('tmp')).snapshot.text.includes('Bifogad: data.csv (502 rader)'), uploaded && uploaded.status + ' ' + uploaded.reason);
+
+  // A large page (scripts and styles first) is still read to its body text
+  await act({ type: 'navigate', url: mainOrigin + '/big.html' });
+  const big = await tools.browser_read.execute({});
+  check('browser_read returns the body of a large page', big.status === 'ok' && /Order 1042 levererad till Malmö/.test(big.text), big.status + ' ' + String(big.text).slice(0, 60));
+  await act({ type: 'navigate', url: mainOrigin + '/index.html' });
+
   // New tab from target=_blank: notice, list, switch, read
   snap = (await snapshot('tmp')).snapshot;
   const link = node(snap, item => item.name === 'Öppna andra sidan');
@@ -261,6 +314,7 @@ try {
   main.close(); cross.close();
   try { fs.rmSync(path.join(out, 'tmp.jpg')); } catch {}
   try { fs.rmSync(profile, { recursive: true, force: true }); } catch {}
+  try { fs.rmSync(filesRoot, { recursive: true, force: true }); } catch {}
 }
 const failed = checks.filter(item => !item.ok);
 fs.writeFileSync(path.join(out, 'summary' + (siteIsolation ? '' : '-no-site-isolation') + '.json'), JSON.stringify({ siteIsolation, passed: checks.length - failed.length, total: checks.length, checks }, null, 2));

@@ -7,7 +7,10 @@ const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 test('NyaNinja execution agent binds one project identity to Browser Run and Linux container', async () => {
   const source = await read('../src/runner/nyaninja-execution-agent.mjs');
   assert.match(source, /class NyaNinjaExecutionAgent extends Agent/);
-  assert.match(source, /browserRun\(this\.env\.BROWSER, \{ keepAliveMs: BROWSER_KEEP_ALIVE_MS \}\)/);
+  assert.match(source, /browserRun\(this\.env\.BROWSER, \{ keepAliveMs: BROWSER_KEEP_ALIVE_MS, \.\.\.this\.previewHostOptions\(\) \}\)/);
+  // preview.internal is configured only when the Worker exports the router, so a missing export cannot break the browser.
+  assert.match(source, /if \(typeof router !== "function" \|\| !this\.ctx\?\.container \|\| this\.env\?\.NYANINJA_PREVIEW_HOST === "off"\) return \{\};/);
+  assert.match(await read('../src/runner/worker.mjs'), /export \{ InternalHostRouter \} from 'agents\/browser';/);
   assert.match(source, /browserTool\(/);
   assert.match(source, /this\.lifecycle\.use\(this\.browser\)/);
   assert.match(source, /enableInternet: true/);
@@ -41,7 +44,8 @@ test('Cloudflare Worker declares Browser Run, Worker Loader and project-scoped c
 test('chat wires Linux, browser and user-only handoff tools without exposing Live View URLs to the model', async () => {
   const source = await read('../src/runner/worker-api.mjs');
   assert.match(source, /name: 'terminal_exec'/);
-  assert.match(source, /createBrowserTools\(\{ runBrowser, emit, onDocument: rememberPage \}\)/);
+  assert.match(source, /createBrowserTools\(\{ runBrowser, emit, onDocument: rememberPage, files: containerFiles \}\)/);
+  assert.match(source, /name: 'terminal_job'/);
   assert.doesNotMatch(source, /name: 'browser_execute'|sovereign_chess/);
   assert.match(source, /name: 'browser_handoff'/);
   assert.match(source, /type: 'browser\.handoff'/);
@@ -105,7 +109,8 @@ test('powerful execution sessions are scoped by a client-held project capability
 test('terminal execution uses serializable RPC payloads and syncs files before reporting success', async () => {
   const api = await read('../src/runner/worker-api.mjs');
   assert.match(api, /execute: async \(input\)/);
-  assert.match(api, /executeTerminal\(input, snapshot, binaryAssets\)/);
+  // The chat terminal is a persistent session; build commands keep running fresh.
+  assert.match(api, /executeTerminal\(\{ \.\.\.input, session: true \}, snapshot, binaryAssets\)/);
   assert.doesNotMatch(api, /executionAgent\.executeTerminal\([^)]*signal/);
   assert.doesNotMatch(api, /executionAgent\.executeBrowser\([^)]*signal/);
   assert.match(api, /workspace\.sync_completed/);

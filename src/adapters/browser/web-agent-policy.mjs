@@ -216,6 +216,8 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
 /** Same acceptance rule as the browser SDK and the chat UI: only these images ever reach chat. */
 export function deliverableScreenshot(value) {
   if (!value || typeof value !== 'object') return null;
+  // The payload envelope's placeholder image is transport, not evidence.
+  if (value.nyaninja?.carrier === true) return null;
   const mediaType = value.mediaType;
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(mediaType) || typeof value.data !== 'string' ||
       !value.data || value.data.length > 1_000_000 || !BASE64.test(value.data)) return null;

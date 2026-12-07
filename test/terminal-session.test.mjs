@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import net from 'node:net';
+import {
+  CONTAINER_FILE_SCRIPT, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER, TERMINAL_SESSION_WRAPPER,
+  readHeadTail, terminalText, validateJobInput
+} from '../src/runner/terminal-session.mjs';
+
+const hasPython = spawnSync('python3', ['--version']).status === 0;
+const sandbox = () => {
+  const root = mkdtempSync(path.join(tmpdir(), 'nyaninja-terminal-'));
+  mkdirSync(path.join(root, 'workspace', 'app'), { recursive: true });
+  return { root, env: { ...process.env, NYANINJA_STATE: path.join(root, 'state'), NYANINJA_WORKSPACE: path.join(root, 'workspace') } };
+};
+const run = (env, cwd, command, explicitCwd = '') => {
+  const out = spawnSync('bash', ['-c', TERMINAL_SESSION_WRAPPER, 'nyaninja', command, explicitCwd], { cwd, env, encoding: 'utf8' });
+  return { stdout: out.stdout.trim(), status: out.status };
+};
+const python = (env, script, input) => JSON.parse(spawnSync('python3', ['-c', script], { env, input: JSON.stringify(input), encoding: 'utf8' }).stdout);
+const streamOf = chunks => new ReadableStream({ start(controller) { for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk)); controller.close(); } });
+
+test('output keeps the beginning and the real end of a long run and never cancels the stream', async () => {
+  let cancelled = false;
+  const lines = Array.from({ length: 5000 }, (_, i) => 'line ' + i + '\n');
+  const stream = new ReadableStream({
+    start(controller) { for (const line of lines) controller.enqueue(new TextEncoder().encode(line)); controller.enqueue(new TextEncoder().encode('FINAL: 3 failed, 97 passed\n')); controller.close(); },
+    cancel() { cancelled = true; }
+  });
+  const captured = await readHeadTail(stream, 4000, 8000);
+  assert.equal(cancelled, false);
+  assert.equal(captured.truncated, true);
+  const text = terminalText(captured);
+  assert.ok(text.length <= 10_200);
+  assert.match(text, /^line 0\n/);
+  assert.match(text, /bytes of output omitted; the end of the output follows/);
+  assert.match(text, /FINAL: 3 failed, 97 passed\n$/);
+  const small = await readHeadTail(streamOf(['hello ', 'world']), 4000, 8000);
+  assert.equal(terminalText(small), 'hello world');
+});
+
+test('the terminal session keeps cwd and exported variables between commands; explicit cwd wins', { skip: process.platform === 'win32' }, () => {
+  const { root, env } = sandbox();
+  try {
+    const workspace = path.join(root, 'workspace');
+    assert.equal(run(env, workspace, 'cd app && export GREETING=hej && echo started').stdout, 'started');
+    assert.equal(run(env, workspace, 'pwd; echo $GREETING').stdout, path.join(workspace, 'app') + '\nhej');
+    assert.equal(run(env, workspace, 'pwd', workspace).stdout, workspace, 'an explicit cwd overrides the remembered one');
+    assert.equal(run(env, workspace, 'export PATH="/opt/tool/bin:$PATH"; exit 3').status, 3, 'the exit status survives the session save');
+    assert.match(run(env, workspace, 'echo $PATH').stdout, /^\/opt\/tool\/bin:/);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test('background jobs run detached, are waited on by text or port, report state and stop as a group', { skip: !hasPython }, async () => {
+  const { root, env } = sandbox();
+  const port = await new Promise(resolve => { const server = net.createServer().listen(0, '0.0.0.0', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
+  try {
+    const job = (input) => python(env, TERMINAL_JOB_SCRIPT, { wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 2, ...input });
+    run(env, path.join(root, 'workspace'), 'export JOB_GREETING=hallå');
+    const started = job({ op: 'start', id: 'ja1b2c3d4', command: 'echo "$JOB_GREETING"; sleep 0.3; echo ready-now; sleep 30', waitFor: 'ready-now', waitSeconds: 10 });
+    assert.equal(started.job.state, 'running');
+    assert.equal(started.matched, true);
+    assert.match(started.log.text, /hallå\nready-now/, 'jobs start from the session environment');
+    const server = job({ op: 'start', id: 'jffff0000', port, waitSeconds: 15,
+      command: 'python3 -c "import http.server,socketserver; socketserver.TCPServer((\'0.0.0.0\', ' + port + '), http.server.SimpleHTTPRequestHandler).serve_forever()"' });
+    assert.equal(server.job.listening, true, JSON.stringify(server));
+    assert.equal(server.job.loopbackOnly, false);
+    const response = await fetch('http://127.0.0.1:' + port + '/');
+    assert.equal(response.status, 200);
+    assert.equal(job({ op: 'start', id: 'j00000001', command: 'sleep 5' }).error, 'TOO_MANY_RUNNING_JOBS');
+    const finished = job({ op: 'start', id: 'j00000002', command: 'true' });
+    assert.equal(finished.error, 'TOO_MANY_RUNNING_JOBS');
+    const stopped = job({ op: 'stop', id: 'ja1b2c3d4' });
+    assert.equal(stopped.job.state, 'stopped');
+    const quick = job({ op: 'start', id: 'j00000003', command: 'echo done; exit 4', waitSeconds: 2 });
+    const waited = job({ op: 'wait', id: 'j00000003', waitSeconds: 5 });
+    assert.equal(waited.job.state, 'exited');
+    assert.equal(waited.job.exitCode, 4);
+    assert.ok(quick.job);
+    const listed = job({ op: 'list' });
+    assert.ok(listed.jobs.length >= 3);
+    assert.equal(job({ op: 'logs', id: 'jdeadbeef' }).error, 'JOB_NOT_FOUND');
+    job({ op: 'stop', id: 'jffff0000' });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    await assert.rejects(fetch('http://127.0.0.1:' + port + '/'), 'stopping the job stops the whole process group');
+  } finally {
+    spawnSync('bash', ['-c', 'pkill -f "sleep 30" || true; pkill -f "SimpleHTTPRequestHandler" || true']);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('container file moves write only to downloads or /tmp and read bounded files', { skip: !hasPython }, () => {
+  const dir = mkdtempSync(path.join('/tmp', 'nyaninja-files-'));
+  try {
+    const target = path.join(dir, 'report.csv');
+    const written = python(process.env, CONTAINER_FILE_SCRIPT, { op: 'write', path: target, contentBase64: Buffer.from('a,b\n1,2\n').toString('base64') });
+    assert.equal(written.size, 8);
+    assert.equal(readFileSync(target, 'utf8'), 'a,b\n1,2\n');
+    assert.equal(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'write', path: '/workspace/x.bin', contentBase64: 'AA==' }).error, 'CONTAINER_PATH_NOT_ALLOWED');
+    assert.equal(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'write', path: '/etc/passwd', contentBase64: 'AA==' }).error, 'CONTAINER_PATH_NOT_ALLOWED');
+    assert.equal(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'read', path: target, maxBytes: 4 }).error, 'CONTAINER_FILE_TOO_LARGE');
+    assert.equal(Buffer.from(python(process.env, CONTAINER_FILE_SCRIPT, { op: 'read', path: target, maxBytes: 100 }).contentBase64, 'base64').toString(), 'a,b\n1,2\n');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('job requests are typed: ids, ports, waits and patterns are bounded', () => {
+  assert.deepEqual(validateJobInput({ op: 'start', id: 'ja1b2c3d4', command: 'npm run dev -- --host 0.0.0.0', port: 5173, name: 'vite' }),
+    { op: 'start', port: 5173, id: 'ja1b2c3d4', command: 'npm run dev -- --host 0.0.0.0', name: 'vite' });
+  assert.deepEqual(validateJobInput({ op: 'list' }), { op: 'list' });
+  assert.deepEqual(validateJobInput({ op: 'preview', port: 3000 }), { op: 'preview', port: 3000 });
+  for (const bad of [{ op: 'start', id: 'x', command: 'ls' }, { op: 'start', id: 'ja1b2c3d4', command: '' }, { op: 'start', id: 'ja1b2c3d4', command: 'ls', port: 22 },
+    { op: 'wait', id: 'ja1b2c3d4', waitSeconds: 999 }, { op: 'start', id: 'ja1b2c3d4', command: 'ls', cwd: '/etc' }, { op: 'kill', id: 'ja1b2c3d4' }, { op: 'preview' }]) {
+    assert.throws(() => validateJobInput(bad), undefined, JSON.stringify(bad));
+  }
+});

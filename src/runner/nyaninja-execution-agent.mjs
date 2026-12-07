@@ -5,6 +5,11 @@ import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
 import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
+import { MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
+import {
+  CONTAINER_FILE_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
+  TERMINAL_SESSION_WRAPPER, readHeadTail, terminalText, validateJobInput
+} from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 
 const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
@@ -31,6 +36,7 @@ const MAX_WORKSPACE_FILE_BYTES = 256 * 1024;
 const MAX_BINARY_ASSET_IMPORT_BYTES = 8 * 1024 * 1024;
 const MAX_BINARY_ASSET_IMPORT_FILES = 100;
 const BINARY_ASSET_SYNC_PATHS_KEY = "nyaninja:terminal:binary-asset-paths:v1";
+const PREVIEW_PORT_KEY = "nyaninja:terminal:preview-port:v1";
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 
@@ -169,7 +175,7 @@ const CAPTURE_BUILD_ARTIFACTS_SCRIPT = [
   "print(json.dumps({'complete': complete, 'files': files}, separators=(',', ':')))"
 ].join("\n");
 
-function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = DEFAULT_TERMINAL_TIMEOUT_SECONDS } = {}) {
+function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = DEFAULT_TERMINAL_TIMEOUT_SECONDS, session = false } = {}) {
   if (typeof command !== "string" || !command.trim() || command.length > 20_000) {
     throw new Error("TERMINAL_COMMAND_INVALID");
   }
@@ -180,7 +186,7 @@ function validateTerminalInput({ command, cwd = "/workspace", timeoutSeconds = D
   if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > MAX_TERMINAL_TIMEOUT_SECONDS) {
     throw new Error("TERMINAL_TIMEOUT_INVALID");
   }
-  return { command, cwd, timeoutSeconds };
+  return { command, cwd, timeoutSeconds, session: session === true };
 }
 
 function safeWorkspacePath(value) {
@@ -195,28 +201,6 @@ function byteStream(value) {
   return new ReadableStream({
     start(controller) { controller.enqueue(bytes); controller.close(); }
   });
-}
-
-async function readLimited(stream, maxBytes) {
-  if (!stream) return { text: "", truncated: false };
-  const reader = stream.getReader();
-  const chunks = [];
-  let total = 0, truncated = false;
-  try {
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      const remaining = maxBytes - total;
-      if (remaining <= 0) { truncated = true; await reader.cancel(); break; }
-      const chunk = value.byteLength > remaining ? value.subarray(0, remaining) : value;
-      chunks.push(chunk); total += chunk.byteLength;
-      if (chunk.byteLength < value.byteLength) { truncated = true; await reader.cancel(); break; }
-    }
-  } finally { try { reader.releaseLock(); } catch {} }
-  const bytes = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
-  return { text: decoder.decode(bytes), truncated };
 }
 
 async function runPython(container, script, input) {
@@ -238,8 +222,58 @@ async function runPython(container, script, input) {
 export class NyaNinjaExecutionAgent extends Agent {
   terminalQueue = Promise.resolve();
   browser = new Browser({
-    provider: browserRun(this.env.BROWSER, { keepAliveMs: BROWSER_KEEP_ALIVE_MS })
+    provider: browserRun(this.env.BROWSER, { keepAliveMs: BROWSER_KEEP_ALIVE_MS, ...this.previewHostOptions() })
   });
+
+  /**
+   * http://preview.internal/ in the browser reaches the dev server the agent started in this container
+   * (terminal_job with a port). Configured only when the Worker exports InternalHostRouter; otherwise the
+   * browser runs exactly as before.
+   */
+  previewHostOptions() {
+    const router = this.ctx?.exports?.InternalHostRouter;
+    // NYANINJA_PREVIEW_HOST=off is the switch to run the browser without internal hostnames.
+    if (typeof router !== "function" || !this.ctx?.container || this.env?.NYANINJA_PREVIEW_HOST === "off") return {};
+    return {
+      internalHosts: {
+        router,
+        hosts: {
+          "preview.internal": {
+            description: "The dev server NyaNinja started in its Linux computer (terminal_job with a port).",
+            fetch: request => this.fetchPreview(request)
+          }
+        }
+      }
+    };
+  }
+
+  async fetchPreview(request) {
+    const port = await this.ctx.storage.get(PREVIEW_PORT_KEY);
+    const container = this.ctx.container;
+    const text = (status, body) => new Response(body, { status, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
+    if (!Number.isInteger(port)) return text(503, "No preview server is registered. Start one with terminal_job (action start, background, with its port).");
+    if (!container?.running) return text(503, "The Linux computer is not running, so the preview server on port " + port + " is gone. Start it again.");
+    const url = new URL(request.url);
+    // localhost as the Host keeps dev servers with host checks (Vite allowedHosts) answering.
+    const forwarded = new Request("http://localhost:" + port + url.pathname + url.search, request);
+    try { return await container.getTcpPort(port).fetch(forwarded); }
+    catch { return text(502, "Nothing answered on port " + port + ". The server may have stopped, or it listens on 127.0.0.1 only: bind it to 0.0.0.0."); }
+  }
+
+  async probePreview(port, waitMs = 0) {
+    const container = this.ctx.container;
+    const deadline = Date.now() + Math.max(0, waitMs);
+    let error = null;
+    while (true) {
+      try {
+        const response = await container.getTcpPort(port).fetch("http://localhost:" + port + "/", { signal: AbortSignal.timeout(3000) });
+        await response.body?.cancel();
+        return { reachable: true, status: response.status };
+      } catch (caught) { error = String(caught?.message ?? caught).slice(0, 160); }
+      if (Date.now() >= deadline) return { reachable: false, error };
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
 
   constructor(ctx, env) {
     super(ctx, env);
@@ -379,18 +413,30 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 
   async executeTerminalSerial(input = {}, workspaceSnapshot = null, binaryAssets = []) {
-    const { command, cwd, timeoutSeconds } = validateTerminalInput(input);
+    const { command, cwd, timeoutSeconds, session } = validateTerminalInput(input);
     const container = await this.ensureContainer();
     const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+    // The chat terminal is a persistent session (cwd + exported env carry over); fixed build commands run fresh.
+    const explicitCwd = typeof input.cwd === "string" ? cwd : "";
     const process = await container.exec([
       "timeout", "--signal=TERM", "--kill-after=5", String(timeoutSeconds),
-      "bash", "-lc", command
+      ...(session ? ["bash", "-lc", TERMINAL_SESSION_WRAPPER, "nyaninja", command, explicitCwd] : ["bash", "-lc", command])
     ], { cwd });
-    const [stdout, stderr, exitCode] = await Promise.all([
-      readLimited(process.stdout, MAX_TERMINAL_OUTPUT_BYTES),
-      readLimited(process.stderr, MAX_TERMINAL_OUTPUT_BYTES),
+    const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
+      readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+      readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
       process.exitCode
     ]);
+    const stdout = { text: terminalText(stdoutCaptured), truncated: stdoutCaptured.truncated };
+    const stderr = { text: terminalText(stderrCaptured), truncated: stderrCaptured.truncated };
+    let sessionCwd = null;
+    if (session) {
+      try {
+        const probe = await container.exec(["bash", "-c", 'cat "${NYANINJA_STATE:-/root/.nyaninja}/session/cwd"'], { cwd: "/workspace" });
+        const out = await probe.output();
+        if (out.exitCode === 0) sessionCwd = decoder.decode(out.stdout).trim().slice(0, 240) || null;
+      } catch {}
+    }
     let workspaceFiles = [], workspaceExportComplete = false, workspaceExportError = null, workspaceRejectedPaths = [];
     try {
       const collected = await this.collectWorkspace(container, Array.isArray(binaryAssets) ? binaryAssets.map(asset => asset.path) : []);
@@ -422,12 +468,64 @@ export class NyaNinjaExecutionAgent extends Agent {
       workspaceExportError,
       workspacePersistence,
       snapshotSize,
-      stdout: stdout.text.slice(-MAX_TERMINAL_OUTPUT_CHARS),
-      stderr: stderr.text.slice(-MAX_TERMINAL_OUTPUT_CHARS),
-      outputTruncated: stdout.truncated || stderr.truncated
+      stdout: stdout.text,
+      stderr: stderr.text,
+      outputTruncated: stdout.truncated || stderr.truncated,
+      ...(timeoutSeconds && exitCode === 124 ? { timedOut: true } : {}),
+      ...(session ? { session: { cwd: sessionCwd } } : {})
     };
   }
 
+
+  /** Background jobs: start/stop go through the terminal queue (they touch the workspace); reads do not wait for it. */
+  manageJob(input = {}, workspaceSnapshot = null, binaryAssets = []) {
+    const request = validateJobInput(input);
+    if (request.op !== "start" && request.op !== "stop") return this.manageJobSerial(request, null, []);
+    const execution = this.terminalQueue.then(() => this.manageJobSerial(request, workspaceSnapshot, binaryAssets));
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
+  }
+
+  async manageJobSerial(request, workspaceSnapshot = null, binaryAssets = []) {
+    const container = await this.ensureContainer();
+    const workspaceImport = request.op === "start" ? await this.importWorkspace(container, workspaceSnapshot, binaryAssets) : null;
+    const payload = { ...request, op: request.op === "preview" ? "port" : request.op, wrapper: TERMINAL_JOB_WRAPPER, maxRunning: MAX_RUNNING_JOBS,
+      // A server start waits for its port to listen (up to 20 s) unless told otherwise.
+      ...(request.op === "start" && request.waitSeconds === undefined ? { waitSeconds: request.port ? 20 : 3 } : {}) };
+    const result = JSON.parse(await runPython(container, TERMINAL_JOB_SCRIPT, payload));
+    if (result.error) return { status: "failed", reason: result.error, ...(workspaceImport ? { workspaceImport } : {}) };
+    const port = request.port ?? result.job?.port ?? null;
+    let preview = null;
+    if (port && (request.op === "start" || request.op === "preview" || request.op === "wait" || request.op === "status")) {
+      const listening = result.job ? result.job.listening === true : result.listening === true;
+      const loopbackOnly = result.job ? result.job.loopbackOnly === true : result.loopbackOnly === true;
+      if (request.op !== "status" || listening) await this.ctx.storage.put(PREVIEW_PORT_KEY, port);
+      const probe = listening && !loopbackOnly ? await this.probePreview(port, 4000) : { reachable: false };
+      preview = { port, url: "http://preview.internal/", listening, loopbackOnly, reachable: probe.reachable === true, ...(probe.status ? { httpStatus: probe.status } : {}),
+        ...(loopbackOnly ? { hint: "The server listens on 127.0.0.1 only; restart it bound to 0.0.0.0 (e.g. --host 0.0.0.0)." } : {}) };
+    }
+    return { status: "ok", ...result, ...(preview ? { preview } : {}), ...(workspaceImport ? { workspaceImport } : {}) };
+  }
+
+  /** Write bounded bytes into the container (downloads, /tmp); never into the text workspace. */
+  async writeContainerFile({ path, contentBase64, append = false } = {}) {
+    const decoded = decodeCanonicalBase64(String(contentBase64 ?? ""), MAX_DOWNLOAD_BYTES);
+    if (!decoded.ok || typeof path !== "string" || !/^\/(root\/downloads|tmp)\/[^\0]{1,300}$/.test(path) || path.split("/").includes("..")) throw new Error("CONTAINER_FILE_INPUT_INVALID");
+    const container = await this.ensureContainer();
+    const result = JSON.parse(await runPython(container, CONTAINER_FILE_SCRIPT, { op: "write", path, contentBase64, append: append === true }));
+    if (result.error) throw new Error(result.error);
+    if (result.size > MAX_DOWNLOAD_BYTES) throw new Error("CONTAINER_FILE_TOO_LARGE");
+    return result;
+  }
+
+  /** Read one bounded file from the container (for a browser upload). */
+  async readContainerFile({ path, maxBytes = MAX_UPLOAD_BYTES } = {}) {
+    if (typeof path !== "string" || !/^\/(root\/downloads|workspace|tmp)\/[^\0]{1,300}$/.test(path) || path.split("/").includes("..")) throw new Error("CONTAINER_FILE_INPUT_INVALID");
+    const container = await this.ensureContainer();
+    const result = JSON.parse(await runPython(container, CONTAINER_FILE_SCRIPT, { op: "read", path, maxBytes: Math.min(MAX_UPLOAD_BYTES, maxBytes) }));
+    if (result.error) throw new Error(result.error);
+    return result;
+  }
 
   captureBuildArtifacts(input = {}) {
     const execution = this.terminalQueue.then(() => this.captureBuildArtifactsSerial(input));
@@ -645,7 +743,7 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 
   async executeBrowser({ code } = {}) {
-    if (typeof code !== "string" || !code.trim() || code.length > 24_000) {
+    if (typeof code !== "string" || !code.trim() || code.length > MAX_BROWSER_PROGRAM_CHARS) {
       return { status: "error", error: "BROWSER_CODE_INVALID" };
     }
     try {

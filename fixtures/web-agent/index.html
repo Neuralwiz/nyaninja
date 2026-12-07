@@ -54,6 +54,11 @@
 
   <section><h2>Klickbart kort</h2><div class="card" id="card">Välj plan Pro</div> <span id="card-out"></span></section>
 
+  <section><h2>Filer</h2>
+    <a href="data.csv" id="report">Ladda ned rapporten</a>
+    <label>Bifoga fil <input type="file" id="attach"></label> <span id="attached"></span>
+  </section>
+
   <section><h2>Flikar</h2><a href="second.html" target="_blank" id="newtab">Öppna andra sidan</a></section>
 
   <iframe id="consent-frame" title="Cookie-samtycke" src="__CROSS__/consent.html"></iframe>
@@ -99,6 +104,11 @@
   for (let i = 1; i <= 60; i++) { const d = document.createElement('div'); d.style.setProperty('--i', i); d.textContent = 'Rad ' + i; list.appendChild(d); }
   // A framework-style clickable card: no semantics, just a listener and a pointer cursor.
   document.getElementById('card').addEventListener('click', () => { document.getElementById('card-out').textContent = 'Plan vald: Pro'; });
+  document.getElementById('attach').addEventListener('change', event => {
+    const file = event.target.files[0];
+    if (!file) return;
+    file.text().then(text => { document.getElementById('attached').textContent = 'Bifogad: ' + file.name + ' (' + text.split('\n').length + ' rader)'; });
+  });
   addEventListener('message', event => {
     if (event.data === 'consent:accepted') { document.getElementById('consent').textContent = 'Samtycke: ja'; }
   });
