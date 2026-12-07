@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { realpath } from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { createRuntimeTriggeredCaptureBuffer } from '../src/reality/runtime-capture.mjs';
 import { appendRuntimeCaptureEvidence } from '../src/reality/runtime-capture-ledger.mjs';
@@ -273,8 +274,29 @@ async function main() {
   const runId = 'browser-game-' + randomUUID();
   const html = await readFile(resolve(TARGET, 'index.html'), 'utf8');
   const vulnerableSource = await readFile(resolve(TARGET, 'game.js'), 'utf8');
-  if (vulnerableSource.split(FIX_FIND).length !== 2) throw new Error('BROWSER_GAME_FIX_ANCHOR_NOT_UNIQUE');
-  const fixedSource = vulnerableSource.replace(FIX_FIND, FIX_REPLACE);
+  const candidateInput = process.env.NYANINJA_BROWSER_GAME_CANDIDATE_FILE ?? null;
+  let fixedSource;
+  let candidateOrigin = 'deterministic-fixture-adapter';
+  let candidateInputSha256 = null;
+  if (candidateInput) {
+    const candidatePath = await realpath(resolve(ROOT, candidateInput));
+    const candidateRelativePath = relative(ROOT, candidatePath);
+    if (!candidateRelativePath || candidateRelativePath === '..' || candidateRelativePath.startsWith('../') || candidateRelativePath.startsWith('..\\')) {
+      throw new Error('BROWSER_GAME_CANDIDATE_PATH_OUTSIDE_REPOSITORY');
+    }
+    const candidateBytes = await readFile(candidatePath);
+    candidateInputSha256 = sha(candidateBytes);
+    const expectedCandidateSha256 = process.env.NYANINJA_BROWSER_GAME_CANDIDATE_SHA256;
+    if (expectedCandidateSha256 && candidateInputSha256 !== expectedCandidateSha256) {
+      throw new Error('BROWSER_GAME_CANDIDATE_INPUT_DIGEST_MISMATCH');
+    }
+    fixedSource = candidateBytes.toString('utf8');
+    candidateOrigin = 'external-candidate-file';
+  } else {
+    if (vulnerableSource.split(FIX_FIND).length !== 2) throw new Error('BROWSER_GAME_FIX_ANCHOR_NOT_UNIQUE');
+    fixedSource = vulnerableSource.replace(FIX_FIND, FIX_REPLACE);
+  }
+  if (!fixedSource.trim() || fixedSource.includes(String.fromCharCode(0))) throw new Error('BROWSER_GAME_CANDIDATE_SOURCE_INVALID');
   const sourceDigest = sha(vulnerableSource);
   const fixedSourceDigest = sha(fixedSource);
   const artifactHash = source => sha(Buffer.concat([
@@ -535,12 +557,14 @@ async function main() {
       exploitCapsuleSha256: exploitCapsule.capsuleSha256,
       baseline: { sourceDigest, artifactSha256: vulnerableArtifactSha256 },
       candidate: { sourceDigest: fixedSourceDigest, artifactSha256: fixedArtifactSha256 },
-      patch: [{
+      candidateOrigin,
+      candidateInputSha256,
+      patch: candidateOrigin === 'deterministic-fixture-adapter' ? [{
         path: 'fixtures/browser-game/game.js',
         expectedSha256: sourceDigest,
         find: FIX_FIND,
         replace: FIX_REPLACE
-      }],
+      }] : [],
       independentBrowserReplay: {
         status: 'passed',
         requiredRuns: 2,
@@ -560,7 +584,9 @@ async function main() {
       schema: 'nyaninja/browser-game-proof/v1',
       status: 'passed_pending_human_review',
       runId,
-      modelMode: 'deterministic-fixture-repair-not-live-llm',
+      modelMode: candidateOrigin === 'deterministic-fixture-adapter' ? 'deterministic-fixture-repair-not-live-llm' : 'externally-generated-candidate-independently-browser-verified',
+      candidateOrigin,
+      candidateInputSha256,
       target: 'fixtures/browser-game',
       browser: { name: 'chromium', version: browser.version() },
       red: { status: 'exploit_reproduced', runs: red.length, devices: ['desktop', 'mobile'] },
@@ -576,6 +602,8 @@ async function main() {
     await writeFile(OUTPUT, JSON.stringify(proof, null, 2) + '\n', 'utf8');
     process.stdout.write(JSON.stringify({
       status: proof.status,
+      candidateOrigin,
+      candidateInputSha256,
       runId,
       browser: proof.browser,
       redExploitRuns: red.length,
