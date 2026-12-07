@@ -471,12 +471,15 @@ function evaluateSlotRounds(scenarios, slotSpec) {
   if (trace.some(item => /^slot:[a-z]+:unbound$/.test(item))) return { status: 'not_implemented', reason: 'SLOT_RUNTIME_NOT_BOUND', fields: ['__NYANINJA_SLOT__.bind({ spin, win, balance, idle })', '__NYANINJA_SLOT__.record(round, shown)'] };
   const desktop = sc.slotRounds?.desktop ?? [], phone = sc.slotRounds?.phone ?? [];
   if (!desktop.length && !phone.length) return { status: 'failed', scenario: 'slotplay', reason: 'SLOT_SPIN_DID_NOTHING', observed: { trace: trace.slice(0, 6) } };
+  if (!desktop.length) return { status: 'not_run', scenario: 'slotplay', reason: 'DESKTOP_VIEWPORT_NOT_MEASURED' };
+  if (!phone.length) return { status: 'not_run', scenario: 'slotplay', reason: 'PHONE_VIEWPORT_NOT_MEASURED' };
   let replay;
   try { replay = replaySlotRounds(slotSpec, [...desktop, ...phone]); }
   catch (error) { return { status: 'failed', scenario: 'slotplay', reason: 'SLOT_SPEC_INVALID', observed: { detail: String(error.message).slice(0, 120) } }; }
   if (replay.mismatches.length) return { status: 'failed', scenario: 'slotplay', reason: 'SLOT_ROUNDS_DISAGREE', observed: { checked: replay.checked, mismatches: replay.mismatches.slice(0, 6) } };
-  if (!replay.shownChecked) return { status: 'not_implemented', reason: 'SLOT_SHOWN_WIN_NOT_RECORDED', fields: ['__NYANINJA_SLOT__.record(round, { win: winElement.textContent })'] };
-  if (!phone.length) return { status: 'not_run', scenario: 'slotplay', reason: 'PHONE_VIEWPORT_NOT_MEASURED' };
+  if (replay.checked !== desktop.length + phone.length) return { status: 'failed', scenario: 'slotplay', reason: 'SLOT_ROUND_SAMPLE_INCOMPLETE', observed: { expected: desktop.length + phone.length, checked: replay.checked } };
+  if (replay.shownChecked !== replay.checked) return { status: 'not_implemented', reason: 'SLOT_SHOWN_WIN_NOT_RECORDED', fields: ['__NYANINJA_SLOT__.record(round, { win: winElement.textContent })'], observed: { checked: replay.checked, shownChecked: replay.shownChecked } };
+  if (replay.balanceChecked !== replay.checked) return { status: 'not_implemented', reason: 'SLOT_BALANCE_NOT_RECORDED', fields: ['__NYANINJA_SLOT__.record(round, { balanceBeforeMinor, balanceAfterMinor })'], observed: { checked: replay.checked, balanceChecked: replay.balanceChecked } };
   return { status: 'proven', scenario: 'slotplay', method: 'input', evidence: { signal: '__NYANINJA_SLOT__', rounds: replay.checked, shownChecked: replay.shownChecked, balanceChecked: replay.balanceChecked, desktop: desktop.length, phone: phone.length } };
 }
 
