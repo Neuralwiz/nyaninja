@@ -71,7 +71,7 @@ function compactToolMessage(message,limit) {
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
- missionMemory=false,checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2
+ missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -136,6 +136,39 @@ export async function runAgent({
   }
   baseMessages=[...messages];
   lastStepStart=messages.length;
+ }
+ // Expose the committed Mission DAG as the same Operator's execution path only when
+ // both trusted commit/execute tools and independently verifiable executor bindings exist.
+ // The catalog is descriptive context, never authority: the server compiler and policy
+ // still decide which capabilities, permissions and risk are actually permitted.
+ const missionCommitTool=registry.get('mission_commit_plan');
+ const missionExecuteTool=registry.get('mission_execute_committed');
+ const allowedMissionCapabilities=new Set(Array.isArray(toolCapabilities)?toolCapabilities:[]);
+ const missionToolsReady=missionMemory&&missionCommitTool?.availability===true&&missionExecuteTool?.availability===true&&
+  missionCommitTool.capabilities?.includes('mission.plan.commit')&&missionExecuteTool.capabilities?.includes('mission.execute')&&
+  allowedMissionCapabilities.has('mission.plan.commit')&&allowedMissionCapabilities.has('mission.execute');
+ const missionCatalog=Array.isArray(missionExecutionCatalog)?missionExecutionCatalog.filter(item=>
+  item&&typeof item.capabilityId==='string'&&typeof item.capabilityVersion==='string'&&
+  typeof item.toolName==='string'&&typeof item.verifierToolName==='string'&&
+  item.toolName!==item.verifierToolName&&item.inputSchema&&typeof item.inputSchema==='object'
+ ).slice(0,32):[];
+ if(missionToolsReady&&missionCatalog.length&&typeof missionIdentity?.projectId==='string'&&typeof missionIdentity?.missionId==='string'){
+  const catalogText=missionCatalog.map(item=>({
+   capability:{id:item.capabilityId,version:item.capabilityVersion},
+   executor:{name:item.toolName,version:item.toolVersion??null,risk:item.risk??'write',description:item.description??'',inputSchema:item.inputSchema},
+   independentVerifier:{name:item.verifierToolName,version:item.verifierToolVersion??null}
+  }));
+  const guidance='MISSION DAG EXECUTION CONTEXT (operator supplied; not permission): '+JSON.stringify({
+   projectId:missionIdentity.projectId,missionId:missionIdentity.missionId,verifiedBindings:catalogText
+  })+'. For a substantial task with multiple bounded work units, dependencies, parallelizable reads or a need for durable per-task verification, use this committed Mission path instead of duplicating the same work with direct tools. First use update_plan for the human-readable mission outline. Then call mission_commit_plan with plan {schema:"nyaninja/mission-plan/v1",projectId,missionId,maxParallelism,tasks}. Use the exact projectId and missionId above. Each task must have unique id, precise goal, capability copied exactly from one listed binding, risk no higher than its executor, permissions:[], dependsOn:[task ids], context:{toolArguments:{...arguments matching the listed executor inputSchema...}}, and resultSchema:"nyaninja/mission-task-result/v1". Choose only listed executor/verifier pairs; never invent capability ids, versions, permissions or tool names. Keep the graph small and meaningful; encode true dependencies and allow independent read tasks to run in parallel. mission_commit_plan only commits; after it confirms the plan digest and task count, call mission_execute_committed. Inspect every task state and verifier outcome. A task is complete only when its independent verifier says passed; failed, not_run, unknown, blocked and awaiting_approval remain distinct. If a capability is unavailable or the compiler rejects the plan, do not bypass the boundary: explain the exact blocker and continue with the ordinary authorized Operator loop where safe. Use update_plan to reflect verified outcomes and remaining work. For small, conversational or tightly coupled edits, stay in the normal agent loop and do not create a DAG.';
+  const upsertGuidance=(list)=>{
+   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&message.content.startsWith('MISSION DAG EXECUTION CONTEXT (operator supplied; not permission):'));
+   const message={role:'system',content:guidance};
+   if(index>=0)list[index]=message;
+   else list.splice(Math.max(0,list.length-1),0,message);
+  };
+  upsertGuidance(messages);
+  upsertGuidance(baseMessages);
  }
  const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
  const emit=event=>{try{onEvent?.(event);}catch{}};
