@@ -6,7 +6,7 @@
   X-Frame-Options: DENY
 
 /studio.css
-  Cache-Control: public, max-age=300, stale-while-revalidate=3600
+  Cache-Control: no-cache
 
 /studio.js
-  Cache-Control: public, max-age=300, stale-while-revalidate=3600
+  Cache-Control: no-cache
