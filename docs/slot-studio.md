@@ -219,7 +219,7 @@ Vid dokumentstart är följande observerat i repot:
 - Fullständigt adapterbaserat matematiklaboratorium saknas.
 - Kopplingen från slotbevis till hela RepairAgent-/Change Capsule-/omtestkedjan behöver verifieras och kompletteras.
 - NyaMoments har nyligen lagts till för mätbara big-win- och bonusögonblick. Det är en viktig byggsten, men inte bevis för att hela premiumproduktionsmålet är uppnått.
-- Vid senaste kontroll var CI och Browser game exploit/repair proof för referenscommitten fortfarande `in_progress`; de får inte rapporteras som gröna förrän resultat finns.
+- Den tidigare noteringen om en pågående Browser proof avsåg en äldre kontrollpunkt och ersätts av den aktuella verifieringsbilden i avsnitt 13.
 - Ingen produktionsdeploy ingår i denna plan.
 
 **Första implementationen:** gör slot-playtestens riskklassning sanningsenlig och lägg till regressionstest. Därefter ska den artifact-bundna, isolerade testvägen byggas innan automatiska spins tillåts på godtyckliga URL:er. Samtidigt ska detta dokument och produktionsvägledningen styra slotuppdrag mot ett komplett specialistteam och en mätbar kvalitetsstandard.
@@ -236,3 +236,51 @@ En förmåga är inte färdig för att en modul eller prompt finns. Den är fär
 - Den inte kräver att användaren manuellt samordnar specialister eller kopplar ihop fristående verktyg.
 
 **Slutmålet:** användaren beskriver spelet. NyaNinja leder hela studioarbetet – från idé och matematik till originalgrafik, spelkänsla, bygge, testning och självreparation – och kan visa varför resultatet håller.
+
+## 13. Verifieringsbild och referensresultat – 2026-12-07
+
+Det här avsnittet skiljer mellan vad som finns i repot, vad som har testats lokalt och vad som ännu inte är bevisat. Statusen ska uppdateras när nya körningar faktiskt genomförs.
+
+### NyaNinja-commits och implementation
+
+- `cc63b91`: slotkartläggningen i `docs/slot-intelligence-map.md` och Frank floor-testlobbyn.
+- `0fc2b51`: Browser Run-verktyget `slot_playtest`, med riktiga mus-/touchinteraktioner och rapport med skärmbilder. Enligt aktuell projektstatus är denna version driftsatt i produktion.
+- `3c52faf`: rättelser för alternativa `creditBefore`-loggformat och väntan upp till 10 sekunder innan nästa snurrförsök, för att undvika dubbeltryck på långsamma hjul.
+- Denna dokumentationsrevision och den efterföljande NyaNinja-väglednings-/riskklassningsändringen finns senare i samma `main)-historik.
+
+### Testresultat – vad siffrorna betyder
+
+- 972 tester rapporterades gröna.
+- 5 tester rapporterades fallera på grund av lokal sandlådemiljö som inte kunde köras på utvecklarens dator. De ska inte räknas som godkända; de är miljöblockerade och behöver köras i en fungerande CI/sandboxmiljö.
+- CI rapporterades grönt för de två första slotcommitsen.
+- CI för `3c52faf` var inte färdig när den senaste manuella kontrollen avbröts. Den får därför inte beskrivas som verifierad av CI utan en senare körning.
+- The Grift: lokalt test bekräftade 9 av 13 krav i ursprungligt skick och 13 av 13 efter lokala fixar. Detta är ett avgränsat lokalt resultat, inte ett generellt bevis för alla spel eller produktionsmiljöer.
+
+### Produktionsanvändning och kvarvarande osäkerhet
+
+- `slot_playtest` är implementerat och driftsatt enligt projektstatusen, men har ännu inte körts via Grok i produktionen eftersom xAI-krediterna var slut.
+- Rättelserna i `3c52faf` har inte prövats mot samtliga spel. Körningen stoppades innan bred regression var klar.
+- Fem av elva Frankstudio-spel kördes med den äldre versionen av testet. De observationerna ska betraktas som preliminära tills de körs om med den korrigerade versionen.
+- Ashfall och Aurelion kan ha fått falska avvikelser mellan skärm och plånbok på grund av tidigare dubbeltryck på långsamma hjul. Detta är en sannolik felkälla, inte fastställd rotorsak.
+- Aurelions plus/minus-kontroller rapporterades vara 18 px på mobil, under projektets 44 px-mål.
+- Boo Lantern och Kiln Crow rapporterades sakna rundlogg. Där måste verifieringen skilja mellan saknad instrumentering och fel i själva spelmatematiken.
+
+### Frankstudio-diffar – utanför NyaNinja-repot
+
+Följande ändringar rapporterades finnas endast lokalt i `/workspace/frankstudio-diffs/` och är inte pushade:
+- Avrunda rundloggen till hela ören.
+- Inaktivera/gråa ut snurrknappen och visa meddelande vid otillräckligt saldo.
+- Säkerställ minst 44 px mobilknappar och minst 10 px text.
+
+De här diffarna är inte del av NyaNinja och ska inte automatiskt läggas in eller pushas. Frankstudio är fortsatt referens-/testmaterial och skrivskyddat tills ägaren uttryckligen godkänner ändringar där.
+
+### Nästa verifieringsordning
+
+1. Kör om samtliga elva Frankstudio-spel med samma korrigerade slot-playtest-version och spara artefakt-/källrevision, viewport, seed och ledger för varje spel.
+2. Jämför Ashfall och Aurelion före/efter för att avgöra om wallet-/screen-avvikelserna försvinner när dubbeltrycksproblemet är åtgärdat.
+3. Separera UI-brister (Aurelions 18 px-kontroller) från instrumenteringsluckor (Boo Lantern/Kiln Crow saknar rundlogg).
+4. Kör CI för `3c52faf` eller dess efterföljande samlade main-revision och redovisa de fem sandboxfallen som miljöblockerade tills de körts i rätt miljö.
+5. Kör `slot_playtest` genom den faktiska produktionsagenten när xAI-krediter och testförutsättningar finns; redovisa inte lokal harness som produktionsbevis.
+6. Först därefter fastställ adapterkrav och börja Math & Simulation Lab med Aurelion, The Grift och Ashfall Phoenix som olika arkitekturfamiljer.
+
+**Beslutsgräns:** inga Frankstudio-diffar pushas av NyaNinja-arbetet utan uttryckligt godkännande. Inga produktionsresultat, matematikcertifieringar eller breda kompatibilitetspåståenden får härledas enbart från lokala tester eller skärmbilder.
