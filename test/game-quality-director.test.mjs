@@ -137,3 +137,22 @@ test('Worker exposes the director only in the owned durable project registry and
   assert.match(source, /persistDecision: decision =>/);
   assert.match(source, /MISSION_JOURNAL_UNAVAILABLE/);
 });
+
+
+test('director can prioritize verification when the only objective has not been tested', () => {
+  const result = evaluateGameQualityDecision({
+    contract: { intent: 'A tactics game with a turn-based encounter loop.', objectives: [
+      { id: 'combat.turn-loop', outcome: 'A player action advances the enemy turn.', importance: 1 }
+    ] },
+    observations: [{ objectiveId: 'combat.turn-loop', status: 'not_run', impact: 0.9, confidence: 0, evidence: [
+      { kind: 'playtest_claim', ref: 'playtest:turn-loop', status: 'not_run' }
+    ] }],
+    actions: [{ id: 'verify.turn-loop', objectiveId: 'combat.turn-loop', type: 'verify', tool: 'gameplay_probe_artifact',
+      description: 'Exercise a player turn and observe the enemy response.',
+      rationale: 'No browser evidence exists for the defining turn transition.',
+      expectedGain: 0.9, confidence: 0.9, cost: 0.2, dependenciesReady: true,
+      evidenceRefs: ['playtest:turn-loop'] }]
+  });
+  assert.equal(result.status, 'action_selected');
+  assert.equal(result.selected.id, 'verify.turn-loop');
+});
