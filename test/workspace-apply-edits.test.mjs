@@ -322,3 +322,15 @@ test('missing or ambiguous exact replacements reject the whole batch without wri
   assert.ok(out.errors.some(error => error.code === 'REPLACE_MATCH_NOT_UNIQUE'));
   assert.ok(out.errors.some(error => error.code === 'REPLACE_MATCH_NOT_FOUND'));
 });
+
+
+test('single-file edit receipts invalidate a previously verified build just like atomic batches', () => {
+  const receipt = { kind: 'tool', status: 'ok', name: 'workspace_edit_file', output: {
+    status: 'applied', files: [{ path: 'src/game.js', op: 'replace', new_sha256: 'a'.repeat(64) }]
+  } };
+  assert.deepEqual(workspaceEditsChangedPaths(receipt), [{ path: 'src/game.js', operation: 'write' }]);
+  assert.equal(latestBuildLedger([
+    { kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', mode: 'build' } },
+    receipt
+  ]).changedAfter, true);
+});
