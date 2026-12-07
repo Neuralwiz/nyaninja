@@ -43,9 +43,13 @@ export function memoryJournalStore() {
 }
 /** Append-only SHA-256 chain. Storage must provide atomic append-if-absent. */
 export class RunJournal {
- constructor({runId,store=memoryJournalStore(),now=()=>new Date()}) {
+ constructor({runId,store=memoryJournalStore(),now=()=>new Date(),projectId=null,missionId=null,attemptId=null}) {
   if(!runId) throw new Error('JOURNAL_RUN_ID_REQUIRED');
-  this.runId=runId; this.store=store; this.now=now; this.entries=[]; this.tip='GENESIS'; this.tail=Promise.resolve();
+  for(const [name,value,max] of [['projectId',projectId,120],['missionId',missionId,128],['attemptId',attemptId,160]]) {
+   if(value!==null&&(typeof value!=='string'||!value.trim()||value.length>max)) throw new Error('JOURNAL_'+name.toUpperCase()+'_INVALID');
+  }
+  this.runId=runId; this.projectId=projectId; this.missionId=missionId; this.attemptId=attemptId;
+  this.store=store; this.now=now; this.entries=[]; this.tip='GENESIS'; this.tail=Promise.resolve();
  }
  append(entry) { const pending=this.tail.then(()=>this.#append(entry)); this.tail=pending.catch(()=>{}); return pending; }
  async #append(entry) {
@@ -57,7 +61,9 @@ export class RunJournal {
    if(this.entries.length>=2000) throw new Error('JOURNAL_FULL');
    const seq=this.entries.length+1;
    const body={
-    id:'r'+seq,seq,runId:this.runId,kind:String(entry.kind||'event').slice(0,40),
+    id:'r'+seq,seq,runId:this.runId,
+    ...(this.projectId?{projectId:this.projectId}:{}),...(this.missionId?{missionId:this.missionId}:{}),
+    ...(this.attemptId?{attemptId:this.attemptId}:{}),kind:String(entry.kind||'event').slice(0,40),
     name:String(entry.name||'unknown').slice(0,120),status:String(entry.status||'not_run').slice(0,40),
     input:boundedPayload(entry.input??null),output:boundedPayload(entry.output??null),
     startedAt:entry.startedAt||this.now().toISOString(),finishedAt:entry.finishedAt||this.now().toISOString(),previousHash:this.tip
