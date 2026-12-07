@@ -11,7 +11,7 @@ const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
   'outputTruncated', 'artifactDigest', 'browserStatus', 'path',
-  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision'
+  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId'
 ]);
 
 export const MISSION_STATES = Object.freeze([
@@ -341,7 +341,7 @@ export function reduceMission(current, event) {
         const details = item?.details ?? {};
         if (!isRecord(item) || item.index !== payload.firstActivityIndex + index ||
             typeof item.activityType !== 'string' ||
-            !/^(?:agent|workspace|execution|build|browser|project|gameplay)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
+            !/^(?:agent|workspace|execution|build|browser|project|gameplay|repair)\.[a-z0-9_.-]{1,72}$/.test(item.activityType) ||
             typeof item.label !== 'string' || !item.label.trim() || item.label.length > 220 ||
             /[\u0000-\u001f\u007f]/.test(item.label) ||
             !['working', 'success', 'warning', 'error'].includes(item.tone) ||
@@ -378,6 +378,8 @@ export function reduceMission(current, event) {
                 /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'artifactDigest' && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'transition' && !['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'selectedCandidateId' && !/^[A-Za-z0-9_.:-]{1,120}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'toolName' && !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (['action', 'reviewStatus', 'verification'].includes(key) && !/^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'path' && (value.startsWith('/') || value.includes('\\') ||
@@ -387,7 +389,7 @@ export function reduceMission(current, event) {
           } else if (typeof value === 'number') {
             if (!Number.isSafeInteger(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
           } else if (typeof value === 'boolean') {
-            if (key !== 'visualFrameChanged' && key !== 'memoryBackfillComplete' && key !== 'outputTruncated') fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (!['visualFrameChanged', 'memoryBackfillComplete', 'outputTruncated', 'progressed', 'repeated'].includes(key)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
           } else {
             fail('MISSION_ACTIVITY_DETAIL_INVALID');
           }
