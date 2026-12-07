@@ -1,4 +1,5 @@
 import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+import { canonicalJson } from './journal.mjs';
 
 const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
