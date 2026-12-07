@@ -15,10 +15,11 @@ test('Studio external application script is deferred and parses as valid JavaScr
   assert.doesNotThrow(() => new Script(source, { filename: 'demo/studio/studio.js' }));
 });
 
-test('interrupted text missions recover automatically without a manual resume control', () => {
-  assert.match(studio, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
+test('interrupted missions never resume on page load and require an explicit owner action', () => {
+  assert.doesNotMatch(studio, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
+  assert.match(studio, /textContent="Fortsätt uppdraget"/);
+  assert.match(studio, /resumeButton\.addEventListener\("click",\(\)=>\{resumeButton\.disabled=true;resumeButton\.textContent="Ansluter…";resumeInterruptedChat\(pending,assistant\)\}/);
   assert.match(studio, /attempt<2/);
-  assert.doesNotMatch(studio, /textContent="Återuppta körning"/);
   assert.match(studio, /recoveringMissionRunId/);
 });
 
