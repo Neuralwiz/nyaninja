@@ -255,11 +255,12 @@ export function verifyEvidencePacket(packet) {
 
 /** Append the packet's digest graph to the same authoritative Evidence Ledger. */
 export async function appendEvidencePacket({
-  ledger, runId, projectId, environmentDigest = null, packet
+  ledger, runId, projectId, missionId = null, environmentDigest = null, packet
 } = {}) {
   if (!ledger || typeof ledger.append !== 'function' ||
       typeof runId !== 'string' || !runId.trim() ||
       typeof projectId !== 'string' || !projectId.trim() ||
+      (missionId != null && (typeof missionId !== 'string' || !missionId.trim() || missionId.length > 128)) ||
       (environmentDigest != null && !digestPattern.test(environmentDigest)) ||
       !verifyEvidencePacket(packet)) {
     throw new Error('EVIDENCE_PACKET_LEDGER_INPUT_INVALID');
@@ -276,7 +277,7 @@ export async function appendEvidencePacket({
     );
   }
   return ledger.append({
-    runId, projectId, kind: 'observation', status: 'not_run',
+    runId, projectId, missionId: missionId ?? null, kind: 'observation', status: 'not_run',
     subjectType: 'evidence_packet', subjectId: packet.captureId,
     artifactDigest: packet.packetSha256, environmentDigest, references
   });

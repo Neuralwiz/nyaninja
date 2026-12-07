@@ -140,10 +140,11 @@ test('Evidence Packet appends a verifiable digest graph to the existing Evidence
   const journal = new RunJournal({ runId: 'evidence-packet-run', store: memoryJournalStore() });
   const ledger = createEvidenceLedger({ journal });
   const entry = await appendEvidencePacket({
-    ledger, runId: 'evidence-packet-run', projectId: 'browser-game',
+    ledger, runId: 'evidence-packet-run', projectId: 'browser-game', missionId: 'mission-packet-1',
     packet
   });
   assert.equal(entry.evidence.status, 'not_run');
+  assert.equal(entry.evidence.missionId, 'mission-packet-1');
   assert.equal(entry.evidence.digests.artifact, packet.packetSha256);
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'runtime-frame-png'));
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'engine-xray-snapshot'));
@@ -151,6 +152,7 @@ test('Evidence Packet appends a verifiable digest graph to the existing Evidence
   const verified = await verifyEvidenceJournal(journal);
   assert.equal(verified.integrity, 'verified');
   assert.equal(verified.entriesChecked, 1);
+  await assert.rejects(appendEvidencePacket({ ledger, runId: 'evidence-packet-run', projectId: 'browser-game', missionId: ' ', packet }), /EVIDENCE_PACKET_LEDGER_INPUT_INVALID/);
 });
 
 test('Visual Critic evidence binds VLM context to exact packet, frames, entities and trusted diagnostic levers', () => {

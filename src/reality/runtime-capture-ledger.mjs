@@ -12,11 +12,12 @@ function canonical(value) {
 
 /** Append a verified capture observation to the existing authoritative Evidence Ledger. */
 export async function appendRuntimeCaptureEvidence({
-  ledger, runId, projectId, environmentDigest = null, capture
+  ledger, runId, projectId, missionId = null, environmentDigest = null, capture
 } = {}) {
   if (!ledger || typeof ledger.append !== 'function' ||
       typeof runId !== 'string' || !runId.trim() ||
       typeof projectId !== 'string' || !projectId.trim() ||
+      (missionId != null && (typeof missionId !== 'string' || !missionId.trim() || missionId.length > 128)) ||
       (environmentDigest != null && !validDigest(environmentDigest)) ||
       !verifyRuntimeCapture(capture)) {
     throw new Error('RUNTIME_CAPTURE_LEDGER_INPUT_INVALID');
@@ -48,7 +49,7 @@ export async function appendRuntimeCaptureEvidence({
     });
   }
   return ledger.append({
-    runId, projectId, kind: 'observation', status: 'not_run',
+    runId, projectId, missionId: missionId ?? null, kind: 'observation', status: 'not_run',
     subjectType: 'runtime_capture', subjectId: capture.captureId,
     artifactDigest: capture.evidenceSha256, environmentDigest, references
   });

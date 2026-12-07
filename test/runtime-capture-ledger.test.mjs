@@ -71,10 +71,11 @@ test('runtime capture appends to existing Evidence Ledger with gate, frame, inpu
   const journal = new RunJournal({ runId: 'runtime-capture-run', store: memoryJournalStore() });
   const ledger = createEvidenceLedger({ journal });
   const entry = await appendRuntimeCaptureEvidence({
-    ledger, runId: 'runtime-capture-run', projectId: 'browser-game',
+    ledger, runId: 'runtime-capture-run', projectId: 'browser-game', missionId: 'mission-capture-1',
     environmentDigest: digest('b'), capture
   });
   assert.equal(entry.evidence.status, 'not_run');
+  assert.equal(entry.evidence.missionId, 'mission-capture-1');
   assert.equal(entry.evidence.digests.artifact, capture.evidenceSha256);
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'runtime-state-gate'));
   assert.ok(entry.evidence.references.some(ref => ref.kind === 'runtime-frame-set'));
@@ -85,6 +86,7 @@ test('runtime capture appends to existing Evidence Ledger with gate, frame, inpu
   const verified = await verifyEvidenceJournal(journal);
   assert.equal(verified.integrity, 'verified');
   assert.equal(verified.entriesChecked, 1);
+  await assert.rejects(appendRuntimeCaptureEvidence({ ledger, runId: 'runtime-capture-run', projectId: 'browser-game', missionId: '', capture }), /RUNTIME_CAPTURE_LEDGER_INPUT_INVALID/);
 });
 
 test('runtime capture ledger rejects altered frame bytes and malformed evidence', async () => {

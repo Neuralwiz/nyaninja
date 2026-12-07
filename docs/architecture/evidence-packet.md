@@ -17,7 +17,7 @@ The builder verifies the underlying runtime capture, exact tick/time bindings, P
 
 ## Evidence Ledger
 
-The packet is appended as a second observation in the existing Evidence Ledger. It references the runtime capture, packet digest, PNG frame digests, Engine-Xray snapshot digests and overlay digests. Both capture and packet entries are checked against the journal chain in the browser proof.
+The packet is appended as a second observation in the existing Evidence Ledger. It references the runtime capture, packet digest, PNG frame digests, Engine-Xray snapshot digests and overlay digests. Callers pass the same `missionId` used by the capture and Browser Run; the helper preserves it on the ledger entry so mission reconstruction does not depend on run-ID conventions. Both capture and packet entries are checked against the journal chain in the browser proof.
 
 ## Model boundary
 
