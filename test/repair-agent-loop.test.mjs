@@ -194,6 +194,7 @@ test('math lab and browser observations flow into the shared repair evidence gra
     },
     model: { propose: async args => args }
   }, { maxAttempts: 1 });
+  assert.equal(captured.identity.artifactDigest, digest);
   assert.equal(captured.counts.total, 2);
   assert.equal(captured.counts.failed, 2);
   assert.equal(captured.counts.current, 2);
