@@ -40,6 +40,7 @@ export function createVisualCriticEvidence({ packet } = {}) {
       frameIndex: frame.frameIndex, tick: frame.tick, timestampMs: frame.timestampMs,
       role: frame.role, frameSha256: frame.image.sha256, imageArtifact: frame.image.file,
       engineXray: {
+        trust: 'adapter_declared_requires_runtime_probe',
         snapshotSha256: frame.engineXray.snapshotSha256,
         overlaySha256: frame.engineXray.overlaySha256,
         entityIds: frame.engineXray.entityIds
@@ -63,16 +64,22 @@ export function createVisualCriticEvidence({ packet } = {}) {
 }
 
 /** Validate VLM output and hand hypotheses to the existing deterministic experiment planner. */
-export function validateVisualCriticResponse({ packet, evidence, response, modelId, modelEpoch } = {}) {
+export function validateVisualCriticResponse({ packet, evidence, response, modelId, modelEpoch, engineEpoch } = {}) {
   if (!verifyEvidencePacket(packet) || !evidence ||
       evidence.schema !== VISUAL_CRITIC_EVIDENCE_SCHEMA || evidence.packetSha256 !== packet.packetSha256 ||
       !DIGEST.test(evidence.evidenceSha256 ?? '') ||
       typeof modelId !== 'string' || !modelId.trim() || modelId.length > 160 ||
-      typeof modelEpoch !== 'string' || !modelEpoch.trim() || modelEpoch.length > 160) {
+      typeof modelEpoch !== 'string' || !modelEpoch.trim() || modelEpoch.length > 160 ||
+      typeof engineEpoch !== 'string' || !engineEpoch.trim() || engineEpoch.length > 160) {
     throw new Error('VISUAL_CRITIC_INTAKE_BINDING_INVALID');
   }
   const { evidenceSha256, ...evidenceBody } = evidence;
-  if (sha256(canonical(evidenceBody)) !== evidenceSha256) throw new Error('VISUAL_CRITIC_EVIDENCE_DIGEST_INVALID');
+  const expectedEvidence = createVisualCriticEvidence({ packet });
+  if (sha256(canonical(evidenceBody)) !== evidenceSha256 ||
+      evidenceSha256 !== expectedEvidence.evidenceSha256 ||
+      canonical(evidenceBody) !== canonical(({ evidenceSha256: _digest, ...body }) => body)(expectedEvidence)) {
+    throw new Error('VISUAL_CRITIC_EVIDENCE_DIGEST_INVALID');
+  }
   const value = parseResponse(response);
   if (!exactKeys(value, ['schema', 'packetSha256', 'observations']) ||
       value.schema !== VISUAL_CRITIC_RESPONSE_SCHEMA || value.packetSha256 !== packet.packetSha256 ||
@@ -117,6 +124,7 @@ export function validateVisualCriticResponse({ packet, evidence, response, model
     schema: VISUAL_CRITIC_INTAKE_SCHEMA, status: 'hypotheses_validated', decision: 'not_a_diagnosis',
     packetSha256: packet.packetSha256, evidenceSha256,
     model: { id: modelId.trim(), epoch: modelEpoch.trim() },
+    environment: { engineEpoch: engineEpoch.trim(), engineXrayTrust: 'adapter_declared_requires_runtime_probe' },
     hypotheses, experimentPlan,
     execution: { status: 'planned_not_run', executorDispatch: 'not_requested', promotion: 'not_authorized' }
   };
