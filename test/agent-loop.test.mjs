@@ -758,12 +758,12 @@ test('browser owner handoff freezes active budget while the bounded owner wait i
  const registry=new ToolRegistry().register({
   name:'browser_handoff',description:'Wait for the owner to finish browser login',risk:'read',
   pauseRunBudget:true,timeoutMs:300_000,idempotency:'per_call',
-  execute:async()=>{waitCalls++;clock+=24*60*60*1000;return {status:'released'};}
+  execute:async()=>{waitCalls++;await new Promise(resolve=>setTimeout(resolve,25));clock+=24*60*60*1000;return {status:'released'};}
  });
  const model={complete:async()=>{modelCalls++;if(modelCalls===1){clock+=40;return {kind:'tool_calls',calls:[{id:'login-handoff',name:'browser_handoff',arguments:{}}]};}return {kind:'final',text:'Login completed; continuing in the same mission.'};}};
  const result=await runAgent({
   runId:'browser-handoff-budget',goal:'Continue after browser login',model,registry,
-  authorizeTool:allow,answerPolicy,now:()=>clock,policy:runPolicy({maxRunMs:100}),
+  authorizeTool:allow,answerPolicy,now:()=>clock,policy:runPolicy({maxRunMs:100,toolTimeoutMs:5}),
   onEvent:event=>events.push(event)
  });
  assert.equal(result.status,'completed');

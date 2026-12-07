@@ -528,10 +528,12 @@ export async function runAgent({
    // Persist "started" first. A timeout/crash becomes unknown and is never blindly replayed.
    const remainingToolBudget=remainingRunMs();
    if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
-   const configuredToolTimeout=Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs);
    const pausesRunBudget=tool.pauseRunBudget===true;
-   // Human-facing waits (for example browser login handoff) are bounded by their own
-   // tool timeout, but do not consume the Mission's active execution budget.
+   // A paused human wait uses its own registry-bounded timeout (up to five minutes),
+   // not the much shorter ordinary tool timeout policy.
+   const configuredToolTimeout=pausesRunBudget
+    ?Math.min(tool.timeoutMs??policy.toolTimeoutMs,300_000)
+    :Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs);
    const toolTimeoutMs=pausesRunBudget?configuredToolTimeout:Math.min(configuredToolTimeout,remainingToolBudget);
    const toolTimeoutCode=pausesRunBudget?'TOOL_TIMEOUT_UNKNOWN':remainingToolBudget<=configuredToolTimeout?'RUN_TIME_BUDGET':'TOOL_TIMEOUT_UNKNOWN';
    const executionId=randomUUID();
