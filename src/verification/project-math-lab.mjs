@@ -61,7 +61,7 @@ export function createProjectMathPlan({
   const semantic = {
     schema: PROJECT_MATH_PLAN_SCHEMA, project: snapshot,
     adapter: { id: adapter.adapterId, version: adapter.version, sourceSha256: adapterSourceSha256 },
-    evaluator, runner, environment, seedRows, roundsPerSeed,
+    evaluator: Object.freeze({ ...evaluator }), runner: Object.freeze({ ...runner }), environment: Object.freeze({ ...environment }), seedRows, roundsPerSeed,
     totalRoundBudget: seedRows.length * roundsPerSeed,
     deterministic: true, network: 'disabled', credentials: 'withheld',
     workspace: 'immutable_snapshot', execution: 'isolated_runner_required'
@@ -141,6 +141,7 @@ export async function runProjectMathLab({
       typeof evaluator?.evaluate !== 'function' || !validPin(evaluator) ||
       !validPin(runner) || !validPin(environment)) fail('PROJECT_MATH_LAB_DEPENDENCIES_REQUIRED');
   const snapshot = validateProjectSnapshot(project);
+  if (artifactDigest !== null && !SHA256.test(artifactDigest ?? '')) fail('PROJECT_MATH_ARTIFACT_DIGEST_INVALID');
   const profile = await inspectProjectIntelligence({ files, readFile });
   if (profile.status !== 'inspected' || profile.inventory.manifestSha256 !== snapshot.manifestSha256 ||
       profile.inventory.truncated) fail('PROJECT_MATH_PROJECT_DISCOVERY_INCOMPLETE');
@@ -205,7 +206,9 @@ export async function runProjectMathLab({
       planDigest: identity.planDigest, sourceCommitSha: identity.sourceCommitSha,
       workspaceRevision: identity.workspaceRevision,
       ...(identity.artifactDigest ? { artifactDigest: identity.artifactDigest } : {}),
-      observations: Object.freeze(observations)
+      observations: Object.freeze(observations),
+      requireFreshHoldout: true,
+      seedLedger: Object.freeze(plan.seedRows.map(row => row.seed))
     })
   });
 }
