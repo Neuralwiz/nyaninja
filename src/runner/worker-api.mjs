@@ -1777,7 +1777,8 @@ function chatAgentActivityFromEvent(event) {
     case 'repair.agent_started': label = 'Lagningsagenten analyserar felet'; break;
     case 'repair.agent_completed':
       label = event.reviewStatus === 'pending_review' ? 'Ett lagningsförslag väntar på din granskning' : 'Lagningsagenten hittade ingen säker lagning';
-      tone = event.reviewStatus === 'pending_review' ? 'success' : 'warning';
+      // A reviewable proposal is not an applied or independently verified repair.
+      tone = 'warning';
       break;
     case 'repair.agent_failed': label = 'Lagningsagenten misslyckades'; tone = 'error'; break;
     case 'repair.agent_skipped': label = 'Lagningsagenten kunde inte starta'; tone = 'warning'; break;
@@ -1805,7 +1806,12 @@ function chatAgentActivityFromEvent(event) {
     case 'repair.fresh_holdout_completed': label = 'Oberoende kontroll mot färska testfall avslutad'; tone = event.status === 'passed' ? 'success' : 'warning'; break;
     case 'repair.selection_completed': label = event.selectedCandidateId ? 'Bästa verifierade kandidat vald' : 'Ingen kandidat klarade urvalet'; tone = event.selectedCandidateId ? 'success' : 'warning'; break;
     case 'repair.capsule_started': label = 'Binder ändring och bevis i Change Capsule'; break;
-    case 'repair.completed': label = event.status === 'candidate_selected_pending_review' ? 'Ändringen väntar på ägargranskning · inte publicerad' : 'Reparationskörningen avslutad'; tone = event.status === 'candidate_selected_pending_review' ? 'warning' : 'success'; break;
+    case 'repair.completed':
+      label = event.status === 'candidate_selected_pending_review'
+        ? 'Ändringen väntar på ägargranskning · inte publicerad' : 'Reparationskörningen avslutad';
+      // Completion of the repair loop alone does not prove that a change was applied.
+      tone = 'warning';
+      break;
     case 'repair.cancelled': label = 'Reparationskörningen avbröts'; tone = 'warning'; break;
     case 'repair.progress_classified':
       label = 'Repair bedömer framsteg: ' + String(event.transition ?? 'unknown');

@@ -2470,7 +2470,7 @@ test('mission activity replay preserves the complete repair lifecycle without le
     runId: 'run-repair', attemptId: 'attempt-repair'
   });
   assert.equal(activity.length, repairTypes.length);
-  assert.deepEqual(activity.map(item => item.kind), repairTypes);
+  assert.deepEqual(activity.map(item => item.activityType), repairTypes);
   assert.equal(activity[2].details.maxAttempts, 4);
   assert.equal(activity[10].details.index, 1);
   assert.equal(activity[10].details.total, 3);
