@@ -324,10 +324,17 @@ test('missing or ambiguous exact replacements reject the whole batch without wri
 });
 
 
-test('single-file edit receipts invalidate a previously verified build just like atomic batches', () => {
-  const receipt = { kind: 'tool', status: 'ok', name: 'workspace_edit_file', output: {
-    status: 'applied', files: [{ path: 'src/game.js', op: 'replace', new_sha256: 'a'.repeat(64) }]
-  } };
+test('workspace_edit_file uses the atomic store and makes a prior build stale', async () => {
+  const ws = await workspace({ 'src/game.js': GAME });
+  const { createWorkspaceEditTools } = await import('../src/tools/workspace-edit.mjs');
+  const [tool] = createWorkspaceEditTools({ projectCoordinator: ws.coordinator });
+  const output = await tool.execute({
+    path: 'src/game.js', expectedSha256: sha(GAME),
+    oldString: 'const speed = 1', newString: 'const speed = 2'
+  });
+  assert.equal(output.status, 'applied');
+  assert.equal(await ws.read('src/game.js'), GAME.replace('speed = 1', 'speed = 2'));
+  const receipt = { kind: 'tool', status: 'ok', name: 'workspace_edit_file', output };
   assert.deepEqual(workspaceEditsChangedPaths(receipt), [{ path: 'src/game.js', operation: 'write' }]);
   assert.equal(latestBuildLedger([
     { kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', mode: 'build' } },
