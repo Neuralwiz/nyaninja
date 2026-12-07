@@ -1503,3 +1503,30 @@ li[data-status="not_implemented"] .claim-icon { background: rgba(226, 160, 124, 
 .game-card.compact .game-badge { padding: 2px 6px; white-space: nowrap; }
 .game-card.compact .game-card-badges { flex-wrap: nowrap; overflow: hidden; }
 .recent-games-list:has(> :only-child) { grid-template-columns: minmax(0, 200px); justify-content: center; }
+
+/* ---------- Asset pack delivered in the chat ---------- */
+.asset-pack { margin: 4px 0 12px; padding: 16px; border-radius: var(--radius-lg); border: 1px solid var(--line-2); background: linear-gradient(180deg, var(--ink-2), var(--ink-1)); display: flex; flex-direction: column; gap: 14px; }
+.asset-pack header { display: flex; flex-direction: column; gap: 3px; }
+.asset-pack-kicker { color: var(--copper); font-size: var(--fs-2xs); font-weight: 700; letter-spacing: .14em; }
+.asset-pack header strong { color: var(--text-1); font-size: var(--fs-lg); font-weight: 650; }
+.asset-pack-meta { color: var(--text-3); font-size: var(--fs-xs); }
+.asset-pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
+.asset-pack-item { margin: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.asset-pack-item.full { grid-column: span 2; }
+.asset-pack-frame { padding: 8%; aspect-ratio: 1; border-radius: var(--radius-md); border: 1px solid var(--line-2); cursor: zoom-in; display: grid; place-items: center;
+  background: repeating-conic-gradient(#1b1c21 0% 25%, #141519 0% 50%) 50% / 16px 16px; transition: border-color .18s ease, transform .18s ease; }
+.asset-pack-item.full .asset-pack-frame { aspect-ratio: 2 / 1; padding: 0; overflow: hidden; }
+.asset-pack-frame:hover { border-color: var(--copper-line); transform: translateY(-1px); }
+.asset-pack-frame img { width: 100%; height: 100%; object-fit: contain; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, .45)); }
+.asset-pack-item.full .asset-pack-frame img { object-fit: cover; filter: none; }
+.asset-pack-item figcaption { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 4px; font-size: var(--fs-2xs); color: var(--text-2); }
+.asset-pack-item figcaption span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-transform: capitalize; }
+.asset-pack-item figcaption small { grid-column: 1; color: var(--text-4); font-size: 10px; }
+.asset-pack-dl { grid-row: 1 / span 2; grid-column: 2; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; color: var(--text-2); border: 1px solid var(--line-2); text-decoration: none; }
+.asset-pack-dl:hover { color: var(--copper-ink); background: var(--copper); border-color: var(--copper); }
+.asset-pack-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.asset-pack-download { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; border-radius: var(--radius-pill); background: var(--copper); color: var(--copper-ink); font-weight: 700; font-size: var(--fs-sm); text-decoration: none; }
+.asset-pack-download:hover { background: var(--copper-strong); }
+.asset-pack-secondary { min-height: 44px; padding: 0 16px; border-radius: var(--radius-pill); border: 1px solid var(--line-3); background: transparent; color: var(--text-2); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
+.asset-pack-secondary:hover { color: var(--text-1); border-color: var(--copper-line); }
+@media (max-width: 760px) { .asset-pack-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } .asset-pack-item.full { grid-column: span 3; } }

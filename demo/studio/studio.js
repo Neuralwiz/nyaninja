@@ -153,7 +153,10 @@ function appendDraft(body,value){
 function setPlainBody(body,text){body._raw="";body._markdown=undefined;body.classList.remove("is-draft","markdown");body.textContent=text;}
 // Safe Markdown: built only from DOM nodes and textContent, never innerHTML. Links are limited to http(s).
 function safeChatHref(raw){
- try{const url=new URL(String(raw||"").trim());return ["http:","https:"].includes(url.protocol)?url.href:null;}catch{return null;}
+ const text=String(raw||"").trim();
+ // The one relative link allowed: this project's own asset-pack downloads.
+ if(text.startsWith("/v1/projects/"+projectId+"/asset-packs/")&&!text.includes(".."))return new URL(text,location.origin).href;
+ try{const url=new URL(text);return ["http:","https:"].includes(url.protocol)?url.href:null;}catch{return null;}
 }
 function appendInlineMarkdown(parent,text){
  const source=String(text??"");
@@ -574,6 +577,42 @@ function renderClaimLedger(assistant,payload){
  }
  const anchor=host.querySelector(".message-body");if(anchor)anchor.before(card);else host.append(card);
 }
+const packUrl=raw=>{const text=String(raw||"");return text.startsWith("/v1/projects/"+projectId+"/asset-packs/")&&!text.includes("..")?text:null;};
+const PACK_ROLE_LABEL=[[/high/,"Hög symbol"],[/low/,"Låg symbol"],[/wild/,"Wild"],[/scatter/,"Scatter"],[/bonus|multiplier/,"Bonus"],[/background/,"Bakgrund"],[/logo/,"Logotyp"],[/frame|reel/,"Hjulram"],[/ui|button/,"UI"]];
+/** The asset pack, delivered in the chat: a gallery on a transparency grid, per-file and whole-pack downloads. */
+function renderAssetPack(assistant,payload){
+ const zip=packUrl(payload?.downloadUrl);const items=Array.isArray(payload?.items)?payload.items.filter(item=>packUrl(item?.url)):[];
+ if(!zip||!items.length)return;
+ assistant.querySelector('.asset-pack[data-pack="'+CSS.escape(String(payload.packId||""))+'"]')?.remove();
+ const card=document.createElement("section");card.className="asset-pack";card.dataset.pack=String(payload.packId||"");
+ const head=document.createElement("header");
+ const kicker=document.createElement("span");kicker.className="asset-pack-kicker";kicker.textContent="ASSET-PAKET";
+ const title=document.createElement("strong");title.textContent=String(payload.title||"Asset-paket").slice(0,100);
+ const meta=document.createElement("span");meta.className="asset-pack-meta";
+ const mb=Number.isFinite(payload.zipBytes)?(payload.zipBytes/1048576).toLocaleString("sv-SE",{maximumFractionDigits:1})+" MB":"";
+ meta.textContent=[items.length+" bilder",items.some(i=>i.transparent)?"transparent PNG":"PNG",Number.isSafeInteger(payload.size)?payload.size+" px":"",mb].filter(Boolean).join(" · ");
+ head.append(kicker,title,meta);
+ const grid=document.createElement("div");grid.className="asset-pack-grid";
+ for(const item of items.slice(0,48)){
+  const fig=document.createElement("figure");fig.className="asset-pack-item"+(item.transparent?"":" full");
+  const frame=document.createElement("button");frame.type="button";frame.className="asset-pack-frame";frame.setAttribute("aria-label","Visa "+String(item.assetId||"bild"));
+  const img=document.createElement("img");img.src=item.url;img.alt=String(item.assetId||"");img.loading="lazy";img.decoding="async";
+  frame.append(img);frame.addEventListener("click",()=>openLedgerFrame(item.url,String(item.assetId||"")));
+  const cap=document.createElement("figcaption");
+  const name=document.createElement("span");name.textContent=String(item.assetId||"").replace(/[-_]+/g," ");
+  const role=(PACK_ROLE_LABEL.find(([re])=>re.test(String(item.role||"")))||[])[1];
+  const dl=document.createElement("a");dl.href=item.url;dl.download=String(item.assetId||"bild")+".png";dl.className="asset-pack-dl";dl.setAttribute("aria-label","Ladda ner "+String(item.assetId||"bilden"));dl.textContent="↓";
+  cap.append(name);if(role){const r=document.createElement("small");r.textContent=role;cap.append(r);}cap.append(dl);
+  fig.append(frame,cap);grid.append(fig);
+ }
+ const actions=document.createElement("div");actions.className="asset-pack-actions";
+ const main=document.createElement("a");main.className="asset-pack-download";main.href=zip;main.download="";main.textContent="Ladda ner paketet (.zip)";
+ actions.append(main);
+ const sheet=packUrl(payload.contactSheetUrl);
+ if(sheet){const b=document.createElement("button");b.type="button";b.className="asset-pack-secondary";b.textContent="Kontaktark";b.addEventListener("click",()=>openLedgerFrame(sheet,"Kontaktark"));actions.append(b);}
+ card.append(head,grid,actions);
+ const anchor=assistant.querySelector(".message-body");if(anchor)anchor.before(card);else assistant.append(card);
+}
 function openLedgerFrame(src,alt){
  const shade=document.createElement("button");shade.type="button";shade.className="ledger-lightbox";shade.setAttribute("aria-label","Stäng bilden");
  const img=document.createElement("img");img.src=src;img.alt=alt||"Bild från speltestet";shade.append(img);
@@ -690,6 +729,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
   onScreenshot:payload=>renderAgentScreenshot(assistant,payload),
   onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
+  onAssetPack:payload=>{renderAssetPack(assistant,payload);followChat();},
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
   onDone:(...args)=>{buildBoard.finish(assistant);return onDone?.(...args);}
  };
@@ -854,7 +894,7 @@ function chatHttpFailureCopy(code){
  };
  return messages[code]||"Jag kunde inte starta förfrågan just nu. Inget obekräftat projektarbete har markerats som klart.";
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger}){
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
  const response=await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId:activeMissionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
  if(!response.ok){let detail={};try{detail=await response.json()}catch{}const code=detail.error||"CHAT_REQUEST_FAILED";throw new Error(detail.message||chatHttpFailureCopy(code));}
  if(!response.body)throw new Error("STREAM_UNAVAILABLE");
@@ -884,6 +924,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   else if(event==="handoff_released")onHandoff?.({...payload,released:true});
   else if(event==="screenshot")onScreenshot?.(payload);
   else if(event==="ledger")onLedger?.(payload);
+  else if(event==="asset_pack")onAssetPack?.(payload);
   else if(event==="terminal_output")onTerminalOutput?.(payload);
   else if(event==="done"){
    if(typeof payload.missionId==="string"&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(payload.missionId)){

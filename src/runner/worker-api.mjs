@@ -1,3 +1,4 @@
+import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
@@ -935,7 +936,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
-  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
+  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
@@ -3314,6 +3315,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       })
     });
     if (typeof env.GAME_ASSETS?.put === 'function') {
+      registry.register(createAssetPackTool({ env, projectId, projectCoordinator, emit }));
       registry.register({
         name: 'game_asset_list',
         description: 'List this owned project’s game-scoped binary assets stored in the shared project R2 asset store.',
@@ -4543,6 +4545,12 @@ async function handleXaiChat(request, env) {
               ...(Number.isFinite(event.rtp) ? { rtpBp: Math.round(event.rtp * 10000) } : {}), ...(Number.isFinite(event.hitRate) ? { hitRateBp: Math.round(event.hitRate * 10000) } : {}),
               ...(Number.isSafeInteger(event.featureEvery) ? { featureEvery: event.featureEvery } : {}), ...(typeof event.volatility === 'string' ? { volatility: event.volatility.slice(0, 20) } : {}),
               ...(Number.isFinite(event.maxWinMultiple) ? { maxWinX: Math.round(event.maxWinMultiple) } : {}), ...(Number.isFinite(event.buyCost) ? { buyCost: Math.round(event.buyCost) } : {}) });
+            else if (event.type === 'asset_pack.started') send('status', { phase: 'asset_pack_started', tone: 'working', label: 'Färdigställer asset-paketet · ' + (Number.isSafeInteger(event.count) ? event.count + ' bilder' : '') });
+            else if (event.type === 'asset_pack.ready') {
+              send('status', { phase: 'asset_pack', tone: 'success', label: 'Asset-paketet är klart · ' + event.count + ' bilder' });
+              send('asset_pack', { packId: event.packId, title: event.title, count: event.count, size: event.size, downloadUrl: event.downloadUrl, zipBytes: event.zipBytes, contactSheetUrl: event.contactSheetUrl,
+                items: (event.items ?? []).slice(0, 48).map(item => ({ assetId: item.assetId, role: item.role, url: item.url, width: item.width, height: item.height, transparent: item.transparent })) });
+            }
             else if (event.type === 'slot.math_started') send('status', { phase: 'slot_math_started', tone: 'working', label: 'Räknar slotmatematiken' });
             else if (event.type === 'game.saved') send('status', { phase: 'game_saved', tone: 'success', label: (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel', title: typeof event.title === 'string' ? event.title.slice(0, 100) : null, kind: event.kind === 'slot' ? 'slot' : 'game' });
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
@@ -5073,6 +5081,12 @@ export async function handleRepairControlRequest(request, env) {
     if (parts.length >= 6 && parts[3] === 'preview-file' && ['GET', 'OPTIONS'].includes(request.method)) return await serveProjectPreviewFile(projectId, parts.slice(4).join('/'), request, env);
 
 
+    if (parts.length >= 6 && parts.length <= 7 && parts[3] === 'asset-packs' && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      try { return await serveAssetPackFile(env, projectId, parts[4], parts.slice(5).map(part => decodeURIComponent(part)).join('/')); }
+      catch { return response(503, { ok: false, error: 'ASSET_PACK_READ_FAILED' }); }
+    }
     if (parts.length === 6 && parts[3] === 'games' && parts[5] === 'thumbnail' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;

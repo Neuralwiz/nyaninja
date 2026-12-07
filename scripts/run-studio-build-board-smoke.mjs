@@ -67,6 +67,19 @@ const server = createServer(async (req, res) => {
   const path = url.pathname;
   if (path === '/api/chat') {
     let body = ''; for await (const chunk of req) body += chunk;
+    if (scenario === 'pack') {
+      const pid = JSON.parse(body || '{}').projectId;
+      const base = '/v1/projects/' + pid + '/asset-packs/tide-pack-0123456789/';
+      const items = ['koi', 'lantern', 'pearl', 'orb'].map((id, i) => ({ assetId: id, role: i < 2 ? 'slot-symbol-high' : i === 2 ? 'slot-symbol-low' : 'slot-symbol-scatter', url: base + 'symbols/' + id + '.png', width: 512, height: 512, transparent: true }));
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      let seq = 0; const w = (e, d) => res.write('event: ' + e + '\ndata: ' + JSON.stringify({ ...d, seq: ++seq }) + '\n\n');
+      w('status', { phase: 'tool', toolName: 'asset_pack_publish', label: 'Färdigställer och levererar asset-paketet' });
+      w('status', { phase: 'asset_pack', tone: 'success', label: 'Asset-paketet är klart · 4 bilder' });
+      w('asset_pack', { packId: 'tide-pack-0123456789', title: 'Tide — symboler', count: 4, size: 512, zipBytes: 2600000, downloadUrl: base + 'pack.zip', contactSheetUrl: base + 'contact-sheet.png', items });
+      const answer = 'Klart: fyra nya symboler. [Ladda ner Tide — symboler (.zip)](' + base + 'pack.zip)';
+      w('delta', { text: answer }); w('done', { status: 'completed', answer, missionId: 'm-pack' });
+      return res.end();
+    }
     if (scenario === 'research') {
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       let seq = 0; const w = (e, d) => res.write('event: ' + e + '\ndata: ' + JSON.stringify({ ...d, seq: ++seq }) + '\n\n');
@@ -76,6 +89,12 @@ const server = createServer(async (req, res) => {
   }
   if (path.startsWith('/v1/')) {
     const pid = path.split('/')[3];
+    if (path.includes('/asset-packs/')) {
+      const name = path.split('/').pop().replace(/\.png$/, '');
+      const bytes = name === 'contact-sheet' ? thumb : pictures[name];
+      if (!bytes && !path.endsWith('.zip')) { res.writeHead(404); return res.end(); }
+      res.writeHead(200, { 'content-type': path.endsWith('.zip') ? 'application/zip' : name === 'contact-sheet' ? 'image/jpeg' : 'image/png' }); return res.end(bytes ?? Buffer.from('PK'));
+    }
     if (path.endsWith('/asset')) {
       const name = (url.searchParams.get('path') || '').replace(/^assets\//, '').replace(/\.png$/, '');
       if (!pictures[name]) { res.writeHead(404); return res.end(); }
@@ -146,6 +165,19 @@ try {
       await page.waitForTimeout(300);
       check('desktop: starting a saved game opens its exact artifact', ((await page.locator('#projectPreviewFrame').getAttribute('src')) || '').includes('/artifacts/' + 'a'.repeat(64) + '/'));
     }
+    scenario = 'pack';
+    await send('Skapa ett nytt asset pack till ett slotspel');
+    await page.waitForSelector('.asset-pack .asset-pack-frame img', { timeout: 6000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    const pack = await page.evaluate(() => { const card = document.querySelector('.asset-pack'); if (!card) return null;
+      return { title: card.querySelector('header strong')?.textContent, meta: card.querySelector('.asset-pack-meta')?.textContent, loaded: [...card.querySelectorAll('.asset-pack-frame img')].filter(i => i.complete && i.naturalWidth > 0).length,
+        zip: card.querySelector('.asset-pack-download')?.getAttribute('href'), perFile: card.querySelectorAll('.asset-pack-dl[download]').length, sheet: Boolean(card.querySelector('.asset-pack-secondary')),
+        answerLink: [...document.querySelectorAll('.message-body a')].map(a => a.getAttribute('href')).find(h => h && h.includes('/asset-packs/')) }; });
+    check(label + ': the asset pack arrives in the chat as a gallery', pack && pack.loaded === 4 && /4 bilder · transparent PNG · 512 px · 2,5 MB/.test(pack.meta || ''), JSON.stringify(pack));
+    check(label + ': whole-pack and per-file downloads plus contact sheet', pack && /\/asset-packs\/tide-pack-0123456789\/pack\.zip$/.test(pack.zip || '') && pack.perFile === 4 && pack.sheet);
+    check(label + ': the download link in the answer is clickable', Boolean(pack?.answerLink && pack.answerLink.endsWith('/pack.zip')), pack?.answerLink);
+    await page.locator('.asset-pack').scrollIntoViewIfNeeded().catch(() => {});
+    await page.screenshot({ path: OUTPUT + '/' + label + '-asset-pack.png' });
     check(label + ': no page errors', errors.length === 0, errors.join(' | '));
     await page.close();
   }
