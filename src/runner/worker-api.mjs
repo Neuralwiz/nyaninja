@@ -4042,6 +4042,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
 
   let missionExecutionReady = false;
+  let missionExecutionCatalog = [];
   const authorizeChatTool = async ({ tool, arguments: args }) => {
     await missionLeaseTail;
     if (missionLeaseLost) return { allowed: false, reason: 'MISSION_RUN_LEASE_LOST' };
@@ -4177,6 +4178,29 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           };
         }
       });
+      missionExecutionCatalog = executionBindings.flatMap(binding => {
+        const verifierBinding = verifierBindings.find(item =>
+          item?.capabilityId === binding?.capabilityId &&
+          item?.capabilityVersion === binding?.capabilityVersion
+        );
+        const executorTool = registry.get(binding?.toolName);
+        const verifierTool = verifierBinding ? registry.get(verifierBinding.toolName) : null;
+        if (!binding || !verifierBinding || !executorTool || executorTool.availability !== true ||
+            !verifierTool || verifierTool.availability !== true ||
+            executorTool.name === verifierTool.name || verifierTool.risk !== 'read' ||
+            !executorTool.inputSchema || typeof executorTool.inputSchema !== 'object') return [];
+        return [{
+          capabilityId: binding.capabilityId,
+          capabilityVersion: binding.capabilityVersion,
+          toolName: executorTool.name,
+          toolVersion: executorTool.version,
+          risk: executorTool.risk,
+          description: String(executorTool.description ?? '').slice(0, 400),
+          inputSchema: executorTool.inputSchema,
+          verifierToolName: verifierTool.name,
+          verifierToolVersion: verifierTool.version
+        }];
+      }).slice(0, 32);
       missionExecutionReady = true;
     }
   }
@@ -4229,6 +4253,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
     missionMemory: true,
+    missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
+    missionExecutionCatalog,
     toolCapabilities: [
       'web.search',
       'web.read',
