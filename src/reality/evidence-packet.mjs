@@ -266,6 +266,7 @@ export async function appendEvidencePacket({
       typeof runId !== 'string' || !runId.trim() ||
       typeof projectId !== 'string' || !projectId.trim() ||
       (missionId != null && (typeof missionId !== 'string' || !missionId.trim() || missionId.length > 128)) ||
+      (packet?.missionId != null && packet.missionId !== missionId) ||
       (environmentDigest != null && !digestPattern.test(environmentDigest)) ||
       !verifyEvidencePacket(packet)) {
     throw new Error('EVIDENCE_PACKET_LEDGER_INPUT_INVALID');
