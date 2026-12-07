@@ -108,6 +108,8 @@ export async function runMissionTaskGraph({
         const execution = Promise.resolve().then(() => executeTask({
           task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
           planDigest: compiledPlan.planDigest,
+          taskId,
+          claimId,
           idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
           signal: controller.signal
         }));

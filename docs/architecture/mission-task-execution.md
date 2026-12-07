@@ -51,7 +51,7 @@ The in-memory adapter exists only for deterministic tests and local simulations.
 
 - `missionTaskStore`: normally `createDurableObjectMissionTaskStore({ storage })`.
 - `authorizeMissionTask`: checks the trusted capability profile and owner approval permit.
-- `executeMissionTask`: dispatches to the already-authorized runner/executor.
+- `executeMissionTask`: dispatches to the already-authorized runner/executor. The scheduler supplies the exact `taskId`, `planDigest`, and per-claim `claimId` alongside the idempotency key, allowing a remote Runner job to carry the same immutable task identity.
 - `verifyMissionTask`: evaluates the exact result digest independently.
 
 The project composition and Commander chat dispatch paths are connected. Runner jobs now support an optional immutable Mission-task link (planDigest, taskId, claimId) that travels with every durable Runner outbox event. This closes identity correlation when an authorized dispatcher supplies that link; it does not yet mean the Mission scheduler automatically delegates arbitrary tasks to a deployed runner. `RepairCoordinator` owns the SQLite task store and exposes its three task-store operations; `createProjectNyaNinjaRuntime` installs the remote adapter into the same Operator runtime. When all trusted bindings are configured, the Worker registers `mission_commit_plan` and `mission_execute_committed`. The latter calls `createCommanderMissionBridge`, which loads only the committed plan from the project Durable Object and runs it through the same runtime, registry dispatcher, durable task store and independent verifier. This is a conditional chat/Commander execution path, not a general production Runner Bridge executor.

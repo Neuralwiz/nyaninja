@@ -48,6 +48,25 @@ test('scheduler dispatches only the remaining parallelism slots when durable tas
   assert.deepEqual(readyEvent.taskIds, ['one']);
 });
 
+test('executor receives the exact Mission task claim identity for downstream Runner binding', async () => {
+  const compiled = plan([task('inspect'), task('repair', ['inspect'])]);
+  const seen = [];
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    executeTask: async ({ task, missionId, projectId, planDigest, taskId, claimId }) => {
+      seen.push({ taskId, claimId, missionId, projectId, planDigest });
+      return { taskId, ok: true };
+    },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen.map(item => item.taskId).sort(), ['inspect', 'repair']);
+  assert.ok(seen.every(item => item.missionId === 'm1' && item.projectId === 'p1' && item.planDigest === compiled.planDigest));
+  assert.ok(seen.every(item => /^[0-9a-f-]{36}$/.test(item.claimId)));
+  assert.equal(new Set(seen.map(item => item.claimId)).size, 2);
+});
+
 test('a verifier failure prevents downstream execution', async () => {
   const compiled = plan([task('repair'), task('release', ['repair'])]);
   const store = createMemoryMissionTaskStore();
