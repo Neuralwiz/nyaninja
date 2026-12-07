@@ -74,6 +74,17 @@ test('repair agent rejects protected test paths and evaluator digest mismatch', 
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+
+test('RepairAgent blocks Math Lab repairs when the fresh isolated holdout verifier is absent', async () => {
+  await assert.rejects(runRepairAgent({
+    goal: 'Repair an unfamiliar game', projectRoot: '.', inspectPaths: ['src/game.mjs'], writablePaths: ['src'],
+    repairContext: { requireFreshHoldout: true, seedLedger: ['previous-seed'] },
+    evaluator: { id: 'e', sha256: sha('e') },
+    model: { propose: async () => ({ candidates: [] }) },
+    executor: { evaluate: async () => ({}) }
+  }), /REPAIR_FRESH_HOLDOUT_VERIFIER_REQUIRED/);
+});
+
 test('repair agent refuses to run without an independent sandbox executor', async () => {
   await assert.rejects(runRepairAgent({ goal: 'repair', projectRoot: '.', inspectPaths: ['README.md'],
     writablePaths: ['src'], model: { propose: async () => ({ candidates: [] }) },
@@ -565,6 +576,7 @@ test('RepairAgent receives Math Lab hypotheses and hash-bound graph before propo
       repairContext: {
         sourceDigest, evaluatorDigest: evaluatorSha, planDigest, artifactDigest,
         sourceCommitSha: commit, workspaceRevision: 12,
+        requireFreshHoldout: true, seedLedger: ['train-seed-old', 'holdout-seed-old'],
         observations: [{
           source: 'math_lab', kind: 'game_analysis_finding', status: 'failed',
           code: 'game_state_stall', summary: 'The game state did not progress after a valid action.',
@@ -582,7 +594,19 @@ test('RepairAgent receives Math Lab hypotheses and hash-bound graph before propo
       }},
       executor: { evaluate: async ({ evaluator }) => ({
         status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluator.sha256
-      }) }
+      }) },
+      holdoutVerifier: {
+        id: 'foreign-project-holdout-v1', sha256: sha('foreign-project-holdout-verifier'),
+        evaluate: async ({ baseline, candidate }) => ({
+          schema: 'nyaninja/fresh-holdout-receipt/v1', status: 'completed', executed: true,
+          passed: true, baselineExecuted: true, candidateExecuted: true, candidatePassed: true,
+          regressions: 0, evaluatorSha256: evaluatorSha, sourceCommitSha: commit, workspaceRevision: 12,
+          baselineDigest: baseline.digest, candidateDigest: candidate.digest,
+          holdoutSeeds: ['fresh-holdout-seed-1'], holdoutSeedDigest: sha(['fresh-holdout-seed-1']),
+          planDigest: sha('fresh-holdout-plan'), observationDigest: sha('fresh-holdout-observations'),
+          isolation: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true, credentialsWithheld: true }
+        })
+      }
     });
     assert.equal(result.status, 'candidate_selected_pending_review');
     assert.equal(received.constraints.repairEvidenceGraph.counts.current, 1);
