@@ -1568,13 +1568,13 @@ function chatAgentActivityFromEvent(event) {
         id: decision.selected.id, objectiveId: decision.selected.objectiveId,
         type: decision.selected.type, tool: decision.selected.tool,
         relativePriority: decision.selected.relativePriority,
-        evidenceRefs: Array.isArray(decision.selected.evidenceRefs) ? decision.selected.evidenceRefs.slice(0, 8) : []
+        evidenceRefs: Array.isArray(decision.selected.evidenceRefs) ? decision.selected.evidenceRefs.slice(0, 4) : []
       } : null,
       missingEvidence: Array.isArray(decision.missingEvidence) ? decision.missingEvidence.slice(0, 32) : [],
       objectiveStates: Array.isArray(decision.objectiveStates) ? decision.objectiveStates.slice(0, 32).map(row => ({
         id: row.id, status: row.status, importance: row.importance,
         evidenceCount: row.evidenceCount,
-        evidenceRefs: Array.isArray(row.evidenceRefs) ? row.evidenceRefs.slice(0, 8) : []
+        evidenceRefs: Array.isArray(row.evidenceRefs) ? row.evidenceRefs.slice(0, 1) : []
       })) : [],
       rankedActions: Array.isArray(decision.rankedActions) ? decision.rankedActions.slice(0, 8).map(row => ({
         id: row.id, objectiveId: row.objectiveId, type: row.type, tool: row.tool,
