@@ -81,6 +81,10 @@ export function evaluateGameQualityDecision(input = {}) {
     };
   });
   if (new Set(observations.map(row => row.objectiveId)).size !== observations.length) throw new Error('GAME_QUALITY_OBSERVATION_DUPLICATE');
+  for (const observation of observations) {
+    if (observation.status !== 'not_run' && observation.evidence.length === 0) throw new Error('GAME_QUALITY_EVIDENCE_REQUIRED');
+  }
+  const knownEvidenceRefs = new Set(observations.flatMap(row => row.evidence.map(item => item.ref)));
 
   const observationById = new Map(observations.map(row => [row.objectiveId, row]));
   const missingEvidence = objectives.filter(row => !observationById.has(row.id) ||
@@ -97,7 +101,7 @@ export function evaluateGameQualityDecision(input = {}) {
       throw new Error('GAME_QUALITY_ACTION_EVIDENCE_INVALID');
     }
     const observation = observationById.get(row.objectiveId);
-    if (!observation && !['inspect', 'verify'].includes(row.type)) throw new Error('GAME_QUALITY_ACTION_WITHOUT_OBSERVATION');
+    if (!observation && !['inspect', 'verify', 'create'].includes(row.type)) throw new Error('GAME_QUALITY_ACTION_WITHOUT_OBSERVATION');
     if (observation?.status === 'verified' && ['repair', 'integrate'].includes(row.type)) {
       throw new Error('GAME_QUALITY_ACTION_CONFLICTS_WITH_EVIDENCE');
     }
@@ -111,6 +115,7 @@ export function evaluateGameQualityDecision(input = {}) {
       dependenciesReady: row.dependenciesReady === true,
       evidenceRefs
     };
+    if (evidenceRefs.some(ref => !knownEvidenceRefs.has(ref))) throw new Error('GAME_QUALITY_ACTION_EVIDENCE_UNKNOWN');
   });
   if (new Set(actions.map(row => row.id)).size !== actions.length) throw new Error('GAME_QUALITY_ACTION_DUPLICATE');
 
@@ -172,7 +177,7 @@ export function createGameQualityDirectorTool({ persistDecision = null, emit = (
     name: 'game_quality_director',
     description: 'Evaluate a game-specific creative contract against current evidence and rank the next improvement using expected gain, importance, confidence, dependencies and cost. Objectives and priorities must come from this game, not a fixed genre checklist. Evidence status must reflect actual source/build/browser/playtest/simulation/asset observations; not_run and inconclusive are never passes. Returns one recommended existing tool action and persists the decision in the current mission journal. It does not execute the selected action or certify quality.',
     risk: 'write', version: '1.0.0',
-    capabilities: ['mission.write'], effects: ['mission.write'],
+    capabilities: ['workspace.write'], effects: ['workspace.write'],
     inputSchema: {
       type: 'object',
       properties: {
