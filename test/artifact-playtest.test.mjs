@@ -122,6 +122,7 @@ test('project-defined claims can introduce a new bounded scenario and generic st
     claims: [{ id: 'game_starts', label: 'starts', scenario: 'boot' }], ownerGoal });
   assert.equal(result.run.projectPlanStatus, 'accepted');
   assert.ok(calls[1].includes('KeyE'));
+  assert.match(calls[1], /scenario: \\\"door-check\\\"/);
   assert.equal(result.ledger.claims.find(row => row.id === 'project:door-opens').status, 'proven');
   assert.equal(result.ledger.projectClaimCount, 1);
 });
