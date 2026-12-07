@@ -83,7 +83,8 @@ test('project-authored probes reject unbounded or executable operations', async 
     { move: [{ op: 'eval', code: 'window.x=1' }] },
     { move: [{ op: 'key', key: 'F12', ms: 100 }] },
     { move: [{ op: 'wait', ms: 60000 }] },
-    { move: [{ op: 'repeat', times: 999, body: [{ op: 'key', key: 'KeyD' }] }] }
+    { move: [{ op: 'repeat', times: 999, body: [{ op: 'key', key: 'KeyD' }] }] },
+    { move: [{ op: 'repeat', times: 12, body: [{ op: 'repeat', times: 12, body: [{ op: 'wait', ms: 5000 }] }] }] }
   ]) {
     let calls = 0;
     const executeBrowser = async code => {
