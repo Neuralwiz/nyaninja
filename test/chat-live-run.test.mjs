@@ -129,7 +129,8 @@ test('the same message again attaches to the running run; another message is ref
   assert.deepEqual(again.frames.map(f => f.event), ['live_reset', 'status'], 'an attach replays the run from its start');
   const other = await start(host, 'Något annat');
   assert.equal(other.status, 409);
-  assert.equal((await other.json()).error, 'MISSION_RUN_ALREADY_ACTIVE');
+  assert.equal((await other.json()).error, 'LIVE_RUN_IDEMPOTENCY_CONFLICT',
+    'reusing the same client message ID for different prompt content is an idempotency conflict');
 });
 
 test('active-run idempotency binds the client message ID to the complete request payload', async () => {
