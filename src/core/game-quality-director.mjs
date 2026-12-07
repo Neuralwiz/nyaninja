@@ -105,6 +105,7 @@ export function evaluateGameQualityDecision(input = {}) {
     if (observation?.status === 'verified' && ['repair', 'integrate'].includes(row.type)) {
       throw new Error('GAME_QUALITY_ACTION_CONFLICTS_WITH_EVIDENCE');
     }
+    if (evidenceRefs.some(ref => !knownEvidenceRefs.has(ref))) throw new Error('GAME_QUALITY_ACTION_EVIDENCE_UNKNOWN');
     return {
       id: row.id, objectiveId: row.objectiveId, type: row.type, tool: row.tool,
       description: boundedText(row.description, 'GAME_QUALITY_ACTION_DESCRIPTION_INVALID', 500),
@@ -115,7 +116,6 @@ export function evaluateGameQualityDecision(input = {}) {
       dependenciesReady: row.dependenciesReady === true,
       evidenceRefs
     };
-    if (evidenceRefs.some(ref => !knownEvidenceRefs.has(ref))) throw new Error('GAME_QUALITY_ACTION_EVIDENCE_UNKNOWN');
   });
   if (new Set(actions.map(row => row.id)).size !== actions.length) throw new Error('GAME_QUALITY_ACTION_DUPLICATE');
 
