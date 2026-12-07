@@ -8,6 +8,8 @@ export const PROJECT_MATH_LAB_SCHEMA = 'nyaninja/project-math-lab/v1';
 export const PROJECT_MATH_PLAN_SCHEMA = 'nyaninja/project-math-plan/v1';
 const SHA256 = /^[a-f0-9]{64}$/;
 const COMMIT = /^[a-f0-9]{40,64}$/i;
+const MAX_TOTAL_ROUNDS = 20_000;
+const MAX_ADAPTER_SOURCE_BYTES = 256 * 1024;
 const fail = code => { throw new Error(code); };
 const isRecord = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -16,7 +18,7 @@ const validPin = value => isRecord(value) && typeof value.id === 'string' && val
 const clean = value => String(value ?? '').replace(/[^a-zA-Z0-9_.:/-]+/g, '_').slice(0, 140) || 'unspecified';
 
 function validateProjectSnapshot(snapshot) {
-  if (!isRecord(snapshot) || typeof snapshot.id !== 'string' || !snapshot.id ||
+  if (!isRecord(snapshot) || typeof snapshot.id !== 'string' || !snapshot.id || snapshot.id.length > 160 ||
       !SHA256.test(snapshot.manifestSha256 ?? '') ||
       !Number.isSafeInteger(snapshot.revision) || snapshot.revision < 0 ||
       !COMMIT.test(snapshot.sourceCommitSha ?? '')) fail('PROJECT_MATH_SNAPSHOT_INVALID');
@@ -58,6 +60,7 @@ export function createProjectMathPlan({
     ...seeds.trainSeeds.map(seed => ({ seed, role: 'baseline' })),
     ...seeds.holdoutSeeds.map(seed => ({ seed, role: 'holdout' }))
   ];
+  if (seedRows.length * roundsPerSeed > MAX_TOTAL_ROUNDS) fail('PROJECT_MATH_TOTAL_ROUND_BUDGET_EXCEEDED');
   const semantic = {
     schema: PROJECT_MATH_PLAN_SCHEMA, project: snapshot,
     adapter: { id: adapter.adapterId, version: adapter.version, sourceSha256: adapterSourceSha256 },
@@ -93,8 +96,8 @@ function validateRoundBatch(batch, seed, roundsPerSeed) {
         Object.keys(round.metrics).length > 64 ||
         Object.keys(round.metrics).some(key => !/^[A-Za-z][A-Za-z0-9_.:-]{0,71}$/.test(key)) ||
         Object.values(round.metrics).some(value => typeof value !== 'number' || !Number.isFinite(value)) ||
-        !Array.isArray(round.events) || round.events.length > 128 ||
-        !round.events.every(event => typeof event === 'string' && event.length <= 160)) {
+        !Array.isArray(round.events) || round.events.length > 32 ||
+        !round.events.every(event => typeof event === 'string' && event.length <= 120)) {
       fail('PROJECT_MATH_ROUND_OBSERVATION_INVALID');
     }
     ids.add(round.id);
@@ -148,6 +151,7 @@ export async function runProjectMathLab({
       profile.inventory.truncated) fail('PROJECT_MATH_PROJECT_DISCOVERY_INCOMPLETE');
   const discovered = await discoverAdapter({ profile, files, readFile });
   if (!isRecord(discovered) || typeof discovered.source !== 'string' ||
+      Buffer.byteLength(discovered.source, 'utf8') > MAX_ADAPTER_SOURCE_BYTES ||
       sha256(discovered.source) !== discovered.sourceSha256) fail('PROJECT_MATH_ADAPTER_SOURCE_UNPINNED');
   const descriptor = validateAdapterContractDescriptor(discovered.contract);
   const plan = createProjectMathPlan({
