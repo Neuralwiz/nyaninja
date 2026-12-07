@@ -31,7 +31,7 @@ test("provider intent returns to chat as a draft and is never auto-submitted", (
 
 test("integration contract separates project access from account identity and documents required provider setup", async () => {
   const docs = await readFile(new URL("../docs/architecture/connections-and-identity.md", import.meta.url), "utf8");
-  assert.match(docs, /project-owner cookie\/key is project permission, not a global user identity/i);
+  assert.match(docs, /project-owner cookie\/key är projektbehörighet, inte en global användaridentitet/i);
   assert.match(docs, /credential vault/i);
   assert.match(docs, /OAuth state/i);
   assert.match(docs, /OAuth-anslutningar är ännu inte aktiverade/);
