@@ -71,7 +71,7 @@ test('project-authored probes override legacy scenarios only after strict valida
       snaps: [{ label: 'project-step', state: { player: { x: 1, y: 1 } } }], shots: [], page: { pageErrors: [] } } };
   };
   const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims });
-  assert.match(calls[1], /KeyC/);
+  assert.match(calls[1], /"key":"KeyC","ms":120/);
   assert.equal(result.run.projectPlanStatus, 'accepted');
   assert.match(result.run.projectPlanDigest, /^[a-f0-9]{64}$/);
 });
@@ -93,7 +93,7 @@ test('project-authored probes reject unbounded or executable operations', async 
     };
     const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims: [{ id: 'movement', label: 'movement', scenario: 'move' }] });
     assert.equal(result.run.projectPlanStatus, 'rejected');
-    assert.match(calls[1], /KeyD/);
+    assert.match(calls[1], /"key":"KeyD","ms":450/);
   }
 });
 
