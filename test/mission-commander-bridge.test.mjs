@@ -310,3 +310,33 @@ test('mission verifier fails closed when configured to reuse the task executor',
   assert.equal(result.reason, 'MISSION_VERIFIER_NOT_INDEPENDENT');
 });
 
+
+
+test('Commander persists bounded task transitions into the canonical Mission event stream', async () => {
+  const f = fixture();
+  const runtime = {
+    async runMissionTaskGraph({ onEvent }) {
+      await onEvent({
+        type: 'mission.task_started', taskId: 'inspect', claimId: 'claim-commander-1',
+        missionId: 'mission-1', projectId: 'project-1', planDigest: compiledPlan.planDigest
+      });
+      await onEvent({
+        type: 'mission.task_completed', taskId: 'inspect', claimId: 'claim-commander-1',
+        resultDigest: 'a'.repeat(64), verification: 'passed',
+        missionId: 'mission-1', projectId: 'project-1', planDigest: compiledPlan.planDigest
+      });
+      return { status: 'completed' };
+    }
+  };
+  const bridge = createCommanderMissionBridge({ ...f, runtime, registry, bindings, ...adapters });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'completed');
+  const activity = f.events.filter(event => event.type === 'mission.task_activity');
+  assert.equal(activity.length, 2);
+  assert.deepEqual(activity.map(event => event.payload.activity), ['task_started', 'task_completed']);
+  assert.equal(activity[0].payload.planDigest, compiledPlan.planDigest);
+  assert.equal(activity[1].payload.resultDigest, 'a'.repeat(64));
+  assert.equal(activity[1].payload.verificationStatus, 'passed');
+  assert.ok(activity.every(event => event.idempotencyKey.startsWith('mission-task:')));
+  assert.ok(activity.every(event => !Object.hasOwn(event.payload, 'result')));
+});

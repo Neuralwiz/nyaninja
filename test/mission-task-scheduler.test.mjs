@@ -274,3 +274,28 @@ test('deferred task leases can only be renewed by the exact active claim', async
   }), /MISSION_TASK_CLAIM_MISMATCH/);
   assert.equal(first.taskStates.remote.status, 'running');
 });
+
+
+test('scheduler awaits Mission activity persistence before execution and return', async () => {
+  const compiled = plan([task('inspect')]);
+  const persisted = [];
+  let startedPersisted = false;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled,
+    store: createMemoryMissionTaskStore(),
+    authorizeTask: allow,
+    onEvent: async event => {
+      await Promise.resolve();
+      persisted.push(event.type);
+      if (event.type === 'mission.task_started') startedPersisted = true;
+    },
+    executeTask: async () => {
+      assert.equal(startedPersisted, true);
+      return { ok: true };
+    },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'completed');
+  assert.ok(persisted.includes('mission.task_started'));
+  assert.ok(persisted.includes('mission.task_completed'));
+});

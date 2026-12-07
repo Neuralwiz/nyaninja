@@ -49,7 +49,11 @@ export async function runMissionTaskGraph({
       typeof ownerId !== 'string' || !ownerId.trim() || ownerId.length > 160) fail('MISSION_TASK_POLICY_INVALID');
 
   const startedAt = now();
-  const emit = event => { try { onEvent?.({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest, ...event }); } catch {} };
+  // Await async Mission observers so task transitions are persisted before execution advances.
+  const emit = async event => {
+    try { await onEvent?.({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest, ...event }); }
+    catch { /* Observability failure must never replay or invalidate a settled side effect. */ }
+  };
   const remaining = () => Math.max(0, maxRunMs - (now() - startedAt));
   let states = await store.getTaskStates({ missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest });
   if (!isRecord(states)) fail('MISSION_TASK_STORE_STATE_INVALID');
@@ -72,7 +76,7 @@ export async function runMissionTaskGraph({
       return { status: 'blocked', reason: 'MISSION_TASK_GRAPH_STALLED', taskStates: states, readiness };
     }
 
-    emit({ type: 'mission.tasks_ready', taskIds: ready });
+    await emit({ type: 'mission.tasks_ready', taskIds: ready });
     const outcomes = await Promise.all(ready.map(async taskId => {
       const task = compiledPlan.tasks.find(item => item.id === taskId);
       const claimId = randomUUID();
@@ -83,7 +87,7 @@ export async function runMissionTaskGraph({
         (task.requiresApproval === true && authorization?.allowed === true && authorization?.approved !== true);
       if (!authorization?.allowed || (task.requiresApproval && authorization.approved !== true)) {
         const reason = awaitingApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
-        emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason });
+        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason });
         return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
       }
       const claim = await store.claimTask({
@@ -92,10 +96,10 @@ export async function runMissionTaskGraph({
         leaseExpiresAt: new Date(now() + taskTimeoutMs + leaseGraceMs).toISOString(), now: now()
       });
       if (!claim?.claimed) {
-        emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE' });
+        await emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE' });
         return { taskId, claimed: false };
       }
-      emit({ type: 'mission.task_started', taskId, claimId });
+      await emit({ type: 'mission.task_started', taskId, claimId });
       const controller = new AbortController();
       let timer;
       const abortFromParent = () => controller.abort();
@@ -124,7 +128,7 @@ export async function runMissionTaskGraph({
             planDigest: compiledPlan.planDigest, taskId, claimId,
             leaseExpiresAt: new Date(now() + deferredLeaseMs).toISOString(), now: now()
           });
-          emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId });
+          await emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId });
           return { taskId, claimed: true, deferred: true, runnerJobId: rawResult.runnerJobId, status: 'in_progress' };
         }
         const result = boundedRecord(rawResult, 'MISSION_TASK_RESULT_INVALID');
@@ -151,7 +155,7 @@ export async function runMissionTaskGraph({
           planDigest: compiledPlan.planDigest, taskId, claimId,
           state: { status: 'completed', result, resultDigest, verification, completedAt: new Date(now()).toISOString() }, now: now()
         });
-        emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest });
+        await emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest });
         return { taskId, claimed: true, status: 'completed', verification: verification.status };
       } catch (error) {
         // A definitive permit rejection happens before the bound tool is called:
@@ -170,7 +174,7 @@ export async function runMissionTaskGraph({
             now: now()
           });
         } catch {}
-        emit({ type: permitRejected ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
+        await emit({ type: permitRejected ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
         return { taskId, claimed: true, status: permitRejected ? 'blocked' : 'unknown', reason };
       } finally {
         clearTimeout(timer);

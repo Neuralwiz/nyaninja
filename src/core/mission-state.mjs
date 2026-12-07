@@ -5,7 +5,7 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
-const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded']);
+const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
@@ -27,7 +27,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.repair_capsule_recorded', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -332,6 +332,50 @@ export function reduceMission(current, event) {
           (payload.verification != null && (!isRecord(payload.verification) ||
             !['not_run', 'passed', 'failed', 'needs_human'].includes(payload.verification.status)))) {
         fail('MISSION_RUNNER_EVIDENCE_INVALID');
+      }
+      break;
+    }
+    case 'mission.task_activity': {
+      const taskId = requirePayloadString(payload, 'taskId', 64);
+      const activity = requirePayloadString(payload, 'activity', 48);
+      const planDigestValue = requirePayloadString(payload, 'planDigest', 64);
+      const allowedActivities = new Set([
+        'task_started', 'task_deferred', 'task_completed', 'task_unknown',
+        'task_blocked', 'task_approval_required', 'task_authorization_blocked',
+        'task_claim_unavailable'
+      ]);
+      if (!/^[a-z][a-z0-9_-]{0,63}$/.test(taskId) ||
+          !allowedActivities.has(activity) ||
+          !/^[a-f0-9]{64}$/.test(planDigestValue) ||
+          planDigestValue !== planDigest) fail('MISSION_TASK_ACTIVITY_IDENTITY_INVALID');
+      const allowedKeys = new Set([
+        'taskId', 'activity', 'planDigest', 'claimId', 'runnerJobId',
+        'resultDigest', 'verificationStatus', 'reason'
+      ]);
+      if (Object.keys(payload).some(key => !allowedKeys.has(key))) fail('MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED');
+      if (payload.claimId != null &&
+          (typeof payload.claimId !== 'string' || !payload.claimId.trim() || payload.claimId.length > 160)) {
+        fail('MISSION_TASK_ACTIVITY_CLAIM_INVALID');
+      }
+      if (payload.runnerJobId != null && !/^[a-f0-9]{32}$/.test(payload.runnerJobId)) {
+        fail('MISSION_TASK_ACTIVITY_RUNNER_JOB_INVALID');
+      }
+      if (payload.resultDigest != null && !/^[a-f0-9]{64}$/.test(payload.resultDigest)) {
+        fail('MISSION_TASK_ACTIVITY_RESULT_DIGEST_INVALID');
+      }
+      if (payload.verificationStatus != null &&
+          !['passed', 'failed', 'not_run'].includes(payload.verificationStatus)) {
+        fail('MISSION_TASK_ACTIVITY_VERIFICATION_INVALID');
+      }
+      if (payload.reason != null &&
+          (typeof payload.reason !== 'string' || !payload.reason.trim() || payload.reason.length > 240)) {
+        fail('MISSION_TASK_ACTIVITY_REASON_INVALID');
+      }
+      if (activity === 'task_started' && !payload.claimId) fail('MISSION_TASK_ACTIVITY_CLAIM_REQUIRED');
+      if (activity === 'task_deferred' && (!payload.claimId || !payload.runnerJobId)) fail('MISSION_TASK_ACTIVITY_DEFERRED_INVALID');
+      if (activity === 'task_completed' &&
+          (!payload.claimId || !payload.resultDigest || !payload.verificationStatus)) {
+        fail('MISSION_TASK_ACTIVITY_COMPLETION_INVALID');
       }
       break;
     }

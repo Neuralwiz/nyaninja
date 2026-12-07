@@ -344,6 +344,39 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
         return decision;
       };
+      const taskActivityTypes = new Map([
+        ['mission.task_started', 'task_started'],
+        ['mission.task_deferred', 'task_deferred'],
+        ['mission.task_completed', 'task_completed'],
+        ['mission.task_unknown', 'task_unknown'],
+        ['mission.task_blocked', 'task_blocked'],
+        ['mission.task_approval_required', 'task_approval_required'],
+        ['mission.task_authorization_blocked', 'task_authorization_blocked'],
+        ['mission.task_claim_unavailable', 'task_claim_unavailable']
+      ]);
+      const forwardTaskEvent = async event => {
+        const activity = taskActivityTypes.get(event?.type);
+        if (activity) {
+          const payload = {
+            taskId: event.taskId,
+            activity,
+            planDigest: compiledPlan.planDigest,
+            ...(event.claimId ? { claimId: event.claimId } : {}),
+            ...(event.runnerJobId ? { runnerJobId: event.runnerJobId } : {}),
+            ...(event.resultDigest ? { resultDigest: event.resultDigest } : {}),
+            ...(event.verification ? { verificationStatus: event.verification } : {}),
+            ...(event.reason ? { reason: String(event.reason).slice(0, 240) } : {})
+          };
+          const claimKey = payload.claimId ?? 'unclaimed';
+          const detailKey = payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
+          await append({
+            projectId, missionId, type: 'mission.task_activity', payload,
+            idempotencyKey: 'mission-task:' + compiledPlan.planDigest + ':' +
+              event.taskId + ':' + claimKey + ':' + activity + ':' + detailKey
+          });
+        }
+        try { await onEvent?.(event); } catch {}
+      };
       const result = await runtime.runMissionTaskGraph({
         compiledPlan,
         projectId,
@@ -356,7 +389,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         consumeApproval,
         ownerId,
         signal,
-        onEvent,
+        onEvent: forwardTaskEvent,
         ...(Number.isSafeInteger(maxRunMs) ? { maxRunMs } : {}),
         ...(Number.isSafeInteger(taskTimeoutMs) ? { taskTimeoutMs } : {})
       });

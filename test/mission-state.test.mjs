@@ -457,3 +457,31 @@ test('repair progress classifications are accepted as durable Mission activity',
     }]
   }), /MISSION_ACTIVITY_DETAIL_INVALID/);
 });
+
+
+test('task activity is append-only Mission evidence and may arrive after terminal completion', () => {
+  let m = planned();
+  m = apply(m, 'mission.execution_started');
+  m = apply(m, 'mission.verification_started');
+  m = apply(m, 'mission.completed');
+  const terminalVersion = m.version;
+  m = apply(m, 'mission.task_activity', {
+    taskId: 'research', activity: 'task_completed',
+    planDigest: m.planDigest, claimId: 'claim-1',
+    resultDigest: 'a'.repeat(64), verificationStatus: 'passed'
+  });
+  assert.equal(m.state, 'completed');
+  assert.equal(m.version, terminalVersion + 1);
+  assert.equal(m.lastEventType, 'mission.task_activity');
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    taskId: 'research', activity: 'task_completed',
+    planDigest: 'b'.repeat(64), claimId: 'claim-1',
+    resultDigest: 'a'.repeat(64), verificationStatus: 'passed'
+  }), /MISSION_TASK_ACTIVITY_IDENTITY_INVALID/);
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    taskId: 'research', activity: 'task_completed',
+    planDigest: m.planDigest, claimId: 'claim-1',
+    resultDigest: 'a'.repeat(64), verificationStatus: 'passed',
+    result: { private: 'must-not-be-persisted' }
+  }), /MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED/);
+});
