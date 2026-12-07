@@ -9,7 +9,7 @@ const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
   'outputTruncated', 'artifactDigest', 'browserStatus', 'path',
-  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit'
+  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision'
 ]);
 
 export const MISSION_STATES = Object.freeze([
@@ -30,6 +30,33 @@ export const MISSION_EVENT_TYPES = Object.freeze([
 
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+function validGameQualityDecision(value) {
+  const validId = item => typeof item === 'string' && /^[a-z][a-z0-9._-]{1,63}$/.test(item);
+  const validPriority = item => typeof item === 'number' && Number.isFinite(item) && item >= 0 && item <= 100;
+  const validEvidenceRefs = refs => Array.isArray(refs) && refs.length <= 8 &&
+    refs.every(ref => typeof ref === 'string' && ref.length > 0 && ref.length <= 240);
+  if (!isRecord(value) || value.schema !== 'nyaninja/game-quality-decision/v1' ||
+      !['action_selected', 'evidence_required', 'no_open_evidence_gaps', 'no_action_available'].includes(value.status) ||
+      !Array.isArray(value.missingEvidence) || value.missingEvidence.length > 32 ||
+      !value.missingEvidence.every(validId) ||
+      !Array.isArray(value.objectiveStates) || value.objectiveStates.length > 32 ||
+      !Array.isArray(value.rankedActions) || value.rankedActions.length > 8) return false;
+  if (value.selected !== null && (!isRecord(value.selected) ||
+      !validId(value.selected.id) || !validId(value.selected.objectiveId) ||
+      !['inspect', 'verify', 'repair', 'create', 'integrate', 'improve'].includes(value.selected.type) ||
+      typeof value.selected.tool !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(value.selected.tool) ||
+      !validPriority(value.selected.relativePriority) || !validEvidenceRefs(value.selected.evidenceRefs))) return false;
+  if (value.objectiveStates.some(row => !isRecord(row) || !validId(row.id) ||
+      !['verified', 'failed', 'not_run', 'inconclusive'].includes(row.status) ||
+      typeof row.importance !== 'number' || !Number.isFinite(row.importance) || row.importance < 0 || row.importance > 1 ||
+      !Number.isSafeInteger(row.evidenceCount) || row.evidenceCount < 0 || !validEvidenceRefs(row.evidenceRefs))) return false;
+  if (value.rankedActions.some(row => !isRecord(row) || !validId(row.id) || !validId(row.objectiveId) ||
+      !['inspect', 'verify', 'repair', 'create', 'integrate', 'improve'].includes(row.type) ||
+      typeof row.tool !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(row.tool) ||
+      !validPriority(row.relativePriority) || typeof row.blocked !== 'boolean')) return false;
+  try { return canonicalJson(value).length <= 12000; } catch { return false; }
+}
+
 const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
 function assertEvent(event) {
@@ -316,6 +343,8 @@ export function reduceMission(current, event) {
               !mechanics.has(item.mechanic) || !['passed', 'failed', 'not_run'].includes(item.status) ||
               (item.reason != null && (typeof item.reason !== 'string' || !/^[A-Z0-9_.:-]{1,100}$/.test(item.reason)))
             )) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          } else if (key === 'gameQualityDecision') {
+            if (!validGameQualityDecision(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
           } else if (key === 'assetAudit') {
             const counters = ['checked', 'verified', 'failed', 'omittedCount', 'missingReferenceCount',
               'unboundCount', 'gameObjectNotFoundCount', 'unreferencedCount', 'invalidAnimationBindingCount',
