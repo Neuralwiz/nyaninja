@@ -15,6 +15,7 @@ import { createDurableObjectMissionAttachmentStore } from '../core/durable-objec
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
+import { createProjectConnectionVault } from './project-connection-vault.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -63,6 +64,10 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage, budgetUsd: configuredAssetBudget
     });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
+    this.projectConnectionVault = createProjectConnectionVault({
+      storage: ctx.storage,
+      encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY
+    });
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
       prefix: 'nyaninja:missions:',
@@ -86,6 +91,10 @@ export class RepairCoordinator extends DurableObject {
   completeVerification(input) { return this.bridge.completeVerification(input); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
+  listProjectConnections(input) { return this.projectConnectionVault.list(input); }
+  getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }
+  putProjectConnectionCredential(input) { return this.projectConnectionVault.put(input); }
+  revokeProjectConnection(input) { return this.projectConnectionVault.revoke(input); }
   issueProjectPreviewCapability(input) { return this.projectOwnerAccessStore.issuePreviewCapability(input); }
   authorizeProjectPreviewCapability(input) { return this.projectOwnerAccessStore.authorizePreviewCapability(input); }
   createWorkspaceExecutionSnapshot() { return this.projectWorkspaceStore.createExecutionSnapshot(); }
