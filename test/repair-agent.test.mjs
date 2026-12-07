@@ -588,6 +588,6 @@ test('RepairAgent receives Math Lab hypotheses and hash-bound graph before propo
     assert.equal(received.constraints.repairEvidenceGraph.counts.current, 1);
     assert.ok(received.constraints.failureIntelligence.hypotheses.length > 0);
     assert.equal(received.constraints.repairEvidenceRules.staleEvidence.includes('never'), true);
-    assert.equal(result.capsule.environment.failureIntelligence.hypotheses.length, 0);
+    assert.ok(result.capsule.environment.failureIntelligence.hypotheses.length > 0);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
