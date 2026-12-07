@@ -1469,7 +1469,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
   'build.artifact_preview_completed', 'build.project_build_completed',
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
-  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded',
+  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded', 'gameplay.requirements_contract_registered',
   'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
   'project.memory_loaded', 'project.memory_unavailable'
 ]);
@@ -1560,6 +1560,18 @@ function chatAgentActivityFromEvent(event) {
     details.artifactDigest = event.artifactDigest;
   }
   if (typeof event.browserStatus === 'string') details.browserStatus = safeChatActivityText(event.browserStatus, 48);
+  if (type === 'gameplay.requirements_contract_registered' && Array.isArray(event.objectives)) {
+    details.requirementContract = {
+      schema: 'nyaninja/game-requirement-contract/v1',
+      digest: typeof event.contractDigest === 'string' && /^[a-f0-9]{64}$/.test(event.contractDigest) ? event.contractDigest : null,
+      sourceDigest: typeof event.sourceDigest === 'string' && /^[a-f0-9]{64}$/.test(event.sourceDigest) ? event.sourceDigest : null,
+      objectives: event.objectives.slice(0, 24).filter(row => row && typeof row === 'object' &&
+        typeof row.id === 'string' && typeof row.sourceText === 'string' &&
+        typeof row.outcome === 'string' && typeof row.importance === 'number')
+        .map(row => ({ id: row.id.slice(0, 64), sourceText: row.sourceText.slice(0, 500),
+          outcome: row.outcome.slice(0, 600), importance: row.importance }))
+    };
+  }
   if (type === 'gameplay.quality_decision_recorded' && event.qualityDecision?.schema === 'nyaninja/game-quality-decision/v1') {
     const decision = event.qualityDecision;
     details.gameQualityDecision = {
@@ -1917,7 +1929,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
     missionId, runId: effectiveRunId, attemptId, now: Date.now()
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
-  return { missionId, history, runId: effectiveRunId, resumed, images: persistedImage ? [persistedImage] : [] };
+  return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed, images: persistedImage ? [persistedImage] : [] };
 }
 async function appendChatMissionEvent(projectCoordinator, { projectId, missionId, runId, attemptId, type, payload, idempotencyKey = null }) {
   return projectCoordinator.appendMissionEvent({
@@ -2106,6 +2118,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
+  const priorRequirementActivity = (missionContext?.events ?? []).flatMap(event =>
+    event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
+  ).reverse().find(item => item?.activityType === 'gameplay.requirements_contract_registered' &&
+    item.details?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
+  if (priorRequirementActivity?.details?.requirementContract) {
+    try {
+      const saved = priorRequirementActivity.details.requirementContract;
+      const restored = validateGameRequirementContract({ objectives: saved.objectives }, ownerGoal);
+      if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
+    } catch {}
+  }
   // The durable project budget is the primary spend guard; this is only a secondary runaway-call ceiling.
   // Per-run image cap. Sets run up to six images; the USD budget gate remains the real spend limit.
   const MAX_GAME_ASSET_GENERATIONS_PER_RUN = 12;
@@ -3287,8 +3310,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       execute: async input => {
         const contract = validateGameRequirementContract(input, ownerGoal);
         gameRequirementContract = contract;
+        const beforeActivity = activityIndex;
         emit({ type: 'gameplay.requirements_contract_registered', contractDigest: contract.digest,
-          sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length });
+          sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
+          objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })) });
+        await flushAgentActivity();
+        await activityWriteTail;
+        if (activityPersistError || activityPersistedCount < beforeActivity) throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
         return { status: 'registered', schema: contract.schema, digest: contract.digest,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })),
