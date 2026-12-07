@@ -532,7 +532,7 @@ export function installNyaKit(root) {
       readability: readabilityReport() };
   }
   /**
-   * contract({ snapshot, arrange, controls, canvas, worldToCanvas, seed })
+   * contract({ snapshot, arrange, controls, testPlan, canvas, worldToCanvas, seed })
    *  snapshot(): the game's own state (see docs/architecture/proof-carrying-games.md)
    *  arrange(name): optional test arrangement (near_enemy, loot_nearby, near_exit, boss_arena, low_hp, give_item)
    *  worldToCanvas(x, y): optional; lets the kit add viewport coordinates for mouse aiming
