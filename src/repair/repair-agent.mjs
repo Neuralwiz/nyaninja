@@ -75,6 +75,39 @@ function summarizeBaselineDiagnostic(evaluation, evaluatorSha256, baselineDigest
   };
 }
 
+
+function verifyFreshHoldoutReceipt(receipt, expected) {
+  const seeds = receipt?.holdoutSeeds;
+  if (!receipt || receipt.schema !== 'nyaninja/fresh-holdout-receipt/v1' ||
+      receipt.status !== 'completed' || receipt.executed !== true || receipt.passed !== true ||
+      receipt.baselineExecuted !== true || receipt.candidateExecuted !== true ||
+      receipt.candidatePassed !== true || receipt.regressions !== 0 ||
+      receipt.evaluatorSha256 !== expected.evaluatorSha256 ||
+      receipt.sourceCommitSha !== expected.sourceCommitSha ||
+      receipt.workspaceRevision !== expected.workspaceRevision ||
+      receipt.baselineDigest !== expected.baselineDigest ||
+      receipt.candidateDigest !== expected.candidateDigest ||
+      !Array.isArray(seeds) || !seeds.length || seeds.length > 32 ||
+      !seeds.every(seed => typeof seed === 'string' && seed.length > 0 && seed.length <= 160) ||
+      new Set(seeds).size !== seeds.length ||
+      seeds.some(seed => expected.priorSeeds.includes(seed)) ||
+      receipt.holdoutSeedDigest !== sha256(canonicalJson([...seeds].sort())) ||
+      !/^[a-f0-9]{64}$/.test(receipt.planDigest ?? '') ||
+      !/^[a-f0-9]{64}$/.test(receipt.observationDigest ?? '') ||
+      !receipt.isolation || receipt.isolation.hostHidden !== true ||
+      receipt.isolation.workspaceReadOnly !== true ||
+      receipt.isolation.networkBlocked !== true ||
+      receipt.isolation.credentialsWithheld !== true) {
+    throw new Error('REPAIR_FRESH_HOLDOUT_RECEIPT_INVALID');
+  }
+  return Object.freeze({
+    status: 'completed', passed: true, holdoutSeeds: Object.freeze([...seeds]),
+    holdoutSeedDigest: receipt.holdoutSeedDigest, planDigest: receipt.planDigest,
+    observationDigest: receipt.observationDigest, regressions: 0,
+    isolation: Object.freeze({ ...receipt.isolation })
+  });
+}
+
 function applyExactEdits(files, edits, policy) {
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 12) throw new Error('REPAIR_EDIT_SET_INVALID');
   const normalizedEdits = edits.map(edit => {
@@ -186,7 +219,7 @@ async function appendChangeCapsule(journal, capsule) {
 
 export async function runRepairAgent({
   goal, projectRoot = null, snapshotFiles = null, inspectPaths, workspacePaths = inspectPaths, writablePaths,
-  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null,
+  model, executor, evaluator, maxCandidates = 3, signal, patternEngine = null, journal = null, repairContext = null, holdoutVerifier = null,
   projectId = null, missionId = null, repository = null, sourceCommitSha = null, workspaceRevision = null,
   agentVersion = null, onEvent = null
 } = {}) {
@@ -199,6 +232,12 @@ export async function runRepairAgent({
     throw new Error('REPAIR_AGENT_ADAPTERS_REQUIRED');
   }
 
+  if (repairContext?.requireFreshHoldout === true &&
+      (!holdoutVerifier || typeof holdoutVerifier.id !== 'string' ||
+       !/^[a-f0-9]{64}$/.test(holdoutVerifier.sha256 ?? '') ||
+       typeof holdoutVerifier.evaluate !== 'function')) {
+    throw new Error('REPAIR_FRESH_HOLDOUT_VERIFIER_REQUIRED');
+  }
   const emit = event => { try { onEvent?.(Object.freeze({ at: new Date().toISOString(), ...event })); } catch {} };
   const root = projectRoot ? await realpath(projectRoot) : null;
   emit({ type: 'repair.snapshot_started' });
@@ -485,8 +524,39 @@ export async function runRepairAgent({
 
       const evaluatorTrusted = evaluation?.evaluatorSha256 === evaluator.sha256;
       emit({ type: 'repair.evaluation_completed', candidateId: id, status: evaluation?.status ?? 'not_run', exitCode: Number.isInteger(evaluation?.exitCode) ? evaluation.exitCode : null, testsPassed: evaluation?.testsPassed === true, evaluatorTrusted });
-      const passed = evaluation?.status === 'completed' && evaluation.exitCode === 0 &&
+      const basePassed = evaluation?.status === 'completed' && evaluation.exitCode === 0 &&
         evaluation.testsPassed === true && evaluatorTrusted;
+      let freshHoldout = { status: 'not_run', passed: false, reason: 'BASE_EVALUATION_NOT_PASSED' };
+      if (basePassed && repairContext?.requireFreshHoldout === true) {
+        try {
+          const candidateDigest = sha256(JSON.stringify(applied.files.map(({ path, sha256 }) => ({ path, sha256 }))));
+          const priorSeeds = Array.isArray(repairContext.seedLedger) ? repairContext.seedLedger : [];
+          const receipt = await holdoutVerifier.evaluate({
+            candidateId: id,
+            baseline: { digest: baselineDigest, files: baselineFiles.map(({ path, content, sha256 }) => ({ path, content, sha256 })) },
+            candidate: { digest: candidateDigest, files: applied.files.map(({ path, content, sha256 }) => ({ path, content, sha256 })) },
+            evaluator: { id: evaluator.id, sha256: evaluator.sha256 },
+            sourceCommitSha: sourceCommitSha ?? repairContext.sourceCommitSha ?? null,
+            workspaceRevision: workspaceRevision ?? repairContext.workspaceRevision ?? null,
+            priorSeeds, signal
+          });
+          freshHoldout = verifyFreshHoldoutReceipt(receipt, {
+            evaluatorSha256: evaluator.sha256,
+            sourceCommitSha: sourceCommitSha ?? repairContext.sourceCommitSha ?? null,
+            workspaceRevision: workspaceRevision ?? repairContext.workspaceRevision ?? null,
+            baselineDigest, candidateDigest, priorSeeds
+          });
+        } catch (error) {
+          freshHoldout = {
+            status: 'unknown', passed: false,
+            reason: String(error?.code ?? error?.message ?? error?.name ?? 'FRESH_HOLDOUT_FAILED').slice(0, 160)
+          };
+        }
+        emit({ type: 'repair.fresh_holdout_completed', candidateId: id,
+          status: freshHoldout.status, passed: freshHoldout.passed === true,
+          planDigest: freshHoldout.planDigest ?? null });
+      }
+      const passed = basePassed && (repairContext?.requireFreshHoldout !== true || freshHoldout.passed === true);
       results.push({
         id,
         hypothesis: String(candidate?.hypothesis ?? ''),
@@ -503,7 +573,8 @@ export async function runRepairAgent({
           artifactDigest: evaluation?.artifactDigest ?? null,
           logsDigest: evaluation?.logsDigest ?? null,
           sandbox: evaluation?.sandbox ?? null,
-          errorCode: evaluation?.errorCode ?? null
+          freshHoldout,
+          errorCode: evaluation?.errorCode ?? (!passed && basePassed ? 'FRESH_HOLDOUT_NOT_VERIFIED' : null)
         },
         eligible: passed
       });
@@ -667,6 +738,7 @@ export async function runRepairAgent({
           sandbox: baselineDiagnostic.sandbox
         } : { status: 'not_run' },
         diagnosticExecution,
+        holdoutVerifier: holdoutVerifier ? { id: holdoutVerifier.id, sha256: holdoutVerifier.sha256 } : null,
         failureIntelligenceInput,
         failureIntelligence
       },
@@ -769,6 +841,7 @@ function summarizeRepairCandidate(candidate) {
       status: candidate.evaluation.status ?? null,
       exitCode: candidate.evaluation.exitCode ?? null,
       testsPassed: candidate.evaluation.testsPassed === true,
+      freshHoldout: candidate.evaluation.freshHoldout ?? { status: 'not_run' },
       evaluatorTrusted: candidate.evaluation.evaluatorTrusted == null ? null : candidate.evaluation.evaluatorTrusted === true,
       errorCode: candidate.evaluation.errorCode ?? null,
       sandbox: sandbox ? {
