@@ -245,6 +245,38 @@ export async function runRepairAgent({
 
   const baselineDigest = sha256(JSON.stringify(baselineFiles.map(({ path, sha256 }) => ({ path, sha256 }))));
   emit({ type: 'repair.snapshot_ready', fileCount: baselineFiles.length, inspectFileCount: inspectFiles.length, baselineDigest });
+  const incomingEvidenceIdentity = {
+    artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? repairContext?.artifactDigest ?? null,
+    ...(repairContext?.sourceDigest ? { sourceDigest: repairContext.sourceDigest } : {}),
+    ...((repairContext?.evaluatorDigest ?? repairContext?.evaluator?.sha256)
+      ? { evaluatorDigest: repairContext.evaluatorDigest ?? repairContext.evaluator.sha256 } : {}),
+    ...(repairContext?.planDigest ? { planDigest: repairContext.planDigest } : {}),
+    sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
+    workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null
+  };
+  const incomingRepairEvidence = {
+    diagnostics: repairContext?.diagnostics ?? [],
+    failureEvidence: repairContext?.failureEvidence ?? null,
+    observations: repairContext?.observations ?? []
+  };
+  const hasIncomingEvidence = incomingRepairEvidence.diagnostics.length > 0 ||
+    incomingRepairEvidence.observations.length > 0 || incomingRepairEvidence.failureEvidence != null;
+  const preRepairFailureIntelligence = hasIncomingEvidence
+    ? analyzeRepairFailure({
+        status: 'no_candidate', candidates: [],
+        repairEvidence: incomingRepairEvidence,
+        identity: incomingEvidenceIdentity,
+        attemptedExperimentKinds: repairContext?.attemptedExperimentKinds ?? []
+      })
+    : null;
+  if (preRepairFailureIntelligence) {
+    emit({
+      type: 'repair.evidence_hypotheses_ready',
+      evidenceGraphFingerprint: preRepairFailureIntelligence.evidenceGraph?.fingerprint ?? null,
+      hypothesisCount: preRepairFailureIntelligence.hypotheses?.length ?? 0,
+      rootCause: preRepairFailureIntelligence.rootCause ?? 'unknown'
+    });
+  }
   // Reuse only strategies that the Pattern Engine already classifies as
   // supported or independently proven in scope. These remain untrusted
   // reference material; they never alter write policy or proof requirements.
@@ -255,6 +287,9 @@ export async function runRepairAgent({
     } else {
       try {
         const failureQuery = [
+          ...(preRepairFailureIntelligence?.families ?? []),
+          ...(preRepairFailureIntelligence?.signals ?? []).map(signal => signal.code),
+          ...(preRepairFailureIntelligence?.hypotheses ?? []).map(hypothesis => hypothesis.id),
           ...(repairContext?.failureIntelligence?.families ?? []),
           ...(repairContext?.failureIntelligence?.signals ?? []).map(signal => signal.code),
           ...(repairContext?.failureIntelligence?.hypotheses ?? []).map(hypothesis => hypothesis.id)
@@ -316,6 +351,21 @@ export async function runRepairAgent({
       protectedPaths: getProtectedPaths(),
       editFormat: 'exact-match-replacement',
       evaluator: { id: evaluator.id, sha256: evaluator.sha256 },
+      repairEvidenceGraph: preRepairFailureIntelligence?.evidenceGraph ?? null,
+      failureIntelligence: preRepairFailureIntelligence ? {
+        families: preRepairFailureIntelligence.families,
+        signals: preRepairFailureIntelligence.signals,
+        hypotheses: preRepairFailureIntelligence.hypotheses,
+        experimentPlan: preRepairFailureIntelligence.experimentPlan,
+        rootCause: preRepairFailureIntelligence.rootCause
+      } : null,
+      repairEvidenceRules: {
+        evidenceTrust: 'hash-bound observations are diagnostic evidence, not proof of root cause',
+        useHypotheses: 'form minimal targeted repair candidates from supported hypotheses',
+        falsify: 'preserve contradictory evidence and avoid changing unrelated mechanics',
+        staleEvidence: 'never treat stale or unbound observations as current',
+        uncertainty: 'if evidence is insufficient, propose a read-only diagnostic rather than guessing'
+      },
       priorStrategies: strategyContext.cards,
       strategyContextRules: {
         status: strategyContext.status,
@@ -508,8 +558,10 @@ export async function runRepairAgent({
       }
     }
 
-    let failureIntelligence = null;
-    let failureIntelligenceInput = null;
+    let failureIntelligence = preRepairFailureIntelligence;
+    let failureIntelligenceInput = preRepairFailureIntelligence ? {
+      status: 'pre_repair_evidence', repairEvidence: incomingRepairEvidence, identity: incomingEvidenceIdentity
+    } : null;
     let diagnosticExecution = { status: 'not_run', reason: selected ? 'CANDIDATE_SELECTED' : 'NO_DIAGNOSTIC_PLAN' };
     if (!selected) {
       const identity = {
