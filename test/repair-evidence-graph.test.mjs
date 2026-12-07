@@ -60,3 +60,18 @@ test('failure intelligence consumes cross-surface evidence without claiming root
   assert.equal(result.evidenceGraph.counts.failed, 1);
   assert.equal(result.nextExperiment.kind, 'rebind_runtime_evidence');
 });
+
+
+test('evidence graph binds source, evaluator and plan digests independently from artifact digest', () => {
+  const sourceDigest = 'd'.repeat(64);
+  const evaluatorDigest = 'e'.repeat(64);
+  const planDigest = 'f'.repeat(64);
+  const identity = { artifactDigest: artifact, sourceDigest, evaluatorDigest, planDigest, sourceCommitSha: commit, workspaceRevision: 19 };
+  const current = buildRepairEvidenceGraph({ identity, observations: [{ source: 'math_lab', kind: 'simulation', status: 'failed', artifactDigest: artifact, sourceDigest, evaluatorDigest, planDigest, sourceCommitSha: commit, workspaceRevision: 19 }] });
+  assert.equal(current.counts.current, 1);
+  assert.equal(current.counts.stale, 0);
+  assert.equal(current.observations[0].sourceDigest, sourceDigest);
+  const stale = buildRepairEvidenceGraph({ identity, observations: [{ source: 'math_lab', kind: 'simulation', status: 'failed', artifactDigest: artifact, sourceDigest, evaluatorDigest: '9'.repeat(64), planDigest, sourceCommitSha: commit, workspaceRevision: 19 }] });
+  assert.equal(stale.counts.stale, 1);
+  assert.deepEqual(stale.observations[0].bindingMismatches, ['evaluatorDigest']);
+});
