@@ -84,3 +84,18 @@ test('slot production guidance protects canonical math, deterministic replay and
     'Create original work'
   ]) assert.ok(guidance.includes(phrase), 'missing slot-specialist guidance: ' + phrase);
 });
+
+
+test('slot guidance coordinates premium-studio disciplines without a fixed slot template', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'SLOT STUDIO TEAM STANDARD',
+    'creative direction, game design, mathematics, art direction, animation/motion, sound, UX, engineering and QA',
+    'cluster pays',
+    'hold-and-win',
+    'original hybrid mechanics',
+    'sound/result synchronization',
+    'premium-studio craftsmanship',
+    'existing RepairAgent remains the one repair loop'
+  ]) assert.ok(guidance.includes(phrase), 'missing studio standard: ' + phrase);
+});
