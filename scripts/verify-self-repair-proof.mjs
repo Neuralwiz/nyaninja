@@ -90,6 +90,7 @@ function summarizeCapsuleCandidate(candidate) {
       status: candidate.evaluation.status ?? null,
       exitCode: candidate.evaluation.exitCode ?? null,
       testsPassed: candidate.evaluation.testsPassed === true,
+      freshHoldout: candidate.evaluation.freshHoldout ?? { status: 'not_run' },
       evaluatorTrusted: candidate.evaluation.evaluatorTrusted == null ? null : candidate.evaluation.evaluatorTrusted === true,
       errorCode: candidate.evaluation.errorCode ?? null,
       sandbox: sandbox ? {
