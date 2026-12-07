@@ -38,6 +38,7 @@ test('simulation plan requires declared mode, unique explicit seeds and exact so
   const a = adapter();
   const plan = createSlotSimulationPlan({ adapter: a, mode: 'base', seeds: ['seed-1', 'seed-2'], roundsPerSeed: 100, sourceDigest: 'b'.repeat(64) });
   assert.equal(plan.totalRoundBudget, 200);
+  assert.match(plan.planDigest, /^[a-f0-9]{64}$/);
   assert.equal(plan.execution, 'sandbox_required');
   assert.equal(plan.network, 'disabled');
   assert.throws(() => createSlotSimulationPlan({ adapter: a, mode: 'unknown', seeds: ['seed-1'], roundsPerSeed: 1, sourceDigest: 'b'.repeat(64) }), { message: 'SLOT_MATH_MODE_UNSUPPORTED' });
