@@ -167,8 +167,8 @@ svg { display: block; }
 }
 .studio-brand { display: flex; align-items: center; gap: 10px; min-width: 0; color: var(--text-1); }
 .studio-brand-mark {
-  width: 36px;
-  height: 36px;
+  width: 30px;
+  height: 30px;
   flex: 0 0 30px;
   display: grid;
   place-items: center;
@@ -1083,8 +1083,8 @@ svg { display: block; }
 .mission-library-heading span, .mission-library-footnote { color: var(--text-3); font-size: var(--fs-xs); line-height: 1.55; }
 .mission-library-close {
   flex: 0 0 auto;
-  width: 30px;
-  height: 30px;
+  width: 36px;
+  height: 36px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
