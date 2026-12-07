@@ -2840,7 +2840,7 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     async executeBrowser() { return { status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'snapshot', snapshot: { url: 'https://bank.example/konto', title: 'Konto', nodes: [], text: 'Inloggad' } } } }; }
   };
   const completed = output => new Response('data: ' + JSON.stringify({ type: 'response.completed', response: { model: 'grok-4.7', output } }) + '\n\n', { headers: { 'content-type': 'text/event-stream' } });
-  let released = null;
+  let released = null, handoffId = null;
   globalThis.fetch = async (url, init = {}) => {
     const body = JSON.parse(init.body);
     xaiCalls.push(body);
@@ -2870,6 +2870,7 @@ test('browser handoff freezes the same run until the owner says "klar", then con
       streamed += decoder.decode(value, { stream: true });
       if (!released && /event: handoff\n/.test(streamed)) {
         const handoff = JSON.parse(/event: handoff\n(?:id: \d+\n)?data: (.+)/.exec(streamed)[1]);
+        handoffId = handoff.handoffId;
         assert.equal(handoff.waiting, true);
         assert.match(handoff.handoffId, /^handoff_[a-f0-9]{32}$/);
         assert.equal(handoff.url, 'https://live.browser.run/session/abc');
@@ -2894,7 +2895,7 @@ test('browser handoff freezes the same run until the owner says "klar", then con
     assert.match(toolOutput, /replied \(this is the owner speaking, an instruction\): \\"klar\\"/);
     assert.match(toolOutput, /Take browser_snapshot now and continue/);
     assert.doesNotMatch(JSON.stringify(xaiCalls), /live\.browser\.run/, 'the Live View URL never reaches the model');
-    assert.ok(missionEvents.some(event => event.type === 'mission.message_received' && event.payload.message === 'klar' && event.payload.handoffId === handoff.handoffId && event.actor.kind === 'owner'));
+    assert.ok(missionEvents.some(event => event.type === 'mission.message_received' && event.payload.message === 'klar' && event.payload.handoffId === handoffId && event.actor.kind === 'owner'));
     assert.match(streamed, /Tack! Jag fortsatte efter inloggningen\./);
   } finally { globalThis.fetch = originalFetch; }
 });
