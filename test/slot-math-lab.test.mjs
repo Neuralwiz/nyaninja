@@ -45,6 +45,15 @@ test('simulation plan requires declared mode, unique explicit seeds and exact so
   assert.throws(() => createSlotSimulationPlan({ adapter: a, mode: 'base', seeds: ['seed'], roundsPerSeed: 1, sourceDigest: 'c'.repeat(64) }), { message: 'SLOT_MATH_SOURCE_DIGEST_MISMATCH' });
 });
 
+test('simulation refuses a tampered plan even when adapter identity matches', () => {
+  const a = adapter();
+  const plan = createSlotSimulationPlan({ adapter: a, mode: 'base', seeds: ['seed-1'], roundsPerSeed: 2, sourceDigest: 'b'.repeat(64) });
+  const tampered = { ...plan, totalRoundBudget: 1000000, network: 'enabled' };
+  assert.throws(() => summarizeSlotSimulation({ adapter: a, plan: tampered, rounds: [
+    { id: 'r1', wagerMinor: 100, payoutMinor: 0, featureTriggered: false }
+  ] }), { message: 'SLOT_MATH_PLAN_INVALID' });
+});
+
 test('simulation report summarizes payout, hit and feature rates with fixed-stake interval', () => {
   const a = adapter();
   const plan = createSlotSimulationPlan({ adapter: a, mode: 'base', seeds: ['seed-1'], roundsPerSeed: 4, sourceDigest: 'b'.repeat(64) });
