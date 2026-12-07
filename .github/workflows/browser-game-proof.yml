@@ -29,6 +29,9 @@ on:
       - 'demo/studio/**'
       - 'scripts/run-studio-browser-smoke.mjs'
       - 'scripts/run-studio-chat-state-smoke.mjs'
+      - 'scripts/run-studio-no-autospend-smoke.mjs'
+      - 'src/core/chat-live-run.mjs'
+      - 'src/core/xai-credits.mjs'
       - 'scripts/run-asset-readability-proof.mjs'
       - 'scripts/run-moments-proof.mjs'
       - 'scripts/run-studio-build-board-smoke.mjs'
@@ -79,6 +82,8 @@ jobs:
         run: npm run studio:browser-smoke
       - name: Verify Studio chat states (dropped connection, Markdown, approval card)
         run: npm run studio:chat-state-smoke
+      - name: Verify nothing spends xAI credits by itself (paused runs, preview errors, Stoppa, credits widget)
+        run: npm run studio:no-autospend-smoke
       - name: Verify Studio live build board and saved games (desktop and phone)
         run: npm run studio:build-board-smoke
       - name: Verify Studio phone keyboard (16px fields, composer above keyboard, no zoom)

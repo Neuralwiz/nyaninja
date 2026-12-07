@@ -10,3 +10,9 @@
 
 /studio.js
   Cache-Control: no-cache
+
+/credits.css
+  Cache-Control: no-cache
+
+/credits.js
+  Cache-Control: no-cache

@@ -60,8 +60,9 @@ function decl(selector, property, media = null) {
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 1);
+  assert.equal(scripts.length, 2, 'application script plus the credits widget');
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
+  assert.match(markup, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[1])).length, 0);
   assert.doesNotThrow(() => new Script(appScript, { filename: "demo/studio/studio.js" }));
 });
@@ -242,7 +243,7 @@ test("Studio exposes an owner-scoped Mission Library and an explicit new-session
   assert.match(html, /function startNewMission/);
   assert.match(html, /Pausad · väntar på ditt val/);
   assert.doesNotMatch(html, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
-  assert.match(html, /textContent="Fortsätt uppdraget"/);
+  assert.match(html, /resumeButton\.textContent="Fortsätt uppdraget"/);
   assert.match(html, /NyaNinja minns fortfarande projektet/);
 });
 

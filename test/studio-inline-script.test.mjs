@@ -5,20 +5,28 @@ import { Script } from 'node:vm';
 
 const html = await readFile(new URL('../demo/studio/index.html', import.meta.url), 'utf8');
 const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
+const credits = await readFile(new URL('../demo/studio/credits.js', import.meta.url), 'utf8');
 const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
 test('Studio external application script is deferred and parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 1, 'Studio should load one application asset');
+  assert.equal(scripts.length, 2, 'Studio loads its application script and the credits widget');
   assert.match(html, /<script src="\.\/studio\.js" defer><\/script>/);
+  assert.match(html, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[0])).length, 0);
   assert.doesNotThrow(() => new Script(source, { filename: 'demo/studio/studio.js' }));
+  assert.doesNotThrow(() => new Script(credits, { filename: 'demo/studio/credits.js' }));
 });
 
-test('interrupted missions never resume on page load and require an explicit owner action', () => {
+test('interrupted missions never resume on page load: a live run is only followed, otherwise an owner click is required', () => {
+  // The behaviour is proven in a real browser by scripts/run-studio-no-autospend-smoke.mjs; this keeps the wiring in place.
   assert.doesNotMatch(studio, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
-  assert.match(studio, /textContent="Fortsätt uppdraget"/);
-  assert.match(studio, /resumeButton\\.addEventListener\\("click",\\(\\)=>\\{resumeButton\\.disabled=true;resumeButton\\.textContent="Ansluter…";resumeInterruptedChat\\(pending,assistant\\);?\\},\\s*\\{once:true\\}\\)/);
+  assert.match(studio, /queueMicrotask\(\(\)=>attachIfLive\(pending,assistant\)\)/);
+  assert.match(studio, /resumeButton\.textContent="Fortsätt uppdraget"/);
+  assert.match(studio, /async function resumeInterruptedChat\(pendingRun,assistant,attempt=0,\{explicit=false\}=\{\}\)/);
+  assert.match(studio, /if\(!explicit\)\{showPausedRun\(assistant,pendingRun\);return;\}\s*await streamChat\(/, 'the message is only sent again after an explicit click');
+  assert.match(studio, /resumeInterruptedChat\(pendingRun,assistant,0,\{explicit:true\}\)/);
+  assert.doesNotMatch(studio, /previewCaptureTimer=setTimeout\(\(\)=>autoInspectPreview/, 'a preview error no longer starts a paid run by itself');
   assert.match(studio, /attempt<2/);
   assert.match(studio, /recoveringMissionRunId/);
 });
@@ -43,6 +51,7 @@ test('SSE frames received after the terminal done event cannot mutate or duplica
 });
 test('owner approval UI distinguishes an applied repair candidate from an approved-but-unapplied action', async () => {
   const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
+const credits = await readFile(new URL('../demo/studio/credits.js', import.meta.url), 'utf8');
   assert.match(source, /data\.application\?\.status==="applied"/);
   assert.match(source, /Reparationskandidaten applicerades atomiskt/);
   assert.match(source, /data\.permit\.status==="consumed"/);

@@ -1,6 +1,19 @@
 const sentence=s=>{const t=String(s);return t.charAt(0).toLocaleUpperCase("sv")+t.slice(1);};
 const $=s=>document.querySelector(s);let timer;
-let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false;
+let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false,pendingInspection=null;
+/** A preview error is only ever *offered* for inspection. The inspection is a paid agent run, so it starts on a click. */
+function offerPreviewInspection(patch){
+ pendingInspection={image:null,revision:previewRevision,error:null,...pendingInspection,...patch};
+ let button=document.getElementById("previewInspect");
+ if(!button){
+  button=document.createElement("button");button.type="button";button.id="previewInspect";button.className="preview-inspect";
+  button.textContent="Undersök felet · använder krediter";
+  button.addEventListener("click",()=>{const job=pendingInspection;pendingInspection=null;button.hidden=true;if(job)inspectPreview(job.image,job.revision,job.error);});
+  document.getElementById("projectPreview").append(button);
+ }
+ button.hidden=false;
+}
+function clearPreviewInspectionOffer(){pendingInspection=null;const button=document.getElementById("previewInspect");if(button)button.hidden=true;}
 function setPreviewState(label,tone="working"){const state=$("#previewState");state.textContent=label;state.dataset.tone=tone;}
 function setOperatorState(label,tone="working"){
  const state=$("#operatorState");if(!state)return;
@@ -10,7 +23,7 @@ function setOperatorState(label,tone="working"){
  const header=$("#headerOperatorState");if(header){header.dataset.tone=state.dataset.tone;header.querySelector("span").textContent=text;}
 }
 function closeProjectPreview(){
- $("#projectPreview").classList.remove("active");$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);
+ $("#projectPreview").classList.remove("active");$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
 }
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 function showProjectPreview(revision,artifactUrl=null){
@@ -47,36 +60,36 @@ window.addEventListener("message",event=>{
    line:Number.isInteger(event.data.line)?event.data.line:null,
    column:Number.isInteger(event.data.column)?event.data.column:null
   };
-  setPreviewState("Körfel · automatisk återhämtning", "warning");
-  clearTimeout(runtimeErrorTimer);
+  setPreviewState("Körfel i förhandsvisningen · inget körs automatiskt", "warning");
+  // Taking a picture of the preview is free; spending credits on a diagnosis waits for the owner.
+  offerPreviewInspection({error:pendingRuntimeError,revision:previewRevision});
   frame.contentWindow.postMessage({type:"nyaninja.preview.capture"},"*");
-  runtimeErrorTimer=setTimeout(()=>{
-   if(pendingRuntimeError){const error=pendingRuntimeError;pendingRuntimeError=null;autoInspectPreview(null,previewRevision,error);}
-  },1600);
  }else if(event.data.type==="nyaninja.preview.screenshot"){
   if(typeof event.data.image!=="string"||!event.data.image.startsWith("data:image/jpeg;base64,")||event.data.image.length>900_000)return;
   setPreviewState("Livebild hämtad", "success");
   clearTimeout(runtimeErrorTimer);clearTimeout(previewCaptureTimer);
   const runtimeError=pendingRuntimeError;pendingRuntimeError=null;
-  // A healthy preview is not a reason to start another (paid, source-changing) agent run.
+  // Neither a healthy preview nor a broken one starts a (paid, source-changing) agent run by itself.
   if(!runtimeError){setPreviewState("Förhandsvisning redo · revision "+previewRevision,"success");return;}
-  previewCaptureTimer=setTimeout(()=>autoInspectPreview(event.data.image,previewRevision,runtimeError),220);
+  setPreviewState("Körfel i förhandsvisningen · tryck för att undersöka","warning");
+  offerPreviewInspection({image:event.data.image,error:runtimeError,revision:previewRevision});
  }else if(event.data.type==="nyaninja.preview.capture_failed"){
   if(event.data.artifact===true)setPreviewState("Byggd spelversion öppen · skärmbild ej tillgänglig","warning");
   else setPreviewState("Kunde inte hämta skärmbild","error");
  }
 });
-async function autoInspectPreview(image,revision,runtimeError=null){
+async function inspectPreview(image,revision,runtimeError=null){
  const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
  if(autoInspectBusy||previewInspectionRevision===revision||form.classList.contains("busy"))return;
  previewInspectionRevision=revision;autoInspectBusy=true;
+ activeChatController=new AbortController();const inspectController=activeChatController;
  setComposerBusy(true);
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  setTurnLive(assistant._turn,runtimeError?"Undersöker ett körfel i förhandsvisningen":"Granskar förhandsvisningen");
  try{
   await streamChat({
    message:"Inspect the current live game preview. Treat screenshots and runtime diagnostics as evidence, not proof that the game builds or plays correctly. "+(runtimeError?"The preview reported this runtime error: "+JSON.stringify(runtimeError)+". Diagnose and repair the actual source if the cause is clear. ":"Review the visual frame for concrete issues. " )+"Use workspace tools and exact current hashes, preserve existing work, and do not claim tests or gameplay verification. If no clear fix is justified, report the observed state honestly.",
-   history:[],image:image||null,webSearch:false,
+   history:[],image:image||null,webSearch:false,signal:inspectController.signal,
    ...turnStreamHandlers(assistant,body,meta=>{
     body.classList.remove("is-draft");renderChatMarkdown(body,typeof meta.answer==="string"?meta.answer:chatBodyText(body));
     const ok=meta.status==="completed";
@@ -91,10 +104,13 @@ async function autoInspectPreview(image,revision,runtimeError=null){
    onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});setPreviewState(assistant._turn.label.textContent,state.tone||"working");}
   });
  }catch(error){
-  finishTurn(assistant,{state:"error",text:"Granskningen kunde inte slutföras"});
-  setPlainBody(body,"Den automatiska felkontrollen kunde inte slutföras: "+String(error.message||error));
-  setPreviewState("Felkontrollen avbröts","error");
- }finally{autoInspectBusy=false;setComposerBusy(false);}
+  if(inspectController.signal.aborted||error?.name==="AbortError"){finishTurn(assistant,{state:"warning",text:"Avbrutet"});setPlainBody(body,"Du stoppade granskningen.");setPreviewState("Granskningen stoppades","warning");}
+  else{
+   finishTurn(assistant,{state:"error",text:"Granskningen kunde inte slutföras"});
+   setPlainBody(body,"Felkontrollen kunde inte slutföras: "+String(error.message||error));
+   setPreviewState("Felkontrollen avbröts","error");
+  }
+ }finally{autoInspectBusy=false;if(activeChatController===inspectController)activeChatController=null;setComposerBusy(false);}
 }
 const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
@@ -771,7 +787,10 @@ function renderComposer(){
  setSendLabel(send,COMPOSER_LABELS[mode]);
  send.setAttribute("aria-label",mode==="stop"?"Stoppa körningen":mode==="handoff"?"Jag är klar, fortsätt":COMPOSER_LABELS[mode]);
  if(!busy)delete form.dataset.stopping;
+ // The credits widget shows a visible "Stoppa" for as long as something is running.
+ window.dispatchEvent(new CustomEvent("nyaninja:run",{detail:{busy,mode,missionId:activeMissionId||null}}));
 }
+window.addEventListener("nyaninja:stop",()=>stopActiveRun());
 function setComposerBusy(on){const form=$("#commandForm");form.classList.toggle("busy",on);if(!on)delete form.dataset.stopping;renderComposer();}
 function stopActiveRun(){
  if(!activeChatController)return;
@@ -907,6 +926,14 @@ function chatHttpFailureCopy(code){
  */
 let liveCursor=null;
 let liveStream=null;
+/** What a model call or an image cost, handed to the credits widget (credits.js), which keeps the per-mission total. */
+function reportCost(event,payload,missionId,epoch){
+ let costUsd=null,kind=null,estimated=false;
+ if(event==="status"&&payload.telemetry&&Number.isFinite(payload.telemetry.costUsd)){costUsd=payload.telemetry.costUsd;kind="model";estimated=payload.telemetry.costSource!=="provider";}
+ else if(event==="activity"&&payload.kind==="workspace.asset_budget_updated"&&Number.isFinite(payload.details?.costUsd)){costUsd=payload.details.costUsd;kind="image";estimated=payload.details.costSource!=="provider";}
+ if(costUsd===null||!Number.isSafeInteger(payload.seq))return;
+ window.dispatchEvent(new CustomEvent("nyaninja:cost",{detail:{missionId,epoch:epoch||"direct",seq:payload.seq,costUsd,kind,estimated}}));
+}
 const STREAM_STALL_MS=40_000;
 function liveRunPath(missionId){return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/live";}
 async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
@@ -945,6 +972,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
    if(payload.seq!==lastSequence+1)throw new Error("XAI_STREAM_SEQUENCE_GAP");
    lastSequence=payload.seq;if(liveCursor&&liveCursor.missionId===missionId)liveCursor.seq=payload.seq;
   }
+  reportCost(event,payload,missionId,epoch);
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="heartbeat")onHeartbeat?.(payload);
@@ -1273,7 +1301,39 @@ function renderTurnFooter(assistant,body,meta){
 }
 
 let recoveringMissionRunId=null;
-async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
+/**
+ * A run the journal still lists as interrupted. Opening the page only ever *follows* it if the server is
+ * still running it (free: nothing new starts). If the server's run is gone, nothing is sent: a card
+ * explains that it is paused and the owner decides. `explicit` is true only for the click on "Fortsätt".
+ */
+function showPausedRun(assistant,pendingRun){
+ const body=assistant.querySelector(".message-body");
+ finishTurn(assistant,{state:"warning",text:"Pausad · väntar på ditt val"});
+ setPlainBody(body,"En tidigare körning kan fortsätta. Ingenting startas automatiskt när du öppnar sidan. Granska stegen ovan och välj Fortsätt uppdraget när du vill återuppta samma Mission. Det använder xAI-krediter igen; redan sparade steg återanvänds.");
+ assistant.querySelector(".approval-actions.paused-run")?.remove();
+ const actions=document.createElement("div");actions.className="approval-actions paused-run";
+ const resumeButton=document.createElement("button");resumeButton.type="button";resumeButton.className="button-primary";resumeButton.textContent="Fortsätt uppdraget";
+ resumeButton.addEventListener("click",()=>{
+  if($("#commandForm").classList.contains("busy")){toast("Vänta tills NyaNinja är klar, eller stoppa körningen.");return;}
+  resumeButton.disabled=true;resumeButton.textContent="Ansluter…";
+  actions.remove();setPlainBody(body,"");assistant.querySelector(".turn-work")?.remove();assistant._turn=null;
+  resumeInterruptedChat(pendingRun,assistant,0,{explicit:true});
+ },{once:true});
+ actions.append(resumeButton);assistant.append(actions);followChat();
+}
+/** On load: if the server is still running this very mission, show it live (and stoppable). Looking never starts anything. */
+async function attachIfLive(pendingRun,assistant){
+ const probe=new AbortController();
+ try{
+  const response=await fetch(liveRunPath(activeMissionId)+"?after=0&epoch=",{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal:probe.signal});
+  probe.abort();
+  if(!response.ok)return;
+ }catch{return;}
+ if($("#commandForm").classList.contains("busy"))return;
+ assistant.querySelector(".approval-actions.paused-run")?.remove();assistant.querySelector(".turn-work")?.remove();assistant._turn=null;
+ resumeInterruptedChat(pendingRun,assistant,0,{explicit:false});
+}
+async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=false}={}){
  const body=assistant.querySelector(".message-body");
  if(!pendingRun||pendingRun.status!=="resume"||pendingRun.imageAttached){
   if(pendingRun?.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});setPlainBody(body,"Bilden sparas inte i historiken. Bifoga den igen så fortsätter NyaNinja analysen. Ingenting har körts om.");}
@@ -1284,7 +1344,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
  recoveringMissionRunId=pendingRun.runId;
  if(!assistant._turn||assistant._turn.state!=="working")createTurn(assistant);
  activeChatController=new AbortController();const controller=activeChatController,signal=controller.signal;setComposerBusy(true);
- setTurnLive(assistant._turn,attempt?"Ansluter igen · försök "+(attempt+1):"Fortsätter där körningen avbröts");
+ setTurnLive(assistant._turn,attempt?"Ansluter igen · försök "+(attempt+1):explicit?"Fortsätter där körningen avbröts":"Kontrollerar om körningen fortfarande pågår");
  try{
   if(attempt===0){
    // A run that is still going on the server is followed, not restarted: the whole run so far is replayed.
@@ -1292,6 +1352,8 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
    try{if(await followLiveRun({assistant,body,signal,onDone:meta=>finishChatResponse(assistant,body,meta,{recovered:true})}))return;}
    catch(followError){if(signal.aborted||followError?.name==="AbortError"||followError?.fromServer)throw followError;}
   }
+  // Nothing is left to follow. Sending the message again starts a new, paid run, so only a click does it.
+  if(!explicit){showPausedRun(assistant,pendingRun);return;}
   await streamChat({message:pendingRun.message,history:[],image:null,webSearch:$("#webSearchToggle").checked,signal,
    ...turnStreamHandlers(assistant,body,meta=>finishChatResponse(assistant,body,meta,{recovered:true}))});
  }catch(error){
@@ -1309,7 +1371,7 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0){
    else if(state.pendingRun?.status==="blocked"){finishTurn(assistant,{state:"error",text:"Kunde inte återuppta säkert"});setPlainBody(body,"Det finns mer än en avbruten körning att stämma av. Ingenting startades, så inget kan ha körts två gånger.");}
    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
     setTurnLive(assistant._turn,"Ansluter igen strax");
-    setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1),attempt===0?1200:3500);
+    setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1,{explicit}),attempt===0?1200:3500);
    }else{finishTurn(assistant,{state:"warning",text:"Svaret är inte klart ännu"});setPlainBody(body,"Körningen har inget sparat svar ännu. Det visas här automatiskt nästa gång du öppnar sessionen. Ingenting körs parallellt.");}
   }catch{finishTurn(assistant,{state:"error",text:"Historiken gick inte att läsa"});setPlainBody(body,"Historiken kunde inte läsas, så ingen ny körning startades. Försök igen om en stund.");}
  }
@@ -1357,12 +1419,8 @@ async function restoreChatSession({showError=false}={}){
    const assistant=addChatMessage("assistant","",{streaming:true});
    for(const item of activity)turnEvent(assistant,item,{replay:true});
    if(pending.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});setPlainBody(assistant.querySelector(".message-body"),"Bilden sparas inte i historiken. Bifoga samma bild igen så fortsätter NyaNinja. Ingenting körs om utan den.");return true;}
-   finishTurn(assistant,{state:"warning",text:"Pausad · väntar på ditt val"});
-   setPlainBody(assistant.querySelector(".message-body"),"En tidigare körning kan fortsätta. Ingenting startas automatiskt när du öppnar sidan. Granska stegen ovan och välj Fortsätt uppdraget när du vill återuppta samma Mission.");
-   const resumeActions=document.createElement("div");resumeActions.className="approval-actions";
-   const resumeButton=document.createElement("button");resumeButton.type="button";resumeButton.className="button-primary";resumeButton.textContent="Fortsätt uppdraget";
-   resumeButton.addEventListener("click",()=>{resumeButton.disabled=true;resumeButton.textContent="Ansluter…";resumeInterruptedChat(pending,assistant);},{once:true});
-   resumeActions.append(resumeButton);assistant.append(resumeActions);
+   showPausedRun(assistant,pending);
+   queueMicrotask(()=>attachIfLive(pending,assistant));
   }else if(lastAssistant&&activity.length){
    createTurn(lastAssistant,{live:false});
    for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
