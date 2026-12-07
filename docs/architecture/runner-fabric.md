@@ -11,6 +11,7 @@ The first implementation is a provider-neutral Runner Bridge contract with a SQL
 `queued -> running -> result_submitted -> verifying -> completed | failed | needs_reconciliation`
 
 - Enqueue is idempotent: the same idempotency key and payload returns the same job; a changed payload under that key is rejected.
+- Mission task jobs can carry an immutable planDigest/taskId/claimId link. The link is included in the idempotency digest and every outbox event, so runner activity can be reconciled to the exact committed task and scheduler lease rather than merely to a chat run.
 - Claim is atomic through a versioned compare-and-swap store operation.
 - A claim returns a random job-scoped bearer capability. Only its SHA-256 digest is persisted.
 - The capability is bound to one job, runner identity, source commit, evaluator digest, write roots and lease expiry.

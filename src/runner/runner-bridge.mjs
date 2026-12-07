@@ -103,6 +103,14 @@ function validateJobInput(input) {
     fail('RUNNER_EVALUATOR_ARGV_INVALID');
   }
   assertId(input.missionId, 'RUNNER_MISSION_ID_REQUIRED');
+  if (input.missionTask != null) {
+    const link = input.missionTask;
+    if (!isRecord(link) || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/.test(link.taskId ?? '') ||
+        !DIGEST.test(link.planDigest ?? '') ||
+        typeof link.claimId !== 'string' || !/^[A-Za-z0-9_-]{16,160}$/.test(link.claimId)) {
+      fail('RUNNER_MISSION_TASK_LINK_INVALID');
+    }
+  }
   if (input.workspaceSnapshot != null && (!isRecord(input.workspaceSnapshot) ||
       !/^[a-f0-9]{32}$/.test(input.workspaceSnapshot.snapshotId ?? '') ||
       !Number.isSafeInteger(input.workspaceSnapshot.revision) || input.workspaceSnapshot.revision < 0 ||
@@ -189,6 +197,7 @@ export function createRunnerBridge({
             payloadDigest: next.payloadDigest,
             sourceCommitSha: next.source.commitSha,
             evaluatorSha256: next.evaluator.sha256,
+            missionTask: next.missionTask ? clone(next.missionTask) : null,
             runnerId: next.lease?.runnerId ?? next.runnerReceipt?.runnerId ?? null,
             leaseExpiresAt: next.lease?.expiresAt ?? null,
             receiptDigest: next.runnerReceipt ? sha256(canonicalJson(next.runnerReceipt)) : null,
@@ -223,6 +232,11 @@ export function createRunnerBridge({
         runId: input.runId,
         projectId: input.projectId,
         missionId: input.missionId ?? null,
+        missionTask: input.missionTask ? {
+          taskId: input.missionTask.taskId,
+          planDigest: input.missionTask.planDigest,
+          claimId: input.missionTask.claimId
+        } : null,
         workspaceSnapshot: input.workspaceSnapshot ? { snapshotId: input.workspaceSnapshot.snapshotId, revision: input.workspaceSnapshot.revision, manifestSha256: input.workspaceSnapshot.manifestSha256 } : null,
         source: { repository: input.source.repository, commitSha: input.source.commitSha.toLowerCase() },
         task: {
@@ -247,6 +261,7 @@ export function createRunnerBridge({
           correlationId: payload.missionId, causationId: payload.runId,
           payload: { runId: payload.runId, jobId: id, state: 'queued', attempt: 0, payloadDigest,
             sourceCommitSha: payload.source.commitSha, evaluatorSha256: payload.evaluator.sha256,
+            missionTask: payload.missionTask ? clone(payload.missionTask) : null,
             runnerId: null, leaseExpiresAt: null, receiptDigest: null, verification: null },
           createdAt, deliveredAt: null, journalSeq: null
         }]

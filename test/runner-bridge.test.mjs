@@ -39,6 +39,30 @@ test('enqueue is idempotent and rejects a reused key with different work', async
   await assert.rejects(() => runner.enqueue({ ...base(), task: { ...base().task, instructions: 'Different task' } }), /RUNNER_IDEMPOTENCY_CONFLICT/);
 });
 
+test('runner lifecycle remains bound to the exact committed Mission task and claim', async () => {
+  const runner = bridge();
+  const input = {
+    ...base(),
+    missionTask: {
+      taskId: 'repair-source',
+      planDigest: digest('compiled-mission-plan'),
+      claimId: 'claim_0123456789abcdef'
+    }
+  };
+  const { job } = await runner.enqueue(input);
+  assert.deepEqual(job.missionTask, input.missionTask);
+  assert.deepEqual(job.missionOutbox[0].payload.missionTask, input.missionTask);
+  const claim = await runner.claimNext({ runnerId: 'mission-task-runner' });
+  const events = await runner.listMissionOutbox({ missionId: 'mission-1' });
+  assert.ok(events.every(event => event.payload.missionTask.taskId === 'repair-source'));
+  assert.ok(events.every(event => event.payload.missionTask.planDigest === input.missionTask.planDigest));
+  assert.ok(events.every(event => event.payload.missionTask.claimId === input.missionTask.claimId));
+  assert.equal(claim.job.missionTask.claimId, input.missionTask.claimId);
+  await assert.rejects(() => runner.enqueue({
+    ...base(), missionTask: { ...input.missionTask, planDigest: 'not-a-digest' }
+  }), /RUNNER_MISSION_TASK_LINK_INVALID/);
+});
+
 test('claim grants a job-scoped capability and persists only its digest', async () => {
   const runner = bridge();
   const { job } = await runner.enqueue(base());
