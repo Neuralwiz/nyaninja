@@ -60,6 +60,10 @@ test('Math Lab discovers a foreign project and emits hash-bound round batches in
   assert.equal(result.status, 'completed');
   assert.equal(result.evidenceGraph.counts.current, 3);
   assert.equal(result.evidenceGraph.counts.failed, 0);
+  const roundEvidence = result.evidenceGraph.observations.find(item => item.kind === 'game_round_batch');
+  assert.equal(roundEvidence.measurements.score.mean, 5);
+  assert.match(roundEvidence.roundsDigest, /^[a-f0-9]{64}$/);
+  assert.equal(roundEvidence.sampleCount, 2);
   assert.equal(result.repairContext.observations[0].source, 'math_lab');
   assert.match(result.repairContext.observations[0].code, /^round_batch_[a-f0-9]{64}$/);
   assert.equal(result.repairContext.sourceCommitSha, 'a'.repeat(40));
