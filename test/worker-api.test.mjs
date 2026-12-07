@@ -2903,7 +2903,7 @@ test('chat exposes workspace_apply_edits and commits a model-issued multi-file d
     const stream = await result.text();
     assert.equal(result.status, 200);
     assert.ok(xaiCalls[0].tools.some(tool => tool.name === 'workspace_apply_edits'));
-    assert.equal(xaiCalls[0].tools.some(tool => tool.name === 'workspace_edit_file'), false);
+    assert.ok(xaiCalls[0].tools.some(tool => tool.name === 'workspace_edit_file'));
     assert.equal(calls.filter(item => item[0] === 'applyWorkspaceEdits').length, 1);
     assert.equal((await store.readFile({ path: 'src/game.js' })).content, 'let speed = 2;\nloop(speed);\n');
     assert.equal((await store.readFile({ path: 'src/hud.js' })).content, 'export const hud = true;\n');
