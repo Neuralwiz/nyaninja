@@ -74,6 +74,8 @@ test('project-authored probes override legacy scenarios only after strict valida
   assert.match(calls[1], /"key":"KeyC","ms":120/);
   assert.equal(result.run.projectPlanStatus, 'accepted');
   assert.match(result.run.projectPlanDigest, /^[a-f0-9]{64}$/);
+  assert.equal(result.ledger.projectPlanStatus, 'accepted');
+  assert.match(result.ledger.projectPlanDigest, /^[a-f0-9]{64}$/);
 });
 
 test('project-authored probes reject unbounded or executable operations', async () => {
