@@ -44,7 +44,7 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
     !sliceSpec.outputAssetIds.every(id=>ID.test(id))||!safePathBase(sliceSpec.outputPathBase)||
     !/^[a-z][a-z0-9_-]{0,31}$/.test(sliceSpec.animationState??'')||!ID.test(sliceSpec.sequenceId??'')||
     (sliceSpec.fps!==undefined&&(!Number.isSafeInteger(sliceSpec.fps)||sliceSpec.fps<1||sliceSpec.fps>24))||
-    (sliceSpec.loop!==undefined&&typeof sliceSpec.loop!=='boolean)))fail('GAME_ASSET_SLICE_INPUT_INVALID');
+    (sliceSpec.loop!==undefined&&typeof sliceSpec.loop!=='boolean')))fail('GAME_ASSET_SLICE_INPUT_INVALID');
    const source=await projectCoordinator.getProjectAsset({projectId,assetId:sourceAssetId});
    if(!source||source.sha256!==expectedSha256)fail('GAME_ASSET_CAS_CONFLICT');
    if(source.scope==='product'||!source.binding||typeof source.binding.gameObjectId!=='string'||!ID.test(source.assetId??'')||
