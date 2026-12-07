@@ -523,7 +523,8 @@ export async function runRepairAgent({
         baselineDiagnostic,
         repairEvidence: {
           diagnostics: repairContext?.diagnostics ?? [],
-          failureEvidence: repairContext?.failureEvidence ?? null
+          failureEvidence: repairContext?.failureEvidence ?? null,
+          observations: repairContext?.observations ?? []
         },
         identity,
         attemptedExperimentKinds: repairContext?.attemptedExperimentKinds ?? []
@@ -755,6 +756,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
   const initialEvidenceGraph = buildRepairEvidenceGraph({
     diagnostics: input.repairContext?.diagnostics ?? [],
     failureEvidence: input.repairContext?.failureEvidence ?? null,
+    observations: input.repairContext?.observations ?? [],
     identity: {
       artifactDigest: input.repairContext?.failureEvidence?.artifactDigest ?? null,
       sourceCommitSha: input.sourceCommitSha ?? input.repairContext?.sourceCommitSha ?? null,
@@ -814,7 +816,11 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       }
       const failureIntelligence = analyzeRepairFailure({
         status: 'error', errorCode, candidates: [],
-        repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
+        repairEvidence: {
+          diagnostics: input.repairContext?.diagnostics ?? [],
+          failureEvidence: input.repairContext?.failureEvidence ?? null,
+          observations: input.repairContext?.observations ?? []
+        },
         attemptedExperimentKinds: attempts
           .filter(item => item.diagnosticExecution && item.diagnosticExecution.status !== 'not_run')
           .map(item => item.diagnosticExecution.kind).filter(Boolean),
@@ -850,7 +856,11 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       ? null
       : result.failureIntelligence ?? analyzeRepairFailure({
           status: result.status, candidates: candidateSummaries, baselineDiagnostic: result.baselineDiagnostic,
-          repairEvidence: { diagnostics: input.repairContext?.diagnostics ?? [], failureEvidence: input.repairContext?.failureEvidence ?? null },
+          repairEvidence: {
+          diagnostics: input.repairContext?.diagnostics ?? [],
+          failureEvidence: input.repairContext?.failureEvidence ?? null,
+          observations: input.repairContext?.observations ?? []
+        },
           attemptedExperimentKinds: attempts
             .filter(item => item.diagnosticExecution && item.diagnosticExecution.status !== 'not_run')
             .map(item => item.diagnosticExecution.kind).filter(Boolean),
