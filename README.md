@@ -5,6 +5,16 @@ The next-generation foundation for an autonomous creation and engineering system
 The repository now includes a Worker-backed xAI chat path, optional web search and screenshot input, a Durable Object-backed project workspace when configured, and a sandboxed HTML preview. The wider mission, runner, repair, browser-proof and reality modules are at different maturity levels; this README keeps those boundaries explicit rather than presenting the whole roadmap as finished.
 
 
+## Mission, research and collaboration direction
+
+NyaNinja is being developed as a long-term autonomous engineering capability—not primarily as a SaaS product to sell. The initial research proving ground is game engineering: understand an unfamiliar project, observe real gameplay, diagnose and repair a reproducible problem, then independently verify the exact candidate artifact.
+
+- [Mission, research and collaboration charter](docs/strategy/mission-and-collaboration-charter.md): north star, workstreams, evidence discipline, partner pathways, IP/safety and long-term stewardship.
+- [Autonomous Game Engineering Benchmark](docs/experiments/autonomous-game-engineering-benchmark.md): acceptance gates for controlled fixtures, unfamiliar external games and quality evolution.
+- [Project Rescue capability](docs/product/project-rescue.md): the flagship real-project demonstration and its technical gates. It is not a promise that NyaNinja is launch-ready or a SaaS-first sales plan.
+
+The current implementation and deployment boundaries below remain authoritative; strategic ambition does not upgrade a capability's maturity status.
+
 ## Chat, project workspace and preview (implemented at the Worker boundary)
 
 - POST /api/chat streams Grok Responses API output as Server-Sent Events, accepts one bounded screenshot input, and can expose XAI web search when the request enables it.

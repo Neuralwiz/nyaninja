@@ -1,182 +1,115 @@
-# Product decision: NyaNinja Project Rescue
+# NyaNinja Project Rescue — flagship capability
 
-**Status:** product direction accepted; implementation is not yet launch-ready  
-**Primary customer:** independent developers and small software teams with an existing GitHub repository  
-**Commercial objective:** earn the first repeatable revenue from a narrow, demonstrable engineering outcome before expanding the platform
+**Status:** strategic application and research demonstrator; not a commitment to sell NyaNinja as a SaaS product.  
+**Purpose:** make the autonomous engineering capability concrete on real repositories and create a credible path to external evaluation and collaboration.
 
-## The product promise
+## The capability
 
 > Give NyaNinja a real project and a concrete goal. It investigates the project, identifies problems it can substantiate, reproduces what it can, proposes or applies a bounded repair with permission, and shows exactly what changed and what the evidence proves.
 
-The product is not "an AI that writes code". Its differentiator is a traceable engineering outcome:
+The value is reduced engineering uncertainty and demonstrated improvement—not model activity or token volume.
 
-- a finding is tied to source evidence;
-- a bug is called reproduced only when a repeatable check demonstrates it;
-- a repair is tied to an exact source revision and patch;
-- tests are identified by the command actually run and its observed outcome;
-- a successful build is not presented as proof of correct runtime behaviour;
-- independent verification is separate from the agent that made the change;
-- anything not run, not observed, ambiguous or blocked remains visibly unverified.
+A finding is tied to source evidence; a bug is called reproduced only after a repeatable check; a repair is tied to an exact source revision and patch; commands and outcomes are recorded; build success is not runtime correctness; independent verification is separate from the repair agent; and unknown/not-run/blocked remain explicit.
 
-The customer buys reduced engineering uncertainty and useful changes, not model activity or token volume.
+## Why this matters
 
-## Initial offer: a narrow Project Rescue
+Project Rescue is the first field application for the broader NyaNinja research thesis. It forces the system to connect:
 
-Start with repositories that can be inspected safely and have a discoverable, executable test/build workflow. Expand framework and language coverage from observed customer demand, not from a hard-coded marketing list.
+- project and architecture understanding;
+- immutable source capture;
+- safe execution and real runtime observation;
+- causal diagnosis and bounded change;
+- regression checks and independent verification;
+- a reviewable evidence package.
 
-### First paid deliverable
+The initial proving ground is game projects, where gameplay behaviour, assets, controls, visual feedback and runtime correctness all matter. The same foundations may later support other software domains.
 
-A Project Rescue report containing:
+## Demonstration journey
 
-1. Repository identity, branch and exact source commit inspected.
-2. Scope and limitations of the inspection.
-3. Prioritized findings with file/line evidence and impact rationale.
-4. Reproduction steps and results where reproduction was possible.
-5. Repair proposals, each tied to the finding it addresses.
-6. Exact patch/change identity for any approved repair.
-7. Commands actually executed, exit status, duration and bounded logs.
-8. Separate build, test, runtime/browser and independent-verification statuses.
-9. Remaining risks, untested areas and recommended next action.
+1. Select a permission-compatible repository and pin its exact commit.
+2. Discover project structure, toolchain, build/test entry points and project-specific instructions.
+3. Form findings with source/runtime evidence; label unproven ideas as hypotheses.
+4. Reproduce the baseline failure where possible.
+5. Create a candidate only inside an isolated, explicitly authorized workspace.
+6. Run baseline and candidate checks under the same frozen criteria.
+7. Launch the exact candidate artifact and observe the relevant runtime behaviour.
+8. Ask a separate verifier to assess the claim and evidence.
+9. Deliver a concise report, reviewable patch and replayable evidence bundle.
 
-A report must never manufacture counts, severity, saved time, test coverage or "bugs fixed" metrics. A finding without adequate evidence is labelled a hypothesis, not a confirmed defect.
+The report includes repository identity and revision, scope and limitations, findings and reproduction steps, patch identity, commands and observed outcomes, separate build/test/runtime/verification statuses, remaining risks and next steps.
 
-### Customer journey
+## Current release gates
 
-1. **Connect:** customer authorizes the official GitHub App and selects one repository. No personal access token is pasted into chat.
-2. **Scope:** customer chooses read-only audit or explicitly requests repair. NyaNinja states the source revision and proposed scope before consequential work.
-3. **Inspect:** NyaNinja discovers project structure, language/toolchain, package/build/test entry points and repository-specific instructions. Unsupported or ambiguous environments are reported, not guessed into a green result.
-4. **Diagnose:** findings are ranked by evidence strength, impact and repairability. The agent distinguishes observed facts from hypotheses.
-5. **Reproduce:** run the smallest safe, relevant check in an isolated environment. Preserve the baseline result.
-6. **Repair:** only after explicit authorization, create a candidate from the immutable source snapshot. Never write directly to the customer's default branch in the initial offer.
-7. **Verify:** rerun the baseline and relevant regression checks against the candidate. Use a separate verifier for acceptance; browser/runtime evidence is required when the claim depends on runtime behaviour.
-8. **Deliver:** present a concise report and a reviewable patch/branch. The customer chooses whether to merge.
-9. **Return:** offer scheduled re-checks or a follow-up repair engagement only after the first result has delivered value.
+### Gate 1 — read-only external project understanding
 
-## Release stages
-
-### Stage 0 — prove the offer manually (no feature claims)
-
-Use a small number of explicitly assisted pilot engagements. The operator may perform steps manually where the product does not yet automate them, but the report must distinguish manual work from NyaNinja execution. Do not accept sensitive or production-critical repositories without an agreed data-handling and rollback process.
-
-### Stage 1 — read-only GitHub audit (first self-serve milestone)
-
-Required before calling the audit self-serve:
-
-- Official GitHub App installation and OAuth/callback configuration.
-- Repository selection with least-privilege permissions.
-- Verified installation identity and repository access test.
+- Official GitHub App authorization and least-privilege repository selection.
+- Verified installation identity and repository access.
 - Immutable source snapshot bound to repository, branch and commit SHA.
-- Secret-aware handling: do not send credentials or secret values to the model or include them in reports/logs.
-- Project discovery and supported inspection commands with time/output/resource limits.
-- Evidence-backed findings and a downloadable, owner-controlled report.
-- Clear unsupported-project and partial-inspection outcomes.
-- User-visible data retention, deletion and access boundaries.
+- Secret-aware inspection and bounded commands/resources.
+- Evidence-backed project map and findings.
+- Clear unsupported/partial outcomes and owner-controlled retention/deletion.
 
-The current Studio connections page explicitly says platform connections are waiting for activation. This stage is therefore a real launch blocker, not a UI polish task.
+The Connections page still describes platform OAuth as awaiting activation. This remains a real external integration blocker.
 
-### Stage 2 — approved candidate repair
+### Gate 2 — model-generated candidate repair
 
-Required before selling autonomous repair:
+- Candidate materialized from pinned source snapshot.
+- Server-enforced write scope and isolated execution.
+- Candidate patch and artifact manifests content-addressed.
+- No direct write to an external project's default branch.
+- Baseline and candidate checks executed with receipts.
+- Independent verifier can reject a deliberately bad candidate.
+- Timeouts, lease loss, output overflow and ambiguous execution remain unknown or require reconciliation.
 
-- Candidate workspace materialized from the pinned source snapshot.
-- Write access constrained by trusted server-side policy; never trust model-supplied arbitrary write roots.
-- Candidate patch and artifact manifests content-addressed and persisted.
-- No direct push to the customer's default branch.
-- Build/test commands selected from repository evidence and policy, then executed in isolation.
-- Baseline and candidate outcomes compared without changing acceptance criteria to make a patch pass.
-- Independent verifier evaluates the candidate and cannot rely solely on the repair agent's self-report.
-- Cancellation, timeout, output overflow, lease loss and partial execution remain unknown or require reconciliation where appropriate.
-- Reviewable patch/branch and rollback path.
+The existing Runner Fabric and repair components are not yet a complete production candidate-patch/artifact/independent-verification service. Do not claim otherwise.
 
-The existing Runner Fabric currently executes a pinned evaluator over a read-only snapshot and is not provisioned as a persistent production runner. It does not yet provide the complete candidate-patch/artifact/independent-verification path. Do not describe it as production autonomous repair.
+### Gate 3 — exact-artifact gameplay proof
 
-### Stage 3 — recurring project care
+- The model itself proposes the candidate change; no fixture-specific hard-coded patch.
+- Frozen Playwright evaluator remains outside candidate write scope.
+- Baseline failure is reproduced.
+- The exact candidate artifact is launched and exercised.
+- Independent browser/runtime receipt binds to source, patch, artifact and Mission identity.
+- Negative controls and regression mutants are rejected.
 
-Only after Stage 1 and Stage 2 are reliable:
+### Gate 4 — external generalization
 
-- Re-scan on a customer-selected schedule or repository event.
-- Compare findings across pinned revisions and deduplicate recurring issues.
-- Notify only on material, evidence-backed changes.
-- Keep each run independently traceable and cost-bounded.
-- Provide an easy pause, disconnect and data-deletion path.
+- Attempt at least three unfamiliar, permission-compatible game projects across at least two runtime/build profiles.
+- Record every attempt, including unsupported projects and failures.
+- Complete the full repair-and-verification path on at least two before claiming repeatability.
+- Use matched tasks with the same model outside NyaNinja to test whether the integrated system adds measurable value.
+- Obtain review from someone who did not implement the benchmark.
 
-## Product boundaries and architecture
+The [Autonomous Game Engineering Benchmark](../experiments/autonomous-game-engineering-benchmark.md) defines detailed protocol and claim rules.
 
-Keep one Operator and one authoritative execution/evidence lifecycle.
+## Architecture boundaries
 
-- **Operator:** interprets the customer's goal, chooses capabilities and coordinates work.
-- **Mission:** owns the task identity, approvals, state and durable event history.
-- **Project Intelligence:** discovers repository structure, source relationships, project instructions and executable contracts.
-- **GitHub source provider:** owns installation identity, repository selection and immutable source capture.
-- **Runner Bridge:** dispatches bounded work against the pinned snapshot; no second scheduler or job database.
-- **Candidate/build adapters:** create and evaluate a candidate in the existing isolated execution boundary.
-- **Browser Run / Reality:** observes the actual candidate runtime where relevant.
-- **Verifier:** independently checks the claim and evidence.
-- **RunJournal / Mission stream:** retain bounded, hash-linked references and lifecycle transitions. Large source trees, patches and logs remain in their authoritative artifact store, referenced by digest.
+Keep one Operator and one authoritative execution/evidence lifecycle:
 
-Architecture Intelligence should be a derived capability over source, contracts, runtime traces and receipts. It must not become a parallel agent, mutable duplicate repository map or second evidence registry.
+- Operator coordinates the work.
+- Mission owns task identity, approvals, state and durable event history.
+- Project Intelligence discovers repository structure and executable contracts.
+- GitHub source provider owns installation identity, repository selection and immutable source capture.
+- Runner Bridge dispatches bounded work against the pinned snapshot.
+- Existing candidate/build adapters create and evaluate candidates.
+- Browser Run / Reality observes the exact candidate runtime.
+- Independent Verifier checks the claim.
+- RunJournal / Mission stream retain bounded, hash-linked references; large source trees, patches and logs remain in their authoritative artifact store.
 
-## Trust language
+Do not create a second repair engine, benchmark agent, journal, project memory or scheduler.
 
-Use these labels consistently in the UI and report:
+## How this can create external opportunity
 
-- **Discovered:** found in source or repository metadata.
-- **Hypothesis:** plausible explanation that has not been reproduced.
-- **Reproduced:** a repeatable check demonstrated the failure on the pinned revision.
-- **Changed:** a patch was created and its digest recorded.
-- **Build passed:** the declared build command completed successfully.
-- **Tests passed:** the named tests completed successfully.
-- **Runtime observed:** the exact candidate was opened and relevant runtime evidence captured.
-- **Independently verified:** a separate verifier checked the stated acceptance condition.
-- **Unknown / not run / blocked:** never translated into success.
+The strongest output is a permissioned technical demonstration and evidence package, not a sales transcript.
 
-Never collapse these into one generic green "fixed" status.
+Potential collaborators include game studios, engine/tooling teams, AI and systems researchers, universities, and experienced independent engineers. Start with a bounded challenge or independent review: one project, one question, one reproducible result.
 
-## Pricing experiments (hypotheses, not validated market prices)
+Private repositories, findings and patches stay private unless their owner explicitly authorizes disclosure. Public demonstrations use owned or permissioned fixtures. Any manual intervention is disclosed.
 
-Test simple fixed-scope offers with early customers:
+Project Rescue may later support paid research, engineering engagements or a product offering if that becomes useful. That is optional and must not drive the technical claims or force a SaaS-first roadmap.
 
-- **Project Audit:** SEK 1,500–2,500 for a bounded, evidence-backed assessment.
-- **Project Rescue:** SEK 3,500–6,000 for an agreed scope of reproducible issues, approved patches and verification.
-- **Project Care:** SEK 1,500–3,000/month for a bounded recurring review after the service is operational.
+## Immediate execution priority
 
-Quote scope and limits before work. Track actual compute/model costs per engagement. Do not promise unlimited scans, arbitrary framework support or guaranteed bug elimination. Adjust pricing only after paid pilot feedback and delivery-cost data.
+**Model-generated Repair Agent candidate → isolated candidate → frozen browser-game evaluator → exact-artifact runtime → independent verifier → same-Mission evidence bundle.**
 
-## Distribution: make the result worth sharing
-
-The shareable object is the Project Rescue report, not a generic AI transcript.
-
-- Private by default; customer explicitly chooses whether to publish or share.
-- Public reports must be redacted and reviewed for secrets, proprietary source, personal data and internal infrastructure details.
-- Every public claim links to evidence the customer has authorized to disclose.
-- Show a compact before/after story: source revision, reproduced issue, change identity and verification outcome.
-- Do not publish customer repository names, patches or findings automatically.
-- A public demo must use a clearly labelled fixture or repository whose owner has granted permission.
-
-The product should create word of mouth through a surprising, trustworthy result. "Self-selling" is a distribution goal, not an assumption that marketing or customer discovery will be unnecessary.
-
-## Launch acceptance gates
-
-Do not call Project Rescue generally available until all are true:
-
-- [ ] A new user can authorize GitHub and select exactly one repository without pasting a token.
-- [ ] NyaNinja can identify and pin the exact repository revision it inspected.
-- [ ] A read-only audit completes on at least three representative external repositories, including an unsupported/ambiguous case that fails honestly.
-- [ ] At least one real defect is reproduced with a repeatable check and independently reviewed.
-- [ ] An approved candidate repair is applied without writing to the default branch.
-- [ ] Baseline and candidate checks run in an isolated environment with receipts and bounded logs.
-- [ ] An independent verifier can reject a deliberately bad candidate.
-- [ ] The report distinguishes all evidence states and contains no unsupported success claims.
-- [ ] Disconnect, authorization revocation and customer data deletion are tested.
-- [ ] A customer can understand the report without reading raw logs.
-- [ ] At least two external pilot customers complete the workflow; at least one pays, and delivery cost and time are measured.
-
-## First execution priority
-
-The highest-leverage next engineering slice is not another architecture abstraction. It is the first vertical path:
-
-**GitHub App authorization → repository selection → immutable source snapshot → read-only Project Intelligence audit → evidence-backed report.**
-
-This produces a useful, lower-risk paid deliverable before candidate repair is complete. Then extend the same Mission and source snapshot into approved candidate repair, build, Browser Run and independent verification.
-
-The release should be measured by an external user completing that path, not by module count, lines of code or internal demo status.
+This is the next capability gate because it joins the strongest existing pieces into one result that another engineer can inspect.
