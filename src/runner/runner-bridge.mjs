@@ -173,7 +173,7 @@ export function createRunnerBridge({
       if (!current) fail('RUNNER_JOB_NOT_FOUND');
       const next = update(clone(current));
       if (!next) return current;
-      if ((next.state !== current.state || next.heartbeatSeq !== current.heartbeatSeq) && next.missionId) {
+      if ((next.state !== current.state || next.attempt !== current.attempt || next.heartbeatSeq !== current.heartbeatSeq) && next.missionId) {
         const sequence = (next.missionOutbox?.length ?? 0) + 1;
         next.missionOutbox = [...(next.missionOutbox ?? []), {
           sequence,

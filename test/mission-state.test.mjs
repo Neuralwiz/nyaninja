@@ -423,3 +423,37 @@ test('mission journal stores bounded adaptive game quality decisions with their 
     }]
   }), /MISSION_ACTIVITY_DETAIL_INVALID/);
 });
+
+
+test('repair progress classifications are accepted as durable Mission activity', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'repair-run-1', attemptId: 'repair-attempt-1' });
+  m = apply(m, 'mission.agent_activity', {
+    runId: 'repair-run-1', attemptId: 'repair-attempt-1',
+    firstActivityIndex: 1, lastActivityIndex: 2,
+    items: [
+      {
+        index: 1, activityType: 'repair.progress_classified',
+        label: 'Repair bedömer framsteg: PROGRESSED', tone: 'working',
+        details: { attempt: 1, transition: 'PROGRESSED', progressed: true, repeated: false }
+      },
+      {
+        index: 2, activityType: 'repair.retry_scheduled',
+        label: 'Nytt reparationsförsök planerat', tone: 'working',
+        details: { attempt: 1, nextAttempt: 2 }
+      }
+    ]
+  });
+  assert.equal(m.lastAgentRun.activityCount, 2);
+  assert.equal(m.state, 'understanding');
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    runId: 'repair-run-1', attemptId: 'repair-attempt-1',
+    firstActivityIndex: 3, lastActivityIndex: 3,
+    items: [{
+      index: 3, activityType: 'repair.progress_classified',
+      label: 'Bad transition', tone: 'working',
+      details: { transition: 'GUESSED', progressed: true, repeated: false }
+    }]
+  }), /MISSION_ACTIVITY_DETAIL_INVALID/);
+});
