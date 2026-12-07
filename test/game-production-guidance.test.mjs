@@ -151,7 +151,7 @@ test('gameplay contracts are derived from the inspected project instead of fixed
     'Use the project’s existing engine, simulation and test harness',
     'do not force a new runtime',
     'Derive the probe contract from the requested mechanics',
-    'derive acceptable dimensions from the game camera'
+    'Derive acceptable dimensions from the game camera'
   ]) assert.ok(guidance.includes(phrase), 'missing adaptive contract rule: ' + phrase);
   for (const phrase of [
     'place the first collectible one cell',
