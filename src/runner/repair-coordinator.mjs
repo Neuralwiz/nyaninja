@@ -83,12 +83,59 @@ export class RepairCoordinator extends DurableObject {
     });
   }
 
-  enqueue(input) { return this.bridge.enqueue(input); }
-  claimNext(input) { return this.bridge.claimNext(input); }
-  heartbeat(input) { return this.bridge.heartbeat(input); }
-  submitResult(input) { return this.bridge.submitResult(input); }
-  beginVerification(input) { return this.bridge.beginVerification(input); }
-  completeVerification(input) { return this.bridge.completeVerification(input); }
+  async syncRunnerMissionOutbox() {
+    try {
+      const result = await this.bridge.flushMissionOutbox({
+        appendMissionEvent: command => this.appendMissionEvent({
+          ...command,
+          actor: { kind: 'system', id: 'runner-bridge' }
+        })
+      });
+      if (result.remaining > 0) await this.ctx.storage.setAlarm(Date.now() + 5_000);
+      return result;
+    } catch {
+      try { await this.ctx.storage.setAlarm(Date.now() + 5_000); } catch {}
+      return { status: 'pending', delivered: 0 };
+    }
+  }
+
+  async alarm() {
+    await this.syncRunnerMissionOutbox();
+  }
+
+  async enqueue(input) {
+    if (!input?.missionId || !await this.getMission({ projectId: input.projectId, missionId: input.missionId })) {
+      throw new Error('RUNNER_MISSION_NOT_FOUND');
+    }
+    const result = await this.bridge.enqueue(input);
+    await this.syncRunnerMissionOutbox();
+    return result;
+  }
+  async claimNext(input) {
+    const result = await this.bridge.claimNext(input);
+    await this.syncRunnerMissionOutbox();
+    return result;
+  }
+  async heartbeat(input) {
+    const result = await this.bridge.heartbeat(input);
+    await this.syncRunnerMissionOutbox();
+    return result;
+  }
+  async submitResult(input) {
+    const result = await this.bridge.submitResult(input);
+    await this.syncRunnerMissionOutbox();
+    return result;
+  }
+  async beginVerification(input) {
+    const result = await this.bridge.beginVerification(input);
+    await this.syncRunnerMissionOutbox();
+    return result;
+  }
+  async completeVerification(input) {
+    const result = await this.bridge.completeVerification(input);
+    await this.syncRunnerMissionOutbox();
+    return result;
+  }
   getJob(jobId) { return this.bridge.getJob(jobId); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }

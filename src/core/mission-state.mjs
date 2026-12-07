@@ -5,6 +5,7 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
+const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
@@ -26,7 +27,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.repair_capsule_recorded', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.repair_capsule_recorded', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -122,7 +123,7 @@ export function reduceMission(current, event) {
   if (current.missionId !== event.missionId || current.projectId !== event.projectId) fail('MISSION_IDENTITY_MISMATCH');
   if (event.expectedVersion !== current.version) fail('MISSION_VERSION_CONFLICT');
   if (event.seq !== current.lastSeq + 1) fail('MISSION_SEQUENCE_CONFLICT');
-  if (TERMINAL.has(current.state)) fail('MISSION_TERMINAL');
+  if (TERMINAL.has(current.state) && !EVIDENCE_ONLY_MISSION_EVENTS.has(event.type)) fail('MISSION_TERMINAL');
 
   let state = current.state;
   let resumeState = current.resumeState;
@@ -300,6 +301,23 @@ export function reduceMission(current, event) {
         runId, status: 'running', receiptCount: 0, receiptDigest: null,
         ...(attemptId ? { attemptId, activityCount: 0 } : {})
       };
+      break;
+    }
+    case 'mission.runner_activity': {
+      requirePayloadString(payload, 'runId', 160);
+      requirePayloadString(payload, 'jobId', 64);
+      if (!['queued', 'running', 'result_submitted', 'verifying', 'completed', 'failed', 'needs_reconciliation', 'cancelled'].includes(payload.state) ||
+          !Number.isSafeInteger(payload.attempt) || payload.attempt < 0 || payload.attempt > 5 ||
+          !/^[a-f0-9]{64}$/.test(payload.payloadDigest ?? '') ||
+          !/^[a-f0-9]{40,64}$/i.test(payload.sourceCommitSha ?? '') ||
+          !/^[a-f0-9]{64}$/.test(payload.evaluatorSha256 ?? '') ||
+          (payload.receiptDigest != null && !/^[a-f0-9]{64}$/.test(payload.receiptDigest)) ||
+          (payload.runnerId != null && (typeof payload.runnerId !== 'string' || payload.runnerId.length > 120)) ||
+          (payload.leaseExpiresAt != null && !validTime(payload.leaseExpiresAt)) ||
+          (payload.verification != null && (!isRecord(payload.verification) ||
+            !['not_run', 'passed', 'failed', 'needs_human'].includes(payload.verification.status)))) {
+        fail('MISSION_RUNNER_EVIDENCE_INVALID');
+      }
       break;
     }
     case 'mission.agent_activity': {

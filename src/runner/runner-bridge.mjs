@@ -173,11 +173,11 @@ export function createRunnerBridge({
       if (!current) fail('RUNNER_JOB_NOT_FOUND');
       const next = update(clone(current));
       if (!next) return current;
-      if (next.state !== current.state && next.missionId) {
+      if ((next.state !== current.state || next.heartbeatSeq !== current.heartbeatSeq) && next.missionId) {
         const sequence = (next.missionOutbox?.length ?? 0) + 1;
         next.missionOutbox = [...(next.missionOutbox ?? []), {
           sequence,
-          type: 'runner.job_state_changed',
+          type: 'mission.runner_activity',
           idempotencyKey: 'runner:' + next.jobId + ':' + sequence,
           projectId: next.projectId,
           missionId: next.missionId,
@@ -189,6 +189,8 @@ export function createRunnerBridge({
             payloadDigest: next.payloadDigest,
             sourceCommitSha: next.source.commitSha,
             evaluatorSha256: next.evaluator.sha256,
+            runnerId: next.lease?.runnerId ?? next.runnerReceipt?.runnerId ?? null,
+            leaseExpiresAt: next.lease?.expiresAt ?? null,
             receiptDigest: next.runnerReceipt ? sha256(canonicalJson(next.runnerReceipt)) : null,
             verification: next.verification ? clone(next.verification) : null
           },
@@ -239,13 +241,13 @@ export function createRunnerBridge({
         attempt: 0, createdAt, updatedAt: createdAt, lease: null,
         runnerResult: null, runnerReceipt: null, verification: null,
         missionOutbox: [{
-          sequence: 1, type: 'runner.job_state_changed',
+          sequence: 1, type: 'mission.runner_activity',
           idempotencyKey: 'runner:' + id + ':1',
           projectId: payload.projectId, missionId: payload.missionId, runId: payload.runId,
           correlationId: payload.missionId, causationId: payload.runId,
           payload: { jobId: id, state: 'queued', attempt: 0, payloadDigest,
             sourceCommitSha: payload.source.commitSha, evaluatorSha256: payload.evaluator.sha256,
-            receiptDigest: null, verification: null },
+            runnerId: null, leaseExpiresAt: null, receiptDigest: null, verification: null },
           createdAt, deliveredAt: null, journalSeq: null
         }]
       };
@@ -316,7 +318,9 @@ export function createRunnerBridge({
         verifyLease(current, runnerId, leaseToken);
         return {
           ...current,
-          lease: { ...current.lease, expiresAt: new Date(Date.parse(time()) + leaseMs).toISOString() }
+          lease: { ...current.lease, expiresAt: new Date(Date.parse(time()) + leaseMs).toISOString() },
+          heartbeatSeq: (current.heartbeatSeq ?? 0) + 1,
+          lastHeartbeatAt: time()
         };
       });
     },
