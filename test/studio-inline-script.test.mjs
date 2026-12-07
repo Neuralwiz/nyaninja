@@ -158,3 +158,12 @@ test('answers get the model\'s follow-up ideas, copy and retry, and drafts rende
   assert.match(draft, /requestAnimationFrame/);
   assert.match(draft, /\\\[\\\[/, 'a half-written suggestion line never shows');
 });
+
+
+test('the visible mission timer excludes browser owner handoff time',()=>{
+ assert.match(source,/function setTurnClockPaused\(turn,paused,now=Date\.now\(\)\)/);
+ assert.match(source,/function activeTurnElapsedMs\(turn,now=Date\.now\(\)\)/);
+ assert.match(source,/setTurnClockPaused\(assistant\._turn,true\)/);
+ assert.match(source,/setTurnClockPaused\(handoff\.assistant\?\._turn,false\)/);
+ assert.match(source,/formatDuration\(activeTurnElapsedMs\(turn,now\)\)/);
+});

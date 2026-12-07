@@ -420,15 +420,26 @@ function freezeNarration(turn){
 }
 function setTurnLive(turn,text){if(turn&&text){turn.label.textContent=text;turn.work.title=text;}}
 function noteTurnSignal(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();renderTurnMeta(turn);}}
+function setTurnClockPaused(turn,paused,now=Date.now()){
+ if(!turn)return;
+ if(paused){if(!Number.isFinite(turn.pauseStartedAt))turn.pauseStartedAt=now;}
+ else if(Number.isFinite(turn.pauseStartedAt)){
+  turn.pausedMs=(turn.pausedMs||0)+Math.max(0,now-turn.pauseStartedAt);delete turn.pauseStartedAt;
+ }
+}
+function activeTurnElapsedMs(turn,now=Date.now()){
+ const currentPause=Number.isFinite(turn?.pauseStartedAt)?Math.max(0,now-turn.pauseStartedAt):0;
+ return Math.max(0,now-(turn?.startedAt||now)-(turn?.pausedMs||0)-currentPause);
+}
 function renderTurnMeta(turn){
- const parts=[],now=Date.now();
+ const parts=[],now=Date.now(),elapsed=activeTurnElapsedMs(turn,now);
  const silent=turn.state==="working"?now-(turn.signalAt||turn.startedAt):0;
  const stale=silent>35_000;turn.work.dataset.signal=stale?"stale":"ok";
  if(stale)parts.push("ingen signal på "+Math.round(silent/1000)+" s");
- if(turn.state==="working")parts.push(formatDuration(now-turn.startedAt));
- else if(turn.startedAt&&turn.endedAt)parts.push(formatDuration(turn.endedAt-turn.startedAt));
+ if(turn.state==="working")parts.push(formatDuration(elapsed));
+ else if(turn.startedAt&&turn.endedAt)parts.push(formatDuration(activeTurnElapsedMs(turn,turn.endedAt)));
  turn.meta.textContent=parts.join(" · ");
- if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen signal":"Arbetar · "+formatClock(now-turn.startedAt),stale?"warning":"working");
+ if(turn===activeTurn&&!pendingHandoff)setOperatorState(stale?"Ingen signal":"Arbetar · "+formatClock(elapsed),stale?"warning":"working");
 }
 function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject=null,at=Date.now()}){
  const last=turn.steps.lastElementChild;
@@ -950,7 +961,9 @@ function setHandoffWaiting(on){
 }
 function endHandoffWaiting(state){
  if(!pendingHandoff)return;
- const card=pendingHandoff.card;pendingHandoff=null;setHandoffWaiting(false);
+ const handoff=pendingHandoff,card=handoff.card;
+ setTurnClockPaused(handoff.assistant?._turn,false);pendingHandoff=null;setHandoffWaiting(false);
+ if(handoff.assistant?._turn)renderTurnMeta(handoff.assistant._turn);
  if(card?.isConnected&&state){card.dataset.state=state;card._title.textContent=state==="released"?"Du är klar · NyaNinja fortsätter":"Överlämningen avslutades";card._status.textContent=state==="released"?"NyaNinja tog över igen i samma webbläsarsession. Du kan fortsätta titta via Ta över webbläsaren.":"Körningen avslutades medan den väntade på dig.";for(const button of card.querySelectorAll("button.button-primary"))button.disabled=true;}
 }
 async function releaseHandoff(message){
@@ -997,6 +1010,7 @@ function renderBrowserHandoff(assistant,payload){
   const stop=document.createElement("button");stop.type="button";stop.className="secondary";stop.textContent="Avbryt uppdraget";
   stop.addEventListener("click",()=>{endHandoffWaiting("ended");stopActiveRun();});panel._stop=stop;
   panel._status.textContent="Logga in eller fyll i det känsliga direkt i webbläsaren – NyaNinja ser aldrig ditt lösenord. Agenten är pausad och fortsätter i samma session när du svarar.";
+  setTurnClockPaused(assistant._turn,true);
   pendingHandoff={missionId:payload.missionId||activeMissionId,assistant,card:panel};setHandoffWaiting(true);
   toast("NyaNinja väntar på dig i webbläsaren");
  }else{
