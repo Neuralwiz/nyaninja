@@ -1510,8 +1510,15 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
   'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded', 'gameplay.requirements_contract_registered',
   'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
+  'repair.snapshot_started', 'repair.snapshot_ready',
   'repair.attempt_started', 'repair.attempt_failed', 'repair.progress_classified', 'repair.retry_scheduled',
-  'repair.retry_stopped', 'repair.attempt_completed', 'repair.candidate_selected', 'repair.loop_completed',
+  'repair.retry_stopped', 'repair.attempt_completed', 'repair.candidate_started', 'repair.candidate_rejected',
+  'repair.candidate_skipped', 'repair.candidate_finished', 'repair.candidate_selected',
+  'repair.model_started', 'repair.model_completed', 'repair.diagnostic_started', 'repair.diagnostic_completed',
+  'repair.baseline_diagnostic_started', 'repair.baseline_diagnostic_completed',
+  'repair.evaluation_started', 'repair.evaluation_completed', 'repair.evidence_hypotheses_ready',
+  'repair.fresh_holdout_completed', 'repair.selection_completed', 'repair.capsule_started',
+  'repair.completed', 'repair.cancelled', 'repair.loop_completed',
   'project.memory_loaded', 'project.memory_unavailable', 'project.memory_updated'
 ]);
 
@@ -1535,7 +1542,7 @@ function chatAgentActivityFromEvent(event) {
   const stage = stageCandidate && /^[A-Za-z][A-Za-z0-9_.:-]{0,47}$/.test(stageCandidate)
     ? stageCandidate : null;
   const details = {};
-  const numericFields = ['step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision',
+  const numericFields = ['step', 'attempt', 'maxAttempts', 'maxRetries', 'nextAttempt', 'index', 'total', 'hypothesisCount', 'fileCount', 'revision',
     'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'generationNumber', 'generationLimit', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics', 'candidateCount'];
   for (const key of ['budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd']) {
     if (typeof event[key] === 'number' && Number.isFinite(event[key]) && event[key] >= 0) details[key] = Math.round(event[key] * 1e6) / 1e6;
@@ -1774,7 +1781,32 @@ function chatAgentActivityFromEvent(event) {
       break;
     case 'repair.agent_failed': label = 'Lagningsagenten misslyckades'; tone = 'error'; break;
     case 'repair.agent_skipped': label = 'Lagningsagenten kunde inte starta'; tone = 'warning'; break;
-    case 'repair.attempt_started': label = 'Repair startar försök ' + String(event.attempt ?? ''); break;
+    case 'repair.snapshot_started': label = 'Fryser projektversionen för reparation'; break;
+    case 'repair.snapshot_ready': label = 'Reparationsunderlaget är låst'; tone = 'success'; break;
+    case 'repair.attempt_started': label = 'Repair startar försök ' + String(event.attempt ?? '') + (Number.isSafeInteger(event.maxAttempts) ? '/' + event.maxAttempts : ''); break;
+    case 'repair.model_started': label = 'Tar fram reparationshypoteser'; break;
+    case 'repair.model_completed': label = 'Reparationsförslag framtagna'; tone = 'success'; break;
+    case 'repair.evidence_hypotheses_ready': label = 'Felorsaker rangordnade mot insamlade bevis'; tone = 'success'; break;
+    case 'repair.diagnostic_started': label = 'Kontrollerar den misstänkta felorsaken'; break;
+    case 'repair.diagnostic_completed': label = 'Felkontrollen avslutad'; tone = event.status === 'passed' ? 'success' : 'warning'; break;
+    case 'repair.baseline_diagnostic_started': label = 'Kontrollerar utgångsläget före ändringen'; break;
+    case 'repair.baseline_diagnostic_completed': label = 'Utgångslägets testresultat sparat'; tone = event.status === 'completed' && event.testsPassed === true ? 'success' : 'warning'; break;
+    case 'repair.candidate_started': label = 'Granskar reparationskandidat ' + String(event.index ?? '') + (Number.isSafeInteger(event.total) ? '/' + event.total : ''); break;
+    case 'repair.candidate_rejected': label = 'Reparationskandidat avvisad'; tone = 'warning'; break;
+    case 'repair.candidate_skipped': label = 'Identisk reparationskandidat hoppas över'; tone = 'warning'; break;
+    case 'repair.evaluation_started': label = 'Bygger och testar ändringen isolerat'; break;
+    case 'repair.evaluation_completed':
+      label = event.status === 'completed' && event.testsPassed === true && event.evaluatorTrusted === true
+        ? 'Kandidatens isolerade tester godkända'
+        : event.status === 'unknown' ? 'Kandidatens testresultat är oklart' : 'Kandidatens verifiering misslyckades';
+      tone = event.status === 'completed' && event.testsPassed === true && event.evaluatorTrusted === true ? 'success' : 'warning';
+      break;
+    case 'repair.candidate_finished': label = event.eligible === true ? 'Kandidaten klarade verifieringskraven' : 'Kandidaten klarade inte verifieringskraven'; tone = event.eligible === true ? 'success' : 'warning'; break;
+    case 'repair.fresh_holdout_completed': label = 'Oberoende kontroll mot färska testfall avslutad'; tone = event.status === 'passed' ? 'success' : 'warning'; break;
+    case 'repair.selection_completed': label = event.selectedCandidateId ? 'Bästa verifierade kandidat vald' : 'Ingen kandidat klarade urvalet'; tone = event.selectedCandidateId ? 'success' : 'warning'; break;
+    case 'repair.capsule_started': label = 'Binder ändring och bevis i Change Capsule'; break;
+    case 'repair.completed': label = event.status === 'candidate_selected_pending_review' ? 'Ändringen väntar på ägargranskning · inte publicerad' : 'Reparationskörningen avslutad'; tone = event.status === 'candidate_selected_pending_review' ? 'warning' : 'success'; break;
+    case 'repair.cancelled': label = 'Reparationskörningen avbröts'; tone = 'warning'; break;
     case 'repair.progress_classified':
       label = 'Repair bedömer framsteg: ' + String(event.transition ?? 'unknown');
       tone = event.transition === 'RESOLVED' ? 'success' : event.transition === 'REGRESSED' ? 'error'
@@ -1803,7 +1835,7 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
           !CHAT_AGENT_ACTIVITY_TYPES.has(item.activityType) || typeof item.label !== 'string') continue;
       const details = {};
       for (const key of ['step', 'missionCount', 'messageCount', 'toolName', 'toolNames', 'subject', 'toolPurpose', 'path', 'provider', 'model', 'status', 'stage',
-        'reason', 'action', 'reviewStatus', 'transition', 'progressed', 'repeated', 'selectedCandidateId', 'candidateCount', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
+        'reason', 'action', 'reviewStatus', 'transition', 'progressed', 'repeated', 'selectedCandidateId', 'candidateCount', 'maxAttempts', 'index', 'total', 'hypothesisCount', 'fileCount', 'revision', 'exitCode', 'memoryBackfillComplete', 'sourceMutationCount', 'stdoutBytes',
         'stderrBytes', 'outputTruncated', 'attempt', 'maxRetries', 'nextAttempt', 'errorCount',
         'canvasCount', 'artifactDigest', 'browserStatus', 'responsiveStatus', 'elapsedMs', 'assetId', 'gameObjectId', 'animationState', 'sequenceId', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics']) {
         const value = item.details?.[key];

@@ -2440,6 +2440,45 @@ test('mission activity replay includes gameplay proof, asset identity and repair
 });
 
 
+test('mission activity replay preserves the complete repair lifecycle without leaking model or execution payloads', () => {
+  const repairTypes = [
+    'repair.snapshot_started', 'repair.snapshot_ready', 'repair.attempt_started',
+    'repair.model_started', 'repair.model_completed', 'repair.evidence_hypotheses_ready',
+    'repair.diagnostic_started', 'repair.diagnostic_completed',
+    'repair.baseline_diagnostic_started', 'repair.baseline_diagnostic_completed',
+    'repair.candidate_started', 'repair.candidate_rejected', 'repair.candidate_skipped',
+    'repair.evaluation_started', 'repair.evaluation_completed', 'repair.candidate_finished',
+    'repair.fresh_holdout_completed', 'repair.selection_completed', 'repair.capsule_started',
+    'repair.completed', 'repair.cancelled', 'repair.attempt_failed',
+    'repair.progress_classified', 'repair.retry_scheduled', 'repair.retry_stopped',
+    'repair.attempt_completed', 'repair.candidate_selected', 'repair.loop_completed'
+  ];
+  const events = [{ eventId: 'repair-lifecycle', type: 'mission.agent_activity', payload: {
+    runId: 'run-repair', attemptId: 'attempt-repair',
+    items: repairTypes.map((activityType, index) => ({
+      index: index + 1, activityType, label: 'Repair lifecycle event', tone: 'working',
+      details: {
+        attempt: 2, maxAttempts: 4, index: 1, total: 3, candidateCount: 2,
+        selectedCandidateId: 'candidate-safe', status: 'completed',
+        transition: 'PROGRESSED', reason: 'PROJECT_TEST_SUITE_FAILED',
+        privateModelPrompt: 'never persist this', stdout: 'private output',
+        token: 'private credential'
+      }
+    }))
+  }}];
+  const activity = projectChatActivityFromEvents(events, 120, {
+    runId: 'run-repair', attemptId: 'attempt-repair'
+  });
+  assert.equal(activity.length, repairTypes.length);
+  assert.deepEqual(activity.map(item => item.activityType), repairTypes);
+  assert.equal(activity[2].details.maxAttempts, 4);
+  assert.equal(activity[10].details.index, 1);
+  assert.equal(activity[10].details.total, 3);
+  assert.equal(activity[17].details.selectedCandidateId, 'candidate-safe');
+  assert.equal(activity[17].details.reason, 'PROJECT_TEST_SUITE_FAILED');
+  assert.doesNotMatch(JSON.stringify(activity), /privateModelPrompt|private output|private credential/);
+});
+
 test('mission activity replay preserves bounded responsive proof without leaking arbitrary fields', () => {
   const events = [{ eventId: 'responsive-proof', type: 'mission.agent_activity', payload: {
     runId: 'run-responsive', attemptId: 'attempt-responsive',
