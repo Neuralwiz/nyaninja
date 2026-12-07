@@ -171,7 +171,7 @@ const pct = v => (Math.round(v * 10000) / 100).toFixed(2) + ' %';
 export function createSlotDesignMathTool({ projectCoordinator, emit = () => {} }) {
   return {
     name: 'slot_design_math',
-    description: 'Design-time maths for a slot NyaNinja builds. Pass a NyaSlot spec (schema "nyaslot/v1": grid {reels, rows}; money {currency, minorPerMajor, bets [minor units], defaultBet}; pays "lines" | "ways" | "cluster" | "anywhere" (+ lines for paylines, minCluster for clusters); tumble; symbols [{id, kind: high|low|wild|scatter|multiplier, weight (number or per reel), freeWeight?, pays {count: bet multiple}}]; freeSpins {trigger, spins, retrigger?}; multipliers {values [[value, weight]], in ["free"|"base"], accumulate}; maxWinMultiple; buy {cost}; targetRtp). The tool tunes only the paytable to the target RTP, prices the feature buy so it returns the same RTP, verifies on a separate sample and writes ' + GAME_SLOT_SPEC_PATH + ' and ' + GAME_SLOT_ENGINE_PATH + ' (' + GAME_SLOT_ENGINE_VERSION + '). Returns RTP with a 95 % interval, hit rate, feature frequency, volatility, max win and findings with fixes. Never write slot maths by hand.',
+    description: 'Design-time maths for a slot NyaNinja builds. Pass a NyaSlot spec (schema "nyaslot/v1": grid {reels, rows}; money {currency, minorPerMajor, bets [minor units], defaultBet}; pays "lines" | "ways" | "cluster" | "anywhere" (+ lines for paylines, minCluster for clusters); tumble; symbols [{id, kind: high|low|wild|scatter|multiplier, weight (number or per reel), freeWeight?, pays {count: bet multiple}}]; freeSpins {trigger, spins, retrigger?}; multipliers {values [[value, weight]], in ["free"|"base"], accumulate}; maxWinMultiple; buy {cost}; targetRtp). The tool tunes only the paytable to the target RTP, prices the feature buy so it returns the same RTP, verifies on a separate sample and writes ' + GAME_SLOT_SPEC_PATH + ' and ' + GAME_SLOT_ENGINE_PATH + ' (' + GAME_SLOT_ENGINE_VERSION + '). Returns RTP with a 95 % interval, hit rate, feature frequency, volatility, max win and findings with fixes. Pass qualityProfile derived from this game's creative contract when judging intended hit rate, feature pacing, top-end potential or buy return; omitted expectations are reported as measurements, never failed against universal studio thresholds. Never write slot maths by hand.',
     risk: 'write', version: '1.0.0',
     capabilities: ['workspace.write'], effects: ['workspace.write'],
     inputSchema: {
@@ -180,18 +180,31 @@ export function createSlotDesignMathTool({ projectCoordinator, emit = () => {} }
         spec: { type: 'object' },
         targetRtp: { type: 'number', minimum: 0.8, maximum: 0.995 },
         directory: { type: 'string', pattern: '^(?:[A-Za-z0-9_-]+/){0,3}$', maxLength: 80 },
-        tune: { type: 'boolean', description: 'false = only verify the spec as given (no paytable change).' }
+        tune: { type: 'boolean', description: 'false = only verify the spec as given (no paytable change).' },
+        qualityProfile: {
+          type: 'object',
+          description: 'Optional game-specific expectations derived from the creative contract. Only supplied ranges are judged; never copy generic genre-wide targets.',
+          properties: {
+            rationale: { type: 'string', minLength: 1, maxLength: 500 },
+            hitRateRange: { type: 'array', items: { type: 'number', minimum: 0, maximum: 1 }, minItems: 2, maxItems: 2 },
+            featureIntervalSpins: { type: 'array', items: { type: 'number', minimum: 1 }, minItems: 2, maxItems: 2 },
+            maxWinMultipleRange: { type: 'array', items: { type: 'number', minimum: 1 }, minItems: 2, maxItems: 2 },
+            buyRtpRange: { type: 'array', items: { type: 'number', minimum: 0 }, minItems: 2, maxItems: 2 }
+          },
+          required: ['rationale'],
+          additionalProperties: false
+        }
       },
       required: ['spec'], additionalProperties: false
     },
-    execute: async ({ spec, targetRtp, directory = '', tune = true } = {}) => {
+    execute: async ({ spec, targetRtp, directory = '', tune = true, qualityProfile } = {}) => {
       try { nyaSlot().validate(spec); }
       catch (error) { return { ok: false, error: error.code || 'NYASLOT_SPEC_INVALID', detail: String(error.message).slice(0, 200), hint: 'Fix the spec and call slot_design_math again; nothing was written.' }; }
       emit({ type: 'slot.math_started', game: spec.id, targetRtp: targetRtp ?? spec.targetRtp ?? null });
       // Budget sized for one Worker request (~12 s CPU); CI and offline proofs use larger samples.
       const budget = { rounds: 100000, featureRounds: 30000 };
-      const { spec: finalSpec, report } = tune ? tuneSlotSpec(spec, { targetRtp, ...budget, seed: 'design:' + spec.id })
-        : { spec, report: verifySlotSpec(spec, { ...budget, seed: 'verify:' + spec.id }) };
+      const { spec: finalSpec, report } = tune ? tuneSlotSpec(spec, { targetRtp, ...budget, seed: 'design:' + spec.id, qualityProfile })
+        : { spec, report: verifySlotSpec(spec, { ...budget, seed: 'verify:' + spec.id, qualityProfile }) };
       const files = [
         await writeIfChanged(projectCoordinator, emit, directory + GAME_SLOT_SPEC_PATH, JSON.stringify({ spec: finalSpec, report }, null, 2) + '\n'),
         await writeIfChanged(projectCoordinator, emit, directory + GAME_SLOT_ENGINE_PATH, gameSlotEngineSource())
