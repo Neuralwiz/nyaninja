@@ -1357,8 +1357,12 @@ async function restoreChatSession({showError=false}={}){
    const assistant=addChatMessage("assistant","",{streaming:true});
    for(const item of activity)turnEvent(assistant,item,{replay:true});
    if(pending.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});setPlainBody(assistant.querySelector(".message-body"),"Bilden sparas inte i historiken. Bifoga samma bild igen så fortsätter NyaNinja. Ingenting körs om utan den.");return true;}
-   setTurnLive(assistant._turn,"Fortsätter där körningen avbröts");
-   queueMicrotask(()=>resumeInterruptedChat(pending,assistant));
+   finishTurn(assistant,{state:"warning",text:"Pausad · väntar på ditt val"});
+   setPlainBody(assistant.querySelector(".message-body"),"En tidigare körning kan fortsätta. Ingenting startas automatiskt när du öppnar sidan. Granska stegen ovan och välj Fortsätt uppdraget när du vill återuppta samma Mission.");
+   const resumeActions=document.createElement("div");resumeActions.className="approval-actions";
+   const resumeButton=document.createElement("button");resumeButton.type="button";resumeButton.className="button-primary";resumeButton.textContent="Fortsätt uppdraget";
+   resumeButton.addEventListener("click",()=>{resumeButton.disabled=true;resumeButton.textContent="Ansluter…";resumeInterruptedChat(pending,assistant);},{once:true});
+   resumeActions.append(resumeButton);assistant.append(resumeActions);
   }else if(lastAssistant&&activity.length){
    createTurn(lastAssistant,{live:false});
    for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
