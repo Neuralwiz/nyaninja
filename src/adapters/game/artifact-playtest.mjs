@@ -38,7 +38,7 @@ const PAGE_PRUNE = "(() => { const g = (window.NyaKit && window.NyaKit.harness ?
   " const num = v => typeof v === 'number' && isFinite(v) ? v : undefined; const out = { scene: s.scene, state: typeof s.state === 'string' ? s.state : undefined, paused: s.paused, score: s.score, balanceMinor: num(s.balanceMinor), betMinor: num(s.betMinor), balance: num(s.balance), credit: num(s.credit), bet: num(s.bet), spinning: typeof s.spinning === 'boolean' ? s.spinning : undefined, seed: g.seed ?? s.seed, player: pick(s.player, ent.concat(['position','worldX','worldY','health','maxHealth','equipment'])), enemies: arr(s.enemies, 12), combat: s.combat, stats: s.stats, progression: s.progression, collisions: s.collisions," +
   " loot: s.loot && { dropped: s.loot.dropped, pickedUp: s.loot.pickedUp, onGround: arr(s.loot.onGround, 6) }, inventory: s.inventory && { open: s.inventory.open, items: arr(s.inventory.items, 10), equipped: s.inventory.equipped, pickedUp: s.inventory.pickedUp }, equipment: s.equipment, area: pick(s.area, ['id','index','count','name','visited']), level: pick(s.level, ['id','index','count']), room: pick(s.room, ['id','index','count'])," +
   " boss: pick(s.boss, ent), game: pick(s.game, ['state','restartCount','restarts','deaths','paused','secretsFound','won']), ui: pick(s.ui, ['inventoryOpen','menuOpen','paused']), audio: s.audio, render: s.render && { entityModes: s.render.entityModes, animStates: s.render.animStates, assets: Array.isArray(s.render.assets) ? s.render.assets.slice(0, 16) : undefined, particles: s.render.particles, lightPasses: s.render.lightPasses, readability: s.render.readability && s.render.readability.measuring ? { viewport: s.render.readability.viewport, measuring: true, entities: Object.fromEntries(Object.entries(s.render.readability.entities || {}).slice(0, 8)) } : undefined } };" +
-  " return JSON.stringify({ contract: true, controls: g.controls || null, state: out }).slice(0, 7000); })()";
+  " return JSON.stringify({ contract: true, controls: g.controls || null, testPlan: g.testPlan || null, state: out }).slice(0, 9000); })()";
 
 /** One scenario = one Browser Run call. The first call navigates to the artifact. */
 export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { navigate = false } = {}) {
@@ -49,19 +49,35 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     target = url;
   } catch { throw new Error('PLAYTEST_URL_INVALID'); }
   if (!/^[a-z-]{2,24}$/.test(scenarioId) || !Array.isArray(ops) || ops.length < 1 || ops.length > 40) throw new Error('PLAYTEST_SCENARIO_INVALID');
-  const validateOps = list => list.forEach(op => {
-    if (op.op === 'key' && !Object.hasOwn(PLAYTEST_KEYS, op.key)) throw new Error('PLAYTEST_KEY_NOT_ALLOWED');
-    if (op.op === 'repeat') { if (!Array.isArray(op.body) || op.times > 20) throw new Error('PLAYTEST_REPEAT_INVALID'); validateOps(op.body); }
-    if (op.op === 'shot' && !safeLabel(op.label)) throw new Error('PLAYTEST_SHOT_LABEL_INVALID');
-    if (op.op === 'viewport' && op.reset !== true && !(Number.isSafeInteger(op.width) && op.width >= 320 && op.width <= 1920 &&
-      Number.isSafeInteger(op.height) && op.height >= 480 && op.height <= 1400)) throw new Error('PLAYTEST_VIEWPORT_INVALID');
-    if (op.op === 'rehearse' && !(safeLabel(op.label) && Array.isArray(op.names) && op.names.length >= 1 && op.names.length <= 6 &&
-      op.names.every(name => REHEARSABLE_MOMENTS.includes(name)) && (op.shot == null || safeLabel(op.shot)) &&
-      (op.tapAfterMs == null || (Number.isSafeInteger(op.tapAfterMs) && op.tapAfterMs >= 100 && op.tapAfterMs <= 10000 && op.shot == null)) &&
-      (op.shotAtMs == null || (Number.isSafeInteger(op.shotAtMs) && op.shotAtMs >= 100 && op.shotAtMs <= 20000)))) throw new Error('PLAYTEST_REHEARSE_INVALID');
-    if (op.op === 'slotSpins' && !(safeLabel(op.label) && Number.isSafeInteger(op.count) && op.count >= 1 && op.count <= 20)) throw new Error('PLAYTEST_SLOT_SPINS_INVALID');
-    if (!['key', 'control', 'mouse', 'arrange', 'wait', 'snap', 'shot', 'repeat', 'waitUntil', 'start', 'contactSheet', 'measure', 'viewport', 'rehearse', 'slotSpins'].includes(op.op)) throw new Error('PLAYTEST_OP_INVALID');
-  });
+  const validateOps = (list, depth = 0) => {
+    if (!Array.isArray(list) || list.length < 1 || list.length > 40 || depth > 2) throw new Error('PLAYTEST_OPS_INVALID');
+    for (const op of list) {
+      if (!op || typeof op !== 'object' || Array.isArray(op)) throw new Error('PLAYTEST_OP_INVALID');
+      if (op.op === 'key' && (!Object.hasOwn(PLAYTEST_KEYS, op.key) || (op.ms != null && (!Number.isSafeInteger(op.ms) || op.ms < 40 || op.ms > 1500)))) throw new Error('PLAYTEST_KEY_NOT_ALLOWED');
+      if (op.op === 'control' && (!/^[a-z][a-z0-9_-]{0,31}$/.test(op.name || '') || (op.ms != null && (!Number.isSafeInteger(op.ms) || op.ms < 40 || op.ms > 1500)))) throw new Error('PLAYTEST_CONTROL_INVALID');
+      if (op.op === 'wait' && (!Number.isSafeInteger(op.ms) || op.ms < 0 || op.ms > 5000)) throw new Error('PLAYTEST_WAIT_INVALID');
+      if (op.op === 'snap' && !safeLabel(op.label)) throw new Error('PLAYTEST_SNAPSHOT_LABEL_INVALID');
+      if (op.op === 'repeat') {
+        if (!Array.isArray(op.body) || !Number.isSafeInteger(op.times) || op.times < 1 || op.times > 12 ||
+          (op.until != null && (!Array.isArray(op.until) || op.until.length < 1 || op.until.length > 4 || !op.until.every(path => typeof path === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(path))))) throw new Error('PLAYTEST_REPEAT_INVALID');
+        validateOps(op.body, depth + 1);
+      }
+      if (op.op === 'shot' && !safeLabel(op.label)) throw new Error('PLAYTEST_SHOT_LABEL_INVALID');
+      if (op.op === 'mouse' && !['enemy', 'boss', 'loot', 'center', 'restart', 'item'].includes(op.target)) throw new Error('PLAYTEST_MOUSE_TARGET_INVALID');
+      if (op.op === 'arrange' && !/^[a-z][a-z0-9_-]{0,39}$/.test(op.name || '')) throw new Error('PLAYTEST_ARRANGE_INVALID');
+      if (op.op === 'waitUntil' && (!Array.isArray(op.paths) || op.paths.length < 1 || op.paths.length > 4 ||
+        !op.paths.every(path => typeof path === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(path)) ||
+        !Array.isArray(op.equals) || op.equals.length > 12 || !Number.isSafeInteger(op.ms) || op.ms < 100 || op.ms > 10000)) throw new Error('PLAYTEST_WAIT_UNTIL_INVALID');
+      if (op.op === 'viewport' && op.reset !== true && !(Number.isSafeInteger(op.width) && op.width >= 320 && op.width <= 1920 &&
+        Number.isSafeInteger(op.height) && op.height >= 480 && op.height <= 1400)) throw new Error('PLAYTEST_VIEWPORT_INVALID');
+      if (op.op === 'rehearse' && !(safeLabel(op.label) && Array.isArray(op.names) && op.names.length >= 1 && op.names.length <= 6 &&
+        op.names.every(name => REHEARSABLE_MOMENTS.includes(name)) && (op.shot == null || safeLabel(op.shot)) &&
+        (op.tapAfterMs == null || (Number.isSafeInteger(op.tapAfterMs) && op.tapAfterMs >= 100 && op.tapAfterMs <= 10000 && op.shot == null)) &&
+        (op.shotAtMs == null || (Number.isSafeInteger(op.shotAtMs) && op.shotAtMs >= 100 && op.shotAtMs <= 20000)))) throw new Error('PLAYTEST_REHEARSE_INVALID');
+      if (op.op === 'slotSpins' && !(safeLabel(op.label) && Number.isSafeInteger(op.count) && op.count >= 1 && op.count <= 20)) throw new Error('PLAYTEST_SLOT_SPINS_INVALID');
+      if (!['key', 'control', 'mouse', 'arrange', 'wait', 'snap', 'shot', 'repeat', 'waitUntil', 'start', 'contactSheet', 'measure', 'viewport', 'rehearse', 'slotSpins'].includes(op.op)) throw new Error('PLAYTEST_OP_INVALID');
+    }
+  };
   validateOps(ops);
   const installProbe = "(() => { if (window.__nyaPlaytest) return; const st = window.__nyaPlaytest = { pageErrors: [], consoleErrors: [], resourceErrors: [] }; const push = (l, v) => { if (l.length < 20) l.push(String(v || 'unknown').slice(0, 300)); };" +
     " addEventListener('error', e => { if (e.target && e.target !== window) push(st.resourceErrors, e.target.src || e.target.href || e.target.tagName); else push(st.pageErrors, [e.message, e.filename, e.lineno].filter(Boolean).join(' @ ')); }, true);" +
@@ -87,7 +103,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     ].join('\n') : '',
     'const loc = await evalValue("location.origin + location.pathname");',
     'if (loc !== ' + JSON.stringify(target.origin + target.pathname) + ') throw new Error("PLAYTEST_ARTIFACT_ORIGIN_MISMATCH");',
-    'let last = await read(); out.contract = last.contract === true; out.controls = last.controls || null;',
+    'let last = await read(); out.contract = last.contract === true; out.controls = last.controls || null; out.testPlan = last.testPlan || null;',
     // An earlier scenario may have killed the player (enemies keep attacking). Precondition repair is a
     // fresh reload of the same artifact, never a state edit, and it is recorded in the trace.
     (scenarioId !== 'restart' && scenarioId !== 'boot') ? 'if (/^(dead|gameover|game_over|död|death|lost)$/.test(String(last.state && (last.state.scene || last.state.state || (last.state.game && last.state.game.state)) || "").toLowerCase())) { await call("Page.reload", {}, 30000); const until = Date.now() + 8000; while (Date.now() < until) { const r = await evalValue("document.readyState + (window.__NYANINJA_GAMEPLAY__ ? \':c\' : \'\')"); if (r === "complete:c") break; await delay(200); } out.trace.push("reloaded-after-death"); out.reloaded = true; last = await read(); START_PENDING = true; }' : '',
@@ -125,7 +141,7 @@ export function buildPlaytestScenarioCode(artifactUrl, scenarioId, ops, { naviga
     '} };',
     'try { if (START_PENDING) await run([{ op: "start" }, { op: "wait", ms: 400 }]); await run(' + JSON.stringify(ops) + '); } catch (e) { out.error = String(e && e.message || e).slice(0, 160); }',
     'const errs = await evalValue("JSON.stringify(window.__nyaPlaytest || {})"); try { out.page = JSON.parse(errs); } catch { out.page = {}; }',
-    'const text = JSON.stringify(out); if (text.length > 22000) { for (const s of out.snaps.slice(0, -1)) if (s.state) delete s.state.render; }',
+    'out.testPlan = last.testPlan || out.testPlan || null; const text = JSON.stringify(out); if (text.length > 22000) { for (const s of out.snaps.slice(0, -1)) if (s.state) delete s.state.render; }',
     'return out;',
     '}'
   ].filter(Boolean).join('\n');
@@ -135,6 +151,36 @@ export function buildPlaytestFrameFetchCode(label) {
   if (!safeLabel(label)) throw new Error('PLAYTEST_SHOT_LABEL_INVALID');
   const expression = '(window.__nyaShots || {})[' + JSON.stringify(label) + '] || ""';
   return 'async () => { const r = await browser.cdp({ method: "Runtime.evaluate", params: { expression: ' + JSON.stringify(expression) + ', returnByValue: true }, sessionId: "active", timeoutMs: 10000 }); const data = r?.result?.result?.value ?? r?.result?.value ?? ""; return { type: "browser_screenshot", mediaType: "image/jpeg", data: typeof data === "string" ? data : "" }; }';
+}
+
+function validateProjectPlanOps(ops, depth = 0, budget = { count: 0 }) {
+  if (!Array.isArray(ops) || ops.length < 1 || ops.length > 40 || depth > 2) throw new Error('PROJECT_TEST_PLAN_INVALID');
+  budget.count += ops.length;
+  if (budget.count > 120) throw new Error('PROJECT_TEST_PLAN_BUDGET');
+  for (const op of ops) {
+    if (!op || typeof op !== 'object' || Array.isArray(op)) throw new Error('PROJECT_TEST_PLAN_OP_INVALID');
+    if (op.op === 'repeat') {
+      if (!Number.isSafeInteger(op.times) || op.times < 1 || op.times > 12 || !Array.isArray(op.body)) throw new Error('PROJECT_TEST_PLAN_REPEAT_INVALID');
+      if (op.until != null && (!Array.isArray(op.until) || op.until.length < 1 || op.until.length > 4 || !op.until.every(path => typeof path === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(path)))) throw new Error('PROJECT_TEST_PLAN_PATH_INVALID');
+      validateProjectPlanOps(op.body, depth + 1, budget);
+    } else if (op.op === 'key') {
+      if (!Object.hasOwn(PLAYTEST_KEYS, op.key) || !Number.isSafeInteger(op.ms ?? 120) || (op.ms ?? 120) < 40 || (op.ms ?? 120) > 1500) throw new Error('PROJECT_TEST_PLAN_KEY_INVALID');
+    } else if (op.op === 'control') {
+      if (!/^[a-z][a-z0-9_-]{0,31}$/.test(op.name || '') || !Number.isSafeInteger(op.ms ?? 90) || (op.ms ?? 90) < 40 || (op.ms ?? 90) > 1500) throw new Error('PROJECT_TEST_PLAN_CONTROL_INVALID');
+    } else if (op.op === 'wait') {
+      if (!Number.isSafeInteger(op.ms) || op.ms < 0 || op.ms > 5000) throw new Error('PROJECT_TEST_PLAN_WAIT_INVALID');
+    } else if (op.op === 'snap' || op.op === 'shot') {
+      if (!safeLabel(op.label)) throw new Error('PROJECT_TEST_PLAN_LABEL_INVALID');
+    } else if (op.op === 'mouse') {
+      if (!['enemy', 'boss', 'loot', 'center', 'restart', 'item'].includes(op.target)) throw new Error('PROJECT_TEST_PLAN_MOUSE_INVALID');
+    } else if (op.op === 'arrange') {
+      if (!/^[a-z][a-z0-9_-]{0,39}$/.test(op.name || '')) throw new Error('PROJECT_TEST_PLAN_ARRANGE_INVALID');
+    } else if (op.op === 'waitUntil') {
+      if (!Array.isArray(op.paths) || op.paths.length < 1 || op.paths.length > 4 || !op.paths.every(path => typeof path === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(path)) ||
+        !Array.isArray(op.equals) || op.equals.length > 12 || !Number.isSafeInteger(op.ms) || op.ms < 100 || op.ms > 10000) throw new Error('PROJECT_TEST_PLAN_WAIT_UNTIL_INVALID');
+    } else if (op.op !== 'start') throw new Error('PROJECT_TEST_PLAN_OP_NOT_ALLOWED');
+  }
+  return true;
 }
 
 const frameDigest = shot => (shot?.mediaType === 'image/jpeg' && !screenshotIssue(shot, 1_200_000))
@@ -149,9 +195,11 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
   if (!SHA256.test(artifactDigest ?? '')) throw new Error('PLAYTEST_ARTIFACT_DIGEST_INVALID');
   const started = now();
   const ids = scenariosForClaims(claims);
+  let projectPlan = null;
+  let projectPlanDigest = null;
   const wantsAssets = (claims ?? []).some(claim => ['raster_visuals', 'sprite_alpha', 'animation'].includes(claim.id));
   const plan = [...ids.filter(id => !['death', 'restart'].includes(id)), ...(wantsAssets ? ['assets'] : []), ...ids.filter(id => ['death', 'restart'].includes(id))];
-  const run = { status: 'completed', scenarios: {}, pageErrors: [], contract: false, pageLoaded: false, seed: null, slotSpec };
+  const run = { status: 'completed', scenarios: {}, pageErrors: [], contract: false, pageLoaded: false, seed: null, slotSpec, projectPlanStatus: 'not_provided' };
   const errorSet = new Set();
   const frames = [];
   emit({ type: 'gameplay.playtest_started', artifactDigest, scenarioCount: plan.length, claimCount: claims.length });
@@ -163,7 +211,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
     emit({ type: 'gameplay.playtest_scenario_started', scenario: id, index: index + 1, count: plan.length });
     let result;
     try {
-      const ops = id === 'assets' ? ASSET_SCENARIO : PLAYTEST_SCENARIOS[id];
+      const ops = id === 'assets' ? ASSET_SCENARIO : (projectPlan?.[id] ?? PLAYTEST_SCENARIOS[id]);
       result = await executeBrowser(buildPlaytestScenarioCode(artifactUrl, id, ops, { navigate: index === 0 }));
     } catch (error) {
       result = { status: 'error', error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_BROWSER_FAILED' };
@@ -173,7 +221,24 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
       run.scenarios[id] = { snaps: [], shots: [], error: String(result?.error ?? 'PLAYTEST_SCENARIO_FAILED').slice(0, 160) };
       if (index === 0) { run.status = 'failed'; run.reason = run.scenarios[id].error; }
     } else {
-      if (index === 0) { run.contract = raw.contract === true; run.pageLoaded = raw.pageLoaded === true; }
+      if (index === 0) {
+        run.contract = raw.contract === true; run.pageLoaded = raw.pageLoaded === true;
+        const candidate = raw.testPlan;
+        if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+          try {
+            const entries = Object.entries(candidate);
+            if (entries.length > 0 && entries.length <= 12 && entries.every(([scenario, scenarioOps]) =>
+              Object.hasOwn(PLAYTEST_SCENARIOS, scenario) && scenario !== 'boot' && scenario !== 'slotplay' && scenario !== 'moments' &&
+              Array.isArray(scenarioOps) && scenarioOps.length <= 40)) {
+              for (const [, scenarioOps] of entries) validateProjectPlanOps(scenarioOps);
+              projectPlan = Object.fromEntries(entries);
+              projectPlanDigest = createHash('sha256').update(JSON.stringify(projectPlan)).digest('hex');
+              run.projectPlanStatus = 'accepted';
+              run.projectPlanDigest = projectPlanDigest;
+            } else run.projectPlanStatus = 'rejected';
+          } catch { run.projectPlanStatus = 'rejected'; }
+        }
+      }
       run.seed ??= raw.snaps?.find(snap => snap?.state?.seed !== undefined)?.state?.seed ?? null;
       for (const list of [raw.page?.pageErrors, raw.page?.consoleErrors, (raw.page?.resourceErrors ?? []).filter(isProjectResourceError)]) for (const item of list ?? []) errorSet.add(String(item).slice(0, 300));
       run.scenarios[id] = {
