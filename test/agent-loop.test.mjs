@@ -750,3 +750,35 @@ test('active run time freezes at owner approval and resumes from the same durabl
  assert.equal(second.answer,'Continued after owner handoff.');
  assert.equal(executions,0);
 });
+
+
+test('browser owner handoff freezes active budget while the bounded owner wait is in progress',async()=>{
+ let clock=50_000,modelCalls=0,waitCalls=0;
+ const events=[];
+ const registry=new ToolRegistry().register({
+  name:'browser_handoff',description:'Wait for the owner to finish browser login',risk:'read',
+  pauseRunBudget:true,timeoutMs:300_000,idempotency:'per_call',
+  execute:async()=>{waitCalls++;clock+=24*60*60*1000;return {status:'released'};}
+ });
+ const model={complete:async()=>{modelCalls++;if(modelCalls===1){clock+=40;return {kind:'tool_calls',calls:[{id:'login-handoff',name:'browser_handoff',arguments:{}}]};}return {kind:'final',text:'Login completed; continuing in the same mission.'};}};
+ const result=await runAgent({
+  runId:'browser-handoff-budget',goal:'Continue after browser login',model,registry,
+  authorizeTool:allow,answerPolicy,now:()=>clock,policy:runPolicy({maxRunMs:100}),
+  onEvent:event=>events.push(event)
+ });
+ assert.equal(result.status,'completed');
+ assert.equal(result.answer,'Login completed; continuing in the same mission.');
+ assert.equal(waitCalls,1);
+ assert.equal(modelCalls,2);
+ assert.ok(events.some(event=>event.type==='agent.active_budget_paused'&&event.tool==='browser_handoff'));
+ const resumed=events.find(event=>event.type==='agent.active_budget_resumed'&&event.tool==='browser_handoff');
+ assert.ok(resumed);
+ assert.equal(resumed.pausedMs,24*60*60*1000);
+ assert.equal(resumed.remainingActiveMs,60);
+});
+
+test('only serial read tools may pause the active run budget',()=>{
+ assert.throws(()=>new ToolRegistry().register({
+  name:'unsafe_budget_pause',description:'Unsafe',risk:'write',pauseRunBudget:true,execute:async()=>({})
+ }),/TOOL_BUDGET_PAUSE_REQUIRES_SERIAL_READ/);
+});

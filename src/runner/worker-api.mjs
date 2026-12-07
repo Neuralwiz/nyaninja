@@ -3314,6 +3314,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       // lets the agent call it again. The owner's reply arrives as a mission message via the
       // project-key-authenticated handoff release route, never through page content.
       idempotency: 'per_call',
+      // Owner time is not agent execution time. The wait remains independently bounded.
+      pauseRunBudget: true,
       timeoutMs: HANDOFF_WAIT_MS + 15_000,
       execute: async ({ reason = 'Webbplatsen behöver din hjälp.' } = {}, context = {}) => {
         const view = await executionAgent.getBrowserLiveView();

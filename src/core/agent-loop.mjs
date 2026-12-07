@@ -529,8 +529,11 @@ export async function runAgent({
    const remainingToolBudget=remainingRunMs();
    if(remainingToolBudget<=0){await drain();emit({type:'agent.run_budget_exhausted',step});return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};}
    const configuredToolTimeout=Math.min(tool.timeoutMs??policy.toolTimeoutMs,policy.toolTimeoutMs);
-   const toolTimeoutMs=Math.min(configuredToolTimeout,remainingToolBudget);
-   const toolTimeoutCode=remainingToolBudget<=configuredToolTimeout?'RUN_TIME_BUDGET':'TOOL_TIMEOUT_UNKNOWN';
+   const pausesRunBudget=tool.pauseRunBudget===true;
+   // Human-facing waits (for example browser login handoff) are bounded by their own
+   // tool timeout, but do not consume the Mission's active execution budget.
+   const toolTimeoutMs=pausesRunBudget?configuredToolTimeout:Math.min(configuredToolTimeout,remainingToolBudget);
+   const toolTimeoutCode=pausesRunBudget?'TOOL_TIMEOUT_UNKNOWN':remainingToolBudget<=configuredToolTimeout?'RUN_TIME_BUDGET':'TOOL_TIMEOUT_UNKNOWN';
    const executionId=randomUUID();
    const toolStartedAt=new Date(now()).toISOString();
    await idempotency.create(key,{runId,
@@ -540,6 +543,16 @@ export async function runAgent({
    });
    const controller=new AbortController(); let timer,abortListener;
    if(signal?.aborted){await drain();await idempotency.update(key,{runId,status:'cancelled',executionId,tool:tool.name,arguments:call.arguments});return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};}
+   const executionStartedAt=now();
+   let activeBudgetResumed=false;
+   const resumeActiveBudget=()=>{
+    if(!pausesRunBudget||activeBudgetResumed)return;
+    const pausedMs=Math.max(0,now()-executionStartedAt);
+    activeStartedAt+=pausedMs;
+    activeBudgetResumed=true;
+    emit({type:'agent.active_budget_resumed',tool:tool.name,pausedMs,remainingActiveMs:remainingRunMs()});
+   };
+   if(pausesRunBudget)emit({type:'agent.active_budget_paused',tool:tool.name,remainingActiveMs:remainingRunMs()});
    const execution=Promise.resolve().then(()=>tool.execute(call.arguments,{runId,step,signal:controller.signal,onEvent:emit}));
    const timed=new Promise((_,reject)=>{timer=setTimeout(()=>{controller.abort();reject(new Error(toolTimeoutCode));},toolTimeoutMs);});
    const aborted=signal?new Promise((_,reject)=>{
@@ -550,7 +563,7 @@ export async function runAgent({
    raced.catch(()=>{}); // a parallel read may settle before it is awaited; failures are handled in settle()
    const settle=async()=>{
    try {
-    const output=await raced; clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener);
+    const output=await raced; resumeActiveBudget(); clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener);
     if(tool.outputSchema){
      const outputValidation=validateToolArguments(tool.outputSchema,output);
      if(!outputValidation.ok)throw Object.assign(new Error('TOOL_OUTPUT_SCHEMA_INVALID'),{validation:outputValidation});
@@ -570,6 +583,7 @@ export async function runAgent({
     messages.push({role:'tool',name:tool.name,toolCallId:call.id,content:modelContent});
     emit({type:'agent.tool_completed',name:tool.name,subject:toolCallSubject(tool.name,call.arguments),output});
    } catch(error) {
+    resumeActiveBudget();
     clearTimeout(timer);if(abortListener)signal.removeEventListener('abort',abortListener); const status=(error?.message==='TOOL_TIMEOUT_UNKNOWN'||error?.message==='RUN_TIME_BUDGET'||error?.message==='TOOL_OUTPUT_SCHEMA_INVALID')?'unknown':error?.message==='AGENT_ABORTED'?'cancelled':'failed';
     await idempotency.update(key,{runId,status,executionId,tool:tool.name,arguments:call.arguments});
     const diagnostic=safeToolDiagnostic(error?.message||error);

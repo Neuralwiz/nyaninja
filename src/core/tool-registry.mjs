@@ -109,6 +109,8 @@ export class ToolRegistry {
   const concurrency=tool.concurrency??'serial';
   if(concurrency!=='serial'&&concurrency!=='parallel')throw new Error('TOOL_CONCURRENCY_INVALID');
   if(concurrency==='parallel'&&tool.risk!=='read')throw new Error('TOOL_CONCURRENCY_REQUIRES_READ_RISK');
+  const pauseRunBudget=tool.pauseRunBudget===true;
+  if(pauseRunBudget&&(tool.risk!=='read'||concurrency!=='serial'))throw new Error('TOOL_BUDGET_PAUSE_REQUIRES_SERIAL_READ');
   const inputSchema=deepFreeze(structuredClone(tool.inputSchema??{type:'object'}));
   const outputSchema=tool.outputSchema?deepFreeze(structuredClone(tool.outputSchema)):null;
   if(!APPROVAL_POLICIES.has(approvalPolicy))throw new Error('TOOL_APPROVAL_POLICY_INVALID');
@@ -119,7 +121,7 @@ export class ToolRegistry {
   this.#tools.set(tool.name,Object.freeze({
    name:tool.name,version,description:tool.description.slice(0,24000),risk:tool.risk,
    capabilities:Object.freeze(capabilities),effects:Object.freeze(effects),
-   approvalPolicy,idempotency,timeoutMs,availability,concurrency,
+   approvalPolicy,idempotency,timeoutMs,availability,concurrency,pauseRunBudget,
    inputSchema,
    ...(outputSchema?{outputSchema}:{}),
    execute:tool.execute,
