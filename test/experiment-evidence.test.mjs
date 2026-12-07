@@ -54,7 +54,8 @@ test('Experiment 001 records its baseline and candidate traces in the shared evi
   assert.equal(missionEvents[1].payload.evidenceId, recorded.evidence.evidence.evidenceId);
   assert.equal(missionEvents[1].payload.sourceCommitSha, 'a'.repeat(40));
   assert.equal(missionEvents[1].payload.evidenceDigest.length, 64);
-  assert.equal(recorded.evidence.evidence.digests.source, recorded.result.baseline.stateDigest);
+  assert.equal(recorded.evidence.evidence.digests.source, 'b'.repeat(64));
+  assert.ok(recorded.evidence.evidence.references.some(ref => ref.kind === 'baseline-state' && ref.digest === recorded.result.baseline.stateDigest));
   assert.equal(recorded.evidence.evidence.digests.artifact, recorded.result.promotion.candidateDigest);
   assert.ok(recorded.evidence.evidence.references.some(ref => ref.kind === 'counterexample-action-sequence'));
   assert.ok(recorded.evidence.evidence.references.some(ref => ref.kind === 'exploit-capsule' && ref.digest === recorded.result.exploitCapsule.capsuleSha256));
