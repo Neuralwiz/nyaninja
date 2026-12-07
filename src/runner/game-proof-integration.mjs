@@ -9,7 +9,7 @@ import { createHash } from 'node:crypto';
 import { gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH, GAME_RUNTIME_KIT_VERSION } from '../core/game-runtime-kit.mjs';
 import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../core/game-moments.mjs';
 import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_VERSION, GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
-import { tuneSlotSpec, verifySlotSpec } from '../core/game-slot-math.mjs';
+import { tuneSlotSpec, verifySlotSpec, validateSlotQualityProfile } from '../core/game-slot-math.mjs';
 
 const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'workspace_edit_file', 'game_install_runtime_kit', 'game_install_moments', 'slot_design_math', 'web_scaffold_app']);
 const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
@@ -198,8 +198,12 @@ export function createSlotDesignMathTool({ projectCoordinator, emit = () => {} }
       required: ['spec'], additionalProperties: false
     },
     execute: async ({ spec, targetRtp, directory = '', tune = true, qualityProfile } = {}) => {
-      try { nyaSlot().validate(spec); }
-      catch (error) { return { ok: false, error: error.code || 'NYASLOT_SPEC_INVALID', detail: String(error.message).slice(0, 200), hint: 'Fix the spec and call slot_design_math again; nothing was written.' }; }
+      try {
+        nyaSlot().validate(spec);
+        if (qualityProfile !== undefined) validateSlotQualityProfile(qualityProfile);
+      } catch (error) {
+        return { ok: false, error: error.code || 'NYASLOT_SPEC_INVALID', detail: String(error.message).slice(0, 200), hint: 'Fix the spec or game-specific quality profile and call slot_design_math again; nothing was written.' };
+      }
       emit({ type: 'slot.math_started', game: spec.id, targetRtp: targetRtp ?? spec.targetRtp ?? null });
       // Budget sized for one Worker request (~12 s CPU); CI and offline proofs use larger samples.
       const budget = { rounds: 100000, featureRounds: 30000 };
