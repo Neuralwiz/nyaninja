@@ -25,8 +25,7 @@ const result = (job, overrides = {}) => ({
 const bridge = (options = {}) => createRunnerBridge({
   store: options.store ?? memoryRunnerStore(), signingKey: key,
   now: options.now ?? (() => new Date('2026-12-03T10:00:10.000Z')),
-  leaseMs: options.leaseMs ?? 30_000,
-  maxAttempts: options.maxAttempts ?? 2
+  leaseMs: 30_000
 });
 
 test('enqueue is idempotent and rejects a reused key with different work', async () => {

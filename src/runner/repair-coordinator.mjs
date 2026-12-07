@@ -140,6 +140,7 @@ export class RepairCoordinator extends DurableObject {
   beginVerification(input) { return this.withRunnerLifecycle(() => this.bridge.beginVerification(input)); }
   completeVerification(input) { return this.withRunnerLifecycle(() => this.bridge.completeVerification(input)); }
   getJob(jobId) { return this.bridge.getJob(jobId); }
+  getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
   getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }

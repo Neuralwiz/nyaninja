@@ -50,6 +50,16 @@ const stub = {
   async appendMissionEvent(command) { calls.push(['appendMissionEvent', command]); return { created: true, event: { seq: 1 }, mission: { missionId: command.missionId, state: 'accepted' } }; },
   async getMission(query) { calls.push(['getMission', query]); return { missionId: query.missionId, state: 'accepted' }; },
   async listMissionEvents(query) { calls.push(['listMissionEvents', query]); return [{ seq: 1 }]; },
+  async getMissionRecoverySnapshot(input) {
+    calls.push(['getMissionRecoverySnapshot', input]);
+    return [{
+      jobId: 'runner-job-1', missionId: input.missionId, runId: 'run-1',
+      state: 'running', attempt: 1, version: 3,
+      lease: { runnerId: 'runner-a', expiresAt: '2026-12-07T18:00:00.000Z' },
+      resultDigest: null, receiptDigest: null, verification: null,
+      pendingEvidence: 1, lastEvidenceSeq: 2, updatedAt: '2026-12-07T17:59:00.000Z'
+    }];
+  },
   async putMissionAttachment(input) { calls.push(['putMissionAttachment', input]); return { attachmentId: input.attachmentId }; },
   async getMissionAttachment(input) { calls.push(['getMissionAttachment', input]); return null; },
   async listWorkspaceFiles() { calls.push(['listWorkspaceFiles']); return [{ path: 'index.html', sha256: 'a'.repeat(64), version: 1 }]; },
@@ -503,6 +513,18 @@ test('mission reads require operator authorization and return the event stream',
   assert.equal(result.status, 200);
   assert.equal(result.body.mission.state, 'accepted');
   assert.equal(result.body.events.length, 1);
+  assert.deepEqual(result.body.runnerRecovery, {
+    status: 'available', total: 1, queued: 0, running: 1,
+    needsReconciliation: 0, pendingEvidence: 1,
+    jobs: [{
+      jobId: 'runner-job-1', missionId: 'mission-1', runId: 'run-1',
+      state: 'running', attempt: 1, version: 3,
+      lease: { runnerId: 'runner-a', expiresAt: '2026-12-07T18:00:00.000Z' },
+      resultDigest: null, receiptDigest: null, verification: null,
+      pendingEvidence: 1, lastEvidenceSeq: 2, updatedAt: '2026-12-07T17:59:00.000Z'
+    }]
+  });
+  assert.ok(calls.some(call => call[0] === 'getMissionRecoverySnapshot' && call[1].missionId === 'mission-1'));
 });
 
 test('project chat history is restored only through the matching owner cookie', async () => {

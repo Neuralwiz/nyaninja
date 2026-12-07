@@ -5828,8 +5828,19 @@ export async function handleRepairControlRequest(request, env) {
       const query = { projectId, missionId };
       const mission = await coordinator(env, projectId).getMission(query);
       if (!mission) return response(404, { ok: false, error: 'MISSION_NOT_FOUND' });
-      const events = await coordinator(env, projectId).listMissionEvents(query);
-      return response(200, { ok: true, mission, events });
+      const project = coordinator(env, projectId);
+      const events = await project.listMissionEvents(query);
+      const runnerJobs = await project.getMissionRecoverySnapshot({ missionId });
+      const runnerRecovery = {
+        status: 'available',
+        total: runnerJobs.length,
+        queued: runnerJobs.filter(job => job.state === 'queued').length,
+        running: runnerJobs.filter(job => job.state === 'running').length,
+        needsReconciliation: runnerJobs.filter(job => job.state === 'needs_reconciliation').length,
+        pendingEvidence: runnerJobs.reduce((sum, job) => sum + job.pendingEvidence, 0),
+        jobs: runnerJobs
+      };
+      return response(200, { ok: true, mission, events, runnerRecovery });
     }
 
     const workspaceSnapshotAction = /^\/v1\/projects\/[^/]+\/runner\/jobs\/([^/]+)\/workspace-snapshot$/.exec(url.pathname);
