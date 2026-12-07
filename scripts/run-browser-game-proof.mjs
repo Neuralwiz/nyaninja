@@ -278,16 +278,18 @@ async function main() {
   let fixedSource;
   let candidateOrigin = 'deterministic-fixture-adapter';
   let candidateInputSha256 = null;
+  let candidateInputPath = null;
   if (candidateInput) {
     const candidatePath = await realpath(resolve(ROOT, candidateInput));
     const candidateRelativePath = relative(ROOT, candidatePath);
     if (!candidateRelativePath || candidateRelativePath === '..' || candidateRelativePath.startsWith('../') || candidateRelativePath.startsWith('..\\')) {
       throw new Error('BROWSER_GAME_CANDIDATE_PATH_OUTSIDE_REPOSITORY');
     }
+    candidateInputPath = candidateRelativePath.split('\\\\').join('/');
     const candidateBytes = await readFile(candidatePath);
     candidateInputSha256 = sha(candidateBytes);
     const expectedCandidateSha256 = process.env.NYANINJA_BROWSER_GAME_CANDIDATE_SHA256;
-    if (expectedCandidateSha256 && candidateInputSha256 !== expectedCandidateSha256) {
+    if (!/^[a-f0-9]{64}$/.test(expectedCandidateSha256 ?? '') || candidateInputSha256 !== expectedCandidateSha256) {
       throw new Error('BROWSER_GAME_CANDIDATE_INPUT_DIGEST_MISMATCH');
     }
     fixedSource = candidateBytes.toString('utf8');
@@ -558,6 +560,7 @@ async function main() {
       baseline: { sourceDigest, artifactSha256: vulnerableArtifactSha256 },
       candidate: { sourceDigest: fixedSourceDigest, artifactSha256: fixedArtifactSha256 },
       candidateOrigin,
+      candidateInputPath,
       candidateInputSha256,
       patch: candidateOrigin === 'deterministic-fixture-adapter' ? [{
         path: 'fixtures/browser-game/game.js',
@@ -603,6 +606,7 @@ async function main() {
     process.stdout.write(JSON.stringify({
       status: proof.status,
       candidateOrigin,
+      candidateInputPath,
       candidateInputSha256,
       runId,
       browser: proof.browser,
