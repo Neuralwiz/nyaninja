@@ -43,13 +43,18 @@ test('project connection vault binds ciphertext to project, provider and account
   const storage = storageAdapter();
   const vault = createProjectConnectionVault({ storage, encryptionKey });
   await vault.put({ projectId, provider: 'github', accountId: 'installation-42', credentials: { accessToken: 'secret' } });
+  const [recordKey, stored] = [...storage.values.entries()][0];
+  const cloudflareKey = recordKey.replace(':github:', ':cloudflare:');
+  storage.values.set(cloudflareKey, { ...stored, provider: 'cloudflare' });
   await assert.rejects(
     vault.get({ projectId, provider: 'cloudflare', accountId: 'installation-42' }),
     /PROJECT_CONNECTION_DECRYPTION_FAILED/
   );
+  const otherProject = 'b'.repeat(32);
+  storage.values.set(recordKey.replace(projectId, otherProject), { ...stored, projectId: otherProject });
   await assert.rejects(
-    vault.get({ projectId: 'b'.repeat(32), provider: 'github', accountId: 'installation-42' }),
-    /PROJECT_CONNECTION_RECORD_INVALID/
+    vault.get({ projectId: otherProject, provider: 'github', accountId: 'installation-42' }),
+    /PROJECT_CONNECTION_DECRYPTION_FAILED/
   );
 });
 
