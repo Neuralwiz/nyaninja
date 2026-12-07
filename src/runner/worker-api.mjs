@@ -2,6 +2,7 @@ import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
 import { GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
+import { createGameQualityDirectorTool } from '../core/game-quality-director.mjs';
 import { GAME_MOMENTS_PATH } from '../core/game-moments.mjs';
 import { captureActivePageScreenshot, screenshotDataUrl } from '../core/screenshot-image.mjs';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -3255,6 +3256,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
     registry.register(createGameMomentsTool({ projectCoordinator, emit }));
     registry.register(createSlotDesignMathTool({ projectCoordinator, emit }));
+    registry.register(createGameQualityDirectorTool({
+      emit,
+      persistDecision: decision => {
+        if (!missionId || !missionRunStarted) throw new Error('MISSION_JOURNAL_UNAVAILABLE');
+        return appendChatMissionEvent(projectCoordinator, {
+          projectId, missionId, runId, attemptId,
+          type: 'game.quality_decision',
+          payload: decision,
+          idempotencyKey: 'game.quality_decision:' + runId + ':' + createHash('sha256').update(JSON.stringify(decision)).digest('hex').slice(0, 20)
+        });
+      }
+    }));
     registry.register(createWebScaffoldTool({ projectCoordinator, emit }));
     registry.register({
       name: 'game_validate_assets',
