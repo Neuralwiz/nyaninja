@@ -17,6 +17,7 @@ const mutated = receipt => {
   if (!isOkTool(receipt)) return false;
   if (WRITE_TOOLS.has(receipt.name)) return true;
   if (receipt.name === 'workspace_apply_edits') return receipt.output?.status === 'applied';
+  if (receipt.name === 'workspace_edit_file') return receipt.output?.status === 'applied';
   if (receipt.name === 'terminal_exec') {
     const sync = receipt.output?.workspaceSync;
     return Boolean(sync && ((sync.saved?.length ?? 0) || (sync.deleted?.length ?? 0)));
