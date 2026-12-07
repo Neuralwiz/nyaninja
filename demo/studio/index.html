@@ -2,7 +2,7 @@
 <html lang="sv">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
-<meta name="theme-color" content="#08090b"><title>NyaNinja Studio — Spelstudio</title>
+<meta name="theme-color" content="#0b0b0c"><title>NyaNinja Studio</title><meta name="description" content="NyaNinja bygger, speltestar och lagar spel och webbprojekt – och visar bevis för vad som faktiskt fungerar.">
 <link rel="stylesheet" href="./studio.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z%27 fill=%27%23d58a62%27/%3E%3Cpath d=%27M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.6 12.4Q15 11.2 12 12.2 9 11.2 6.4 12.4Z%27 fill=%27%2308090b%27/%3E%3C/svg%3E">
 
@@ -10,11 +10,10 @@
 <body>
 <main class="studio" id="studio">
 <section class="scene" id="gameRoom" aria-label="Spelarbetsyta">
-  <div class="ambient-orbit orbit-one"></div><div class="ambient-orbit orbit-two"></div>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
     <iframe id="projectPreviewFrame" title="Spelförhandsvisning i NyaNinja" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
     <button type="button" class="preview-exit" id="closeProjectPreview">← Tillbaka</button>
-    <div class="preview-state" id="previewState" data-tone="working">FÖRHANDSVISNING · LADDAR</div>
+    <div class="preview-state" id="previewState" data-tone="working">Förhandsvisning · laddar</div>
   </div>
   <div class="identity">
     <div class="ninja-emblem" aria-label="NyaNinja-symbol">
@@ -37,7 +36,6 @@
         <path d="M36 55 20 72M204 55l16 17" stroke="#e4b18f" stroke-opacity=".65" stroke-width="2" stroke-linecap="round"/>
       </svg>
     </div>
-    <div class="identity-name">NYANINJA</div>
     <div class="home-prompt-title">Vad vill du skapa idag?</div>
     <div class="home-examples" aria-label="Exempel på vad du kan skapa">
       <button type="button" class="home-example" data-prompt="Bygg ett originellt slotspel i premiumklass: eget tema och art bible, 6×5 rutnät med tumble, free spins med multiplikatorer, feature buy, 96,5 % RTP, stora vinster med animationer och ljud, och testa det på dator och mobil.">Slotspel i premiumklass</button>
@@ -46,7 +44,7 @@
       <button type="button" class="home-example" data-prompt="Hjälp mig skapa ett eget spel från en idé. Börja med en spelbar första version.">Ett eget spel</button>
     </div>
     <section class="recent-games" id="recentGames" hidden aria-label="Dina senaste spel">
-      <div class="recent-games-head"><span>DINA SENASTE SPEL</span><button type="button" class="recent-games-all" id="recentGamesAll">Alla spel →</button></div>
+      <div class="recent-games-head"><span>Dina senaste spel</span><button type="button" class="recent-games-all" id="recentGamesAll">Alla spel →</button></div>
       <div class="recent-games-list" id="recentGamesList"></div>
     </section>
   </div>
@@ -56,23 +54,23 @@
 <header class="studio-header" id="studioHeader">
 <div class="studio-brand"><span class="studio-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z"/><path class="studio-brand-band" d="M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.3 13Q14.7 11.9 12 12.7 9.3 11.9 6.7 13Z"/></svg></span><span class="studio-brand-name">NyaNinja</span><span class="studio-brand-divider" aria-hidden="true"></span><span class="studio-brand-context">Studio</span></div>
 <button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Öppna projektmenyn"><span></span><span></span></button>
-<nav class="studio-rail" id="studioRail" aria-label="Projektmeny" hidden><div class="studio-rail-heading">PROJEKT</div>
+<nav class="studio-rail" id="studioRail" aria-label="Projektmeny" hidden><div class="studio-rail-heading">Projekt</div>
 <button type="button" class="studio-menu-action" id="newProjectButton"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg></span><span>Nytt spel</span></button>
 <button type="button" class="studio-menu-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg></span><span>Mina spel</span></button>
 <button type="button" class="studio-menu-action" id="missionLibraryToggle" aria-expanded="false" aria-controls="missionLibrary"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4.5v3.8h3.8"/><path d="M12 8v4.3l2.8 1.7"/></svg></span><span>Projekthistorik</span></button>
 <button type="button" class="studio-menu-action" id="newMissionButton"><span class="studio-menu-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span>Ny chatt i projektet</span></button></nav>
-<button type="button" class="studio-chat-toggle" id="studioChatToggle" aria-expanded="false" aria-controls="operator" aria-label="Öppna chatten">CHATT <span>↗</span></button>
-<div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite"><i aria-hidden="true"></i><span>REDO</span></div></header>
+<button type="button" class="studio-chat-toggle" id="studioChatToggle" aria-expanded="false" aria-controls="operator" aria-label="Öppna chatten">Chatt</button>
+<div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite"><i aria-hidden="true"></i><span>Redo</span></div></header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
 
-<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark" id="operatorState" data-tone="ready"><i class="pulse"></i> REDO</span><span class="prompt-title">Uppdrag</span></div>
+<div class="operator" id="operator"><div class="prompt-shell"><div class="prompt-meta"><span class="operator-mark" id="operatorState" data-tone="ready"><i class="pulse"></i> Redo</span><span class="prompt-title">Uppdrag</span></div>
 <section class="mission-library game-library" id="gameLibrary" hidden aria-label="Mina spel">
 <div class="mission-library-heading"><div><strong>Mina spel</strong><span>Spel som finns sparade i den här projektarbetsytan.</span></div><button type="button" class="mission-library-close" id="gameLibraryClose" aria-label="Stäng spelbiblioteket">×</button></div>
 <p class="mission-library-status" id="gameLibraryStatus" role="status">Kontrollerar sparade spel…</p>
 <div class="mission-library-list" id="gameLibraryList"></div>
 <p class="mission-library-footnote">Starta öppnar den senast sparade spelversionen i den isolerade förhandsvisningen.</p>
 </section>
-<div class="operator-empty"><strong>Vad ska vi göra?</strong><span>Fråga, låt NyaNinja researcha på webben, arbeta på en sajt eller bygga ett spel. Du ser vad den gör medan den arbetar.</span><div class="starters" aria-label="Förslag att börja med"><button type="button" class="starter" data-prompt="Vad har hänt inom AI den senaste veckan? Läs källorna och sammanfatta det viktigaste."><b>Researcha</b><span>Vad har hänt inom AI den senaste veckan?</span></button><button type="button" class="starter" data-prompt="Gå in på Hacker News och sammanfatta de fem översta inläggen."><b>Använd webben</b><span>Sammanfatta topp 5 på Hacker News</span></button><button type="button" class="starter" data-prompt="Bygg en snygg och modern landningssida för ett litet kafé, med meny och öppettider."><b>Bygg</b><span>En landningssida för ett kafé</span></button></div></div><div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false" aria-label="Konversation med NyaNinja"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>Projekthistorik</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">SKÄRMBILD REDO</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div><button type="button" class="jump-latest" id="jumpToLatest" hidden>Till senaste ↓</button><form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga eller be om något…"></textarea><button class="send" type="submit">Skicka<svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M4.5 11.5 11.5 4.5M6 4.5h5.5V10"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button></form></div></div>
+<div class="operator-empty"><strong>Vad ska vi göra?</strong><span>Fråga, låt NyaNinja researcha på webben, arbeta på en sajt eller bygga ett spel. Du ser vad den gör medan den arbetar.</span><div class="starters" aria-label="Förslag att börja med"><button type="button" class="starter" data-prompt="Vad har hänt inom AI den senaste veckan? Läs källorna och sammanfatta det viktigaste."><b>Researcha</b><span>Vad har hänt inom AI den senaste veckan?</span></button><button type="button" class="starter" data-prompt="Gå in på Hacker News och sammanfatta de fem översta inläggen."><b>Använd webben</b><span>Sammanfatta topp 5 på Hacker News</span></button><button type="button" class="starter" data-prompt="Bygg en snygg och modern landningssida för ett litet kafé, med meny och öppettider."><b>Bygg</b><span>En landningssida för ett kafé</span></button></div></div><div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-relevant="additions text" aria-atomic="false" aria-label="Konversation med NyaNinja"></div><section class="mission-library" id="missionLibrary" hidden aria-label="Projektets uppdragshistorik"><div class="mission-library-heading"><div><strong>Projekthistorik</strong><span>Öppna tidigare arbete utan att starta om en körning.</span></div><button type="button" class="mission-library-close" id="missionLibraryClose" aria-label="Stäng historik">×</button></div><label class="mission-library-search"><span class="sr-only">Sök i senaste uppdragen</span><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök i de senaste uppdragen…"></label><p class="mission-library-status" id="missionLibraryStatus" role="status">Hämtar sparad projekthistorik…</p><div class="mission-library-list" id="missionLibraryList"></div><p class="mission-library-footnote">Historiken visar upp till 30 senaste sessioner. Nya meddelanden efter ett avslutat uppdrag startar en ny session med projektminne.</p></section><div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">Skärmbild redo</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div><button type="button" class="jump-latest" id="jumpToLatest" hidden>Till senaste ↓</button><form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga eller be om något…"></textarea><button class="send" type="submit">Skicka<svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M4.5 11.5 11.5 4.5M6 4.5h5.5V10"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button></form></div></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div><input id="webSearchToggle" type="checkbox" checked hidden>
 </main>
 <script src="./studio.js" defer></script>

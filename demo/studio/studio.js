@@ -1,10 +1,11 @@
+const sentence=s=>{const t=String(s);return t.charAt(0).toLocaleUpperCase("sv")+t.slice(1);};
 const $=s=>document.querySelector(s);let timer;
 let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false;
 function setPreviewState(label,tone="working"){const state=$("#previewState");state.textContent=label;state.dataset.tone=tone;}
 function setOperatorState(label,tone="working"){
  const state=$("#operatorState");if(!state)return;
  state.dataset.tone=["success","warning","error"].includes(tone)?tone:"working";
- const text=String(label||"REDO").replace(/\s+/g," ").slice(0,64).toUpperCase();
+ const text=sentence(String(label||"Redo").replace(/\s+/g," ").slice(0,64));
  if(state.lastChild)state.lastChild.textContent=" "+text;
  const header=$("#headerOperatorState");if(header){header.dataset.tone=state.dataset.tone;header.querySelector("span").textContent=text;}
 }
@@ -26,7 +27,7 @@ function showProjectPreview(revision,artifactUrl=null){
  const frame=$("#projectPreviewFrame");
  if(previewRevision===revision&&frame.src===target&&$("#projectPreview").classList.contains("active"))return;
  previewRevision=revision;$("#projectPreview").classList.add("active");
- setPreviewState((target.includes("/artifacts/")?"ÖPPNAR BYGGD SPELVERSION":"STARTAR KÄLLKODSFÖRHANDSVISNING")+" · REVISION "+revision);
+ setPreviewState((target.includes("/artifacts/")?"Öppnar byggd spelversion":"Startar källkodsförhandsvisning")+" · revision "+revision);
  frame.src=target;
 }
 window.addEventListener("message",event=>{
@@ -34,9 +35,9 @@ window.addEventListener("message",event=>{
  if(event.source!==frame.contentWindow||!event.data||typeof event.data.type!=="string")return;
  if(event.data.type==="nyaninja.preview.ready"){
   if(event.data.artifact===true){
-   setPreviewState(event.data.hasCanvas?"BYGGD SPELVERSION · HÄMTAR LIVEBILD":"BYGGD FÖRHANDSVISNING ÖPPEN", "success");
+   setPreviewState(event.data.hasCanvas?"Byggd spelversion · hämtar livebild":"Byggd förhandsvisning öppen", "success");
   }else{
-   setPreviewState(event.data.hasCanvas?"HÄMTAR LIVEBILD":"FÖRHANDSVISNING ÖPPEN · INGEN SPELPLAN",event.data.hasCanvas?"working":"warning");
+   setPreviewState(event.data.hasCanvas?"Hämtar livebild":"Förhandsvisning öppen · ingen spelplan",event.data.hasCanvas?"working":"warning");
   }
  }else if(event.data.type==="nyaninja.preview.runtime_error"){
   pendingRuntimeError={
@@ -46,7 +47,7 @@ window.addEventListener("message",event=>{
    line:Number.isInteger(event.data.line)?event.data.line:null,
    column:Number.isInteger(event.data.column)?event.data.column:null
   };
-  setPreviewState("KÖRFEL · AUTOMATISK ÅTERHÄMTNING", "warning");
+  setPreviewState("Körfel · automatisk återhämtning", "warning");
   clearTimeout(runtimeErrorTimer);
   frame.contentWindow.postMessage({type:"nyaninja.preview.capture"},"*");
   runtimeErrorTimer=setTimeout(()=>{
@@ -54,15 +55,15 @@ window.addEventListener("message",event=>{
   },1600);
  }else if(event.data.type==="nyaninja.preview.screenshot"){
   if(typeof event.data.image!=="string"||!event.data.image.startsWith("data:image/jpeg;base64,")||event.data.image.length>900_000)return;
-  setPreviewState("LIVEBILD HÄMTAD", "success");
+  setPreviewState("Livebild hämtad", "success");
   clearTimeout(runtimeErrorTimer);clearTimeout(previewCaptureTimer);
   const runtimeError=pendingRuntimeError;pendingRuntimeError=null;
   // A healthy preview is not a reason to start another (paid, source-changing) agent run.
-  if(!runtimeError){setPreviewState("FÖRHANDSVISNING REDO · REVISION "+previewRevision,"success");return;}
+  if(!runtimeError){setPreviewState("Förhandsvisning redo · revision "+previewRevision,"success");return;}
   previewCaptureTimer=setTimeout(()=>autoInspectPreview(event.data.image,previewRevision,runtimeError),220);
  }else if(event.data.type==="nyaninja.preview.capture_failed"){
-  if(event.data.artifact===true)setPreviewState("BYGGD SPELVERSION ÖPPEN · SKÄRMBILD EJ TILLGÄNGLIG","warning");
-  else setPreviewState("KUNDE INTE HÄMTA SKÄRMBILD","error");
+  if(event.data.artifact===true)setPreviewState("Byggd spelversion öppen · skärmbild ej tillgänglig","warning");
+  else setPreviewState("Kunde inte hämta skärmbild","error");
  }
 });
 async function autoInspectPreview(image,revision,runtimeError=null){
@@ -82,17 +83,17 @@ async function autoInspectPreview(image,revision,runtimeError=null){
     const tone=!ok?"error":runtimeError?"warning":"success";
     finishTurn(assistant,{state:tone,text:!ok?"Granskningen avbröts":runtimeError?"Körfelet är granskat":"Förhandsvisningen är granskad"});
     if(Number.isSafeInteger(meta.workspaceRevision)&&meta.workspaceRevision>revision&&meta.hasPreview){
-     setPreviewState("KÄLLKOD UPPDATERAD · LADDAR OM","working");
+     setPreviewState("Källkod uppdaterad · laddar om","working");
      showProjectPreview(meta.workspaceRevision);
-    }else setPreviewState(!ok?"VISUELL KONTROLL KRÄVER ÅTGÄRD":runtimeError?"KÖRFEL · BEHÖVER ÅTGÄRDAS":"VISUELL KONTROLL KLAR · INGA NYA KÄLLÄNDRINGAR",tone);
+    }else setPreviewState(!ok?"Visuell kontroll kräver åtgärd":runtimeError?"Körfel · behöver åtgärdas":"Visuell kontroll klar · inga nya källändringar",tone);
     chatHistory.push({role:"assistant",content:chatBodyText(body)});while(chatHistory.length>8)chatHistory.shift();
    }),
-   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});setPreviewState(assistant._turn.label.textContent.toUpperCase(),state.tone||"working");}
+   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});setPreviewState(assistant._turn.label.textContent,state.tone||"working");}
   });
  }catch(error){
   finishTurn(assistant,{state:"error",text:"Granskningen kunde inte slutföras"});
   setPlainBody(body,"Den automatiska felkontrollen kunde inte slutföras: "+String(error.message||error));
-  setPreviewState("FELKONTROLLEN AVBRÖTS","error");
+  setPreviewState("Felkontrollen avbröts","error");
  }finally{autoInspectBusy=false;setComposerBusy(false);}
 }
 const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
@@ -535,7 +536,8 @@ function renderAgentScreenshot(assistant,payload){
  (assistant?._turn?.panel||assistant).append(figure);
 }
 const LEDGER_STATUS={proven:{icon:"✓",word:"Bevisad"},failed:{icon:"✕",word:"Fungerar inte"},not_implemented:{icon:"–",word:"Saknas"},not_run:{icon:"○",word:"Inte testad"}};
-const LEDGER_FRAME_TEXT={start:"Start",move:"Rörelse",chase:"Fiender jagar","attack-1":"Attack","attack-2":"Träff","attack-3":"Attack",kill:"Besegrad",pickup:"Loot",inventory:"Inventarie",equip:"Utrustning",area:"Nytt område",boss:"Boss",pause:"Paus",death:"Död",restart:"Omstart","contact-sheet":"All grafik"};
+const LEDGER_FRAME_TEXT={start:"Start",move:"Rörelse",chase:"Fiender jagar","attack-1":"Attack","attack-2":"Träff","attack-3":"Attack",kill:"Besegrad",pickup:"Loot",inventory:"Inventarie",equip:"Utrustning",area:"Nytt område",boss:"Boss",pause:"Paus",death:"Död",restart:"Omstart","contact-sheet":"All grafik",moment:"Stor stund","moment-phone":"Stor stund · mobil","moment-desktop":"Stor stund · dator",spin:"Snurr",win:"Vinst",bonus:"Bonus"};
+const frameText=label=>LEDGER_FRAME_TEXT[label]||(s=>s.charAt(0).toUpperCase()+s.slice(1))(String(label).replace(/[-_]+/g," ").replace(/\bphone\b/g,"· mobil").replace(/\bdesktop\b/g,"· dator").trim());
 /** The autonomous playtester's claim ledger: a checklist with the frames it actually saw. Only proven rows are claimed. */
 function renderClaimLedger(assistant,payload){
  const ledger=payload?.ledger;if(!ledger||!Array.isArray(ledger.claims))return;
@@ -558,10 +560,10 @@ function renderClaimLedger(assistant,payload){
   const li=document.createElement("li");li.dataset.status=row.status;
   const icon=document.createElement("span");icon.className="claim-icon";icon.textContent=meta.icon;icon.setAttribute("aria-label",meta.word);
   const text=document.createElement("span");text.className="claim-text";text.textContent=String(row.label||row.id).slice(0,120);
-  const why=document.createElement("small");why.textContent=row.status==="proven"?(row.method==="arranged_input"?"bevisad med testuppställning":"bevisad"):(row.reasonText||meta.word.toLowerCase());
+  const why=document.createElement("small");why.textContent=row.status==="proven"?(row.method==="arranged_input"?"Bevisad med testuppställning":"Bevisad"):(row.reasonText||meta.word);
   text.append(why);li.append(icon,text);
   const frameLabel=(row.frames||[]).find(label=>frames.has(label));
-  if(frameLabel){const thumb=document.createElement("img");thumb.className="claim-thumb";thumb.alt=LEDGER_FRAME_TEXT[frameLabel]||frameLabel;thumb.loading="lazy";thumb.src=frames.get(frameLabel);thumb.addEventListener("click",()=>openLedgerFrame(thumb.src,thumb.alt));li.append(thumb);}
+  if(frameLabel){const thumb=document.createElement("img");thumb.className="claim-thumb";thumb.alt=frameText(frameLabel);thumb.loading="lazy";thumb.src=frames.get(frameLabel);thumb.addEventListener("click",()=>openLedgerFrame(thumb.src,thumb.alt));li.append(thumb);}
   (row.status==="proven"&&ledger.claims.length>8?provenList:list).append(li);
  }
  card.append(head,note,list);
@@ -572,7 +574,7 @@ function renderClaimLedger(assistant,payload){
  }
  if(frames.size){
   const strip=document.createElement("div");strip.className="claim-ledger-strip";
-  for(const [label,src] of frames){const fig=document.createElement("figure");const img=document.createElement("img");img.src=src;img.alt=LEDGER_FRAME_TEXT[label]||label;img.loading="lazy";img.addEventListener("click",()=>openLedgerFrame(src,img.alt));const cap=document.createElement("figcaption");cap.textContent=LEDGER_FRAME_TEXT[label]||label;fig.append(img,cap);strip.append(fig);}
+  for(const [label,src] of frames){const fig=document.createElement("figure");const img=document.createElement("img");img.src=src;img.alt=frameText(label);img.loading="lazy";img.addEventListener("click",()=>openLedgerFrame(src,img.alt));const cap=document.createElement("figcaption");cap.textContent=frameText(label);fig.append(img,cap);strip.append(fig);}
   card.append(strip);
  }
  const anchor=host.querySelector(".message-body");if(anchor)anchor.before(card);else host.append(card);
@@ -586,7 +588,7 @@ function renderAssetPack(assistant,payload){
  assistant.querySelector('.asset-pack[data-pack="'+CSS.escape(String(payload.packId||""))+'"]')?.remove();
  const card=document.createElement("section");card.className="asset-pack";card.dataset.pack=String(payload.packId||"");
  const head=document.createElement("header");
- const kicker=document.createElement("span");kicker.className="asset-pack-kicker";kicker.textContent="ASSET-PAKET";
+ const kicker=document.createElement("span");kicker.className="asset-pack-kicker";kicker.textContent="Asset-paket";
  const title=document.createElement("strong");title.textContent=String(payload.title||"Asset-paket").slice(0,100);
  const meta=document.createElement("span");meta.className="asset-pack-meta";
  const mb=Number.isFinite(payload.zipBytes)?(payload.zipBytes/1048576).toLocaleString("sv-SE",{maximumFractionDigits:1})+" MB":"";
@@ -631,7 +633,7 @@ const buildBoard=(()=>{
  const ensure=()=>{
   if(el)return el;
   el=document.createElement("section");el.className="build-board";el.id="buildBoard";el.setAttribute("aria-label","Spelbygget live");
-  el.innerHTML='<header class="bb-head"><span class="bb-kicker">BYGGER LIVE</span><strong class="bb-title">Nytt spel</strong><span class="bb-now" role="status" aria-live="polite"></span></header>'+
+  el.innerHTML='<header class="bb-head"><span class="bb-kicker">Bygger live</span><strong class="bb-title">Nytt spel</strong><span class="bb-now" role="status" aria-live="polite"></span></header>'+
    '<ol class="bb-stages"></ol><div class="bb-body"><div class="bb-col bb-art" hidden><h3>Grafik</h3><div class="bb-assets"></div></div>'+
    '<div class="bb-col bb-math" hidden><h3>Matematik</h3><dl class="bb-math-grid"></dl></div>'+
    '<div class="bb-col bb-test" hidden><h3>Speltest</h3><div class="bb-frames"></div><p class="bb-verdict"></p></div>'+
@@ -714,7 +716,7 @@ const buildBoard=(()=>{
   const frames=(Array.isArray(payload.frames)?payload.frames:[]).filter(f=>f&&f.mediaType==="image/jpeg"&&typeof f.data==="string"&&/^[A-Za-z0-9+/]+=*$/.test(f.data)).slice(0,4);
   el.querySelector(".bb-frames").replaceChildren(...frames.map(f=>{const img=document.createElement("img");img.alt="Speltestbild "+String(f.label||"");img.src="data:image/jpeg;base64,"+f.data;return img;}));
  };
- const finish=assistant=>{if(turn!==assistant||!el)return;for(const key of Object.keys(stages))if(stages[key]==="active")stages[key]=key==="code"&&files.size?"done":"paused";renderStages();el.classList.add("finished");el.querySelector(".bb-kicker").textContent="SENASTE BYGGET";};
+ const finish=assistant=>{if(turn!==assistant||!el)return;for(const key of Object.keys(stages))if(stages[key]==="active")stages[key]=key==="code"&&files.size?"done":"paused";renderStages();el.classList.add("finished");el.querySelector(".bb-kicker").textContent="Senaste bygget";};
  return {status,ledger,finish};
 })();
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
@@ -736,7 +738,7 @@ function turnStreamHandlers(assistant,body,onDone){
 }
 function addChatMessage(role,content,{image=null,streaming=false}={}){
  const log=$("#chatLog"),item=document.createElement("div"),speaker=document.createElement("span"),body=document.createElement("div");
- item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"DU":"NYANINJA";
+ item.className="chat-message "+role;speaker.className="speaker";speaker.textContent=role==="user"?"Du":"NyaNinja";
  body.className="message-body";body.textContent=content;item.append(speaker,body);
  if(image){const preview=document.createElement("img");preview.className="message-image";preview.src=image;preview.alt="Bifogad skärmbild";item.append(preview);}
  if(role==="user"){
@@ -859,7 +861,7 @@ function renderBrowserHandoff(assistant,payload){
  followChat();
 }
 function setAttachment(dataUrl,name){
- pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44).toUpperCase();$("#chatAttachment").classList.add("active");
+ pendingScreenshot=dataUrl;$("#attachmentPreview").src=dataUrl;$("#attachmentName").textContent=name.slice(0,44);$("#chatAttachment").classList.add("active");
 }
 function clearAttachment(){pendingScreenshot=null;$("#chatAttachment").classList.remove("active");}
 async function compressScreenshot(file){
@@ -1412,7 +1414,7 @@ function renderRecentGames(){
 }
 async function loadGameLibrary(){
  if(gameLibraryLoading)return;
- gameLibraryLoading=true;$("#gameLibraryStatus").textContent="LETAR EFTER STARTBARA SPEL…";
+ gameLibraryLoading=true;$("#gameLibraryStatus").textContent="Letar efter startbara spel…";
  try{
   const projects=knownProjects().map(item=>{let key=null;try{key=localStorage.getItem("nyaninja.project-key.v1:"+item.id);}catch{}return {...item,key:item.id===projectId?projectAccessKey:key};}).filter(item=>item.key&&/^[a-f0-9]{64}$/.test(item.key));
   const results=await Promise.all(projects.map(async item=>{
@@ -1429,11 +1431,11 @@ async function loadGameLibrary(){
   }));
   gameLibraryItems=results.flat().sort((a,b)=>(b.savedAt||Date.parse(b.updatedAt||"")||0)-(a.savedAt||Date.parse(a.updatedAt||"")||0));
   $("#gameLibraryStatus").textContent=gameLibraryItems.length
-   ?gameLibraryItems.length+" SPEL · "+projects.length+" PROJEKT"
-   :"INGA STARTBARA SPEL ÄNNU";
+   ?gameLibraryItems.length+" spel · "+projects.length+" projekt"
+   :"Inga startbara spel ännu";
   renderGameLibrary();
  }catch{
-  gameLibraryItems=[];$("#gameLibraryStatus").textContent="SPELBIBLIOTEKET KUNDE INTE LÄSAS";
+  gameLibraryItems=[];$("#gameLibraryStatus").textContent="Spelbiblioteket kunde inte läsas";
   $("#gameLibraryList").replaceChildren();
   const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Projektägarskapet kunde inte verifieras eller spelbiblioteket är tillfälligt otillgängligt.";$("#gameLibraryList").append(note);
  }finally{gameLibraryLoading=false;}
@@ -1458,8 +1460,8 @@ function startSavedGame(game){
  toast("Startar "+String(game.title||"spelet").slice(0,48));
 }
 function missionStateLabel(state){
- const labels={accepted:"MOTTAGET",understanding:"FÖRSTÅR",planned:"PLANERAT",executing:"ARBETAR",verifying:"VERIFIERAR",waiting_for_input:"VÄNTAR PÅ SVAR",waiting_for_approval:"VÄNTAR PÅ GODKÄNNANDE",paused:"PAUSAT",needs_reconciliation:"BEHÖVER AVSTÄMNING",completed:"AVSLUTAT",cancelled:"AVBRUTET",failed:"MISSLYCKAT",cancelling:"AVBRYTER"};
- return labels[state]||"STATUS OKÄND";
+ const labels={accepted:"Mottaget",understanding:"Förstår",planned:"Planerat",executing:"Arbetar",verifying:"Verifierar",waiting_for_input:"Väntar på svar",waiting_for_approval:"Väntar på godkännande",paused:"Pausat",needs_reconciliation:"Behöver avstämning",completed:"Avslutat",cancelled:"Avbrutet",failed:"Misslyckat",cancelling:"Avbryter"};
+ return labels[state]||"Status okänd";
 }
 function renderMissionLibrary(){
  const list=$("#missionLibraryList"),query=$("#missionLibrarySearch").value.trim().toLocaleLowerCase();
@@ -1474,8 +1476,8 @@ function renderMissionLibrary(){
   const title=document.createElement("span");title.className="mission-entry-title";title.textContent=mission.goal||"Uppdrag utan titel";
   const meta=document.createElement("span");meta.className="mission-entry-meta";
   const state=document.createElement("span");state.className="mission-entry-state";state.textContent=missionStateLabel(mission.state);
-  const counts=document.createElement("span");counts.textContent=String(mission.messageCount||0)+" MEDDELANDEN";
-  const updated=document.createElement("span");let timestamp="DATUM OKÄNT";if(typeof mission.updatedAt==="string"){const date=new Date(mission.updatedAt);if(Number.isFinite(date.getTime()))timestamp=date.toLocaleString("sv-SE",{dateStyle:"medium",timeStyle:"short"});}updated.textContent=timestamp;
+  const counts=document.createElement("span");counts.textContent=String(mission.messageCount||0)+" meddelanden";
+  const updated=document.createElement("span");let timestamp="Datum okänt";if(typeof mission.updatedAt==="string"){const date=new Date(mission.updatedAt);if(Number.isFinite(date.getTime()))timestamp=date.toLocaleString("sv-SE",{dateStyle:"medium",timeStyle:"short"});}updated.textContent=timestamp;
   meta.append(state,counts,updated);button.append(title,meta);
   button.addEventListener("click",()=>openSavedMission(mission.missionId));
   list.append(button);
@@ -1484,7 +1486,7 @@ function renderMissionLibrary(){
 async function loadMissionLibrary(force=false){
  if(missionLibraryLoading)return;
  if(!force&&missionLibraryMissions.length){renderMissionLibrary();return;}
- missionLibraryLoading=true;$("#missionLibraryStatus").textContent="HÄMTAR SPARAD PROJEKTHISTORIK…";
+ missionLibraryLoading=true;$("#missionLibraryStatus").textContent="Hämtar sparad projekthistorik…";
  try{
   const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions?limit=30";
   const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
@@ -1494,11 +1496,11 @@ async function loadMissionLibrary(force=false){
   missionLibraryMissions=payload.missions.filter(m=>m&&typeof m.missionId==="string"&&typeof m.projectId==="string"&&m.projectId===projectId);
   missionLibraryBackfillComplete=payload.backfillComplete===true;
   $("#missionLibraryStatus").textContent=missionLibraryBackfillComplete
-   ?missionLibraryMissions.length+" SENASTE UPPDRAG · PROJEKTJOURNAL"
-   :missionLibraryMissions.length+" UPPDRAG · ÄLDRE HISTORIK INDEXERAS FORTFARANDE";
+   ?missionLibraryMissions.length+" senaste uppdrag · projektjournal"
+   :missionLibraryMissions.length+" uppdrag · äldre historik indexeras fortfarande";
   renderMissionLibrary();
  }catch{
-  $("#missionLibraryStatus").textContent="HISTORIKEN KUNDE INTE LÄSAS";
+  $("#missionLibraryStatus").textContent="Historiken kunde inte läsas";
   $("#missionLibraryList").replaceChildren();
   const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Projektägarskapet kunde inte verifieras eller historiken är tillfälligt otillgänglig.";$("#missionLibraryList").append(note);
  }finally{missionLibraryLoading=false;}
@@ -1683,7 +1685,7 @@ function setMobileChatExpanded(open){
  const panel=$("#operator"),toggle=$("#studioChatToggle");
  panel.classList.toggle("mobile-collapsed",!open);
  toggle.setAttribute("aria-expanded",open?"true":"false");
- toggle.innerHTML=open?'STÄNG <span>×</span>':'CHATT <span>↗</span>';
+ toggle.textContent=open?'Stäng':'Chatt';
  toggle.setAttribute("aria-label",open?"Dölj chatten":"Öppna chatten");
 }
 const mobileChatQuery=window.matchMedia("(max-width: 700px)");

@@ -84,17 +84,17 @@ test('Studio auto-opens the exact signed build artifact even while gameplay veri
   assert.match(source, /artifactPreviewUrl/);
   assert.match(source, /showProjectPreview\(meta\.workspaceRevision,outcome\.artifactPreviewUrl\)/);
   assert.match(source, /url\.origin===location\.origin&&url\.pathname\.startsWith\(prefix\)/);
-  assert.match(source, /ÖPPNAR BYGGD SPELVERSION/);
+  assert.match(source, /Öppnar byggd spelversion/);
 });
 
 test('built artifact preview reports ready state and runtime errors to the Studio', () => {
   assert.match(source, /event\.data\.artifact===true/);
-  assert.match(source, /BYGGD SPELVERSION · HÄMTAR LIVEBILD/);
-  assert.match(source, /BYGGD FÖRHANDSVISNING ÖPPEN/);
+  assert.match(source, /Byggd spelversion · hämtar livebild/);
+  assert.match(source, /Byggd förhandsvisning öppen/);
 });
 
 test('artifact canvas capture failure does not hide an otherwise open game preview', () => {
-  assert.match(source, /event\.data\.artifact===true\)setPreviewState\("BYGGD SPELVERSION ÖPPEN · SKÄRMBILD EJ TILLGÄNGLIG","warning"\)/);
+  assert.match(source, /event\.data\.artifact===true\)setPreviewState\("Byggd spelversion öppen · skärmbild ej tillgänglig","warning"\)/);
 });
 
 test('the stream is released as soon as the final answer arrives', () => {

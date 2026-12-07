@@ -168,7 +168,7 @@ const mid = await page.evaluate(() => {
 });
 check('live line names the page being read', mid.label === 'Läser sv.wikipedia.org/wiki/Mount_Everest', mid.label);
 check('one status line per turn, plan progress in its meta', mid.statusLines === 1 && /plan 1\/3/.test(mid.meta), mid.meta);
-check('header pill says one short thing', /^ARBETAR · \d+:\d\d$/.test(mid.header.trim()), mid.header);
+check('header pill says one short thing', /^Arbetar · \d+:\d\d$/.test(mid.header.trim()), mid.header);
 check('plumbing never reaches the chat', !/journal|Projektminne|Grok analyserar|agentkörning|Agentresultat/i.test(mid.text), mid.text.match(/journal|Projektminne|Grok analyserar|agentkörning/i)?.[0]);
 check('steps are the real actions', mid.steps.join(' | ') === 'done:Söker: mount everest höjd | working:Läser sv.wikipedia.org/wiki/Mount_Everest', mid.steps.join(' | '));
 check('interim text is shown as a draft', mid.draft);
@@ -192,7 +192,7 @@ check('finished line is quiet and honest', done.label === 'Klart' && /plan 3\/3/
 check('three real steps, nothing else', done.steps === 3, String(done.steps));
 check('footer shows sources and the source check only', /2 lästa källor/.test(done.footer) && done.receipts.length === 1 && /Källgranskat · 1 av 1 uppgifter styrkta/.test(done.receipts[0]), done.footer.replace(/\n/g, ' / '));
 check('answer rendered, not a draft', !done.draft && done.strong === '8 849 meter');
-check('header returns to a single word', done.header.trim() === 'KLART', done.header);
+check('header returns to a single word', done.header.trim() === 'Klart', done.header);
 check('the model\'s next-step ideas become one-tap chips', done.suggestions.join(' | ') === 'Jämför med K2 | Hur mäts höjden?', done.suggestions.join(' | '));
 check('answer has copy and retry', done.actions.join(',') === 'Kopiera svaret,Gör om', done.actions.join(','));
 check('composer is back to Skicka', done.mode === 'idle');
@@ -275,7 +275,7 @@ const restored = await page.evaluate(() => {
 check('restored turn is one quiet line', restored.label === 'Klart' && restored.meta === '1 steg' && restored.state === 'success', restored.label + ' · ' + restored.meta);
 check('restored steps keep their subject', restored.steps.join(' | ') === 'done:Läser news.ycombinator.com', restored.steps.join(' | '));
 check('restored chat has no plumbing', !/Projektminne|Grok|Agenten har/.test(restored.text));
-check('header is ready after reload', restored.header.trim() === 'REDO', restored.header);
+check('header is ready after reload', restored.header.trim() === 'Redo', restored.header);
 await page.screenshot({ path: resolve(OUTPUT, 'restored.png') });
 
 check('no page errors', errors.length === 0, errors.join(' | '));

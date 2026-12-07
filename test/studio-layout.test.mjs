@@ -98,7 +98,7 @@ test("Studio navigation lives in an accessible top header with a dismissible sid
   assert.match(html, /id="missionLibraryToggle"/);
   assert.match(html, /id="newMissionButton"/);
   assert.match(html, /function setStudioMenu/);
-  assert.match(html, /studio-rail-heading">PROJEKT/);
+  assert.match(html, /studio-rail-heading">Projekt/);
   assert.match(html, /id="gameLibraryToggle"/);
   assert.match(html, /id="missionLibraryToggle"/);
   assert.doesNotMatch(html, /data-room=/);
@@ -254,7 +254,7 @@ test("Studio conversation uses a quiet editorial transcript and a compact mobile
   assert.equal(decl(".chat-log", "overflow-y"), "auto");
   assert.ok(cssMedia.has("(max-width: 420px)"));
   assert.match(html, /Beskriv vad du vill bygga, ändra eller undersöka/);
-  assert.match(html, /speaker\.textContent=role==="user"\?"DU":"NYANINJA"/);
+  assert.match(html, /speaker\.textContent=role==="user"\?"Du":"NyaNinja"/);
   assert.doesNotMatch(html, /NYANINJA · OPERATOR/);
   assert.match(html, /createTurn\(lastAssistant,\{live:false\}\)/);
   assert.match(html, /turn\.work\.hidden=state==="success"&&!turn\.steps\.children\.length/);
