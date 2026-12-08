@@ -154,6 +154,54 @@ test('a late subscriber of a finished run gets the replay and the end marker', a
   assert.deepEqual(caughtUp.frames.map(f => f.event), ['live_end'], 'nothing missed: only the end marker');
 });
 
+test('concurrent identical starts share one reserved launch before the upstream stream exists', async () => {
+  const run = fakeRun();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const { host, calls } = harness({ runs: [async () => { await gate; return run.response(); }] });
+  const firstStart = start(host);
+  await settle(12); // first request is inside runChat, before pump can be assigned
+  const secondStart = start(host);
+  await settle(12);
+  release();
+  const [first, second] = await Promise.all([firstStart, secondStart]);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.equal(calls.length, 1, 'the reservation prevents a second paid agent run during launch');
+  await Promise.all([first.body.cancel(), second.body.cancel()]);
+});
+
+test('a duplicate POST after a host reset marks the old run paused instead of launching it again', async () => {
+  const firstRun = fakeRun();
+  const storage = memoryStorage();
+  const input = {
+    url: 'https://nyaninja.test/api/chat',
+    headers: {},
+    body: body('Bygg ett slotspel')
+  };
+  const firstHost = createChatLiveRunHost({
+    storage, runChat: async () => firstRun.response(), setAlarm: () => {}, waitUntil: () => {},
+    now: () => 2_000, randomId: () => 'epoch-before-reset'
+  });
+  const first = await firstHost.start(input);
+  await first.body.cancel();
+  firstRun.emit('status', { label: 'arbetar' });
+  await settle();
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'running');
+
+  let restartedCalls = 0;
+  const restartedHost = createChatLiveRunHost({
+    storage, runChat: async () => { restartedCalls++; return fakeRun().response(); },
+    setAlarm: () => {}, waitUntil: () => {}, now: () => 3_000,
+    randomId: () => 'epoch-after-reset'
+  });
+  const duplicate = await restartedHost.start(input);
+  assert.equal(duplicate.status, 409);
+  assert.equal((await duplicate.json()).error, 'LIVE_RUN_PAUSED');
+  assert.equal(restartedCalls, 0, 'the same idempotency key cannot relaunch a run whose host was reset');
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'paused');
+});
+
 test('the same message again attaches to the running run; another message is refused', async () => {
   const run = fakeRun();
   const { host, calls } = harness({ runs: [run] });
