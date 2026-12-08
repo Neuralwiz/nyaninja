@@ -216,3 +216,28 @@ test('game production guidance prevents visual sprawl and requires a real compos
   ]) assert.ok(guidance.includes(phrase), 'missing visual-cohesion rule: ' + phrase);
   assert.ok(!guidance.includes('Batch up to six assets per set'), 'conflicting oversized asset batch instruction remains');
 });
+
+test('social world guidance creates a game-first, safety-aware vertical slice without faking multiplayer or legal exemption', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'SOCIAL WORLD SPECIALIZATION',
+    'game-first world',
+    'shared activities, exploration, cooperative goals',
+    'one memorable, compact hub',
+    '2–3 meaningful activity destinations',
+    'Distinguish real networked multiplayer from local simulation',
+    'Never fake other players, presence, chat, shared building',
+    'clearly labelled single-player/local prototype',
+    'authoritative ownership of shared state',
+    'reconnect and duplicate-action behavior',
+    'safety, privacy and moderation as core game systems',
+    'minimum data',
+    'block/report controls',
+    'curated emotes or bounded messages',
+    'Do not add public follower/like counts',
+    'not a legal classification or guarantee of exemption',
+    'jurisdiction-specific review',
+    'exact artifact',
+    'not_run/blocked'
+  ]) assert.ok(guidance.includes(phrase), 'missing social-world production rule: ' + phrase);
+});
