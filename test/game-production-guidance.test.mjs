@@ -245,3 +245,30 @@ test('social world guidance creates a game-first, safety-aware vertical slice wi
     'not_run/blocked'
   ]) assert.ok(guidance.includes(phrase), 'missing social-world production rule: ' + phrase);
 });
+
+
+test('game production guidance forbids permanent control overlays and uses game-first progressive disclosure', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'NO DEFAULT CONTROL OVERLAYS',
+    'WASD card',
+    'Askvakt',
+    'Do not generate, inject or leave any permanent keyboard/tutorial overlay',
+    'The game canvas/world is the product',
+    'explicitly opened pause/help/settings surface'
+  ]) assert.ok(guidance.includes(phrase), 'missing clean-game rule: ' + phrase);
+});
+
+test('game production guidance adopts reusable Roblox-style world methods and Ninja procedural 2D atlases', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'ROBLOX-INSPIRED WORLD AND CONTENT WORKFLOW',
+    'version-pinned modules/prefabs',
+    'shared textures/materials',
+    'NINJA PROCEDURAL 2D ATLAS FACTORY',
+    'game_asset_generate_procedural_sprite',
+    'actual RGBA PNG atlases',
+    'single game loop',
+    'do not create a second asset registry'
+  ]) assert.ok(guidance.includes(phrase), 'missing production method: ' + phrase);
+});
