@@ -80,11 +80,25 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     /^public\/assets\/.+\.(?:svg|png|jpe?g|webp|avif|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)$/i.test(file.path));
   const workspaceAssetPaths = new Set(workspaceAssetFiles.map(file => file.path.slice(7)));
   if (!assets.length && !references.size && !workspaceAssetFiles.length) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
+  const countValues = values => {
+    const counts = new Map();
+    for (const value of values) if (typeof value === 'string' && value) counts.set(value, (counts.get(value) ?? 0) + 1);
+    return counts;
+  };
+  const assetIdCounts = countValues(assets.map(asset => asset?.assetId));
+  const assetPathCounts = countValues(assets.map(asset => assetWebPath(asset?.path)));
   const registered = new Map();
   const binaryItems = assets.map(asset => {
     const webPath = assetWebPath(asset?.path);
-    if (!webPath || webPath.split('/').some(part=>!part||part==='.'||part==='..')) {
-      return { assetId:asset?.assetId??null,status:'invalid_metadata',sourceReference:'unknown',buildArtifact:'unknown',browserLoad:'unknown' };
+    const metadataIssues = [];
+    if (typeof asset?.assetId !== 'string' || !ID.test(asset.assetId)) metadataIssues.push('asset_id_invalid');
+    else if (assetIdCounts.get(asset.assetId) > 1) metadataIssues.push('asset_id_duplicate');
+    if (!webPath || webPath.split('/').some(part=>!part||part==='.'||part==='..')) metadataIssues.push('asset_path_invalid');
+    else if (assetPathCounts.get(webPath) > 1) metadataIssues.push('asset_path_duplicate');
+    if (typeof asset?.sha256 !== 'string' || !HASH.test(asset.sha256)) metadataIssues.push('asset_hash_invalid');
+    if (metadataIssues.length) {
+      return { assetId:asset?.assetId??null,path:asset?.path??null,status:'invalid_metadata',metadataIssues,
+        sourceReference:'unknown',buildArtifact:'unknown',browserLoad:'unknown' };
     }
     registered.set(webPath,asset);
     const sourceReferences = references.get(webPath)?.sourceFiles ?? [];
