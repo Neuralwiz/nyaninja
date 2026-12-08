@@ -86,3 +86,12 @@ test('refuses transparent-strip normalization when any frame has no visible pixe
  }}),/RASTER_SPRITE_FRAME_EMPTY/);
  assert.equal(stored.length,0);
 });
+
+test('requires a transparent or cutout background before sprite-strip normalization',async()=>{
+ const bytes=await fixture(8,4),{tool,stored,source}=setup(bytes);
+ await assert.rejects(()=>tool.execute({sourceAssetId:source.assetId,expectedSha256:source.sha256,operations:[],slice:{
+  cols:2,rows:1,outputAssetIds:['hero-opaque-0','hero-opaque-1'],outputPathBase:'public/assets/hero/opaque',
+  animationState:'walk',sequenceId:'walk-opaque',normalize:{padding:1}
+ }}),/RASTER_SPRITE_FRAME_TRANSPARENCY_REQUIRED/);
+ assert.equal(stored.length,0);
+});

@@ -332,10 +332,13 @@ export function normalizeSpriteFrames(frames,{padding=2,pixelArt=false,alphaThre
  const bounds=frames.map(frame=>{
   if(frame?.width!==width||frame?.height!==height||!(frame.data instanceof Uint8Array||frame.data instanceof Uint8ClampedArray)||
      frame.data.length!==width*height*4)throw fail('RASTER_SPRITE_FRAME_SHAPE_INVALID');
-  let x0=width,y0=height,x1=-1,y1=-1;
-  for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(frame.data[(y*width+x)*4+3]>=threshold){
+  let x0=width,y0=height,x1=-1,y1=-1,hasTransparent=false;
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+   const alpha=frame.data[(y*width+x)*4+3];
+   if(alpha<threshold){hasTransparent=true;continue;}
    if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
   }
+  if(!hasTransparent)throw fail('RASTER_SPRITE_FRAME_TRANSPARENCY_REQUIRED');
   if(x1<0)throw fail('RASTER_SPRITE_FRAME_EMPTY');
   return {x:x0,y:y0,width:x1-x0+1,height:y1-y0+1};
  });
