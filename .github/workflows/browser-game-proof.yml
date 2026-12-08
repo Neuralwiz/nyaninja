@@ -36,6 +36,7 @@ on:
       - 'scripts/run-moments-proof.mjs'
       - 'scripts/run-studio-build-board-smoke.mjs'
       - 'scripts/run-studio-mobile-keyboard-smoke.mjs'
+      - 'scripts/run-studio-chats-menu-smoke.mjs'
       - 'scripts/run-slot-rounds-proof.mjs'
       - 'scripts/run-web-design-proof.mjs'
       - 'src/core/web-design-system.mjs'
@@ -88,6 +89,8 @@ jobs:
         run: npm run studio:build-board-smoke
       - name: Verify Studio phone keyboard (16px fields, composer above keyboard, no zoom)
         run: npm run studio:mobile-keyboard-smoke
+      - name: Verify project and chat isolation (new/other projects, continue, delete, memory)
+        run: npm run studio:chats-menu-smoke
       - name: Prove in-game asset readability (real NyaKit, desktop and phone)
         run: npm run game:readability-proof
       - name: Slot floor harness separates a flawed slot from a sound one (play money, desktop + phone)
