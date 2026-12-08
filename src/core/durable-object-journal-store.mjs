@@ -38,8 +38,22 @@ export function createDurableObjectJournalStore({
       });
     },
     async list(keyPrefix) {
-      const entries = storage.kv.list({ prefix: keyOf(keyPrefix) });
-      return Array.from(entries)
+      const prefixKey = keyOf(keyPrefix);
+      const rows = [];
+      let startAfter = null;
+      for (let page = 0; page < 20; page += 1) {
+        const options = { prefix: prefixKey, limit: 1000 };
+        if (startAfter !== null) options.startAfter = startAfter;
+        const batch = Array.from(storage.kv.list(options));
+        if (batch.length === 0) break;
+        rows.push(...batch);
+        if (batch.length < 1000) break;
+        const lastKey = batch[batch.length - 1][0];
+        if (typeof lastKey !== 'string' || lastKey === startAfter) throw new Error('JOURNAL_STORE_LIST_PAGINATION_INVALID');
+        startAfter = lastKey;
+      }
+      if (rows.length >= 20000) throw new Error('JOURNAL_STORE_LIST_LIMIT_EXCEEDED');
+      return rows
         .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
         .map(([, value]) => clone(value));
     },
