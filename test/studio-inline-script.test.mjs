@@ -22,7 +22,7 @@ test('interrupted missions never resume on page load: a live run is only followe
   // The behaviour is proven in a real browser by scripts/run-studio-no-autospend-smoke.mjs; this keeps the wiring in place.
   assert.doesNotMatch(studio, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
   assert.match(studio, /queueMicrotask\(\(\)=>attachIfLive\(pending,assistant\)\)/);
-  assert.match(studio, /resumeButton\.textContent="Fortsätt uppdraget"/);
+  assert.match(studio, /resumeButton\.textContent=needsImage\?"Fortsätt i en ny chatt":"Fortsätt uppdraget"/);
   assert.match(studio, /async function resumeInterruptedChat\(pendingRun,assistant,attempt=0,\{explicit=false\}=\{\}\)/);
   assert.match(studio, /if\(!explicit\)\{showPausedRun\(assistant,pendingRun\);return;\}\s*await streamChat\(/, 'the message is only sent again after an explicit click');
   assert.match(studio, /resumeInterruptedChat\(pendingRun,assistant,0,\{explicit:true\}\)/);
@@ -31,9 +31,11 @@ test('interrupted missions never resume on page load: a live run is only followe
   assert.match(studio, /recoveringMissionRunId/);
 });
 
-test('image-backed interrupted missions fail closed until the original image is attached again', () => {
-  assert.match(studio, /pendingRun\.imageAttached/);
-  assert.match(studio, /Bilden sparas inte i historiken/);
+test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {
+  assert.match(studio, /pendingRun\?\.imageAttached===true&&pendingRun\.imageAvailable!==true/);
+  assert.match(studio, /Skärmbild sparad privat · kan användas vid återupptagning/);
+  assert.match(studio, /Starta en ny chatt i samma projekt och bifoga bilden igen/);
+  assert.doesNotMatch(studio, /pendingRun\.status!==\"resume\"\|\|pendingRun\.imageAttached/);
 });
 
 test('recovered stream completion does not append the same assistant reply twice to chat context', () => {
