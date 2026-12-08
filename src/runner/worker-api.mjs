@@ -6339,10 +6339,18 @@ export async function handleRepairControlRequest(request, env) {
       const tasks = mission.compiledPlan.tasks.map(task => ({
         id: task.id,
         goal: task.goal,
+        requirementIds: task.requirementIds ?? [],
         capability: task.capability,
         risk: task.risk,
         requiresApproval: task.requiresApproval,
         dependsOn: task.dependsOn
+      }));
+      const requirementCoverage = (mission.requirementContract?.objectives ?? []).map(objective => ({
+        id: objective.id,
+        sourceText: objective.sourceText,
+        outcome: objective.outcome,
+        importance: objective.importance,
+        taskIds: tasks.filter(task => task.requirementIds.includes(objective.id)).map(task => task.id)
       }));
       const safeStates = Object.fromEntries(Object.entries(taskStates).map(([taskId, state]) => [taskId, {
         status: state.status,
@@ -6355,6 +6363,8 @@ export async function handleRepairControlRequest(request, env) {
       return response(200, {
         ok: true, projectId, missionId, missionState: mission.state,
         planDigest: mission.planDigest, readiness, tasks, taskStates: safeStates,
+        requirementContract: mission.requirementContract ?? null,
+        requirements: requirementCoverage,
         execution: {
           ready: readiness.some(item => item.status === 'ready'),
           active: readiness.some(item => item.status === 'running'),
