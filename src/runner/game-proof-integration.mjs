@@ -44,6 +44,23 @@ export function latestBuildLedger(receipts) {
   return { index: -1, build: null, ledger: null, changedAfter: rows.some(mutated) };
 }
 
+/** Latest build attempt, including failures and explicit blocks; a failed build is not "never built". */
+function latestBuildAttempt(receipts) {
+  const rows = Array.isArray(receipts) ? receipts : [];
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const receipt = rows[index];
+    if (receipt?.kind === 'tool' && receipt.name === 'project_build') {
+      const output = receipt.output ?? {};
+      const stage = Array.isArray(output.stages) ? output.stages.find(item => item?.status === 'failed') : null;
+      const reason = String(output.reason ?? output.error ?? stage?.stderr ?? stage?.id ?? receipt.status ?? 'BUILD_FAILED')
+        .replace(/\\s+/g, ' ').slice(0, 240);
+      return { index, receipt, reason, failed: receipt.status !== 'ok' || output.mode === 'blocked' ||
+        ['failed', 'error', 'blocked'].includes(String(output.status ?? '').toLowerCase()) };
+    }
+  }
+  return { index: -1, receipt: null, reason: null, failed: false };
+}
+
 /**
  * Finish guard for game missions: the run may not end while the newest source
  * was never built and playtested, and gets one chance to repair failed claims
@@ -53,12 +70,29 @@ export function createGameFinishGuard({ goal, buildsRemaining }) {
   const claims = extractGameClaims(goal);
   if (!claims.length) return null;
   let repairNudged = false;
+  let lastBuildFailureNudge = null;
   return receipts => {
-    const latest = latestBuildLedger(receipts);
+    const rows = Array.isArray(receipts) ? receipts : [];
+    const latest = latestBuildLedger(rows);
+    const attempt = latestBuildAttempt(rows);
     const remaining = typeof buildsRemaining === 'function' ? buildsRemaining() : 0;
-    const wroteAnything = (Array.isArray(receipts) ? receipts : []).some(mutated);
+    const wroteAnything = rows.some(mutated);
     if (!wroteAnything) return null;
     if (remaining <= 0) return null;
+    if (attempt.failed) {
+      const changedAfterFailure = rows.slice(attempt.index + 1).some(mutated);
+      const signature = attempt.index + ':' + attempt.reason + ':' + changedAfterFailure;
+      if (signature === lastBuildFailureNudge) return null;
+      lastBuildFailureNudge = signature;
+      if (!changedAfterFailure) return {
+        reason: 'GAME_BUILD_FAILED',
+        message: 'The latest project_build attempt failed or was blocked (' + attempt.reason + '). Do not call project_build again on the unchanged workspace. Inspect the reported failing stage, make one targeted source/configuration correction, and only then rebuild. If the failure is an unavailable preview, sandbox, or browser service rather than a source defect, stop and report that blocker instead of repeating the same build.'
+      };
+      return {
+        reason: 'GAME_SOURCE_CHANGED_AFTER_FAILED_BUILD',
+        message: 'The workspace changed after the failed project_build attempt (' + attempt.reason + '). Run project_build once now against this changed workspace, then use its exact artifact and playtest ledger. If it fails again, diagnose the new failure; do not replay the same correction.'
+      };
+    }
     if (latest.index < 0) {
       return { reason: 'GAME_NEVER_BUILT', message: 'You wrote game files but never ran project_build. Build now: the build runs the automatic playtest against your prompt claims. Only then answer, and only claim features the ledger proves.' };
     }

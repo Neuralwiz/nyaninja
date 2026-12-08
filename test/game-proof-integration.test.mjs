@@ -144,3 +144,20 @@ test('the reserved closing build belongs to the run, not the model', () => {
   // The retest runs inside the mission lease, before activity capture closes.
   assert.ok(source.indexOf('closingRetestReceipt(output)') < source.indexOf('if (missionLeaseHeartbeat) clearInterval(missionLeaseHeartbeat);'));
 });
+
+
+test('a failed build is diagnosed once instead of being mistaken for a build that never ran', () => {
+  let remaining = 3;
+  const guard = createGameFinishGuard({ goal: GOAL, buildsRemaining: () => remaining });
+  const failed = { kind: 'tool', status: 'failed', name: 'project_build', output: { error: 'BUILD_PREVIEW_ARTIFACT_UNAVAILABLE' } };
+  const receipts = [write('index.html'), failed];
+  const nudge = guard(receipts);
+  assert.equal(nudge.reason, 'GAME_BUILD_FAILED');
+  assert.match(nudge.message, /Do not call project_build again on the unchanged workspace/);
+  assert.match(nudge.message, /BUILD_PREVIEW_ARTIFACT_UNAVAILABLE/);
+  assert.equal(guard(receipts), null, 'the same failed build must not trigger the same instruction repeatedly');
+  const corrected = [...receipts, write('game.js')];
+  const rebuild = guard(corrected);
+  assert.equal(rebuild.reason, 'GAME_SOURCE_CHANGED_AFTER_FAILED_BUILD');
+  assert.match(rebuild.message, /Run project_build once now/);
+});

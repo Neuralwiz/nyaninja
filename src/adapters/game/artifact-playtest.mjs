@@ -234,7 +234,15 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
   emit({ type: 'gameplay.playtest_started', artifactDigest, scenarioCount: plan.length, claimCount: claims.length });
   for (let index = 0; index < plan.length; index++) {
     const id = plan[index];
-    if (now() - started > maxMs) { run.scenarios[id] = { snaps: [], shots: [], error: 'PLAYTEST_TIME_BUDGET' }; continue; }
+    if (now() - started > maxMs) {
+      run.incompleteReason = 'PLAYTEST_TIME_BUDGET';
+      for (let pending = index; pending < plan.length; pending++) {
+        const pendingId = plan[pending];
+        run.scenarios[pendingId] ??= { snaps: [], shots: [], error: 'PLAYTEST_TIME_BUDGET' };
+      }
+      emit({ type: 'gameplay.playtest_budget_exhausted', artifactDigest, completedScenarioCount: Object.keys(run.scenarios).length, remainingScenarioCount: plan.length - index });
+      break;
+    }
     // Slot play has its own evidence (recorded rounds replayed against the spec), so it does not need the snapshot contract.
     if (index > 0 && !run.contract && id !== 'slotplay') { run.scenarios[id] = { snaps: [], shots: [], error: 'PLAYTEST_CONTRACT_MISSING' }; continue; }
     emit({ type: 'gameplay.playtest_scenario_started', scenario: id, index: index + 1, count: plan.length });

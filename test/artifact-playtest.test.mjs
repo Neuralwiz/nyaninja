@@ -210,3 +210,24 @@ test('playtest reads the kit harness first, so a game that replaces the contract
   assert.match(code, /NyaKit\.harness \? window\.NyaKit\.harness\(\)/);
   assert.match(gameRuntimeKitSource(), /harnessApi = api/);
 });
+
+
+test('playtest stops scheduling scenarios when its time budget is exhausted', async () => {
+  let clock = 0;
+  let calls = 0;
+  const executeBrowser = async () => {
+    calls++;
+    clock = 250;
+    return { status: 'completed', result: { type: 'playtest_scenario', scenario: 'boot', contract: true, pageLoaded: true,
+      snaps: [{ label: 'loaded', state: { scene: 'playing', player: { x: 0, y: 0 } } }], shots: [], page: { pageErrors: [] } } };
+  };
+  const result = await runArtifactPlaytest({
+    executeBrowser, artifactUrl: URL_, artifactDigest: digest,
+    claims: [{ id: 'game_starts', label: 'starts', scenario: 'boot' }, { id: 'movement', label: 'moves', scenario: 'move' }],
+    maxMs: 100, now: () => clock
+  });
+  assert.equal(calls, 1, 'no more browser calls after the shared budget is exhausted');
+  assert.equal(result.run.incompleteReason, 'PLAYTEST_TIME_BUDGET');
+  assert.equal(result.run.scenarios.move.error, 'PLAYTEST_TIME_BUDGET');
+  assert.equal(result.ledger.claims.find(row => row.id === 'movement').status, 'not_run');
+});
