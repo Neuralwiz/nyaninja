@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
 import { canonicalJson } from './journal.mjs';
 
@@ -12,7 +13,7 @@ const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
   'outputTruncated', 'artifactDigest', 'browserStatus', 'path',
-  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId'
+  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'requirementContract', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId'
 ]);
 
 export const MISSION_STATES = Object.freeze([
@@ -428,6 +429,32 @@ export function reduceMission(current, event) {
             )) fail('MISSION_ACTIVITY_DETAIL_INVALID');
           } else if (key === 'gameQualityDecision') {
             if (!validGameQualityDecision(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+          } else if (key === 'requirementContract') {
+            const validId = item => typeof item === 'string' && /^[a-z][a-z0-9._-]{1,63}$/.test(item);
+            if (!isRecord(value) || value.schema !== 'nyaninja/game-requirement-contract/v1' ||
+                Object.keys(value).some(field => !['schema', 'digest', 'sourceDigest', 'intent', 'objectives'].includes(field)) ||
+                typeof value.intent !== 'string' || !value.intent.trim() || value.intent.length > 12000 ||
+                !/^[a-f0-9]{64}$/.test(value.digest ?? '') || !/^[a-f0-9]{64}$/.test(value.sourceDigest ?? '') ||
+                createHash('sha256').update(value.intent).digest('hex') !== value.sourceDigest ||
+                !Array.isArray(value.objectives) || value.objectives.length < 1 || value.objectives.length > 24) {
+              fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            }
+            const ids = new Set(), sources = new Set();
+            for (const objective of value.objectives) {
+              if (!isRecord(objective) || Object.keys(objective).some(field => !['id', 'sourceText', 'outcome', 'importance'].includes(field)) ||
+                  !validId(objective.id) || typeof objective.sourceText !== 'string' || objective.sourceText.length < 4 ||
+                  objective.sourceText.length > 500 || !value.intent.includes(objective.sourceText) ||
+                  typeof objective.outcome !== 'string' || !objective.outcome.trim() || objective.outcome.length > 600 ||
+                  typeof objective.importance !== 'number' || !Number.isFinite(objective.importance) ||
+                  objective.importance < 0 || objective.importance > 1 || ids.has(objective.id) || sources.has(objective.sourceText)) {
+                fail('MISSION_ACTIVITY_DETAIL_INVALID');
+              }
+              ids.add(objective.id); sources.add(objective.sourceText);
+            }
+            const body = { schema: value.schema, intent: value.intent, objectives: value.objectives, sourceDigest: value.sourceDigest };
+            if (createHash('sha256').update(JSON.stringify(body)).digest('hex') !== value.digest) {
+              fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            }
           } else if (key === 'assetAudit') {
             const counters = ['checked', 'verified', 'failed', 'omittedCount', 'missingReferenceCount',
               'unboundCount', 'gameObjectNotFoundCount', 'unreferencedCount', 'invalidAnimationBindingCount',
