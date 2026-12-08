@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { runArtifactPlaytest } from './artifact-playtest.mjs';
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const SAFE_FILE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]{1,240}$/;
@@ -218,5 +219,43 @@ export async function runGodotBrowserRuntimeProbe({
     inventoryDigest: manifest.inventoryDigest,
     evidence: response.result,
     reasons: validation.reasons ?? []
+  });
+}
+
+
+/**
+ * Godot entry into the existing artifact playtest and claim ledger.
+ * Startup must be proven first; gameplay is then delegated to the shared
+ * playtester rather than maintaining a Godot-specific scenario/ledger system.
+ */
+export async function runGodotArtifactPlaytest({
+  executeBrowser, artifactUrl, manifest, runtimeOrigin, claims,
+  ownerGoal = '', requirementContract = null, slotSpec = null,
+  emit = () => {}, maxMs = 150_000, now = () => Date.now(),
+  startupTimeoutMs = 20000, runGameplayPlaytest = runArtifactPlaytest
+} = {}) {
+  const runtime = await runGodotBrowserRuntimeProbe({
+    executeBrowser, artifactUrl, manifest, runtimeOrigin, startupTimeoutMs
+  });
+  if (runtime.status !== 'runtime_ready') {
+    return Object.freeze({
+      status: 'not_ready',
+      engine: 'godot',
+      artifactDigest: manifest.artifactDigest,
+      runtime,
+      gameplay: Object.freeze({ status: 'not_run', reason: 'godot_runtime_not_ready' })
+    });
+  }
+  if (typeof runGameplayPlaytest !== 'function') throw new Error('GODOT_GAMEPLAY_PLAYTEST_REQUIRED');
+  const gameplay = await runGameplayPlaytest({
+    executeBrowser, artifactUrl, artifactDigest: manifest.artifactDigest,
+    claims, ownerGoal, requirementContract, slotSpec, emit, maxMs, now
+  });
+  return Object.freeze({
+    status: 'playtest_completed',
+    engine: 'godot',
+    artifactDigest: manifest.artifactDigest,
+    runtime,
+    gameplay
   });
 }
