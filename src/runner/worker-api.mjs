@@ -60,6 +60,7 @@ import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { canonicalJson } from '../core/journal.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
+import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 
 const encoder = new TextEncoder();
 const MAX_BODY_BYTES = 64 * 1024;
@@ -4239,6 +4240,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
 
   let missionExecutionReady = false;
   let missionExecutionCatalog = [];
+  let missionRepairVerifier = null;
+  let missionRepairVerifierBinding = null;
   const authorizeChatTool = async ({ tool, arguments: args }) => {
     await missionLeaseTail;
     if (missionLeaseLost) return { allowed: false, reason: 'MISSION_RUN_LEASE_LOST' };
@@ -4296,6 +4299,22 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         verifierBindings,
         executionBindings
       });
+      const repairBuildBinding = executionBindings.find(binding => binding?.toolName === 'project_build');
+      const repairVerifierBinding = repairBuildBinding && verifierBindings.find(binding =>
+        binding?.capabilityId === repairBuildBinding.capabilityId &&
+        binding?.capabilityVersion === repairBuildBinding.capabilityVersion
+      );
+      const repairVerifierTool = repairVerifierBinding ? registry.get(repairVerifierBinding.toolName) : null;
+      if (repairBuildBinding && repairVerifierBinding && repairVerifierTool?.availability === true &&
+          repairVerifierTool.risk === 'read' && repairVerifierTool.approvalPolicy !== 'always' &&
+          repairVerifierTool.name !== 'project_build') {
+        missionRepairVerifier = verifier;
+        missionRepairVerifierBinding = {
+          capabilityId: repairBuildBinding.capabilityId,
+          capabilityVersion: repairBuildBinding.capabilityVersion,
+          toolName: repairVerifierBinding.toolName
+        };
+      }
       const missionTaskAdapters = createCommanderMissionTaskAdapters({
         coordinator: projectCoordinator,
         registry,
@@ -4467,6 +4486,34 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       ]
     }] : [])
   ];
+  if (projectCoordinator && missionId && executionAgent) {
+    try {
+      const repairVerification = createRepairVerificationOrchestrator({
+        coordinator: projectCoordinator,
+        registry,
+        verifier: missionRepairVerifier,
+        verifierBinding: missionRepairVerifierBinding,
+        emit: event => emit(event)
+      });
+      const verification = await repairVerification.run({ projectId, missionId, signal });
+      if (!verification.skipped && verification.status !== 'not_required') {
+        history.push({
+          role: 'system',
+          content: 'AUTOMATISK REPARATIONSVERIFIERING I SAMMA MISSION: ' +
+            JSON.stringify(verification) +
+            '. Detta är beständig evidens. Fortsätt från statusen ovan; behandla aldrig not_run eller unknown som godkänt.'
+        });
+      }
+    } catch (error) {
+      emit({ type: 'repair.verification_completed', missionId, status: 'unknown',
+        reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'REPAIR_VERIFICATION_ORCHESTRATION_FAILED' });
+      history.push({
+        role: 'system',
+        content: 'AUTOMATISK REPARATIONSVERIFIERING KUNDE INTE SLUTFÖRAS. Resultatet är unknown. Återuppta endast genom att kontrollera Mission-evidensen; hävda aldrig att reparationen är verifierad.'
+      });
+    }
+  }
+
   let result;
   try {
     result = await runtime.runAgent({
@@ -4838,7 +4885,12 @@ export async function handleXaiChat(request, env) {
                 'repair.loop_completed': event.status === 'repair_loop_cancelled' ? 'Reparation avbruten'
                   : event.status === 'repair_loop_stalled' ? 'Reparation pausad · ingen förbättring'
                   : event.status === 'repair_loop_exhausted' ? 'Försöken tog slut · ingen godkänd kandidat'
-                  : 'Reparationskedjan avslutad · ' + event.status
+                  : 'Reparationskedjan avslutad · ' + event.status,
+                'repair.verification_started': 'Verifierar den applicerade reparationen · revision ' + event.revision,
+                'repair.verification_check': 'Verifiering · ' + event.checkId + ' · ' + event.status,
+                'repair.verification_completed': event.status === 'passed'
+                  ? 'Reparationen verifierades i samma Mission'
+                  : 'Reparationsverifiering avslutad · ' + event.status
               };
               const tone = event.type === 'repair.agent_failed' ? 'error'
                 : event.type === 'repair.agent_skipped' ? 'warning'
