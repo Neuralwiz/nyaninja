@@ -24,7 +24,8 @@ export const GAME_ASSET_PROCESS_INPUT_SCHEMA=Object.freeze({
    cols:{type:'integer',minimum:1,maximum:16},rows:{type:'integer',minimum:1,maximum:16},
    outputAssetIds:{type:'array',minItems:2,maxItems:64,items:{type:'string',pattern:'^[a-z0-9][a-z0-9._-]{1,63}$'}},
    outputPathBase:{type:'string',minLength:16,maxLength:210},animationState:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,31}$'},
-   sequenceId:{type:'string',minLength:2,maxLength:64},fps:{type:'integer',minimum:1,maximum:24},loop:{type:'boolean'},\n   pivot:{type:'object',properties:{x:{type:'number',minimum:0,maximum:1},y:{type:'number',minimum:0,maximum:1}},required:['x','y'],additionalProperties:false}
+   sequenceId:{type:'string',minLength:2,maxLength:64},fps:{type:'integer',minimum:1,maximum:24},loop:{type:'boolean'},
+   pivot:{type:'object',properties:{x:{type:'number',minimum:0,maximum:1},y:{type:'number',minimum:0,maximum:1}},required:['x','y'],additionalProperties:false}
   },required:['cols','rows','outputAssetIds','outputPathBase','animationState','sequenceId'],additionalProperties:false}
  },required:['sourceAssetId','expectedSha256','operations'],additionalProperties:false
 });
@@ -44,7 +45,10 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
     !sliceSpec.outputAssetIds.every(id=>ID.test(id))||!safePathBase(sliceSpec.outputPathBase)||
     !/^[a-z][a-z0-9_-]{0,31}$/.test(sliceSpec.animationState??'')||!ID.test(sliceSpec.sequenceId??'')||
     (sliceSpec.fps!==undefined&&(!Number.isSafeInteger(sliceSpec.fps)||sliceSpec.fps<1||sliceSpec.fps>24))||
-    (sliceSpec.loop!==undefined&&typeof sliceSpec.loop!=='boolean')||\n    (sliceSpec.pivot!==undefined&&(!sliceSpec.pivot||typeof sliceSpec.pivot!=='object'||Array.isArray(sliceSpec.pivot)||\n     Object.keys(sliceSpec.pivot).some(key=>!['x','y'].includes(key))||!Number.isFinite(sliceSpec.pivot.x)||!Number.isFinite(sliceSpec.pivot.y)||\n     sliceSpec.pivot.x<0||sliceSpec.pivot.x>1||sliceSpec.pivot.y<0||sliceSpec.pivot.y>1))))fail('GAME_ASSET_SLICE_INPUT_INVALID');
+    (sliceSpec.loop!==undefined&&typeof sliceSpec.loop!=='boolean')||
+    (sliceSpec.pivot!==undefined&&(!sliceSpec.pivot||typeof sliceSpec.pivot!=='object'||Array.isArray(sliceSpec.pivot)||
+     Object.keys(sliceSpec.pivot).some(key=>!['x','y'].includes(key))||!Number.isFinite(sliceSpec.pivot.x)||!Number.isFinite(sliceSpec.pivot.y)||
+     sliceSpec.pivot.x<0||sliceSpec.pivot.x>1||sliceSpec.pivot.y<0||sliceSpec.pivot.y>1))))fail('GAME_ASSET_SLICE_INPUT_INVALID');
    const source=await projectCoordinator.getProjectAsset({projectId,assetId:sourceAssetId});
    if(!source||source.sha256!==expectedSha256)fail('GAME_ASSET_CAS_CONFLICT');
    if(source.scope==='product'||!source.binding||typeof source.binding.gameObjectId!=='string'||!ID.test(source.assetId??'')||
