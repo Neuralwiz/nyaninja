@@ -178,8 +178,8 @@ svg { display: block; }
   align-items: center;
   gap: 10px;
   padding: var(--safe-top) max(var(--studio-gutter), env(safe-area-inset-right, 0px)) 0 max(calc(var(--studio-gutter) - 8px), env(safe-area-inset-left, 0px));
-  border-bottom: 1px solid var(--line-1);
-  background: linear-gradient(180deg, rgba(12, 16, 24, .94), rgba(8, 11, 17, .84));
+  border-bottom: 1px solid rgba(216, 185, 120, .12);
+  background: linear-gradient(180deg, rgba(14, 18, 27, .96), rgba(8, 11, 17, .86));
   backdrop-filter: blur(18px) saturate(150%);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
 }
@@ -371,7 +371,7 @@ svg { display: block; }
 }
 .ninja-emblem {
   width: clamp(76px, 7vw, 104px);
-  filter: drop-shadow(0 0 36px rgba(244, 191, 79, .28)) drop-shadow(0 20px 34px rgba(0, 0, 0, .6));
+  filter: drop-shadow(0 0 40px rgba(216, 185, 120, .24)) drop-shadow(0 22px 38px rgba(0, 0, 0, .62));
   animation: emblem-arrive .7s var(--ease) both;
 }
 .ninja-emblem svg { width: 100%; height: auto; }
@@ -622,8 +622,8 @@ svg { display: block; }
   padding: 0 var(--space-4);
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--ink-1);
-  box-shadow: 0 0 0 1px var(--line-2);
+  background: linear-gradient(145deg, rgba(22, 30, 43, .9), rgba(13, 19, 29, .92));
+  box-shadow: 0 0 0 1px rgba(168, 186, 230, .11), inset 0 1px 0 rgba(255, 255, 255, .025);
   color: var(--text-2);
   font-size: var(--fs-sm);
   font-weight: 550;
@@ -680,8 +680,8 @@ svg { display: block; }
   max-width: 86%;
   padding: 10px 14px;
   border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
-  background: var(--ink-3);
-  box-shadow: 0 0 0 1px var(--line-1);
+  background: linear-gradient(145deg, #1d2938, #151e2b);
+  box-shadow: 0 0 0 1px rgba(216, 185, 120, .11), inset 0 1px 0 rgba(255, 255, 255, .035);
 }
 .chat-message.user .speaker { display: none; }
 .chat-message.assistant { align-self: stretch; }
@@ -1103,8 +1103,8 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   margin: auto var(--chat-gutter) 0;
   padding: 7px 7px 7px var(--space-4);
   border-radius: var(--radius-xl);
-  background: var(--ink-2);
-  box-shadow: 0 0 0 1px rgba(216, 185, 120, .13), 0 22px 54px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .035);
+  background: linear-gradient(145deg, rgba(24, 33, 47, .98), rgba(15, 22, 32, .98));
+  box-shadow: 0 0 0 1px rgba(216, 185, 120, .17), 0 22px 54px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .035);
   transition: box-shadow var(--fast) var(--ease);
 }
 .prompt-row:focus-within { box-shadow: 0 0 0 1px var(--accent-line), 0 0 0 4px var(--accent-soft), 0 22px 54px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .04); }
@@ -1140,10 +1140,10 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   padding: 0 var(--space-4);
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--primary);
-  color: var(--on-primary);
+  background: linear-gradient(145deg, #f0dfbb, #d7bd88);
+  color: #17140f;
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: 650;
   white-space: nowrap;
   transition: background var(--fast) var(--ease), transform var(--fast) var(--ease), opacity var(--fast) var(--ease);
 }
