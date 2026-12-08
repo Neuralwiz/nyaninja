@@ -709,6 +709,14 @@ svg { display: block; }
 .chat-message.user .speaker { display: none; }
 .chat-message.assistant { align-self: stretch; position: relative; max-width: min(100%, 82ch); padding-left: 38px; }
 .chat-message.assistant .speaker { display: none; }
+/* A quiet live rail makes the active response easy to find without adding another status card. */
+.chat-message.assistant:has(.turn-work[data-state="working"])::before,
+.chat-message.assistant:has(.message-body.is-draft)::before {
+  content: ""; position: absolute; top: 3px; bottom: 5px; left: 10px; width: 2px;
+  border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-line) 72%, transparent);
+  box-shadow: 0 0 14px rgba(139, 156, 255, .16); opacity: .9;
+}
+.chat-message.assistant:has(.turn-work[data-state="working"]) .message-body { text-wrap: pretty; }
 .message-edit {
   position: absolute;
   top: 50%;
