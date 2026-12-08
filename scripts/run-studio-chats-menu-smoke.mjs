@@ -117,7 +117,7 @@ async function open(viewport, { mission = 'm-slot' } = {}) {
   await page.goto(base, { waitUntil: 'load' });
   return { context, page, errors };
 }
-const rows = page => page.$eval('#missionLibraryList .rail-chat', items => items.map(item => ({ id: item.dataset.missionId, title: item.querySelector('.rail-chat-title')?.textContent, current: item.getAttribute('aria-current') === 'true' })));
+const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => items.map(item => ({ id: item.dataset.missionId, title: item.querySelector('.rail-chat-title')?.textContent, current: item.getAttribute('aria-current') === 'true' })));
 const openMenu = async page => {
   if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.click('#studioMenuToggle');
   await page.waitForSelector('#missionLibraryList .rail-chat');
