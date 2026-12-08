@@ -96,7 +96,7 @@ export function createWorldSessionStore({ storage } = {}) {
           result = { ok: false, error: 'WORLD_INVITE_INVALID' };
           return;
         }
-        const active = Object.values(room.players).filter(player => player.status === 'active').length;
+        const active = Object.values(room.players).filter(player => player.status === 'active' && now - player.lastSeenAt <= PRESENCE_TTL_MS).length;
         if (active >= MAX_PLAYERS) {
           result = { ok: false, error: 'WORLD_ROOM_FULL' };
           return;
@@ -132,7 +132,6 @@ export function createWorldSessionStore({ storage } = {}) {
         const player = Object.values(room.players).find(item => matchesToken(playerToken, item.tokenSha256));
         if (!player || player.status !== 'active') return;
         player.lastSeenAt = now;
-        room.revision += 1;
         storage.kv.put(ROOM_PREFIX + roomId, room);
         result = { ok: true, state: publicState(room, now) };
       });
