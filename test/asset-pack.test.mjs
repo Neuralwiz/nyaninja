@@ -65,7 +65,7 @@ test('asset_pack_publish reads verified project art, stores the pack and announc
     put: async (key, bytes, opts) => { const copy = new Uint8Array(bytes); copy.meta = opts.customMetadata; r2.set(key, copy); }
   } };
   const events = [];
-  const pc = { listProjectAssets: async () => [{ assetId: 'koi', role: 'slot-symbol-high', kind: 'icon', contentType: 'image/png', objectKey, sha256: sha, scope: 'game' }] };
+  const pc = { listProjectAssets: async () => [{ assetId: 'koi', role: 'slot-symbol-high', kind: 'icon', contentType: 'image/png', objectKey, sha256: sha, size: a.length, scope: 'game' }] };
   const tool = createAssetPackTool({ env, projectId: 'p'.repeat(32), projectCoordinator: pc, emit: e => events.push(e) });
   const res = await tool.execute({ title: 'Koi pack', size: 256 });
   assert.equal(res.ok, true); assert.equal(res.count, 1);
