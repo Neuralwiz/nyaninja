@@ -123,7 +123,10 @@ test('closing retest: the run rebuilds and replays only stale game source, and t
   const repaired = [write('index.html'), build(broken), write('game.js')];
   assert.equal(needsClosingRetest(repaired, GOAL), true, 'repair never rebuilt');
   const blocked = { kind: 'tool', status: 'ok', name: 'project_build', output: { schema: 'nyaninja/project-build-result/v1', mode: 'blocked', reason: 'PROJECT_BUILD_ATTEMPT_LIMIT' } };
-  assert.equal(needsClosingRetest([...repaired, blocked], GOAL), true, 'a refused build is not a retest');
+  assert.equal(needsClosingRetest([...repaired, blocked], GOAL), false, 'a refused build must not trigger the same closing build again');
+  const failed = { kind: 'tool', status: 'failed', name: 'project_build', output: { error: 'BUILD_PREVIEW_ARTIFACT_UNAVAILABLE' } };
+  assert.equal(needsClosingRetest([write('index.html'), failed], GOAL), false, 'a failed build on unchanged source must not be repeated');
+  assert.equal(needsClosingRetest([write('index.html'), failed, write('game.js')], GOAL), true, 'a source correction after failure may be retested once');
   const closed = [...repaired, closingRetestReceipt({ schema: 'nyaninja/project-build-result/v1', claimLedger: ok })];
   assert.equal(needsClosingRetest(closed, GOAL), false);
   const latest = latestBuildLedger(closed);
