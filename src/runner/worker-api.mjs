@@ -1625,7 +1625,7 @@ function chatAgentActivityFromEvent(event) {
   }
   if (type === 'build.project_asset_audit_completed') {
     details.assetAudit = {
-      status: ['verified','failed','not_run','not_applicable'].includes(event.status) ? event.status : 'not_run',
+      status: ['verified','failed','inconclusive','not_run','not_applicable'].includes(event.status) ? event.status : 'not_run',
       checked: Number.isSafeInteger(event.checked) ? Math.max(0, event.checked) : 0,
       verified: Number.isSafeInteger(event.verified) ? Math.max(0, event.verified) : 0,
       failed: Number.isSafeInteger(event.failed) ? Math.max(0, event.failed) : 0,
@@ -1636,7 +1636,9 @@ function chatAgentActivityFromEvent(event) {
       unreferencedCount: Number.isSafeInteger(event.auditSummary?.unreferencedCount) ? Math.max(0, event.auditSummary.unreferencedCount) : 0,
       invalidAnimationBindingCount: Number.isSafeInteger(event.auditSummary?.invalidAnimationBindingCount) ? Math.max(0, event.auditSummary.invalidAnimationBindingCount) : 0,
       missingFromBuildCount: Number.isSafeInteger(event.auditSummary?.missingFromBuildCount) ? Math.max(0, event.auditSummary.missingFromBuildCount) : 0,
-      browserLoadFailureCount: Number.isSafeInteger(event.auditSummary?.browserLoadFailureCount) ? Math.max(0, event.auditSummary.browserLoadFailureCount) : 0
+      browserLoadFailureCount: Number.isSafeInteger(event.auditSummary?.browserLoadFailureCount) ? Math.max(0, event.auditSummary.browserLoadFailureCount) : 0,
+      animationNotObservedCount: Number.isSafeInteger(event.auditSummary?.animationNotObservedCount) ? Math.max(0, event.auditSummary.animationNotObservedCount) : 0,
+      animationProvenanceMismatchCount: Number.isSafeInteger(event.auditSummary?.animationProvenanceMismatchCount) ? Math.max(0, event.auditSummary.animationProvenanceMismatchCount) : 0
     };
   }
   if (typeof event.exitCode === 'number' && Number.isSafeInteger(event.exitCode)) {
