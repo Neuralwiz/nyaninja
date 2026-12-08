@@ -10,7 +10,6 @@ const PRESENCE_TTL_MS = 45_000;
 const WORLD_SIZE = 10_000;
 const WORLD_GRID = 250;
 const MAX_WORLD_OBJECTS = 64;
-const clone = value => structuredClone(value);
 const digest = value => createHash('sha256').update('nyaninja:world-session:v1:' + value).digest();
 const safeName = value => typeof value === 'string'
   ? value.replace(/[\u0000-\u001f\u007f<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 20) || 'Player'
