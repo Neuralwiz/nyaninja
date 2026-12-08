@@ -83,7 +83,8 @@ export const GAME_ASSET_SET_INPUT_SCHEMA = Object.freeze({
               gameObjectId: { type: 'string', minLength: 2, maxLength: 64 },
               animationState: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' },
               sequenceId: { type: 'string', minLength: 2, maxLength: 64 },
-              frameIndex: { type: 'integer', minimum: 0, maximum: 63 },\n              pivot: { type: 'object', properties: { x: { type: 'number', minimum: 0, maximum: 1 }, y: { type: 'number', minimum: 0, maximum: 1 } }, required: ['x','y'], additionalProperties: false }
+              frameIndex: { type: 'integer', minimum: 0, maximum: 63 },
+              pivot: { type: 'object', properties: { x: { type: 'number', minimum: 0, maximum: 1 }, y: { type: 'number', minimum: 0, maximum: 1 } }, required: ['x','y'], additionalProperties: false }
             },
             required: ['gameObjectId'],
             additionalProperties: false
