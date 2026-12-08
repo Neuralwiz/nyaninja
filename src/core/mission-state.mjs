@@ -158,11 +158,15 @@ export function reduceMission(current, event) {
         projectId: event.projectId
       })) fail('MISSION_COMPILED_PLAN_INVALID');
       const mappedRequirements = payload.compiledPlan.tasks.flatMap(task => task.requirementIds ?? []);
-      if (mappedRequirements.length > 0) {
-        const registeredIds = new Set(requirementContract?.objectives?.map(objective => objective.id) ?? []);
-        if (!requirementContract || mappedRequirements.some(id => !registeredIds.has(id))) {
-          fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+      if (requirementContract) {
+        const registeredIds = new Set(requirementContract.objectives.map(objective => objective.id));
+        if (mappedRequirements.some(id => !registeredIds.has(id))) fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+        const mappedIds = new Set(mappedRequirements);
+        if ([...registeredIds].some(id => !mappedIds.has(id))) {
+          fail('MISSION_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
         }
+      } else if (mappedRequirements.length > 0) {
+        fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
       }
       if (payload.planDigest !== payload.compiledPlan.planDigest) fail('MISSION_PLAN_DIGEST_MISMATCH');
       if (typeof payload.capabilityProfileDigest !== 'string' ||
