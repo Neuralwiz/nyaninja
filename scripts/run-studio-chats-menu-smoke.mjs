@@ -186,6 +186,7 @@ const openMenu = async page => {
   check('opening it switches project and continues that conversation', (await page.textContent('#projectTitle')) === 'Hoppa högt');
   // Projektminne: open the temporary drawer only when its tools are needed.
   await openMenu(page);
+  await page.click('.rail-tools > summary');
   await page.click('#memoryToggle');
   await page.waitForSelector('#memoryList .memory-item');
   const groups = await page.$$eval('#memoryList .memory-group', items => items.map(group => group.querySelector('h3').textContent + ':' + group.querySelectorAll('.memory-item').length));
