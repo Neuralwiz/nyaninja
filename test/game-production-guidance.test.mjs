@@ -192,6 +192,8 @@ test('game HUD is adaptive, compact and verified against the actual game composi
     'progressive disclosure',
     'safe areas and reachable thumb zones',
     'measure the HUD’s occupied screen area',
+    'actual screen-space footprint',
+    'active gameplay',
     'not a hardcoded template'
   ]) assert.ok(guidance.includes(phrase), 'missing adaptive HUD standard: ' + phrase);
   assert.ok(!/universal HUD occupies exactly \d+%/.test(guidance), 'HUD must not use a fixed universal screen-coverage threshold');
