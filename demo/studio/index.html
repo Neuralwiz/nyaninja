@@ -17,8 +17,9 @@
   <div class="studio-panel-head"><span class="studio-panel-title">Arbetsyta</span><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng Studio">×</button></div>
   <p class="studio-empty" id="studioEmpty">Här visas spelet medan NyaNinja bygger det, förloppet medan den arbetar och spelen du startar.</p>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
-    <iframe id="projectPreviewFrame" title="Spelförhandsvisning i NyaNinja" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+    <iframe id="projectPreviewFrame" title="Interaktiv förhandsvisning i NyaNinja" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads" allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen referrerpolicy="no-referrer"></iframe>
     <button type="button" class="preview-exit" id="closeProjectPreview">Stäng spelet</button>
+    <button type="button" class="preview-expand" id="expandProjectPreview" aria-pressed="false" aria-label="Utöka förhandsvisningen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H4v4M16 4h4v4M20 16v4h-4M4 16v4h4"/></svg><span>Utöka</span></button>
     <div class="preview-state" id="previewState" data-tone="working">Förhandsvisning · laddar</div>
   </div>
   <aside class="progress-panel" id="progressPanel" hidden aria-label="Förlopp för den öppna chatten">
