@@ -74,6 +74,39 @@ function sourceGameObjectIds(files) {
 }
 
 /**
+ * Extract only hash-bound animation frames that NyaKit actually drew in Browser Run snapshots.
+ * Repeated observations collapse to one immutable identity; malformed telemetry is ignored.
+ */
+export function collectRenderedAnimationAssetEvidence(run) {
+  const found = new Map();
+  for (const scenario of Object.values(run?.scenarios ?? {}).slice(0, 24)) {
+    for (const snap of (scenario?.snaps ?? []).slice(0, 16)) {
+      const byType = snap?.state?.render?.animationFrames;
+      if (!byType || typeof byType !== 'object' || Array.isArray(byType)) continue;
+      for (const [entityType, states] of Object.entries(byType).slice(0, 48)) {
+        if (!states || typeof states !== 'object' || Array.isArray(states)) continue;
+        for (const [animationState, row] of Object.entries(states).slice(0, 24)) {
+          if (!Array.isArray(row?.assets)) continue;
+          for (const asset of row.assets.slice(0, 64)) {
+            if (!asset || typeof asset.assetId !== 'string' || !ID.test(asset.assetId) ||
+                typeof asset.sha256 !== 'string' || !HASH.test(asset.sha256) ||
+                typeof asset.sequenceId !== 'string' || !ID.test(asset.sequenceId) ||
+                !Number.isSafeInteger(asset.frameIndex) || asset.frameIndex < 0 || asset.frameIndex >= 64) continue;
+            const key = [asset.assetId, asset.sha256, asset.sequenceId, asset.frameIndex, animationState].join(':');
+            if (!found.has(key)) found.set(key, {
+              assetId: asset.assetId, sha256: asset.sha256, sequenceId: asset.sequenceId,
+              frameIndex: asset.frameIndex, animationState, entityType: String(entityType).slice(0, 48)
+            });
+            if (found.size >= 512) return [...found.values()];
+          }
+        }
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/**
  * Cross-checks registered assets, stable game-object/animation bindings, source
  * references, packaged build files and Browser Run resource observations.
  * Unbound, orphaned, missing and unused assets fail closed before delivery.
@@ -117,6 +150,19 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const binding = scope === 'product' ? 'not_applicable'
       : !validBinding(asset.binding) ? 'unbound'
         : declaredGameObjects.has(asset.binding.gameObjectId) ? 'bound' : 'game_object_not_found';
+    const animationBound = scope === 'game' && binding === 'bound' && Boolean(asset.binding?.sequenceId);
+    const animationEvidence = Array.isArray(browserEvidence?.animationAssets) ? browserEvidence.animationAssets : [];
+    const exactAnimationFrame = animationBound && animationEvidence.some(row =>
+      row.assetId === asset.assetId && row.sha256 === asset.sha256 &&
+      row.sequenceId === asset.binding.sequenceId && row.frameIndex === asset.binding.frameIndex &&
+      row.animationState === asset.binding.animationState);
+    const sameAssetWrongHash = animationBound && animationEvidence.some(row => row.assetId === asset.assetId && row.sha256 !== asset.sha256);
+    const sameFrameWrongIdentity = animationBound && animationEvidence.some(row =>
+      row.sequenceId === asset.binding.sequenceId && row.frameIndex === asset.binding.frameIndex &&
+      row.animationState === asset.binding.animationState && (row.assetId !== asset.assetId || row.sha256 !== asset.sha256));
+    const animationUse = !animationBound ? 'not_required' : exactAnimationFrame ? 'rendered'
+      : sameAssetWrongHash || sameFrameWrongIdentity ? 'provenance_mismatch'
+        : browserEvidence?.animationEvidenceStatus === 'inspected' ? 'not_observed' : 'not_run';
     const packagedFile = (artifactFiles??[]).find(file=>
       file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
       (typeof file?.path==='string'&&file.path.endsWith('/'+webPath))||
@@ -132,11 +178,13 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
     const status=failed?'browser_load_failed':!sourceReferences.length?'unused':
-      scope === 'game' && binding==='unbound'?'unbound':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':artifactFiles!==null&&!packagedPath?'missing_from_build':
+      scope === 'game' && binding==='unbound'?'unbound':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':
+      animationUse==='provenance_mismatch'?'animation_provenance_mismatch':artifactFiles!==null&&!packagedPath?'missing_from_build':
+      animationUse==='not_observed'||animationUse==='not_run'?'animation_not_observed':
       artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
     return {assetId:asset.assetId,path:asset.path,kind:asset.kind,...(scope === 'product' ? { scope } : {}),binding,gameObjectId:asset.binding?.gameObjectId??null,
       animationState:asset.binding?.animationState??null,sequenceId:asset.binding?.sequenceId??null,
-      frameIndex:asset.binding?.frameIndex??null,sourceReference,sourceFiles:sourceReferences,
+      frameIndex:asset.binding?.frameIndex??null,animationUse,sourceReference,sourceFiles:sourceReferences,
       buildArtifact,packagedPath,browserLoad,status};
   });
   const workspaceItems = workspaceAssetFiles.map(file => {
@@ -180,7 +228,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
   }
   const requiredItems=items.filter(item=>item.status!=='unused');
-  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding'].includes(item.status)).length+missingReferences.length;
+  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch'].includes(item.status)).length+missingReferences.length;
   const verified=requiredItems.filter(item=>item.status==='verified').length;
   const inconclusive=requiredItems.length-verified-(hardFailures-missingReferences.length);
   const status=hardFailures?'failed':!items.length&&!missingReferences.length?'not_applicable':requiredItems.length>0&&verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
