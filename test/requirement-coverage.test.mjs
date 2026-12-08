@@ -82,3 +82,10 @@ test('rejects task mappings to requirements outside the owner contract', async (
   await assert.rejects(() => projectRequirementCoverage({ contract, compiledPlan, taskStates, journal }),
     /REQUIREMENT_COVERAGE_UNKNOWN_REQUIREMENT/);
 });
+
+test('rejects a mutated owner contract even when its old digest is retained', async () => {
+  const journal = new RunJournal({ runId: 'run-1' });
+  const tampered = { ...contract, objectives: contract.objectives.map(row => ({ ...row, outcome: 'Invented outcome' })) };
+  await assert.rejects(() => projectRequirementCoverage({ contract: tampered, compiledPlan: plan(), taskStates, journal }),
+    /REQUIREMENT_COVERAGE_CONTRACT_DIGEST_MISMATCH/);
+});
