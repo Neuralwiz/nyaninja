@@ -179,3 +179,21 @@ test('gameplay contracts are derived from the inspected project instead of fixed
     'progression.xp/level/wave/checkpoints fields'
   ]) assert.ok(!guidance.includes(phrase), 'fixed project-independent rule remains: ' + phrase);
 });
+
+test('game production guidance prevents visual sprawl and requires a real composition review', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'one coherent playable scene',
+    'single camera and world scale',
+    'clear player focal point',
+    'compact HUD',
+    'Every visible element must serve navigation, gameplay, feedback or atmosphere',
+    'Keep each set to two or three tightly related assets',
+    'VISUAL COHESION IS A SEPARATE REVIEW',
+    'actual desktop and phone screenshots as complete compositions',
+    'consistent ground/foot anchors',
+    'record visual cohesion as not_run',
+    'do not describe the game as polished or finished'
+  ]) assert.ok(guidance.includes(phrase), 'missing visual-cohesion rule: ' + phrase);
+  assert.ok(!guidance.includes('Batch up to six assets per set'), 'conflicting oversized asset batch instruction remains');
+});
