@@ -222,8 +222,8 @@ const WEB_SEARCH=true;
 let pendingScreenshot=null;
 let activeChatController=null;
 function normalizeChatSpacing(value){
- const parts=String(value??"").split(/(```[\\s\\S]*?(?:```|$)|`[^`\\n]*(?:`|$)|https?:\\/\\/[^\\s<>()]+)/gi);
- return parts.map(part=>/^(?:```|`|https?:\\/\\/)/i.test(part)?part:
+ const parts=String(value??"").split(/(```[\s\S]*?(?:```|$)|`[^`\n]*(?:`|$)|https?:\/\/[^\s<>()]+)/gi);
+ return parts.map(part=>/^(?:```|`|https?:\/\/)/i.test(part)?part:
   part.replace(/([.!?])(?=[A-ZÅÄÖ])/g,"$1 ").replace(/([,;:])(?=[A-ZÅÄÖ])/g,"$1 ")).join("");
 }
 /* While NyaNinja writes, the draft is rendered as Markdown at most once per frame, muted until it is final.
