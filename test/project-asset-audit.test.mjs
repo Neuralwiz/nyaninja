@@ -82,6 +82,7 @@ test('asset audit verifies source reference, packaged artifact and successful Br
     animationState: null,
     sequenceId: null,
     frameIndex: null,
+    animationUse: 'not_required',
     sourceReference: 'referenced',
     sourceFiles: ['src/game.js'],
     buildArtifact: 'present',
