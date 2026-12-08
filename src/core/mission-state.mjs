@@ -118,6 +118,7 @@ export function reduceMission(current, event) {
       compiledPlan: null,
       planDigest: null,
       capabilityProfileDigest: null,
+      requirementContract: null,
       resumeState: null,
       waitingReason: null,
       lastEventType: event.type
@@ -143,6 +144,7 @@ export function reduceMission(current, event) {
   let compiledPlan = current.compiledPlan ?? null;
   let planDigest = current.planDigest ?? null;
   let capabilityProfileDigest = current.capabilityProfileDigest ?? null;
+  let requirementContract = current.requirementContract ?? null;
 
   switch (event.type) {
     case 'mission.understanding_started':
@@ -155,6 +157,13 @@ export function reduceMission(current, event) {
         missionId: event.missionId,
         projectId: event.projectId
       })) fail('MISSION_COMPILED_PLAN_INVALID');
+      const mappedRequirements = payload.compiledPlan.tasks.flatMap(task => task.requirementIds ?? []);
+      if (mappedRequirements.length > 0) {
+        const registeredIds = new Set(requirementContract?.objectives?.map(objective => objective.id) ?? []);
+        if (!requirementContract || mappedRequirements.some(id => !registeredIds.has(id))) {
+          fail('MISSION_PLAN_REQUIREMENT_MAPPING_INVALID');
+        }
+      }
       if (payload.planDigest !== payload.compiledPlan.planDigest) fail('MISSION_PLAN_DIGEST_MISMATCH');
       if (typeof payload.capabilityProfileDigest !== 'string' ||
           !/^[a-f0-9]{64}$/.test(payload.capabilityProfileDigest)) {
@@ -455,6 +464,10 @@ export function reduceMission(current, event) {
             if (createHash('sha256').update(JSON.stringify(body)).digest('hex') !== value.digest) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');
             }
+            requirementContract = Object.freeze({
+              schema: value.schema, intent: value.intent, digest: value.digest, sourceDigest: value.sourceDigest,
+              objectives: Object.freeze(value.objectives.map(objective => Object.freeze({ ...objective })))
+            });
           } else if (key === 'assetAudit') {
             const counters = ['checked', 'verified', 'failed', 'omittedCount', 'missingReferenceCount',
               'unboundCount', 'gameObjectNotFoundCount', 'unreferencedCount', 'invalidAnimationBindingCount',
@@ -683,6 +696,7 @@ export function reduceMission(current, event) {
     compiledPlan,
     planDigest,
     capabilityProfileDigest,
+    requirementContract,
     resumeState,
     waitingReason,
     lastEventType: event.type
