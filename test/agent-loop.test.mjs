@@ -767,6 +767,9 @@ test('agent exposes the committed Mission DAG only with trusted executor and ind
  assert.match(guidance.content,/"missionId":"mission-1"/);
  assert.match(guidance.content,/"id":"workspace.edit"/);
  assert.match(guidance.content,/independentVerifier/);
+ assert.match(guidance.content,/inputBindings/);
+ assert.match(guidance.content,/RFC 6901 JSON Pointer/);
+ assert.match(guidance.content,/digest-matching dependency results/);
  assert.match(guidance.content,/mission_commit_plan/);
  assert.match(guidance.content,/mission_execute_committed/);
 });
