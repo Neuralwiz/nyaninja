@@ -5,7 +5,8 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
-const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required']);
+const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed']);
+const REPAIR_VERIFICATION_CHECKS = Object.freeze(['project_build', 'compiled_artifact_browser_run', 'independent_verifier']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
@@ -27,7 +28,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.repair_verification_started', 'mission.repair_check_recorded', 'mission.repair_verification_completed', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -515,15 +516,96 @@ export function reduceMission(current, event) {
     case 'mission.repair_verification_required': {
       const actionDigest = requirePayloadString(payload, 'actionDigest', 64);
       const capsuleSha256 = requirePayloadString(payload, 'capsuleSha256', 64);
-      const requiredChecks = ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'];
+      const requiredChecks = REPAIR_VERIFICATION_CHECKS;
       if (!/^[a-f0-9]{64}$/.test(actionDigest) || !/^[a-f0-9]{64}$/.test(capsuleSha256) ||
           !lastRepairApplication || lastRepairApplication.actionDigest !== actionDigest ||
           lastRepairApplication.capsuleSha256 !== capsuleSha256 || !Number.isSafeInteger(payload.sourceRevision) ||
           payload.sourceRevision !== lastRepairApplication.revision || !Array.isArray(payload.requiredChecks) ||
           payload.requiredChecks.length !== requiredChecks.length || requiredChecks.some(check => !payload.requiredChecks.includes(check)) ||
           payload.status !== 'awaiting_verification') fail('MISSION_REPAIR_VERIFICATION_BINDING_INVALID');
-      repairVerification = Object.freeze({ actionDigest, capsuleSha256, sourceRevision: payload.sourceRevision,
-        requiredChecks: Object.freeze([...requiredChecks]), status: 'awaiting_verification' });
+      repairVerification = Object.freeze({
+        actionDigest, capsuleSha256, sourceRevision: payload.sourceRevision,
+        requiredChecks: Object.freeze([...requiredChecks]),
+        checks: Object.freeze(requiredChecks.map(id => Object.freeze({
+          id, status: 'not_run', attempt: 0, evidenceDigest: null, artifactDigest: null, reason: null, verifierId: null
+        }))),
+        attempt: 0, snapshotDigest: null, startedAt: null, completedAt: null,
+        finalEvidenceDigest: null, status: 'awaiting_verification'
+      });
+      break;
+    }
+    case 'mission.repair_verification_started': {
+      const actionDigest = requirePayloadString(payload, 'actionDigest', 64);
+      const capsuleSha256 = requirePayloadString(payload, 'capsuleSha256', 64);
+      if (!repairVerification || ['passed', 'failed'].includes(repairVerification.status) ||
+          actionDigest !== repairVerification.actionDigest || capsuleSha256 !== repairVerification.capsuleSha256 ||
+          payload.sourceRevision !== repairVerification.sourceRevision ||
+          !/^[a-f0-9]{64}$/.test(payload.snapshotDigest ?? '') ||
+          !Number.isSafeInteger(payload.attempt) || payload.attempt !== (repairVerification.attempt ?? 0) + 1 ||
+          payload.attempt > 5) fail('MISSION_REPAIR_VERIFICATION_START_INVALID');
+      repairVerification = Object.freeze({
+        ...repairVerification, status: 'running', attempt: payload.attempt,
+        snapshotDigest: payload.snapshotDigest, startedAt: event.occurredAt,
+        completedAt: null, finalEvidenceDigest: null,
+        checks: Object.freeze(REPAIR_VERIFICATION_CHECKS.map(id => Object.freeze({
+          id, status: 'not_run', attempt: payload.attempt,
+          evidenceDigest: null, artifactDigest: null, reason: null, verifierId: null
+        })))
+      });
+      break;
+    }
+    case 'mission.repair_check_recorded': {
+      const actionDigest = requirePayloadString(payload, 'actionDigest', 64);
+      const capsuleSha256 = requirePayloadString(payload, 'capsuleSha256', 64);
+      const checkId = requirePayloadString(payload, 'checkId', 64);
+      const allowedStatuses = ['passed', 'failed', 'unknown', 'not_run'];
+      if (!repairVerification || repairVerification.status !== 'running' ||
+          actionDigest !== repairVerification.actionDigest || capsuleSha256 !== repairVerification.capsuleSha256 ||
+          !/^[a-f0-9]{64}$/.test(actionDigest) || !/^[a-f0-9]{64}$/.test(capsuleSha256) ||
+          !REPAIR_VERIFICATION_CHECKS.includes(checkId) ||
+          payload.attempt !== repairVerification.attempt ||
+          payload.workspaceRevision !== repairVerification.sourceRevision ||
+          !allowedStatuses.includes(payload.status) ||
+          (payload.evidenceDigest != null && !/^[a-f0-9]{64}$/.test(payload.evidenceDigest)) ||
+          (['passed', 'failed'].includes(payload.status) && !/^[a-f0-9]{64}$/.test(payload.evidenceDigest ?? '')) ||
+          (payload.artifactDigest != null && !/^[a-f0-9]{64}$/.test(payload.artifactDigest)) ||
+          (checkId === 'compiled_artifact_browser_run' && payload.status === 'passed' &&
+            !/^[a-f0-9]{64}$/.test(payload.artifactDigest ?? '')) ||
+          (checkId === 'independent_verifier' && payload.status === 'passed' &&
+            (typeof payload.verifierId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(payload.verifierId))) ||
+          (payload.reason != null && (typeof payload.reason !== 'string' || !/^[A-Z0-9_.:-]{1,120}$/.test(payload.reason)))) {
+        fail('MISSION_REPAIR_CHECK_EVIDENCE_INVALID');
+      }
+      const existing = repairVerification.checks.find(check => check.id === checkId);
+      if (!existing || existing.status !== 'not_run') fail('MISSION_REPAIR_CHECK_ALREADY_RECORDED');
+      const checks = repairVerification.checks.map(check => check.id === checkId ? Object.freeze({
+        id: checkId, status: payload.status, attempt: payload.attempt,
+        evidenceDigest: payload.evidenceDigest ?? null, artifactDigest: payload.artifactDigest ?? null,
+        reason: payload.reason ?? null, verifierId: payload.verifierId ?? null
+      }) : check);
+      repairVerification = Object.freeze({ ...repairVerification, checks: Object.freeze(checks) });
+      break;
+    }
+    case 'mission.repair_verification_completed': {
+      const actionDigest = requirePayloadString(payload, 'actionDigest', 64);
+      const capsuleSha256 = requirePayloadString(payload, 'capsuleSha256', 64);
+      const evidenceDigest = requirePayloadString(payload, 'evidenceDigest', 64);
+      const status = payload.status;
+      const checkStatuses = (repairVerification?.checks ?? []).map(check => check.status);
+      const consistent = status === 'passed' ? checkStatuses.length === 3 && checkStatuses.every(value => value === 'passed')
+        : status === 'failed' ? checkStatuses.includes('failed')
+        : status === 'unknown' ? checkStatuses.includes('unknown') && !checkStatuses.includes('failed')
+        : status === 'not_run' ? checkStatuses.includes('not_run')
+        : false;
+      if (!repairVerification || repairVerification.status !== 'running' ||
+          actionDigest !== repairVerification.actionDigest || capsuleSha256 !== repairVerification.capsuleSha256 ||
+          !/^[a-f0-9]{64}$/.test(actionDigest) || !/^[a-f0-9]{64}$/.test(capsuleSha256) ||
+          !/^[a-f0-9]{64}$/.test(evidenceDigest) || !consistent) {
+        fail('MISSION_REPAIR_VERIFICATION_COMPLETION_INVALID');
+      }
+      repairVerification = Object.freeze({
+        ...repairVerification, status, completedAt: event.occurredAt, finalEvidenceDigest: evidenceDigest
+      });
       break;
     }
     case 'mission.repair_capsule_recorded': {
