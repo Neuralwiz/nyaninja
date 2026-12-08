@@ -8,6 +8,8 @@ const MAX_PLAYERS = 12;
 const ROOM_TTL_MS = 24 * 60 * 60 * 1000;
 const PRESENCE_TTL_MS = 45_000;
 const WORLD_SIZE = 10_000;
+const WORLD_GRID = 250;
+const MAX_WORLD_OBJECTS = 64;
 const clone = value => structuredClone(value);
 const digest = value => createHash('sha256').update('nyaninja:world-session:v1:' + value).digest();
 const safeName = value => typeof value === 'string'
@@ -33,7 +35,8 @@ function publicState(room, now) {
     createdAt: room.createdAt,
     expiresAt: room.expiresAt,
     world: { width: WORLD_SIZE, height: WORLD_SIZE },
-    players
+    players,
+    objects: (room.objects ?? []).map(({ objectId, assetId, x, y, createdBy }) => ({ objectId, assetId, x, y, createdBy }))
   };
 }
 
@@ -63,6 +66,7 @@ export function createWorldSessionStore({ storage } = {}) {
         expiresAt: now + ROOM_TTL_MS,
         inviteCodeSha256: digest(inviteCode).toString('hex'),
         ownerPlayerId: playerId,
+        objects: [],
         players: {
           [playerId]: {
             playerId,
@@ -74,7 +78,9 @@ export function createWorldSessionStore({ storage } = {}) {
             y: 5000,
             activityId: null,
             lastSeenAt: now,
-            lastClientSeq: 0
+            lastClientSeq: 0,
+          lastActionSha256: null,
+            lastActionSha256: null
           }
         }
       };
@@ -150,6 +156,16 @@ export function createWorldSessionStore({ storage } = {}) {
         if (typeof action.activityId !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(action.activityId)) {
           return { ok: false, error: 'WORLD_ACTIVITY_INVALID' };
         }
+      } else if (action.type === 'place') {
+        if (typeof action.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,79}$/.test(action.assetId) ||
+            !Number.isSafeInteger(action.x) || !Number.isSafeInteger(action.y) ||
+            action.x < 0 || action.x > WORLD_SIZE || action.y < 0 || action.y > WORLD_SIZE) {
+          return { ok: false, error: 'WORLD_OBJECT_INVALID' };
+        }
+      } else if (action.type === 'remove') {
+        if (typeof action.objectId !== 'string' || !ROOM_ID.test(action.objectId)) {
+          return { ok: false, error: 'WORLD_OBJECT_ID_INVALID' };
+        }
       } else return { ok: false, error: 'WORLD_ACTION_UNSUPPORTED' };
 
       let result = { ok: false, error: 'WORLD_PLAYER_UNAUTHORIZED' };
@@ -161,18 +177,46 @@ export function createWorldSessionStore({ storage } = {}) {
         }
         const player = Object.values(room.players).find(item => matchesToken(playerToken, item.tokenSha256));
         if (!player || player.status !== 'active') return;
+        const actionSha256 = createHash('sha256').update(JSON.stringify(action)).digest('hex');
         if (clientSeq <= player.lastClientSeq) {
-          result = clientSeq === player.lastClientSeq
+          result = clientSeq === player.lastClientSeq && player.lastActionSha256 === actionSha256
             ? { ok: true, duplicate: true, state: publicState(room, now) }
-            : { ok: false, error: 'WORLD_ACTION_REPLAYED' };
+            : { ok: false, error: clientSeq === player.lastClientSeq ? 'WORLD_ACTION_SEQUENCE_CONFLICT' : 'WORLD_ACTION_REPLAYED' };
           return;
         }
         if (action.type === 'move') {
           player.x = action.x;
           player.y = action.y;
           player.activityId = null;
-        } else player.activityId = action.activityId;
+        } else if (action.type === 'activity') {
+          player.activityId = action.activityId;
+        } else if (action.type === 'place') {
+          if (!Array.isArray(room.objects)) room.objects = [];
+          if (room.objects.length >= MAX_WORLD_OBJECTS) {
+            result = { ok: false, error: 'WORLD_OBJECT_LIMIT_REACHED' };
+            return;
+          }
+          room.objects.push({
+            objectId: randomUUID(),
+            assetId: action.assetId,
+            x: Math.round(action.x / WORLD_GRID) * WORLD_GRID,
+            y: Math.round(action.y / WORLD_GRID) * WORLD_GRID,
+            createdBy: player.playerId
+          });
+        } else {
+          const index = (room.objects ?? []).findIndex(object => object.objectId === action.objectId);
+          if (index < 0) {
+            result = { ok: false, error: 'WORLD_OBJECT_NOT_FOUND' };
+            return;
+          }
+          if (room.objects[index].createdBy !== player.playerId && player.role !== 'owner') {
+            result = { ok: false, error: 'WORLD_OBJECT_FORBIDDEN' };
+            return;
+          }
+          room.objects.splice(index, 1);
+        }
         player.lastClientSeq = clientSeq;
+        player.lastActionSha256 = actionSha256;
         player.lastSeenAt = now;
         room.revision += 1;
         storage.kv.put(ROOM_PREFIX + roomId, room);
