@@ -95,7 +95,7 @@ export async function runMissionTaskGraph({
       }
       const claimId = randomUUID();
       let authorization;
-      try { authorization = await authorizeTask({ task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest }); }
+      try { authorization = await authorizeTask({ task: clone(task), dependencyResults: clone(dependencyResults), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest }); }
       catch { authorization = { allowed: false, reason: 'TASK_AUTHORIZATION_UNAVAILABLE' }; }
       const awaitingApproval = authorization?.reason === 'OWNER_APPROVAL_REQUIRED' ||
         (task.requiresApproval === true && authorization?.allowed === true && authorization?.approved !== true);
