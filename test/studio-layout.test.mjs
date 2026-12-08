@@ -270,7 +270,7 @@ test("Studio lists every conversation per project, continues it in place and del
   assert.match(html, /function startNewMission/);
   assert.match(html, /Pausad · väntar på ditt val/);
   assert.doesNotMatch(html, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
-  assert.match(html, /resumeButton\.textContent="Fortsätt uppdraget"/);
+  assert.match(html, /resumeButton\.textContent=needsImage\?"Fortsätt i en ny chatt":"Fortsätt uppdraget"/);
   assert.match(html, /NyaNinja minns fortfarande projektet/);
 });
 
