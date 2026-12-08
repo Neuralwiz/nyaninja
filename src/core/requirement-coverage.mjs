@@ -51,6 +51,7 @@ export async function projectRequirementCoverage({ contract, compiledPlan, taskS
     const verifiedTaskIds = [];
     const missingEvidenceTaskIds = [];
     const blockers = [];
+    let hardBlocked = false;
     const evidenceRefs = [];
 
     if (tasks.length === 0) return {
@@ -65,6 +66,7 @@ export async function projectRequirementCoverage({ contract, compiledPlan, taskS
       if (!state) { blockers.push({ taskId: task.id, reason: 'TASK_NOT_STARTED' }); continue; }
       if (['failed', 'blocked', 'unknown', 'cancelled'].includes(state.status)) {
         blockers.push({ taskId: task.id, reason: state.reason || ('TASK_' + state.status.toUpperCase()) });
+        hardBlocked = true;
         continue;
       }
       if (state.status !== 'completed') {
@@ -72,12 +74,16 @@ export async function projectRequirementCoverage({ contract, compiledPlan, taskS
         continue;
       }
       if (state.verification?.status !== 'passed') {
-        blockers.push({ taskId: task.id, reason: state.verification?.reason || 'INDEPENDENT_VERIFICATION_NOT_PASSED' });
+        const verificationStatus = state.verification?.status;
+        const reason = state.verification?.reason || 'INDEPENDENT_VERIFICATION_NOT_PASSED';
+        blockers.push({ taskId: task.id, reason });
+        if (verificationStatus === 'failed' || verificationStatus === 'unknown') hardBlocked = true;
         continue;
       }
       const resultDigest = state.resultDigest;
       if (!DIGEST.test(resultDigest ?? '')) {
         blockers.push({ taskId: task.id, reason: 'TASK_RESULT_DIGEST_MISSING' });
+        hardBlocked = true;
         continue;
       }
       verifiedTaskIds.push(task.id);
@@ -114,7 +120,7 @@ export async function projectRequirementCoverage({ contract, compiledPlan, taskS
     const allTasksVerified = verifiedTaskIds.length === tasks.length;
     const allEvidencePresent = allTasksVerified && missingEvidenceTaskIds.length === 0;
     const status = allEvidencePresent ? 'verified'
-      : blockers.some(item => item.reason !== 'TASK_NOT_STARTED') ? 'blocked'
+      : hardBlocked ? 'blocked'
       : verifiedTaskIds.length > 0 ? 'partial'
       : blockers.length === tasks.length && blockers.every(item => item.reason === 'TASK_NOT_STARTED') ? 'planned'
       : 'in_progress';
