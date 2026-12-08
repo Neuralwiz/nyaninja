@@ -447,6 +447,7 @@ test("Browser handoff is a calm owner action with a concise destination and same
   assert.match(appScript, /Din tur i webbläsaren/);
   assert.match(appScript, /Logga in eller slutför steget i webbläsaren/);
   assert.match(appScript, /new URL\(payload\.pageUrl\|\|liveUrl\.href\)\.hostname/);
+  assert.match(appScript, /liveUrl\.pathname="\/ui\/view";liveUrl\.searchParams\.set\("mode","tab"\)/, "handoff opens the clean, full-page interactive Live View instead of DevTools panels");
   assert.match(appScript, /releaseHandoff\("Klar"\)/);
   assert.match(appScript, /Avbryt uppdraget/);
   assert.match(cssSource, /\.browser-handoff \{[\s\S]*?border-radius: var\(--radius-lg\)/);
