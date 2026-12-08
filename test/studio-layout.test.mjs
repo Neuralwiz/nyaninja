@@ -5,6 +5,7 @@ import { Script } from "node:vm";
 
 const markup = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
 const appScript = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+const creditsScript = await readFile(new URL("../demo/studio/credits.js", import.meta.url), "utf8");
 const html = markup + "\n" + await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8") + "\n" + appScript;
 const cssSource = await readFile(new URL("../demo/studio/studio.css", import.meta.url), "utf8");
 
@@ -436,10 +437,10 @@ test("The project stage is substantially larger and can expand over the chat wit
 
 
 test("Usage details are removed from the global header and live with project tools", () => {
-  assert.match(appScript, /document\.querySelector\("#studioRail \.rail-foot"\)/);
-  assert.match(appScript, /aria-label="Visa förbrukning"/);
-  assert.match(appScript, /header\.insertBefore\(stop,document\.getElementById\("headerOperatorState"\)\|\|null\)/);
-  assert.doesNotMatch(appScript, /credits-chip[^\n]*xAI-krediter/);
+  assert.match(creditsScript, /document\.querySelector\("#studioRail \.rail-foot"\)/);
+  assert.match(creditsScript, /aria-label="Visa förbrukning"/);
+  assert.match(creditsScript, /header\.insertBefore\(stop,document\.getElementById\("headerOperatorState"\)\|\|null\)/);
+  assert.doesNotMatch(markup, /id="creditsChip"/);
 });
 
 test("Browser handoff is a calm owner action with a concise destination and same-Mission return", () => {
