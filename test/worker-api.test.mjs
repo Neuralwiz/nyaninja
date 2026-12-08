@@ -3204,3 +3204,28 @@ test('browser handoff replies remain visible but are marked as control messages'
  assert.equal(messages[1].content,'Klar');
  assert.equal(messages[1].handoff,true);
 });
+
+test('R2 binary hydration accepts .jpeg and imports only source-referenced game assets', async () => {
+  const projectId = 'a'.repeat(32);
+  const jpegBytes = new Uint8Array([255,216,255,1,2,3]);
+  const pngBytes = new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]);
+  const jpegHash = createHash('sha256').update(jpegBytes).digest('hex');
+  const pngHash = createHash('sha256').update(pngBytes).digest('hex');
+  const jpeg = { assetId: 'hero-jpeg', path: 'public/assets/hero.jpeg', objectKey: 'projects/' + projectId + '/assets/' + jpegHash,
+    sha256: jpegHash, size: jpegBytes.byteLength, contentType: 'image/jpeg', scope: 'game' };
+  const stale = { assetId: 'old-enemy', path: 'public/assets/old-enemy.png', objectKey: 'projects/' + projectId + '/assets/' + pngHash,
+    sha256: pngHash, size: pngBytes.byteLength, contentType: 'image/png', scope: 'game' };
+  const fetched = [];
+  const coordinator = { async listProjectAssets() { return [jpeg, stale]; } };
+  const bucket = { async get(key) {
+    fetched.push(key);
+    const row = key === jpeg.objectKey ? { asset: jpeg, bytes: jpegBytes } : { asset: stale, bytes: pngBytes };
+    return { size: row.bytes.byteLength, customMetadata: { sha256: row.asset.sha256, projectId },
+      async arrayBuffer() { return row.bytes.buffer.slice(row.bytes.byteOffset, row.bytes.byteOffset + row.bytes.byteLength); } };
+  }};
+  const result = await loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId, {
+    workspaceFiles: [{ path: 'src/game.js', content: "const hero = new Image(); hero.src = '/assets/hero.jpeg';" }]
+  });
+  assert.deepEqual(fetched, [jpeg.objectKey]);
+  assert.deepEqual(result.map(asset => asset.path), [jpeg.path]);
+});
