@@ -597,7 +597,7 @@ export function reduceMission(current, event) {
       const consistent = status === 'passed' ? checkStatuses.length === 3 && checkStatuses.every(value => value === 'passed')
         : status === 'failed' ? hasFailure
         : status === 'unknown' ? !hasFailure && (checkStatuses.includes('unknown') || (hasNotRun && checkStatuses.includes('passed')))
-        : status === 'not_run' ? checkStatuses.length === 3 && checkStatuses.every(value => value === 'not_run')
+        : status === 'not_run' ? hasNotRun && !hasFailure && !checkStatuses.includes('unknown')
         : false;
       if (!repairVerification || repairVerification.status !== 'running' ||
           actionDigest !== repairVerification.actionDigest || capsuleSha256 !== repairVerification.capsuleSha256 ||
