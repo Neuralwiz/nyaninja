@@ -10,6 +10,26 @@ The first delivery should be a complete playable vertical slice: start state, re
 
 Implementation quality includes coherent visual direction, readable silhouettes, camera framing, animation/state feedback, stable input and timing, responsive layout, and avoiding duplicate animation loops/listeners on restart. Existing source and assets must be inspected and preserved before edits.
 
+## Social game-world specialization
+
+When the owner asks for a social game world, virtual clubhouse or creative multiplayer world, the game-production guidance now activates a dedicated specialization. This is a production instruction layered onto the existing Operator, owner-grounded requirement contract, project asset inventory, build path and evidence ledger; it is not a new game engine or social-network backend.
+
+The first delivery is one compact, game-first vertical slice: a welcoming hub, a small number of meaningful activity destinations, readable landmarks, expressive but lightweight avatars, a core cooperative or creative activity, and a satisfying return/progression loop. The world and player activity remain dominant; social UI is contextual and the HUD stays compact and device-aware.
+
+### Explicit implementation boundary
+
+The current specialization does **not** create multiplayer infrastructure by itself. Before implementing networking, the agent must inspect the project and available Worker/Durable Object/session capabilities. It must not simulate other users, presence, shared building, chat, persistence or cross-device state and describe those simulations as multiplayer. If no real transport/session implementation exists, it should build a clearly labelled local prototype and record multiplayer as not implemented/not_run.
+
+A real multiplayer implementation must establish server-authoritative shared state, room/session lifecycle, reconnect and duplicate-action behavior, latency tolerance, conflict resolution, rate limits and abuse handling. It must reuse the existing Mission/project/asset architecture rather than introduce a competing journal, asset registry or repair loop.
+
+Safety and privacy are product requirements, not a later moderation pass. The initial interaction design should minimize personal data, avoid public popularity mechanics and unsolicited stranger contact, provide implemented block/report paths, and prefer curated emotes or bounded messages until unrestricted communication can be safely moderated. Any moderation or age-assurance service that is not actually integrated remains not_run.
+
+This specialization is not a legal classification. A game-first design may be a useful product direction, but no feature checklist or naming choice guarantees exemption from UK or other jurisdictional platform-safety law. Legal scope must be reviewed independently against the service as actually built and the current regulator guidance.
+
+### Evidence required for a first slice
+
+The owner-grounded game contract should cover spawn/entry, avatar movement, meaningful interaction, the core activity, feedback/progression, desktop and mobile usability, and (only when implemented) multiplayer session behavior and moderation controls. Each objective must be mapped to source-owned assertions and real-input browser scenarios where technically possible. A build, screenshot or local simulation alone cannot prove networked multiplayer, safe communication or legal compliance.
+
 ## Owner-grounded requirement contract
 
 Before implementation in a persistent project, the agent registers a per-request contract through `game_register_requirements`. Each objective contains an exact excerpt from the owner's prompt, an observable intended outcome and a relative importance. The Worker validates the excerpts and hashes the contract against the original request. The model is instructed to include all explicit mechanics, interactions, content and delivery constraints, without inventing genre defaults.
