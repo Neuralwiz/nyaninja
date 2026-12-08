@@ -44,7 +44,7 @@ export function createXaiRepairProposalModel({ model, maxCandidates = 2 } = {}) 
       if (response?.kind !== 'final') throw new Error('XAI_REPAIR_PROPOSAL_UNEXPECTED_RESPONSE');
       const parsed = parseProposal(response.text);
       if (parsed.candidates.length < 1 || parsed.candidates.length > maxCandidates) throw new Error('XAI_REPAIR_CANDIDATE_COUNT_INVALID');
-      return { candidates: parsed.candidates };
+      return { candidates: parsed.candidates, telemetry: response.telemetry ?? null };
     }
   });
 }
