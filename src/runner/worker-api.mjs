@@ -10,7 +10,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
-import { auditProjectAssetUsage } from '../core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
@@ -101,7 +101,7 @@ function createVerifiedRunnerRuntimeProfile(result) {
 }
 
 
-export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId) {
+export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId, { workspaceFiles = null } = {}) {
   if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
   if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||
       typeof projectCoordinator?.listProjectAssets !== 'function') {
@@ -110,15 +110,19 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
   const listed = await projectCoordinator.listProjectAssets({ projectId });
   if (!Array.isArray(listed)) throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
 
-  // Product/web art shares the same durable inventory and budget, but must never leak into a game build.
-  const assets = listed.filter(asset => asset?.scope !== 'product');
+  // Product/web art shares the durable inventory, but must never leak into a game build.
+  // When a source snapshot is available, hydrate only exact asset paths it actually references;
+  // stale and unused art must not consume the build transfer budget or shadow current assets.
+  const referencedPaths = Array.isArray(workspaceFiles) ? referencedProjectAssetPaths(workspaceFiles) : null;
+  const assets = listed.filter(asset => asset?.scope !== 'product' &&
+    (!referencedPaths || referencedPaths.has(asset?.path)));
   if (assets.length > MAX_PROJECT_BINARY_ASSET_IMPORT_FILES) {
     throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
   }
   const extensions = Object.freeze({
-    'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/avif': 'avif',
-    'model/gltf-binary': 'glb', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg',
-    'audio/wav': 'wav', 'video/mp4': 'mp4', 'font/woff2': 'woff2'
+    'image/png': ['png'], 'image/jpeg': ['jpg', 'jpeg'], 'image/webp': ['webp'], 'image/avif': ['avif'],
+    'model/gltf-binary': ['glb'], 'audio/mpeg': ['mp3'], 'audio/ogg': ['ogg'],
+    'audio/wav': ['wav'], 'video/mp4': ['mp4'], 'font/woff2': ['woff2']
   });
   const output = [];
   const paths = new Set();
@@ -127,12 +131,13 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
   for (const asset of assets) {
     const expectedObjectKey = typeof asset?.sha256 === 'string'
       ? 'projects/' + projectId + '/assets/' + asset.sha256 : '';
-    const extension = extensions[asset?.contentType];
+    const allowedExtensions = extensions[asset?.contentType];
+    const extension = typeof asset?.path === 'string' ? asset.path.split('.').pop().toLowerCase() : '';
     if (!asset || typeof asset.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(asset.assetId) ||
         typeof asset.path !== 'string' || asset.path.length > 220 ||
         !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(asset.path) ||
         asset.path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
-        !extension || asset.path.split('.').pop().toLowerCase() !== extension ||
+        !allowedExtensions?.includes(extension) ||
         typeof asset.objectKey !== 'string' || asset.objectKey !== expectedObjectKey ||
         !/^[a-f0-9]{64}$/.test(asset.sha256) ||
         !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 24 * 1024 * 1024 ||
@@ -2673,7 +2678,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           totalBytes: snapshot.totalBytes
         });
         emit({ type: 'execution.terminal_started' });
-        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
+        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, { workspaceFiles: snapshot.files });
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0) });
         const result = await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets);
         emit({
@@ -3079,7 +3084,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           auditSummary: {
             unboundCount: (assetAudit.items ?? []).filter(item => item.binding === 'unbound').length,
             gameObjectNotFoundCount: (assetAudit.items ?? []).filter(item => item.status === 'game_object_not_found').length,
-            unreferencedCount: (assetAudit.items ?? []).filter(item => item.status === 'unreferenced').length,
+            unusedCount: assetAudit.unused ?? (assetAudit.items ?? []).filter(item => item.status === 'unused').length,
             invalidAnimationBindingCount: (assetAudit.items ?? []).filter(item => item.status === 'invalid_animation_binding').length,
             missingFromBuildCount: (assetAudit.items ?? []).filter(item => item.status === 'missing_from_build').length,
             browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length
