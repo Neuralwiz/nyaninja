@@ -40,6 +40,7 @@ export function installNyaKit(root) {
   const telemetry = {
     entityModes: Object.create(null),   // type -> { sprite, vfx, shape, lastMode, lastAt }
     animStates: Object.create(null),    // type -> Set(states)
+    animFrames: Object.create(null),    // type -> state -> actually drawn frame indices
     audio: { played: 0, unlocked: false, kinds: Object.create(null) },
     particles: 0,
     lightPasses: 0,
@@ -54,8 +55,21 @@ export function installNyaKit(root) {
   }
   function markAnim(type, state) {
     if (!type || !state) return;
-    const set = telemetry.animStates[type] || (telemetry.animStates[type] = new Set());
+    const key = String(type).slice(0, 48);
+    const set = telemetry.animStates[key] || (telemetry.animStates[key] = new Set());
     if (set.size < 12) set.add(String(state).slice(0, 24));
+  }
+  function markAnimFrame(type, state, index, count, loop) {
+    if (!type || !state || !Number.isSafeInteger(index) || !Number.isSafeInteger(count) || count < 1) return;
+    const key = String(type).slice(0, 48);
+    const byState = telemetry.animFrames[key] || (telemetry.animFrames[key] = Object.create(null));
+    const stateKey = String(state).slice(0, 24);
+    const row = byState[stateKey] || (byState[stateKey] = { frames: new Set(), draws: 0, frameCount: count, loop: Boolean(loop), lastFrame: null });
+    row.draws = Math.min(1_000_000, row.draws + 1);
+    row.frameCount = Math.max(row.frameCount, count);
+    row.loop = Boolean(loop);
+    row.lastFrame = index;
+    if (row.frames.size < 64) row.frames.add(index);
   }
 
   // ---------- in-game readability ----------
@@ -344,9 +358,9 @@ export function installNyaKit(root) {
       const frame = Math.floor((Math.max(0, t) / 1000) * fps);
       const loop = spr.loopByState?.[selectedState] !== false;
       const index = loop ? frame % frames.length : Math.min(frame, frames.length - 1);
-      return { sprite: frames[index], native: Boolean(spr.states[state]) };
+      return { sprite: frames[index], native: Boolean(spr.states[state]), state: selectedState, frameIndex: index, frameCount: frames.length, loop };
     }
-    return { sprite: spr, native: false };
+    return { sprite: spr, native: false, state: null, frameIndex: null, frameCount: 1, loop: true };
   }
   /**
    * draw(ctx, idOrSprite, x, y, { type, animationId, animationTime, state, t, scale, flip, alpha, flash, facing })
@@ -373,9 +387,10 @@ export function installNyaKit(root) {
         frameTime = Number.isFinite(o.animationTime) ? Math.max(0, o.animationTime) : Math.max(0, t - clock.startedAt);
       }
     }
-    const { sprite: f, native } = frameFor(spr, state, frameTime);
+    const { sprite: f, native, state: renderedState, frameIndex, frameCount, loop } = frameFor(spr, state, frameTime);
     if (!f || !f.canvas) { markEntity(type, 'shape'); return false; }
     markEntity(type, 'sprite');
+    if (renderedState) markAnimFrame(type, renderedState, frameIndex, frameCount, loop);
     const scale = Number(o.scale) || 1;
     let sx = scale, sy = scale, dx = 0, dy = 0, rot = 0, alpha = o.alpha == null ? 1 : o.alpha;
     const phase = (t / 1000) * Math.PI * 2;
@@ -563,7 +578,15 @@ export function installNyaKit(root) {
     for (const [type, row] of Object.entries(telemetry.entityModes)) modes[type] = { mode: row.shape > 0 && row.sprite === 0 && row.vfx === 0 ? 'shape' : row.lastMode, sprite: row.sprite, vfx: row.vfx, shape: row.shape };
     const anim = {};
     for (const [type, set] of Object.entries(telemetry.animStates)) anim[type] = [...set];
-    return { kit: 'nyakit/1', entityModes: modes, animStates: anim, particles: telemetry.particles, lightPasses: telemetry.lightPasses, fogPasses: telemetry.fogPasses,
+    const animationFrames = {};
+    for (const [type, states] of Object.entries(telemetry.animFrames)) {
+      animationFrames[type] = {};
+      for (const [state, row] of Object.entries(states)) animationFrames[type][state] = {
+        frameCount: row.frameCount, framesDrawn: row.frames.size, frameIndices: [...row.frames].sort((a, b) => a - b),
+        draws: row.draws, lastFrame: row.lastFrame, loop: row.loop, animated: row.frames.size > 1
+      };
+    }
+    return { kit: 'nyakit/1', entityModes: modes, animStates: anim, animationFrames, particles: telemetry.particles, lightPasses: telemetry.lightPasses, fogPasses: telemetry.fogPasses,
       assets: qaRows.slice(0, 40).map(q => ({ id: q.id, kind: q.kind, keyed: q.keyed === true, hadAlpha: q.hadAlpha === true, alphaCoverage: q.alphaCoverage ?? null, issues: q.issues.slice(0, 4) })),
       readability: readabilityReport() };
   }
