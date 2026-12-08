@@ -51,7 +51,7 @@ test('rejects unsupported raster encodings instead of guessing',async()=>{
 async function alphaStrip(){
  const width=8,height=4,data=new Uint8ClampedArray(width*height*4);
  const paint=(x0,y0,x1,y1,color)=>{for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*width+x)*4;data.set([...color,255],i);}};
- paint(1,0,3,2,[220,80,40]);paint(4,0,8,4,[80,180,120]);
+ paint(1,0,3,2,[220,80,40]);paint(5,0,8,4,[80,180,120]);
  return encodePng({width,height,data});
 }
 function alphaBounds(image){
