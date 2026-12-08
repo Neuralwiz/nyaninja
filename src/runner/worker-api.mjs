@@ -2337,20 +2337,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   let gameRequirementContract = null;
-  let projectRequirementContract = null;
   const priorRequirementActivity = (missionContext?.events ?? []).flatMap(event =>
     event?.type === 'mission.agent_activity' ? (event.payload?.items ?? []) : []
-  ).reverse().find(item => ['gameplay.requirements_contract_registered', 'project.requirements_contract_registered'].includes(item?.activityType) &&
-    ['nyaninja/game-requirement-contract/v1', 'nyaninja/requirement-contract/v1'].includes(item.details?.requirementContract?.schema));
+  ).reverse().find(item => item?.activityType === 'gameplay.requirements_contract_registered' &&
+    item.details?.requirementContract?.schema === 'nyaninja/game-requirement-contract/v1');
   if (priorRequirementActivity?.details?.requirementContract) {
     try {
       const saved = priorRequirementActivity.details.requirementContract;
-      const validator = saved.schema === 'nyaninja/requirement-contract/v1' ? validateRequirementContract : validateGameRequirementContract;
-      const restored = validator({ objectives: saved.objectives }, ownerGoal);
-      if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) {
-        if (saved.schema === 'nyaninja/requirement-contract/v1') projectRequirementContract = restored;
-        else gameRequirementContract = restored;
-      }
+      const restored = validateGameRequirementContract({ objectives: saved.objectives }, ownerGoal);
+      if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
     } catch {}
   }
   // The durable project budget is the primary spend guard; this is only a secondary runaway-call ceiling.
@@ -6534,7 +6529,6 @@ export function publicRepairControlEnvironment(env) {
       },
       execute: async input => {
         const contract = validateRequirementContract(input, ownerGoal);
-        projectRequirementContract = contract;
         const beforeActivity = activityIndex;
         emit({ type: 'project.requirements_contract_registered', intent: contract.intent,
           contractDigest: contract.digest, sourceDigest: contract.sourceDigest,
