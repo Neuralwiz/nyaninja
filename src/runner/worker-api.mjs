@@ -130,8 +130,9 @@ export function projectBinaryAssetInputDigest(assets) {
   return digest.digest('hex');
 }
 
-export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId, { workspaceFiles = null } = {}) {
+export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId, { workspaceFiles = null, assetScope = 'game' } = {}) {
   if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
+  if (!['game', 'product', 'all'].includes(assetScope)) throw new Error('PROJECT_BINARY_ASSET_SCOPE_INVALID');
   if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||
       typeof projectCoordinator?.listProjectAssets !== 'function') {
     throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
@@ -143,8 +144,9 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
   // When a source snapshot is available, hydrate only exact asset paths it actually references;
   // stale and unused art must not consume the build transfer budget or shadow current assets.
   const referencedPaths = Array.isArray(workspaceFiles) ? referencedProjectAssetPaths(workspaceFiles) : null;
-  const gameAssets = listed.filter(asset => asset?.scope !== 'product');
-  const assets = gameAssets.filter(asset => !referencedPaths || referencedPaths.has(asset?.path));
+  const scopedAssets = listed.filter(asset => assetScope === 'all' ||
+    (assetScope === 'product' ? asset?.scope === 'product' : asset?.scope !== 'product'));
+  const assets = scopedAssets.filter(asset => !referencedPaths || referencedPaths.has(asset?.path));
   if (assets.length > MAX_PROJECT_BINARY_ASSET_IMPORT_FILES) {
     throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
   }
@@ -154,9 +156,9 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
     'audio/wav': ['wav'], 'video/mp4': ['mp4'], 'font/woff2': ['woff2']
   });
   const output = [];
-  // The cache also binds to unreferenced game-asset metadata because the final asset audit
-  // reports those rows too. Product/web art is intentionally outside this game-build identity.
-  const inventory = gameAssets.map(asset => ({
+  // The cache binds to the complete selected-scope inventory, including unreferenced metadata,
+  // because the final audit reports those rows too. Other project scopes stay isolated.
+  const inventory = scopedAssets.map(asset => ({
     assetId: asset?.assetId ?? null, kind: asset?.kind ?? null, role: asset?.role ?? null,
     path: asset?.path ?? null, binding: asset?.binding ?? null, contentType: asset?.contentType ?? null,
     sha256: asset?.sha256 ?? null, size: Number.isSafeInteger(asset?.size) ? asset.size : null,
@@ -2733,7 +2735,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           totalBytes: snapshot.totalBytes
         });
         emit({ type: 'execution.terminal_started' });
-        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, { workspaceFiles: snapshot.files });
+        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
+          workspaceFiles: snapshot.files, assetScope: isGameTaskRequest(ownerGoal) ? 'game' : 'product'
+        });
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0) });
         const result = await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets);
         emit({
@@ -2835,7 +2839,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let snapshot = null, binaryAssets = [];
         if (action === 'start') {
           snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
-          binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, { workspaceFiles: snapshot.files });
+          binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
+          workspaceFiles: snapshot.files, assetScope: isGameTaskRequest(ownerGoal) ? 'game' : 'product'
+        });
         }
         let result;
         try { result = await executionAgent.manageJob(request, snapshot, binaryAssets); }
@@ -2877,7 +2883,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'build.plan_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
-        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, { workspaceFiles: snapshot.files });
+        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
+          workspaceFiles: snapshot.files, assetScope: isGameTaskRequest(ownerGoal) ? 'game' : 'product'
+        });
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
         const binaryAssetDigest = projectBinaryAssetInputDigest(binaryAssets);
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, digest: binaryAssetDigest, purpose: 'project_build' });
