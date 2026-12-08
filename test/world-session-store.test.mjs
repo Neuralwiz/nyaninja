@@ -82,3 +82,27 @@ test('world session supports shared placement with ownership and sequence integr
   }).ok, true);
   assert.equal(store.state({ roomId: host.roomId, playerToken: host.playerToken, now: 6_000 }).state.objects.length, 0);
 });
+
+test('world session enforces room capacity and object ownership', () => {
+  const store = createWorldSessionStore({ storage: memoryStorage() });
+  const host = store.create({ now: 1_000 });
+  const guests = [];
+  for (let index = 0; index < 11; index += 1) {
+    const guest = store.join({ roomId: host.roomId, inviteCode: host.inviteCode, displayName: 'Guest', now: 1_000 + index });
+    assert.equal(guest.ok, true);
+    guests.push(guest);
+  }
+  assert.equal(store.join({ roomId: host.roomId, inviteCode: host.inviteCode, now: 2_000 }).error, 'WORLD_ROOM_FULL');
+  const ownerObject = store.act({
+    roomId: host.roomId, playerToken: host.playerToken, clientSeq: 1,
+    action: { type: 'place', assetId: 'garden_tree', x: 5_000, y: 5_000 }, now: 3_000
+  }).state.objects[0];
+  assert.equal(store.act({
+    roomId: host.roomId, playerToken: guests[0].playerToken, clientSeq: 1,
+    action: { type: 'remove', objectId: ownerObject.objectId }, now: 4_000
+  }).error, 'WORLD_OBJECT_FORBIDDEN');
+  assert.equal(store.act({
+    roomId: host.roomId, playerToken: host.playerToken, clientSeq: 2,
+    action: { type: 'remove', objectId: ownerObject.objectId }, now: 5_000
+  }).ok, true);
+});
