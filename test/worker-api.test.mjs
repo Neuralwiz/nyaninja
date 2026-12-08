@@ -2271,7 +2271,14 @@ test('owner approval applies only the exact repair candidate through workspace C
         files: [{ path: 'src/game.js', previousSha256: 'a'.repeat(64), sha256: 'd'.repeat(64), version: 3, revision: 9 }]
       };
     },
-    async appendMissionEvent(input) { calls.push(['mission', input]); return { created: true }; }
+    async appendMissionEvent(input) { calls.push(['mission', input]); return { created: true }; },
+    async getWorkspaceRepairApplication() {
+      return { status: 'applied', revision: 9, files: [{ path: 'src/game.js', sha256: 'd'.repeat(64) }] };
+    },
+    async listMissionEvents() {
+      return calls.filter(item => Array.isArray(item) && item[0] === 'mission')
+        .map(item => ({ type: item[1].type, payload: item[1].payload }));
+    }
   };
   const base = '/v1/projects/' + previewProjectId + '/missions/' + action.missionId + '/permits/' + permitId + '/approve';
   const responseValue = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base, {
@@ -2298,6 +2305,13 @@ test('owner approval applies only the exact repair candidate through workspace C
   assert.deepEqual(missionEvents[1].payload.requiredChecks, [
     'project_build', 'compiled_artifact_browser_run', 'independent_verifier'
   ]);
+  const recovered = await parsed(await handleRepairControlRequest(new Request('https://repair.example' +
+    '/v1/projects/' + previewProjectId + '/missions/' + action.missionId + '/permits/' + permitId, {
+      headers: { 'x-nyaninja-project-key': projectAccessKey }
+    }), { ...env, REPAIR_COORDINATOR: { getByName() { return project; } } }));
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.body.verification.status, 'awaiting_verification');
+  assert.equal(recovered.body.verification.sourceRevision, 9);
 });
 
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
