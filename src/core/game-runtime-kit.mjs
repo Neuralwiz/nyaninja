@@ -59,17 +59,18 @@ export function installNyaKit(root) {
     const set = telemetry.animStates[key] || (telemetry.animStates[key] = new Set());
     if (set.size < 12) set.add(String(state).slice(0, 24));
   }
-  function markAnimFrame(type, state, index, count, loop) {
+  function markAnimFrame(type, state, index, count, loop, evidence = null) {
     if (!type || !state || !Number.isSafeInteger(index) || !Number.isSafeInteger(count) || count < 1) return;
     const key = String(type).slice(0, 48);
     const byState = telemetry.animFrames[key] || (telemetry.animFrames[key] = Object.create(null));
     const stateKey = String(state).slice(0, 24);
-    const row = byState[stateKey] || (byState[stateKey] = { frames: new Set(), draws: 0, frameCount: count, loop: Boolean(loop), lastFrame: null });
+    const row = byState[stateKey] || (byState[stateKey] = { frames: new Set(), assets: Object.create(null), draws: 0, frameCount: count, loop: Boolean(loop), lastFrame: null });
     row.draws = Math.min(1_000_000, row.draws + 1);
     row.frameCount = Math.max(row.frameCount, count);
     row.loop = Boolean(loop);
     row.lastFrame = index;
     if (row.frames.size < 64) row.frames.add(index);
+    if (evidence?.assetId && evidence?.sha256 && Object.keys(row.assets).length < 64) row.assets[index] = { frameIndex: index, assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: evidence.sequenceId } : {}) };
   }
 
   // ---------- in-game readability ----------
@@ -399,7 +400,7 @@ export function installNyaKit(root) {
     const { sprite: f, native, state: renderedState, frameIndex, frameCount, loop } = frameFor(spr, state, frameTime);
     if (!f || !f.canvas) { markEntity(type, 'shape'); return false; }
     markEntity(type, 'sprite');
-    if (renderedState) markAnimFrame(type, renderedState, frameIndex, frameCount, loop);
+    if (renderedState) markAnimFrame(type, renderedState, frameIndex, frameCount, loop, f.qa?.assetEvidence);
     const scale = Number(o.scale) || 1;
     let sx = scale, sy = scale, dx = 0, dy = 0, rot = 0, alpha = o.alpha == null ? 1 : o.alpha;
     const phase = (t / 1000) * Math.PI * 2;
@@ -593,7 +594,7 @@ export function installNyaKit(root) {
       for (const [state, row] of Object.entries(states)) animationFrames[type][state] = {
         frameCount: row.frameCount, framesDrawn: row.frames.size, frameIndices: [...row.frames].sort((a, b) => a - b),
         draws: row.draws, lastFrame: row.lastFrame, loop: row.loop, animated: row.frames.size > 1,
-        assets: (sprites[type]?.states?.[state] || []).map((sprite, frameIndex) => ({ frameIndex, ...(sprite?.qa?.assetEvidence || {}) })).filter(asset => asset.assetId && asset.sha256)
+        assets: Object.values(row.assets).sort((a, b) => a.frameIndex - b.frameIndex)
       };
     }
     return { kit: 'nyakit/1', entityModes: modes, animStates: anim, animationFrames, particles: telemetry.particles, lightPasses: telemetry.lightPasses, fogPasses: telemetry.fogPasses,
