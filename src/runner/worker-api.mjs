@@ -1942,10 +1942,11 @@ export function projectChatActivityFromEvents(events, limit = 120, filter = {}) 
       }
       if (item.details?.assetAudit && typeof item.details.assetAudit === 'object') {
         const audit = item.details.assetAudit;
-        if (['verified','failed','not_run','not_applicable'].includes(audit.status)) {
+        if (['verified','failed','inconclusive','not_run','not_applicable'].includes(audit.status)) {
           details.assetAudit = { status: audit.status };
           for (const key of ['checked','verified','failed','omittedCount','missingReferenceCount','unboundCount',
-            'gameObjectNotFoundCount','unreferencedCount','invalidAnimationBindingCount','missingFromBuildCount','browserLoadFailureCount']) {
+            'gameObjectNotFoundCount','unreferencedCount','invalidAnimationBindingCount','missingFromBuildCount','browserLoadFailureCount',
+            'animationNotObservedCount','animationProvenanceMismatchCount']) {
             if (Number.isSafeInteger(audit[key]) && audit[key] >= 0) details.assetAudit[key] = audit[key];
           }
         }
