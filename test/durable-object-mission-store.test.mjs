@@ -315,3 +315,41 @@ test('plan commit rejects caller-supplied identity and capability escalation', a
   })), /MISSION_PLAN_IDENTITY_MISMATCH/);
   assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 2);
 });
+
+
+test('durable Mission store persists applied repair and verification-required events', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage() });
+  await store.append(command({ payload: { goal: 'Repair this project safely' } }));
+  const actionDigest = 'a'.repeat(64);
+  const capsuleSha256 = 'b'.repeat(64);
+  const applied = await store.append(command({
+    type: 'mission.repair_candidate_applied',
+    idempotencyKey: 'repair-applied:' + actionDigest,
+    actor: { kind: 'system', id: 'repair-control-plane' },
+    payload: {
+      schema: 'nyaninja/repair-candidate-applied/v1',
+      permitId: 'permit-1', actionDigest, candidateId: 'candidate-1',
+      capsuleSha256, baselineSha256: 'c'.repeat(64),
+      previousRevision: 7, revision: 8, appliedAt: '2026-12-08T00:00:00.000Z',
+      files: [{ path: 'src/index.mjs', previousSha256: 'd'.repeat(64), sha256: 'e'.repeat(64), version: 2, revision: 8 }]
+    }
+  }));
+  assert.equal(applied.created, true);
+  assert.equal(applied.mission.lastRepairApplication.revision, 8);
+  const required = await store.append(command({
+    type: 'mission.repair_verification_required',
+    idempotencyKey: 'repair-verification:' + actionDigest,
+    actor: { kind: 'system', id: 'repair-control-plane' },
+    payload: {
+      actionDigest, capsuleSha256, sourceRevision: 8,
+      requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'],
+      status: 'awaiting_verification'
+    }
+  }));
+  assert.equal(required.created, true);
+  assert.equal(required.mission.repairVerification.status, 'awaiting_verification');
+  const events = await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.deepEqual(events.slice(-2).map(event => event.type), [
+    'mission.repair_candidate_applied', 'mission.repair_verification_required'
+  ]);
+});
