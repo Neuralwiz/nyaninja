@@ -693,11 +693,15 @@ test('durable Mission activity accepts only complete digest-bound owner requirem
   const accepted = apply(m, 'mission.agent_activity', batch(requirementContract));
   assert.equal(accepted.lastAgentRun.activityCount, 1);
   assert.equal(accepted.requirementContract.digest, requirementContract.digest);
-  const mappedPlan = compiledPlanFor(accepted.missionId, accepted.projectId, ['working-door']);
+  const mappedPlan = compiledPlanFor(accepted.missionId, accepted.projectId, ['working-door', 'collectible-relic']);
   const mappedMission = reduceMission(accepted, event(accepted, 'mission.plan_committed', {
     compiledPlan: mappedPlan, planDigest: mappedPlan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
   }));
   assert.equal(mappedMission.state, 'planned');
+  const incompletePlan = compiledPlanFor(accepted.missionId, accepted.projectId, ['working-door']);
+  assert.throws(() => reduceMission(accepted, event(accepted, 'mission.plan_committed', {
+    compiledPlan: incompletePlan, planDigest: incompletePlan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
+  })), /MISSION_PLAN_REQUIREMENT_MAPPING_INCOMPLETE/);
   const unknownPlan = compiledPlanFor(accepted.missionId, accepted.projectId, ['unknown-requirement']);
   assert.throws(() => reduceMission(accepted, event(accepted, 'mission.plan_committed', {
     compiledPlan: unknownPlan, planDigest: unknownPlan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
