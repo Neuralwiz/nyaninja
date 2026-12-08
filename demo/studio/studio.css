@@ -112,7 +112,7 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --studio-header-base: 60px;
   --studio-header-height: calc(var(--studio-header-base) + var(--safe-top));
-  --studio-panel-width: clamp(400px, 39vw, 680px);
+  --studio-panel-width: clamp(480px, 50vw, 900px);
   --chat-max: 820px;
   /* The chat column sits between the menu and Studio; these move with what is open. */
   --rail-offset: 0px;
@@ -1479,8 +1479,33 @@ a.rail-action { text-decoration: none; }
 
 /* 10. Preview, toast, utilities -------------------------------------------- */
 .project-preview { position: absolute; z-index: 3; inset: 0; display: none; background: var(--ink-0); }
+.project-preview iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--ink-0); pointer-events: auto; touch-action: auto; }
+.studio.preview-expanded .scene { z-index: 35; inset: var(--studio-header-height) 0 0; width: auto; border-left: 0; box-shadow: 0 24px 80px rgba(0,0,0,.42); }
+.studio.preview-expanded .project-preview { background: #05070b; }
+.preview-expand {
+  position: absolute;
+  z-index: 6;
+  top: 12px;
+  right: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 13px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: rgba(11, 15, 23, .86);
+  box-shadow: 0 0 0 1px var(--line-2);
+  color: var(--text-1);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  backdrop-filter: blur(14px);
+}
+.preview-expand svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.preview-expand:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); }
+.preview-expand[aria-pressed="true"] { background: rgba(139,156,255,.2); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
 .project-preview.active { display: block; animation: fade .3s var(--ease) both; }
-.project-preview iframe { width: 100%; height: 100%; border: 0; background: var(--ink-0); }
 .preview-state {
   position: absolute;
   z-index: 4;
@@ -1603,7 +1628,7 @@ a.rail-action { text-decoration: none; }
 }
 /* Tablet: Studio gets less room so the chat keeps a readable column. */
 @media (min-width: 701px) and (max-width: 920px) {
-  :root { --studio-panel-width: clamp(300px, 42vw, 360px); --panel-pad: 16px; }
+  :root { --studio-panel-width: clamp(340px, 44vw, 520px); --panel-pad: 16px; }
   .studio-brand-context, .studio-brand-divider { display: none; }
   .recent-games-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .recent-games-list .game-card:nth-child(n+3) { display: none; }
@@ -1618,7 +1643,7 @@ a.rail-action { text-decoration: none; }
   .turn-panel { max-height: min(34dvh, 240px); }
 }
 @media (min-width: 701px) and (max-height: 560px) and (orientation: landscape) {
-  :root { --studio-panel-width: clamp(270px, 36vw, 320px); --studio-header-base: 50px; --panel-pad: 12px; }
+  :root { --studio-panel-width: clamp(300px, 40vw, 400px); --studio-header-base: 50px; --panel-pad: 12px; }
   .ninja-emblem { width: clamp(44px, 12vh, 60px); }
   .home-sub, .recent-games { display: none; }
   .prompt-row { min-height: 50px; padding-block: 5px; }
@@ -1702,4 +1727,10 @@ a.rail-action { text-decoration: none; }
     transition-duration: .001ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+@media (max-width: 700px) {
+  .preview-expand { top: 12px; right: 12px; height: 40px; }
+  .preview-expand span { display: none; }
+  .studio.preview-expanded .scene { inset: var(--studio-header-height) 0 0; }
 }
