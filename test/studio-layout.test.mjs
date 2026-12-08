@@ -347,7 +347,7 @@ test("Narrow composers keep the send action on one line and keep the prompt read
   assert.match(decl(".ninja-emblem", "width", "(min-width: 701px) and (max-height: 560px) and (orientation: landscape)"), /^clamp\(/);
 });
 test("Studio accessibility labels are Swedish and describe the actual preview controls", () => {
-  for (const label of ["Liveförhandsvisning av projekt","Spelförhandsvisning i NyaNinja","NyaNinja-symbol","Ninjamask","Förhandsvisning av skärmbild","Ta bort skärmbild"]) {
+  for (const label of ["Liveförhandsvisning av projekt","Interaktiv förhandsvisning i NyaNinja","NyaNinja-symbol","Ninjamask","Förhandsvisning av skärmbild","Ta bort skärmbild"]) {
     assert.ok(html.includes(label), "missing Swedish accessible label: " + label);
   }
   assert.doesNotMatch(html, /aria-label="(?:Live project preview|NyaNinja emblem|Ninja mask|Remove screenshot)"/);
@@ -430,7 +430,7 @@ test("The project WebView is directly interactive and supports common login flow
 });
 
 test("The project stage is substantially larger and can expand over the chat without hiding the global header", () => {
-  assert.equal(decl(":root", "--studio-panel-width"), "clamp(480px, 50vw, 900px)");
+  assert.equal(decl(":root", "--studio-panel-width"), "clamp(420px, 48vw, 900px)");
   assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: var(--studio-header-height) 0 0; width: auto;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
 });
