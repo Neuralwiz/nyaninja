@@ -132,7 +132,7 @@ export function createRepairVerificationOrchestrator({
           const buildDigest = evidenceDigest(summary);
           const buildPassed = buildResult?.status === 'commands_passed' &&
             buildResult?.workspaceRevision === state.sourceRevision &&
-            buildResult?.workspaceIntegrityStatus === 'passed' &&
+            buildResult?.workspaceIntegrityStatus === 'verified' &&
             buildResult?.artifactStatus === 'captured' &&
             buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision;
           const buildFailed = buildResult?.status === 'failed' || buildResult?.status === 'blocked' ||
