@@ -362,14 +362,15 @@ svg { display: block; }
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: min(100%, 640px);
+  width: min(100%, 660px);
   margin: auto;
-  padding: 24px 0;
+  padding: 20px 0 28px;
   text-align: center;
 }
 .ninja-emblem {
-  width: clamp(76px, 7vw, 104px);
-  filter: drop-shadow(0 0 40px rgba(216, 185, 120, .24)) drop-shadow(0 22px 38px rgba(0, 0, 0, .62));
+  width: 52px;
+  opacity: .9;
+  filter: drop-shadow(0 10px 24px rgba(0, 0, 0, .4));
   animation: emblem-arrive .7s var(--ease) both;
 }
 .ninja-emblem svg { width: 100%; height: auto; }
@@ -377,15 +378,15 @@ svg { display: block; }
 .emblem-band { fill: url(#emblemBand); }
 .emblem-eye { fill: var(--ink-0); }
 .home-prompt-title {
-  margin-top: var(--space-6);
+  margin-top: 20px;
   color: var(--text-1);
-  font-size: var(--fs-display);
-  font-weight: 620;
+  font-size: clamp(30px, 3vw, 40px);
+  font-weight: 640;
   line-height: 1.08;
-  letter-spacing: -.035em;
+  letter-spacing: -.045em;
   text-wrap: balance;
 }
-.home-sub { max-width: 46ch; margin-top: var(--space-3); color: var(--text-3); font-size: var(--fs-lg); line-height: 1.5; text-wrap: pretty; }
+.home-sub { max-width: 54ch; margin-top: 12px; color: var(--text-3); font-size: 15px; line-height: 1.55; text-wrap: pretty; }
 /* Saved games: the home shelf and "Mina spel". */
 .recent-games { width: min(720px, 96%); margin-top: 40px; }
 .recent-games[hidden] { display: none; }
@@ -614,20 +615,26 @@ svg { display: block; }
   -webkit-mask-image: radial-gradient(60% 55% at 50% 45%, #000 15%, transparent 75%);
   mask-image: radial-gradient(60% 55% at 50% 45%, #000 15%, transparent 75%);
 }
-.starters { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--space-2); margin-top: var(--space-6); }
+.starters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(620px, 100%); gap: 10px; margin-top: 28px; }
 .starter {
-  height: var(--control);
-  padding: 0 var(--space-4);
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: #151b24;
-  box-shadow: 0 0 0 1px var(--line-2);
+  min-height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: rgba(20, 25, 34, .78);
   color: var(--text-2);
   font-size: var(--fs-sm);
-  font-weight: 550;
-  transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), color var(--fast) var(--ease);
+  font-weight: 560;
+  text-align: left;
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
-.starter:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); color: var(--text-1); }
+.starter::after { content: "↗"; color: var(--text-4); font-size: 15px; transition: color var(--fast) var(--ease), transform var(--fast) var(--ease); }
+.starter:hover { background: rgba(139, 156, 255, .075); border-color: var(--accent-line); color: var(--text-1); transform: translateY(-1px); }
+.starter:hover::after { color: var(--accent-strong); transform: translate(2px, -2px); }
 .prompt-shell:has(.chat-log.active) .operator-empty,
 .prompt-shell:has(.mission-library:not([hidden])) .operator-empty { display: none; }
 
@@ -645,14 +652,14 @@ svg { display: block; }
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
-.chat-log.active { display: flex; flex-direction: column; gap: 24px; }
+.chat-log.active { display: flex; flex-direction: column; gap: 28px; }
 
 .chat-message {
   min-width: 0;
   max-width: 100%;
   color: var(--text-1);
-  font-size: var(--fs-md);
-  line-height: 1.68;
+  font-size: 15px;
+  line-height: 1.72;
   overflow-wrap: anywhere;
   animation: rise .24s var(--ease) both;
 }
@@ -675,11 +682,12 @@ svg { display: block; }
 .chat-message.user {
   position: relative;
   align-self: flex-end;
-  max-width: 86%;
-  padding: 10px 14px;
-  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-xs) var(--radius-lg);
-  background: linear-gradient(145deg, #1d2938, #151e2b);
-  box-shadow: 0 0 0 1px rgba(216, 185, 120, .11), inset 0 1px 0 rgba(255, 255, 255, .035);
+  max-width: min(84%, 680px);
+  padding: 11px 16px;
+  border: 1px solid var(--line-2);
+  border-radius: 18px 18px 6px 18px;
+  background: #171d27;
+  box-shadow: none;
 }
 .chat-message.user .speaker { display: none; }
 .chat-message.assistant { align-self: stretch; }
@@ -1173,18 +1181,19 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   flex: 0 0 auto;
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
   max-width: 100%;
-  min-height: 56px;
+  min-height: 64px;
   margin: auto var(--chat-gutter) 0;
-  padding: 7px 7px 7px var(--space-4);
-  border-radius: var(--radius-xl);
-  background: #151a23;
-  box-shadow: 0 0 0 1px rgba(220, 229, 244, .14), 0 18px 48px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .035);
-  transition: box-shadow var(--fast) var(--ease);
+  padding: 9px 10px 9px 18px;
+  border: 1px solid var(--line-2);
+  border-radius: 20px;
+  background: #141922;
+  box-shadow: 0 16px 42px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .035);
+  transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
-.prompt-row:focus-within { box-shadow: 0 0 0 1px var(--accent-line), 0 0 0 4px var(--accent-soft), 0 22px 54px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .04); }
+.prompt-row:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 3px rgba(139, 156, 255, .08), 0 22px 54px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .04); }
 .prompt-row.drag-over { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
 #commandInput {
   flex: 1;
@@ -1211,16 +1220,16 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-width: 76px;
-  height: var(--control);
-  padding: 0 var(--space-4);
+  gap: 7px;
+  min-width: 78px;
+  height: 44px;
+  padding: 0 16px;
   border: 0;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(145deg, #f0dfbb, #d7bd88);
-  color: #17140f;
+  border-radius: 14px;
+  background: #a8b5ff;
+  color: #0a0c12;
   font-size: var(--fs-sm);
-  font-weight: 650;
+  font-weight: 680;
   white-space: nowrap;
   transition: background var(--fast) var(--ease), transform var(--fast) var(--ease), opacity var(--fast) var(--ease);
 }
