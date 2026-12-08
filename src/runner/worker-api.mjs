@@ -3761,7 +3761,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 asset.binding?.sequenceId !== name || asset.binding?.frameIndex !== verified.length) {
               throw new Error('GAME_ASSET_SEQUENCE_BINDING_MISMATCH');
             }
-            const framePivot = asset.binding?.pivot ?? null;\n            if (framePivot && (!Number.isFinite(framePivot.x) || !Number.isFinite(framePivot.y) || framePivot.x < 0 || framePivot.x > 1 || framePivot.y < 0 || framePivot.y > 1)) throw new Error('GAME_ASSET_SEQUENCE_PIVOT_INVALID');\n            if (!pivotInitialized) { authoredPivot = framePivot; pivotInitialized = true; }\n            else if (JSON.stringify(framePivot) !== JSON.stringify(authoredPivot)) throw new Error('GAME_ASSET_SEQUENCE_PIVOT_MISMATCH');\n            if (!['image/png','image/jpeg','image/webp'].includes(asset.contentType) ||
+            const framePivot = asset.binding?.pivot ?? null;
+            if (framePivot && (!Number.isFinite(framePivot.x) || !Number.isFinite(framePivot.y) || framePivot.x < 0 || framePivot.x > 1 || framePivot.y < 0 || framePivot.y > 1)) throw new Error('GAME_ASSET_SEQUENCE_PIVOT_INVALID');
+            if (!pivotInitialized) { authoredPivot = framePivot; pivotInitialized = true; }
+            else if (JSON.stringify(framePivot) !== JSON.stringify(authoredPivot)) throw new Error('GAME_ASSET_SEQUENCE_PIVOT_MISMATCH');
+            if (!['image/png','image/jpeg','image/webp'].includes(asset.contentType) ||
                 !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 4 * 1024 * 1024 ||
                 typeof asset.objectKey !== 'string') {
               throw new Error('GAME_ASSET_SEQUENCE_FRAME_UNSUPPORTED');
