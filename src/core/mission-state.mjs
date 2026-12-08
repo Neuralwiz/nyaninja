@@ -5,7 +5,7 @@ const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
 const RESUMABLE = new Set([...ACTIVE, 'waiting_for_input', 'waiting_for_approval']);
 const RECONCILABLE = new Set(['executing', 'verifying', 'cancelling']);
-const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity']);
+const EVIDENCE_ONLY_MISSION_EVENTS = new Set(['mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_candidate_applied', 'mission.repair_verification_required']);
 const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
@@ -27,7 +27,7 @@ export const MISSION_EVENT_TYPES = Object.freeze([
   'mission.approval_denied', 'mission.pause_requested', 'mission.resume_requested',
   'mission.cancel_requested', 'mission.cancelled', 'mission.failed',
   'mission.reconciliation_required', 'mission.reconciled',
-  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.checkpoint_saved'
+  'mission.message_received', 'mission.assistant_response', 'mission.agent_run_started', 'mission.agent_run_completed', 'mission.agent_activity', 'mission.runner_activity', 'mission.reality_evidence_recorded', 'mission.task_activity', 'mission.repair_capsule_recorded', 'mission.repair_candidate_applied', 'mission.repair_verification_required', 'mission.checkpoint_saved'
 ]);
 
 const fail = code => { throw new Error(code); };
@@ -109,6 +109,8 @@ export function reduceMission(current, event) {
       responseCount: 0,
       agentRunCount: 0,
       lastAgentRun: null,
+      lastRepairApplication: null,
+      repairVerification: null,
       checkpointId: null,
       pendingApproval: null,
       compiledPlan: null,
@@ -132,6 +134,8 @@ export function reduceMission(current, event) {
   let responseCount = current.responseCount ?? 0;
   let agentRunCount = current.agentRunCount ?? 0;
   let lastAgentRun = current.lastAgentRun ?? null;
+  let lastRepairApplication = current.lastRepairApplication ?? null;
+  let repairVerification = current.repairVerification ?? null;
   let checkpointId = current.checkpointId;
   let pendingApproval = current.pendingApproval ?? null;
   let compiledPlan = current.compiledPlan ?? null;
@@ -482,6 +486,46 @@ export function reduceMission(current, event) {
       };
       break;
     }
+    case 'mission.repair_candidate_applied': {
+      const permitId = requirePayloadString(payload, 'permitId', 256);
+      const actionDigest = requirePayloadString(payload, 'actionDigest', 64);
+      const candidateId = requirePayloadString(payload, 'candidateId', 64);
+      const capsuleSha256 = requirePayloadString(payload, 'capsuleSha256', 64);
+      const baselineSha256 = requirePayloadString(payload, 'baselineSha256', 64);
+      if (!/^[a-f0-9]{64}$/.test(actionDigest) || !/^[a-f0-9]{64}$/.test(capsuleSha256) ||
+          !/^[a-f0-9]{64}$/.test(baselineSha256) || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(candidateId) ||
+          !Number.isSafeInteger(payload.previousRevision) || payload.previousRevision < 0 ||
+          !Number.isSafeInteger(payload.revision) || payload.revision <= payload.previousRevision ||
+          (payload.appliedAt != null && !validTime(payload.appliedAt)) ||
+          !Array.isArray(payload.files) || payload.files.length < 1 || payload.files.length > 12) fail('MISSION_REPAIR_APPLICATION_INVALID');
+      for (const file of payload.files) {
+        if (!isRecord(file) || typeof file.path !== 'string' || !file.path.trim() || file.path.length > 240 ||
+            file.path.startsWith('/') || file.path.includes('\\\\') || file.path.split('/').some(part => !part || part === '.' || part === '..') ||
+            (file.previousSha256 != null && !/^[a-f0-9]{64}$/.test(file.previousSha256)) ||
+            (file.sha256 != null && !/^[a-f0-9]{64}$/.test(file.sha256)) ||
+            (file.version != null && (!Number.isSafeInteger(file.version) || file.version < 1)) ||
+            (file.revision != null && (!Number.isSafeInteger(file.revision) || file.revision !== payload.revision))) fail('MISSION_REPAIR_APPLICATION_FILE_INVALID');
+      }
+      lastRepairApplication = Object.freeze({ permitId, actionDigest, candidateId, capsuleSha256, baselineSha256,
+        previousRevision: payload.previousRevision, revision: payload.revision, appliedAt: payload.appliedAt ?? null,
+        files: Object.freeze(payload.files.map(file => Object.freeze({ ...file }))) });
+      repairVerification = null;
+      break;
+    }
+    case 'mission.repair_verification_required': {
+      const actionDigest = requirePayloadString(payload, 'actionDigest', 64);
+      const capsuleSha256 = requirePayloadString(payload, 'capsuleSha256', 64);
+      const requiredChecks = ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'];
+      if (!/^[a-f0-9]{64}$/.test(actionDigest) || !/^[a-f0-9]{64}$/.test(capsuleSha256) ||
+          !lastRepairApplication || lastRepairApplication.actionDigest !== actionDigest ||
+          lastRepairApplication.capsuleSha256 !== capsuleSha256 || !Number.isSafeInteger(payload.sourceRevision) ||
+          payload.sourceRevision !== lastRepairApplication.revision || !Array.isArray(payload.requiredChecks) ||
+          payload.requiredChecks.length !== requiredChecks.length || requiredChecks.some(check => !payload.requiredChecks.includes(check)) ||
+          payload.status !== 'awaiting_verification') fail('MISSION_REPAIR_VERIFICATION_BINDING_INVALID');
+      repairVerification = Object.freeze({ actionDigest, capsuleSha256, sourceRevision: payload.sourceRevision,
+        requiredChecks: Object.freeze([...requiredChecks]), status: 'awaiting_verification' });
+      break;
+    }
     case 'mission.repair_capsule_recorded': {
       if (!lastAgentRun || lastAgentRun.status !== 'running' || lastAgentRun.runId !== event.causationId ||
           lastAgentRun.attemptId !== payload.attemptId) fail('MISSION_REPAIR_RUN_MISMATCH');
@@ -521,6 +565,8 @@ export function reduceMission(current, event) {
     responseCount,
     agentRunCount,
     lastAgentRun,
+    lastRepairApplication,
+    repairVerification,
     checkpointId,
     pendingApproval,
     compiledPlan,
