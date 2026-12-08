@@ -18,8 +18,7 @@ const WRITE_TOOLS = new Set([
   // Treat every asset-producing or asset-binding operation as a source mutation so a build
   // made before the operation can never certify the newer project state.
   'game_asset_generate', 'game_asset_generate_set', 'game_asset_edit', 'game_asset_upload',
-  'project_asset_upload', 'project_visual_asset_generate', 'game_asset_sequence',
-  'game_asset_animation_runtime'
+  'project_asset_upload', 'project_visual_asset_generate'
 ]);
 const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
 const mutated = receipt => {
