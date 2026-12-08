@@ -22,6 +22,20 @@ The current specialization does **not** create multiplayer infrastructure by its
 
 A real multiplayer implementation must establish server-authoritative shared state, room/session lifecycle, reconnect and duplicate-action behavior, latency tolerance, conflict resolution, rate limits and abuse handling. It must reuse the existing Mission/project/asset architecture rather than introduce a competing journal, asset registry or repair loop.
 
+### First project-scoped world-session kernel
+
+The first runtime slice now stores a bounded room record inside the existing per-project `RepairCoordinator` Durable Object SQLite storage. It does not create another Durable Object class, project registry or journal. The Worker exposes owner-authorized room creation, invite-capability joins, player-token state reads and actions, plus owner-session closure:
+
+- `POST /v1/projects/{projectId}/world/rooms` creates a room and its host player.
+- `POST /v1/projects/{projectId}/world/rooms/{roomId}/join` consumes the room invite capability and creates a server-assigned player identity.
+- `GET /v1/projects/{projectId}/world/rooms/{roomId}/state` returns the shared state to an active player.
+- `POST /v1/projects/{projectId}/world/rooms/{roomId}/actions` accepts bounded movement or an activity selection, guarded by a per-player bearer token and monotonic client sequence.
+- `POST /v1/projects/{projectId}/world/rooms/{roomId}/close` closes the room when called with the host player's token.
+
+The initial kernel is intentionally small: 12 active players maximum, a bounded 10,000 × 10,000 coordinate space, 24-hour room expiry, invite secrets and player credentials stored only as SHA-256 digests, and no free-form chat or personal profile fields. Presence is derived from recent authenticated state/action requests. Repeated sequence numbers are idempotent; stale sequence numbers and out-of-bounds movement are rejected.
+
+**Important boundary:** this is a durable shared-state/session primitive with HTTP polling, not yet a complete real-time multiplayer game. It does not yet provide WebSocket push, reconnect UX, moderation/block/report workflows, persistent player accounts, or a tested second-client gameplay loop. Those remain unimplemented and must stay `not_run` until integrated and proven.
+
 Safety and privacy are product requirements, not a later moderation pass. The initial interaction design should minimize personal data, avoid public popularity mechanics and unsolicited stranger contact, provide implemented block/report paths, and prefer curated emotes or bounded messages until unrestricted communication can be safely moderated. Any moderation or age-assurance service that is not actually integrated remains not_run.
 
 This specialization is not a legal classification. A game-first design may be a useful product direction, but no feature checklist or naming choice guarantees exemption from UK or other jurisdictional platform-safety law. Legal scope must be reviewed independently against the service as actually built and the current regulator guidance.
