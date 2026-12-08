@@ -9,7 +9,7 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /Never invent sources, actions, files, test results or deployment state/);
   assert.match(guidance, /complete self-contained HTML preview in a fenced html code block/);
   assert.match(guidance, /responsive, polished and accessible/);
-  assert.match(guidance, /Keep scripts, tracking and external dependencies out of the preview/);
+  assert.match(guidance, /small inline vanilla JavaScript only when it creates a real local interaction/);\n  assert.match(guidance, /Never use external scripts, tracking, network calls or external dependencies in a preview/);
   assert.match(guidance, /Web search is enabled/);
 });
 
