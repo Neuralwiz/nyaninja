@@ -1,8 +1,10 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createCommanderMissionBridge, commitCommanderMissionPlan, createRegistryMissionVerifier } from '../src/core/mission-commander-bridge.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { RunJournal } from '../src/core/journal.mjs';
 
 const profiles = [{ id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' }];
 const compiledPlan = compileMissionPlan({
@@ -246,7 +248,7 @@ test('Commander appends digest-bound requirement evidence only after independent
         dependsOn: [], context: { toolArguments: { query: 'build' } }, resultSchema: 'nyaninja/task-result/v1' }]
     }, capabilityProfiles: profiles
   });
-  const journal = new (await import('../src/core/journal.mjs')).RunJournal({
+  const journal = new RunJournal({
     runId: 'run-evidence', projectId: 'project-1', missionId: 'mission-1'
   });
   let mission = { projectId: 'project-1', missionId: 'mission-1', state: 'planned',
@@ -371,6 +373,7 @@ test('mission verifier uses a distinct, exact-version, read-only registered tool
   });
   assert.equal(result.status, 'passed');
   assert.equal(result.resultDigest, 'a'.repeat(64));
+  assert.match(result.evaluatorDigest, /^[a-f0-9]{64}$/);
   assert.equal(verifierInput.task.id, 'inspect');
 });
 
