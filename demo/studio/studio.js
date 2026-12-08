@@ -1805,7 +1805,7 @@ function startSavedGame(game){
  * other projects in this browser. Opening a chat continues that same conversation; deleting one
  * erases it on the server for real (DELETE /missions/:id). Wide screens keep the menu docked beside
  * the stage; phones and tablets open it as a drawer. */
-const RAIL_PREF_KEY="nyaninja.rail.v1";
+const RAIL_PREF_KEY="nyaninja.rail.v2";
 const otherProjectChats=new Map();
 function relativeWhen(iso){
  const time=Date.parse(iso||"");if(!Number.isFinite(time))return "";
