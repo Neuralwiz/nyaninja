@@ -485,3 +485,63 @@ test('task activity is append-only Mission evidence and may arrive after termina
     result: { private: 'must-not-be-persisted' }
   }), /MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED/);
 });
+
+ 
+test('applied repair and its verification requirement are accepted as correlated Mission evidence', () => {
+  let m = start();
+  const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
+  m = apply(m, 'mission.repair_candidate_applied', {
+    permitId: 'permit-repair-1', actionDigest, candidateId: 'candidate-1',
+    capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 4, revision: 5,
+    appliedAt: '2026-01-01T00:00:00.000Z',
+    files: [{ path: 'src/app.mjs', previousSha256: 'd'.repeat(64), sha256: 'e'.repeat(64), version: 1, revision: 5 }]
+  });
+  assert.equal(m.state, 'accepted');
+  assert.equal(m.lastRepairApplication.revision, 5);
+  assert.equal(m.repairVerification, null);
+  m = apply(m, 'mission.repair_verification_required', {
+    actionDigest, capsuleSha256, sourceRevision: 5,
+    requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'],
+    status: 'awaiting_verification'
+  });
+  assert.equal(m.state, 'accepted');
+  assert.equal(m.repairVerification.status, 'awaiting_verification');
+  assert.equal(m.repairVerification.sourceRevision, 5);
+});
+
+test('repair verification requirement rejects mismatched application evidence and unsafe paths', () => {
+  const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
+  let m = apply(start(), 'mission.repair_candidate_applied', {
+    permitId: 'permit-repair-2', actionDigest, candidateId: 'candidate-2',
+    capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 2, revision: 3,
+    files: [{ path: 'src/app.mjs', previousSha256: null, sha256: 'd'.repeat(64), version: 1, revision: 3 }]
+  });
+  assert.throws(() => apply(m, 'mission.repair_verification_required', {
+    actionDigest: 'f'.repeat(64), capsuleSha256, sourceRevision: 3,
+    requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'], status: 'awaiting_verification'
+  }), /MISSION_REPAIR_VERIFICATION_BINDING_INVALID/);
+  assert.throws(() => apply(m, 'mission.repair_verification_required', {
+    actionDigest, capsuleSha256, sourceRevision: 4,
+    requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'], status: 'awaiting_verification'
+  }), /MISSION_REPAIR_VERIFICATION_BINDING_INVALID/);
+  assert.throws(() => apply(m, 'mission.repair_candidate_applied', {
+    permitId: 'permit-repair-3', actionDigest: '1'.repeat(64), candidateId: 'candidate-3',
+    capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 2, revision: 3,
+    files: [{ path: '../escape.mjs', previousSha256: null, sha256: 'd'.repeat(64), version: 1, revision: 3 }]
+  }), /MISSION_REPAIR_APPLICATION_FILE_INVALID/);
+});
+
+test('repair application evidence remains appendable after a Mission is terminal', () => {
+  let m = planned();
+  m = apply(m, 'mission.execution_started');
+  m = apply(m, 'mission.verification_started');
+  m = apply(m, 'mission.completed');
+  m = apply(m, 'mission.repair_candidate_applied', {
+    permitId: 'permit-late-repair', actionDigest: 'a'.repeat(64),
+    candidateId: 'candidate-late', capsuleSha256: 'b'.repeat(64), baselineSha256: 'c'.repeat(64),
+    previousRevision: 0, revision: 1,
+    files: [{ path: 'src/app.mjs', previousSha256: null, sha256: 'd'.repeat(64), version: 1, revision: 1 }]
+  });
+  assert.equal(m.state, 'completed');
+  assert.equal(m.lastRepairApplication.revision, 1);
+});
