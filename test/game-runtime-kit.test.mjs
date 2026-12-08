@@ -211,6 +211,11 @@ test('NyaKit combat core measures authored attack phases and emits one hit per t
   assert.deepEqual(finish.measured, { attackId: 'light', windupMs: 100, activeMs: 100, recoveryMs: 100 });
   assert.equal(combat.snapshot().phase, 'idle');
   assert.equal(combat.snapshot().confirmedHits, 1);
+  const contract = kit.contract({ snapshot: () => ({ scene: 'combat' }) });
+  const reported = contract.snapshot().combat.systems['combat-1'];
+  assert.equal(reported.phase, 'idle');
+  assert.equal(reported.confirmedHits, 1);
+  assert.equal(reported.lastMeasuredFrames.attackId, 'light');
   assert.ok(queries >= 2);
 });
 
