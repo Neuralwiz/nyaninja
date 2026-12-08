@@ -439,7 +439,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             for (const requirementId of task.requirementIds ?? []) {
               const evidenceId = 'ev_' + createHash('sha256').update(canonicalJson({
                 projectId, missionId, planDigest: compiledPlan.planDigest, taskId: task.id,
-                requirementId, resultDigest: state.resultDigest, artifactDigest, evaluatorDigest
+                requirementId, sourceDigest, resultDigest: state.resultDigest, artifactDigest, evaluatorDigest
               })).digest('hex').slice(0, 48);
               if (existingEvidenceIds.has(evidenceId)) continue;
               await ledger.append({
