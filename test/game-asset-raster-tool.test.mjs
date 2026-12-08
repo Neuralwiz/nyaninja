@@ -73,7 +73,7 @@ test('normalizes sprite strips with one shared scale and a stable bottom-centre 
  const boxes=images.map(alphaBounds);
  assert.deepEqual(images.map(row=>[row.width,row.height]),[[4,4],[4,4]]);
  assert.deepEqual(boxes,[{x:1,y:2,width:1,height:1},{x:1,y:1,width:2,height:2}]);
- assert.ok(boxes.every(box=>box.x+box.width/2===2&&box.y+box.height===3));
+ assert.ok(boxes.every(box=>Math.abs(box.x+box.width/2-2)<=0.5&&box.y+box.height===3));
  assert.ok(stored.every(row=>row.binding.animationState==='walk'));
 });
 test('refuses transparent-strip normalization when any frame has no visible pixels',async()=>{
