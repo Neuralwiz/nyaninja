@@ -12,6 +12,9 @@ function fakeSqliteStorage() {
     put(key, value) {
       rows.set(key, structuredClone(value));
     },
+    delete(key) {
+      return rows.delete(key);
+    },
     list({ prefix = '' } = {}) {
       return [...rows.entries()]
         .filter(([key]) => key.startsWith(prefix))
@@ -56,4 +59,14 @@ test('Durable Object store lists only matching keys and requires SQLite synchron
   await store.putIfAbsent('other:b', { version: 1 });
   assert.equal((await store.list('runner-job:')).length, 1);
   assert.throws(() => createDurableObjectRunnerStore({ storage: {} }), /RUNNER_DURABLE_OBJECT_STORAGE_INVALID/);
+});
+
+
+test('Durable Object store deletes only the exact version', async () => {
+  const store = createDurableObjectRunnerStore({ storage: fakeSqliteStorage() });
+  await store.putIfAbsent('runner-job:a', { version: 3, state: 'completed' });
+  assert.equal(await store.deleteIfVersion('runner-job:a', 2), false);
+  assert.equal((await store.get('runner-job:a')).state, 'completed');
+  assert.equal(await store.deleteIfVersion('runner-job:a', 3), true);
+  assert.equal(await store.get('runner-job:a'), null);
 });

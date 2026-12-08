@@ -35,6 +35,8 @@ function fakeStorage() {
     async put(key, value) { kv.put(key, value); },
     async delete(key) { return kv.delete(key); },
     async list(options) { return new Map(kv.list(options)); },
+    async setAlarm() {},
+    async deleteAlarm() {},
     keys: () => [...rows.keys()],
     transactionSync(callback) {
       const before = new Map([...rows.entries()].map(([key, value]) => [key, structuredClone(value)]));
