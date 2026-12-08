@@ -3127,7 +3127,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           omittedCount: Number.isSafeInteger(assetAudit.omittedCount) ? assetAudit.omittedCount : 0,
           items: Array.isArray(assetAudit.items) ? assetAudit.items.slice(0, 20).map(item => ({
             assetId: item.assetId, path: item.path, status: item.status,
-            sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad
+            sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad, animationUse: item.animationUse
           })) : [],
           missingReferenceCount: assetAudit.missingReferences?.length ?? 0,
           auditSummary: {
@@ -3136,7 +3136,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             unusedCount: assetAudit.unused ?? (assetAudit.items ?? []).filter(item => item.status === 'unused').length,
             invalidAnimationBindingCount: (assetAudit.items ?? []).filter(item => item.status === 'invalid_animation_binding').length,
             missingFromBuildCount: (assetAudit.items ?? []).filter(item => item.status === 'missing_from_build').length,
-            browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length
+            browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length,
+            animationNotObservedCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_not_observed').length,
+            animationProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_provenance_mismatch').length
           }
         });
         // Every game that built and rendered is kept in "Mina spel": its artifact is pinned against pruning,
