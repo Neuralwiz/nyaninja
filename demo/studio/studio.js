@@ -1078,6 +1078,7 @@ function renderBrowserHandoff(assistant,payload){
   done.addEventListener("click",()=>{const input=$("#commandInput");input.value="Jag är klar med inloggningen. Fortsätt automatiskt där du pausade i samma webbläsarsession.";$("#commandForm").requestSubmit();});
   panel._status.textContent="";
  }
+ panel._actions.replaceChildren(...[take,done,panel._stop].filter(Boolean));
  followChat();
 }
 function setAttachment(dataUrl,name){
