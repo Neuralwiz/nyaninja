@@ -21,10 +21,18 @@ function setOperatorState(label,tone="working"){
  header.dataset.tone=["success","warning","error"].includes(tone)?tone:"working";
  header.querySelector("span").textContent=sentence(String(label||"Redo").replace(/\s+/g," ").slice(0,64));
 }
+function setPreviewExpanded(expanded){
+ const studio=$("#studio"),button=$("#expandProjectPreview");
+ studio.classList.toggle("preview-expanded",expanded);
+ button.setAttribute("aria-pressed",expanded?"true":"false");
+ button.setAttribute("aria-label",expanded?"Återställ förhandsvisningen":"Utöka förhandsvisningen");
+ button.querySelector("span").textContent=expanded?"Återställ":"Utöka";
+}
 function closeProjectPreview(){
- $("#projectPreview").classList.remove("active");$("#studioEmpty").hidden=studioHasContent();showChatSurface();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
+ setPreviewExpanded(false);$("#projectPreview").classList.remove("active");$("#studioEmpty").hidden=studioHasContent();showChatSurface();$("#projectPreviewFrame").src="about:blank";previewRevision=null;previewInspectionRevision=null;pendingRuntimeError=null;clearTimeout(previewCaptureTimer);clearTimeout(runtimeErrorTimer);clearPreviewInspectionOffer();
 }
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
+$("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#studio").classList.contains("preview-expanded")));
 function showProjectPreview(revision,artifactUrl=null){
  if(!Number.isSafeInteger(revision)||revision<1)return;
  studioDismissed=false;setStudioOpen(true);
