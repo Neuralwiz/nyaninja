@@ -1115,13 +1115,10 @@ function isGameTaskRequest(message = '') {
   return /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|rpg|rollspel|spel(?:et|en|ar|a)?|plattformsspel|action[-\s]*rpg)\b/i.test(String(message));
 }
 export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
-  const classify = value => {
-    const text = String(value ?? '');
-    if (/\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(text)) return 'product';
-    if (isGameTaskRequest(text)) return 'game';
-    return null;
-  };
-  return classify(currentMessage) ?? classify(goal) ?? 'product';
+  const isProductIntent = value => /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(String(value ?? ''));
+  if (isProductIntent(currentMessage) || isProductIntent(goal)) return 'product';
+  if (isGameTaskRequest(currentMessage) || isGameTaskRequest(goal)) return 'game';
+  return 'product';
 }
 /** Keep simple arcade work fast and substantial game work deliberate without the default high-effort delay. */
 export function chatReasoningEffort({ message = '' } = {}) {
