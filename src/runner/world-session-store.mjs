@@ -79,7 +79,6 @@ export function createWorldSessionStore({ storage } = {}) {
             activityId: null,
             lastSeenAt: now,
             lastClientSeq: 0,
-          lastActionSha256: null,
             lastActionSha256: null
           }
         }
@@ -117,7 +116,8 @@ export function createWorldSessionStore({ storage } = {}) {
           y: 5000,
           activityId: null,
           lastSeenAt: now,
-          lastClientSeq: 0
+          lastClientSeq: 0,
+          lastActionSha256: null
         };
         room.revision += 1;
         storage.kv.put(ROOM_PREFIX + roomId, room);
