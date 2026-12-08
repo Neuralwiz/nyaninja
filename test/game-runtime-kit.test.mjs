@@ -4,6 +4,41 @@ import { installNyaKit, gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH } from '../s
 
 const fakeRoot = () => ({ performance: { now: () => 1000 }, addEventListener() {} });
 
+function spriteRoot() {
+  const makeCanvas = () => {
+    const canvas = { width: 0, height: 0 };
+    const context = {
+      drawImage() {}, putImageData() {},
+      getImageData() {
+        const data = new Uint8ClampedArray(canvas.width * canvas.height * 4);
+        for (let y = 4; y < Math.min(18, canvas.height); y++) for (let x = 5; x < Math.min(15, canvas.width); x++) data[(y * canvas.width + x) * 4 + 3] = 255;
+        return { data };
+      }
+    };
+    canvas.getContext = () => context;
+    return canvas;
+  };
+  class Image {
+    naturalWidth = 20;
+    naturalHeight = 20;
+    set src(value) { this._src = value; queueMicrotask(() => this.onload?.()); }
+    get src() { return this._src; }
+  }
+  return { ...fakeRoot(), Image, document: { createElement: name => name === 'canvas' ? makeCanvas() : {} } };
+}
+
+test('compiled sequence descriptors feed NyaKit and preserve authored frame pivots through trimming', async () => {
+  const kit = installNyaKit(spriteRoot());
+  const sequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'walk', fps: 12, pivot: { x: 0.5, y: 0.75 }, frames: [{ src: 'walk-0.png' }, { src: 'walk-1.png' }] };
+  const animation = await kit.loadAnimation('hero', { walk: sequence });
+  assert.equal(animation.fps, 12);
+  assert.equal(animation.states.walk.length, 2);
+  assert.equal(animation.states.walk[0].anchorX, 7);
+  assert.equal(animation.states.walk[0].anchorY, 13);
+  assert.equal(animation.states.walk[1].anchorY, 13);
+  await assert.rejects(() => kit.loadSprite('bad-pivot', 'bad.png', { pivot: { x: 2, y: 0.5 } }), /NYAKIT_SPRITE_PIVOT_INVALID/);
+});
+
 test('background removal keys out a flat border colour but keeps same-coloured interior pixels', () => {
   const kit = installNyaKit(fakeRoot());
   const w = 20, h = 20, data = new Uint8ClampedArray(w * h * 4);
