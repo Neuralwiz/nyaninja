@@ -30,6 +30,16 @@ function sourceAssetReferences(files) {
   }
   return found;
 }
+
+/** Exact project asset paths referenced by the current source snapshot. */
+export function referencedProjectAssetPaths(files = []) {
+  if (!Array.isArray(files)) throw new Error('PROJECT_ASSET_REFERENCE_INPUT_INVALID');
+  const source = files.filter(file => typeof file?.path === 'string' &&
+    !/(?:^|\\/)(?:asset-manifest|assets\\.manifest)\\.json$/i.test(file.path) &&
+    /\\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
+    .map(file => ({ path: file.path, content: typeof file.content === 'string' ? file.content : '' }));
+  return new Set([...sourceAssetReferences(source).keys()].map(path => 'public/' + path));
+}
 function validBinding(binding) {
   return Boolean(binding && typeof binding === 'object' && !Array.isArray(binding) &&
     typeof binding.gameObjectId === 'string' && ID.test(binding.gameObjectId) &&
@@ -121,8 +131,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       ['inspected','failed'].includes(browserEvidence?.status)?'not_observed':'not_run';
     const sourceReference=sourceReferences.length?'referenced':'unreferenced';
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
-    const status=failed?'browser_load_failed':scope === 'game' && binding==='unbound'?'unbound':
-      !sourceReferences.length?'unreferenced':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':artifactFiles!==null&&!packagedPath?'missing_from_build':
+    const status=failed?'browser_load_failed':!sourceReferences.length?'unused':
+      scope === 'game' && binding==='unbound'?'unbound':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':artifactFiles!==null&&!packagedPath?'missing_from_build':
       artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
     return {assetId:asset.assetId,path:asset.path,kind:asset.kind,...(scope === 'product' ? { scope } : {}),binding,gameObjectId:asset.binding?.gameObjectId??null,
       animationState:asset.binding?.animationState??null,sequenceId:asset.binding?.sequenceId??null,
@@ -145,7 +155,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const browserLoad = failed ? 'failed' : loaded ? 'loaded' :
       ['inspected','failed'].includes(browserEvidence?.status) ? 'not_observed' : 'not_run';
     const buildArtifact = artifactFiles === null ? 'not_run' : packaged ? 'present' : 'missing';
-    const status = failed ? 'browser_load_failed' : !sourceFiles.length ? 'unreferenced' :
+    const status = failed ? 'browser_load_failed' : !sourceFiles.length ? 'unused' :
       artifactFiles !== null && !packaged ? 'missing_from_build' :
       artifactFiles === null ? 'not_observed' : loaded ? 'verified' : 'not_observed';
     return { assetId:null, path:file.path, kind:'workspace_asset', binding:'not_applicable',
@@ -158,7 +168,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   })).slice(0,100);
   const animationGroups=new Map();
   for(const item of items){
-    if(item.binding!=='bound'||!item.sequenceId)continue;
+    if(item.status==='unused'||item.binding!=='bound'||!item.sequenceId)continue;
     const key=item.gameObjectId+':'+item.animationState+':'+item.sequenceId;
     const frames=animationGroups.get(key)??[];frames.push(item);animationGroups.set(key,frames);
   }
@@ -169,10 +179,11 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       for(const frame of frames){frame.status='invalid_animation_binding';}
     }
   }
-  const hardFailures=items.filter(item=>['invalid_metadata','unbound','game_object_not_found','unreferenced','missing_from_build','browser_load_failed','invalid_animation_binding'].includes(item.status)).length+missingReferences.length;
-  const verified=items.filter(item=>item.status==='verified').length;
-  const inconclusive=items.length-verified-(hardFailures-missingReferences.length);
-  const status=hardFailures?'failed':verified===items.length&&!missingReferences.length?'verified':'inconclusive';
-  return {status,checked:items.length,verified,failed:hardFailures,inconclusive:Math.max(0,inconclusive),
+  const requiredItems=items.filter(item=>item.status!=='unused');
+  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding'].includes(item.status)).length+missingReferences.length;
+  const verified=requiredItems.filter(item=>item.status==='verified').length;
+  const inconclusive=requiredItems.length-verified-(hardFailures-missingReferences.length);
+  const status=hardFailures?'failed':!requiredItems.length&&!missingReferences.length?'not_applicable':verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
+  return {status,checked:items.length,verified,failed:hardFailures,inconclusive:Math.max(0,inconclusive),unused:items.filter(item=>item.status==='unused').length,
     items:items.slice(0,100),missingReferences,omittedCount:Math.max(0,items.length-100)};
 }
