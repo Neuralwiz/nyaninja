@@ -34,11 +34,60 @@ test('rejects traversal, duplicate paths, unsafe digests and incorrect wasm MIME
   assert.throws(() => validateGodotWebExport({ files: files.map(file => file.path === 'game.wasm' ? { ...file, mimeType: 'text/plain' } : file) }), /GODOT_EXPORT_WASM_MIME_INVALID/);
 });
 
-test('creates an isolated browser profile without same-origin privilege', () => {
+test('creates an isolated browser profile on a dedicated origin', () => {
   const profile = createGodotBrowserRuntimeProfile({ runtimeOrigin: 'https://games.example.net', studioOrigin: 'https://studio.example.com' });
   assert.match(profile.iframe.sandbox, /allow-scripts/);
   assert.match(profile.iframe.sandbox, /allow-same-origin/);
   assert.match(profile.responseHeaders['Content-Security-Policy'], /frame-ancestors https:\/\/studio\.example\.com/);
   assert.throws(() => createGodotBrowserRuntimeProfile({ runtimeOrigin: 'https://studio.example.com', studioOrigin: 'https://studio.example.com' }), /GODOT_RUNTIME_ORIGIN_NOT_ISOLATED/);
   assert.throws(() => createGodotBrowserRuntimeProfile({ runtimeOrigin: 'http://games.example.net', studioOrigin: 'https://studio.example.com' }), /GODOT_RUNTIME_HTTPS_REQUIRED/);
+});
+
+import { Script } from 'node:vm';
+import { buildGodotBrowserRunCode, validateGodotBrowserEvidence } from '../src/adapters/game/godot-web-runtime.mjs';
+
+const manifest = {
+  engine: 'godot',
+  platform: 'web',
+  inventoryDigest: 'a'.repeat(64),
+  artifactDigest: 'b'.repeat(64),
+  wasm: 'game.wasm',
+  pack: 'game.pck'
+};
+
+test('builds a syntactically valid Browser Run probe bound to the exact Godot artifact', () => {
+  const code = buildGodotBrowserRunCode('https://runtime.example.net/project/build/index.html', { manifest });
+  assert.doesNotThrow(() => new Script('(' + code + ')'));
+  assert.match(code, /godot_browser_probe/);
+  assert.match(code, /__NYANINJA_GODOT__/);
+  assert.match(code, /game\.wasm/);
+  assert.match(code, /game\.pck/);
+  assert.match(code, /runtime_ready/);
+  assert.throws(() => buildGodotBrowserRunCode('https://runtime.example.net/game', { manifest: { ...manifest, artifactDigest: 'bad' } }), /GODOT_BROWSER_MANIFEST_INVALID/);
+  assert.throws(() => buildGodotBrowserRunCode('http://runtime.example.net/game', { manifest }), /GODOT_BROWSER_URL_INVALID/);
+});
+
+test('does not confuse a loaded page with a running Godot game', () => {
+  const notReady = validateGodotBrowserEvidence({
+    type: 'godot_browser_probe', status: 'runtime_not_ready',
+    artifactDigest: manifest.artifactDigest, inventoryDigest: manifest.inventoryDigest,
+    runtimeOrigin: 'https://runtime.example.net', pageLoaded: true,
+    engineReady: false, canvasVisible: true, wasmLoaded: true, packLoaded: true,
+    contextLost: false, pageErrors: []
+  }, { manifest, runtimeOrigin: 'https://runtime.example.net' });
+  assert.equal(notReady.status, 'not_ready');
+  assert.deepEqual(notReady.reasons, ['godot_handshake_missing']);
+
+  const ready = validateGodotBrowserEvidence({
+    type: 'godot_browser_probe', status: 'runtime_ready',
+    artifactDigest: manifest.artifactDigest, inventoryDigest: manifest.inventoryDigest,
+    runtimeOrigin: 'https://runtime.example.net', pageLoaded: true,
+    engineReady: true, canvasVisible: true, wasmLoaded: true, packLoaded: true,
+    contextLost: false, pageErrors: []
+  }, { manifest, runtimeOrigin: 'https://runtime.example.net' });
+  assert.equal(ready.status, 'runtime_ready');
+  assert.throws(() => validateGodotBrowserEvidence({
+    type: 'godot_browser_probe', artifactDigest: 'c'.repeat(64),
+    inventoryDigest: manifest.inventoryDigest, runtimeOrigin: 'https://runtime.example.net'
+  }, { manifest, runtimeOrigin: 'https://runtime.example.net' }), /GODOT_BROWSER_EVIDENCE_BINDING_INVALID/);
 });
