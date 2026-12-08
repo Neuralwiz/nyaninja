@@ -18,6 +18,17 @@ export async function commitCommanderMissionPlan({
   if (!isRecord(plan) || plan.projectId !== projectId || plan.missionId !== missionId) {
     fail('COMMANDER_PLAN_IDENTITY_MISMATCH');
   }
+  if (typeof coordinator.getMission === 'function') {
+    const current = await coordinator.getMission({ projectId, missionId });
+    const objectives = current?.requirementContract?.objectives;
+    if (Array.isArray(objectives) && objectives.length > 0) {
+      if (!Array.isArray(plan.tasks)) fail('COMMANDER_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
+      const mapped = new Set(plan.tasks.flatMap(task => Array.isArray(task?.requirementIds) ? task.requirementIds : []));
+      if (objectives.some(objective => !mapped.has(objective.id))) {
+        fail('COMMANDER_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
+      }
+    }
+  }
   const committed = await coordinator.appendMissionEvent({
     projectId, missionId, type: 'mission.plan_committed',
     actor: { kind: 'operator', id: actorId },
