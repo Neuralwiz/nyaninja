@@ -138,9 +138,12 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
     if (inputBindings.length) context.inputBindings = inputBindings;
     else delete context.inputBindings;
     assertString(task.resultSchema, 'MISSION_TASK_RESULT_SCHEMA_INVALID', 160);
+    const requirementIds = task.requirementIds === undefined ? [] : assertStringList(task.requirementIds, 'MISSION_TASK_REQUIREMENTS_INVALID', 24);
+    if (requirementIds.some(id => !/^[a-z][a-z0-9._-]{1,63}$/.test(id))) fail('MISSION_TASK_REQUIREMENTS_INVALID');
     return {
       id: task.id,
       goal: task.goal,
+      requirementIds,
       capability: { id: capabilityId, version: capabilityVersion },
       risk: task.risk,
       permissions,
