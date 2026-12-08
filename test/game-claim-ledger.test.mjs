@@ -63,6 +63,37 @@ test('end-to-end recorded playtest of the deliberately broken attack refutes com
   assert.match(brief, /scenario: arrange:near_enemy → mouse:enemy/);
 });
 
+test('animation is proven only when NyaKit rendered multiple distinct frames', () => {
+  const claims = [{ id:'animation', label:'Animationer syns', scenario:'global' }];
+  const makeRun = animationFrames => ({
+    status:'completed', contract:true, pageLoaded:true, pageErrors:[],
+    scenarios:{
+      boot:{snaps:[{label:'loaded',state:{scene:'playing',player:{x:1,y:1}}}]},
+      move:{snaps:[
+        {label:'before',state:{scene:'playing',player:{x:1,y:1},render:{animStates:{player:['idle']}}}},
+        {label:'after',state:{scene:'playing',player:{x:2,y:1},render:{
+          animStates:{player:['idle','walk']},animationFrames
+        }}}
+      ]}
+    }
+  });
+  const oneFrame = evaluateClaimLedger({claims,run:makeRun({
+    player:{walk:{frameCount:4,framesDrawn:1,frameIndices:[0],draws:8,animated:false}}
+  }),artifactDigest:digest});
+  assert.equal(oneFrame.claims[0].status,'failed');
+  assert.equal(oneFrame.claims[0].reason,'NO_MULTI_FRAME_ANIMATION_RENDERED');
+
+  const animated = evaluateClaimLedger({claims,run:makeRun({
+    player:{walk:{frameCount:4,framesDrawn:2,frameIndices:[0,1],draws:12,animated:true}}
+  }),artifactDigest:digest});
+  assert.equal(animated.claims[0].status,'proven');
+  assert.equal(animated.claims[0].evidence.signal,'render.animationFrames');
+
+  const missing = evaluateClaimLedger({claims,run:makeRun(null),artifactDigest:digest});
+  assert.equal(missing.claims[0].status,'not_implemented');
+  assert.equal(missing.claims[0].reason,'RENDER_TELEMETRY_MISSING');
+});
+
 test('missing contract fields are not_implemented, never passed, and no run is not_run', () => {
   const claims = extractGameClaims(ASHEN);
   const bare = { status: 'completed', contract: true, pageLoaded: true, pageErrors: [],
