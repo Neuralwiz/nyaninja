@@ -186,7 +186,7 @@ function startNewProject({prompt=null}={}){
 function requestsNewProject(message){
  const value=String(message||"").replace(/\s+/g," ").trim();
  if(!value)return false;
- return /\b(?:skapa|bygg|gör|starta|create|build|make|start)\b[\s\S]{0,48}\b(?:ett\s+|en\s+|a\s+)?(?:nytt|ny|new)\s+(?:spel|projekt|game|project)\b/i.test(value);
+ return /\b(?:skapa|bygg(?:a)?|gör(?:a)?|starta|börja|create|build|make|start)\b[\s\S]{0,48}\b(?:ett\s+|en\s+|a\s+)?(?:nytt|ny|new)\s+(?:spel|projekt|game|project)\b(?![\s-]+(?:läge|mode|level|feature|karaktär|character|activity)\b)/i.test(value);
 }
 async function resumeFreshProjectDraft(){
  let pending=null;
