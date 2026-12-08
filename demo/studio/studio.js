@@ -201,9 +201,9 @@ async function resumeFreshProjectDraft(){
  resumingFreshProjectDraft=true;try{$("#commandForm").requestSubmit();}finally{resumingFreshProjectDraft=false;}
 }
 function submitNewProjectPrompt(message,resumed=false){
- if(resumed)return false;
- if(message&&requestsNewProject(message)){startNewProject({prompt:message});return true;}
- return false;
+ if(resumed)return true;
+ if(message&&requestsNewProject(message)){startNewProject({prompt:message});return;}
+ return true;
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
@@ -2226,7 +2226,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  const resumedFreshProjectDraft=resumingFreshProjectDraft;resumingFreshProjectDraft=false;
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
- if(submitNewProjectPrompt(message,resumedFreshProjectDraft))return;
+ if(!submitNewProjectPrompt(message,resumedFreshProjectDraft))return;
  showChatSurface();
  if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
