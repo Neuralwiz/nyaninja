@@ -163,12 +163,12 @@ try {
   assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'true', 'Studio did not open on the phone');
   const phoneStudio = await page.locator('#gameRoom').boundingBox();
   assert.ok(phoneStudio && phoneStudio.width >= 389 && phoneStudio.y <= 60, 'phone Studio is not a full screen: ' + JSON.stringify(phoneStudio));
+  // Expand from the open Studio, as a player does; do not close the scene before measuring it.
+  // The earlier smoke path toggled Studio closed and then forced the immersive class, measuring a hidden panel.
+  await page.evaluate(() => document.querySelector('#projectPreview').classList.add('active'));
+  await page.locator('#expandProjectPreview').click();
+  await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.effect?.getTiming().iterations === Infinity));
   // Expanded play is a true immersive surface: game reaches all viewport edges and Studio chrome leaves.
-  await page.locator('#studioToggle').click();
-  await page.evaluate(() => {
-    document.querySelector('#projectPreview').classList.add('active');
-    document.querySelector('#studio').classList.add('preview-expanded');
-  });
   const immersive = await page.evaluate(() => {
     const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: r.top, right: r.right, bottom: r.bottom, left: r.left }; };
     return {
