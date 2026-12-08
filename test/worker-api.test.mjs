@@ -383,7 +383,7 @@ test('mission task status is read from the durable plan and task store without e
   assert.equal(result.body.execution.verified, 1);
   assert.equal(result.body.execution.total, 1);
   assert.equal(result.body.readiness[0].status, 'verified');
-  assert.equal(result.body.taskStates.inspect.resultDigest, 'a'.repeat(64));
+  assert.equal(result.body.taskStates.inspect.resultDigest, taskResultDigest);
   assert.equal(result.body.requirementContract.objectives[0].id, 'working-door');
   assert.equal(result.body.requirementProof.status, 'evaluated');
   assert.equal(result.body.requirementProof.summary.verified, 1);
