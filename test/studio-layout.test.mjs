@@ -374,3 +374,21 @@ test("Assistant HTML fences become polished, isolated design previews instead of
   assert.ok(cssDeclarations.some(rule => rule.selector === ".html-preview-frame" && rule.props.has("height")));
   assert.ok(cssMedia.has("(max-width: 700px)"));
 });
+
+
+test("Every owner-started chat or preview inspection has a durable Mission identity before the model request", () => {
+  assert.match(appScript, /function ensureActiveMissionId\(\)/);
+  assert.match(appScript, /function ensureActiveMissionId\(\)[\s\S]*?localStorage\.setItem\(missionStorageKey,activeMissionId\)/);
+  const streamStart = appScript.indexOf("async function streamChat(");
+  const streamEnd = appScript.indexOf("\n}", streamStart);
+  assert.ok(streamStart >= 0 && streamEnd > streamStart, "streamChat is present");
+  const stream = appScript.slice(streamStart, streamEnd);
+  assert.match(stream, /if\(!attach\)ensureActiveMissionId\(\)/,
+    "a first owner-triggered run creates its Mission before issuing a model request");
+  assert.match(stream, /const missionId=activeMissionId;\s*if\(!missionId\)throw new Error\("MISSION_ID_REQUIRED"\)/,
+    "the request cannot silently proceed without Mission identity");
+  assert.match(stream, /JSON\.stringify\(\{message,history,images:image\?\[image\]:\[\],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId\|\|crypto\.randomUUID\(\)\}\)/,
+    "the owner request carries project, Mission and unique message identity");
+  assert.match(appScript, /async function inspectPreview\([\s\S]*?await streamChat\(/,
+    "the explicit preview-inspection action uses the same guarded Mission-aware path");
+});
