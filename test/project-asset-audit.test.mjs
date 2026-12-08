@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditProjectAssetUsage } from '../src/core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence } from '../src/core/project-asset-audit.mjs';
 
 const assets = [
   { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character', sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero' } }
@@ -12,6 +12,25 @@ const artifactFiles = [
   { path: 'dist/index.html' },
   { path: 'dist/assets/hero-main.png' }
 ];
+
+test('runtime animation evidence is collected only from actually drawn, hash-bound frames', () => {
+  const frame = { assetId:'hero-walk-0', sha256:'a'.repeat(64), sequenceId:'hero-walk', frameIndex:0 };
+  const run = { scenarios: {
+    move: { snaps: [
+      { state: { render: { animationFrames: { player: { walk: { assets:[frame, frame] } } } } },
+      { state: { render: { animationFrames: { player: { walk: { assets:[
+        { ...frame, sha256:'invalid' },
+        { ...frame, assetId:'../escape' },
+        { ...frame, frameIndex:99 },
+        { ...frame, frameIndex:1, sha256:'b'.repeat(64) }
+      ] } } } } }
+    ] }
+  } };
+  const evidence = collectRenderedAnimationAssetEvidence(run);
+  assert.equal(evidence.length,2);
+  assert.deepEqual(evidence.map(row => row.frameIndex).sort(),[0,1]);
+  assert.equal(evidence.every(row => row.entityType === 'player' && row.animationState === 'walk'),true);
+});
 
 test('asset audit fails closed on duplicate identities, duplicate paths and malformed hashes', () => {
   const duplicateId = auditProjectAssetUsage({
