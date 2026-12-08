@@ -7,7 +7,7 @@ import { readFileSync as readFileSyncSafe } from 'node:fs';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution, projectBinaryAssetInputDigest, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 import { chatMessageIdempotencyKey } from '../src/runner/worker-api.mjs';
 
@@ -2414,6 +2414,25 @@ test('R2 binary assets are integrity-checked and serialized for isolated executi
   }};
   const result = await loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId);
   assert.deepEqual(result, [{ path: asset.path, sha256, contentBase64: Buffer.from(bytes).toString('base64') }]);
+});
+
+test('binary asset cache identity is stable by path and content hash, and changes with either', () => {
+  const first = [
+    { path: 'public/assets/hero.png', sha256: 'a'.repeat(64) },
+    { path: 'public/assets/slash.png', sha256: 'b'.repeat(64) }
+  ];
+  const reversed = [...first].reverse();
+  assert.equal(projectBinaryAssetInputDigest(first), projectBinaryAssetInputDigest(reversed),
+    'inventory ordering cannot trigger a needless rebuild');
+  assert.notEqual(projectBinaryAssetInputDigest(first), projectBinaryAssetInputDigest([
+    { ...first[0], sha256: 'c'.repeat(64) }, first[1]
+  ]), 'new binary content invalidates the cached build');
+  assert.notEqual(projectBinaryAssetInputDigest(first), projectBinaryAssetInputDigest([
+    { ...first[0], path: 'public/assets/hero-v2.png' }, first[1]
+  ]), 'moving an asset to another runtime path invalidates the cached build');
+  assert.notEqual(projectBinaryAssetInputDigest(first), projectBinaryAssetInputDigest([]));
+  assert.throws(() => projectBinaryAssetInputDigest([{ path: '../unsafe.png', sha256: 'a'.repeat(64) }]),
+    /PROJECT_BINARY_ASSET_DIGEST_INPUT_INVALID/);
 });
 
 test('R2 binary hydration excludes product assets and rejects unsafe paths, extensions and duplicate identities', async () => {
