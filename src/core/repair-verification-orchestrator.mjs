@@ -100,10 +100,10 @@ export function createRepairVerificationOrchestrator({
 
       const checks = [];
       const record = async (checkId, status, extra = {}) => {
-        const payload = {
+        const payload = Object.fromEntries(Object.entries({
           ...base, checkId, workspaceRevision: state.sourceRevision,
           status: checkStatus(status), ...extra
-        };
+        }).filter(([, value]) => value !== undefined));
         await append(projectId, missionId, 'mission.repair_check_recorded', payload,
           'repair-verification-check:' + state.actionDigest + ':' + checkId + ':' + attempt, attempt);
         checks.push({ id: checkId, status: payload.status, ...extra });
