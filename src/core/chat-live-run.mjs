@@ -254,7 +254,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
           return json(409, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE', message: 'NyaNinja håller redan på att starta en annan körning i den här sessionen.' });
         }
         const result = await starting.promise;
-        if (result.response) return result.response;
+        if (result.response) return result.response.clone();
         return subscribe(0, result.epoch);
       }
       if (record && record.clientMessageId && record.clientMessageId === (body.clientMessageId ?? null)) {
