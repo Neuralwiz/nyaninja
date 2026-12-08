@@ -2458,7 +2458,7 @@ test('R2 binary asset hydration fails closed when the stored object hash does no
   const bytes = new Uint8Array([1,2,3,4]);
   const projectId = 'a'.repeat(32);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  const coordinator = { async listProjectAssets() { return [{ assetId: 'a', path: 'public/assets/a.png', objectKey: 'projects/' + projectId + '/assets/' + sha256, sha256, size: 4, contentType: 'image/png', scope: 'game' }]; } };
+  const coordinator = { async listProjectAssets() { return [{ assetId: 'aa', path: 'public/assets/a.png', objectKey: 'projects/' + projectId + '/assets/' + sha256, sha256, size: 4, contentType: 'image/png', scope: 'game' }]; } };
   const bucket = { async get() { return { size: 4, customMetadata: { sha256, projectId }, async arrayBuffer() { return new Uint8Array([4,3,2,1]).buffer; } }; } };
   await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId), /PROJECT_BINARY_ASSET_HASH_MISMATCH/);
 });
