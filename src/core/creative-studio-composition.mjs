@@ -15,7 +15,7 @@ function text(value, max, code, fallback = '') {
 function assetUrl(value, projectId) {
   const prefix = '/v1/projects/' + encodeURIComponent(projectId) + '/asset-packs/';
   return typeof value === 'string' && value.startsWith(prefix) &&
-    value.length <= 500 && !value.includes('..') && !/[\\\\\u0000-\\u001f]/.test(value)
+    value.length <= 500 && !value.includes('..') && !value.includes('\\') && !/[\u0000-\u001f]/.test(value)
     ? value : null;
 }
 
