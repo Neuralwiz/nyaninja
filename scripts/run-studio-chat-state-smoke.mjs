@@ -76,7 +76,7 @@ const server = createServer(async (req, res) => {
   if (path === '/api/chat') {
     chatCalls++;
     const payload = JSON.parse(body || '{}');
-    chatRequestIdentities.push({ projectId: payload.projectId ?? null, missionId: payload.missionId ?? null, clientMessageId: payload.clientMessageId ?? null });
+    chatRequestIdentities.push({ projectId: payload.projectId ?? null, missionId: payload.missionId ?? null, clientMessageId: payload.clientMessageId ?? null, message: payload.message ?? null });
     log.push('chat:' + chatCalls + ':' + payload.message);
     if (scenario === 'research') return researchRun(res);
     if (scenario === 'drop') {
@@ -90,6 +90,10 @@ const server = createServer(async (req, res) => {
     }
     if (scenario === 'followup') {
       return sse(res, [['done', { status: 'completed', answer: 'Okej, jag lät bli.', missionId: 'm-appr' }]]);
+    }
+    if (scenario === 'fresh-project') {
+      return sse(res, [['session', { missionId: payload.missionId }], ['delta', { text: 'Nya spelet startas i rätt projekt.' }],
+        ['done', { status: 'completed', answer: 'Nya spelet startas i rätt projekt.', missionId: payload.missionId }]]);
     }
   }
   if (path.startsWith('/v1/')) {
@@ -294,6 +298,38 @@ check('restored steps keep their subject', restored.steps.join(' | ') === 'done:
 check('restored chat has no plumbing', !/Projektminne|Grok|Agenten har/.test(restored.text));
 check('header is ready after reload', restored.header.trim() === 'Redo', restored.header);
 await page.screenshot({ path: resolve(OUTPUT, 'restored.png') });
+
+// 5. A natural-language new-project request survives the reload and is submitted exactly once.
+scenario = 'fresh-project';
+const priorProject = await page.evaluate(() => {
+  const id = localStorage.getItem('nyaninja.project.v1');
+  return { id, mission: localStorage.getItem('nyaninja.mission.v1:' + id) };
+});
+const prompt = 'Skapa ett nytt spel med en helt ny värld och egen spelmekanik.';
+const beforeRequests = chatRequestIdentities.length;
+await send(prompt);
+await new Promise((resolveRequest, rejectRequest) => {
+  const deadline = Date.now() + 10000;
+  const poll = () => {
+    if (chatRequestIdentities.length > beforeRequests) return resolveRequest();
+    if (Date.now() >= deadline) return rejectRequest(new Error('FRESH_PROJECT_CHAT_NOT_SUBMITTED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
+await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Nya spelet startas i rätt projekt.'), null, { timeout: 10000 });
+const freshIdentity = chatRequestIdentities.at(-1);
+const freshState = await page.evaluate(() => {
+  const id = localStorage.getItem('nyaninja.project.v1');
+  return { id, mission: localStorage.getItem('nyaninja.mission.v1:' + id),
+    projectCount: JSON.parse(localStorage.getItem('nyaninja.projects.v1') || '[]').length };
+});
+check('natural-language new game request creates a different project', Boolean(freshState.id && freshState.id !== priorProject.id), JSON.stringify({ prior: priorProject.id, next: freshState.id }));
+check('the first message is submitted to the new project with a fresh Mission', freshIdentity.projectId === freshState.id && freshIdentity.missionId && freshIdentity.missionId !== priorProject.mission && freshIdentity.message === prompt, JSON.stringify(freshIdentity));
+await page.waitForTimeout(500);
+const stableProject = await page.evaluate(() => localStorage.getItem('nyaninja.project.v1'));
+check('the restored prompt does not create repeated projects or duplicate chat runs', stableProject === freshState.id && chatRequestIdentities.length === beforeRequests + 1, JSON.stringify({ stableProject, requests: chatRequestIdentities.length - beforeRequests }));
+await page.screenshot({ path: resolve(OUTPUT, 'fresh-project.png') });
 
 check('no page errors', errors.length === 0, errors.join(' | '));
 await browser.close(); server.close();
