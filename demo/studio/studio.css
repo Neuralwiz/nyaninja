@@ -2121,7 +2121,7 @@ a.rail-action { text-decoration: none; }
   padding-bottom: 28px;
   scrollbar-gutter: stable;
 }
-.chat-log.active { gap: clamp(22px, 3.2vh, 30px); }
+.studio .chat-log.active { gap: clamp(22px, 3.2vh, 30px); }
 .studio .chat-message { animation-duration: .16s; }
 .studio .chat-message.user {
   max-width: min(76%, 620px);
@@ -2131,7 +2131,7 @@ a.rail-action { text-decoration: none; }
   background: #191b1d;
   box-shadow: none;
 }
-.chat-message.assistant { max-width: min(100%, 84ch); padding-left: 36px; }
+.studio .chat-message.assistant { max-width: min(100%, 84ch); padding-left: 36px; }
 .chat-message.assistant::before {
   width: 23px;
   height: 23px;
@@ -2148,9 +2148,9 @@ a.rail-action { text-decoration: none; }
   background: var(--accent-line);
   box-shadow: none;
 }
-.message-body.markdown { line-height: 1.68; }
-.message-body.markdown p { margin-bottom: 12px; }
-.message-body.markdown :is(h3,h4,h5,h6) { margin-top: 20px; }
+.studio .message-body.markdown { line-height: 1.68; }
+.studio .message-body.markdown p { margin-bottom: 12px; }
+.studio .message-body.markdown :is(h3,h4,h5,h6) { margin-top: 20px; }
 
 .studio .prompt-row {
   width: min(860px, calc(100% - 2 * var(--chat-gutter)));
@@ -2384,7 +2384,7 @@ a.rail-action { text-decoration: none; }
   }
   .studio .send { width: 44px; min-width: 44px; height: 44px; }
   .chat-log { padding-top: 20px; padding-bottom: 20px; }
-  .chat-log.active { gap: 22px; }
+  .studio .chat-log.active { gap: 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .studio-rail { animation: none; }
