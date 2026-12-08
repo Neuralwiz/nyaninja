@@ -3747,6 +3747,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           const seen = new Set();
           const verified = [];
           let totalBytes = 0;
+          let authoredPivot = null;
+          let pivotInitialized = false;
           for (const frame of frames) {
             if (!frame || typeof frame.assetId !== 'string' ||
                 !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(frame.assetId) ||
@@ -3824,7 +3826,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                   gameObjectId: { type: 'string', minLength: 2, maxLength: 64 },
                   animationState: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' },
                   sequenceId: { type: 'string', minLength: 2, maxLength: 64 },
-                  frameIndex: { type: 'integer', minimum: 0, maximum: 63 }
+                  frameIndex: { type: 'integer', minimum: 0, maximum: 63 },
+              pivot: { type: 'object', properties: { x: { type: 'number', minimum: 0, maximum: 1 }, y: { type: 'number', minimum: 0, maximum: 1 } }, required: ['x','y'], additionalProperties: false }
                 },
                 required: ['gameObjectId'],
                 additionalProperties: false
