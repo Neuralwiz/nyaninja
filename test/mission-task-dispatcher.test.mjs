@@ -101,12 +101,19 @@ test('dispatcher injects a verified dependency field before validating downstrea
     capabilityProfiles: profile
   });
   let authorizedArguments = null;
+  let consumedArguments = null;
   const result = await runtime({ authorizeMissionTask: async ({ task }) => {
     if (task.id === 'followup') authorizedArguments = task.context.toolArguments;
     return allow();
-  } }).runMissionTaskGraph({ compiledPlan: compiled, toolRegistry: tools, missionToolBindings: bindings });
+  } }).runMissionTaskGraph({
+    compiledPlan: compiled, toolRegistry: tools, missionToolBindings: bindings,
+    consumeApproval: async ({ task, arguments: args }) => {
+      if (task.id === 'followup') consumedArguments = { task: task.context.toolArguments, args };
+    }
+  });
   assert.equal(result.status, 'completed');
   assert.deepEqual(authorizedArguments, { query: 'first result' });
+  assert.deepEqual(consumedArguments, { task: { query: 'first result' }, args: { query: 'first result' } });
   assert.deepEqual(calls, ['first result', 'first result']);
   assert.equal(result.taskStates.followup.verification.status, 'passed');
 });
