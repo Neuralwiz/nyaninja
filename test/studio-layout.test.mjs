@@ -339,7 +339,7 @@ test("Narrow composers keep the send action on one line and keep the prompt read
   assert.equal(decl(".send", "white-space"), "nowrap");
   assert.equal(decl(".send", "flex"), "0 0 auto");
   assert.ok(parseFloat(decl(".send", "min-width")) >= 70);
-  assert.match(html, /placeholder="Fråga eller be om något…"/);
+  assert.match(html, /placeholder="Säg vad du vill göra, bygga eller undersöka…"/);
   assert.equal(decl("#commandInput", "resize"), "none");
   assert.equal(decl("#commandInput", "max-height"), "168px");
   assert.equal(decl(".identity", "align-self"), "safe center");
