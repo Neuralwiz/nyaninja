@@ -65,7 +65,7 @@ Mission dependencies now carry data as well as ordering. A dependent task may de
 - `fromTaskId` must be a direct member of the task's `dependsOn` list.
 - `fromPath` and `toPath` are JSON Pointer paths. The source must exist in the upstream result and the destination must already exist in the downstream tool arguments; bindings replace values, they do not create arbitrary argument structure.
 - Destination paths may not overlap. Prototype-related path segments and malformed escapes are rejected by the compiler.
-- The scheduler supplies only direct dependency results whose task state is `completed`, whose independent verifier returned `passed`, and whose stored result still matches its SHA-256 digest. The aggregate dependency payload passed to one task is capped at 64 KiB.
+- The scheduler supplies only direct dependency results explicitly referenced by `inputBindings`; each referenced task must be `completed`, its independent verifier must have returned `passed`, and its stored result must still match its SHA-256 digest. The aggregate dependency payload passed to one task is capped at 64 KiB.
 - The dispatcher applies bindings to a copy of the declared arguments and then validates the fully resolved arguments against the exact trusted tool input schema. The model cannot select another tool or expand its capability through a binding.
 - A missing, unverified or digest-mismatched dependency result blocks the dependent task; it is never substituted with a guess or replayed.
 
