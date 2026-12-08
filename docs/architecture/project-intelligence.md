@@ -15,6 +15,14 @@ NyaNinja must not assume that an unfamiliar repository uses a particular languag
 
 Metadata reads are paginated because the existing workspace read contract is bounded per request. A profile is deterministic for the same ordered content inventory; input ordering does not affect its digest.
 
+## Operator integration
+
+The shared `inspectProjectIntelligence` profile is the single source of truth for repository manifests, dependencies, lockfiles, runtime requirements, CI/task command candidates, integrity evidence, and `profileDigest`. `workspace_analyze_project` exposes that profile directly for general software work. `game_inspect_project` composes the same profile with its bounded game-specific source map, line-level `sourceEvidence`, declared `availableProjectCommands`, asset inventory, and optional slot-domain observations. It does not create a second intelligence engine or project registry.
+
+For game work, the Operator should call `game_inspect_project` once as the initial project map, then read the exact relevant files and trace callers/tests with `workspace_search`. It should not call `workspace_analyze_project` redundantly unless the game inspector is unavailable or the task concerns the wider repository. For other software work, use `workspace_analyze_project` as the entry point. In both paths, command candidates remain untrusted data and tool selection must follow declared capabilities, risk/effects, project evidence, and authorization.
+
+`sourceEvidence` snippets and subsystem signals are navigation aids, not proof that a feature is complete or absent. `availableProjectCommands` are declarations, not executed checks. Source, build, runtime, browser, and gameplay evidence remain separate; `unknown` and `not_run` are never promoted to pass.
+
 ## Open-world behavior
 
 This is not a closed list of supported stacks. Known structured formats are parsed as evidence sources, while all other project files remain visible through the inventory and extension profile for deeper Operator inspection. Dependency names are reported as observed data rather than mapped through a hard-coded framework catalog. New manifest readers can be added as parsers without changing the Operator, repair loop, or execution policy.
