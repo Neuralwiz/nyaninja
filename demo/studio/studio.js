@@ -168,12 +168,12 @@ function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=nu
  if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return false;}
  try{
   if(newChat){localStorage.removeItem("nyaninja.mission.v1:"+id);localStorage.removeItem("nyaninja.mission.v1:"+id+":confirmed");}
-  localStorage.setItem("nyaninja.project.v1",id);
-  if(localStorage.getItem("nyaninja.project.v1")!==id)throw new Error("PROJECT_SWITCH_NOT_PERSISTED");
   if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));
   if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));
   if(typeof draft==="string"&&draft.trim())sessionStorage.setItem("nyaninja.new-project-draft.v1",JSON.stringify({projectId:id,prompt:draft.trim().slice(0,6000)}));
- }catch{toast("Kunde inte öppna ett separat projekt. Ditt nuvarande projekt är oförändrat.");return false;}
+  localStorage.setItem("nyaninja.project.v1",id);
+  if(localStorage.getItem("nyaninja.project.v1")!==id)throw new Error("PROJECT_SWITCH_NOT_PERSISTED");
+ }catch{try{sessionStorage.removeItem("nyaninja.new-project-draft.v1");}catch{}toast("Kunde inte öppna ett separat projekt. Ditt nuvarande projekt är oförändrat.");return false;}
  location.reload();return true;
 }
 function startNewProject({prompt=null}={}){
