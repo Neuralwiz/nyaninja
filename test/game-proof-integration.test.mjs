@@ -78,6 +78,7 @@ test('playtest status labels are plain Swedish', () => {
   assert.match(playtestStatusLabel({ type: 'gameplay.playtest_started', claimCount: 9 }), /Speltestaren spelar bygget · 9/);
   assert.match(playtestStatusLabel({ type: 'gameplay.playtest_scenario_started', scenario: 'boss', index: 3, count: 8 }), /möter bossen · 3\/8/);
   assert.match(playtestStatusLabel({ type: 'gameplay.playtest_completed', summary: { proven: 5, total: 7 } }), /5 av 7/);
+  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_budget_exhausted' }), /tidsbudgeten tog slut.*ej testade/);
   assert.equal(playtestStatusLabel({ type: 'other' }), null);
 });
 
