@@ -196,3 +196,27 @@ export function validateGodotBrowserEvidence(evidence, { manifest, runtimeOrigin
   }
   return Object.freeze({ status: 'runtime_ready', engine: 'godot', artifactDigest: manifest.artifactDigest, inventoryDigest: manifest.inventoryDigest, runtimeOrigin });
 }
+
+
+/** Executes the Godot readiness probe through the same Browser Run callback used by artifact playtests. */
+export async function runGodotBrowserRuntimeProbe({
+  executeBrowser, artifactUrl, manifest, runtimeOrigin, startupTimeoutMs = 20000
+} = {}) {
+  if (typeof executeBrowser !== 'function') throw new Error('GODOT_BROWSER_EXECUTOR_REQUIRED');
+  let expectedOrigin;
+  try { expectedOrigin = new URL(artifactUrl).origin; } catch { throw new Error('GODOT_BROWSER_URL_INVALID'); }
+  if (runtimeOrigin !== expectedOrigin) throw new Error('GODOT_BROWSER_RUNTIME_ORIGIN_MISMATCH');
+  const response = await executeBrowser(buildGodotBrowserRunCode(artifactUrl, { manifest, startupTimeoutMs }));
+  if (response?.status !== 'completed' || response.result?.type !== 'godot_browser_probe') {
+    throw new Error('GODOT_BROWSER_PROBE_EXECUTION_FAILED');
+  }
+  const validation = validateGodotBrowserEvidence(response.result, { manifest, runtimeOrigin });
+  return Object.freeze({
+    status: validation.status,
+    engine: 'godot',
+    artifactDigest: manifest.artifactDigest,
+    inventoryDigest: manifest.inventoryDigest,
+    evidence: response.result,
+    reasons: validation.reasons ?? []
+  });
+}
