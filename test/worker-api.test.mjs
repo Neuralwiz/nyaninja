@@ -2400,7 +2400,7 @@ test('R2 binary assets are integrity-checked and serialized for isolated executi
   const bytes = new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   const projectId = 'a'.repeat(32);
-  const asset = { assetId: 'hero', path: 'public/assets/hero.png', objectKey: 'projects/test/hero', sha256, size: bytes.byteLength };
+  const asset = { assetId: 'hero', path: 'public/assets/hero.png', objectKey: 'projects/' + projectId + '/assets/' + sha256, sha256, size: bytes.byteLength, contentType: 'image/png', scope: 'game' };
   const coordinator = { async listProjectAssets(input) { assert.equal(input.projectId, projectId); return [asset]; } };
   const bucket = { async get(key) {
     assert.equal(key, asset.objectKey);
@@ -2408,6 +2408,39 @@ test('R2 binary assets are integrity-checked and serialized for isolated executi
   }};
   const result = await loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId);
   assert.deepEqual(result, [{ path: asset.path, sha256, contentBase64: Buffer.from(bytes).toString('base64') }]);
+});
+
+test('R2 binary hydration excludes product assets and rejects unsafe paths, extensions and duplicate identities', async () => {
+  const projectId = 'a'.repeat(32);
+  const bytes = new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]);
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const base = { assetId: 'hero', path: 'public/assets/hero.png', objectKey: 'projects/' + projectId + '/assets/' + sha256,
+    sha256, size: bytes.byteLength, contentType: 'image/png', scope: 'game' };
+  let fetched = 0;
+  const bucket = { async get(key) {
+    fetched++;
+    assert.equal(key, base.objectKey);
+    return { size: bytes.byteLength, customMetadata: { sha256, projectId },
+      async arrayBuffer() { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); } };
+  }};
+  const coordinator = { async listProjectAssets() {
+    return [base, { ...base, assetId: 'web-logo', path: 'public/assets/web-logo.png', scope: 'product' }];
+  }};
+  const result = await loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId);
+  assert.equal(result.length, 1);
+  assert.equal(fetched, 1);
+  for (const invalid of [
+    { ...base, path: 'public/assets/../secret.png' },
+    { ...base, path: 'public/assets/hero.jpg' },
+    { ...base, objectKey: 'projects/other/assets/' + sha256 },
+    { ...base, assetId: 'other', path: 'public/assets/other.png' }
+  ]) {
+    const list = invalid.assetId === 'other'
+      ? [base, invalid]
+      : [invalid];
+    await assert.rejects(() => loadProjectBinaryAssetsForExecution({ listProjectAssets: async () => list }, bucket, projectId),
+      /PROJECT_BINARY_ASSET_(?:METADATA_INVALID|DUPLICATE_IDENTITY)/);
+  }
 });
 
 test('R2 binary asset hydration refuses project payloads above the execution transfer budget', async () => {
