@@ -35,7 +35,7 @@ export function createGameAssetProceduralSpriteTool({projectCoordinator,projectI
       typeof seed!=='string'||seed.length<1||seed.length>80)fail('GAME_ASSET_PROCEDURAL_INPUT_INVALID');
    const existing=await projectCoordinator.getProjectAsset({projectId,assetId});
    if(existing)fail('PROJECT_ASSET_ID_ALREADY_EXISTS');
-   const sheet=await buildSpriteSheet({role,seed,kind,palette,materials});
+   const sheet=await buildSpriteSheet({role,seed,kind,...(role==='boss'?{anatomy:kind}:{}),palette,materials});
    if(sheet.qa?.status==='failed')return {schema:'nyaninja/game-asset-procedural-sprite/v1',status:'rejected',reason:'SPRITE_QA_FAILED',
     qa:sheet.qa,stored:false};
    if(!(sheet.png instanceof Uint8Array)||sheet.png.byteLength<1||sheet.png.byteLength>8*1024*1024||
