@@ -91,7 +91,7 @@ test("Studio components are defined once, never layered with overriding passes",
   assert.ok(Buffer.byteLength(cssSource) < 140 * 1024, "stylesheet stays within the 140 KB budget");
 });
 
-test("Studio navigation is a chats & projects menu: docked on wide screens, a dismissible drawer elsewhere", () => {
+test("Studio navigation is a deliberate overlay drawer at every viewport size", () => {
   assert.match(html, /id="studioHeader"/);
   assert.match(html, /id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail"/);
   assert.match(html, /id="studioRail" aria-label="Chattar och projekt" hidden/);
@@ -102,10 +102,10 @@ test("Studio navigation is a chats & projects menu: docked on wide screens, a di
   assert.match(html, /id="missionLibraryList"/);
   assert.match(html, /id="railProjectList"/);
   assert.match(html, /function setStudioMenu/);
-  assert.match(html, /const railDockQuery=window\.matchMedia\("\(min-width: 1200px\)"\)/);
-  assert.match(html, /\$\("#studio"\)\.classList\.toggle\("rail-docked",open&&docked\)/);
-  assert.match(html, /backdrop\.hidden=!open\|\|docked/);
-  assert.ok(cssDeclarations.some(rule => rule.selector === ".studio.rail-docked" && rule.props.get("--rail-offset") === "var(--rail-width)"), "a docked menu moves the chat over, never covers it");
+  assert.match(html, /menu\.hidden=!open;backdrop\.hidden=!open/);
+  assert.match(html, /\$\("#studio"\)\.classList\.remove\("rail-docked"\)/);
+  assert.match(html, /function railPreferredOpen\(\)\{try\{return localStorage\.getItem\(RAIL_PREF_KEY\)==="open"\}/);
+  assert.ok(cssDeclarations.some(rule => rule.selector === ".studio .studio-rail" && rule.props.get("position") === "absolute"), "the menu is a floating overlay, not a permanent chat column");
   assert.match(html, /id="gameLibraryToggle"/);
   assert.doesNotMatch(html, /id="missionLibraryToggle"|id="missionLibrary"/, "the history panel inside the chat is replaced by the menu");
   assert.doesNotMatch(html, /data-room=/);
@@ -213,7 +213,7 @@ test("Studio turns the stage into a live build board only for game work, from st
 test("Studio Escape handling closes the topmost surface, Studio included", () => {
   assert.match(html, /if\(\$\("#projectPreview"\)\.classList\.contains\("active"\)\)\{closeProjectPreview\(\)/);
   assert.match(html, /if\(!\$\("#gameLibrary"\)\.hidden\)\{setGameLibraryOpen\(false\)/);
-  assert.match(html, /if\(!\$\("#studioRail"\)\.hidden&&!railDocked\(\)\)\{setStudioMenu\(false\)/);
+  assert.match(html, /if\(!\$\("#studioRail"\)\.hidden\)\{setStudioMenu\(false\)/);
   assert.match(html, /if\(studioOpen\(\)\)\{setStudioOpen\(false\);\$\("#studioToggle"\)\.focus\(\)/);
   assert.doesNotMatch(html, /operator\.docked|takeControl|function wake/);
 });
@@ -232,7 +232,7 @@ test("Studio exposes its command input and header status with correct semantics"
 });
 
 test("Studio restores menu focus and accounts for mobile safe-area insets", () => {
-  assert.ok(html.includes('menu.querySelector("button:not([disabled])")?.focus()'));
+  assert.ok(html.includes('menu.querySelector("button:not([disabled]),a:not([hidden])")?.focus()'));
   assert.match(decl(".operator", "padding-bottom", "(max-width: 700px)"), /var\(--studio-safe-bottom\)/);
   assert.equal(decl(".operator", "bottom", "(max-width: 700px)"), "var(--kb)", "the phone chat ends on the keyboard");
   assert.match(decl(".operator", "padding"), /var\(--studio-safe-bottom\)/);
