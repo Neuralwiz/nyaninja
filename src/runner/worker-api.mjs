@@ -102,6 +102,28 @@ function createVerifiedRunnerRuntimeProfile(result) {
 }
 
 
+/** Stable identity for the exact binary inputs copied into the build sandbox. Workspace revisions
+ * do not advance for every R2 object update, so the build cache must bind to these content hashes too. */
+export function projectBinaryAssetInputDigest(assets) {
+  if (!Array.isArray(assets)) throw new Error('PROJECT_BINARY_ASSET_DIGEST_INPUT_INVALID');
+  const rows = [...assets].sort((a, b) => {
+    const left = String(a?.path ?? ''), right = String(b?.path ?? '');
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  const digest = createHash('sha256');
+  for (const asset of rows) {
+    if (typeof asset?.path !== 'string' || !asset.path ||
+        typeof asset?.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(asset.sha256)) {
+      throw new Error('PROJECT_BINARY_ASSET_DIGEST_INPUT_INVALID');
+    }
+    digest.update(asset.path, 'utf8');
+    digest.update('\0');
+    digest.update(asset.sha256, 'utf8');
+    digest.update('\n');
+  }
+  return digest.digest('hex');
+}
+
 export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId, { workspaceFiles = null } = {}) {
   if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
   if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||
@@ -2838,7 +2860,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, { workspaceFiles: snapshot.files });
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
-        emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
+        const binaryAssetDigest = projectBinaryAssetInputDigest(binaryAssets);
+        emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, digest: binaryAssetDigest, purpose: 'project_build' });
         let runtimeProfile = null;
         let runtimeProbeFailure = null;
         if (snapshot.files.some(file => file.path === 'package.json')) {
@@ -2860,8 +2883,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         } else {
           emit({ type: 'build.runtime_probe_skipped', revision: snapshot.revision, reason: 'NO_PACKAGE_MANIFEST' });
         }
+        // R2 asset writes are versioned independently from the text workspace revision.
+        // Include their exact path+content hashes or a second build can reuse stale art.
         const buildKey = String(snapshot.revision) + ':' + String(includeTests) + ':' +
-          (runtimeProfile?.digest ?? (runtimeProbeFailure ? 'runtime-failed:' + runtimeProbeFailure : 'standalone'));
+          (runtimeProfile?.digest ?? (runtimeProbeFailure ? 'runtime-failed:' + runtimeProbeFailure : 'standalone')) + ':' +
+          binaryAssetDigest;
         const priorBuild = projectBuildResults.get(buildKey);
         if (priorBuild) {
           emit({ type: 'build.project_build_reused', revision: snapshot.revision, status: priorBuild.status,
