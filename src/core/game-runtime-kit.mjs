@@ -243,7 +243,13 @@ export function installNyaKit(root) {
       throw new Error('NYAKIT_SPRITE_PIVOT_INVALID');
     }
     const kind = opts.kind || 'sprite';
-    const qa = { id, url: String(url).slice(0, 160), kind, sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
+    const evidence = opts.assetEvidence;
+    if (evidence !== undefined && (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
+        typeof evidence.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(evidence.assetId) ||
+        typeof evidence.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.sha256))) {
+      throw new Error('NYAKIT_ASSET_EVIDENCE_INVALID');
+    }
+    const qa = { id, url: String(url).slice(0, 160), kind, ...(evidence ? { assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: String(evidence.sequenceId).slice(0, 64) } : {}), ...(Number.isSafeInteger(evidence.frameIndex) ? { frameIndex: evidence.frameIndex } : {}) } } : {}), sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
     let canvas = work, anchorX = w / 2, anchorY = h;
     if (kind === 'tile' || kind === 'background' || opts.key === false) {
       if (kind === 'tile') {
@@ -300,7 +306,10 @@ export function installNyaKit(root) {
       if (descriptor && descriptor.loop !== undefined && typeof descriptor.loop !== 'boolean') throw new Error('NYAKIT_ANIMATION_LOOP_INVALID:' + state);
       out.states[state] = [];
       for (let i = 0; i < list.length; i++) {
-        out.states[state].push(await loadSprite(id + ':' + state + ':' + i, list[i], { ...opts, height: out.height, ...(descriptor?.pivot ? { pivot: descriptor.pivot } : {}) }));
+        const frameEvidence = descriptor?.frames?.[i];
+        out.states[state].push(await loadSprite(id + ':' + state + ':' + i, list[i], { ...opts, height: out.height,
+          ...(descriptor?.pivot ? { pivot: descriptor.pivot } : {}),
+          ...(frameEvidence?.assetId && frameEvidence?.sha256 ? { assetEvidence: { assetId: frameEvidence.assetId, sha256: frameEvidence.sha256, sequenceId: descriptor.name || state, frameIndex: i } } : {}) }));
       }
       out.fpsByState[state] = descriptor?.fps ?? out.fps;
       out.loopByState[state] = descriptor?.loop ?? true;
@@ -583,7 +592,8 @@ export function installNyaKit(root) {
       animationFrames[type] = {};
       for (const [state, row] of Object.entries(states)) animationFrames[type][state] = {
         frameCount: row.frameCount, framesDrawn: row.frames.size, frameIndices: [...row.frames].sort((a, b) => a - b),
-        draws: row.draws, lastFrame: row.lastFrame, loop: row.loop, animated: row.frames.size > 1
+        draws: row.draws, lastFrame: row.lastFrame, loop: row.loop, animated: row.frames.size > 1,
+        assets: (sprites[type]?.states?.[state] || []).map((sprite, frameIndex) => ({ frameIndex, ...(sprite?.qa?.assetEvidence || {}) })).filter(asset => asset.assetId && asset.sha256)
       };
     }
     return { kit: 'nyakit/1', entityModes: modes, animStates: anim, animationFrames, particles: telemetry.particles, lightPasses: telemetry.lightPasses, fogPasses: telemetry.fogPasses,
