@@ -72,6 +72,43 @@ test('asset audit verifies source reference, packaged artifact and successful Br
   });
 });
 
+test('asset audit requires exact rendered hash provenance for bound animation frames', () => {
+  const animationAssets = [
+    { ...assets[0], binding: { gameObjectId:'hero', animationState:'walk', sequenceId:'hero-walk', frameIndex:0 } },
+    { ...assets[0], assetId:'hero-walk-1', path:'public/assets/hero-walk-1.png',
+      binding: { gameObjectId:'hero', animationState:'walk', sequenceId:'hero-walk', frameIndex:1 }, sha256:'b'.repeat(64) }
+  ];
+  const animationWorkspace = [{ path:'src/game.js', content:
+    "const hero = {}; hero.src='/assets/hero-main.png'; next.src='/assets/hero-walk-1.png';" }];
+  const animationBuild = [{ path:'dist/assets/hero-main.png' }, { path:'dist/assets/hero-walk-1.png' }];
+  const baseEvidence = {
+    status:'inspected',
+    assetResources:['https://preview.example/assets/hero-main.png','https://preview.example/assets/hero-walk-1.png'],
+    animationEvidenceStatus:'inspected',
+    animationAssets:[
+      { assetId:'hero-main', sha256:'a'.repeat(64), sequenceId:'hero-walk', frameIndex:0, animationState:'walk' },
+      { assetId:'hero-walk-1', sha256:'b'.repeat(64), sequenceId:'hero-walk', frameIndex:1, animationState:'walk' }
+    ]
+  };
+  const verified = auditProjectAssetUsage({ assets:animationAssets, workspaceFiles:animationWorkspace,
+    artifactFiles:animationBuild, browserEvidence:baseEvidence });
+  assert.equal(verified.status,'verified');
+  assert.equal(verified.items.every(item => item.animationUse === 'rendered'),true);
+
+  const missingFrame = auditProjectAssetUsage({ assets:animationAssets, workspaceFiles:animationWorkspace,
+    artifactFiles:animationBuild, browserEvidence:{ ...baseEvidence, animationAssets:baseEvidence.animationAssets.slice(0,1) } });
+  assert.equal(missingFrame.status,'inconclusive');
+  assert.equal(missingFrame.items[1].status,'animation_not_observed');
+  assert.equal(missingFrame.items[1].animationUse,'not_observed');
+
+  const wrongHash = auditProjectAssetUsage({ assets:animationAssets, workspaceFiles:animationWorkspace,
+    artifactFiles:animationBuild, browserEvidence:{ ...baseEvidence, animationAssets:baseEvidence.animationAssets.map(row =>
+      row.assetId === 'hero-walk-1' ? { ...row, sha256:'c'.repeat(64) } : row) } });
+  assert.equal(wrongHash.status,'failed');
+  assert.equal(wrongHash.items[1].status,'animation_provenance_mismatch');
+  assert.equal(wrongHash.items[1].animationUse,'provenance_mismatch');
+});
+
 test('asset audit recognizes fingerprinted build outputs by exact content hash', () => {
   const result = auditProjectAssetUsage({
     assets, workspaceFiles,
