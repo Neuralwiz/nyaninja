@@ -61,7 +61,7 @@ function decl(selector, property, media = null) {
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 2, 'application script plus the credits widget');
+  assert.equal(scripts.length, 3, 'application, credits and Creative Studio scripts');
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
   assert.match(markup, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[1])).length, 0);

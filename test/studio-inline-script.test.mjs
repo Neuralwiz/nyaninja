@@ -10,7 +10,7 @@ const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
 test('Studio external application script is deferred and parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 2, 'Studio loads its application script and the credits widget');
+  assert.equal(scripts.length, 3, 'Studio loads its application, credits and Creative Studio scripts');
   assert.match(html, /<script src="\.\/studio\.js" defer><\/script>/);
   assert.match(html, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[0])).length, 0);
