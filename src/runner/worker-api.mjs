@@ -143,8 +143,8 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
   // When a source snapshot is available, hydrate only exact asset paths it actually references;
   // stale and unused art must not consume the build transfer budget or shadow current assets.
   const referencedPaths = Array.isArray(workspaceFiles) ? referencedProjectAssetPaths(workspaceFiles) : null;
-  const assets = listed.filter(asset => asset?.scope !== 'product' &&
-    (!referencedPaths || referencedPaths.has(asset?.path)));
+  const gameAssets = listed.filter(asset => asset?.scope !== 'product');
+  const assets = gameAssets.filter(asset => !referencedPaths || referencedPaths.has(asset?.path));
   if (assets.length > MAX_PROJECT_BINARY_ASSET_IMPORT_FILES) {
     throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
   }
@@ -154,7 +154,14 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
     'audio/wav': ['wav'], 'video/mp4': ['mp4'], 'font/woff2': ['woff2']
   });
   const output = [];
-  const inventory = [];
+  // The cache also binds to unreferenced game-asset metadata because the final asset audit
+  // reports those rows too. Product/web art is intentionally outside this game-build identity.
+  const inventory = gameAssets.map(asset => ({
+    assetId: asset?.assetId ?? null, kind: asset?.kind ?? null, role: asset?.role ?? null,
+    path: asset?.path ?? null, binding: asset?.binding ?? null, contentType: asset?.contentType ?? null,
+    sha256: asset?.sha256 ?? null, size: Number.isSafeInteger(asset?.size) ? asset.size : null,
+    scope: asset?.scope ?? 'game', version: Number.isSafeInteger(asset?.version) ? asset.version : null
+  }));
   const paths = new Set();
   const ids = new Set();
   let totalBytes = 0;
@@ -193,12 +200,6 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
       throw new Error('PROJECT_BINARY_ASSET_HASH_MISMATCH');
     }
     output.push({ path: asset.path, sha256: asset.sha256, contentBase64: Buffer.from(bytes).toString('base64') });
-    inventory.push({
-      assetId: asset.assetId, kind: asset.kind ?? null, role: asset.role ?? null,
-      path: asset.path, binding: asset.binding ?? null, contentType: asset.contentType,
-      sha256: asset.sha256, size: asset.size, scope: asset.scope ?? 'game',
-      version: Number.isSafeInteger(asset.version) ? asset.version : null
-    });
   }
   inventory.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   Object.defineProperty(output, 'inventoryDigest', {
