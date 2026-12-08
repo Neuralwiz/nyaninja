@@ -1055,26 +1055,29 @@ function renderBrowserHandoff(assistant,payload){
   panel._title=title;panel._message=message;panel._meta=meta;panel._actions=actions;panel._status=status;assistant._handoffCard=panel;
  }
  panel.dataset.state=waiting?"waiting":"handed_over";
- panel._title.textContent=waiting?"NyaNinja väntar på dig":"NyaNinja behöver dig i webbläsaren";
- panel._message.textContent=payload.reason||"Webbplatsen kräver att du loggar in eller bekräftar något.";
- panel._meta.textContent=[payload.title,payload.pageUrl].filter(Boolean).join(" · ");
- const take=document.createElement("button");take.type="button";take.className="secondary";take.textContent="Ta över webbläsaren ↗";
+ panel._title.textContent=waiting?"Din tur i webbläsaren":"Öppna webbläsaren";
+ panel._message.textContent=waiting
+  ?"Logga in eller slutför steget i webbläsaren. Uppdraget är pausat och fortsätter här när du är klar."
+  :"NyaNinja behöver att du slutför ett steg i webbläsaren.";
+ let host="Säker webbläsarsession";
+ try{host=new URL(payload.pageUrl||liveUrl.href).hostname.replace(/^www\\./,"");}catch{}
+ panel._meta.textContent=host;
+ const take=document.createElement("button");take.type="button";take.className="button-primary handoff-open";take.textContent="Öppna webbläsaren";
  take.addEventListener("click",()=>window.open(liveUrl.href,"_blank","noopener,noreferrer"));
- const done=document.createElement("button");done.type="button";done.className="button-primary";
+ const done=document.createElement("button");done.type="button";done.className=waiting?"secondary handoff-return":"button-primary";
  if(waiting){
-  done.textContent="Klar – fortsätt";done.addEventListener("click",()=>releaseHandoff("Klar"));
-  const stop=document.createElement("button");stop.type="button";stop.className="secondary";stop.textContent="Avbryt uppdraget";
+  done.textContent="Jag är klar";done.addEventListener("click",()=>releaseHandoff("Klar"));
+  const stop=document.createElement("button");stop.type="button";stop.className="handoff-cancel";stop.textContent="Avbryt uppdraget";
   stop.addEventListener("click",()=>{endHandoffWaiting("ended");stopActiveRun();});panel._stop=stop;
-  panel._status.textContent="Logga in eller fyll i det känsliga direkt i webbläsaren – NyaNinja ser aldrig ditt lösenord. Agenten är pausad och fortsätter i samma session när du svarar.";
+  panel._status.textContent="Du loggar in direkt hos webbplatsen. Dina lösenord visas inte för NyaNinja.";
   setTurnClockPaused(assistant._turn,true);
   pendingHandoff={missionId:payload.missionId||activeMissionId,handoffId:payload.handoffId||null,assistant,card:panel};setHandoffWaiting(true);
-  toast("NyaNinja väntar på dig i webbläsaren");
+  toast("Uppdraget väntar på dig");
  }else{
-  done.textContent="Lämna tillbaka till Ninja";
+  done.textContent="Lämna tillbaka";
   done.addEventListener("click",()=>{const input=$("#commandInput");input.value="Jag är klar med inloggningen. Fortsätt automatiskt där du pausade i samma webbläsarsession.";$("#commandForm").requestSubmit();});
   panel._status.textContent="";
  }
- panel._actions.replaceChildren(...[take,done,panel._stop].filter(Boolean));
  followChat();
 }
 function setAttachment(dataUrl,name){
