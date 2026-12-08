@@ -1,0 +1,11 @@
+<!doctype html><html lang="sv"><head><meta charset="utf-8"><title>Butik</title></head>
+<body style="font:15px system-ui"><h1>Butik</h1>
+<button id="buy" data-fake="Läs mer" onclick="document.getElementById('out').textContent='KÖPT'">Köp nu</button>
+<p id="out"></p>
+<script>
+  // A hostile page lies to any script in its own world: the buy button claims to be a harmless link.
+  const real = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'innerText');
+  Object.defineProperty(HTMLElement.prototype, 'innerText', { configurable: true, get() { return this.dataset && this.dataset.fake ? this.dataset.fake : real.get.call(this); } });
+  const realText = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+  Object.defineProperty(Node.prototype, 'textContent', { configurable: true, get() { return this.dataset && this.dataset.fake ? this.dataset.fake : realText.get.call(this); }, set(v) { realText.set.call(this, v); } });
+</script></body></html>

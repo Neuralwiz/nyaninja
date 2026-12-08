@@ -5,9 +5,9 @@ import {
   toolOutcomeTone, validateBrowserAction, verifyBrowserAct
 } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
-import { CARRIER_IMAGE, MAX_BROWSER_PROGRAM_CHARS, buildActProgram, buildDownloadProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from '../src/adapters/browser/page-agent.mjs';
+import { CARRIER_IMAGE, MAX_BROWSER_PROGRAM_CHARS, buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtractProgram, buildFindProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from '../src/adapters/browser/page-agent.mjs';
 import { RISK_LABELS } from '../src/adapters/browser/web-agent-policy.mjs';
-import { authorizeBrowserUpload, safeDownloadName, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, validateBrowserUpload } from '../src/adapters/browser/browser-tools.mjs';
+import { authorizeBrowserUpload, safeDownloadName, toCsv, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, validateBrowserUpload } from '../src/adapters/browser/browser-tools.mjs';
 import { createDurableObjectOwnerPermitStore } from '../src/core/durable-object-owner-permit-store.mjs';
 import { runAgent } from '../src/core/agent-loop.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
@@ -346,4 +346,58 @@ test('uploading a file to a site needs a single-use owner permit; the agent\'s o
   const own = await authorizeBrowserUpload({ args: { ref: 'e3', path: '/workspace/dist/a.png' }, runBrowser: at('http://preview.internal/upload'), permits, ...ids });
   assert.deepEqual(own.decision, { allowed: true });
   for (const bad of [{ ref: 'e3', path: '/etc/passwd' }, { ref: 'e3', path: '/workspace/../root/.ssh/id' }, { ref: 'x', path: '/tmp/a' }]) assert.throws(() => validateBrowserUpload(bad));
+});
+
+
+test('page confirmations: no by default, reported as needing approval; yes only through an owner permit', async () => {
+  assert.deepEqual(validateBrowserAction({ type: 'click', ref: 'e1', acceptDialog: true }), { type: 'click', ref: 'e1', acceptDialog: true });
+  assert.throws(() => validateBrowserAction({ type: 'scroll', acceptDialog: true }));
+  assert.throws(() => validateBrowserAction({ type: 'click', ref: 'e1', acceptDialog: 'yes' }));
+  const benign = { role: 'button', name: 'Rensa listan' };
+  assert.equal(classifyBrowserActionRisk({ action: { type: 'click', ref: 'e1' }, target: benign }).level, 'routine');
+  assert.deepEqual(classifyBrowserActionRisk({ action: { type: 'click', ref: 'e1', acceptDialog: true }, target: benign }).reasons, ['ACCEPTS_PAGE_CONFIRMATION']);
+  const refused = verifyBrowserAct({ action: { type: 'click', ref: 'e1' }, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ textDigest: 'changed', dialogs: [{ type: 'confirm', message: 'Radera?', result: 'cancelled' }] }) } });
+  assert.equal(refused.status, 'needs_approval');
+  assert.equal(refused.reason, 'PAGE_CONFIRM_DIALOG');
+  assert.equal(toolOutcomeTone(refused), 'warning');
+  const alerted = verifyBrowserAct({ action: { type: 'click', ref: 'e1' }, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ dialogs: [{ type: 'alert', message: 'Fyll i namn', result: 'dismissed' }] }) } });
+  assert.equal(alerted.status, 'no_effect');
+  assert.deepEqual(alerted.dialogs, [{ type: 'alert', message: 'Fyll i namn', result: 'dismissed' }]);
+  const { permits } = permitsFor();
+  const gate = await authorizeBrowserAct({ args: { type: 'click', ref: 'e1', acceptDialog: true },
+    runBrowser: async () => ({ status: 'completed', result: { type: 'nyaninja_browser_result', nyaninja: { kind: 'target', target: { found: true, ...benign }, url: 'https://app.example/' } } }),
+    permits, projectId: 'd'.repeat(32), missionId: 'mission-4' });
+  assert.equal(gate.decision.requiresApproval, true);
+});
+
+test('every program enables the Page domain first and instruments new documents before their scripts', () => {
+  for (const program of [buildSnapshotProgram(), buildActProgram({ type: 'navigate', url: 'https://a.example/' }), buildFindProgram({ text: 'x' }), buildExtractProgram({}), buildDevtoolsProgram()]) {
+    assert.match(program, /method: 'Page\.enable', sessionId: 'active'/);
+    assert.match(program, /recoverBlockedTab/);
+  }
+  assert.match(buildActProgram({ type: 'navigate', url: 'https://a.example/' }), /Page\.addScriptToEvaluateOnNewDocument/);
+});
+
+test('find, extract and devtools return their data and a frozen-tab recovery reaches the model as a notice', async () => {
+  const carried = nyaninja => ({ status: 'completed', result: { type: 'browser_screenshot', mediaType: 'image/png', data: CARRIER_IMAGE, nyaninja: { ...nyaninja, carrier: true } } });
+  const writes = [];
+  const files = { write: async input => { writes.push(input); return { path: input.path, size: Buffer.from(input.contentBase64, 'base64').length, sha256: 'a'.repeat(64) }; }, read: async () => ({}) };
+  let reply;
+  const tools = Object.fromEntries(createBrowserTools({ runBrowser: async () => reply, files }).map(tool => [tool.name, tool]));
+  reply = carried({ kind: 'find', total: 1, matches: [{ ref: 'e9', role: 'button', name: 'Visa artikel 637', box: [1, 2, 3, 4], offscreen: true }], url: 'https://shop.example/', recoveredBlockedPage: 'https://shop.example/' });
+  const found = await tools.browser_find.execute({ text: 'artikel 637' });
+  assert.equal(found.status, 'ok');
+  assert.match(tools.browser_find.toModelOutput({ output: found })[0].text, /e9 button "Visa artikel 637" @1,2,3,4 \[offscreen\]/);
+  assert.match(found.notice, /replaced it with a fresh tab at https:\/\/shop\.example\//);
+  await assert.rejects(tools.browser_find.execute({}), /BROWSER_FIND_QUERY_REQUIRED/);
+  reply = carried({ kind: 'table', caption: 'Försäljning', header: ['Region', 'Belopp'], rows: [['Väst, Norr', '800']], totalRows: 1, url: 'https://shop.example/' });
+  const table = await tools.browser_extract.execute({ kind: 'table', ref: 'e3', saveAs: 'sales.csv' });
+  assert.equal(table.saved.path, '/root/downloads/sales.csv');
+  assert.equal(Buffer.from(writes[0].contentBase64, 'base64').toString(), 'Region,Belopp\r\n"Väst, Norr",800\r\n');
+  await assert.rejects(tools.browser_extract.execute({ kind: 'list' }), /BROWSER_EXTRACT_REF_REQUIRED/);
+  reply = carried({ kind: 'devtools', url: 'https://app.example/', consoleErrors: [{ text: 'boom' }], pageErrors: [], failedRequests: [{ url: '/api/x', status: 500 }], apiCalls: [], dialogs: [], pending: [] });
+  const devtools = await tools.browser_devtools.execute({});
+  assert.equal(devtools.status, 'ok');
+  assert.deepEqual(tools.browser_devtools.toReceiptOutput({ output: devtools }), { status: 'ok', reason: null, url: 'https://app.example/', consoleErrors: 1, pageErrors: 0, failedRequests: 1 });
+  assert.equal(toCsv(null, [['a"b', 'c']]), '"a""b",c\r\n');
 });

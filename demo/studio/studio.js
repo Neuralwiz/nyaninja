@@ -464,7 +464,7 @@ function closeTurnSteps(turn,match,state,limit=Infinity){
 const TURN_TOOL_TEXT={
  search_web:s=>s?"Söker: "+s:"Söker på webben",x_search:s=>s?"Söker på X: "+s:"Söker på X",
  web_read:s=>s?"Läser "+s:"Läser en webbsida",browser_read:s=>s?"Läser "+s:"Läser sidan i webbläsaren",
- browser_snapshot:s=>s?"Tittar på "+s:"Tittar på webbsidan",browser_act:s=>s?"Gör ett steg på "+s:"Gör ett steg på sidan",browser_act_sequence:s=>s?"Gör flera steg på "+s:"Gör flera steg på sidan",browser_tabs:()=>"Byter flik i webbläsaren",browser_download:()=>"Laddar ned en fil",browser_upload:()=>"Laddar upp en fil",terminal_job:()=>"Hanterar en bakgrundsprocess",
+ browser_snapshot:s=>s?"Tittar på "+s:"Tittar på webbsidan",browser_act:s=>s?"Gör ett steg på "+s:"Gör ett steg på sidan",browser_act_sequence:s=>s?"Gör flera steg på "+s:"Gör flera steg på sidan",browser_tabs:()=>"Byter flik i webbläsaren",browser_download:()=>"Laddar ned en fil",browser_find:s=>s?"Söker efter "+s:"Söker på sidan",browser_extract:()=>"Hämtar data från sidan",browser_devtools:()=>"Läser sidans fel och anrop",browser_upload:()=>"Laddar upp en fil",terminal_job:()=>"Hanterar en bakgrundsprocess",
  browser_handoff:()=>"Lämnar över webbläsaren till dig",
  workspace_list_files:()=>"Går igenom projektets filer",workspace_read_file:s=>s?"Läser "+s:"Läser en projektfil",
  workspace_search:s=>s?"Söker i projektet: "+s:"Söker i projektet",workspace_analyze_project:()=>"Analyserar projektet",

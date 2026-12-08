@@ -25,6 +25,7 @@ export const BROWSER_ACT_INPUT_SCHEMA = Object.freeze({
     direction: { type: 'string', enum: ['up', 'down'] },
     amount: { type: 'integer', minimum: 50, maximum: 5000 },
     clear: { type: 'boolean' },
+    acceptDialog: { type: 'boolean' },
     timeoutMs: { type: 'integer', minimum: 250, maximum: 10000 },
     expect: {
       type: 'object',
@@ -101,6 +102,11 @@ export function validateBrowserAction(input = {}) {
       action.amount = input.amount;
     }
   }
+  if (input.acceptDialog !== undefined) {
+    // Saying yes to the page's own "are you sure?" is only possible on an activating action, and always needs the owner.
+    if (typeof input.acceptDialog !== 'boolean' || !['click', 'press'].includes(type)) fail('BROWSER_ACTION_ACCEPT_DIALOG_INVALID');
+    if (input.acceptDialog) action.acceptDialog = true;
+  }
   if (type === 'wait') action.timeoutMs = Number.isSafeInteger(input.timeoutMs) ? Math.min(10_000, Math.max(250, input.timeoutMs)) : 3000;
   if (input.expect && typeof input.expect === 'object') {
     const expect = {};
@@ -130,6 +136,7 @@ export function classifyBrowserActionRisk({ action, target = null, pageUrl = '',
   if (action?.type === 'type' && target?.sensitive) {
     return { level: 'blocked', reasons: ['SENSITIVE_FIELD_REQUIRES_HANDOFF'], summary: 'Skriva i ett känsligt fält på ' + host };
   }
+  if (action?.acceptDialog) reasons.push('ACCEPTS_PAGE_CONFIRMATION');
   const activates = action?.type === 'click' || action?.type === 'drag' || (action?.type === 'press' && ['Enter', 'Space'].includes(action.key));
   if (activates && target) {
     // A point inside a frame whose content could not be read: what the click would do is unknown, so it is not routine.
@@ -193,12 +200,16 @@ export function verifyBrowserAct({ action, evidence } = {}) {
     const focusMoved = changes.focus && (!action.ref || after.activeRef !== action.ref);
     status = any || focusMoved ? 'ok' : 'no_effect';
   }
+  // The page asked "are you sure?" and got no: the step did not happen and needs the owner's yes (acceptDialog).
+  const dialogs = Array.isArray(after.dialogs) ? after.dialogs : [];
+  const refused = dialogs.find(item => item?.type === 'confirm' && item.result === 'cancelled');
+  if (refused) return { status: 'needs_approval', reason: 'PAGE_CONFIRM_DIALOG', dialogs, changes };
   if (status === 'no_effect') reason = 'NO_OBSERVABLE_CHANGE';
   if (status === 'ok' && action.expect) {
     if (action.expect.urlIncludes && !String(after.url ?? '').includes(action.expect.urlIncludes)) { status = 'unexpected'; reason = 'EXPECTED_URL_NOT_REACHED'; }
     else if (action.expect.textIncludes && after.containsText !== true) { status = 'unexpected'; reason = 'EXPECTED_TEXT_NOT_FOUND'; }
   }
-  return { status, reason, changes };
+  return { status, reason, changes, ...(dialogs.length ? { dialogs } : {}) };
 }
 
 const ERROR_STATUSES = new Set(['error', 'failed', 'stale_ref', 'blocked']);

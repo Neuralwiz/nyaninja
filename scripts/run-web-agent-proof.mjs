@@ -38,6 +38,8 @@ const serve = (rewrite) => new Promise(resolve => {
   const server = http.createServer((request, response) => {
     const name = decodeURIComponent(new URL(request.url, 'http://x').pathname).replace(/^\/+/, '') || 'index.html';
     if (request.method === 'POST') { response.writeHead(200, { 'content-type': 'text/html' }); response.end('<h1>Skickat</h1>'); return; }
+    if (name === 'api/slow') { setTimeout(() => { response.writeHead(200, { 'content-type': 'application/json' }); response.end('{"rows":42}'); }, 1200); return; }
+    if (name === 'api/missing') { response.writeHead(404, { 'content-type': 'application/json' }); response.end('{"error":"missing"}'); return; }
     const file = path.join(fixtures, path.basename(name));
     if (!fs.existsSync(file)) { response.writeHead(404); response.end('missing'); return; }
     const type = { '.csv': 'text/csv; charset=utf-8', '.json': 'application/json' }[path.extname(file)] ?? 'text/html; charset=utf-8';
@@ -75,9 +77,11 @@ socket.onmessage = event => {
     if (message.error) reject(new Error(message.error.message)); else resolve(message.result);
   }
 };
-const send = (method, params = {}, sessionId) => new Promise((resolve, reject) => {
+// Browser Run honours timeoutMs per command (default 30 s); so does the shim, or a blocked page would hang the proof.
+const send = (method, params = {}, sessionId, timeoutMs = 30000) => new Promise((resolve, reject) => {
   const id = ++nextId;
-  pending.set(id, { resolve, reject });
+  const timer = setTimeout(() => { if (pending.delete(id)) reject(new Error(method + ' timed out after ' + timeoutMs + ' ms')); }, timeoutMs);
+  pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
   socket.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
 });
 
@@ -96,9 +100,9 @@ const pages = async () => (await send('Target.getTargets')).targetInfos.filter(i
   shimState.active = first.targetId;
 }
 const browser = {
-  cdp: async ({ method, params = {}, sessionId }) => {
+  cdp: async ({ method, params = {}, sessionId, timeoutMs }) => {
     const resolved = sessionId === 'active' ? await attach(shimState.active) : sessionId;
-    const result = await send(method, params, resolved);
+    const result = await send(method, params, resolved, timeoutMs);
     if (method === 'Target.createTarget' && result?.targetId) shimState.active = result.targetId;
     if (method === 'Target.attachToTarget' && params.targetId) { shimState.active = params.targetId; shimState.workedIn.add(params.targetId); }
     return result;
@@ -147,6 +151,10 @@ const runBrowser = async code => {
     return { status: 'completed', result: transformBrowserResult ? transformBrowserResult(result) : result, ...(notice ? { notice } : {}) };
   } catch (error) {
     return { status: 'error', error: String(error?.message ?? error) };
+  } finally {
+    // Like Browser Run, every run has its own CDP sessions: domains it enabled and scripts it added end with it.
+    for (const sessionId of shimState.attached.values()) { try { await send('Target.detachFromTarget', { sessionId }, undefined, 5000); } catch {} }
+    shimState.attached.clear();
   }
 };
 
@@ -286,6 +294,77 @@ try {
   check('uploading to a site needs owner approval', Boolean(uploadGate?.approvalRequest), uploadGate && JSON.stringify(uploadGate.decision));
   const uploaded = attach ? await tools.browser_upload.execute({ ref: attach.ref, path: '/root/downloads/data.csv' }) : null;
   check('the file reaches the page through the file input', uploaded?.status === 'ok' && (await snapshot('tmp')).snapshot.text.includes('Bifogad: data.csv (502 rader)'), uploaded && uploaded.status + ' ' + uploaded.reason);
+
+  // Slow app data: the action waits until the request finished and the page settled
+  snap = (await snapshot('tmp')).snapshot;
+  const load = node(snap, item => item.name === 'Ladda data');
+  const loaded = load ? await act({ type: 'click', ref: load.ref }) : null;
+  const afterLoad = (await tools.browser_snapshot.execute({ maxNodes: 50, marks: false })).snapshot.text;
+  check('a click that loads data over 1.2 s is verified once the data is there', loaded?.status === 'ok' && afterLoad.includes('Data: 42 rader'), loaded && loaded.status + ' / ' + (afterLoad.includes('Data: 42') ? 'data shown' : 'data missing'));
+
+  // Dialogs: confirm is answered no unless the owner approved; alerts are reported; nothing blocks
+  const clear = node(snap, item => item.name === 'Rensa listan');
+  const refused = clear ? await act({ type: 'click', ref: clear.ref }) : null;
+  check('a page confirm is answered no and reported as needing approval', refused?.status === 'needs_approval' && refused.reason === 'PAGE_CONFIRM_DIALOG' && refused.dialogs?.[0]?.message === 'Vill du verkligen rensa listan?', refused && refused.status + ' ' + JSON.stringify(refused.dialogs));
+  const confirmGate = clear ? await gate({ type: 'click', ref: clear.ref, acceptDialog: true }) : null;
+  check('accepting a page confirmation needs an owner permit', confirmGate?.approvalRequest?.reasons?.includes('ACCEPTS_PAGE_CONFIRMATION'), confirmGate && JSON.stringify(confirmGate.approvalRequest?.reasons));
+  const accepted = clear ? await act({ type: 'click', ref: clear.ref, acceptDialog: true }) : null;
+  check('with the owner\'s yes the confirmation is accepted', accepted?.status === 'ok' && (await snapshot('tmp')).snapshot.text.includes('Listan rensad'), accepted && accepted.status);
+  const save = node(snap, item => item.name === 'Spara utkast');
+  const alerted = save ? await act({ type: 'click', ref: save.ref }) : null;
+  check('an alert never blocks and its message is reported', alerted?.dialogs?.[0]?.type === 'alert' && alerted.dialogs[0].message === 'Fyll i en titel först', alerted && JSON.stringify(alerted.dialogs));
+
+  // Structured data
+  const tables = await tools.browser_extract.execute({ kind: 'table' });
+  const salesInfo = tables.tables?.find(table => table.caption === 'Försäljning');
+  const gridInfo = tables.tables?.find(table => table.kind === 'grid');
+  check('every table and grid on the page is listed with a ref', Boolean(salesInfo?.ref && gridInfo?.ref) && salesInfo.rows === 3, JSON.stringify(tables.tables?.map(table => [table.ref, table.kind, table.caption, table.rows])));
+  const sales = salesInfo ? await tools.browser_extract.execute({ kind: 'table', ref: salesInfo.ref, saveAs: 'sales.csv' }) : null;
+  const csvText = sales?.saved ? fs.readFileSync(path.join(filesRoot, sales.saved.path)).toString() : '';
+  check('a table is extracted with its header and saved as real CSV', JSON.stringify(sales?.header) === '["Region","Belopp"]' && csvText === 'Region,Belopp\r\nSyd,1200\r\n"Väst, Norr",800\r\nÖst,950\r\n', JSON.stringify(csvText));
+  const grid = gridInfo ? await tools.browser_extract.execute({ kind: 'table', ref: gridInfo.ref }) : null;
+  check('an ARIA grid is extracted like a table', JSON.stringify(grid?.header) === '["Vara","Antal"]' && JSON.stringify(grid?.rows) === '[["Svärd","4"],["Sköld","7"]]', JSON.stringify(grid && [grid.header, grid.rows]));
+  const found = await tools.browser_find.execute({ text: 'Leverera' });
+  const steps2 = found.matches?.[0] ? await tools.browser_extract.execute({ kind: 'list', ref: found.matches[0].ref }) : null;
+  check('a list is extracted from any element inside it', JSON.stringify(steps2?.items) === '["Bygg","Testa","Leverera"]', JSON.stringify(steps2?.items ?? steps2?.reason));
+  const links = await tools.browser_extract.execute({ kind: 'links' });
+  check('links are extracted as absolute URLs', links.links?.some(link => link.href === mainOrigin + '/data.csv'));
+
+  // A long page: find what is far below the screen and act on it
+  await act({ type: 'navigate', url: mainOrigin + '/long.html' });
+  const far = await tools.browser_find.execute({ text: 'Visa artikel 637' });
+  check('find locates an offscreen element on a long page', far.matches?.[0]?.offscreen === true && far.matches[0].role === 'button', JSON.stringify(far.matches?.[0]));
+  const shown = far.matches?.[0] ? await act({ type: 'click', ref: far.matches[0].ref }) : null;
+  check('acting on a found offscreen element scrolls to it and works', shown?.status === 'ok' && (await snapshot('tmp')).snapshot.text.includes('Visar artikel 637'), shown?.status);
+
+  // Dialog at page load: instrumented navigation catches it; an uninstrumented one is dismissed, never accepted
+  const welcome = await act({ type: 'navigate', url: mainOrigin + '/alert.html' });
+  const welcomeTools = await tools.browser_devtools.execute({});
+  check('a load-time alert on a page opened by the agent does not block and is recorded', welcome.status === 'ok' && welcomeTools.dialogs?.some(item => item.message === 'Välkommen till sidan'), JSON.stringify(welcomeTools.dialogs));
+  // Someone else's navigation (no NyaNinja run watching) lands on a page whose alert freezes the tab.
+  await runBrowser(`async () => { await browser.cdp({ method: 'Page.navigate', sessionId: 'active', params: { url: ${JSON.stringify(mainOrigin + '/alert.html?raw')} } }); return { ok: true }; }`);
+  await new Promise(resolve => setTimeout(resolve, 800));
+  const started = Date.now();
+  const unblocked = await tools.browser_snapshot.execute({ maxNodes: 30, marks: false });
+  check('a tab frozen by a native dialog is replaced at the same address and read', unblocked.status === 'ok' && unblocked.snapshot.text.includes('Innehållet syns efter dialogen') && /replaced it with a fresh tab/.test(unblocked.notice ?? ''),
+    unblocked.status + ' after ' + Math.round((Date.now() - started) / 1000) + ' s; notice: ' + String(unblocked.notice).slice(0, 90));
+
+  // A hostile page that lies about its buttons to scripts in its own world cannot slip a purchase past the gate
+  await act({ type: 'navigate', url: mainOrigin + '/spoof.html' });
+  const spoofed = node((await snapshot('tmp')).snapshot, item => item.role === 'button');
+  const spoofGate = spoofed ? await gate({ type: 'click', ref: spoofed.ref }) : null;
+  check('the approval gate reads the real label, not what the page claims', Boolean(spoofGate?.approvalRequest) && /Köp nu/.test(spoofGate.approvalRequest.summary), spoofGate && JSON.stringify(spoofGate.approvalRequest?.summary ?? spoofGate.decision));
+  const spoofSequence = spoofed ? await tools.browser_act_sequence.execute({ steps: [{ type: 'click', ref: spoofed.ref }] }) : null;
+  check('a sequence stops before the disguised purchase', spoofSequence?.steps?.[0]?.status === 'needs_approval' && !(await snapshot('tmp')).snapshot.text.includes('KÖPT'), JSON.stringify(spoofSequence?.steps));
+
+  // DevTools view of a broken page
+  await act({ type: 'navigate', url: mainOrigin + '/buggy.html' });
+  await new Promise(resolve => setTimeout(resolve, 300));
+  const bugs = await tools.browser_devtools.execute({});
+  check('devtools reports console errors from page load', bugs.consoleErrors?.some(item => item.text.includes('Trasig konfiguration')), JSON.stringify(bugs.consoleErrors));
+  check('devtools reports uncaught exceptions', bugs.pageErrors?.some(item => item.text.includes('Kunde inte rita listan')), JSON.stringify(bugs.pageErrors));
+  check('devtools reports failed requests with status', bugs.failedRequests?.some(item => item.url.endsWith('/api/missing') && item.status === 404) && bugs.failedRequests.some(item => item.url.endsWith('/missing.png')), JSON.stringify(bugs.failedRequests));
+  check('devtools lists the API calls the page made', bugs.apiCalls?.some(item => item.url.endsWith('/api/missing')), JSON.stringify(bugs.apiCalls));
 
   // A large page (scripts and styles first) is still read to its body text
   await act({ type: 'navigate', url: mainOrigin + '/big.html' });

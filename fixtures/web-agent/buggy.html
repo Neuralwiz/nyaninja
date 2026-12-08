@@ -1,0 +1,7 @@
+<!doctype html><html lang="sv"><head><meta charset="utf-8"><title>Trasig app</title></head><body style="font:15px system-ui">
+<h1>Trasig app</h1><img src="missing.png" alt="Logga">
+<script>
+console.error('Trasig konfiguration: API_URL saknas');
+fetch('/api/missing').then(r => r.json()).catch(() => {});
+setTimeout(() => { throw new Error('Kunde inte rita listan'); }, 50);
+</script></body></html>

@@ -54,6 +54,30 @@
 
   <section><h2>Klickbart kort</h2><div class="card" id="card">Välj plan Pro</div> <span id="card-out"></span></section>
 
+  <section><h2>Appdata</h2>
+    <button id="load" onclick="fetch('/api/slow').then(r => r.json()).then(d => { document.getElementById('load-out').textContent = 'Data: ' + d.rows + ' rader'; })">Ladda data</button>
+    <span id="load-out"></span>
+  </section>
+
+  <section><h2>Dialoger</h2>
+    <button onclick="document.getElementById('dialog-out').textContent = confirm('Vill du verkligen rensa listan?') ? 'Listan rensad' : 'Rensning avbruten'">Rensa listan</button>
+    <button onclick="alert('Fyll i en titel först')">Spara utkast</button>
+    <span id="dialog-out"></span>
+  </section>
+
+  <section><h2>Data</h2>
+    <table id="sales"><caption>Försäljning</caption>
+      <thead><tr><th>Region</th><th>Belopp</th></tr></thead>
+      <tbody><tr><td>Syd</td><td>1200</td></tr><tr><td>Väst, Norr</td><td>800</td></tr><tr><td>Öst</td><td>950</td></tr></tbody>
+    </table>
+    <div role="grid" aria-label="Lager">
+      <div role="row"><span role="columnheader">Vara</span><span role="columnheader">Antal</span></div>
+      <div role="row"><span role="cell">Svärd</span><span role="cell">4</span></div>
+      <div role="row"><span role="cell">Sköld</span><span role="cell">7</span></div>
+    </div>
+    <ul id="steps"><li>Bygg</li><li>Testa</li><li>Leverera</li></ul>
+  </section>
+
   <section><h2>Filer</h2>
     <a href="data.csv" id="report">Ladda ned rapporten</a>
     <label>Bifoga fil <input type="file" id="attach"></label> <span id="attached"></span>

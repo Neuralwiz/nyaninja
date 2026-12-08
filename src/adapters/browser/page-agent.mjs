@@ -183,8 +183,187 @@ export function nyaninjaPage(op, input = {}) {
     } catch { return null; }
   };
 
+  // Instrumentation of the page's own main world (top document only): requests in flight, console and page errors,
+  // failed requests and dialogs. alert/prompt never block the browser; confirm is cancelled unless the owner-approved
+  // action armed it, so a page can never get a "yes" the owner did not give.
+  const instrument = () => {
+    if (prefix || typeof window !== 'object') return null;
+    const w = window;
+    if (w.__nyaninjaDiag) return w.__nyaninjaDiag;
+    const diag = { since: Date.now(), inflight: new Map(), nextId: 0, console: [], errors: [], failed: [], dialogs: [], dialogSeq: 0, dialogSeen: 0, acceptNext: false };
+    try { Object.defineProperty(w, '__nyaninjaDiag', { value: diag, enumerable: false, configurable: true }); } catch { w.__nyaninjaDiag = diag; }
+    const push = (list, item) => { list.push({ at: Date.now(), ...item }); if (list.length > 50) list.shift(); };
+    const show = value => { try { return typeof value === 'string' ? value : value instanceof Error ? value.name + ': ' + value.message : JSON.stringify(value); } catch { return String(value); } };
+    try {
+      const original = console.error;
+      console.error = function (...args) { push(diag.console, { text: args.map(show).join(' ').slice(0, 300) }); return original.apply(this, args); };
+    } catch {}
+    w.addEventListener('error', event => {
+      const target = event.target;
+      if (target && target !== w && (target.src || target.href)) push(diag.failed, { kind: 'resource', status: 0, url: String(target.src || target.href).slice(0, 300) });
+      else push(diag.errors, { text: String(event.message || 'Error').slice(0, 300), where: String(event.filename || '').slice(0, 200) + ':' + (event.lineno || 0) });
+    }, true);
+    w.addEventListener('unhandledrejection', event => push(diag.errors, { text: 'Unhandled rejection: ' + show(event.reason).slice(0, 280) }));
+    const track = url => { const id = ++diag.nextId; diag.inflight.set(id, { url, started: Date.now() }); return id; };
+    const original = w.fetch;
+    if (typeof original === 'function') {
+      w.fetch = function (...args) {
+        const url = String((args[0] && args[0].url) || args[0]).slice(0, 300);
+        const id = track(url);
+        let promise;
+        try { promise = original.apply(this, args); } catch (error) { diag.inflight.delete(id); throw error; }
+        Promise.resolve(promise).then(
+          response => { diag.inflight.delete(id); if (response && !response.ok) push(diag.failed, { kind: 'fetch', status: response.status, url }); },
+          error => { diag.inflight.delete(id); push(diag.failed, { kind: 'fetch', status: 0, url, error: String((error && error.message) || error).slice(0, 120) }); });
+        return promise;
+      };
+    }
+    const XHR = w.XMLHttpRequest;
+    if (XHR && XHR.prototype) {
+      const open = XHR.prototype.open, send = XHR.prototype.send;
+      XHR.prototype.open = function (method, url, ...rest) { this.__nyaninjaUrl = String(url).slice(0, 300); return open.call(this, method, url, ...rest); };
+      XHR.prototype.send = function (...args) {
+        const id = track(this.__nyaninjaUrl || '');
+        this.addEventListener('loadend', () => { diag.inflight.delete(id); if (this.status === 0 || this.status >= 400) push(diag.failed, { kind: 'xhr', status: this.status, url: this.__nyaninjaUrl || '' }); }, { once: true });
+        try { return send.apply(this, args); } catch (error) { diag.inflight.delete(id); throw error; }
+      };
+    }
+    const dialog = (type, message, result) => { diag.dialogSeq++; diag.dialogs.push({ seq: diag.dialogSeq, type, message: String(message ?? '').slice(0, 300), result }); if (diag.dialogs.length > 30) diag.dialogs.shift(); };
+    w.alert = function (message) { dialog('alert', message, 'dismissed'); };
+    w.confirm = function (message) { const accept = diag.acceptNext === true; diag.acceptNext = false; dialog('confirm', message, accept ? 'accepted' : 'cancelled'); return accept; };
+    w.prompt = function (message) { dialog('prompt', message, 'cancelled'); return null; };
+    return diag;
+  };
+  const freshDialogs = diag => {
+    if (!diag) return [];
+    const fresh = diag.dialogs.filter(item => item.seq > diag.dialogSeen).map(({ type, message, result }) => ({ type, message, result }));
+    diag.dialogSeen = diag.dialogSeq;
+    return fresh;
+  };
+
+  if (op === 'instrument') { instrument(); return { ok: true }; }
   if (op === 'ready') return document.readyState;
+  if (op === 'quiet') {
+    // One sample of how busy the page is: ready state, a digest of its text and requests younger than 3 s.
+    const diag = instrument();
+    let pending = 0;
+    if (diag) for (const request of diag.inflight.values()) if (Date.now() - request.started < 3000) pending++;
+    let text = '';
+    try { text = deepText(); } catch {}
+    return { ready: document.readyState, digest: digest(text) + ':' + text.length, pending };
+  }
+  if (op === 'arm') { const diag = instrument(); if (diag) diag.acceptNext = input.accept === true; return { armed: Boolean(diag && diag.acceptNext) }; }
+  if (op === 'devtools') {
+    const diag = instrument();
+    let entries = [];
+    try { entries = performance.getEntriesByType('resource'); } catch {}
+    const status = entry => typeof entry.responseStatus === 'number' ? entry.responseStatus : null;
+    const api = entries.filter(entry => entry.initiatorType === 'fetch' || entry.initiatorType === 'xmlhttprequest').slice(-30)
+      .map(entry => ({ url: String(entry.name).slice(0, 300), status: status(entry), ms: Math.round(entry.duration), bytes: entry.transferSize || 0 }));
+    const brokenResources = entries.filter(entry => status(entry) >= 400).slice(-30).map(entry => ({ url: String(entry.name).slice(0, 300), status: status(entry), kind: entry.initiatorType }));
+    return {
+      url: location.href, instrumentedSince: diag ? diag.since : null,
+      consoleErrors: diag ? diag.console.slice(-30) : [], pageErrors: diag ? diag.errors.slice(-30) : [],
+      failedRequests: [...(diag ? diag.failed.slice(-30) : []), ...brokenResources.filter(item => !(diag && diag.failed.some(failed => failed.url === item.url)))].slice(-40),
+      apiCalls: api, dialogs: diag ? diag.dialogs.slice(-15).map(({ type, message, result }) => ({ type, message, result })) : [],
+      pending: diag ? [...diag.inflight.values()].map(request => ({ url: request.url, ms: Date.now() - request.started })).slice(0, 10) : []
+    };
+  }
+  if (op === 'find') {
+    // Search the whole page (offscreen too, shadow DOM, same-origin frames) by text and/or role; every match gets a ref.
+    const query = clean(input.text, 200).toLowerCase();
+    const wantedRole = input.role ? String(input.role).toLowerCase() : null;
+    const limit = Math.min(50, Math.max(1, Number(input.limit) || 20));
+    const interactive = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role],[contenteditable=""],[contenteditable="true"],[onclick],[tabindex]:not([tabindex="-1"]),h1,h2,h3,h4,img[alt],canvas,video';
+    const textual = 'p,li,td,th,label,dt,dd,span,div,strong,em,b,figcaption,caption,legend,small,code';
+    const ownText = el => clean([...el.childNodes].filter(child => child.nodeType === 3).map(child => child.textContent).join(' '), 200);
+    let seq = Number(root.getAttribute('data-nyaninja-ref-seq')) || 0;
+    const found = [];
+    let total = 0;
+    for (const entry of scopes()) {
+      for (const [selector, kind] of [[interactive, 'interactive'], [textual, 'text']]) {
+        let list = [];
+        try { list = entry.scope.querySelectorAll(selector); } catch {}
+        for (const el of list) {
+          if (kind === 'text' && el.matches && el.matches(interactive)) continue;
+          // Cheap text match first; style and accessible name only for candidates.
+          const quick = kind === 'text' ? ownText(el) : clean(el.innerText || el.getAttribute('aria-label') || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || el.getAttribute('name'), 200);
+          if (query && !quick.toLowerCase().includes(query) && kind === 'text') continue;
+          if (kind === 'text' && wantedRole) continue;
+          const style = styleOf(el);
+          if (style.display === 'none' || style.visibility === 'hidden') continue;
+          const info = describe(el);
+          const role = (info.role || '').toLowerCase();
+          if (wantedRole && role !== wantedRole) continue;
+          const label = kind === 'text' ? quick : info.name || quick;
+          if (!label && query) continue;
+          const haystack = label.toLowerCase();
+          if (query && !haystack.includes(query)) continue;
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 1 && rect.height < 1) continue;
+          total++;
+          if (found.length >= 400) continue;
+          found.push({ el, entry, role: info.role, label, exact: haystack === query, kind });
+        }
+      }
+    }
+    found.sort((a, b) => (b.exact - a.exact) || ((a.kind === 'interactive' ? 0 : 1) - (b.kind === 'interactive' ? 0 : 1)));
+    const matches = found.slice(0, limit).map(item => {
+      let ref = item.el.getAttribute(ATTR);
+      if (!ref || (prefix && !ref.startsWith(prefix))) { ref = prefix + 'e' + (++seq); item.el.setAttribute(ATTR, ref); }
+      const box = boxOf(item.el, item.entry);
+      const offscreen = !(box.y + box.h > 0 && box.y < topHeight);
+      return { ref, role: item.role, name: item.label.slice(0, 160), box: [Math.round(box.x), Math.round(box.y), Math.round(box.w), Math.round(box.h)], ...(offscreen ? { offscreen: true } : {}) };
+    });
+    if (root) root.setAttribute('data-nyaninja-ref-seq', String(seq));
+    return { query: input.text ?? null, role: input.role ?? null, total, matches };
+  }
+  if (op === 'extract') {
+    const cellText = cell => clean(cell.innerText ?? cell.textContent, 500);
+    const tableOf = el => {
+      const html = el.tagName === 'TABLE' ? el : (el.closest && el.closest('table')) || (el.querySelector && el.querySelector('table'));
+      if (html) {
+        const rows = [...html.rows].slice(0, 2000).map(row => [...row.cells].slice(0, 40).map(cellText));
+        const headerFromThead = html.tHead && html.tHead.rows.length ? html.tHead.rows.length : 0;
+        const firstIsHeader = !headerFromThead && html.rows[0] && [...html.rows[0].cells].length > 0 && [...html.rows[0].cells].every(cell => cell.tagName === 'TH');
+        const headerRows = headerFromThead || (firstIsHeader ? 1 : 0);
+        return { kind: 'table', caption: html.caption ? cellText(html.caption) : null, header: headerRows ? rows[headerRows - 1] : null, rows: rows.slice(headerRows), totalRows: html.rows.length - headerRows };
+      }
+      const grid = (el.matches && el.matches('[role=table],[role=grid],[role=treegrid]')) ? el : (el.closest && el.closest('[role=table],[role=grid],[role=treegrid]')) || (el.querySelector && el.querySelector('[role=table],[role=grid],[role=treegrid]'));
+      if (!grid) return null;
+      const rowEls = [...grid.querySelectorAll('[role=row]')].slice(0, 2000);
+      const rows = rowEls.map(row => [...row.querySelectorAll('[role=cell],[role=gridcell],[role=columnheader],[role=rowheader]')].slice(0, 40));
+      const headerRows = rows.length && rows[0].length && rows[0].every(cell => cell.getAttribute('role') === 'columnheader') ? 1 : 0;
+      const text = rows.map(row => row.map(cellText));
+      return { kind: 'grid', caption: grid.getAttribute('aria-label') || null, header: headerRows ? text[0] : null, rows: text.slice(headerRows), totalRows: text.length - headerRows };
+    };
+    const base = input.ref ? byRef(input.ref)?.el : document.body;
+    if (!base) return { error: 'REF_NOT_ON_PAGE' };
+    if (input.kind === 'links') {
+      const seen = new Set();
+      const links = [...base.querySelectorAll('a[href]')].map(a => ({ text: clean(a.innerText || a.getAttribute('aria-label') || a.title, 160), href: clean(a.href, 500) }))
+        .filter(link => /^https?:/i.test(link.href) && !seen.has(link.href) && seen.add(link.href)).slice(0, 500);
+      return { kind: 'links', links, total: links.length };
+    }
+    if (input.kind === 'list') {
+      const list = base.tagName === 'UL' || base.tagName === 'OL' ? base : (base.closest && base.closest('ul,ol')) || base.querySelector('ul,ol');
+      if (!list) return { error: 'NO_LIST_FOUND' };
+      return { kind: 'list', items: [...list.children].filter(item => item.tagName === 'LI').slice(0, 1000).map(cellText) };
+    }
+    if (input.ref) { const table = tableOf(base); return table || { error: 'NO_TABLE_FOUND' }; }
+    // No ref: every table and grid on the page, each with a ref to extract it by.
+    let seq = Number(root.getAttribute('data-nyaninja-ref-seq')) || 0;
+    const tables = [...document.querySelectorAll('table,[role=table],[role=grid],[role=treegrid]')].filter(el => !(el.parentElement && el.parentElement.closest('table,[role=table],[role=grid]'))).slice(0, 30).map(el => {
+      let ref = el.getAttribute(ATTR);
+      if (!ref) { ref = 'e' + (++seq); el.setAttribute(ATTR, ref); }
+      const table = tableOf(el);
+      return { ref, kind: table ? table.kind : 'table', caption: table ? table.caption : null, header: table ? table.header : null, rows: table ? table.totalRows : 0, sample: table ? table.rows.slice(0, 2) : [] };
+    });
+    root.setAttribute('data-nyaninja-ref-seq', String(seq));
+    return { kind: 'tables', tables };
+  }
   if (op === 'snapshot') {
+    instrument();
     const seqHolder = root;
     let seq = Number(seqHolder.getAttribute('data-nyaninja-ref-seq')) || 0;
     const selector = 'a[href],button,input:not([type=hidden]),select,textarea,summary,[role],[contenteditable=""],[contenteditable="true"],[onclick],[tabindex]:not([tabindex="-1"]),h1,h2,h3,img[alt],canvas,video';
@@ -300,6 +479,7 @@ export function nyaninjaPage(op, input = {}) {
     return { found: true, ref: el.getAttribute(ATTR), ...describe(el) };
   }
   if (op === 'state') {
+    const diag = instrument();
     const text = deepText();
     const active = deepActive();
     const target = input.ref ? byRef(input.ref) : null;
@@ -311,7 +491,8 @@ export function nyaninjaPage(op, input = {}) {
       active: active && active !== document.body ? fieldState(active) : null,
       target: input.ref ? fieldState(target ? target.el : null) : null,
       containsText: input.expectText ? text.toLowerCase().includes(String(input.expectText).toLowerCase()) : null,
-      gameDigest: game ? digest(game) : null
+      gameDigest: game ? digest(game) : null,
+      dialogs: freshDialogs(diag)
     };
   }
   if (op === 'focus') {
@@ -408,20 +589,80 @@ const PRELUDE = `
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
   const pick = (response, key) => response?.[key] ?? response?.result?.[key];
   const TOP = { sessionId: 'active', contextId: null, prefix: '', ox: 0, oy: 0 };
+  let nativeDialogsDismissed = 0, recoveredBlockedPage = null, pageReady = null;
+  // Instrument every document this run's actions open, before the page's own scripts run (needs the Page domain).
+  const instrumentNewDocuments = async () => {
+    try { await browser.cdp({ method: 'Page.addScriptToEvaluateOnNewDocument', sessionId: 'active', timeoutMs: 5000,
+      params: { source: '(function(){const __name=function(target){return target};try{(' + PAGE + ')("instrument",{})}catch(e){}})()' } }); } catch {}
+  };
+  // A native dialog that opened while no client watched the page freezes the tab for good (even Page.enable hangs).
+  // Such a tab is replaced by a fresh, instrumented tab at the same address; the model is told.
+  const recoverBlockedTab = async () => {
+    const info = pick(await browser.cdp({ method: 'Target.getTargetInfo', sessionId: 'active', timeoutMs: 5000 }), 'targetInfo');
+    if (!info?.targetId) throw new Error('PAGE_BLOCKED');
+    await browser.cdp({ method: 'Target.createTarget', timeoutMs: 10000, params: { url: 'about:blank' } });
+    try { await browser.cdp({ method: 'Target.closeTarget', timeoutMs: 5000, params: { targetId: info.targetId } }); } catch {}
+    try { await browser.cdp({ method: 'Page.enable', sessionId: 'active', timeoutMs: 5000 }); } catch {}
+    await instrumentNewDocuments();
+    if (/^https?:/i.test(info.url || '')) await browser.cdp({ method: 'Page.navigate', sessionId: 'active', timeoutMs: 30000, params: { url: info.url } });
+    recoveredBlockedPage = String(info.url || '').slice(0, 300);
+    await sleep(600);
+  };
+  const ensurePage = () => pageReady ??= (async () => {
+    try { await browser.cdp({ method: 'Runtime.evaluate', sessionId: 'active', timeoutMs: 4000, params: { expression: '1', returnByValue: true } }); }
+    catch { await recoverBlockedTab(); }
+    try { await browser.cdp({ method: 'Page.enable', sessionId: 'active', timeoutMs: 5000 }); } catch {}
+  })();
   // The Worker bundler (esbuild keepNames) wraps nested functions in __name(); the page has no such helper.
   const evaluate = async (ctx, op, arg = {}) => {
     const params = { expression: '(function(){const __name=function(target){return target};return (' + PAGE + ')(' + JSON.stringify(op) + ',' + JSON.stringify(arg) + ')})()', returnByValue: true, awaitPromise: true };
     if (ctx.contextId) params.contextId = ctx.contextId;
-    const response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: ctx.sessionId, timeoutMs: 15000, params });
+    if (ctx === TOP || ctx.safe) await ensurePage();
+    let response;
+    try { response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: ctx.sessionId, timeoutMs: 15000, params }); }
+    catch (error) {
+      // A native dialog that opened before the page was instrumented blocks it: dismiss it (never accept) and retry once.
+      try { await browser.cdp({ method: 'Page.handleJavaScriptDialog', sessionId: 'active', timeoutMs: 5000, params: { accept: false } }); } catch { throw error; }
+      nativeDialogsDismissed++;
+      response = await browser.cdp({ method: 'Runtime.evaluate', sessionId: ctx.sessionId, timeoutMs: 15000, params });
+    }
     // Browser Run may wrap the CDP result in a { result } envelope; accept both shapes.
     if (response?.exceptionDetails || response?.result?.exceptionDetails) throw new Error('PAGE_SCRIPT_FAILED');
     return response?.result?.result?.value ?? response?.result?.value ?? null;
   };
   const page = (op, arg = {}) => evaluate(TOP, op, arg);
-  const settle = async () => {
-    for (let attempt = 0; attempt < 24; attempt++) {
-      await sleep(250);
-      try { if (attempt >= 2 && await page('ready') === 'complete') return true; } catch {}
+  // What an action would touch is read in an isolated world: the page's own scripts cannot redefine innerText,
+  // getAttribute or labels there, so a hostile page cannot make "Köp nu" look like "Läs mer" to the approval gate.
+  let safeCtx = null;
+  const SAFE = async () => {
+    if (safeCtx) return safeCtx;
+    await ensurePage();
+    try {
+      const tree = pick(await browser.cdp({ method: 'Page.getFrameTree', sessionId: 'active', timeoutMs: 5000 }), 'frameTree');
+      const contextId = pick(await browser.cdp({ method: 'Page.createIsolatedWorld', sessionId: 'active', timeoutMs: 5000, params: { frameId: tree.frame.id, worldName: 'nyaninja-gate' } }), 'executionContextId');
+      if (contextId) safeCtx = { ...TOP, contextId, safe: true };
+    } catch {}
+    if (!safeCtx) throw new Error('ISOLATED_WORLD_UNAVAILABLE');
+    return safeCtx;
+  };
+  // A navigation ends the isolated world, so a stale one is recreated once.
+  const safe = async (op, arg = {}) => {
+    try { return await evaluate(await SAFE(), op, arg); }
+    catch (error) { if (error?.message === 'ISOLATED_WORLD_UNAVAILABLE') throw error; safeCtx = null; return evaluate(await SAFE(), op, arg); }
+  };
+  // Settled = document complete, no request younger than 3 s in flight, and the text unchanged for a moment
+  // (a page that keeps changing, like a ticker, counts as settled after 2 s). Up to 6 s for slow SPA loads.
+  const settle = async ({ quietMs = 450, maxMs = 6000 } = {}) => {
+    const started = Date.now();
+    let last = null, stableSince = Date.now();
+    await sleep(120);
+    while (Date.now() - started < maxMs) {
+      let probe = null;
+      try { probe = await page('quiet'); } catch {}
+      const key = probe ? probe.ready + '|' + probe.digest : null;
+      if (key !== last) { last = key; stableSince = Date.now(); }
+      if (probe && probe.ready === 'complete' && probe.pending === 0 && (Date.now() - stableSince >= quietMs || Date.now() - started >= 2000)) return true;
+      await sleep(150);
     }
     return false;
   };
@@ -468,6 +709,8 @@ const PRELUDE = `
             ctx.sessionId = pick(await browser.cdp({ method: 'Target.attachToTarget', timeoutMs: 5000, params: { targetId: frame.id, flatten: true } }), 'sessionId');
           } finally { await browser.attachToTarget({ targetId: topTargetId }); }
           if (!ctx.sessionId) continue;
+          // An isolated world in the frame too, so the frame's own scripts cannot disguise its buttons.
+          try { ctx.contextId = pick(await browser.cdp({ method: 'Page.createIsolatedWorld', sessionId: ctx.sessionId, timeoutMs: 5000, params: { frameId: frame.id, worldName: 'nyaninja' } }), 'executionContextId') ?? null; } catch {}
         }
         if (ctx.prefix.length === 7) frameCache.push(ctx);
       } catch {}
@@ -478,7 +721,7 @@ const PRELUDE = `
   const stripCtx = value => { if (!value || typeof value !== 'object') return value; const { ctx, ...rest } = value; return rest; };
   // Resolve a ref anywhere (top document, shadow roots, same-origin frames, cross-origin frames).
   const locate = async (ref, scroll) => {
-    if (!String(ref).startsWith('f')) { const target = await page('target', { ref, scroll }); return target?.found ? { ...target, ctx: TOP } : { found: false }; }
+    if (!String(ref).startsWith('f')) { const target = await safe('target', { ref, scroll }); return target?.found ? { ...target, ctx: TOP } : { found: false }; }
     let ctx = await frameFor(ref);
     if (!ctx) return { found: false };
     let target = await evaluate(ctx, 'target', { ref, scroll, offsetX: ctx.ox, offsetY: ctx.oy });
@@ -496,7 +739,7 @@ const PRELUDE = `
   };
   // What a click at a viewport point would activate, through shadow roots and frames.
   const atPoint = async (x, y) => {
-    const hit = await page('point', { x, y });
+    const hit = await safe('point', { x, y });
     if (hit?.crossFrame) {
       const ctx = (await frames()).find(f => x >= f.ox && x <= f.ox + f.width && y >= f.oy && y <= f.oy + f.height);
       if (ctx) { const inner = await evaluate(ctx, 'point', { x: x - ctx.ox, y: y - ctx.oy }); if (inner?.found) return { ...inner, frameUrl: ctx.url, ctx }; }
@@ -537,8 +780,9 @@ const PRELUDE = `
   };
   // Browser Run cuts any result that is not a screenshot to about 24,000 characters (and redacts base64), so large
   // payloads ride on a screenshot-shaped envelope with a placeholder image that the tools never show in chat.
-  const carry = payload => ({ type: 'browser_screenshot', mediaType: 'image/png', data: ${JSON.stringify(CARRIER_IMAGE)}, nyaninja: { ...payload, carrier: true } });
-  const finish = async payload => {
+  const carry = payload => ({ type: 'browser_screenshot', mediaType: 'image/png', data: ${JSON.stringify(CARRIER_IMAGE)}, nyaninja: { ...payload, ...(recoveredBlockedPage ? { recoveredBlockedPage } : {}), carrier: true } });
+  const finish = async raw => {
+    const payload = recoveredBlockedPage ? { ...raw, recoveredBlockedPage } : raw;
     const data = await screenshot();
     return data ? { type: 'browser_screenshot', mediaType: 'image/jpeg', data, nyaninja: payload } : carry(payload);
   };`;
@@ -578,7 +822,7 @@ export function buildTargetProgram(input) {
   let target = null;
   if (spec.ref) target = stripCtx(await locate(spec.ref, false));
   else if (Number.isFinite(spec.x) && Number.isFinite(spec.y)) target = stripCtx(await atPoint(spec.x, spec.y));
-  else if (spec.focused) target = await page('active');
+  else if (spec.focused) target = await safe('active');
   const state = await safeState({});
   return { type: 'nyaninja_browser_result', nyaninja: { kind: 'target', target, url: state?.url ?? null } };
 }`;
@@ -640,7 +884,7 @@ const ENGINE = `
       if (['click', 'drag'].includes(action.type) && action.ref && target.coveredBy) return { kind: 'act', target: stripCtx(target), blocked: 'TARGET_COVERED', before: null, after: await stateIn(ctx, stateArg) };
       if (action.ref) { await sleep(120); const again = await locate(action.ref, false); if (again?.found) { target = { ...target, ...again }; ctx = again.ctx ?? ctx; } }
     } else if (action.type === 'type' || (action.type === 'press' && ['Enter', 'Space'].includes(action.key))) {
-      const focused = await page('active');
+      const focused = await safe('active');
       if (focused?.found) target = { ...focused, ctx: TOP };
       if (action.type === 'type' && focused?.sensitive) return { kind: 'act', target: focused, blocked: 'SENSITIVE_FIELD_REQUIRES_HANDOFF', before: null, after: null };
     }
@@ -652,7 +896,9 @@ const ENGINE = `
       const verdict = gate({ action, target: stripCtx(target), pageUrl });
       if (verdict) return { kind: 'act', target: stripCtx(target), gated: verdict, before: null, after: null };
     }
+    await instrumentNewDocuments();
     const before = await stateIn(ctx, stateArg);
+    if (action.acceptDialog) { try { await page('arm', { accept: true }); } catch {} }
     let visualBefore = null, animated = false;
     if (pointerish(action)) { const first = await thumb(); await sleep(120); visualBefore = await thumb(); animated = Boolean(first && visualBefore && first !== visualBefore); }
     if (action.type === 'navigate') {
@@ -695,10 +941,12 @@ const ENGINE = `
       while (Date.now() < deadline) { const probe = await safeState(stateArg); if (!action.expect?.textIncludes || probe?.containsText) break; await sleep(400); }
     }
     await settle();
+    if (action.acceptDialog) { try { await page('arm', { accept: false }); } catch {} }
     const after = await stateIn(ctx, stateArg);
     let visual = null;
     if (pointerish(action) && !animated) { const now = await thumb(); visual = now && visualBefore ? now !== visualBefore : null; }
-    return { kind: 'act', target: stripCtx(target), to: stripCtx(to), before, after, navigation, matched, visual, animated, frame: ctx === TOP ? null : ctx.url };
+    return { kind: 'act', target: stripCtx(target), to: stripCtx(to), before, after, navigation, matched, visual, animated, frame: ctx === TOP ? null : ctx.url,
+      ...(nativeDialogsDismissed ? { nativeDialogsDismissed } : {}) };
   };`;
 
 /** Fixed program: perform one validated action and capture before/after evidence. */
@@ -737,6 +985,46 @@ export function buildSequenceProgram(actions, { classify, verify, consequential,
   }
   const after = await safeState({});
   return finish({ kind: 'sequence', steps, total: actions.length, url: after?.url ?? null, title: after?.title ?? null });
+}`;
+}
+
+/** Fixed program: search the whole page (and cross-origin frames) by text and/or role; matches get refs. */
+export function buildFindProgram({ text = null, role = null, limit = 20 } = {}) {
+  return `async () => {${PRELUDE}
+  const spec = ${JSON.stringify({ text, role, limit })};
+  const view = await page('viewport');
+  const top = await page('find', { ...spec, topHeight: view?.height });
+  const matches = [...(top?.matches ?? [])];
+  let total = top?.total ?? 0;
+  for (const ctx of await frames()) {
+    try {
+      const sub = await evaluate(ctx, 'find', { ...spec, prefix: ctx.prefix, offsetX: ctx.ox, offsetY: ctx.oy, topHeight: view?.height });
+      if (sub?.matches) { matches.push(...sub.matches.map(match => ({ ...match, frame: ctx.url }))); total += sub.total ?? 0; }
+    } catch {}
+  }
+  const state = await safeState({});
+  return carry({ kind: 'find', query: spec.text, role: spec.role, total, matches: matches.slice(0, spec.limit), url: state?.url ?? null });
+}`;
+}
+
+/** Fixed program: structured data from the page: one table/grid by ref, every table (no ref), links or a list. */
+export function buildExtractProgram({ ref = null, kind = 'table' } = {}) {
+  return `async () => {${PRELUDE}
+  const spec = ${JSON.stringify({ ref, kind })};
+  let ctx = TOP;
+  if (spec.ref && String(spec.ref).startsWith('f')) ctx = (await frameFor(spec.ref)) ?? null;
+  if (!ctx) return carry({ kind: 'extract', error: 'REF_NOT_ON_PAGE' });
+  const value = await evaluate(ctx, 'extract', { ref: spec.ref, kind: spec.kind, prefix: ctx.prefix ?? '' });
+  const state = await safeState({});
+  return carry({ kind: 'extract', url: state?.url ?? null, ...(value || { error: 'EXTRACT_FAILED' }) });
+}`;
+}
+
+/** Fixed program: what the page's own console, errors, requests and dialogs say (for debugging what the agent builds). */
+export function buildDevtoolsProgram() {
+  return `async () => {${PRELUDE}
+  const value = await page('devtools');
+  return carry({ kind: 'devtools', ...(value || { error: 'PAGE_NOT_READABLE' }) });
 }`;
 }
 
