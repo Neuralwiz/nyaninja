@@ -188,6 +188,8 @@ export class RepairCoordinator extends DurableObject {
     if (!input?.missionId || !await this.getMission({ projectId: input.projectId, missionId: input.missionId })) {
       throw new Error('RUNNER_MISSION_NOT_FOUND');
     }
+    const lease = await this.missionRunLeaseStore.get({ missionId: input.missionId });
+    if (lease?.status === 'erasing') throw new Error('RUNNER_MISSION_ERASING');
     return this.withRunnerLifecycle(() => this.bridge.enqueue(input));
   }
   claimNext(input) { return this.withRunnerLifecycle(() => this.bridge.claimNext(input)); }
@@ -261,12 +263,18 @@ export class RepairCoordinator extends DurableObject {
   async eraseMission({ projectId, missionId, now = Date.now() } = {}) {
     const mission = await this.missionStore.getMission({ projectId, missionId });
     if (!mission) return { ok: false, error: 'MISSION_NOT_FOUND' };
+    const erasure = await this.missionRunLeaseStore.beginErase({ missionId, now });
+    if (!erasure.erasing) return { ok: false, error: erasure.reason };
+    const runnerJobs = await this.bridge.eraseMission({ missionId });
+    if (!runnerJobs.erased) return {
+      ok: false, error: runnerJobs.reason, runnerJobsPending: runnerJobs.remaining
+    };
     const lease = await this.missionRunLeaseStore.erase({ missionId, now });
     if (!lease.erased) return { ok: false, error: lease.reason };
     const events = await this.missionStore.listEvents({ projectId, missionId });
     const runIds = [...new Set(events.flatMap(event => [event?.payload?.runId, event?.causationId])
       .filter(id => typeof id === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(id)))];
-    const erased = { events: 0, memories: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, attachments: 0, attachmentObjectsPending: 0 };
+    const erased = { events: 0, memories: 0, runs: runIds.length, journalEntries: 0, checkpoints: 0, toolRecords: 0, permits: 0, tasks: 0, runnerJobs: runnerJobs.erasedJobs, attachments: 0, attachmentObjectsPending: 0 };
     for (const runId of runIds) {
       erased.journalEntries += (await this.journalStore.eraseRun(runId)).erased;
       if ((await this.agentCheckpointStore.clear({ runId })).cleared) erased.checkpoints += 1;

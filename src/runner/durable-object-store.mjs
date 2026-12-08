@@ -10,6 +10,7 @@ export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:' }
       typeof storage?.transactionSync !== 'function' ||
       typeof storage?.kv?.get !== 'function' ||
       typeof storage?.kv?.put !== 'function' ||
+      typeof storage?.kv?.delete !== 'function' ||
       typeof storage?.kv?.list !== 'function') {
     throw new Error('RUNNER_DURABLE_OBJECT_STORAGE_INVALID');
   }
@@ -51,6 +52,17 @@ export function createDurableObjectRunnerStore({ storage, prefix = 'nyaninja:' }
         swapped = true;
       });
       return swapped;
+    },
+    async deleteIfVersion(key, expectedVersion) {
+      let deleted = false;
+      storage.transactionSync(() => {
+        const storageKey = keyOf(key);
+        const current = storage.kv.get(storageKey);
+        if (current === undefined || current.version !== expectedVersion) return;
+        storage.kv.delete(storageKey);
+        deleted = true;
+      });
+      return deleted;
     }
   });
 }

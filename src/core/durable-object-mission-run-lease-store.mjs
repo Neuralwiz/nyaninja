@@ -34,6 +34,10 @@ export function createDurableObjectMissionRunLeaseStore({
       storage.transactionSync(() => {
         const key = keyOf(input.missionId);
         const prior = storage.kv.get(key);
+        if (prior?.status === 'erasing') {
+          result = { claimed: false, reason: 'MISSION_ERASURE_IN_PROGRESS' };
+          return;
+        }
         // takeoverSameRun: the caller attests that no attempt of this mission is executing (its live-run host had none),
         // so a still-unexpired lease of the SAME logical run is an orphan from an attempt a deploy or reset ended.
         const orphanOfSameRun = input.takeoverSameRun === true && prior?.runId === input.runId;
@@ -66,6 +70,33 @@ export function createDurableObjectMissionRunLeaseStore({
         renewed = true;
       });
       return { renewed };
+    },
+    /**
+     * Reserve Mission erasure before touching dependent records. The durable
+     * marker prevents a new chat run from starting while runner jobs and
+     * mission-owned data are being removed. A failed erasure can be retried.
+     */
+    async beginErase({ missionId, now = Date.now() } = {}) {
+      if (!Number.isFinite(now)) fail('MISSION_RUN_LEASE_INPUT_INVALID');
+      let result;
+      storage.transactionSync(() => {
+        const key = keyOf(missionId);
+        const prior = storage.kv.get(key);
+        if (prior?.status === 'running' && Date.parse(prior.leaseExpiresAt) > now) {
+          result = { erasing: false, reason: 'MISSION_RUN_ALREADY_ACTIVE' };
+          return;
+        }
+        if (prior?.status === 'erasing') {
+          result = { erasing: true, reused: true };
+          return;
+        }
+        storage.kv.put(key, {
+          schema: 'nyaninja/mission-run-lease/v1',
+          missionId, status: 'erasing', updatedAt: new Date(now).toISOString()
+        });
+        result = { erasing: true, reused: false };
+      });
+      return clone(result);
     },
     /** Forget the lease of an erased Mission. Refuses while an attempt still holds it. */
     async erase({ missionId, now = Date.now() } = {}) {

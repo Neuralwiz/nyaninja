@@ -66,12 +66,20 @@ export function memoryRunnerStore() {
         rows.set(key, clone(value));
         return true;
       });
+    },
+    async deleteIfVersion(key, expectedVersion) {
+      return serialize(() => {
+        const current = rows.get(key);
+        if (!current || current.version !== expectedVersion) return false;
+        rows.delete(key);
+        return true;
+      });
     }
   });
 }
 
 function validateStore(store) {
-  for (const method of ['get', 'list', 'putIfAbsent', 'compareAndSwap']) {
+  for (const method of ['get', 'list', 'putIfAbsent', 'compareAndSwap', 'deleteIfVersion']) {
     if (typeof store?.[method] !== 'function') fail('RUNNER_STORE_ADAPTER_INVALID');
   }
 }
@@ -471,6 +479,42 @@ export function createRunnerBridge({
           verification: job.verification ? clone(job.verification) : null,
           updatedAt: job.updatedAt
         }));
+    },
+
+    /**
+     * Erase all Runner records owned by a Mission. A live runner is never
+     * deleted underneath its process. Every deletion is version-checked so a
+     * concurrent claim wins cleanly and forces the owner to retry erasure.
+     */
+    async eraseMission({ missionId } = {}) {
+      assertId(missionId, 'RUNNER_MISSION_ID_REQUIRED');
+      const jobs = await store.list('runner-job:');
+      const owned = jobs.filter(job => job.missionId === missionId);
+      let erased = 0;
+      for (const candidate of owned) {
+        let removed = false;
+        for (let attempt = 0; attempt < maxCasRetries; attempt++) {
+          const current = await read(candidate.jobId);
+          if (!current || current.missionId !== missionId) {
+            removed = true;
+            break;
+          }
+          if (current.state === 'running') {
+            return { erased: false, reason: 'RUNNER_JOB_ALREADY_ACTIVE', erasedJobs: erased,
+              remaining: owned.length - erased };
+          }
+          if (await store.deleteIfVersion(jobKey(current.jobId), current.version)) {
+            erased++;
+            removed = true;
+            break;
+          }
+        }
+        if (!removed) {
+          return { erased: false, reason: 'RUNNER_ERASURE_CONFLICT', erasedJobs: erased,
+            remaining: owned.length - erased };
+        }
+      }
+      return { erased: true, erasedJobs: erased, remaining: 0 };
     },
 
     async getJob(jobId) { return read(jobId); },

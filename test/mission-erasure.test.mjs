@@ -90,7 +90,7 @@ test('erasing a conversation removes everything it owns and nothing that belongs
   assert.equal(result.ok, true);
   assert.deepEqual(result.erased, {
     events: 3, memories: 0, runs: 1, journalEntries: 1, checkpoints: 1, toolRecords: 1,
-    permits: 1, tasks: 0, attachments: 1, attachmentObjectsPending: 0
+    permits: 1, tasks: 0, runnerJobs: 0, attachments: 1, attachmentObjectsPending: 0
   });
 
   assert.equal(await coordinator.getMission({ projectId, missionId: 'mission-1' }), null);
@@ -179,4 +179,77 @@ test('the live run host forgets a finished run, but refuses while it is running'
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal((await host.forget()).status, 200);
   assert.equal(stored.size, 0, 'the run record with its message is gone');
+});
+
+
+test('mission erasure removes terminal Runner jobs and their undelivered outbox records', async () => {
+  const { coordinator, storage } = await coordinatorWithTwoConversations();
+  const sourceCommitSha = 'c'.repeat(40);
+  const evaluatorSha256 = createHash('sha256').update('frozen-runner-evaluator').digest('hex');
+  const artifactDigest = createHash('sha256').update('candidate-artifact').digest('hex');
+  const logsDigest = createHash('sha256').update('runner-logs').digest('hex');
+  await coordinator.enqueue({
+    runId: 'chat-run-1', projectId, missionId: 'mission-1',
+    idempotencyKey: 'erase-proof-job',
+    source: { repository: 'Neuralwiz/nyaninja', commitSha: sourceCommitSha },
+    task: { kind: 'source-repair', instructions: 'Repair the isolated candidate.', allowedWritePaths: ['src/repair/fixtures'] },
+    evaluator: { id: 'frozen-evaluator', sha256: evaluatorSha256, argv: ['node', '--test', 'test/repair.test.mjs'] }
+  });
+  const claim = await coordinator.claimNext({ runnerId: 'runner-for-erasure' });
+  assert.ok(claim);
+  await coordinator.submitResult({
+    jobId: claim.job.jobId, runnerId: 'runner-for-erasure', leaseToken: claim.capability.token,
+    result: {
+      status: 'completed', executed: true, sourceCommitSha, evaluatorSha256,
+      workspaceSnapshotDigest: null, argv: ['node', '--test', 'test/repair.test.mjs'],
+      exitCode: 0, startedAt: '2026-12-07T10:00:00.000Z', finishedAt: '2026-12-07T10:00:04.000Z',
+      artifactDigest, logsDigest
+    }
+  });
+  await coordinator.beginVerification({ jobId: claim.job.jobId, verifierId: 'independent-verifier' });
+  await coordinator.completeVerification({
+    jobId: claim.job.jobId, verifierId: 'independent-verifier', status: 'passed',
+    evaluatorSha256, evidenceDigest: createHash('sha256').update('independent-evidence').digest('hex')
+  });
+
+  const result = await coordinator.eraseMission({ projectId, missionId: 'mission-1' });
+  assert.equal(result.ok, true);
+  assert.equal(result.erased.runnerJobs, 1);
+  assert.equal(storage.keys().filter(key => key.startsWith('nyaninja:runner:runner-job:')).length, 0);
+});
+
+test('mission erasure is retryable but never deletes a live Runner workspace', async () => {
+  const { coordinator, storage } = await coordinatorWithTwoConversations();
+  await coordinator.enqueue({
+    runId: 'chat-run-1', projectId, missionId: 'mission-1',
+    idempotencyKey: 'erase-live-runner-job',
+    source: { repository: 'Neuralwiz/nyaninja', commitSha: 'c'.repeat(40) },
+    task: { kind: 'source-repair', instructions: 'Repair the isolated candidate.', allowedWritePaths: ['src/repair/fixtures'] },
+    evaluator: {
+      id: 'frozen-evaluator',
+      sha256: createHash('sha256').update('frozen-runner-evaluator').digest('hex'),
+      argv: ['node', '--test', 'test/repair.test.mjs']
+    }
+  });
+  const claim = await coordinator.claimNext({ runnerId: 'runner-that-must-finish' });
+  assert.ok(claim);
+  const result = await coordinator.eraseMission({ projectId, missionId: 'mission-1' });
+  assert.deepEqual(result, { ok: false, error: 'RUNNER_JOB_ALREADY_ACTIVE', runnerJobsPending: 1 });
+  assert.ok(await coordinator.getMission({ projectId, missionId: 'mission-1' }));
+  assert.equal(storage.keys().filter(key => key.startsWith('nyaninja:runner:runner-job:')).length, 1);
+  const blockedRun = await coordinator.claimMissionRun({
+    missionId: 'mission-1', runId: 'new-run', attemptId: 'new-attempt', now: Date.now()
+  });
+  assert.deepEqual(blockedRun, { claimed: false, reason: 'MISSION_ERASURE_IN_PROGRESS' });
+  await assert.rejects(() => coordinator.enqueue({
+    runId: 'chat-run-1', projectId, missionId: 'mission-1',
+    idempotencyKey: 'late-enqueue',
+    source: { repository: 'Neuralwiz/nyaninja', commitSha: 'c'.repeat(40) },
+    task: { kind: 'source-repair', instructions: 'Must not enter an erasing Mission.', allowedWritePaths: ['src/repair/fixtures'] },
+    evaluator: {
+      id: 'frozen-evaluator',
+      sha256: createHash('sha256').update('frozen-runner-evaluator').digest('hex'),
+      argv: ['node', '--test', 'test/repair.test.mjs']
+    }
+  }), /RUNNER_MISSION_ERASING/);
 });
