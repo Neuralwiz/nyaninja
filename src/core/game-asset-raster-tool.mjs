@@ -24,7 +24,7 @@ export const GAME_ASSET_PROCESS_INPUT_SCHEMA=Object.freeze({
    cols:{type:'integer',minimum:1,maximum:16},rows:{type:'integer',minimum:1,maximum:16},
    outputAssetIds:{type:'array',minItems:2,maxItems:64,items:{type:'string',pattern:'^[a-z0-9][a-z0-9._-]{1,63}$'}},
    outputPathBase:{type:'string',minLength:16,maxLength:210},animationState:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,31}$'},
-   sequenceId:{type:'string',minLength:2,maxLength:64},fps:{type:'integer',minimum:1,maximum:24},loop:{type:'boolean'}
+   sequenceId:{type:'string',minLength:2,maxLength:64},fps:{type:'integer',minimum:1,maximum:24},loop:{type:'boolean'},\n   pivot:{type:'object',properties:{x:{type:'number',minimum:0,maximum:1},y:{type:'number',minimum:0,maximum:1}},required:['x','y'],additionalProperties:false}
   },required:['cols','rows','outputAssetIds','outputPathBase','animationState','sequenceId'],additionalProperties:false}
  },required:['sourceAssetId','expectedSha256','operations'],additionalProperties:false
 });
@@ -44,7 +44,7 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
     !sliceSpec.outputAssetIds.every(id=>ID.test(id))||!safePathBase(sliceSpec.outputPathBase)||
     !/^[a-z][a-z0-9_-]{0,31}$/.test(sliceSpec.animationState??'')||!ID.test(sliceSpec.sequenceId??'')||
     (sliceSpec.fps!==undefined&&(!Number.isSafeInteger(sliceSpec.fps)||sliceSpec.fps<1||sliceSpec.fps>24))||
-    (sliceSpec.loop!==undefined&&typeof sliceSpec.loop!=='boolean')))fail('GAME_ASSET_SLICE_INPUT_INVALID');
+    (sliceSpec.loop!==undefined&&typeof sliceSpec.loop!=='boolean')||\n    (sliceSpec.pivot!==undefined&&(!sliceSpec.pivot||typeof sliceSpec.pivot!=='object'||Array.isArray(sliceSpec.pivot)||\n     Object.keys(sliceSpec.pivot).some(key=>!['x','y'].includes(key))||!Number.isFinite(sliceSpec.pivot.x)||!Number.isFinite(sliceSpec.pivot.y)||\n     sliceSpec.pivot.x<0||sliceSpec.pivot.x>1||sliceSpec.pivot.y<0||sliceSpec.pivot.y>1))))fail('GAME_ASSET_SLICE_INPUT_INVALID');
    const source=await projectCoordinator.getProjectAsset({projectId,assetId:sourceAssetId});
    if(!source||source.sha256!==expectedSha256)fail('GAME_ASSET_CAS_CONFLICT');
    if(source.scope==='product'||!source.binding||typeof source.binding.gameObjectId!=='string'||!ID.test(source.assetId??'')||
@@ -74,7 +74,7 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
    for(let index=0;index<frames.length;index++){
     const frame=frames[index],framePath=sliceSpec.outputPathBase+'-'+String(index).padStart(3,'0')+'.png';
     if(frame.png.byteLength>MAX_OUTPUT_BYTES||!safePath(framePath))return {schema:'nyaninja/game-asset-process/v1',status:'partial',created,failedFrameIndex:index,reason:'GAME_ASSET_PROCESS_OUTPUT_TOO_LARGE_OR_PATH_INVALID'};
-    const binding={gameObjectId:source.binding.gameObjectId,animationState:sliceSpec.animationState,sequenceId:sliceSpec.sequenceId,frameIndex:index};
+    const binding={gameObjectId:source.binding.gameObjectId,animationState:sliceSpec.animationState,sequenceId:sliceSpec.sequenceId,frameIndex:index,...(sliceSpec.pivot?{pivot:sliceSpec.pivot}:{})};
     try{
      const saved=await projectCoordinator.putProjectAsset({projectId,assetId:sliceSpec.outputAssetIds[index],kind:source.kind,
       role:((source.role||'game asset')+' · '+sliceSpec.animationState+' frame '+index).slice(0,180),
@@ -86,7 +86,7 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
    return {schema:'nyaninja/game-asset-process/v1',status:'created',source:{assetId:source.assetId,sha256:source.sha256,dimensions},
     spriteSheet:{width:transformed.width,height:transformed.height,cols:sliceSpec.cols,rows:sliceSpec.rows,frameCount:frames.length,
      frameWidth:frames[0]?.width??0,frameHeight:frames[0]?.height??0,operations:transformed.ops},
-    animation:{name:sliceSpec.sequenceId,state:sliceSpec.animationState,fps:sliceSpec.fps??8,loop:sliceSpec.loop!==false,
+    animation:{name:sliceSpec.sequenceId,state:sliceSpec.animationState,fps:sliceSpec.fps??8,loop:sliceSpec.loop!==false,...(sliceSpec.pivot?{pivot:sliceSpec.pivot}:{}),
      frames:created.map(frame=>({assetId:frame.assetId,expectedSha256:frame.sha256}))},
     frames,nextAction:'Call game_asset_sequence with animation.name, the same gameObjectId and animationState, and animation.frames in this exact order. Only that sequence tool verifies stored frame bytes and emits the runtime descriptor.',
     verification:'source_hash_verified_frames_stored'};
