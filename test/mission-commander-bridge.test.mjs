@@ -225,6 +225,22 @@ test('Commander commits the model plan through the authoritative Durable Object 
   assert.equal(result.state, 'planned');
 });
 
+test('Commander refuses a plan that silently omits a registered owner requirement', async () => {
+  let appended = false;
+  const coordinator = {
+    async getMission() {
+      return { requirementContract: { objectives: [{ id: 'auth', sourceText: 'sign-in' }, { id: 'search', sourceText: 'search' }] } };
+    },
+    async appendMissionEvent() { appended = true; }
+  };
+  await assert.rejects(commitCommanderMissionPlan({
+    coordinator, projectId: 'project-1', missionId: 'mission-1', runId: 'run-2',
+    plan: { schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1, tasks: [{ id: 'inspect', requirementIds: ['auth'] }] }
+  }), /COMMANDER_PLAN_REQUIREMENT_MAPPING_INCOMPLETE/);
+  assert.equal(appended, false);
+});
+
 test('Commander plan commit rejects project or mission identity substitution', async () => {
   let calls = 0;
   await assert.rejects(commitCommanderMissionPlan({
