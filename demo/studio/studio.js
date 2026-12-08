@@ -184,7 +184,6 @@ function startNewProject({prompt=null}={}){
 }
 /** Explicit requests to create a new game/project must never inherit the current workspace. */
 function requestsNewProject(message){
- if(resumingFreshProjectDraft){resumingFreshProjectDraft=false;return false;}
  const value=String(message||"").replace(/\s+/g," ").trim();
  if(!value)return false;
  return /\b(?:skapa|bygg(?:a)?|gör(?:a)?|starta|börja|create|build|make|start)\b[\s\S]{0,48}\b(?:ett\s+|en\s+|a\s+)?(?:nytt|ny|new)\s+(?:spel|projekt|game|project)\b(?![\s-]+(?:läge|mode|level|feature|karaktär|character|activity)\b)/i.test(value);
@@ -200,6 +199,11 @@ async function resumeFreshProjectDraft(){
  input.value=pending.prompt.slice(0,6000);input.dispatchEvent(new Event("input",{bubbles:true}));
  await new Promise(resolve=>requestAnimationFrame(resolve));
  resumingFreshProjectDraft=true;try{$("#commandForm").requestSubmit();}finally{resumingFreshProjectDraft=false;}
+}
+function submitNewProjectPrompt(message,resumed=false){
+ if(resumed)return false;
+ if(message&&requestsNewProject(message)){startNewProject({prompt:message});return true;}
+ return false;
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
@@ -2219,9 +2223,10 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
 }
 $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),message=input.value.trim();
+ const resumedFreshProjectDraft=resumingFreshProjectDraft;resumingFreshProjectDraft=false;
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
- if(message&&requestsNewProject(message)){startNewProject({prompt:message});return;}
+ if(submitNewProjectPrompt(message,resumedFreshProjectDraft))return;
  showChatSurface();
  if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
