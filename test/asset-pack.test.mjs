@@ -59,13 +59,13 @@ test('a pack has finished symbols, untouched sources, contact sheet, manifest, R
 
 test('asset_pack_publish reads verified project art, stores the pack and announces it for the chat gallery', async () => {
   const a = await symbolPng(); const sha = createHash('sha256').update(a).digest('hex');
-  const r2 = new Map(); r2.set('obj/koi', a);
+  const objectKey = 'projects/' + 'p'.repeat(32) + '/assets/' + sha; const r2 = new Map(); r2.set(objectKey, a);
   const env = { GAME_ASSETS: {
     get: async key => r2.has(key) ? { size: r2.get(key).length, arrayBuffer: async () => r2.get(key).buffer.slice(0), body: r2.get(key), customMetadata: r2.get(key).meta ?? { projectId: 'p'.repeat(32), sha256: sha } } : null,
     put: async (key, bytes, opts) => { const copy = new Uint8Array(bytes); copy.meta = opts.customMetadata; r2.set(key, copy); }
   } };
   const events = [];
-  const pc = { listProjectAssets: async () => [{ assetId: 'koi', role: 'slot-symbol-high', kind: 'icon', contentType: 'image/png', objectKey: 'obj/koi', sha256: sha, scope: 'game' }] };
+  const pc = { listProjectAssets: async () => [{ assetId: 'koi', role: 'slot-symbol-high', kind: 'icon', contentType: 'image/png', objectKey, sha256: sha, scope: 'game' }] };
   const tool = createAssetPackTool({ env, projectId: 'p'.repeat(32), projectCoordinator: pc, emit: e => events.push(e) });
   const res = await tool.execute({ title: 'Koi pack', size: 256 });
   assert.equal(res.ok, true); assert.equal(res.count, 1);
@@ -84,12 +84,12 @@ test('asset_pack_publish reads verified project art, stores the pack and announc
   }] };
   const corruptTool = createAssetPackTool({ env, projectId: 'p'.repeat(32), projectCoordinator: corruptCoordinator });
   const foreignObject = { ...env, GAME_ASSETS: { ...env.GAME_ASSETS,
-    get: async key => key === 'obj/koi' ? { size: a.length, arrayBuffer: async () => a.buffer.slice(0), customMetadata: { projectId: 'q'.repeat(32), sha256: sha } } : env.GAME_ASSETS.get(key),
+    get: async key => key === objectKey ? { size: a.length, arrayBuffer: async () => a.buffer.slice(0), customMetadata: { projectId: 'q'.repeat(32), sha256: sha } } : env.GAME_ASSETS.get(key),
   } };
   const foreignTool = createAssetPackTool({ env: foreignObject, projectId: 'p'.repeat(32), projectCoordinator: corruptCoordinator });
   assert.equal((await foreignTool.execute({ title: 'Foreign asset' })).error, 'ASSET_PACK_OBJECT_INTEGRITY_FAILED');
   const malformedTool = createAssetPackTool({ env, projectId: 'p'.repeat(32), projectCoordinator: {
-    listProjectAssets: async () => [{ assetId: 'koi', objectKey: 'projects/p/assets/koi', size: a.length, contentType: 'image/png' }]
+    listProjectAssets: async () => [{ assetId: 'koi', objectKey, size: a.length, contentType: 'image/png' }]
   } });
   assert.equal((await malformedTool.execute({ title: 'Missing hash' })).error, 'ASSET_PACK_METADATA_INVALID');
   assert.match(gameProductionGuidance(), /create brand-new original art/);
