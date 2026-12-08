@@ -111,7 +111,7 @@ test("Studio navigation is a deliberate overlay drawer at every viewport size", 
   assert.match(html, /menu\.hidden=!open;backdrop\.hidden=!open/);
   assert.match(html, /\$\("#studio"\)\.classList\.remove\("rail-docked"\)/);
   assert.match(html, /const RAIL_PREF_KEY="nyaninja\.rail\.v2"/);
-  assert.match(html, /function railPreferredOpen\(\)\{try\{return localStorage\.getItem\(RAIL_PREF_KEY\)==="open"\}/);
+  assert.match(html, /function railPreferredOpen\(\)\{try\{return localStorage\.getItem\(RAIL_PREF_KEY\)==="open";\}/);
   assert.doesNotMatch(html, /railDocked\(\)|railDockQuery/);
   assert.ok(cssDeclarations.some(rule => rule.selector === ".studio .studio-rail" && rule.props.get("position") === "absolute"), "the menu is a floating overlay, not a permanent chat column");
   assert.match(html, /id="gameLibraryToggle"/);
