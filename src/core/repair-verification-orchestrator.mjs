@@ -79,27 +79,59 @@ export function createRepairVerificationOrchestrator({
       }
       if (state.attempt >= 5) return { status: 'unknown', reason: 'REPAIR_VERIFICATION_ATTEMPT_LIMIT', missionId };
 
-      const snapshot = await coordinator.getWorkspaceExecutionSnapshot();
-      if (!snapshot || !Array.isArray(snapshot.files) || !Number.isSafeInteger(snapshot.revision)) {
-        return { status: 'unknown', reason: 'REPAIR_VERIFICATION_SNAPSHOT_UNAVAILABLE', missionId };
-      }
       const attempt = (state.attempt ?? 0) + 1;
-      const snapshotFiles = snapshot.files.map(file => {
-        if (!isRecord(file) || typeof file.path !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '')) {
-          fail('REPAIR_VERIFICATION_SNAPSHOT_FILE_INVALID');
-        }
-        return {
-          path: file.path, sha256: file.sha256,
-          ...(Number.isSafeInteger(file.version) ? { version: file.version } : {})
-        };
-      }).sort((a, b) => a.path.localeCompare(b.path));
-      const snapshotDigest = sha256(canonicalJson({
-        revision: snapshot.revision, files: snapshotFiles
-      }));
       const base = {
         actionDigest: state.actionDigest, capsuleSha256: state.capsuleSha256,
         sourceRevision: state.sourceRevision, attempt
       };
+      let snapshot = null, snapshotDigest = null, snapshotFailure = null;
+      try {
+        snapshot = await coordinator.getWorkspaceExecutionSnapshot();
+        if (!snapshot || !Array.isArray(snapshot.files) || !Number.isSafeInteger(snapshot.revision)) {
+          snapshotFailure = 'REPAIR_VERIFICATION_SNAPSHOT_UNAVAILABLE';
+        } else {
+          const snapshotFiles = snapshot.files.map(file => {
+            if (!isRecord(file) || typeof file.path !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '')) {
+              fail('REPAIR_VERIFICATION_SNAPSHOT_FILE_INVALID');
+            }
+            return {
+              path: file.path, sha256: file.sha256,
+              ...(Number.isSafeInteger(file.version) ? { version: file.version } : {})
+            };
+          }).sort((a, b) => a.path.localeCompare(b.path));
+          snapshotDigest = sha256(canonicalJson({ revision: snapshot.revision, files: snapshotFiles }));
+        }
+      } catch (error) {
+        snapshotFailure = /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+          ? String(error.message) : 'REPAIR_VERIFICATION_SNAPSHOT_UNAVAILABLE';
+      }
+      if (snapshotFailure) {
+        snapshotDigest = sha256(canonicalJson({
+          sourceRevision: state.sourceRevision, snapshotFailure
+        }));
+        await append(projectId, missionId, 'mission.repair_verification_started', {
+          ...base, snapshotDigest
+        }, 'repair-verification-start:' + state.actionDigest + ':' + attempt, attempt);
+        const checks = [];
+        for (const id of CHECKS) {
+          const payload = {
+            ...base, checkId: id, workspaceRevision: state.sourceRevision,
+            status: 'unknown', reason: snapshotFailure
+          };
+          await append(projectId, missionId, 'mission.repair_check_recorded', payload,
+            'repair-verification-check:' + state.actionDigest + ':' + id + ':' + attempt, attempt);
+          checks.push({ id, status: 'unknown', reason: snapshotFailure });
+        }
+        const finalEvidence = evidenceDigest({
+          actionDigest: state.actionDigest, capsuleSha256: state.capsuleSha256,
+          sourceRevision: state.sourceRevision, snapshotDigest, attempt, checks
+        });
+        await append(projectId, missionId, 'mission.repair_verification_completed', {
+          ...base, evidenceDigest: finalEvidence, status: 'unknown'
+        }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
+        emit?.({ type: 'repair.verification_completed', missionId, attempt, status: 'unknown', reason: snapshotFailure });
+        return { status: 'unknown', reason: snapshotFailure, missionId, attempt, snapshotDigest, checks };
+      }
       await append(projectId, missionId, 'mission.repair_verification_started', {
         ...base, snapshotDigest
       }, 'repair-verification-start:' + state.actionDigest + ':' + attempt, attempt);
