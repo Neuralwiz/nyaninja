@@ -2375,13 +2375,13 @@ a.rail-action { text-decoration: none; }
   .rail-foot #newProjectButton { grid-column: auto; }
   .chat-message.assistant { padding-left: 0; padding-top: 32px; }
   .chat-message.assistant::before { width: 23px; height: 23px; }
-  .prompt-row {
+  .studio .prompt-row {
     width: calc(100% - 2 * var(--chat-gutter));
     min-height: 58px;
     margin-bottom: max(4px, var(--studio-safe-bottom));
     border-radius: 17px;
   }
-  .send { width: 42px; min-width: 42px; height: 42px; }
+  .studio .send { width: 44px; min-width: 44px; height: 44px; }
   .chat-log { padding-top: 20px; padding-bottom: 20px; }
   .chat-log.active { gap: 22px; }
 }
