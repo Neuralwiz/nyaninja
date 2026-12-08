@@ -33,9 +33,9 @@ function assertString(value, code, max = 256) {
   return value;
 }
 
-function validateInputBindings(value, { taskId, dependsOn }) {
+function validateInputBindings(value, { dependsOn, toolArguments }) {
   if (value === undefined) return [];
-  if (!Array.isArray(value) || value.length > 16) fail('MISSION_TASK_INPUT_BINDINGS_INVALID');
+  if (!Array.isArray(value) || value.length > 16 || !isRecord(toolArguments)) fail('MISSION_TASK_INPUT_BINDINGS_INVALID');
   const destinations = [];
   return value.map(binding => {
     if (!isRecord(binding) ||
@@ -52,8 +52,18 @@ function validateInputBindings(value, { taskId, dependsOn }) {
       }
       return parts;
     };
-    const from = parsePointer(binding.fromPath);
+    parsePointer(binding.fromPath);
     const to = parsePointer(binding.toPath);
+    let target = toolArguments;
+    for (const segment of to) {
+      if (Array.isArray(target)) {
+        if (!/^(0|[1-9][0-9]*)$/.test(segment) || Number(segment) >= target.length) fail('MISSION_TASK_INPUT_BINDING_TARGET_MISSING');
+        target = target[Number(segment)];
+      } else {
+        if (!isRecord(target) || !Object.hasOwn(target, segment)) fail('MISSION_TASK_INPUT_BINDING_TARGET_MISSING');
+        target = target[segment];
+      }
+    }
     if (destinations.some(existing => existing.length <= to.length && existing.every((part, index) => part === to[index]) ||
         to.length <= existing.length && to.every((part, index) => part === existing[index]))) {
       fail('MISSION_TASK_INPUT_BINDING_TARGET_OVERLAP');
@@ -124,7 +134,7 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
     const dependsOn = assertStringList(task.dependsOn ?? [], 'MISSION_TASK_DEPENDENCIES_INVALID', 8);
     if (dependsOn.includes(task.id)) fail('MISSION_TASK_SELF_DEPENDENCY');
     const context = boundedJson(task.context ?? {}, 8192, 'MISSION_TASK_CONTEXT_INVALID');
-    const inputBindings = validateInputBindings(context.inputBindings, { taskId: task.id, dependsOn });
+    const inputBindings = validateInputBindings(context.inputBindings, { dependsOn, toolArguments: context.toolArguments });
     if (inputBindings.length) context.inputBindings = inputBindings;
     else delete context.inputBindings;
     assertString(task.resultSchema, 'MISSION_TASK_RESULT_SCHEMA_INVALID', 160);
