@@ -2416,6 +2416,12 @@ test('R2 binary assets are integrity-checked and serialized for isolated executi
   }};
   const result = await loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId);
   assert.deepEqual(result, [{ path: asset.path, sha256, contentBase64: Buffer.from(bytes).toString('base64') }]);
+  assert.match(result.inventoryDigest, /^[a-f0-9]{64}$/);
+  const rebound = await loadProjectBinaryAssetsForExecution({
+    async listProjectAssets() { return [{ ...asset, binding: { gameObjectId: 'player-main' }, version: 2 }]; }
+  }, bucket, projectId);
+  assert.notEqual(result.inventoryDigest, rebound.inventoryDigest,
+    'binding metadata and asset version are part of the build/audit cache identity');
 });
 
 test('binary asset cache identity is stable by path and content hash, and changes with either', () => {
