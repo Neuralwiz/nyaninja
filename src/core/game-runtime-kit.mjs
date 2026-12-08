@@ -362,14 +362,14 @@ export function installNyaKit(root) {
     let frameTime = t;
     if (spr.states) {
       const selectedState = spr.states[state] ? state : state === 'run' && spr.states.walk ? 'walk' : spr.states.idle ? 'idle' : Object.keys(spr.states)[0];
+      const clockId = String(o.animationId || type).slice(0, 120);
+      let clock = animationClocks.get(clockId);
+      if (!clock || clock.state !== selectedState || clock.sprite !== spr) {
+        clock = { state: selectedState, startedAt: t, sprite: spr };
+        animationClocks.set(clockId, clock);
+        if (animationClocks.size > 512) animationClocks.delete(animationClocks.keys().next().value);
+      }
       if (spr.loopByState?.[selectedState] === false) {
-        const clockId = String(o.animationId || type).slice(0, 120);
-        let clock = animationClocks.get(clockId);
-        if (!clock || clock.state !== selectedState) {
-          clock = { state: selectedState, startedAt: t };
-          animationClocks.set(clockId, clock);
-          if (animationClocks.size > 512) animationClocks.delete(animationClocks.keys().next().value);
-        }
         frameTime = Number.isFinite(o.animationTime) ? Math.max(0, o.animationTime) : Math.max(0, t - clock.startedAt);
       }
     }
