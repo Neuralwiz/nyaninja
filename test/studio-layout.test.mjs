@@ -101,10 +101,18 @@ test("Studio navigation is a deliberate overlay drawer at every viewport size", 
   assert.match(html, /id="missionLibrarySearch" type="search"/);
   assert.match(html, /id="missionLibraryList"/);
   assert.match(html, /id="railProjectList"/);
+  assert.match(html, /class="rail-tools"/);
+  assert.match(html, /<summary aria-label="Visa projektverktyg">/);
+  assert.match(html, /id="connectionsLink"/);
+  assert.match(html, /id="importGameButton"/);
+  assert.match(html, /id="memoryToggle"/);
+  assert.match(html, /id="newProjectButton"/);
   assert.match(html, /function setStudioMenu/);
   assert.match(html, /menu\.hidden=!open;backdrop\.hidden=!open/);
   assert.match(html, /\$\("#studio"\)\.classList\.remove\("rail-docked"\)/);
+  assert.match(html, /const RAIL_PREF_KEY="nyaninja\.rail\.v2"/);
   assert.match(html, /function railPreferredOpen\(\)\{try\{return localStorage\.getItem\(RAIL_PREF_KEY\)==="open"\}/);
+  assert.doesNotMatch(html, /railDocked\(\)|railDockQuery/);
   assert.ok(cssDeclarations.some(rule => rule.selector === ".studio .studio-rail" && rule.props.get("position") === "absolute"), "the menu is a floating overlay, not a permanent chat column");
   assert.match(html, /id="gameLibraryToggle"/);
   assert.doesNotMatch(html, /id="missionLibraryToggle"|id="missionLibrary"/, "the history panel inside the chat is replaced by the menu");
