@@ -78,7 +78,7 @@ test('normalizes sprite strips with one shared scale and a stable bottom-centre 
 });
 test('refuses transparent-strip normalization when any frame has no visible pixels',async()=>{
  const width=8,height=4,data=new Uint8ClampedArray(width*height*4);
- for(let y=0;y<4;y++)for(let x=0;x<4;x++){const i=(y*width+x)*4;data.set([200,90,40,255],i);}
+ {const i=(1*width+1)*4;data.set([200,90,40,255],i);}
  const bytes=await encodePng({width,height,data}),{tool,stored,source}=setup(bytes);
  await assert.rejects(()=>tool.execute({sourceAssetId:source.assetId,expectedSha256:source.sha256,operations:[],slice:{
   cols:2,rows:1,outputAssetIds:['hero-empty-0','hero-empty-1'],outputPathBase:'public/assets/hero/empty',

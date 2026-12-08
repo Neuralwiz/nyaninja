@@ -325,7 +325,7 @@ export function slice(img,{cols=4,rows=4}={}){
  */
 export function normalizeSpriteFrames(frames,{padding=2,pixelArt=false,alphaThreshold=12}={}){
  if(!Array.isArray(frames)||frames.length<2||frames.length>64)throw fail('RASTER_SPRITE_FRAME_COUNT_INVALID');
- const width=frames[0]?.width,height=frames[0]?.height,pad=Math.round(padding),threshold=Math.round(alphaThreshold);
+ const width=frames[0]?.width,height=frames[0]?.height,pad=padding,threshold=alphaThreshold;
  if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||
     !Number.isSafeInteger(pad)||pad<0||pad>64||!Number.isSafeInteger(threshold)||threshold<1||threshold>255||
     typeof pixelArt!=='boolean'||width<=pad*2||height<=pad*2)throw fail('RASTER_SPRITE_NORMALIZE_OPTIONS_INVALID');
