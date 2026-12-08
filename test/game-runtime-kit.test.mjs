@@ -31,7 +31,8 @@ test('compiled sequence descriptors feed NyaKit and preserve authored frame pivo
   const kit = installNyaKit(spriteRoot());
   const sequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'walk', fps: 12, loop: false, pivot: { x: 0.5, y: 0.75 }, frames: [{ src: 'walk-0.png' }, { src: 'walk-1.png' }] };
   const attackSequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'attack', fps: 2, loop: true, frames: [{ src: 'attack-0.png' }, { src: 'attack-1.png' }] };
-  const animation = await kit.loadAnimation('hero', { walk: sequence, attack: attackSequence }, { height: 14 });
+  const idleSequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'idle', fps: 4, loop: true, frames: [{ src: 'idle-0.png' }] };
+  const animation = await kit.loadAnimation('hero', { walk: sequence, attack: attackSequence, idle: idleSequence }, { height: 14 });
   assert.equal(animation.fpsByState.walk, 12);
   assert.equal(animation.loopByState.walk, false);
   assert.equal(animation.states.walk.length, 2);
@@ -44,6 +45,9 @@ test('compiled sequence descriptors feed NyaKit and preserve authored frame pivo
   assert.equal(drawn.at(-1), animation.states.walk[0].canvas, 'one-shot animation starts at its first frame even after a long-running session');
   kit.draw(ctx, 'hero', 0, 0, { type: 'hero', animationId: 'hero-attack-1', state: 'walk', t: 91000, shadow: false });
   assert.equal(drawn.at(-1), animation.states.walk[1].canvas, 'non-looping sequence advances and holds its final frame');
+  kit.draw(ctx, 'hero', 0, 0, { type: 'hero', animationId: 'hero-attack-1', state: 'idle', t: 92000, shadow: false });
+  kit.draw(ctx, 'hero', 0, 0, { type: 'hero', animationId: 'hero-attack-1', state: 'walk', t: 93000, shadow: false });
+  assert.equal(drawn.at(-1), animation.states.walk[0].canvas, 'returning to a one-shot state after idle starts a fresh playback');
   kit.draw(ctx, 'hero', 0, 0, { type: 'hero', animationId: 'hero-loop', state: 'attack', t: 1000, shadow: false });
   assert.equal(drawn.at(-1), animation.states.attack[0].canvas, 'per-state FPS and looping are applied independently');
   await assert.rejects(() => kit.loadAnimation('bad-fps', { walk: { frames: [{ src: 'a.png' }], fps: 40 } }), /NYAKIT_ANIMATION_FPS_INVALID/);
