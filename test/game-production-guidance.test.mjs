@@ -293,3 +293,11 @@ test('game production guidance adopts reusable Roblox-style world methods and Ni
     'do not create a second asset registry'
   ]) assert.ok(guidance.includes(phrase), 'missing production method: ' + phrase);
 });
+
+test('guides animation production toward coherent strip generation and shared-scale normalization',()=>{
+ const guidance=gameProductionGuidance();
+ assert.match(guidance,/one approved in-game seed frame/);
+ assert.match(guidance,/complete action as one coherent strip/);
+ assert.match(guidance,/slice\.normalize/);
+ assert.match(guidance,/semantic foot detection/);
+});
