@@ -26,8 +26,8 @@ function event(current, type, payload = {}) {
 function start() {
   return reduceMission(null, event(null, 'mission.accepted', { goal: 'Build a website' }));
 }
-function compiledPlanFor(missionId = 'mission-1', projectId = 'project-1') {
-  const tasks = [{ id: 'research' }];
+function compiledPlanFor(missionId = 'mission-1', projectId = 'project-1', requirementIds = []) {
+  const tasks = [{ id: 'research', ...(requirementIds.length ? { requirementIds } : {}) }];
   const canonicalPlan = {
     schema: 'nyaninja/mission-plan/v1',
     missionId,
@@ -692,6 +692,16 @@ test('durable Mission activity accepts only complete digest-bound owner requirem
   });
   const accepted = apply(m, 'mission.agent_activity', batch(requirementContract));
   assert.equal(accepted.lastAgentRun.activityCount, 1);
+  assert.equal(accepted.requirementContract.digest, requirementContract.digest);
+  const mappedPlan = compiledPlanFor(accepted.missionId, accepted.projectId, ['working-door']);
+  const mappedMission = reduceMission(accepted, event(accepted, 'mission.plan_committed', {
+    compiledPlan: mappedPlan, planDigest: mappedPlan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
+  }));
+  assert.equal(mappedMission.state, 'planned');
+  const unknownPlan = compiledPlanFor(accepted.missionId, accepted.projectId, ['unknown-requirement']);
+  assert.throws(() => reduceMission(accepted, event(accepted, 'mission.plan_committed', {
+    compiledPlan: unknownPlan, planDigest: unknownPlan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
+  })), /MISSION_PLAN_REQUIREMENT_MAPPING_INVALID/);
   assert.throws(() => apply(m, 'mission.agent_activity', batch({
     ...requirementContract,
     objectives: requirementContract.objectives.map(row => ({ ...row, outcome: 'Tampered outcome' }))
