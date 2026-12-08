@@ -221,6 +221,12 @@ export function installNyaKit(root) {
     const work = makeCanvas(w, h);
     const wctx = work.getContext('2d', { willReadFrequently: true });
     wctx.drawImage(img, 0, 0, w, h);
+    if (opts.pivot !== undefined && (!opts.pivot || typeof opts.pivot !== 'object' || Array.isArray(opts.pivot) ||
+        Object.keys(opts.pivot).some(key => !['x','y'].includes(key)) ||
+        !Number.isFinite(opts.pivot.x) || !Number.isFinite(opts.pivot.y) ||
+        opts.pivot.x < 0 || opts.pivot.x > 1 || opts.pivot.y < 0 || opts.pivot.y > 1)) {
+      throw new Error('NYAKIT_SPRITE_PIVOT_INVALID');
+    }
     const kind = opts.kind || 'sprite';
     const qa = { id, url: String(url).slice(0, 160), kind, sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
     let canvas = work, anchorX = w / 2, anchorY = h;
@@ -257,8 +263,8 @@ export function installNyaKit(root) {
           const cctx = canvas.getContext('2d');
           cctx.imageSmoothingEnabled = true;
           cctx.drawImage(work, b.x - pad, b.y - pad, tw, th, 0, 0, canvas.width, canvas.height);
-          anchorX = canvas.width / 2;
-          anchorY = opts.anchor === 'center' ? canvas.height / 2 : target;
+          anchorX = opts.pivot ? (opts.pivot.x * w - (b.x - pad)) * s : canvas.width / 2;
+          anchorY = opts.pivot ? (opts.pivot.y * h - (b.y - pad)) * s : opts.anchor === 'center' ? canvas.height / 2 : target;
         }
       }
     }
@@ -271,11 +277,14 @@ export function installNyaKit(root) {
   async function loadAnimation(id, states, opts = {}) {
     const out = { id, states: Object.create(null), height: Number(opts.height) || 96, fps: Number(opts.fps) || 8 };
     for (const [state, urls] of Object.entries(states || {})) {
-      const list = Array.isArray(urls) ? urls : [urls];
+      const descriptor = urls && typeof urls === 'object' && !Array.isArray(urls) && Array.isArray(urls.frames) ? urls : null;
+      const list = descriptor ? descriptor.frames.map(frame => frame && typeof frame.src === 'string' ? frame.src : null) : Array.isArray(urls) ? urls : [urls];
+      if (!list.length || list.some(url => typeof url !== 'string' || !url)) throw new Error('NYAKIT_ANIMATION_FRAME_URL_INVALID:' + state);
       out.states[state] = [];
       for (let i = 0; i < list.length; i++) {
-        out.states[state].push(await loadSprite(id + ':' + state + ':' + i, list[i], { ...opts, height: out.height }));
+        out.states[state].push(await loadSprite(id + ':' + state + ':' + i, list[i], { ...opts, height: out.height, ...(descriptor?.pivot ? { pivot: descriptor.pivot } : {}) }));
       }
+      if (descriptor && Number.isFinite(descriptor.fps) && descriptor.fps > 0) out.fps = descriptor.fps;
     }
     if (!Object.keys(out.states).length) throw new Error('NYAKIT_ANIMATION_EMPTY');
     sprites[id] = out;
