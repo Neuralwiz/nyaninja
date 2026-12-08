@@ -84,10 +84,17 @@ export function createRepairVerificationOrchestrator({
         return { status: 'unknown', reason: 'REPAIR_VERIFICATION_SNAPSHOT_UNAVAILABLE', missionId };
       }
       const attempt = (state.attempt ?? 0) + 1;
+      const snapshotFiles = snapshot.files.map(file => {
+        if (!isRecord(file) || typeof file.path !== 'string' || !/^[a-f0-9]{64}$/.test(file.sha256 ?? '')) {
+          fail('REPAIR_VERIFICATION_SNAPSHOT_FILE_INVALID');
+        }
+        return {
+          path: file.path, sha256: file.sha256,
+          ...(Number.isSafeInteger(file.version) ? { version: file.version } : {})
+        };
+      }).sort((a, b) => a.path.localeCompare(b.path));
       const snapshotDigest = sha256(canonicalJson({
-        revision: snapshot.revision,
-        files: snapshot.files.map(file => ({ path: file.path, sha256: file.sha256, version: file.version }))
-          .sort((a, b) => a.path.localeCompare(b.path))
+        revision: snapshot.revision, files: snapshotFiles
       }));
       const base = {
         actionDigest: state.actionDigest, capsuleSha256: state.capsuleSha256,
@@ -100,13 +107,14 @@ export function createRepairVerificationOrchestrator({
 
       const checks = [];
       const record = async (checkId, status, extra = {}) => {
-        const payload = Object.fromEntries(Object.entries({
+        const cleanExtra = Object.fromEntries(Object.entries(extra).filter(([, value]) => value !== undefined));
+        const payload = {
           ...base, checkId, workspaceRevision: state.sourceRevision,
-          status: checkStatus(status), ...extra
-        }).filter(([, value]) => value !== undefined));
+          status: checkStatus(status), ...cleanExtra
+        };
         await append(projectId, missionId, 'mission.repair_check_recorded', payload,
           'repair-verification-check:' + state.actionDigest + ':' + checkId + ':' + attempt, attempt);
-        checks.push({ id: checkId, status: payload.status, ...extra });
+        checks.push({ id: checkId, status: payload.status, ...cleanExtra });
         emit?.({ type: 'repair.verification_check', missionId, checkId, status: payload.status, reason: extra.reason ?? null });
       };
 
@@ -155,7 +163,11 @@ export function createRepairVerificationOrchestrator({
             browserPassed ? 'passed' : browserFailed ? 'failed' : browserNotRun ? 'not_run' : 'unknown',
             {
               ...(browserPassed || browserFailed ? { evidenceDigest: evidenceDigest({
-                artifactDigest, browserEvidence: buildResult.browserEvidence
+                artifactDigest,
+                status: buildResult?.browserEvidence?.status ?? null,
+                errorCount: buildResult?.browserEvidence?.errorCount ?? null,
+                readyState: buildResult?.browserEvidence?.readyState ?? null,
+                title: buildResult?.browserEvidence?.title ?? null
               }) } : {}),
               ...(browserPassed ? { artifactDigest } : {}),
               ...(!browserPassed ? { reason: buildResult?.browserEvidence?.reason ?? 'COMPILED_ARTIFACT_BROWSER_RUN_NOT_PROVEN' } : {})
@@ -177,7 +189,10 @@ export function createRepairVerificationOrchestrator({
               const valid = verified?.resultDigest === resultDigest;
               const status = valid ? checkStatus(verified.status) : 'unknown';
               await record('independent_verifier', status, {
-                ...(status === 'passed' || status === 'failed' ? { evidenceDigest: evidenceDigest(verified) } : {}),
+                ...(status === 'passed' || status === 'failed' ? { evidenceDigest: evidenceDigest({
+                  status: verified.status, resultDigest: verified.resultDigest,
+                  reason: verified.reason ?? null, verifierId: verifierBinding.toolName
+                }) } : {}),
                 ...(status === 'passed' ? { verifierId: verifierBinding.toolName } : {}),
                 ...(status !== 'passed' ? { reason: verified?.reason ?? 'INDEPENDENT_VERIFIER_NOT_PROVEN' } : {})
               });
