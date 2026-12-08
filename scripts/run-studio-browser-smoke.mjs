@@ -163,6 +163,28 @@ try {
   assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'true', 'Studio did not open on the phone');
   const phoneStudio = await page.locator('#gameRoom').boundingBox();
   assert.ok(phoneStudio && phoneStudio.width >= 389 && phoneStudio.y <= 60, 'phone Studio is not a full screen: ' + JSON.stringify(phoneStudio));
+  // Expanded play is a true immersive surface: game reaches all viewport edges and Studio chrome leaves.
+  await page.locator('#studioToggle').click();
+  await page.evaluate(() => {
+    document.querySelector('#projectPreview').classList.add('active');
+    document.querySelector('#studio').classList.add('preview-expanded');
+  });
+  const immersive = await page.evaluate(() => {
+    const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: r.top, right: r.right, bottom: r.bottom, left: r.left }; };
+    return {
+      scene: rect('#gameRoom'),
+      preview: rect('#projectPreview'),
+      headerOpacity: getComputedStyle(document.querySelector('#studioHeader')).opacity,
+      headerPointerEvents: getComputedStyle(document.querySelector('#studioHeader')).pointerEvents,
+      panelHeadDisplay: getComputedStyle(document.querySelector('.studio-panel-head')).display
+    };
+  });
+  assert.ok(immersive.scene.top <= 1 && immersive.scene.left <= 1 && immersive.scene.right >= 389 && immersive.scene.bottom >= 843, 'expanded play does not use the full phone viewport: ' + JSON.stringify(immersive));
+  assert.equal(immersive.headerOpacity, '0', 'Studio header remains visible over expanded gameplay');
+  assert.equal(immersive.headerPointerEvents, 'none', 'hidden Studio header still intercepts gameplay input');
+  assert.equal(immersive.panelHeadDisplay, 'none', 'Studio panel chrome remains visible in immersive play');
+  await page.screenshot({ path: resolve(OUTPUT, 'phone-immersive-play.png') });
+  await page.evaluate(() => document.querySelector('#studio').classList.remove('preview-expanded'));
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'false', 'Escape did not give the chat back');
   report.interactions.phoneStudio = 'passed';
