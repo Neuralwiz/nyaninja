@@ -199,7 +199,7 @@ async function resumeFreshProjectDraft(){
  const input=$("#commandInput");if(!input||$("#commandForm").classList.contains("busy"))return;
  input.value=pending.prompt.slice(0,6000);input.dispatchEvent(new Event("input",{bubbles:true}));
  await new Promise(resolve=>requestAnimationFrame(resolve));
- resumingFreshProjectDraft=true;$("#commandForm").requestSubmit();if(resumingFreshProjectDraft)resumingFreshProjectDraft=false;
+ resumingFreshProjectDraft=true;try{$("#commandForm").requestSubmit();}finally{resumingFreshProjectDraft=false;}
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
