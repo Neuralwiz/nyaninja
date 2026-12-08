@@ -161,6 +161,15 @@ let activeMissionId=(()=>{try{
  if(prior&&confirmed===prior&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(prior))return prior;
  localStorage.removeItem(missionStorageKey);localStorage.removeItem(missionConfirmationKey);
 }catch{}return null;})();
+/** A paid model run always belongs to a real Mission, including the first chat turn
+ * and owner-triggered preview inspections that can happen before the composer is used. */
+function ensureActiveMissionId(){
+ if(activeMissionId&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(activeMissionId))return activeMissionId;
+ const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
+ activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
+ try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
+ return activeMissionId;
+}
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 const chatHistory=[];
 /** Web search is always offered to the model; it decides per turn whether to use it. */
@@ -1106,7 +1115,11 @@ function reportCost(event,payload,missionId,epoch){
 const STREAM_STALL_MS=40_000;
 function liveRunPath(missionId){return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/live";}
 async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
+ // Only an initial owner-triggered run may create a Mission. A reconnect must retain
+ // the exact Mission identity it is attaching to and must never manufacture a new one.
+ if(!attach)ensureActiveMissionId();
  const missionId=activeMissionId;
+ if(!missionId)throw new Error("MISSION_ID_REQUIRED");
  const response=attach
   ?await fetch(liveRunPath(missionId)+"?after="+attach.after+"&epoch="+encodeURIComponent(attach.epoch||""),{headers:{accept:"text/event-stream","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store",signal})
   :await fetch("/api/chat",{method:"POST",headers:{"content-type":"application/json","x-nyaninja-project-key":projectAccessKey},body:JSON.stringify({message,history,images:image?[image]:[],webSearch,stream:true,projectId,missionId,clientMessageId:clientMessageId||crypto.randomUUID()}),signal});
