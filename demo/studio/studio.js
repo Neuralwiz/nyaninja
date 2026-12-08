@@ -1800,7 +1800,7 @@ function syncCrumbs(){
  const brand=document.querySelector(".studio-brand");if(!brand)return;
  const norm=text=>String(text||"").replace(/\s+/g," ").trim().toLocaleLowerCase("sv");
  const chat=norm($("#headerChatTitle")?.textContent),project=norm($("#projectTitle")?.textContent);
- brand.classList.toggle("crumb-same",Boolean(chat&&project)&&(chat.startsWith(project)||project.startsWith(chat)));
+ brand.classList.toggle("crumb-same",Boolean(chat&&project)&&chat===project);
 }
 async function fetchMissions(id){
  const key=projectKeyFor(id);if(!key)throw new Error("PROJECT_KEY_MISSING");
