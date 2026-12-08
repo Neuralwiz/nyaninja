@@ -966,7 +966,7 @@ function addChatMessage(role,content,{image=null,streaming=false}={}){
  return item;
 }
 /** Change the send button's label but keep its icon. */
-function setSendLabel(button,label){let text=button.firstChild;if(!text||text.nodeType!==3){text=document.createTextNode("");button.prepend(text);}text.textContent=label;}
+function setSendLabel(button,label){let text=button.querySelector(".send-label");if(!text){text=document.createElement("span");text.className="send-label";button.prepend(text);}text.textContent=label;}
 /* ── Composer ───────────────────────────────────────────────────────────────
  * One button that is always the right action: Skicka, Stoppa while a run can be
  * stopped, Klar while NyaNinja waits for you in the browser. The text field grows
@@ -996,13 +996,15 @@ function stopActiveRun(){
  }
  $("#commandForm").dataset.stopping="true";renderComposer();activeChatController.abort();
 }
-function fitComposer(){const input=$("#commandInput");input.style.height="";if(input.value)input.style.height=Math.min(Math.max(input.scrollHeight,40),168)+"px";}
+function fitComposer(){const input=$("#commandInput");input.style.height="";if(input.value)input.style.height=Math.min(Math.max(input.scrollHeight,40),168)+"px";
+ // An empty composer shows a quiet send button; text makes it the one lit control on the page.
+ const form=$("#commandForm");if(form)form.dataset.empty=input.value.trim()?"false":"true";}
 function sendChatMessage(text){
  const form=$("#commandForm"),input=$("#commandInput");
  if(form.classList.contains("busy")){toast("Vänta tills NyaNinja är klar, eller stoppa körningen.");return;}
  input.value=String(text||"").slice(0,4000);fitComposer();form.requestSubmit();
 }
-$("#commandInput").addEventListener("input",fitComposer);
+$("#commandInput").addEventListener("input",fitComposer);fitComposer();
 $("#commandInput").addEventListener("keydown",e=>{
  if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing&&e.keyCode!==229){e.preventDefault();$("#commandForm").requestSubmit();}
 });
@@ -1760,13 +1762,27 @@ function relativeWhen(iso){
  if(date.toDateString()===yesterday.toDateString())return "igår";
  return date.toLocaleDateString("sv-SE",{day:"numeric",month:"short"});
 }
+function chatGroup(iso){
+ const time=Date.parse(iso||"");if(!Number.isFinite(time))return "Tidigare";
+ const day=new Date();day.setHours(0,0,0,0);const start=day.getTime();
+ if(time>=start)return "Idag";
+ if(time>=start-86_400_000)return "Igår";
+ if(time>=start-6*86_400_000)return "Senaste veckan";
+ if(time>=start-29*86_400_000)return "Senaste 30 dagarna";
+ return "Tidigare";
+}
 function projectKeyFor(id){
  if(id===projectId)return projectAccessKey;
  try{const key=localStorage.getItem("nyaninja.project-key.v1:"+id);return /^[a-f0-9]{64}$/.test(key||"")?key:null;}catch{return null;}
 }
 function missionTitle(mission){return String(mission?.goal||"").replace(/\s+/g," ").trim().slice(0,90)||"Chatt utan titel";}
 /** The open conversation's name, above the chat. */
-function setChatTitle(text){const el=$("#chatTitle");if(el){const title=String(text||"").replace(/\s+/g," ").trim().slice(0,90)||"Ny chatt";el.textContent=title;el.title=title;}}
+function setChatTitle(text){
+ const title=String(text||"").replace(/\s+/g," ").trim().slice(0,90)||"Ny chatt";
+ const el=$("#chatTitle");if(el){el.textContent=title;el.title=title;}
+ // The header reads project › chat, so the conversation needs no title bar of its own.
+ const crumb=$("#headerChatTitle");if(crumb){crumb.textContent=title==="Ny chatt"?"":title;crumb.title=title;}
+}
 async function fetchMissions(id){
  const key=projectKeyFor(id);if(!key)throw new Error("PROJECT_KEY_MISSING");
  const response=await fetch("/v1/projects/"+encodeURIComponent(id)+"/missions?limit=30",{headers:{accept:"application/json","x-nyaninja-project-key":key},credentials:"same-origin",cache:"no-store"});
@@ -1834,7 +1850,14 @@ function renderMissionLibrary({force=false}={}){
  const listed=missionLibraryMissions.some(mission=>mission.missionId===activeMissionId);
  const pending=!listed&&activeMissionId&&$("#chatLog").classList.contains("active")?[{missionId:activeMissionId,goal:$("#chatTitle")?.textContent||"",updatedAt:new Date().toISOString()}]:[];
  const rows=[...pending,...missionLibraryMissions].filter(matches);
- list.replaceChildren(...rows.map(mission=>chatRow(mission)));
+ // Grouped by when they were last touched, newest first, like a desktop app's history.
+ const nodes=[];let group="";
+ for(const mission of rows){
+  const label=chatGroup(mission.updatedAt);
+  if(label!==group){group=label;const head=document.createElement("li");head.className="rail-group";head.setAttribute("aria-hidden","true");head.textContent=label;nodes.push(head);}
+  nodes.push(chatRow(mission));
+ }
+ list.replaceChildren(...nodes);
  status.textContent=rows.length?"":missionLibraryLoading?"Hämtar chattar…":missionLibraryError?"Chattarna kunde inte läsas just nu.":query?"Inga chattar matchar.":"Inga chattar än. Det du skriver sparas här.";
  status.hidden=!status.textContent;
  renderOtherProjects(matches);
@@ -2286,6 +2309,9 @@ $("#studioRail").addEventListener("click",e=>{
 });
 document.addEventListener("keydown",e=>{
  if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==="k"){e.preventDefault();showChatSurface();$("#commandInput").focus();return;}
+ // "/" searches the chats, as in most desktop tools, unless you are typing somewhere.
+ if(e.key==="/"&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&!e.target.closest?.("input,textarea,select,[contenteditable]")){
+  e.preventDefault();if($("#studioRail").hidden)setStudioMenu(true,{focus:false});$("#missionLibrarySearch").focus();return;}
  if(e.key!=="Escape")return;
  if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioToggle").focus();return;}
  if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#studioMenuToggle").focus();return;}

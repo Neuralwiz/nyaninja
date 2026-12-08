@@ -42,20 +42,22 @@
     <span class="studio-brand-name">NyaNinja</span>
     <span class="studio-brand-divider" aria-hidden="true"></span>
     <span class="studio-brand-context" id="projectTitle" title="Aktuellt projekt">Nytt projekt</span>
+    <span class="studio-crumb-sep" aria-hidden="true"></span>
+    <span class="studio-crumb-chat" id="headerChatTitle"></span>
   </div>
-  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa arbetsyta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span>Arbetsyta</span></button>
+  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa arbetsyta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span class="studio-toggle-label">Arbetsyta</span></button>
   <div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite" data-tone="success"><i aria-hidden="true"></i><span>Redo</span></div>
 </header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
 
 <nav class="studio-rail" id="studioRail" aria-label="Chattar och projekt" hidden>
   <div class="rail-top">
-    <button type="button" class="rail-new" id="newMissionButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Ny chatt</span></button>
+    <button type="button" class="rail-new" id="newMissionButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h8"/><path d="M16.4 4.6a2 2 0 0 1 2.9 2.9L8 18.8l-4 1 1-4Z"/></svg><span>Ny chatt</span></button>
   </div>
-  <label class="rail-search"><span class="sr-only">Sök bland chattarna</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök chattar"></label>
+  <label class="rail-search"><span class="sr-only">Sök bland chattarna</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg><input id="missionLibrarySearch" type="search" autocomplete="off" placeholder="Sök"><kbd class="rail-kbd" aria-hidden="true">/</kbd></label>
   <div class="rail-scroll">
     <section class="rail-section" aria-labelledby="railCurrentTitle">
-      <h2 class="rail-heading" id="railCurrentTitle">Chattar</h2>
+      <h2 class="rail-heading sr-only" id="railCurrentTitle">Chattar</h2>
       <ol class="rail-chats" id="missionLibraryList"></ol>
       <p class="rail-status" id="missionLibraryStatus" role="status"></p>
     </section>
@@ -64,13 +66,13 @@
       <ol class="rail-projects" id="railProjectList"></ol>
     </section>
   </div>
-  <div class="rail-foot">
-    <button type="button" class="rail-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg><span>Mina spel</span></button>
-    <a class="rail-action rail-connections-link" id="connectionsLink" href="./connections.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5 7.7 16.3a3 3 0 0 1-4.2-4.2l4-4a3 3 0 0 1 4.2 0"/><path d="m14.5 9.5 1.8-1.8a3 3 0 0 1 4.2 4.2l-4 4a3 3 0 0 1-4.2 0"/><path d="m8.5 15.5 7-7"/></svg><span>Anslutningar</span></a>
-    <button type="button" class="rail-action" id="importGameButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10.5M8 10.5l4 4 4-4"/><path d="M5 15.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.5"/></svg><span>Importera spel</span></button>
+  <div class="rail-foot" role="toolbar" aria-label="Projektverktyg">
+    <button type="button" class="rail-action" id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="6" width="17" height="12" rx="3.5"/><path d="M8 10.5v3M6.5 12h3"/><circle cx="15.5" cy="11" r=".9"/><circle cx="17.2" cy="13.4" r=".9"/></svg><span class="rail-action-label">Mina spel</span></button>
+    <a class="rail-action rail-connections-link" id="connectionsLink" href="./connections.html"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 14.5 7.7 16.3a3 3 0 0 1-4.2-4.2l4-4a3 3 0 0 1 4.2 0"/><path d="m14.5 9.5 1.8-1.8a3 3 0 0 1 4.2 4.2l-4 4a3 3 0 0 1-4.2 0"/><path d="m8.5 15.5 7-7"/></svg><span class="rail-action-label">Anslutningar</span></a>
+    <button type="button" class="rail-action" id="importGameButton"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10.5M8 10.5l4 4 4-4"/><path d="M5 15.5V18a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2.5"/></svg><span class="rail-action-label">Importera spel</span></button>
     <input type="file" id="importGameInput" webkitdirectory directory multiple hidden>
-    <button type="button" class="rail-action" id="memoryToggle" aria-expanded="false" aria-controls="memoryPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5c-3.6 0-6.5 2.6-6.5 6 0 1.8.8 3.3 2.1 4.4V19h8.8v-4.1c1.3-1.1 2.1-2.6 2.1-4.4 0-3.4-2.9-6-6.5-6Z"/><path d="M9.5 19v1.5h5V19M12 8v4.5M9.8 10.2h4.4"/></svg><span>Projektminne</span></button>
-  <button type="button" class="rail-action" id="newProjectButton"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg><span>Nytt projekt</span></button>
+    <button type="button" class="rail-action" id="memoryToggle" aria-expanded="false" aria-controls="memoryPanel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5c-3.6 0-6.5 2.6-6.5 6 0 1.8.8 3.3 2.1 4.4V19h8.8v-4.1c1.3-1.1 2.1-2.6 2.1-4.4 0-3.4-2.9-6-6.5-6Z"/><path d="M9.5 19v1.5h5V19M12 8v4.5M9.8 10.2h4.4"/></svg><span class="rail-action-label">Projektminne</span></button>
+    <button type="button" class="rail-action" id="newProjectButton"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.5v7M8.5 12h7"/></svg><span class="rail-action-label">Nytt projekt</span></button>
   </div>
 </nav>
 
@@ -113,13 +115,13 @@
             <path class="emblem-eye" d="M84 52Q74 46 65 53L70 58Q77 55 84 59Z"/>
           </svg>
         </div>
-        <h1 class="home-prompt-title">Vad vill du få gjort?</h1>
-        <p class="home-sub">Beskriv målet. NyaNinja undersöker, planerar och genomför arbetet – och visar vad som faktiskt blev klart.</p>
+        <h1 class="home-prompt-title">Vad bygger vi idag?</h1>
+        <p class="home-sub">Bygg, undersök och förbättra – och se vad som faktiskt blev klart.</p>
         <div class="starters" aria-label="Förslag att börja med">
-          <button type="button" class="starter" data-prompt="Bygg en komplett webbapp med genomarbetad design, fungerande flöden och verifiera den i webbläsaren.">Bygg en webbapp</button>
-          <button type="button" class="starter" data-prompt="Undersök det här projektet, hitta de viktigaste problemen och reparera dem med tester och verifiering.">Förbättra ett projekt</button>
-          <button type="button" class="starter" data-prompt="Undersök ett ämne noggrant, jämför tillförlitliga källor och sammanfatta slutsatserna med belägg.">Researcha och analysera</button>
-          <button type="button" class="starter" data-prompt="Skapa ett originellt spel med en tydlig spelmekanik, egen visuell stil och ett fungerande spelbart första område. Testa det.">Skapa ett spel</button>
+          <button type="button" class="starter" data-prompt="Bygg en komplett webbapp med genomarbetad design, fungerande flöden och verifiera den i webbläsaren."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v11a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 17.5Z"/><path d="M4 9h16M7 6.6h.01M9.5 6.6h.01"/></svg><span>Bygg en webbapp</span></button>
+          <button type="button" class="starter" data-prompt="Undersök det här projektet, hitta de viktigaste problemen och reparera dem med tester och verifiering."><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.2L4 16.8V20h3.2l5.3-5.3a4 4 0 0 0 5.2-5.4l-2.5 2.5-2.4-.6-.6-2.4Z"/></svg><span>Förbättra ett projekt</span></button>
+          <button type="button" class="starter" data-prompt="Undersök ett ämne noggrant, jämför tillförlitliga källor och sammanfatta slutsatserna med belägg."><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4M8.5 11h5M11 8.5v5"/></svg><span>Researcha och analysera</span></button>
+          <button type="button" class="starter" data-prompt="Skapa ett originellt spel med en tydlig spelmekanik, egen visuell stil och ett fungerande spelbart första område. Testa det."><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="4"/><path d="M7.5 12h3M9 10.5v3"/><circle cx="15.5" cy="11" r=".8"/><circle cx="17.5" cy="13" r=".8"/></svg><span>Skapa ett spel</span></button>
         </div>
         <section class="recent-games" id="recentGames" hidden aria-label="Dina senaste spel">
           <div class="recent-games-head"><span>Senaste spelen</span><button type="button" class="recent-games-all" id="recentGamesAll">Visa alla</button></div>
@@ -133,7 +135,7 @@
 
     <div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">Skärmbild redo</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div>
     <button type="button" class="jump-latest" id="jumpToLatest" hidden>Till senaste ↓</button>
-    <form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Säg vad du vill göra, bygga eller undersöka…"></textarea><button class="send" type="submit">Skicka<svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M8 12.5v-9M4 7.5l4-4 4 4"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button></form>
+    <form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga NyaNinja…"></textarea><button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka</span><svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M8 13V3.5M3.8 7.6 8 3.4l4.2 4.2"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button></form>
   </div>
 </div>
 

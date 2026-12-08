@@ -336,11 +336,15 @@ test("The primary workspace never changes modes from an accidental background cl
   assert.match(html, /if\(\(e\.metaKey\|\|e\.ctrlKey\)&&e\.key\.toLowerCase\(\)==="k"\)\{e\.preventDefault\(\);showChatSurface\(\);\$\("#commandInput"\)\.focus\(\)/);
 });
 
-test("Narrow composers keep the send action on one line and keep the prompt readable", () => {
+test("Narrow composers keep a round send control and a one-line prompt", () => {
   assert.equal(decl(".send", "white-space"), "nowrap");
   assert.equal(decl(".send", "flex"), "0 0 auto");
-  assert.ok(parseFloat(decl(".send", "min-width")) >= 70);
-  assert.match(html, /placeholder="Säg vad du vill göra, bygga eller undersöka…"/);
+  assert.ok(parseFloat(decl(".send", "min-width")) >= 38, "the send control keeps its size beside a long message");
+  assert.equal(decl(".send", "border-radius"), "50%");
+  assert.match(markup, /<button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka<\/span>/, "the action keeps its words for screen readers");
+  assert.match(html, /function setSendLabel\(button,label\)\{let text=button\.querySelector\("\.send-label"\)/, "mode changes rename the label, not the icon");
+  assert.match(markup, /placeholder="Fråga NyaNinja…"/, "a short placeholder that never wraps on a phone");
+  assert.match(decl("#commandInput::placeholder", "white-space"), /nowrap/);
   assert.equal(decl("#commandInput", "resize"), "none");
   assert.equal(decl("#commandInput", "max-height"), "168px");
   assert.equal(decl(".identity", "align-self"), "safe center");
@@ -396,14 +400,21 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
 
 
 test("Studio uses a restrained graphite and indigo product visual system", () => {
-  assert.match(cssSource, /--ink-0: #090b10/);
+  assert.match(cssSource, /--ink-0: #07080b/);
   assert.match(cssSource, /--accent: #8b9cff/);
   assert.match(cssSource, /--chat-max: 820px/);
-  assert.match(cssSource, /\.prompt-row[\s\S]*?background: #141922/);
-  assert.match(cssSource, /\.send[\s\S]*?background: #a8b5ff/);
-  assert.match(cssSource, /\.starters \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
-  assert.match(markup, /Vad vill du få gjort\?/);
-  assert.match(markup, /NyaNinja undersöker, planerar och genomför arbetet/);
+  assert.match(cssSource, /\.prompt-row \{[\s\S]*?background: rgba\(17, 20, 27, \.88\);[\s\S]*?backdrop-filter: blur\(20px\)/, "a floating glass composer");
+  assert.match(cssSource, /\.send \{[\s\S]*?background: linear-gradient\(180deg, #c3ccff 0%, #8b9cff 100%\)/, "the one lit control");
+  assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
+  assert.match(cssSource, /\.starters \{ display: flex; flex-wrap: wrap; justify-content: center/);
+  assert.match(markup, /Vad bygger vi idag\?/);
+  assert.match(markup, /Bygg, undersök och förbättra – och se vad som faktiskt blev klart\./);
+  // A desktop tool, not a page: breadcrumb instead of a title bar, history grouped by day, tools as an icon row.
+  assert.match(markup, /<span class="studio-crumb-chat" id="headerChatTitle"><\/span>/);
+  assert.equal(decl(".prompt-meta", "display"), "none");
+  assert.match(html, /function chatGroup\(iso\)/);
+  assert.match(markup, /<div class="rail-foot" role="toolbar" aria-label="Projektverktyg">/);
+  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 5, "every tool keeps its name");
   assert.doesNotMatch(markup, /Slotspel i premiumklass|Plattformsspel/);
 });
 
