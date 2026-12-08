@@ -23,6 +23,9 @@ test('SVG export escapes user text and exposes animated and static export paths'
   assert.match(source, /function esc\(value\)/);
   assert.match(source, /exportSvg\(animated=true\)/);
   assert.match(source, /animateTransform/);
+  assert.match(source, /creative-prompt/);
+  assert.match(source, /Skapa detta visuella innehåll/);
+  assert.match(source, /data-layer/);
   assert.match(source, /image\/svg\+xml/);
   assert.match(source, /image\/png/);
   assert.match(source, /Fortsätt med den här visuella kompositionen i projektet/);
