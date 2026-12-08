@@ -180,6 +180,23 @@ test('gameplay contracts are derived from the inspected project instead of fixed
   ]) assert.ok(!guidance.includes(phrase), 'fixed project-independent rule remains: ' + phrase);
 });
 
+test('game HUD is adaptive, compact and verified against the actual game composition', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'ADAPTIVE GAME HUD',
+    'inspected game’s actual genre',
+    'tiny persistent layer',
+    'contextual controls/information',
+    'focused modal/sheet surfaces',
+    'protect the player, enemies, aiming lanes, track, board',
+    'progressive disclosure',
+    'safe areas and reachable thumb zones',
+    'measure the HUD’s occupied screen area',
+    'not a hardcoded template'
+  ]) assert.ok(guidance.includes(phrase), 'missing adaptive HUD standard: ' + phrase);
+  assert.ok(!/universal HUD occupies exactly \d+%/.test(guidance), 'HUD must not use a fixed universal screen-coverage threshold');
+});
+
 test('game production guidance prevents visual sprawl and requires a real composition review', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
