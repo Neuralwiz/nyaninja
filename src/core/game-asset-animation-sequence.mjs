@@ -61,11 +61,16 @@ export function inspectRasterImage(bytes, contentType) {
   return dimensions;
 }
 
-export function buildGameAssetAnimationSequence({ assets, fps = 8, loop = true, name = 'idle' } = {}) {
+export function buildGameAssetAnimationSequence({ assets, fps = 8, loop = true, name = 'idle', pivot } = {}) {
   if (!Array.isArray(assets) || assets.length < 2 || assets.length > 64) fail('GAME_ASSET_SEQUENCE_FRAME_COUNT_INVALID');
   if (!Number.isSafeInteger(fps) || fps < 1 || fps > 24) fail('GAME_ASSET_SEQUENCE_FPS_INVALID');
   if (typeof loop !== 'boolean') fail('GAME_ASSET_SEQUENCE_LOOP_INVALID');
   if (typeof name !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(name)) fail('GAME_ASSET_SEQUENCE_NAME_INVALID');
+  if (pivot !== undefined && (!pivot || typeof pivot !== 'object' || Array.isArray(pivot) ||
+      !Number.isFinite(pivot.x) || !Number.isFinite(pivot.y) ||
+      pivot.x < 0 || pivot.x > 1 || pivot.y < 0 || pivot.y > 1)) {
+    fail('GAME_ASSET_SEQUENCE_PIVOT_INVALID');
+  }
   const seen = new Set();
   const frames = assets.map((asset, index) => {
     if (!asset || typeof asset.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(asset.assetId) ||
@@ -92,6 +97,7 @@ export function buildGameAssetAnimationSequence({ assets, fps = 8, loop = true, 
   return {
     schema: 'nyaninja/game-asset-animation-sequence/v1',
     name, fps, frameDurationMs: Math.round(1000 / fps), loop,
+    ...(pivot === undefined ? {} : { pivot: { x: pivot.x, y: pivot.y } }),
     width: frames[0].width, height: frames[0].height,
     frameCount: frames.length, durationMs: Math.round(1000 / fps) * frames.length,
     frames
