@@ -326,7 +326,14 @@ test('mission task status is read from the durable plan and task store without e
     async getMission(query) {
       calls.push(['getMission', query]);
       return { projectId: 'project-1', missionId: 'mission-1', state: 'executing',
-        compiledPlan, planDigest: compiledPlan.planDigest };
+        compiledPlan, planDigest: compiledPlan.planDigest,
+        requirementContract: {
+          schema: 'nyaninja/game-requirement-contract/v1',
+          digest: 'c'.repeat(64), sourceDigest: 'd'.repeat(64),
+          intent: 'Build a game with a working door.',
+          objectives: [{ id: 'working-door', sourceText: 'working door',
+            outcome: 'The door opens when activated', importance: 1 }]
+        } };
     },
     async getMissionTaskStates(query) {
       calls.push(['getMissionTaskStates', query]);
@@ -345,6 +352,11 @@ test('mission task status is read from the durable plan and task store without e
   assert.equal(result.body.execution.total, 1);
   assert.equal(result.body.readiness[0].status, 'verified');
   assert.equal(result.body.taskStates.inspect.resultDigest, 'a'.repeat(64));
+  assert.equal(result.body.requirementContract.objectives[0].id, 'working-door');
+  assert.deepEqual(result.body.requirements, [{
+    id: 'working-door', sourceText: 'working door', outcome: 'The door opens when activated',
+    importance: 1, taskIds: []
+  }]);
   assert.equal(JSON.stringify(result.body).includes('must-not-be-returned'), false);
   assert.equal(calls.find(call => call[0] === 'getMissionTaskStates')[1].planDigest, compiledPlan.planDigest);
 });
