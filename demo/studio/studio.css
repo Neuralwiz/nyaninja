@@ -2030,9 +2030,7 @@ a.rail-action { text-decoration: none; }
   box-shadow: 0 0 0 1px rgba(255, 255, 255, .13);
   backdrop-filter: blur(18px) saturate(145%);
 }
-.studio.preview-expanded .preview-state {
-  top: max(14px, calc(var(--safe-top) + 13px));
-}
+.studio.preview-expanded .preview-state { display: none; }
 .studio.preview-expanded .preview-exit:hover,
 .studio.preview-expanded .preview-expand:hover {
   background: rgba(18, 23, 33, .92);
