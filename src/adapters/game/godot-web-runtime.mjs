@@ -101,7 +101,7 @@ export function createGodotBrowserRuntimeProfile({ runtimeOrigin, studioOrigin, 
     origin: runtime.origin,
     studioOrigin: studio.origin,
     iframe: Object.freeze({
-      sandbox: ['allow-scripts', 'allow-pointer-lock', ...(allowFullscreen ? ['allow-fullscreen'] : [])].join(' '),
+      sandbox: ['allow-scripts', 'allow-same-origin', 'allow-pointer-lock', ...(allowFullscreen ? ['allow-fullscreen'] : [])].join(' '),
       allow: allowFullscreen ? 'fullscreen; gamepad; autoplay' : 'gamepad; autoplay',
       referrerPolicy: 'no-referrer'
     }),
