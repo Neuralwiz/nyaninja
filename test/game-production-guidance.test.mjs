@@ -65,6 +65,10 @@ test('asset production guidance prefers cohesive asset sets and checks every par
   const guidance = gameProductionGuidance();
   for (const phrase of [
     'prefer game_asset_generate_set',
+    'ASSET SELECTION AND BUILD BINDING',
+    'exact public/assets path returned by the tool as a literal source reference',
+    'build hydrates only assets explicitly referenced by the current source',
+    'never draw the raw keyed JPEG directly'
     'rather than making a long chain of isolated calls',
     'one shared, specific artDirection',
     'Use referenceAssetId only when',
