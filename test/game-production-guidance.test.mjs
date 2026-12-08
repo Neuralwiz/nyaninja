@@ -25,6 +25,17 @@ test('game production guidance preserves genre-defining interactions instead of 
   ]) assert.ok(guidance.includes(phrase), 'missing guidance: ' + phrase);
 });
 
+test('game production treats runtime helpers as optional capabilities, never universal gameplay blueprints', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'NO UNIVERSAL GAMEPLAY BLUEPRINT',
+    'optional capability, never as the game design',
+    'derive mechanics, physics, timing, controls, camera, progression',
+    'do not install a mechanic because a helper exists',
+    'author its contract and implementation for that project'
+  ]) assert.ok(guidance.includes(phrase), 'missing adaptive-design rule: ' + phrase);
+});
+
 test('game production guidance defines a playable slice and honest verification boundary', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
