@@ -15,17 +15,18 @@ const artifactFiles = [
 
 test('runtime animation evidence is collected only from actually drawn, hash-bound frames', () => {
   const frame = { assetId:'hero-walk-0', sha256:'a'.repeat(64), sequenceId:'hero-walk', frameIndex:0 };
-  const run = { scenarios: {
-    move: { snaps: [
-      { state: { render: { animationFrames: { player: { walk: { assets:[frame, frame] } } } } },
-      { state: { render: { animationFrames: { player: { walk: { assets:[
-        { ...frame, sha256:'invalid' },
-        { ...frame, assetId:'../escape' },
-        { ...frame, frameIndex:99 },
-        { ...frame, frameIndex:1, sha256:'b'.repeat(64) }
-      ] } } } } }
-    ] }
-  } };
+  const stateWith = assets => ({
+    render: { animationFrames: { player: { walk: { assets } } } }
+  });
+  const run = { scenarios: { move: { snaps: [
+    { state: stateWith([frame, frame]) },
+    { state: stateWith([
+      { ...frame, sha256:'invalid' },
+      { ...frame, assetId:'../escape' },
+      { ...frame, frameIndex:99 },
+      { ...frame, frameIndex:1, sha256:'b'.repeat(64) }
+    ]) }
+  ] } } };
   const evidence = collectRenderedAnimationAssetEvidence(run);
   assert.equal(evidence.length,2);
   assert.deepEqual(evidence.map(row => row.frameIndex).sort(),[0,1]);
