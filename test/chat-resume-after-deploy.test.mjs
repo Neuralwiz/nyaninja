@@ -22,7 +22,7 @@ test('a run killed by a deploy can be continued at once: only the mission host a
 test('chat recovery reuses privately persisted image attachments and exposes missing ones honestly', async () => {
   const api = await read('../src/runner/worker-api.mjs');
   const studio = await read('../demo/studio/studio.js');
-  assert.match(api, /attachmentAvailable: payload\.imageAttached === true && \/\^\[a-f0-9\]\{64\}\$\//);
+  assert.ok(api.includes("attachmentAvailable: /^[a-f0-9]{64}$/.test(payload.attachmentId ?? '')"));
   assert.match(api, /imageAvailable: latestUser\.attachmentAvailable === true/);
   assert.match(studio, /pendingRun\?\.imageAttached===true&&pendingRun\.imageAvailable!==true/);
   assert.doesNotMatch(studio, /pendingRun\.status!==\"resume\"\|\|pendingRun\.imageAttached/);
