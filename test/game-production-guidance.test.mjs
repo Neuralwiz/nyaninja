@@ -25,6 +25,16 @@ test('game production guidance preserves genre-defining interactions instead of 
   ]) assert.ok(guidance.includes(phrase), 'missing guidance: ' + phrase);
 });
 
+test('game agent uses one joined source and integrity-checked project map before choosing tools', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'integrity-checked projectIntelligence profile',
+    'use that one result as the initial project map',
+    'instead of redundantly calling workspace_analyze_project',
+    'Call workspace_analyze_project separately only when the game inspector is unavailable'
+  ]) assert.ok(guidance.includes(phrase), 'missing unified project-intelligence rule: ' + phrase);
+});
+
 test('game production treats runtime helpers as optional capabilities, never universal gameplay blueprints', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
