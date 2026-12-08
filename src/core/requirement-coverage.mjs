@@ -9,7 +9,7 @@ const fail = code => { throw new Error(code); };
 
 /** Read-only requirement projection over the existing Mission plan, task store and RunJournal. */
 export async function projectRequirementCoverage({ contract, compiledPlan, taskStates, journal, verificationOptions = {} } = {}) {
-  if (!isRecord(contract) || contract.schema !== 'nyaninja/game-requirement-contract/v1' ||
+  if (!isRecord(contract) || !['nyaninja/game-requirement-contract/v1', 'nyaninja/requirement-contract/v1'].includes(contract.schema) ||
       typeof contract.intent !== 'string' || !contract.intent.trim() ||
       !Array.isArray(contract.objectives) || !DIGEST.test(contract.digest ?? '') ||
       !DIGEST.test(contract.sourceDigest ?? '') ||
