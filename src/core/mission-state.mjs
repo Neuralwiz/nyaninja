@@ -440,7 +440,7 @@ export function reduceMission(current, event) {
             if (!validGameQualityDecision(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
           } else if (key === 'requirementContract') {
             const validId = item => typeof item === 'string' && /^[a-z][a-z0-9._-]{1,63}$/.test(item);
-            if (!isRecord(value) || value.schema !== 'nyaninja/game-requirement-contract/v1' ||
+            if (!isRecord(value) || !['nyaninja/game-requirement-contract/v1', 'nyaninja/requirement-contract/v1'].includes(value.schema) ||
                 Object.keys(value).some(field => !['schema', 'digest', 'sourceDigest', 'intent', 'objectives'].includes(field)) ||
                 typeof value.intent !== 'string' || !value.intent.trim() || value.intent.length > 12000 ||
                 !/^[a-f0-9]{64}$/.test(value.digest ?? '') || !/^[a-f0-9]{64}$/.test(value.sourceDigest ?? '') ||
