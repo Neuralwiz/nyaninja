@@ -23,7 +23,7 @@ const SIGNALS=[
  ['movement',/\b(velocity|movePlayer|movement|accelerat|steer|walkSpeed|runSpeed)\b/i],
  ['jump_or_traversal',/\b(jump|gravity|doubleJump|platform|ledge|dash|climb)\b/i],
  ['combat',/\b(attack|damage|health|hitbox|hurtbox|projectile|weapon|enemy)\b/i],
- ['collision_or_physics',/\b(collision|collider|rigidbody|physics|overlap|raycast)\b/i],
+ ['collision_or_physics',/\b(collid(?:e|es|ed|ing)|collision|collider|rigidbody|physics|overlap|raycast)\b/i],
  ['animation',/\b(animation|animate|spriteSheet|spritesheet|keyframe|animator)\b/i],
  ['inventory_or_items',/\b(inventory|item|loot|pickup|equipment|crafting)\b/i],
  ['progression',/\b(level|experience|skillTree|upgrade|quest|checkpoint|wave)\b/i],
