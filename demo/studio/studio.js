@@ -79,20 +79,32 @@ window.addEventListener("message",event=>{
  }
 });
 async function inspectPreview(image,revision,runtimeError=null){
- const form=$("#commandForm"),input=$("#commandInput"),send=form.querySelector(".send");
+ const form=$("#commandForm");
  if(autoInspectBusy||previewInspectionRevision===revision||form.classList.contains("busy"))return;
  previewInspectionRevision=revision;autoInspectBusy=true;
  activeChatController=new AbortController();const inspectController=activeChatController;
- setComposerBusy(true);
+ setComposerBusy(true);showChatSurface();
+ const context=runtimeError
+  ?"Körfel: "+String(runtimeError.message||runtimeError.kind||"Okänt körfel")+(runtimeError.file?" · "+runtimeError.file:"")+(Number.isInteger(runtimeError.line)?":"+runtimeError.line:"")
+  :"Ingen specifik kördiagnostik rapporterades.";
+ const requestMessage="Undersök förhandsvisningen. "+context+" Kontrollera den faktiska källkoden och använd skärmbilden och kördiagnostiken som ledtrådar, inte som bevis för att bygget eller spelet fungerar. Reparera bara om du hittar en tydlig grundorsak. Bevara befintligt arbete, använd aktuella filhashar och kör relevanta tester. Påstå inte att något är verifierat om det inte faktiskt har testats.";
+ const priorHistory=chatHistory.slice(-8);
+ const firstMessage=!$("#chatLog").classList.contains("active");
+ if(firstMessage)setChatTitle(requestMessage);
+ nameCurrentProject(requestMessage);
+ addChatMessage("user",requestMessage,{image:image||null});
+ chatHistory.push({role:"user",content:requestMessage});while(chatHistory.length>8)chatHistory.shift();
+ renderMissionLibrary();
  const assistant=addChatMessage("assistant","",{streaming:true}),body=assistant.querySelector(".message-body");
  setTurnLive(assistant._turn,runtimeError?"Undersöker ett körfel i förhandsvisningen":"Granskar förhandsvisningen");
+ let inspectionFinished=false;
  try{
   await streamChat({
-   message:"Inspect the current live game preview. Treat screenshots and runtime diagnostics as evidence, not proof that the game builds or plays correctly. "+(runtimeError?"The preview reported this runtime error: "+JSON.stringify(runtimeError)+". Diagnose and repair the actual source if the cause is clear. ":"Review the visual frame for concrete issues. " )+"Use workspace tools and exact current hashes, preserve existing work, and do not claim tests or gameplay verification. If no clear fix is justified, report the observed state honestly.",
-   history:[],image:image||null,webSearch:false,signal:inspectController.signal,
+   message:requestMessage,clientMessageId:crypto.randomUUID(),
+   history:priorHistory,image:image||null,webSearch:false,signal:inspectController.signal,
    ...turnStreamHandlers(assistant,body,meta=>{
     body.classList.remove("is-draft");renderChatMarkdown(body,typeof meta.answer==="string"?meta.answer:chatBodyText(body));
-    const ok=meta.status==="completed";
+    const ok=meta.status==="completed";inspectionFinished=ok;
     const tone=!ok?"error":runtimeError?"warning":"success";
     finishTurn(assistant,{state:tone,text:!ok?"Granskningen avbröts":runtimeError?"Körfelet är granskat":"Förhandsvisningen är granskad"});
     if(Number.isSafeInteger(meta.workspaceRevision)&&meta.workspaceRevision>revision&&meta.hasPreview){
@@ -110,7 +122,7 @@ async function inspectPreview(image,revision,runtimeError=null){
    setPlainBody(body,"Felkontrollen kunde inte slutföras: "+String(error.message||error));
    setPreviewState("Felkontrollen avbröts","error");
   }
- }finally{autoInspectBusy=false;if(activeChatController===inspectController)activeChatController=null;setComposerBusy(false);}
+ }finally{if(!inspectionFinished)previewInspectionRevision=null;autoInspectBusy=false;if(activeChatController===inspectController)activeChatController=null;setComposerBusy(false);}
 }
 const projectId=(()=>{const key="nyaninja.project.v1";try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{32}$/.test(prior))return prior;const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,id);return id;}catch{const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);return [...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");}})();
 const projectAccessKey=(()=>{const key="nyaninja.project-key.v1:"+projectId;try{const prior=localStorage.getItem(key);if(prior&&/^[a-f0-9]{64}$/.test(prior))return prior;const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);const value=[...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");localStorage.setItem(key,value);return value;}catch{const bytes=new Uint8Array(32);crypto.getRandomValues(bytes);return [...bytes].map(byte=>byte.toString(16).padStart(2,"0")).join("");}})();
@@ -2175,7 +2187,7 @@ function setStudioOpen(open,{auto=false}={}){
  const toggle=$("#studioToggle");
  $("#studio").classList.toggle("studio-open",open);
  toggle.setAttribute("aria-expanded",open?"true":"false");
- toggle.setAttribute("aria-label",open?"Dölj Studio":"Visa Studio");
+ toggle.setAttribute("aria-label",open?"Dölj arbetsyta":"Visa arbetsyta");
  $("#studioEmpty").hidden=studioHasContent();
  if(open)delete toggle.dataset.attention;
  else if(!auto)studioDismissed=true;
