@@ -245,6 +245,25 @@ test('asset audit reports missing references when a project has no registered bi
   assert.equal(missing.missingReferences[0].path,'public/assets/hero-main.png');
 });
 
+test('manifest-driven runtime asset loading hydrates and audits only assets from a manifest the source actually loads', () => {
+  const manifest = { schema: 'nyaninja/game-asset-manifest/v1', assets: [
+    { id: 'hero-main', path: 'public/assets/hero-main.png', sha256: 'a'.repeat(64) }
+  ] };
+  const manifestFile = { path: 'assets/asset-manifest.json', content: JSON.stringify(manifest) };
+  const sourceFile = { path: 'src/game.js', content: "const hero = {}; fetch('/assets/asset-manifest.json').then(loadManifest);" };
+  const manifestWorkspace = [manifestFile, sourceFile];
+  assert.deepEqual([...referencedProjectAssetPaths(manifestWorkspace)], ['public/assets/hero-main.png']);
+  const result = auditProjectAssetUsage({
+    assets: [{ ...assets[0], path: 'public/assets/hero-main.png', sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero' } }],
+    workspaceFiles: manifestWorkspace,
+    artifactFiles: [{ path: 'dist/assets/hero-main.png', sha256: 'a'.repeat(64) }],
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/hero-main.png'], failedImages: [], resourceErrors: [] }
+  });
+  assert.equal(result.status, 'verified');
+  assert.equal(result.items[0].sourceReference, 'referenced');
+  assert.deepEqual(result.items[0].sourceFiles, ['src/game.js']);
+});
+
 test('asset manifest membership alone does not count as a runtime source reference', () => {
   const result=auditProjectAssetUsage({
     assets,
