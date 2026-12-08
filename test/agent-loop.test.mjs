@@ -44,6 +44,26 @@ test('answer-policy repair timeout falls back to a receipt-grounded safe answer 
  assert.ok(events.some(event=>event.type==='agent.answer_repair_unavailable'&&event.reason==='MODEL_TIMEOUT'));
 });
 
+test('successful answer repair journals and emits its own model cost telemetry',async()=>{
+ let calls=0;const events=[];
+ const model={complete:async()=>{
+  calls++;
+  return calls===1
+   ?{kind:'final',text:'I built and tested the project.',telemetry:{costUsd:0.001,costSource:'provider',inputTokens:100,outputTokens:20}}
+   :{kind:'final',text:'The project work is not verified yet.',telemetry:{costUsd:0.002,costSource:'provider',inputTokens:120,outputTokens:30}};
+ }};
+ let validations=0;
+ const policy={validate:async text=>++validations===1?{ok:false,violations:['UNSUPPORTED_BUILD_CLAIM']}:{ok:text.includes('not verified'),violations:[]},strip:async text=>text};
+ const result=await runAgent({runId:'answer-repair-cost',goal:'Build the project',model,registry:new ToolRegistry(),authorizeTool:allow,answerPolicy:policy,onEvent:event=>events.push(event)});
+ assert.equal(result.status,'completed_with_caveat');
+ assert.equal(calls,2);
+ const receipt=result.receipts.find(item=>item.kind==='model'&&item.name==='answer_repair');
+ assert.equal(receipt?.status,'ok');
+ assert.equal(receipt?.output?.telemetry?.costUsd,0.002);
+ const completed=events.find(event=>event.type==='agent.answer_repair_completed');
+ assert.equal(completed?.telemetry?.costUsd,0.002);
+});
+
 test('agent runs a typed tool, journals it and validates final answer',async()=>{
  const registry=new ToolRegistry().register({name:'read_file',description:'Read project file',risk:'read',execute:async({path})=>({text:'hello '+path})});
  let calls=0;
