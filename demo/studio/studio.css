@@ -1336,8 +1336,6 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   -webkit-backdrop-filter: blur(24px) saturate(140%);
 }
 .studio-rail[hidden], .studio-menu-backdrop[hidden] { display: none !important; }
-.studio.rail-docked .studio-rail { box-shadow: none; animation: none; }
-.studio.rail-docked { --rail-offset: var(--rail-width); }
 .studio.studio-open { --studio-offset: var(--studio-panel-width); }
 .studio-rail svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .studio-rail button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
@@ -2239,8 +2237,6 @@ a.rail-action { text-decoration: none; }
   background: rgba(0,0,0,.48);
   backdrop-filter: blur(2px);
 }
-.studio.rail-docked:not(.preview-expanded) { --rail-offset: 0px; }
-.studio.rail-docked .studio-rail { box-shadow: 0 24px 80px -24px rgba(0,0,0,.82); animation: rail-in .16s var(--ease) both; }
 .rail-top { gap: 8px; }
 .rail-new {
   height: 44px;
