@@ -867,6 +867,7 @@ function renderAssetPack(assistant,payload){
  if(sheet){const b=document.createElement("button");b.type="button";b.className="asset-pack-secondary";b.textContent="Kontaktark";b.addEventListener("click",()=>openLedgerFrame(sheet,"Kontaktark"));actions.append(b);}
  card.append(head,grid,actions);
  const anchor=assistant.querySelector(".message-body");if(anchor)anchor.before(card);else assistant.append(card);
+ window.dispatchEvent(new CustomEvent("nyaninja:asset-pack-ready",{detail:{packId:String(payload.packId||""),title:String(payload.title||"Asset-paket"),items:items.slice(0,48).map(item=>({assetId:String(item.assetId||""),role:String(item.role||""),url:item.url,width:item.width,height:item.height,transparent:item.transparent===true}))}}));
 }
 function openLedgerFrame(src,alt){
  const shade=document.createElement("button");shade.type="button";shade.className="ledger-lightbox";shade.setAttribute("aria-label","Stäng bilden");

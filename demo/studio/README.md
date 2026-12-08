@@ -39,3 +39,13 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 - The preview screenshot bridge runs inside project content and is diagnostic, not evidence.
 - Project IDs and keys are generated in this browser. They scope access to a project; they are not user accounts.
 - A static file server can show the shell, but chat, projects and previews need the Worker.
+
+## Creative Studio
+
+The in-chat Creative Studio is an optional visual workspace launched from the chat composer. It provides a lightweight SVG canvas with editable vector layers and imported project PNG layers; per-layer positioning and size; float, spin, pulse and fade motion presets; a scrub-able timeline; loop and duration controls; and animated SVG / PNG export.
+
+- Compositions are stored in browser local storage under the active `nyaninja.project.v1` project key. This is a local working draft, not yet a server-backed Asset Vault record.
+- The prompt field lets the user describe the intended visual result. **Skapa med NyaNinja** prepares that description and the editable SVG source in the existing chat composer. When the owner sends it, the project agent is instructed to use the production asset tools: inspect the project budget and inventory, generate cohesive assets with one art direction, compile bound animation frames with `game_asset_sequence`, wire the resources into the actual game and verify them with `project_build` and Browser Run. The editor does not call the image model directly; the existing project agent owns the paid generation, storage and verification steps.
+- The editor itself does not call the image model. The project agent owns paid generation, budget reservations, storage, hashes and verification. When the agent publishes an asset pack, its images appear in the chat gallery and Creative Studio's project library; selecting one imports it as an image layer that can be positioned and animated. Frame-accurate game animation still uses verified `game_asset_sequence` descriptors wired into the actual game source; the editor does not pretend a motion preset is a verified game animation.
+- Exported SVG preserves per-layer motion as SVG animation. PNG is a static raster export. The editor respects the device's reduced-motion preference.
+
