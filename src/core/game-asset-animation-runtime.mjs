@@ -27,10 +27,17 @@ export function createGameSpriteAnimator({
     if (frameDurationMs <= 0 || frameDurationMs > 60000) {
       throw new Error('SPRITE_ANIMATION_TIMING_INVALID:' + rawName);
     }
+    const pivot = sequence.pivot;
+    if (pivot !== undefined && (!pivot || typeof pivot !== 'object' || Array.isArray(pivot) ||
+        !Number.isFinite(pivot.x) || !Number.isFinite(pivot.y) ||
+        pivot.x < 0 || pivot.x > 1 || pivot.y < 0 || pivot.y > 1)) {
+      throw new Error('SPRITE_ANIMATION_PIVOT_INVALID:' + rawName);
+    }
     normalized[name] = {
       frames: sequence.frames,
       frameDurationMs,
-      loop: sequence.loop !== false
+      loop: sequence.loop !== false,
+      pivot: pivot === undefined ? null : { x: pivot.x, y: pivot.y }
     };
   }
   if (!Object.keys(normalized).length) throw new Error('SPRITE_ANIMATIONS_REQUIRED');
@@ -48,7 +55,8 @@ export function createGameSpriteAnimator({
     frame: sequence().frames[frameIndex],
     elapsedMs,
     finished,
-    frameCount: sequence().frames.length
+    frameCount: sequence().frames.length,
+    pivot: sequence().pivot
   });
   const notify = () => { if (typeof onFrame === 'function') onFrame(snapshot()); };
   function setState(nextState, options = {}) {
