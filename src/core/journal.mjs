@@ -86,7 +86,9 @@ export class RunJournal {
   throw new Error('JOURNAL_APPEND_CONTENTION');
  }
  async hydrate() {
-  const entries=await this.store.list('run:'+this.runId+':'); let previousHash='GENESIS';
+  const entries=await this.store.list('run:'+this.runId+':');
+  if(entries.length>2000) throw new Error('JOURNAL_FULL');
+  let previousHash='GENESIS';
   for(let i=0;i<entries.length;i++) {
    const {hash,...body}=entries[i];
    if(body.seq!==i+1||body.id!=='r'+(i+1)||body.previousHash!==previousHash||sha256(previousHash+':'+canonicalJson(body))!==hash) throw new Error('JOURNAL_CORRUPT');
