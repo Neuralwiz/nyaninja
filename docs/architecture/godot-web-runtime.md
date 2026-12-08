@@ -27,3 +27,32 @@ Do not serve untrusted game exports from the Studio origin. Do not pass credenti
 7. Promote only when the exact manifest digest and browser evidence match the candidate artifact.
 
 A metadata-valid export is not a successful build, a running game or a deployment. Those states must remain separate.
+
+## Browser Run readiness handshake
+
+The Browser Run adapter now has a Godot-specific probe builder and evidence validator in
+`src/adapters/game/godot-web-runtime.mjs`. It captures page/resource/console errors,
+visible canvas state, WebGL context loss, and whether the manifest's WASM and PCK
+resources were actually requested.
+
+The export template must publish this marker only after Godot's `engine.startGame()`
+promise resolves:
+
+```js
+window.__NYANINJA_GODOT__ = Object.freeze({
+  schema: 1,
+  engine: 'godot',
+  major: 4,
+  state: 'ready'
+});
+```
+
+This marker is a startup handshake, not proof of gameplay correctness. Browser evidence is
+accepted only when it is bound to the exact artifact and inventory digests, the runtime
+origin matches, the canvas is visible, the WASM and PCK are loaded, and there are no
+captured page errors or WebGL context losses. A page that merely reaches
+`document.readyState === 'complete'` remains `runtime_not_ready`.
+
+The probe returns evidence in a shape intended for the existing Browser Run execution
+adapter. It does not publish artifacts or promote builds. Gameplay claims still require
+the existing artifact playtest and claim ledger.
