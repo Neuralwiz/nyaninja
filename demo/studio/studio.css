@@ -2216,6 +2216,7 @@ a.rail-action { text-decoration: none; }
 .starter:hover svg { color: var(--accent-strong); }
 
 .studio .studio-rail {
+  position: absolute;
   z-index: 40;
   top: calc(var(--studio-header-height) + 10px);
   bottom: max(10px, var(--studio-safe-bottom));
