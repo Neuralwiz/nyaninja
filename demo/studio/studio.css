@@ -667,9 +667,9 @@ svg { display: block; }
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
-  padding-top: 32px;
+  padding-top: 24px;
 }
-.chat-log.active { display: flex; flex-direction: column; gap: 30px; }
+.chat-log.active { display: flex; flex-direction: column; gap: 24px; }
 
 .chat-message {
   min-width: 0;
@@ -699,7 +699,7 @@ svg { display: block; }
 .chat-message.user {
   position: relative;
   align-self: flex-end;
-  max-width: min(84%, 680px);
+  max-width: min(78%, 640px);
   padding: 10px 16px;
   border: 1px solid var(--line-2);
   border-radius: 20px 20px 6px 20px;
@@ -707,7 +707,7 @@ svg { display: block; }
   box-shadow: 0 10px 28px -18px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .04);
 }
 .chat-message.user .speaker { display: none; }
-.chat-message.assistant { align-self: stretch; position: relative; padding-left: 38px; }
+.chat-message.assistant { align-self: stretch; position: relative; max-width: min(100%, 82ch); padding-left: 38px; }
 .chat-message.assistant .speaker { display: none; }
 .message-edit {
   position: absolute;
@@ -735,10 +735,10 @@ svg { display: block; }
 .chat-message .message-image { display: block; max-width: 100%; max-height: 240px; margin-top: 10px; border-radius: var(--radius-md); box-shadow: 0 0 0 1px var(--line-2); object-fit: contain; }
 
 /* Rendered answers: Markdown built from DOM nodes only. */
-.message-body.markdown { white-space: normal; line-height: 1.68; }
+.message-body.markdown { white-space: normal; line-height: 1.62; }
 .message-body.markdown > :first-child { margin-top: 0; }
 .message-body.markdown > :last-child { margin-bottom: 0; }
-.message-body.markdown p { margin: 0 0 12px; }
+.message-body.markdown p { margin: 0 0 10px; }
 .message-body.markdown :is(h3, h4, h5, h6) { margin: 18px 0 6px; color: var(--text-1); font-size: var(--fs-md); font-weight: 650; line-height: 1.35; letter-spacing: -.01em; }
 .message-body.markdown h3 { font-size: var(--fs-lg); }
 .message-body.markdown :is(ul, ol) { margin: 0 0 12px; padding-left: 20px; }
@@ -860,7 +860,7 @@ svg { display: block; }
 /* Claude-style: no boxes. A working group is one line (three lantern dots, what it does now, elapsed time)
    with its steps listed under it; a finished group is one grey summary that opens to show the steps. */
 .turn-narration { margin: 0 0 10px; color: var(--text-1); }
-.turn-work { margin: 0 0 10px; }
+.turn-work { margin: 0 0 7px; }
 .turn-work + .message-body:not(:empty), .turn-work + .turn-narration { margin-top: 2px; }
 .turn-work > summary {
   position: relative;
@@ -902,14 +902,7 @@ svg { display: block; }
 
 /* Working: three lantern dots that breathe in turn, and the label in full colour. */
 .turn-work[data-state="working"] > summary { color: var(--text-1); }
-.turn-work[data-state="working"] .turn-label {
-  background: linear-gradient(90deg, var(--text-2) 0%, var(--text-2) 40%, #ffffff 50%, var(--text-2) 60%, var(--text-2) 100%);
-  background-size: 220% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: shimmer 2.2s linear infinite;
-}
+.turn-work[data-state="working"] .turn-label { color: var(--text-1); }
 .turn-work[data-state="working"] .turn-dot {
   display: block;
   width: 4px;
@@ -929,7 +922,7 @@ svg { display: block; }
   position: relative;
   display: grid;
   gap: 0;
-  max-height: min(46dvh, 420px);
+  max-height: min(34dvh, 320px);
   margin: 6px 0 4px;
   padding: 2px 0;
   overflow-y: auto;
@@ -958,10 +951,10 @@ svg { display: block; }
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
-  column-gap: 10px;
+  column-gap: 8px;
   align-items: center;
-  min-height: 30px;
-  padding: 4px 4px 4px 16px;
+  min-height: 28px;
+  padding: 3px 4px 3px 16px;
   color: var(--text-3);
   font-size: var(--fs-sm);
   line-height: 1.45;
@@ -1756,7 +1749,7 @@ a.rail-action { text-decoration: none; }
   .game-card-play { opacity: 1; transform: none; }
 
   .chat-message.user { max-width: 90%; }
-  .turn-panel { max-height: 36dvh; }
+  .turn-panel { max-height: 30dvh; }
   .build-board { gap: 16px; padding: 56px 16px 20px; }
   .bb-assets { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
   .asset-pack-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
