@@ -18,3 +18,21 @@ test('a run killed by a deploy can be continued at once: only the mission host a
   // The lease is taken over only when the run is being resumed (same logical run id).
   assert.match(api, /\.\.\.\(takeoverOrphanLease && resumed \? \{ takeoverSameRun: true \} : \{\}\)/);
 });
+
+test('chat recovery reuses privately persisted image attachments and exposes missing ones honestly', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  const studio = await read('../demo/studio/studio.js');
+  assert.match(api, /attachmentAvailable: payload\.imageAttached === true && \/\^\[a-f0-9\]\{64\}\$\//);
+  assert.match(api, /imageAvailable: latestUser\.attachmentAvailable === true/);
+  assert.match(studio, /pendingRun\?\.imageAttached===true&&pendingRun\.imageAvailable!==true/);
+  assert.doesNotMatch(studio, /pendingRun\.status!==\"resume\"\|\|pendingRun\.imageAttached/);
+  assert.match(studio, /Skärmbild sparad privat · kan användas vid återupptagning/);
+});
+
+test('a blocked multi-run recovery is visible and offers a safe new chat without replaying work', async () => {
+  const studio = await read('../demo/studio/studio.js');
+  assert.match(studio, /pending\?\.status===\"blocked\"/);
+  assert.match(studio, /Flera avbrutna körningar hittades i samma uppdrag/);
+  assert.match(studio, /Ny chatt i projektet/);
+  assert.match(studio, /startNewMission\(\)/);
+});
