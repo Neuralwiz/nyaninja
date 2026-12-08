@@ -509,7 +509,7 @@ function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject
  // A row of 0:00 says nothing: offsets show once the turn has been going for a second.
  if(turn.startedAt&&at-turn.startedAt<1000)time.hidden=true;
  li.append(label,time);Object.assign(li,{_text:text,_group:group,_toolName:toolName,_subject:subject});
- turn.steps.append(li);noteStepUsed(li);turn.count++;if(state==="working"||state==="waiting")turn.open.push(li);
+ turn.steps.append(li);noteStepUsed(li);turn.count++;if(state==="working"||state==="waiting")turn.open.push(li);followChat();
  while(turn.steps.children.length>80)turn.steps.firstElementChild.remove();
  return li;
 }
@@ -706,7 +706,7 @@ function renderMissionPlan(assistant,payload){
  const next=String(payload.nextStep||"").trim();
  turn.next.textContent=next?"Nästa: "+next.slice(0,300):"";turn.next.hidden=!next;
  progress.plan={steps:rows(),next};
- renderTurnMeta(turn);renderProgressPanel();
+ renderTurnMeta(turn);renderProgressPanel();followChat();
 }
 function renderTerminalOutput(assistant,payload){
  const turn=assistant?._turn;if(!turn)return;
@@ -723,6 +723,7 @@ function renderTerminalOutput(assistant,payload){
  details.append(output);
  const count=details.querySelectorAll("pre").length;
  details.querySelector("summary").textContent="Terminalutdata · "+count+(count===1?" kommando":" kommandon")+(payload?.exitCode===0?"":" · med fel");
+ followChat();
 }
 function renderAgentScreenshot(assistant,payload){
  const mediaType=payload?.mediaType,data=payload?.data;
@@ -740,13 +741,13 @@ function renderAgentScreenshot(assistant,payload){
   const thumb=document.createElement("button");thumb.type="button";thumb.className="turn-step-thumb";thumb.setAttribute("aria-label","Visa skärmbilden: "+caption);
   const image=document.createElement("img");image.alt="";image.src=src;thumb.append(image);
   thumb.addEventListener("click",event=>{event.preventDefault();openLedgerFrame(src,caption);});
-  step.append(thumb);return;
+  step.append(thumb);followChat();return;
  }
  const figure=document.createElement("figure");figure.className="agent-screenshot";
  const image=document.createElement("img");image.alt="Skärmbild från NyaNinjas webbläsare";image.loading="lazy";image.src=src;
  const figcaption=document.createElement("figcaption");figcaption.textContent=caption;
  figure.append(image,figcaption);
- (turn?.panel||assistant).append(figure);
+ (turn?.panel||assistant).append(figure);followChat();
 }
 const LEDGER_STATUS={proven:{icon:"✓",word:"Bevisad"},failed:{icon:"✕",word:"Fungerar inte"},not_implemented:{icon:"–",word:"Saknas"},not_run:{icon:"○",word:"Inte testad"}};
 const LEDGER_FRAME_TEXT={start:"Start",move:"Rörelse",chase:"Fiender jagar","attack-1":"Attack","attack-2":"Träff","attack-3":"Attack",kill:"Besegrad",pickup:"Loot",inventory:"Inventarie",equip:"Utrustning",area:"Nytt område",boss:"Boss",pause:"Paus",death:"Död",restart:"Omstart","contact-sheet":"All grafik",moment:"Stor stund","moment-phone":"Stor stund · mobil","moment-desktop":"Stor stund · dator",spin:"Snurr",win:"Vinst",bonus:"Bonus"};
