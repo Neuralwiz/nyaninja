@@ -411,6 +411,8 @@ test("Studio uses a restrained graphite and indigo product visual system", () =>
   assert.match(markup, /Bygg, undersök och förbättra – och se vad som faktiskt blev klart\./);
   // A desktop tool, not a page: breadcrumb instead of a title bar, history grouped by day, tools as an icon row.
   assert.match(markup, /<span class="studio-crumb-chat" id="headerChatTitle"><\/span>/);
+  assert.match(appScript, /Boolean\(chat&&project\)&&chat===project/, "only identical project and chat names collapse into one breadcrumb");
+  assert.doesNotMatch(appScript, /chat\.startsWith\(project\)|project\.startsWith\(chat\)/, "prefix matches must not hide a distinct title");
   assert.equal(decl(".prompt-meta", "display"), "none");
   assert.match(html, /function chatGroup\(iso\)/);
   assert.match(markup, /<div class="rail-foot" role="toolbar" aria-label="Projektverktyg">/);
