@@ -66,7 +66,19 @@ export function createDurableObjectJournalStore({
       if (typeof runId !== 'string' || !/^[A-Za-z0-9_-]{1,160}$/.test(runId)) throw new Error('JOURNAL_RUN_ID_INVALID');
       let erased = 0;
       storage.transactionSync(() => {
-        for (const [rowKey] of Array.from(storage.kv.list({ prefix: keyOf('run:' + runId + ':') }))) { storage.kv.delete(rowKey); erased += 1; }
+        const prefixKey = keyOf('run:' + runId + ':');
+        let startAfter = null;
+        for (let page = 0; page < 20; page += 1) {
+          const options = { prefix: prefixKey, limit: 1000 };
+          if (startAfter !== null) options.startAfter = startAfter;
+          const batch = Array.from(storage.kv.list(options));
+          if (batch.length === 0) break;
+          for (const [rowKey] of batch) { storage.kv.delete(rowKey); erased += 1; }
+          if (batch.length < 1000) break;
+          const lastKey = batch[batch.length - 1][0];
+          if (typeof lastKey !== 'string' || lastKey === startAfter) throw new Error('JOURNAL_STORE_ERASURE_PAGINATION_INVALID');
+          startAfter = lastKey;
+        }
       });
       return { erased };
     }
