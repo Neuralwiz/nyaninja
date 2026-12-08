@@ -3438,6 +3438,7 @@ test('Creative Studio composition is stored in the authenticated project workspa
   assert.equal(created.status, 200);
   assert.equal(created.body.version, 1);
   assert.equal(stored.content.includes('nyaninja/creative-studio-composition/v1'), true);
+  assert.ok(calls.some(([name, input]) => name === 'creativeWriteWorkspaceFile' && input.path === 'data/creative-studio/composition.json'));
 
   const loaded = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
     headers: { cookie }
