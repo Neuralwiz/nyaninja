@@ -1,9 +1,73 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
 import { validateToolArguments } from './tool-registry.mjs';
 import { runMissionTaskGraph } from './mission-task-scheduler.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const RISK = Object.freeze({ read: 0, write: 1, external: 2 });
 const fail = code => { throw new Error(code); };
+const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+
+function pointerSegments(pointer) {
+  if (typeof pointer !== 'string' || !pointer.startsWith('/') || /~(?![01])/.test(pointer)) {
+    fail('MISSION_TASK_INPUT_POINTER_INVALID');
+  }
+  const segments = pointer.slice(1).split('/').map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
+  if (segments.some(part => !part || ['__proto__', 'prototype', 'constructor'].includes(part))) {
+    fail('MISSION_TASK_INPUT_POINTER_INVALID');
+  }
+  return segments;
+}
+
+function ownChild(value, segment) {
+  if (Array.isArray(value)) {
+    if (!/^(0|[1-9][0-9]*)$/.test(segment)) return undefined;
+    const index = Number(segment);
+    return index < value.length ? value[index] : undefined;
+  }
+  return isRecord(value) && Object.hasOwn(value, segment) ? value[segment] : undefined;
+}
+
+function readPointer(value, pointer) {
+  let current = value;
+  for (const segment of pointerSegments(pointer)) {
+    current = ownChild(current, segment);
+    if (current === undefined) fail('MISSION_TASK_INPUT_BINDING_SOURCE_MISSING');
+  }
+  return structuredClone(current);
+}
+
+function writePointer(value, pointer, replacement) {
+  const segments = pointerSegments(pointer);
+  let parent = value;
+  for (const segment of segments.slice(0, -1)) {
+    parent = ownChild(parent, segment);
+    if (parent === undefined) fail('MISSION_TASK_INPUT_BINDING_TARGET_MISSING');
+  }
+  const leaf = segments.at(-1);
+  if (Array.isArray(parent)) {
+    if (!/^(0|[1-9][0-9]*)$/.test(leaf) || Number(leaf) >= parent.length) fail('MISSION_TASK_INPUT_BINDING_TARGET_MISSING');
+    parent[Number(leaf)] = replacement;
+  } else {
+    if (!isRecord(parent) || !Object.hasOwn(parent, leaf)) fail('MISSION_TASK_INPUT_BINDING_TARGET_MISSING');
+    parent[leaf] = replacement;
+  }
+}
+
+function resolveTaskArguments(task, dependencyResults) {
+  if (!isRecord(task?.context?.toolArguments)) fail('MISSION_TOOL_ARGUMENTS_REQUIRED');
+  const args = structuredClone(task.context.toolArguments);
+  for (const binding of task.context.inputBindings ?? []) {
+    if (!task.dependsOn.includes(binding.fromTaskId)) fail('MISSION_TASK_INPUT_BINDING_NOT_A_DEPENDENCY');
+    const dependency = dependencyResults?.[binding.fromTaskId];
+    if (!isRecord(dependency) || !isRecord(dependency.result) ||
+        typeof dependency.resultDigest !== 'string' || digest(dependency.result) !== dependency.resultDigest) {
+      fail('MISSION_TASK_INPUT_DEPENDENCY_RESULT_INVALID');
+    }
+    writePointer(args, binding.toPath, readPointer(dependency.result, binding.fromPath));
+  }
+  return args;
+}
 
 function validateBindings(bindings) {
   if (!Array.isArray(bindings) || bindings.length === 0 || bindings.length > 64) {
@@ -73,10 +137,9 @@ export function createMissionTaskDispatcher({
   };
 
   const executeTask = async input => {
-    const { task, signal, idempotencyKey } = input;
+    const { task, signal, idempotencyKey, dependencyResults } = input;
     const { tool } = resolveTool(task);
-    const args = task.context?.toolArguments;
-    if (!isRecord(args)) fail('MISSION_TOOL_ARGUMENTS_REQUIRED');
+    const args = resolveTaskArguments(task, dependencyResults);
     const validation = validateToolArguments(tool.inputSchema, args);
     if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
     if (task.requiresApproval === true || tool.approvalPolicy === 'always' ||
@@ -114,8 +177,9 @@ export function createMissionTaskDispatcher({
       return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
         ? String(error.message) : 'MISSION_TOOL_BINDING_UNAVAILABLE' };
     }
-    const args = input.task.context?.toolArguments;
-    if (!isRecord(args)) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_REQUIRED' };
+    let args;
+    try { args = resolveTaskArguments(input.task, input.dependencyResults); }
+    catch (error) { return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'MISSION_TASK_INPUT_BINDING_INVALID' }; }
     const validation = validateToolArguments(tool.inputSchema, args);
     if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
     const decision = await authorizeTask(input);
