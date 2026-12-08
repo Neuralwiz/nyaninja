@@ -466,3 +466,16 @@ test("Browser handoff is a calm owner action with a concise destination and same
   assert.match(cssSource, /\.browser-handoff \{[\s\S]*?border-radius: var\(--radius-lg\)/);
   assert.match(cssSource, /\.browser-handoff \.handoff-actions \{ align-items: center/);
 });
+
+test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
+  assert.equal(decl(".chat-log.active", "gap"), "24px", "conversation turns stay connected without large empty gaps");
+  assert.equal(decl(".chat-log", "padding-top"), "24px", "the transcript does not start with excess dead space");
+  assert.equal(decl(".chat-message.user", "max-width"), "min(78%, 640px)", "user bubbles stay compact and readable");
+  assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 82ch)", "assistant answers keep an editorial reading width");
+  assert.equal(decl(".message-body.markdown", "line-height"), "1.62", "long answers remain comfortable without looking loose");
+  assert.equal(decl(".turn-panel", "max-height"), "min(34dvh, 320px)", "the live timeline cannot dominate the transcript");
+  assert.equal(decl(".turn-panel", "max-height", "(max-width: 700px)"), "30dvh", "the timeline yields more space to the conversation on phones");
+  assert.equal(decl(".turn-step", "min-height"), "28px", "timeline rows remain compact");
+  assert.equal(decl('.turn-work[data-state="working"] .turn-label', "color"), "var(--text-1)");
+  assert.equal(decl('.turn-work[data-state="working"] .turn-label', "animation"), undefined, "the active label does not shimmer or compete with the answer");
+});
