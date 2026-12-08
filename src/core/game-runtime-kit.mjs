@@ -275,16 +275,20 @@ export function installNyaKit(root) {
   }
   // Pose variants → one animation set with shared height and foot anchor.
   async function loadAnimation(id, states, opts = {}) {
-    const out = { id, states: Object.create(null), height: Number(opts.height) || 96, fps: Number(opts.fps) || 8, fpsByState: Object.create(null) };
+    const out = { id, states: Object.create(null), height: Number(opts.height) || 96, fps: Number(opts.fps) || 8, fpsByState: Object.create(null), loopByState: Object.create(null) };
     for (const [state, urls] of Object.entries(states || {})) {
+      if (!/^[a-z][a-z0-9_-]{0,31}$/.test(state)) throw new Error('NYAKIT_ANIMATION_STATE_INVALID:' + state);
       const descriptor = urls && typeof urls === 'object' && !Array.isArray(urls) && Array.isArray(urls.frames) ? urls : null;
       const list = descriptor ? descriptor.frames.map(frame => frame && typeof frame.src === 'string' ? frame.src : null) : Array.isArray(urls) ? urls : [urls];
       if (!list.length || list.some(url => typeof url !== 'string' || !url)) throw new Error('NYAKIT_ANIMATION_FRAME_URL_INVALID:' + state);
+      if (descriptor && descriptor.fps !== undefined && (!Number.isFinite(descriptor.fps) || descriptor.fps < 1 || descriptor.fps > 24)) throw new Error('NYAKIT_ANIMATION_FPS_INVALID:' + state);
+      if (descriptor && descriptor.loop !== undefined && typeof descriptor.loop !== 'boolean') throw new Error('NYAKIT_ANIMATION_LOOP_INVALID:' + state);
       out.states[state] = [];
       for (let i = 0; i < list.length; i++) {
         out.states[state].push(await loadSprite(id + ':' + state + ':' + i, list[i], { ...opts, height: out.height, ...(descriptor?.pivot ? { pivot: descriptor.pivot } : {}) }));
       }
-      out.fpsByState[state] = descriptor && Number.isFinite(descriptor.fps) && descriptor.fps > 0 ? descriptor.fps : out.fps;
+      out.fpsByState[state] = descriptor?.fps ?? out.fps;
+      out.loopByState[state] = descriptor?.loop ?? true;
     }
     if (!Object.keys(out.states).length) throw new Error('NYAKIT_ANIMATION_EMPTY');
     sprites[id] = out;
@@ -332,9 +336,14 @@ export function installNyaKit(root) {
   // ---------- drawing with procedural animation ----------
   function frameFor(spr, state, t) {
     if (spr && spr.states) {
-      const frames = spr.states[state] || spr.states.walk && state === 'run' && spr.states.walk || spr.states.idle || Object.values(spr.states)[0];
-      const fps = spr.fps || 8;
-      return { sprite: frames[Math.floor((t / 1000) * fps) % frames.length], native: Boolean(spr.states[state]) };
+      const selectedState = spr.states[state] ? state : state === 'run' && spr.states.walk ? 'walk' : spr.states.idle ? 'idle' : Object.keys(spr.states)[0];
+      const frames = spr.states[selectedState];
+      if (!Array.isArray(frames) || !frames.length) return { sprite: null, native: false };
+      const fps = spr.fpsByState?.[selectedState] || spr.fps || 8;
+      const frame = Math.floor((Math.max(0, t) / 1000) * fps);
+      const loop = spr.loopByState?.[selectedState] !== false;
+      const index = loop ? frame % frames.length : Math.min(frame, frames.length - 1);
+      return { sprite: frames[index], native: Boolean(spr.states[state]) };
     }
     return { sprite: spr, native: false };
   }
@@ -618,7 +627,7 @@ export function installNyaKit(root) {
   return NyaKit;
 }
 
-export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.0.2';
+export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.0.3';
 export const GAME_RUNTIME_KIT_PATH = 'nyaninja-kit.js';
 export function gameRuntimeKitSource() {
   return '/* NyaKit ' + GAME_RUNTIME_KIT_VERSION + ' — installed by NyaNinja. Do not edit; reinstall with game_install_runtime_kit. */\n' +
