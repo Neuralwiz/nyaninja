@@ -392,3 +392,28 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
   assert.match(appScript, /async function inspectPreview\([\s\S]*?await streamChat\(/,
     "the explicit preview-inspection action uses the same guarded Mission-aware path");
 });
+
+
+test("Studio uses a restrained graphite and indigo product visual system", () => {
+  assert.match(cssSource, /--ink-0: #090b10/);
+  assert.match(cssSource, /--accent: #8b9cff/);
+  assert.match(cssSource, /--chat-max: 820px/);
+  assert.match(cssSource, /\.prompt-row[\s\S]*?background: #141922/);
+  assert.match(cssSource, /\.send[\s\S]*?background: #a8b5ff/);
+  assert.match(cssSource, /\.starters \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/);
+  assert.match(markup, /Vad vill du få gjort\?/);
+  assert.match(markup, /NyaNinja undersöker, planerar och genomför arbetet/);
+  assert.doesNotMatch(markup, /Slotspel i premiumklass|Plattformsspel/);
+});
+
+test("Preview inspection is represented as an owner-visible Mission turn and can be retried after failure", () => {
+  const start = appScript.indexOf("async function inspectPreview(");
+  const end = appScript.indexOf("\n}", start);
+  assert.ok(start >= 0 && end > start);
+  const inspect = appScript.slice(start, end);
+  assert.match(inspect, /const requestMessage="Undersök förhandsvisningen/);
+  assert.match(inspect, /addChatMessage\("user",requestMessage,\{image:image\|\|null\}\)/);
+  assert.match(inspect, /chatHistory\.push\(\{role:"user",content:requestMessage\}\)/);
+  assert.match(inspect, /clientMessageId:crypto\.randomUUID\(\)/);
+  assert.match(inspect, /if\(!inspectionFinished\)previewInspectionRevision=null/);
+});
