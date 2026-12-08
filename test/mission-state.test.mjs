@@ -743,28 +743,3 @@ test('durable Mission accepts project-agnostic requirement contracts and mapped 
   }));
   assert.equal(planned.state, 'planned');
 });
-
-test('durable Mission accepts project-agnostic requirement contracts and mapped work', () => {
-  let m = start();
-  m = apply(m, 'mission.understanding_started');
-  m = apply(m, 'mission.agent_run_started', { runId: 'project-requirements-run', attemptId: 'project-requirements-attempt' });
-  const intent = 'Build a web app with a searchable project list.';
-  const body = {
-    schema: 'nyaninja/requirement-contract/v1', intent,
-    objectives: [{ id: 'search-projects', sourceText: 'searchable project list', outcome: 'Search filters the list', importance: 0.9 }],
-    sourceDigest: createHash('sha256').update(intent).digest('hex')
-  };
-  const contract = { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
-  const accepted = apply(m, 'mission.agent_activity', {
-    runId: 'project-requirements-run', attemptId: 'project-requirements-attempt',
-    firstActivityIndex: 1, lastActivityIndex: 1,
-    items: [{ index: 1, activityType: 'project.requirements_contract_registered',
-      label: 'Projektkraven är registrerade', tone: 'success', details: { requirementContract: contract } }]
-  });
-  assert.equal(accepted.requirementContract.schema, 'nyaninja/requirement-contract/v1');
-  const mappedPlan = compiledPlanFor(accepted.missionId, accepted.projectId, ['search-projects']);
-  const planned = reduceMission(accepted, event(accepted, 'mission.plan_committed', {
-    compiledPlan: mappedPlan, planDigest: mappedPlan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
-  }));
-  assert.equal(planned.state, 'planned');
-});
