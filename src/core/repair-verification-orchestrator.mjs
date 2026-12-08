@@ -1,0 +1,208 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
+const CHECKS = Object.freeze(['project_build', 'compiled_artifact_browser_run', 'independent_verifier']);
+const sha256 = value => createHash('sha256').update(value).digest('hex');
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const fail = code => { throw new Error(code); };
+
+function evidenceDigest(value) {
+  return sha256(canonicalJson(value));
+}
+
+function checkStatus(status) {
+  return ['passed', 'failed', 'unknown', 'not_run'].includes(status) ? status : 'unknown';
+}
+
+function finalStatus(checks) {
+  const statuses = checks.map(check => check.status);
+  if (statuses.includes('failed')) return 'failed';
+  if (statuses.includes('unknown')) return 'unknown';
+  if (statuses.includes('not_run')) return 'not_run';
+  return statuses.length === CHECKS.length && statuses.every(status => status === 'passed') ? 'passed' : 'unknown';
+}
+
+function buildEvidenceSummary(result) {
+  return {
+    schema: result?.schema ?? null,
+    mode: result?.mode ?? null,
+    status: result?.status ?? null,
+    workspaceRevision: result?.workspaceRevision ?? null,
+    workspaceIntegrityStatus: result?.workspaceIntegrityStatus ?? 'unknown',
+    artifactStatus: result?.artifactStatus ?? 'not_captured',
+    artifactDigest: result?.artifactManifest?.artifactDigest ?? null,
+    artifactWorkspaceRevision: result?.artifactManifest?.workspaceRevision ?? null,
+    browserStatus: result?.browserStatus ?? 'not_run',
+    browserArtifactDigest: result?.browserEvidence?.artifactDigest ?? null,
+    browserErrorCount: result?.browserEvidence?.errorCount ?? null,
+    reason: result?.reason ?? null
+  };
+}
+
+/**
+ * Runs the existing project_build pipeline against the exact repair revision,
+ * then records its compiled-artifact Browser Run and a separately bound verifier.
+ * The DO event stream remains the only source of truth; this module owns no queue.
+ */
+export function createRepairVerificationOrchestrator({
+  coordinator, registry, verifier = null, verifierBinding = null, emit = null,
+  now = () => Date.now(), staleAfterMs = 5 * 60_000
+} = {}) {
+  if (typeof coordinator?.getMission !== 'function' ||
+      typeof coordinator?.appendMissionEvent !== 'function' ||
+      typeof coordinator?.getWorkspaceExecutionSnapshot !== 'function') fail('REPAIR_VERIFICATION_COORDINATOR_REQUIRED');
+  if (typeof registry?.get !== 'function') fail('REPAIR_VERIFICATION_REGISTRY_REQUIRED');
+  if (typeof now !== 'function' || !Number.isSafeInteger(staleAfterMs) || staleAfterMs < 30_000) fail('REPAIR_VERIFICATION_CONFIG_INVALID');
+
+  const append = (projectId, missionId, type, payload, idempotencyKey, attempt) =>
+    coordinator.appendMissionEvent({
+      projectId, missionId, type,
+      actor: { kind: 'system', id: 'repair-verification-orchestrator' },
+      correlationId: missionId,
+      causationId: missionId,
+      idempotencyKey,
+      payload: { actionDigest: payload.actionDigest, capsuleSha256: payload.capsuleSha256, ...payload,
+        ...(attempt == null ? {} : { attempt }) }
+    });
+
+  return Object.freeze({
+    async run({ projectId, missionId, signal = null } = {}) {
+      if (typeof projectId !== 'string' || !projectId.trim() ||
+          typeof missionId !== 'string' || !missionId.trim()) fail('REPAIR_VERIFICATION_MISSION_IDENTITY_REQUIRED');
+      let mission = await coordinator.getMission({ projectId, missionId });
+      let state = mission?.repairVerification;
+      if (!state || !['awaiting_verification', 'running'].includes(state.status)) {
+        return { status: state?.status ?? 'not_required', missionId, skipped: true };
+      }
+      if (state.status === 'running' && now() - Date.parse(state.startedAt ?? '') < staleAfterMs) {
+        return { status: 'running', missionId, attempt: state.attempt, resumed: false, skipped: true };
+      }
+      if (state.attempt >= 5) return { status: 'unknown', reason: 'REPAIR_VERIFICATION_ATTEMPT_LIMIT', missionId };
+
+      const snapshot = await coordinator.getWorkspaceExecutionSnapshot();
+      if (!snapshot || !Array.isArray(snapshot.files) || !Number.isSafeInteger(snapshot.revision)) {
+        return { status: 'unknown', reason: 'REPAIR_VERIFICATION_SNAPSHOT_UNAVAILABLE', missionId };
+      }
+      const attempt = (state.attempt ?? 0) + 1;
+      const snapshotDigest = sha256(canonicalJson({
+        revision: snapshot.revision,
+        files: snapshot.files.map(file => ({ path: file.path, sha256: file.sha256, version: file.version }))
+          .sort((a, b) => a.path.localeCompare(b.path))
+      }));
+      const base = {
+        actionDigest: state.actionDigest, capsuleSha256: state.capsuleSha256,
+        sourceRevision: state.sourceRevision, attempt
+      };
+      await append(projectId, missionId, 'mission.repair_verification_started', {
+        ...base, snapshotDigest
+      }, 'repair-verification-start:' + state.actionDigest + ':' + attempt, attempt);
+      emit?.({ type: 'repair.verification_started', missionId, attempt, revision: snapshot.revision });
+
+      const checks = [];
+      const record = async (checkId, status, extra = {}) => {
+        const payload = {
+          ...base, checkId, workspaceRevision: state.sourceRevision,
+          status: checkStatus(status), ...extra
+        };
+        await append(projectId, missionId, 'mission.repair_check_recorded', payload,
+          'repair-verification-check:' + state.actionDigest + ':' + checkId + ':' + attempt, attempt);
+        checks.push({ id: checkId, status: payload.status, ...extra });
+        emit?.({ type: 'repair.verification_check', missionId, checkId, status: payload.status, reason: extra.reason ?? null });
+      };
+
+      if (snapshot.revision !== state.sourceRevision) {
+        for (const id of CHECKS) await record(id, 'unknown', { reason: 'REPAIR_SOURCE_REVISION_CHANGED' });
+      } else {
+        const buildTool = registry.get('project_build');
+        let buildResult = null;
+        if (!buildTool || buildTool.availability !== true || typeof buildTool.execute !== 'function') {
+          await record('project_build', 'not_run', { reason: 'PROJECT_BUILD_TOOL_UNAVAILABLE' });
+          await record('compiled_artifact_browser_run', 'not_run', { reason: 'PROJECT_BUILD_TOOL_UNAVAILABLE' });
+        } else {
+          try {
+            buildResult = await buildTool.execute({ includeTests: true }, {
+              signal, projectId, missionId,
+              idempotencyKey: 'repair-verification-build:' + state.actionDigest + ':' + attempt
+            });
+          } catch (error) {
+            buildResult = { status: 'unknown', reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? ''))
+              ? String(error.message) : 'PROJECT_BUILD_EXECUTION_UNKNOWN' };
+          }
+          const summary = buildEvidenceSummary(buildResult);
+          const buildDigest = evidenceDigest(summary);
+          const buildPassed = buildResult?.status === 'commands_passed' &&
+            buildResult?.workspaceRevision === state.sourceRevision &&
+            buildResult?.workspaceIntegrityStatus === 'passed' &&
+            buildResult?.artifactStatus === 'captured' &&
+            buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision;
+          const buildFailed = buildResult?.status === 'failed' || buildResult?.status === 'blocked' ||
+            buildResult?.workspaceIntegrityStatus === 'failed';
+          await record('project_build', buildPassed ? 'passed' : buildFailed ? 'failed' : 'unknown', {
+            evidenceDigest: buildDigest,
+            artifactDigest: buildResult?.artifactManifest?.artifactDigest ?? null,
+            reason: buildPassed ? undefined : buildResult?.reason ?? 'PROJECT_BUILD_NOT_PROVEN'
+          });
+
+          const browserStatus = buildResult?.browserStatus;
+          const artifactDigest = buildResult?.artifactManifest?.artifactDigest;
+          const browserPassed = browserStatus === 'inspected' &&
+            buildResult?.browserEvidence?.artifactDigest === artifactDigest &&
+            /^[a-f0-9]{64}$/.test(artifactDigest ?? '') &&
+            buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision;
+          const browserFailed = browserStatus === 'failed';
+          const browserNotRun = browserStatus === 'not_run' || buildResult?.artifactStatus !== 'captured';
+          await record('compiled_artifact_browser_run',
+            browserPassed ? 'passed' : browserFailed ? 'failed' : browserNotRun ? 'not_run' : 'unknown',
+            {
+              ...(browserPassed || browserFailed ? { evidenceDigest: evidenceDigest({
+                artifactDigest, browserEvidence: buildResult.browserEvidence
+              }) } : {}),
+              ...(browserPassed ? { artifactDigest } : {}),
+              ...(!browserPassed ? { reason: buildResult?.browserEvidence?.reason ?? 'COMPILED_ARTIFACT_BROWSER_RUN_NOT_PROVEN' } : {})
+            });
+
+          if (buildPassed && browserPassed && typeof verifier === 'function' &&
+              isRecord(verifierBinding) && typeof verifierBinding.capabilityId === 'string') {
+            const resultDigest = evidenceDigest(summary);
+            const task = {
+              id: 'repair-independent-verification',
+              capability: { id: verifierBinding.capabilityId, version: verifierBinding.capabilityVersion },
+              risk: 'read', permissions: [], context: { toolArguments: {} }
+            };
+            try {
+              const verified = await verifier({
+                task, result: { build: summary, browser: buildResult.browserEvidence },
+                resultDigest, missionId, projectId, planDigest: state.actionDigest, signal
+              });
+              const valid = verified?.resultDigest === resultDigest;
+              const status = valid ? checkStatus(verified.status) : 'unknown';
+              await record('independent_verifier', status, {
+                ...(status === 'passed' || status === 'failed' ? { evidenceDigest: evidenceDigest(verified) } : {}),
+                ...(status === 'passed' ? { verifierId: verifierBinding.toolName } : {}),
+                ...(status !== 'passed' ? { reason: verified?.reason ?? 'INDEPENDENT_VERIFIER_NOT_PROVEN' } : {})
+              });
+            } catch {
+              await record('independent_verifier', 'unknown', { reason: 'INDEPENDENT_VERIFIER_EXECUTION_UNKNOWN' });
+            }
+          } else {
+            await record('independent_verifier', 'not_run', {
+              reason: !buildPassed || !browserPassed ? 'UPSTREAM_VERIFICATION_NOT_PASSED' : 'INDEPENDENT_VERIFIER_NOT_CONFIGURED'
+            });
+          }
+        }
+      }
+
+      const status = finalStatus(checks);
+      const finalEvidence = evidenceDigest({
+        actionDigest: state.actionDigest, capsuleSha256: state.capsuleSha256,
+        sourceRevision: state.sourceRevision, snapshotDigest, attempt, checks
+      });
+      await append(projectId, missionId, 'mission.repair_verification_completed', {
+        ...base, evidenceDigest: finalEvidence, status
+      }, 'repair-verification-complete:' + state.actionDigest + ':' + attempt, attempt);
+      mission = await coordinator.getMission({ projectId, missionId });
+      emit?.({ type: 'repair.verification_completed', missionId, attempt, status });
+      return { status, missionId, attempt, snapshotDigest, checks, finalEvidenceDigest: finalEvidence };
+    }
+  });
+}
