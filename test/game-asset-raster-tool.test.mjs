@@ -21,12 +21,12 @@ test('creates a hash-bound, non-destructive cropped PNG derivative',async()=>{
 test('slices a sheet into real frame assets with contiguous animation bindings',async()=>{
  const bytes=await fixture(8,8),{tool,stored,source}=setup(bytes);
  const result=await tool.execute({sourceAssetId:source.assetId,expectedSha256:source.sha256,operations:[],slice:{cols:2,rows:2,
-  outputAssetIds:['hero-walk-0','hero-walk-1','hero-walk-2','hero-walk-3'],outputPathBase:'public/assets/hero/walk',animationState:'walk',sequenceId:'walk',fps:10,loop:true}});
+  outputAssetIds:['hero-walk-0','hero-walk-1','hero-walk-2','hero-walk-3'],outputPathBase:'public/assets/hero/walk',animationState:'walk',sequenceId:'walk',fps:10,loop:true,pivot:{x:0.5,y:0.94}}});
  assert.equal(result.status,'created');assert.equal(result.frames.length,4);assert.deepEqual(stored.map(x=>x.binding.frameIndex),[0,1,2,3]);
- assert.ok(stored.every(x=>x.binding.gameObjectId==='hero'&&x.binding.animationState==='walk'));
+ assert.ok(stored.every(x=>x.binding.gameObjectId==='hero'&&x.binding.animationState==='walk'));\n assert.ok(stored.every(x=>x.binding.pivot?.x===0.5&&x.binding.pivot?.y===0.94));\n assert.deepEqual(result.animation.pivot,{x:0.5,y:0.94});
  assert.ok(result.animation.frames.every(x=>/^[a-f0-9]{64}$/.test(x.expectedSha256)));assert.match(result.nextAction,/game_asset_sequence/);
 });
-test('rejects stale hashes, inexact grids and unsafe output paths before writing',async()=>{
+test('rejects invalid authored pivots before writing any animation frames',async()=>{\n const bytes=await fixture(8,8),{tool,stored,source}=setup(bytes);\n await assert.rejects(()=>tool.execute({sourceAssetId:source.assetId,expectedSha256:source.sha256,operations:[],slice:{cols:2,rows:2,outputAssetIds:['hero-walk-0','hero-walk-1','hero-walk-2','hero-walk-3'],outputPathBase:'public/assets/hero/walk',animationState:'walk',sequenceId:'walk',pivot:{x:1.2,y:0.5}}}),/GAME_ASSET_SLICE_INPUT_INVALID/);\n assert.equal(stored.length,0);\n});\ntest('rejects stale hashes, inexact grids and unsafe output paths before writing',async()=>{
  const bytes=await fixture(7,8),{tool,stored,source}=setup(bytes);
  await assert.rejects(()=>tool.execute({sourceAssetId:source.assetId,expectedSha256:'0'.repeat(64),operations:[{op:'trim'}],outputAssetId:'hero-crop',outputPath:'public/assets/hero/crop.png'}),/GAME_ASSET_CAS_CONFLICT/);
  await assert.rejects(()=>tool.execute({sourceAssetId:source.assetId,expectedSha256:source.sha256,operations:[],slice:{cols:2,rows:2,outputAssetIds:['a1','a2','a3','a4'],outputPathBase:'public/assets/hero/walk',animationState:'walk',sequenceId:'walk'}}),/GAME_ASSET_SPRITE_SHEET_GRID_NOT_EXACT/);
