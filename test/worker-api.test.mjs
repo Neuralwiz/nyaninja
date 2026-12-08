@@ -2433,6 +2433,10 @@ test('binary asset cache identity is stable by path and content hash, and change
     { ...first[0], path: 'public/assets/hero-v2.png' }, first[1]
   ]), 'moving an asset to another runtime path invalidates the cached build');
   assert.notEqual(projectBinaryAssetInputDigest(first), projectBinaryAssetInputDigest([]));
+  const rebound = [...first];
+  Object.defineProperty(rebound, 'inventoryDigest', { value: 'd'.repeat(64) });
+  assert.notEqual(projectBinaryAssetInputDigest(first), projectBinaryAssetInputDigest(rebound),
+    'binding or asset-version metadata changes invalidate the cached audit/build result');
   assert.throws(() => projectBinaryAssetInputDigest([{ path: '../unsafe.png', sha256: 'a'.repeat(64) }]),
     /PROJECT_BINARY_ASSET_DIGEST_INPUT_INVALID/);
 });
