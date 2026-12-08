@@ -187,7 +187,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   }, null, { timeout: 10000 });
   await page.click('#creditsChip');
   const note = await page.evaluate(() => document.querySelector('#creditsNote').textContent);
-  check('not connected says where to create the key', /console\\.x\\.ai/.test(note) && /XAI_MANAGEMENT_KEY/.test(note), note.slice(0, 80));
+  check('not connected says where to create the key', /console\.x\.ai/.test(note) && /XAI_MANAGEMENT_KEY/.test(note), note.slice(0, 80));
   const box = await page.evaluate(() => {
     const r = document.querySelector('#credits').getBoundingClientRect();
     const rail = document.querySelector('#studioRail').getBoundingClientRect();
