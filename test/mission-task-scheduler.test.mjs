@@ -95,7 +95,13 @@ test('dependent tasks receive only digest-verified results from completed direct
 });
 
 test('scheduler blocks a dependent task when a passed dependency result no longer matches its digest', async () => {
-  const compiled = plan([task('inspect'), task('build', ['inspect'])]);
+  const compiled = plan([task('inspect'), {
+    ...task('build', ['inspect']),
+    context: {
+      toolArguments: { source: 'placeholder' },
+      inputBindings: [{ fromTaskId: 'inspect', fromPath: '/summary', toPath: '/source' }]
+    }
+  }]);
   const states = {
     inspect: {
       status: 'completed',
