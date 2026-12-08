@@ -24,6 +24,21 @@ test('Ninja procedural sprite atlas builds deterministic, animated, QA-checked p
   assert.ok(first.atlas.pivot.y > 0 && first.atlas.pivot.y <= 1);
 });
 
+test('procedural factory covers enemy, boss, pickup and tiles without paid generation', async () => {
+  const cases = [
+    { role: 'enemy', kind: 'hopper', seed: 'enemy-hopper' },
+    { role: 'boss', kind: 'serpent', seed: 'boss-serpent' },
+    { role: 'pickup', seed: 'pickup-gem' },
+    { role: 'tiles', seed: 'basalt', materials: [{ name: 'basalt', color: '#514a4d' }] }
+  ];
+  for (const recipe of cases) {
+    const result = await buildSpriteSheet(recipe);
+    assert.ok(result.png.byteLength > 32, recipe.role + ' PNG should contain bytes');
+    assert.ok(result.atlas.frames.length > 0, recipe.role + ' should have atlas frames');
+    if (recipe.role !== 'tiles') assert.equal(result.qa.status, 'passed', JSON.stringify(result.qa.findings));
+  }
+});
+
 test('procedural atlas tool stores one hash-bound atlas in the existing project asset inventory', async () => {
   const stored = new Map();
   const writes = [];
