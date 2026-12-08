@@ -258,7 +258,7 @@ export function installNyaKit(root) {
           cctx.imageSmoothingEnabled = true;
           cctx.drawImage(work, b.x - pad, b.y - pad, tw, th, 0, 0, canvas.width, canvas.height);
           anchorX = canvas.width / 2;
-          anchorY = opts.anchor === 'center' ? target / 2 : target;
+          anchorY = opts.anchor === 'center' ? canvas.height / 2 : target;
         }
       }
     }
