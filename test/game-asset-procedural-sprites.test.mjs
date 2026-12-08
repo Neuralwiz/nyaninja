@@ -35,6 +35,7 @@ test('procedural factory covers enemy, boss, pickup and tiles without paid gener
     const result = await buildSpriteSheet(recipe);
     assert.ok(result.png.byteLength > 32, recipe.role + ' PNG should contain bytes');
     assert.ok(result.atlas.frames.length > 0, recipe.role + ' should have atlas frames');
+    if (recipe.role === 'boss') assert.equal(result.recipe.kind, 'serpent');
     if (recipe.role !== 'tiles') assert.equal(result.qa.status, 'passed', JSON.stringify(result.qa.findings));
   }
 });
