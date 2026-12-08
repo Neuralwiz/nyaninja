@@ -30,7 +30,7 @@ function spriteRoot() {
 test('compiled sequence descriptors feed NyaKit and preserve authored frame pivots through trimming', async () => {
   const kit = installNyaKit(spriteRoot());
   const sequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'walk', fps: 12, pivot: { x: 0.5, y: 0.75 }, frames: [{ src: 'walk-0.png' }, { src: 'walk-1.png' }] };
-  const animation = await kit.loadAnimation('hero', { walk: sequence });
+  const animation = await kit.loadAnimation('hero', { walk: sequence }, { height: 14 });
   assert.equal(animation.fps, 12);
   assert.equal(animation.states.walk.length, 2);
   assert.equal(animation.states.walk[0].anchorX, 7);
