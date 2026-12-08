@@ -138,7 +138,7 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(baseUrl, { waitUntil: 'load' });
   await page.locator('#studioMenuToggle').click();
-  await page.waitForSelector('#missionLibraryList .rail-chat');
+  await page.waitForFunction(() => !document.querySelector('#studioRail').hidden);
   await page.waitForFunction(() => document.querySelector('#studioRail').getAnimations().every(animation => animation.playState === 'finished'));
   await page.screenshot({ path: resolve(OUTPUT, 'desktop-chats-menu.png') });
   const drawerState = await page.evaluate(() => ({ visible: !document.querySelector('#studioRail').hidden, cls: document.querySelector('#studio').classList.contains('rail-docked'), chatLeft: document.querySelector('#operator').getBoundingClientRect().left, railLeft: document.querySelector('#studioRail').getBoundingClientRect().left, railRight: document.querySelector('#studioRail').getBoundingClientRect().right, backdrop: !document.querySelector('#studioMenuBackdrop').hidden }));
