@@ -80,7 +80,8 @@ export async function runMissionTaskGraph({
     const outcomes = await Promise.all(ready.map(async taskId => {
       const task = compiledPlan.tasks.find(item => item.id === taskId);
       const dependencyResults = {};
-      for (const dependencyId of task.dependsOn) {
+      const requiredDependencyIds = [...new Set((task.context?.inputBindings ?? []).map(binding => binding.fromTaskId))];
+      for (const dependencyId of requiredDependencyIds) {
         const dependency = states[dependencyId];
         if (dependency?.status !== 'completed' || dependency.verification?.status !== 'passed' ||
             !isRecord(dependency.result) || typeof dependency.resultDigest !== 'string' ||
