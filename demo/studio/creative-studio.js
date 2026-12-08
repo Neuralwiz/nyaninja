@@ -114,7 +114,7 @@
     window.addEventListener("nyaninja:asset-pack-ready",event=>{
       const items=Array.isArray(event.detail?.items)?event.detail.items.filter(item=>safeAssetUrl(item?.url)&&typeof item?.assetId==="string").slice(0,48):[];
       const merged=new Map([...state.libraryAssets,...items].map(item=>[item.assetId,item]));
-      state.libraryAssets=[...merged.values()].slice(-48);renderLibrary();save();
+      state.libraryAssets=[...merged.values()].slice(-48);save();renderLibrary();
     });
     root.querySelector(".creative-close").addEventListener("click",()=>{root.hidden=true;stopFrame();save();});
     root.querySelectorAll("[data-add]").forEach(b=>b.addEventListener("click",()=>addLayer(b.dataset.add)));

@@ -2400,3 +2400,7 @@ a.rail-action { text-decoration: none; }
 .creative-library-meta strong{font-size:10px;font-weight:650}
 .creative-library-meta small{font-size:9px;color:var(--text-3)}
 @media(max-width:700px){.creative-library{max-height:150px}.creative-library-item{gap:4px;padding:4px}.creative-library-item img{width:32px;height:32px;flex-basis:32px}.creative-library-meta strong{font-size:9px}}
+
+.creative-close{min-width:44px;min-height:44px}
+.creative-layer,.creative-add button,.creative-library-item,.creative-play,.creative-remove{min-height:44px}
+.creative-export button{min-height:44px}

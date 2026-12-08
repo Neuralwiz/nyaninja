@@ -1,6 +1,6 @@
 # NyaNinja Studio
 
-The Studio is the dependency-free web app served by the `nyaninja-repair-control` Worker at `nyaninja.cryptchat.chat` (Workers static assets, this folder). It is four files plus fonts:
+The Studio is the dependency-free web app served by the `nyaninja-repair-control` Worker at `nyaninja.cryptchat.chat` (Workers static assets, this folder). It is five files plus fonts:
 
 | File | Role |
 | --- | --- |
@@ -8,6 +8,7 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 | `studio.css` | The whole design system (v5 "Lantern"): warm graphite, quiet surfaces and a single restrained orange accent. |
 | `studio.js` | Chat streaming, turn view, build board, libraries, preview and recovery. |
 | `credits.js` | The xAI balance chip, per-mission cost and the visible Stoppa in the header. |
+| `creative-studio.js` | In-chat visual editor, project asset imports and animation preview. |
 | `fonts/` | Self-hosted Geist and Geist Mono (SIL OFL 1.1, see `fonts/OFL.txt`). |
 
 ## Layout
