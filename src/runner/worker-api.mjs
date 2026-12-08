@@ -6432,7 +6432,9 @@ export async function handleRepairControlRequest(request, env) {
           }
           const events = await project.listMissionEvents({ ...query, limit: 1000 });
           if (!Array.isArray(events) || events.length >= 1000) throw new Error('REQUIREMENT_PROOF_EVENT_HISTORY_INCOMPLETE');
-          const runIds = [...new Set(events.map(event => event?.payload?.runId)
+          const runIds = [...new Set(events
+            .filter(event => event?.type === 'mission.agent_run_started')
+            .map(event => event?.payload?.runId)
             .filter(value => typeof value === 'string' && value.trim()))];
           if (runIds.length > 64) throw new Error('REQUIREMENT_PROOF_RUN_LIMIT_EXCEEDED');
           const journals = [];
