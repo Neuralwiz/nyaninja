@@ -31,6 +31,26 @@ test('rejects duplicate, unknown and cyclic dependencies', () => {
   assert.throws(() => compile(plan([task('one', { dependsOn: ['two'] }), task('two', { dependsOn: ['one'] })])), /MISSION_TASK_GRAPH_CYCLE/);
 });
 
+test('input bindings may read only direct dependencies and cannot target overlapping argument paths', () => {
+  const valid = task('consume', { dependsOn: ['inspect'], context: {
+    toolArguments: { payload: { source: 'placeholder' } },
+    inputBindings: [{ fromTaskId: 'inspect', fromPath: '/summary', toPath: '/payload/source' }]
+  } });
+  assert.doesNotThrow(() => compile(plan([task('inspect'), valid])));
+  assert.throws(() => compile(plan([task('inspect'), task('other'), {
+    ...valid, context: { ...valid.context, inputBindings: [{ fromTaskId: 'other', fromPath: '/summary', toPath: '/payload/source' }] }
+  }])), /MISSION_TASK_INPUT_BINDING_INVALID/);
+  assert.throws(() => compile(plan([task('inspect'), {
+    ...valid, context: { ...valid.context, inputBindings: [
+      { fromTaskId: 'inspect', fromPath: '/summary', toPath: '/payload' },
+      { fromTaskId: 'inspect', fromPath: '/summary', toPath: '/payload/source' }
+    ] }
+  }])), /MISSION_TASK_INPUT_BINDING_TARGET_OVERLAP/);
+  assert.throws(() => compile(plan([task('inspect'), {
+    ...valid, context: { ...valid.context, inputBindings: [{ fromTaskId: 'inspect', fromPath: '/__proto__/x', toPath: '/payload/source' }] }
+  }])), /MISSION_TASK_INPUT_POINTER_INVALID/);
+});
+
 test('rejects unregistered capability versions and permission escalation', () => {
   assert.throws(() => compile(plan([task('one', { capability: { id: 'research', version: '9.0.0' } })])), /MISSION_CAPABILITY_VERSION_NOT_REGISTERED/);
   assert.throws(() => compile(plan([task('one', { permissions: ['workspace.write'] })])), /MISSION_TASK_PERMISSION_ESCALATION/);
