@@ -248,14 +248,17 @@ export function installNyaKit(root) {
           if (b.w * b.h > w * h * 0.97 && !res.hadAlpha) qa.issues.push('SPRITE_FILLS_FRAME');
           const pad = 2;
           const tw = b.w + pad * 2, th = b.h + pad * 2;
-          const target = Number(opts.height) > 0 ? Number(opts.height) : th;
-          const s = target / th;
+          // Normalize the visible figure height, not the padded crop height. The old
+          // formula made the foot anchor depend on each pose's trimmed silhouette
+          // (pad * scale), which caused subtle vertical jitter between animation frames.
+          const target = Number(opts.height) > 0 ? Number(opts.height) : b.h;
+          const s = target / b.h;
           canvas = makeCanvas(Math.max(1, Math.round(tw * s)), Math.max(1, Math.round(th * s)));
           const cctx = canvas.getContext('2d');
           cctx.imageSmoothingEnabled = true;
           cctx.drawImage(work, b.x - pad, b.y - pad, tw, th, 0, 0, canvas.width, canvas.height);
           anchorX = canvas.width / 2;
-          anchorY = opts.anchor === 'center' ? canvas.height / 2 : canvas.height - pad * s;
+          anchorY = opts.anchor === 'center' ? target / 2 : target;
         }
       }
     }
