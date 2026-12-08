@@ -49,3 +49,12 @@ test("Generated chat assets can be imported into Creative Studio as project-scop
   assert.match(source, /layer.type==="image"/);
   assert.match(source, /preserveAspectRatio/);
 });
+
+test("Creative Studio pauses its animation loop while hidden and restores the project asset library", () => {
+  assert.match(source, /function startFrame/);
+  assert.match(source, /function stopFrame/);
+  assert.match(source, /document\.hidden/);
+  assert.match(source, /visibilitychange/);
+  assert.match(source, /saved\.libraryAssets/);
+  assert.match(source, /save\(\);renderLibrary\(\)/);
+});
