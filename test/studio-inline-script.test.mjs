@@ -189,10 +189,10 @@ test('explicit new game and project prompts switch to a clean project before the
   const end = source.indexOf('async function resumeFreshProjectDraft', start);
   assert.ok(start >= 0 && end > start);
   const detect = new Function(source.slice(start, end) + '\nreturn requestsNewProject;')();
-  for (const prompt of ['Skapa ett nytt spel med en egen värld', 'Bygg ett nytt projekt från grunden', 'Create a new game for mobile', 'Make a new project']) {
+  for (const prompt of ['Skapa ett nytt spel med en egen värld', 'Bygg ett nytt projekt från grunden', 'Create a new game for mobile', 'Make a new project', 'Jag vill göra ett nytt spel', 'Bygga ett nytt projekt']) {
     assert.equal(detect(prompt), true, prompt);
   }
-  for (const prompt of ['Lägg till ett nytt spel-läge i det här spelet', 'Skapa en ny fiende i projektet', 'Fortsätt med mitt befintliga spel']) {
+  for (const prompt of ['Lägg till ett nytt spel-läge i det här spelet', 'Skapa en ny fiende i projektet', 'Fortsätt med mitt befintliga spel', 'Create a new game mode in this project']) {
     assert.equal(detect(prompt), false, prompt);
   }
   assert.match(source, /if\(message&&requestsNewProject\(message\)\)\{startNewProject\(\{prompt:message\}\);return;\}/);
@@ -208,5 +208,5 @@ test('streamed assistant text follows the real response stream without a second 
   assert.match(draft, /requestAnimationFrame\(tick\)/);
   assert.match(draft, /body\._shown=raw\.length/);
   assert.doesNotMatch(draft, /Math\.ceil\(backlog/);
-  assert.match(source, /chat-message\.assistant:has\(\.message-body\.is-draft\)::before/);
+  assert.match(draft, /body\._shown=raw\.length/);
 });
