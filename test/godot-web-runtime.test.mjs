@@ -44,7 +44,7 @@ test('creates an isolated browser profile on a dedicated origin', () => {
 });
 
 import { Script } from 'node:vm';
-import { buildGodotBrowserRunCode, runGodotBrowserRuntimeProbe, validateGodotBrowserEvidence } from '../src/adapters/game/godot-web-runtime.mjs';
+import { buildGodotBrowserRunCode, runGodotArtifactPlaytest, runGodotBrowserRuntimeProbe, validateGodotBrowserEvidence } from '../src/adapters/game/godot-web-runtime.mjs';
 
 const manifest = {
   engine: 'godot',
@@ -122,4 +122,59 @@ test('runs the Godot readiness probe through the shared Browser Run executor', a
     artifactUrl: 'https://runtime.example.net/project/index.html',
     runtimeOrigin: 'https://runtime.example.net', manifest, executeBrowser: async () => ({ status: 'error' })
   }), /GODOT_BROWSER_PROBE_EXECUTION_FAILED/);
+});
+
+
+test('hands a ready Godot artifact to the shared gameplay playtester and claim ledger', async () => {
+  let gameplayInput = null;
+  const result = await runGodotArtifactPlaytest({
+    artifactUrl: 'https://runtime.example.net/project/index.html',
+    runtimeOrigin: 'https://runtime.example.net',
+    manifest,
+    claims: [{ id: 'move', label: 'Move', scenario: 'movement' }],
+    ownerGoal: 'Move the player',
+    executeBrowser: async () => ({
+      status: 'completed',
+      result: {
+        type: 'godot_browser_probe', status: 'runtime_ready',
+        artifactDigest: manifest.artifactDigest, inventoryDigest: manifest.inventoryDigest,
+        runtimeOrigin: 'https://runtime.example.net', pageLoaded: true,
+        engineReady: true, canvasVisible: true, wasmLoaded: true, packLoaded: true,
+        contextLost: false, pageErrors: []
+      }
+    }),
+    runGameplayPlaytest: async input => {
+      gameplayInput = input;
+      return { ledger: { verdict: 'verified' }, run: { scenarios: {} } };
+    }
+  });
+  assert.equal(result.status, 'playtest_completed');
+  assert.equal(result.runtime.status, 'runtime_ready');
+  assert.equal(result.gameplay.ledger.verdict, 'verified');
+  assert.equal(gameplayInput.artifactDigest, manifest.artifactDigest);
+  assert.equal(gameplayInput.executeBrowser instanceof Function, true);
+});
+
+test('never starts gameplay claims when the Godot runtime handshake is missing', async () => {
+  let gameplayCalled = false;
+  const result = await runGodotArtifactPlaytest({
+    artifactUrl: 'https://runtime.example.net/project/index.html',
+    runtimeOrigin: 'https://runtime.example.net',
+    manifest,
+    claims: [],
+    executeBrowser: async () => ({
+      status: 'completed',
+      result: {
+        type: 'godot_browser_probe', status: 'runtime_not_ready',
+        artifactDigest: manifest.artifactDigest, inventoryDigest: manifest.inventoryDigest,
+        runtimeOrigin: 'https://runtime.example.net', pageLoaded: true,
+        engineReady: false, canvasVisible: true, wasmLoaded: true, packLoaded: true,
+        contextLost: false, pageErrors: []
+      }
+    }),
+    runGameplayPlaytest: async () => { gameplayCalled = true; return {}; }
+  });
+  assert.equal(result.status, 'not_ready');
+  assert.equal(result.gameplay.status, 'not_run');
+  assert.equal(gameplayCalled, false);
 });
