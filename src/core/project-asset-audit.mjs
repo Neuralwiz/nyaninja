@@ -13,18 +13,33 @@ function includesAssetPath(value, webPath) {
   const path = resourcePath(value);
   return Boolean(path && (path === webPath || path.endsWith('/' + webPath)));
 }
-function sourceAssetReferences(files) {
+function sourceAssetReferences(files, manifestFiles = []) {
   const found = new Map();
   const pattern = /(?:public\/)?assets\/[A-Za-z0-9._/-]+\.(?:png|jpe?g|webp|avif|svg|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)(?:[?#][^\s"'\x60)]*)?/gi;
+  const add = (rawPath, sourceFile) => {
+    const raw = String(rawPath ?? '').replace(/[),;]+$/,'').split(/[?#]/,1)[0];
+    const webPath = raw.startsWith('public/') ? raw.slice(7) : raw;
+    if (!webPath.startsWith('assets/') || webPath.split('/').some(part=>!part||part==='.'||part==='..')) return;
+    const row = found.get(webPath) ?? { path:'public/'+webPath, sourceFiles:[] };
+    if (typeof sourceFile === 'string' && !row.sourceFiles.includes(sourceFile) && row.sourceFiles.length < 8) row.sourceFiles.push(sourceFile);
+    found.set(webPath,row);
+  };
+  const manifestConsumer = /(?:public\/)?assets\/(?:asset-manifest|assets\.manifest)\.json(?:[?#][^\s"'\x60)]*)?/i;
   for (const file of files) {
     const content = typeof file?.content === 'string' ? file.content : '';
-    for (const match of content.matchAll(pattern)) {
-      const raw = match[0].replace(/[),;]+$/,'').split(/[?#]/,1)[0];
-      const webPath = raw.startsWith('public/') ? raw.slice(7) : raw;
-      if (webPath.startsWith('assets/') && !webPath.split('/').some(part=>!part||part==='.'||part==='..')) {
-        const row = found.get(webPath) ?? { path:'public/'+webPath, sourceFiles:[] };
-        if (typeof file.path === 'string' && !row.sourceFiles.includes(file.path) && row.sourceFiles.length < 8) row.sourceFiles.push(file.path);
-        found.set(webPath,row);
+    for (const match of content.matchAll(pattern)) add(match[0], file.path);
+  }
+  // Binary assets referenced indirectly through a manifest must be hydrated too, but
+  // manifest membership alone is not usage: source code must actually load that manifest.
+  const consumers = files.filter(file => typeof file?.content === 'string' && manifestConsumer.test(file.content));
+  if (consumers.length && Array.isArray(manifestFiles)) {
+    for (const manifestFile of manifestFiles) {
+      let manifest;
+      try { manifest = JSON.parse(manifestFile?.content ?? ''); } catch { continue; }
+      if (!Array.isArray(manifest?.assets)) continue;
+      for (const asset of manifest.assets.slice(0, 160)) {
+        if (typeof asset?.path !== 'string' || !asset.path.startsWith('public/assets/')) continue;
+        for (const consumer of consumers) add(asset.path, consumer.path);
       }
     }
   }
@@ -38,7 +53,9 @@ export function referencedProjectAssetPaths(files = []) {
     !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) &&
     /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file => ({ path: file.path, content: typeof file.content === 'string' ? file.content : '' }));
-  return new Set([...sourceAssetReferences(source).keys()].map(path => 'public/' + path));
+  const manifestFiles = files.filter(file => typeof file?.path === 'string' &&
+    /^(?:assets\/(?:asset-manifest|assets\.manifest)\.json)$/i.test(file.path));
+  return new Set([...sourceAssetReferences(source, manifestFiles).keys()].map(path => 'public/' + path));
 }
 function validBinding(binding) {
   return Boolean(binding && typeof binding === 'object' && !Array.isArray(binding) &&
@@ -125,7 +142,9 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     .slice(0, 512);
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
-  const references = sourceAssetReferences(source);
+  const manifestFiles = workspaceFiles.filter(file => typeof file?.path === 'string' &&
+    /^(?:assets\/(?:asset-manifest|assets\.manifest)\.json)$/i.test(file.path));
+  const references = sourceAssetReferences(source, manifestFiles);
   const declaredGameObjects = sourceGameObjectIds(source);
   const workspaceAssetFiles = workspaceFiles.filter(file => typeof file?.path === 'string' &&
     /^public\/assets\/.+\.(?:svg|png|jpe?g|webp|avif|gif|glb|gltf|obj|fbx|wav|mp3|ogg|mp4|webm|woff2)$/i.test(file.path));
