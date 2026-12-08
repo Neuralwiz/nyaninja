@@ -183,3 +183,30 @@ test('a resume that cannot continue says what happened and offers Continue again
   assert.match(studio, /else if\(state\.pendingRun\?\.status==="resume"\)\{[\s\S]{0,260}showPausedRun\(assistant,[^;]*,error\)/);
   assert.match(studio, /MISSION_RUN_ALREADY_ACTIVE:"Den avbrutna körningen höll fortfarande sitt lås/);
 });
+
+test('explicit new game and project prompts switch to a clean project before the first write', () => {
+  const start = source.indexOf('function requestsNewProject(');
+  const end = source.indexOf('\\nasync function resumeFreshProjectDraft', start);
+  assert.ok(start >= 0 && end > start);
+  const detect = new Function(source.slice(start, end) + '\\nreturn requestsNewProject;')();
+  for (const prompt of ['Skapa ett nytt spel med en egen värld', 'Bygg ett nytt projekt från grunden', 'Create a new game for mobile', 'Make a new project']) {
+    assert.equal(detect(prompt), true, prompt);
+  }
+  for (const prompt of ['Lägg till ett nytt spel-läge i det här spelet', 'Skapa en ny fiende i projektet', 'Fortsätt med mitt befintliga spel']) {
+    assert.equal(detect(prompt), false, prompt);
+  }
+  assert.match(source, /if\\(message&&requestsNewProject\\(message\\)\\)\\{startNewProject\\(\\{prompt:message\\}\\);return;\\}/);
+  assert.match(source, /switchProject\\(id,\\{newChat:true,draft:prompt\\}\\)/);
+  assert.match(source, /localStorage\\.getItem\\("nyaninja\\.project\\.v1"\\)!==id/);
+  assert.match(source, /pending\\.projectId!==projectId/);
+});
+
+test('streamed assistant text follows the real response stream without a second typewriter delay', () => {
+  const start = source.indexOf('function appendDraft(');
+  const end = source.indexOf('\\n/** Plain text for the body', start);
+  const draft = source.slice(start, end);
+  assert.match(draft, /requestAnimationFrame\\(tick\\)/);
+  assert.match(draft, /body\\._shown=raw\\.length/);
+  assert.doesNotMatch(draft, /Math\\.ceil\\(backlog\\/);
+  assert.match(source, /chat-message\\.assistant:has\\(\\.message-body\\.is-draft\\)::before/);
+});
