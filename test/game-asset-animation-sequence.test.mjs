@@ -33,6 +33,9 @@ test('builds ordered runtime-ready frame sequence with stable hashes and relativ
   assert.equal(sequence.durationMs,200);
   assert.deepEqual(sequence.frames.map(frame=>frame.src),['assets/hero-idle-01.png','assets/hero-idle-02.png']);
   assert.deepEqual(sequence.frames.map(frame=>frame.index),[0,1]);
+  assert.equal(sequence.pivot, undefined);
+  const anchored=buildGameAssetAnimationSequence({assets:[a,b],pivot:{x:0.5,y:0.94}});
+  assert.deepEqual(anchored.pivot,{x:0.5,y:0.94});
 });
 test('rejects stale hashes, duplicate frames, mismatched dimensions and invalid timing', () => {
   const a=asset('hero-idle-01','hero-idle-01.png',png(96,128));
@@ -42,6 +45,7 @@ test('rejects stale hashes, duplicate frames, mismatched dimensions and invalid 
   assert.throws(()=>buildGameAssetAnimationSequence({assets:[a,{...b,dimensions:{width:128,height:96}}]}),/GAME_ASSET_SEQUENCE_DIMENSIONS_MISMATCH/);
   assert.throws(()=>buildGameAssetAnimationSequence({assets:[a,b],fps:25}),/GAME_ASSET_SEQUENCE_FPS_INVALID/);
   assert.throws(()=>buildGameAssetAnimationSequence({assets:[a,b],name:'../oops'}),/GAME_ASSET_SEQUENCE_NAME_INVALID/);
+  assert.throws(()=>buildGameAssetAnimationSequence({assets:[a,b],pivot:{x:1.1,y:0.5}}),/GAME_ASSET_SEQUENCE_PIVOT_INVALID/);
 });
 test('rejects unsupported image signatures and malformed dimensions', () => {
   assert.throws(()=>inspectRasterImage(new Uint8Array(24),'image/png'),/GAME_ASSET_IMAGE_SIGNATURE_INVALID/);
