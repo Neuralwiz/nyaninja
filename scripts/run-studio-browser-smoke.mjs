@@ -139,19 +139,21 @@ try {
   await page.goto(baseUrl, { waitUntil: 'load' });
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.effect?.getTiming().iterations === Infinity));
   await page.screenshot({ path: resolve(OUTPUT, 'desktop-chats-menu.png') });
-  const docked = await page.evaluate(() => ({ visible: !document.querySelector('#studioRail').hidden, cls: document.querySelector('#studio').classList.contains('rail-docked'), chatLeft: document.querySelector('#operator').getBoundingClientRect().left, railRight: document.querySelector('#studioRail').getBoundingClientRect().right, backdrop: !document.querySelector('#studioMenuBackdrop').hidden }));
-  assert.ok(docked.visible && docked.cls && !docked.backdrop, 'wide screens dock the chats menu: ' + JSON.stringify(docked));
-  assert.ok(Math.abs(docked.chatLeft - docked.railRight) <= 1, 'the chat starts where the docked menu ends');
+  const drawerState = await page.evaluate(() => ({ visible: !document.querySelector('#studioRail').hidden, cls: document.querySelector('#studio').classList.contains('rail-docked'), chatLeft: document.querySelector('#operator').getBoundingClientRect().left, railLeft: document.querySelector('#studioRail').getBoundingClientRect().left, railRight: document.querySelector('#studioRail').getBoundingClientRect().right, backdrop: !document.querySelector('#studioMenuBackdrop').hidden }));
+  assert.ok(drawerState.visible && !drawerState.cls && drawerState.backdrop, 'wide screens use the same dismissible overlay drawer: ' + JSON.stringify(drawerState));
+  assert.ok(drawerState.chatLeft < drawerState.railRight && drawerState.railLeft > drawerState.chatLeft, 'the drawer floats over the chat without reserving or shifting its width');
   await page.locator('#studioMenuToggle').click();
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the docked menu does not collapse');
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'the overlay menu closes on its toggle');
   await page.reload({ waitUntil: 'load' });
-  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'a collapsed menu is remembered');
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'a closed menu stays closed after reload');
   await page.locator('#studioMenuToggle').click();
-  // Studio opens beside the chat and the chat keeps a readable column.
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#studioRail').evaluate(node => node.hidden), true, 'Escape closes the desktop overlay too');
+  // Studio opens beside the chat; the navigation drawer never changes the chat column.
   await page.locator('#studioToggle').click();
   await page.waitForFunction(() => document.getAnimations().every(animation => animation.playState === 'finished' || animation.effect?.getTiming().iterations === Infinity));
-  const split = await page.evaluate(() => ({ chat: document.querySelector('#operator').getBoundingClientRect(), studio: document.querySelector('#gameRoom').getBoundingClientRect(), rail: document.querySelector('#studioRail').getBoundingClientRect() }));
-  assert.ok(Math.abs(split.chat.left - split.rail.right) <= 1 && Math.abs(split.chat.right - split.studio.left) <= 1, 'chat sits between the menu and Studio: ' + JSON.stringify(split));
+  const split = await page.evaluate(() => ({ chat: document.querySelector('#operator').getBoundingClientRect(), studio: document.querySelector('#gameRoom').getBoundingClientRect(), railHidden: document.querySelector('#studioRail').hidden }));
+  assert.ok(split.railHidden && Math.abs(split.chat.right - split.studio.left) <= 1, 'chat and Studio form one stable split view: ' + JSON.stringify(split));
   assert.ok(split.chat.width >= 480, 'chat keeps a readable column beside Studio');
   await page.screenshot({ path: resolve(OUTPUT, 'desktop-studio-open.png') });
   await page.locator('#studioClose').click();
