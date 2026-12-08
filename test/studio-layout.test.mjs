@@ -497,3 +497,10 @@ test("Live stream additions follow the transcript unless the owner has scrolled 
   assert.match(appScript, /if\(force\|\|log\._pinned!==false\)\{log\.scrollTop=log\.scrollHeight/,
     "manual scroll position is still respected");
 });
+
+
+test("The active assistant stream has a restrained visual rail instead of another status card", () => {
+  assert.match(cssSource, /\.chat-message\.assistant:has\(\.turn-work\[data-state="working"\]\)::before/);
+  assert.match(cssSource, /\.chat-message\.assistant:has\(\.message-body\.is-draft\)::before/);
+  assert.match(cssSource, /background: linear-gradient\(180deg, var\(--accent\), var\(--accent-line\) 72%, transparent\)/);
+});
