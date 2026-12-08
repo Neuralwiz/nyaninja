@@ -67,6 +67,33 @@ test('executor receives the exact Mission task claim identity for downstream Run
   assert.equal(new Set(seen.map(item => item.claimId)).size, 2);
 });
 
+test('dependent tasks receive only digest-verified results from completed direct dependencies', async () => {
+  const compiled = plan([
+    task('inspect'),
+    {
+      ...task('build', ['inspect']),
+      context: {
+        toolArguments: { source: 'placeholder' },
+        inputBindings: [{ fromTaskId: 'inspect', fromPath: '/summary', toPath: '/source' }]
+      }
+    }
+  ]);
+  const received = [];
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store: createMemoryMissionTaskStore(), authorizeTask: allow,
+    executeTask: async ({ task, dependencyResults }) => {
+      if (task.id === 'inspect') return { summary: 'observed project structure' };
+      received.push(dependencyResults);
+      return { used: dependencyResults.inspect.result.summary };
+    },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(received.length, 1);
+  assert.deepEqual(received[0].inspect.result, { summary: 'observed project structure' });
+  assert.match(received[0].inspect.resultDigest, /^[a-f0-9]{64}$/);
+});
+
 test('a verifier failure prevents downstream execution', async () => {
   const compiled = plan([task('repair'), task('release', ['repair'])]);
   const store = createMemoryMissionTaskStore();
