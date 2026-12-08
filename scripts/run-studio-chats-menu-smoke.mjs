@@ -117,15 +117,19 @@ async function open(viewport, { mission = 'm-slot' } = {}) {
   await page.goto(base, { waitUntil: 'load' });
   return { context, page, errors };
 }
-const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => items.map(item => ({ id: item.dataset.missionId, title: item.querySelector('.rail-chat-title')?.textContent, current: item.getAttribute('aria-current') === 'true' })));
+const rows = page => page.$eval('#missionLibraryList .rail-chat', items => items.map(item => ({ id: item.dataset.missionId, title: item.querySelector('.rail-chat-title')?.textContent, current: item.getAttribute('aria-current') === 'true' })));
+const openMenu = async page => {
+  if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.click('#studioMenuToggle');
+  await page.waitForSelector('#missionLibraryList .rail-chat');
+};
 
-// Desktop: docked menu, open, continue, delete.
+// Desktop: the history lives in a deliberate overlay drawer, not a permanent side column.
 {
   missions = journal();
   const { context, page, errors } = await open({ width: 1440, height: 900 });
-  await page.waitForSelector('#missionLibraryList .rail-chat');
+  await openMenu(page);
   const list = await rows(page);
-  check('the docked menu lists every conversation, newest first', list.map(item => item.id).join() === 'm-slot,m-busy,m-cafe', list.map(item => item.id).join());
+  check('the overlay menu lists every conversation, newest first', list.map(item => item.id).join() === 'm-slot,m-busy,m-cafe', list.map(item => item.id).join());
   check('the open conversation is marked', list[0].current === true);
   check('the chat header names the open conversation', (await page.textContent('#chatTitle')) === 'Bygg ett slotspel med lyktor och free spins');
   check('the project is named once, in the header; the menu lists its chats', (await page.textContent('#projectTitle')) === 'Lantern Tide' && (await page.textContent('#railCurrentTitle')) === 'Chattar');
@@ -140,6 +144,8 @@ const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => item
   await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Fortsätter i samma chatt.'));
   check('a new message continues the same conversation', chats.at(-1)?.missionId === 'm-cafe', JSON.stringify(chats.at(-1)));
 
+  // Opening a conversation dismisses the drawer; reopen it for history management.
+  await openMenu(page);
   // Delete a conversation that is not open.
   await page.hover('#missionLibraryList .rail-chat[data-mission-id="m-slot"]');
   await page.click('#missionLibraryList .rail-chat[data-mission-id="m-slot"] .rail-chat-delete');
@@ -167,7 +173,7 @@ const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => item
   check('deleting the open conversation clears the transcript', !(await page.isVisible('#chatLog')) || (await page.textContent('#chatLog')).trim() === '');
   check('…and starts an empty new chat', (await page.textContent('#chatTitle')) === 'Ny chatt');
   await page.reload({ waitUntil: 'load' });
-  await page.waitForSelector('#missionLibraryList .rail-chat');
+  await openMenu(page);
   check('after a reload the deleted conversations stay gone', (await rows(page)).map(item => item.id).join() === 'm-busy');
 
   // Another project's conversation.
@@ -178,7 +184,8 @@ const rows = page => page.$$eval('#missionLibraryList .rail-chat', items => item
   await page.waitForFunction(projectB => localStorage.getItem('nyaninja.project.v1') === projectB, projectB);
   await page.waitForFunction(() => document.querySelector('#chatLog')?.textContent.includes('Svar i m-platform.'));
   check('opening it switches project and continues that conversation', (await page.textContent('#projectTitle')) === 'Hoppa högt');
-  // Projektminne: what NyaNinja remembers, the owner's to read, add to and forget.
+  // Projektminne: open the temporary drawer only when its tools are needed.
+  await openMenu(page);
   await page.click('#memoryToggle');
   await page.waitForSelector('#memoryList .memory-item');
   const groups = await page.$$eval('#memoryList .memory-group', items => items.map(group => group.querySelector('h3').textContent + ':' + group.querySelectorAll('.memory-item').length));
