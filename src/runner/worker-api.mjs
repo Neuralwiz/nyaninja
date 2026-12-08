@@ -5554,7 +5554,24 @@ export async function handleRepairControlRequest(request, env) {
         if (!permit || permit.missionId !== missionId) return response(404, { ok: false, error: 'OWNER_PERMIT_NOT_FOUND' });
         if (permit.action?.kind === 'repair.candidate.apply') {
           const application = await project.getWorkspaceRepairApplication({ actionDigest: permit.actionDigest });
-          return response(200, { ok: true, permit, application, verification: { status: 'not_run' } });
+          let verification = { status: 'not_run' };
+          if (application?.status === 'applied' && typeof project.listMissionEvents === 'function') {
+            const events = await project.listMissionEvents({ projectId, missionId });
+            const required = (Array.isArray(events) ? events : []).find(event =>
+              event?.type === 'mission.repair_verification_required' &&
+              event?.payload?.actionDigest === permit.actionDigest
+            );
+            if (required) verification = {
+              status: 'awaiting_verification', missionId,
+              sourceRevision: required.payload.sourceRevision,
+              next: 'project_build_same_mission'
+            };
+            else verification = {
+              status: 'evidence_reconciliation_required',
+              next: 'retry_same_approval_to_reconcile_mission_evidence'
+            };
+          }
+          return response(200, { ok: true, permit, application, verification });
         }
         return response(200, { ok: true, permit });
       }
