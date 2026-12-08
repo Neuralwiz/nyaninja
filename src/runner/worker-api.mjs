@@ -6430,8 +6430,8 @@ export async function handleRepairControlRequest(request, env) {
           if (typeof project.listMissionEvents !== 'function' || typeof project.listJournalEntries !== 'function') {
             throw new Error('REQUIREMENT_PROOF_JOURNAL_UNAVAILABLE');
           }
-          const events = await project.listMissionEvents({ ...query, limit: 1000 });
-          if (!Array.isArray(events) || events.length >= 1000) throw new Error('REQUIREMENT_PROOF_EVENT_HISTORY_INCOMPLETE');
+          const events = await project.listMissionEvents({ ...query, limit: 500 });
+          if (!Array.isArray(events) || events.length >= 500) throw new Error('REQUIREMENT_PROOF_EVENT_HISTORY_INCOMPLETE');
           const runIds = [...new Set(events
             .filter(event => event?.type === 'mission.agent_run_started')
             .map(event => event?.payload?.runId)
