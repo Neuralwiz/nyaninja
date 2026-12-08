@@ -102,6 +102,9 @@ test('RunJournal hydration paginates Durable Object journal history beyond the K
   assert.equal(restarted.entries.length, 1105);
   assert.equal(await restarted.verify(), true);
   assert.equal(restarted.entries[1104].input.index, 1104);
+  const erased = await store.eraseRun('long-run');
+  assert.equal(erased.erased, 1105);
+  assert.deepEqual(await store.list('run:long-run:'), []);
 });
 
 test('Durable Object journal prefixes isolate projects', async () => {
