@@ -85,7 +85,25 @@ projects a bounded verification lifecycle rather than leaving this as a single
   is returned by the owner-permit status route. No second verification journal
   is introduced.
 
-This is the durable evidence/state contract, **not yet the automatic executor**.
+The chat runtime now resumes this lifecycle automatically on the next owner-authored
+message in the same Mission. Before the model is asked to decide what to do, the
+runtime checks the projected repair-verification state and, when it is awaiting
+verification (or a previous attempt is stale), invokes the existing
+`project_build` tool directly. That existing path builds the durable workspace
+snapshot, captures the content-addressed artifact and runs Browser Run against
+that exact artifact. The orchestrator records the build and Browser Run outcomes
+as separate checks, then invokes the separately configured read-only verifier
+bound to the `project_build` capability. It refuses to pass when the workspace
+revision changed, the artifact is not tied to the repair revision, browser
+inspection is inconclusive, or the independent verifier is absent or inconclusive.
+
+A running attempt is not duplicated while its start timestamp is fresh. A stale
+attempt may be retried with a new bounded attempt number and new snapshot digest.
+This is resume-triggered orchestration inside the existing chat execution path;
+it is not yet a continuously running background dispatcher or a Cloudflare alarm
+that wakes independently of an owner-authored chat turn.
+
+The durable evidence contract remains fail-closed. A continuously running background wakeup is still a separate follow-up; this chat-resume path does not claim that the Worker executes without an owner-authored turn.
 The Worker still needs to dispatch the build, exact-artifact Browser Run and
 separate read-only verifier from a recoverable background orchestration path.
 Until that dispatcher exists, a repair remains awaiting verification; these
