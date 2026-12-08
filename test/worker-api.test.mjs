@@ -738,6 +738,22 @@ test('chat activity replay is attempt-scoped and never returns raw terminal outp
   }).length, 1);
 });
 
+test('project requirement registration replays as owner-visible activity without exposing the contract payload', () => {
+  const events = [{ eventId: 'project-requirements', type: 'mission.agent_activity', payload: {
+    runId: 'run-requirements', attemptId: 'attempt-requirements',
+    items: [{ index: 1, activityType: 'project.requirements_contract_registered',
+      label: 'Projektkraven är registrerade', tone: 'success',
+      details: { requirementContract: { intent: 'private prompt text', digest: 'a'.repeat(64) } } }]
+  } }];
+  const activity = projectChatActivityFromEvents(events, 120, {
+    runId: 'run-requirements', attemptId: 'attempt-requirements'
+  });
+  assert.equal(activity.length, 1);
+  assert.equal(activity[0].kind, 'project.requirements_contract_registered');
+  assert.equal(activity[0].label, 'Projektkraven är registrerade');
+  assert.doesNotMatch(JSON.stringify(activity), /private prompt text/);
+});
+
 test('project chat history keeps attachment metadata but never returns raw image data', async () => {
   const messages = projectChatMessagesFromEvents([
     { eventId: 'evt-image', type: 'mission.message_received', payload: { message: 'Inspect this frame.', imageAttached: true } }
