@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
 import { validateToolArguments } from './tool-registry.mjs';
+import { createEvidenceLedger } from './evidence-ledger.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
@@ -120,7 +121,12 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
       const outputValidation = validateToolArguments(tool.outputSchema, output);
       if (!outputValidation.ok) return notRun('MISSION_VERIFIER_OUTPUT_CONTRACT_INVALID');
     }
-    return output;
+    const evaluatorDigest = createHash('sha256').update(canonicalJson({
+      toolName: binding.toolName,
+      toolVersion: binding.toolVersion,
+      toolCapabilities: [...binding.toolCapabilities].sort()
+    })).digest('hex');
+    return { ...output, evaluatorDigest };
   };
 }
 
@@ -411,6 +417,54 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         ...(Number.isSafeInteger(taskTimeoutMs) ? { taskTimeoutMs } : {})
       });
 
+      let requirementEvidenceRecorded = 0;
+      if (result?.status === 'completed' && mission.requirementContract?.objectives?.length &&
+          runtime.journal && typeof runtime.journal.append === 'function' && typeof runtime.runId === 'string') {
+        try {
+          const ledger = createEvidenceLedger({ journal: runtime.journal });
+          const existingEvidenceIds = new Set(runtime.journal.entries
+            .filter(entry => entry?.kind === 'evidence')
+            .map(entry => entry.input?.evidence?.evidenceId)
+            .filter(value => typeof value === 'string'));
+          const sourceDigest = mission.requirementContract.sourceDigest;
+          if (!/^[a-f0-9]{64}$/.test(sourceDigest ?? '')) throw new Error('MISSION_REQUIREMENT_SOURCE_DIGEST_INVALID');
+          for (const task of compiledPlan.tasks) {
+            const state = result.taskStates?.[task.id];
+            const artifactDigest = state?.result?.artifactDigest;
+            const evaluatorDigest = state?.verification?.evaluatorDigest;
+            if (state?.status !== 'completed' || state.verification?.status !== 'passed' ||
+                !/^[a-f0-9]{64}$/.test(state.resultDigest ?? '') ||
+                !/^[a-f0-9]{64}$/.test(artifactDigest ?? '') ||
+                !/^[a-f0-9]{64}$/.test(evaluatorDigest ?? '')) continue;
+            for (const requirementId of task.requirementIds ?? []) {
+              const evidenceId = 'ev_' + createHash('sha256').update(canonicalJson({
+                projectId, missionId, planDigest: compiledPlan.planDigest, taskId: task.id,
+                requirementId, resultDigest: state.resultDigest, artifactDigest, evaluatorDigest
+              })).digest('hex').slice(0, 48);
+              if (existingEvidenceIds.has(evidenceId)) continue;
+              await ledger.append({
+                evidenceId, runId: runtime.runId, projectId, missionId,
+                kind: 'test', status: 'passed',
+                subjectType: 'requirement', subjectId: requirementId,
+                sourceDigest, artifactDigest, evaluatorDigest,
+                references: [
+                  { kind: 'mission_plan', id: compiledPlan.planDigest, digest: compiledPlan.planDigest },
+                  { kind: 'mission_task', id: task.id, digest: state.resultDigest }
+                ]
+              });
+              existingEvidenceIds.add(evidenceId);
+              requirementEvidenceRecorded += 1;
+            }
+          }
+        } catch {
+          return {
+            ...result, status: 'blocked', reason: 'MISSION_REQUIREMENT_EVIDENCE_PERSISTENCE_FAILED',
+            missionId, projectId, planDigest: compiledPlan.planDigest,
+            requirementEvidenceRecorded
+          };
+        }
+      }
+
       if (result?.status === 'awaiting_approval') {
         const decision = approvalDecisions.get(result.taskId);
         if (decision) {
@@ -457,7 +511,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           });
         }
       }
-      return { ...result, missionId, projectId, planDigest: compiledPlan.planDigest };
+      return { ...result, missionId, projectId, planDigest: compiledPlan.planDigest,
+        ...(requirementEvidenceRecorded ? { requirementEvidenceRecorded } : {}) };
     }
   });
 }
