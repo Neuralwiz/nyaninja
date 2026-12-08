@@ -8,7 +8,7 @@ Every owner requirement must remain traceable from the original request to commi
 
 - The existing game-requirement-contract/v1 preserves exact owner-request excerpts and the digest of the original request.
 - Mission plan tasks may declare requirementIds. The compiler validates their shape and includes them in the immutable plan digest.
-- The IDs must refer to objectives in the committed owner requirement contract. Unknown mappings are rejected by the coverage projector.
+- The IDs must refer to objectives in the committed owner requirement contract. A plan commit is rejected if it references an unknown objective or leaves any registered objective unmapped; this applies to both the chat Commander bridge and the authoritative Mission reducer.
 - One requirement may map to multiple tasks; one task may support multiple requirements. The task DAG still controls ordering and capabilities.
 
 ## Proof rule
