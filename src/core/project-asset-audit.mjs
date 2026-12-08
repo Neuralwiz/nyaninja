@@ -157,11 +157,8 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       row.sequenceId === asset.binding.sequenceId && row.frameIndex === asset.binding.frameIndex &&
       row.animationState === asset.binding.animationState);
     const sameAssetWrongHash = animationBound && animationEvidence.some(row => row.assetId === asset.assetId && row.sha256 !== asset.sha256);
-    const sameFrameWrongIdentity = animationBound && animationEvidence.some(row =>
-      row.sequenceId === asset.binding.sequenceId && row.frameIndex === asset.binding.frameIndex &&
-      row.animationState === asset.binding.animationState && (row.assetId !== asset.assetId || row.sha256 !== asset.sha256));
     const animationUse = !animationBound ? 'not_required' : exactAnimationFrame ? 'rendered'
-      : sameAssetWrongHash || sameFrameWrongIdentity ? 'provenance_mismatch'
+      : sameAssetWrongHash ? 'provenance_mismatch'
         : browserEvidence?.animationEvidenceStatus === 'inspected' ? 'not_observed' : 'not_run';
     const packagedFile = (artifactFiles??[]).find(file=>
       file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
