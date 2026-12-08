@@ -421,7 +421,7 @@ export async function runRepairAgent({
     signal
   });
   const candidates = Array.isArray(response?.candidates) ? response.candidates.slice(0, maxCandidates) : [];
-  emit({ type: 'repair.model_completed', candidateCount: candidates.length });
+  emit({ type: 'repair.model_completed', candidateCount: candidates.length, telemetry: response?.telemetry ?? null });
   if (!candidates.length) throw new Error('REPAIR_AGENT_NO_HYPOTHESES');
 
   const requiresLocalWorkspace = executor.requiresLocalWorkspace !== false;
