@@ -77,7 +77,7 @@ test('runtime dispatches compiled mission tasks through an exact trusted ToolReg
 
 test('dispatcher injects a verified dependency field before validating downstream tool arguments', async () => {
   const calls = [];
-  const tools = registry({ execute: async ({ query }) => { calls.push(query); return { answer: query }; } });
+  const tools = registry({ approvalPolicy: 'always', execute: async ({ query }) => { calls.push(query); return { answer: query }; } });
   const compiled = compileMissionPlan({
     plan: {
       schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1', maxParallelism: 1,
