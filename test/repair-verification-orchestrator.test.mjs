@@ -113,6 +113,18 @@ test('orchestrator does not claim a pass when the build or artifact browser insp
   assert.equal(result.checks[2].status, 'not_run');
 });
 
+test('orchestrator durably records unknown when the workspace snapshot cannot be read', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  f.coordinator.getWorkspaceExecutionSnapshot = async () => { throw new Error('WORKSPACE_SNAPSHOT_UNAVAILABLE'); };
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.checks.length, 3);
+  assert.equal(f.events.at(-1).type, 'mission.repair_verification_completed');
+  assert.equal(f.events.at(-1).payload.status, 'unknown');
+});
+
 test('orchestrator does not rerun an active verification attempt', async () => {
   const f = fixture({ status: 'running', buildResult: successfulBuild });
   f.coordinator.getMission = async () => ({
