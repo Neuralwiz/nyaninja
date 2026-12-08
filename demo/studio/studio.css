@@ -1734,3 +1734,74 @@ a.rail-action { text-decoration: none; }
   .preview-expand span { display: none; }
   .studio.preview-expanded .scene { inset: var(--studio-header-height) 0 0; }
 }
+
+/* Usage belongs with project tools; only the active-run stop remains in the header. */
+.credits {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
+  margin: 0 0 8px;
+}
+.credits-chip {
+  width: 100%;
+  min-height: 40px;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255,255,255,.025);
+  box-shadow: 0 0 0 1px var(--line-1);
+}
+.credits-panel {
+  position: static;
+  width: 100%;
+  margin-top: 2px;
+  box-shadow: inset 0 0 0 1px var(--line-1);
+  animation: none;
+}
+.credits + .studio-header-state { margin-left: auto; }
+
+/* A calm, task-first browser handoff: one clear action, one return action. */
+.browser-handoff {
+  gap: 12px;
+  margin-top: 18px;
+  padding: 16px 18px;
+  border: 1px solid var(--line-2);
+  border-left: 2px solid var(--accent);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(145deg, rgba(23,29,41,.92), rgba(15,19,27,.96));
+  box-shadow: 0 14px 36px rgba(0,0,0,.16);
+}
+.browser-handoff > strong { color: var(--text-1); font-size: var(--fs-md); letter-spacing: -.01em; }
+.browser-handoff > strong::before { width: 8px; height: 8px; box-shadow: 0 0 0 4px var(--accent-soft); }
+.browser-handoff p { max-width: 58ch; color: var(--text-2); }
+.browser-handoff .handoff-meta {
+  justify-self: start;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-pill);
+  background: rgba(255,255,255,.025);
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.browser-handoff .handoff-actions { align-items: center; gap: 9px; margin-top: 2px; }
+.browser-handoff .handoff-actions button { min-height: 42px; }
+.browser-handoff .handoff-status { color: var(--text-4); font-size: var(--fs-xs); }
+.browser-handoff .handoff-cancel {
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--text-4);
+  font-size: var(--fs-xs);
+}
+.browser-handoff .handoff-cancel:hover { color: var(--text-2); }
+.browser-handoff[data-state="waiting"] { border-color: var(--warn-line); border-left-color: var(--warn); }
+.browser-handoff[data-state="waiting"] > strong::before { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-soft); animation: none; }
+.browser-handoff[data-state="waiting"] > strong { color: var(--text-1); }
+@media (max-width: 700px) {
+  .browser-handoff { padding: 14px; gap: 10px; }
+  .browser-handoff .handoff-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .browser-handoff .handoff-actions .handoff-cancel { grid-column: 1 / -1; justify-self: start; min-height: 32px; }
+}
