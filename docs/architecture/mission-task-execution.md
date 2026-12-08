@@ -103,11 +103,11 @@ This is resume-triggered orchestration inside the existing chat execution path;
 it is not yet a continuously running background dispatcher or a Cloudflare alarm
 that wakes independently of an owner-authored chat turn.
 
-The durable evidence contract remains fail-closed. A continuously running background wakeup is still a separate follow-up; this chat-resume path does not claim that the Worker executes without an owner-authored turn.
-The Worker still needs to dispatch the build, exact-artifact Browser Run and
-separate read-only verifier from a recoverable background orchestration path.
-Until that dispatcher exists, a repair remains awaiting verification; these
-events must not be interpreted as proof that any check ran.
+The durable evidence contract remains fail-closed. This is automatic on Mission
+resume, not a continuously running background wakeup: if the owner never sends
+another message, the Worker does not independently start this chat-runtime
+orchestration. The project Durable Object alarm currently reconciles Runner
+settlements and outbox delivery; it does not yet wake this repair verifier.
 
 ## Current maturity boundary
 
