@@ -4882,12 +4882,13 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
             });
             else if (event.type === 'agent.answer_repair_completed') send('status', {
               phase: 'answer_repair_completed', tone: 'success',
-              label: 'Svarskontrollen är klar'
+              label: 'Svarskontrollen är klar',
+              telemetry: event.telemetry ?? null
             });
             else if (event.type === 'agent.answer_repair_unavailable') send('status', {
               phase: 'answer_repair_unavailable', tone: 'warning',
               label: 'Svarskontrollen kunde inte slutföras · använder säker återkoppling',
-              errorCode: event.reason
+              errorCode: event.reason, costStatus: event.costStatus ?? 'unknown'
             });
             else if (event.type === 'agent.model_retry') {
               send('reset', { reason: event.reason });
