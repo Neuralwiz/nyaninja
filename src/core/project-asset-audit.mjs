@@ -35,8 +35,8 @@ function sourceAssetReferences(files) {
 export function referencedProjectAssetPaths(files = []) {
   if (!Array.isArray(files)) throw new Error('PROJECT_ASSET_REFERENCE_INPUT_INVALID');
   const source = files.filter(file => typeof file?.path === 'string' &&
-    !/(?:^|\\/)(?:asset-manifest|assets\\.manifest)\\.json$/i.test(file.path) &&
-    /\\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
+    !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) &&
+    /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file => ({ path: file.path, content: typeof file.content === 'string' ? file.content : '' }));
   return new Set([...sourceAssetReferences(source).keys()].map(path => 'public/' + path));
 }
