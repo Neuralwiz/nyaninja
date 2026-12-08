@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { verifyEvidenceEntry } from './evidence-ledger.mjs';
 import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
 
@@ -9,8 +10,19 @@ const fail = code => { throw new Error(code); };
 /** Read-only requirement projection over the existing Mission plan, task store and RunJournal. */
 export async function projectRequirementCoverage({ contract, compiledPlan, taskStates, journal, verificationOptions = {} } = {}) {
   if (!isRecord(contract) || contract.schema !== 'nyaninja/game-requirement-contract/v1' ||
+      typeof contract.intent !== 'string' || !contract.intent.trim() ||
       !Array.isArray(contract.objectives) || !DIGEST.test(contract.digest ?? '') ||
-      !DIGEST.test(contract.sourceDigest ?? '')) fail('REQUIREMENT_COVERAGE_CONTRACT_INVALID');
+      !DIGEST.test(contract.sourceDigest ?? '') ||
+      createHash('sha256').update(contract.intent).digest('hex') !== contract.sourceDigest) {
+    fail('REQUIREMENT_COVERAGE_CONTRACT_INVALID');
+  }
+  const contractBody = {
+    schema: contract.schema, intent: contract.intent, objectives: contract.objectives,
+    sourceDigest: contract.sourceDigest
+  };
+  if (createHash('sha256').update(JSON.stringify(contractBody)).digest('hex') !== contract.digest) {
+    fail('REQUIREMENT_COVERAGE_CONTRACT_DIGEST_MISMATCH');
+  }
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('REQUIREMENT_COVERAGE_PLAN_INVALID');
   if (!isRecord(taskStates)) fail('REQUIREMENT_COVERAGE_TASK_STATES_INVALID');
   if (!journal || !Array.isArray(journal.entries) || typeof journal.verify !== 'function') fail('REQUIREMENT_COVERAGE_JOURNAL_REQUIRED');
@@ -20,7 +32,9 @@ export async function projectRequirementCoverage({ contract, compiledPlan, taskS
   for (const objective of contract.objectives) {
     if (!isRecord(objective) || typeof objective.id !== 'string' ||
         !/^[a-z][a-z0-9._-]{1,63}$/.test(objective.id) ||
-        typeof objective.sourceText !== 'string' || typeof objective.outcome !== 'string' ||
+        typeof objective.sourceText !== 'string' || !contract.intent.includes(objective.sourceText) ||
+        typeof objective.outcome !== 'string' || !objective.outcome.trim() ||
+        typeof objective.importance !== 'number' || !Number.isFinite(objective.importance) || objective.importance < 0 || objective.importance > 1 ||
         objectiveIds.has(objective.id)) fail('REQUIREMENT_COVERAGE_OBJECTIVE_INVALID');
     objectiveIds.add(objective.id);
   }
