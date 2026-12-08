@@ -45,7 +45,7 @@ A command declaration is not proof that the command works. A green exit code alo
 
 ## Current boundary and next architectural work
 
-This first vertical slice is integrated as the `workspace_analyze_project` Operator tool. It makes the existing user-project workspace self-describing without introducing a second project registry or mission engine.
+This vertical slice is integrated as the `workspace_analyze_project` Operator tool for general software tasks and is reused by `game_inspect_project` for game tasks. Both operate on the existing user-project workspace and share one intelligence implementation; no second project registry or mission engine is introduced.
 
 It does **not** yet turn the current NyaNinja project workspace into a general Git hosting integration. The current Durable Object workspace still has bounded file/blob/snapshot quotas, and the repair sandbox still has fixed staging and candidate execution paths. General repository support therefore requires a content-addressed Git snapshot provider, object-storage-backed source artifacts, dynamic runtime/adapter conformance, and isolated baseline execution before broad claims of arbitrary-repository repair are justified.
 
