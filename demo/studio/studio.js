@@ -163,17 +163,41 @@ function titleCurrentProject(title){
  current.title=clean;saveProjects(list);renderProjectTitle();
 }
 renderProjectTitle();
-function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false}={}){
- if(!/^[a-f0-9]{32}$/.test(id))return;
- if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
- try{if(newChat){localStorage.removeItem("nyaninja.mission.v1:"+id);localStorage.removeItem("nyaninja.mission.v1:"+id+":confirmed");}localStorage.setItem("nyaninja.project.v1",id);if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));}catch{}
- location.reload();
+function switchProject(id,{autoplay=null,autoplayUrl=null,newChat=false,draft=null}={}){
+ if(!/^[a-f0-9]{32}$/.test(id))return false;
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return false;}
+ try{
+  if(newChat){localStorage.removeItem("nyaninja.mission.v1:"+id);localStorage.removeItem("nyaninja.mission.v1:"+id+":confirmed");}
+  localStorage.setItem("nyaninja.project.v1",id);
+  if(localStorage.getItem("nyaninja.project.v1")!==id)throw new Error("PROJECT_SWITCH_NOT_PERSISTED");
+  if(autoplay)sessionStorage.setItem("nyaninja.autoplay",String(autoplay));
+  if(autoplayUrl)sessionStorage.setItem("nyaninja.autoplay-url",String(autoplayUrl).slice(0,2048));
+  if(typeof draft==="string"&&draft.trim())sessionStorage.setItem("nyaninja.new-project-draft.v1",JSON.stringify({projectId:id,prompt:draft.trim().slice(0,6000)}));
+ }catch{toast("Kunde inte öppna ett separat projekt. Ditt nuvarande projekt är oförändrat.");return false;}
+ location.reload();return true;
 }
-function startNewProject(){
- if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return;}
+function startNewProject({prompt=null}={}){
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar.");return false;}
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);const id=[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  const list=knownProjects();list.unshift({id,title:"",createdAt:Date.now()});saveProjects(list);
- switchProject(id);
+ return switchProject(id,{newChat:true,draft:prompt});
+}
+/** Explicit requests to create a new game/project must never inherit the current workspace. */
+function requestsNewProject(message){
+ const value=String(message||"").replace(/\s+/g," ").trim();
+ if(!value)return false;
+ return /\b(?:skapa|bygg|gör|starta|create|build|make|start)\b[\s\S]{0,48}\b(?:ett\s+|en\s+|a\s+)?(?:nytt|ny|new)\s+(?:spel|projekt|game|project)\b/i.test(value);
+}
+async function resumeFreshProjectDraft(){
+ let pending=null;
+ try{pending=JSON.parse(sessionStorage.getItem("nyaninja.new-project-draft.v1")||"null");}catch{}
+ if(!pending)return;
+ try{sessionStorage.removeItem("nyaninja.new-project-draft.v1");}catch{}
+ if(pending.projectId!==projectId||typeof pending.prompt!=="string"||!pending.prompt.trim())return;
+ const input=$("#commandInput");if(!input||$("#commandForm").classList.contains("busy"))return;
+ input.value=pending.prompt.slice(0,6000);input.dispatchEvent(new Event("input",{bubbles:true}));
+ await new Promise(resolve=>requestAnimationFrame(resolve));
+ $("#commandForm").requestSubmit();
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
@@ -211,13 +235,13 @@ function appendDraft(body,value){
  // Text is revealed at a reading pace that speeds up when the model runs ahead, so it flows instead of jumping.
  const tick=()=>{
   body._frame=0;if(!body.classList.contains("is-draft"))return;
-  const raw=body._raw||"",backlog=raw.length-body._shown;
-  if(backlog<=0)return;
-  body._shown=Math.min(raw.length,body._shown+Math.max(3,Math.ceil(backlog/10)));
-  let shown=raw.slice(0,body._shown);
-  if(body._shown<raw.length){const cut=shown.search(/\S*$/);if(cut>0)shown=shown.slice(0,cut);}
-  renderChatMarkdown(body,shown.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));followChat();
-  if(body._shown<raw.length)body._frame=requestAnimationFrame(tick);
+  const raw=body._raw||"";
+  if(body._shown>=raw.length)return;
+  // Render the newest received text once per animation frame. Do not add a second,
+  // artificial typewriter delay on top of the model's real stream.
+  body._shown=raw.length;
+  renderChatMarkdown(body,raw.replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,""));followChat();
+  if(body._shown<(body._raw||"").length)body._frame=requestAnimationFrame(tick);
  };
  body._frame=requestAnimationFrame(tick);
 }
@@ -2179,6 +2203,7 @@ $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),message=input.value.trim();
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
+ if(message&&requestsNewProject(message)){startNewProject({prompt:message});return;}
  showChatSurface();
  if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
@@ -2341,6 +2366,6 @@ document.addEventListener("keydown",e=>{
  if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
 });
 
-void restoreChatSession().then(()=>loadMissionLibrary());
+void restoreChatSession().then(async()=>{await resumeFreshProjectDraft();await loadMissionLibrary();});
 const connectionDraft=new URLSearchParams(location.search).get("draft");
 if(connectionDraft&&connectionDraft.length<=1200){const field=$("#commandInput");if(field&&!field.value){field.value=connectionDraft;field.dispatchEvent(new Event("input",{bubbles:true}));}}
