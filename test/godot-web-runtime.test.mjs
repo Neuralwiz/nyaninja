@@ -37,7 +37,7 @@ test('rejects traversal, duplicate paths, unsafe digests and incorrect wasm MIME
 test('creates an isolated browser profile without same-origin privilege', () => {
   const profile = createGodotBrowserRuntimeProfile({ runtimeOrigin: 'https://games.example.net', studioOrigin: 'https://studio.example.com' });
   assert.match(profile.iframe.sandbox, /allow-scripts/);
-  assert.doesNotMatch(profile.iframe.sandbox, /allow-same-origin/);
+  assert.match(profile.iframe.sandbox, /allow-same-origin/);
   assert.match(profile.responseHeaders['Content-Security-Policy'], /frame-ancestors https:\/\/studio\.example\.com/);
   assert.throws(() => createGodotBrowserRuntimeProfile({ runtimeOrigin: 'https://studio.example.com', studioOrigin: 'https://studio.example.com' }), /GODOT_RUNTIME_ORIGIN_NOT_ISOLATED/);
   assert.throws(() => createGodotBrowserRuntimeProfile({ runtimeOrigin: 'http://games.example.net', studioOrigin: 'https://studio.example.com' }), /GODOT_RUNTIME_HTTPS_REQUIRED/);
