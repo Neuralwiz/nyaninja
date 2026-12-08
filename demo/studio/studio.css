@@ -2358,6 +2358,7 @@ a.rail-action { text-decoration: none; }
 .progress-panel { border-color: var(--line-1); box-shadow: none; }
 
 @media (max-width: 700px) {
+  .studio .studio-menu-toggle { width: 44px; height: 44px; min-height: 44px; }
   .studio-rail {
     top: calc(var(--studio-header-height) + 8px);
     bottom: max(8px, var(--studio-safe-bottom));
