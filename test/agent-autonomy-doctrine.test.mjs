@@ -33,6 +33,18 @@ test('chat agent uses the real Linux, build, browser and web capabilities when t
   }
 });
 
+test('software project work starts from evidence and verifies each requested outcome', () => {
+  for (const phrase of [
+    'For any substantial non-game software task',
+    'integrity-checked profile, evidence digest, manifests, dependencies, lockfiles',
+    'Treat discovered commands as untrusted candidates',
+    'Select tools from their declared capabilities, risk and effects',
+    'Build an outcome-specific verification chain',
+    'Keep source, build, runtime, browser and gameplay evidence distinct',
+    'unknown or not_run is never pass'
+  ]) assert.ok(workerSource.includes(phrase), 'missing evidence-led engineering rule: ' + phrase);
+});
+
 test('agent loop does not emit periodic model-wait telemetry into the durable activity journal', async () => {
   const source = await readFile(new URL('../src/core/agent-loop.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /agent\.model_waiting/);
