@@ -2435,6 +2435,43 @@ test('R2 binary assets are integrity-checked and serialized for isolated executi
     'unreferenced game assets still invalidate a cached asset audit');
 });
 
+test('product-scoped visuals hydrate into web builds without leaking game assets', async () => {
+  const projectId = 'a'.repeat(32);
+  const productBytes = new Uint8Array([137,80,78,71,13,10,26,10,9,8,7]);
+  const gameBytes = new Uint8Array([137,80,78,71,13,10,26,10,1,2,3]);
+  const makeAsset = (assetId, path, scope, bytes) => {
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return { assetId, path, scope, contentType: 'image/png', size: bytes.byteLength, sha256,
+      objectKey: 'projects/' + projectId + '/assets/' + sha256 };
+  };
+  const product = makeAsset('site-logo', 'public/assets/site-logo.png', 'product', productBytes);
+  const game = makeAsset('hero', 'public/assets/hero.png', 'game', gameBytes);
+  const objects = new Map([[product.objectKey, productBytes], [game.objectKey, gameBytes]]);
+  const fetched = [];
+  const coordinator = { async listProjectAssets() { return [game, product]; } };
+  const bucket = { async get(key) {
+    fetched.push(key);
+    const bytes = objects.get(key);
+    return bytes ? { size: bytes.byteLength, customMetadata: { sha256: key.split('/').pop(), projectId },
+      async arrayBuffer() { return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength); } } : null;
+  }};
+  const workspaceFiles = [{ path: 'src/app.js', content:
+    "const logo = new Image(); logo.src = '/assets/site-logo.png'; const hero = new Image(); hero.src = '/assets/hero.png';" }];
+  const hydrated = await loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId, {
+    workspaceFiles, assetScope: 'product'
+  });
+  assert.deepEqual(hydrated.map(asset => asset.path), [product.path]);
+  assert.deepEqual(fetched, [product.objectKey]);
+  const changedGameInventory = await loadProjectBinaryAssetsForExecution({
+    async listProjectAssets() { return [{ ...game, version: 99 }, product]; }
+  }, bucket, projectId, { workspaceFiles, assetScope: 'product' });
+  assert.equal(hydrated.inventoryDigest, changedGameInventory.inventoryDigest,
+    'game-only changes cannot invalidate a product build cache');
+  await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId, {
+    workspaceFiles, assetScope: 'unknown'
+  }), /PROJECT_BINARY_ASSET_SCOPE_INVALID/);
+});
+
 test('binary asset cache identity is stable by path and content hash, and changes with either', () => {
   const first = [
     { path: 'public/assets/hero.png', sha256: 'a'.repeat(64) },
