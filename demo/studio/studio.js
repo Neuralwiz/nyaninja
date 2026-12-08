@@ -2141,25 +2141,45 @@ $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioT
 // Follow the visual viewport instead: the chat sits on the keyboard, the studio never scrolls.
 (()=>{
  const vv=window.visualViewport;if(!vv)return;
- const root=document.documentElement;let raf=0;
+ const root=document.documentElement;
+ // iOS Safari can shrink innerHeight at the same time as visualViewport when the keyboard opens.
+ // Measuring against the live innerHeight then reports a zero keyboard. Keep the pre-focus layout
+ // height as the reference until the editor blurs; only editable focus can activate keyboard mode.
+ let layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);
+ let focusedEditable=false,raf=0,focusRelease=0,lastWidth=window.innerWidth;
  const update=()=>{
   raf=0;
-  const kb=Math.max(0,Math.round(window.innerHeight-vv.height-vv.offsetTop));
-  const open=kb>60;
+  if(!focusedEditable&&Math.abs(window.innerWidth-lastWidth)>100){layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;}
+  const visibleTop=Math.max(0,Math.round(vv.offsetTop));
+  const visibleBottom=Math.round(vv.offsetTop+vv.height);
+  const kb=Math.max(0,Math.round(layoutHeight-visibleBottom));
+  const open=focusedEditable&&kb>80;
   root.style.setProperty("--kb",(open?kb:0)+"px");
   root.style.setProperty("--vvh",Math.round(vv.height)+"px");
-  // Safari may pan the page up under the keyboard; the full-screen chat starts where the visible area starts.
-  root.style.setProperty("--vvtop",(open?Math.max(0,Math.round(vv.offsetTop)):0)+"px");
+  // Position the chat in the visual viewport, not behind the keyboard or Safari's panned page.
+  root.style.setProperty("--vvtop",(open?visibleTop:0)+"px");
   root.classList.toggle("keyboard-open",open);
  };
  const schedule=()=>{if(!raf)raf=requestAnimationFrame(update);};
- vv.addEventListener("resize",schedule);vv.addEventListener("scroll",schedule);update();
+ vv.addEventListener("resize",schedule);vv.addEventListener("scroll",schedule);
+ window.addEventListener("orientationchange",()=>{focusedEditable=false;clearTimeout(focusRelease);setTimeout(()=>{layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;schedule();},250);});
+ update();
  document.addEventListener("focusin",event=>{
-  if(!event.target?.matches?.("input,textarea"))return;
+  if(!event.target?.matches?.("input,textarea,select,[contenteditable=true]"))return;
+  clearTimeout(focusRelease);
+  // Capture the layout before iOS applies its keyboard resize.
+  layoutHeight=Math.max(layoutHeight,window.innerHeight,document.documentElement.clientHeight);
+  lastWidth=window.innerWidth;focusedEditable=true;schedule();
   setTimeout(()=>{if(window.scrollY||document.documentElement.scrollTop||document.body.scrollTop){window.scrollTo(0,0);document.body.scrollTop=0;}schedule();},60);
   setTimeout(schedule,350);
  });
- document.addEventListener("focusout",()=>setTimeout(schedule,120));
+ document.addEventListener("focusout",()=>{
+  focusRelease=setTimeout(()=>{
+   focusedEditable=false;schedule();
+   // Rebase only after the keyboard has had time to close.
+   setTimeout(()=>{if(!focusedEditable){layoutHeight=Math.max(window.innerHeight,document.documentElement.clientHeight);lastWidth=window.innerWidth;schedule();}},220);
+  },120);
+ });
 })();
 function setStudioMenu(open,{remember=true,focus=true}={}){
  const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
