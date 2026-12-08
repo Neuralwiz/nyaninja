@@ -237,10 +237,13 @@ function renderChatMarkdown(container,text){
   const line=lines[i];
   const fence=/^\s*(```|~~~)\s*([\w+-]{0,30})\s*$/.exec(line);
   if(fence){
-   flush();const body=[];i++;
+   flush();const body=[];i++;let closed=false;
    while(i<lines.length&&!new RegExp("^\\s*"+fence[1]+"\\s*$").test(lines[i])){body.push(lines[i]);i++;}
-   i++;const pre=document.createElement("pre"),code=document.createElement("code");
-   if(fence[2])code.dataset.language=fence[2];code.textContent=body.join("\n");pre.append(code);
+   if(i<lines.length){closed=true;i++;}
+   const source=body.join("\n"),language=String(fence[2]||"").toLowerCase();
+   if(closed&&["html","htm","html-preview"].includes(language)&&source.length<=48000){createHtmlPreview(container,source,{draft:container.classList.contains("is-draft")});continue;}
+   const pre=document.createElement("pre"),code=document.createElement("code");
+   if(fence[2])code.dataset.language=fence[2];code.textContent=source;pre.append(code);
    const copy=document.createElement("button");copy.type="button";copy.className="code-copy";copy.textContent="Kopiera";
    copy.addEventListener("click",()=>copyText(code.textContent,copy));pre.append(copy);
    container.append(pre);continue;
@@ -278,6 +281,30 @@ function renderChatMarkdown(container,text){
   paragraph.push(line);i++;
  }
  flush();
+}
+function createHtmlPreview(container,source,{draft=false}={}){
+ const card=document.createElement("section");card.className="html-preview-card";
+ const head=document.createElement("header");head.className="html-preview-head";
+ const identity=document.createElement("div");identity.className="html-preview-identity";
+ const eyebrow=document.createElement("span");eyebrow.className="html-preview-eyebrow";eyebrow.textContent="HTML · FÖRHANDSVISNING";
+ const title=document.createElement("strong");title.className="html-preview-title";title.textContent="Designförslag";identity.append(eyebrow,title);
+ const actions=document.createElement("div");actions.className="html-preview-actions";
+ const toggle=document.createElement("button");toggle.type="button";toggle.className="html-preview-code-toggle";toggle.textContent="Visa kod";toggle.setAttribute("aria-expanded","false");
+ actions.append(toggle);head.append(identity,actions);
+ const frameWrap=document.createElement("div");frameWrap.className="html-preview-frame-wrap";
+ if(draft){const pending=document.createElement("div");pending.className="html-preview-pending";pending.textContent="Förbereder visuell förhandsvisning…";frameWrap.append(pending);}
+ else{
+  const frame=document.createElement("iframe");frame.className="html-preview-frame";frame.title="Isolerad HTML-designförhandsvisning";frame.setAttribute("sandbox","");frame.setAttribute("referrerpolicy","no-referrer");frame.setAttribute("loading","lazy");
+  const policy="default-src 'none'; img-src data: blob: https:; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'";
+  const safeSource=String(source).slice(0,48000);
+  frame.srcdoc='<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{min-height:100%;background:#f5f6f8}body{box-sizing:border-box;min-height:100vh;margin:0;padding:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}*,*::before,*::after{box-sizing:border-box}img{max-width:100%}</style></head><body>'+safeSource+'</body></html>';
+  frameWrap.append(frame);
+ }
+ const codePanel=document.createElement("div");codePanel.className="html-preview-source";codePanel.hidden=true;
+ const pre=document.createElement("pre"),code=document.createElement("code");code.textContent=source;pre.append(code);codePanel.append(pre);
+ toggle.addEventListener("click",()=>{const open=codePanel.hidden;codePanel.hidden=!open;toggle.textContent=open?"Dölj kod":"Visa kod";toggle.setAttribute("aria-expanded",String(open));});
+ const copy=document.createElement("button");copy.type="button";copy.className="html-preview-copy";copy.textContent="Kopiera HTML";copy.addEventListener("click",()=>copyText(source,copy));
+ actions.append(copy);card.append(head,frameWrap,codePanel);container.append(card);
 }
 function chatBodyText(body){return typeof body?._markdown==="string"?body._markdown:String(body?.textContent||"");}
 /* ── Turn view ────────────────────────────────────────────────────────────────
