@@ -8,7 +8,7 @@ NyaNinja uses one project-owned binary asset inventory. Generated, edited and pr
 2. **Generate or edit** — use the existing `game_asset_generate`, `game_asset_edit` and `game_asset_generate_set` tools. Their budget reservations, style bible, content-addressed storage and compare-and-swap behavior remain authoritative.
 3. **Process non-destructively** — `game_asset_process` reads a hash-verified source object, applies deterministic raster operations and writes a new PNG derivative. The original object is never overwritten.
 4. **Extract animation frames** — the same tool can slice an explicitly described grid into real PNG frame objects. It requires exact divisibility and distinct IDs/paths, and binds each frame to the same game object, animation state and sequence with contiguous indices.
-5. **Compile the sequence** — `game_asset_sequence` independently reloads every stored frame, verifies its object metadata, bytes, SHA-256, dimensions and binding, then returns the runtime descriptor.
+5. **Compile the sequence** — `game_asset_sequence` independently reloads every stored frame, verifies its object metadata, bytes, SHA-256, dimensions and binding, then returns the runtime descriptor. A caller may provide an explicit normalized `pivot` (`x` and `y` from 0 to 1); the descriptor and sprite animator preserve it so renderers can align every frame to the same authored ground/contact point. The pivot is authored metadata, not visually inferred.
 6. **Integrate and prove** — the game source must use the descriptor in its actual update/render loop. A project build and Browser Run must then verify packaging, resource loading and visible frame changes. A successful processing call alone is not proof of game integration or visual quality.
 
 ## Current raster processor contract
@@ -25,5 +25,7 @@ The pixel algorithms are adapted from the raster toolkit in `Neuralwiz/Ninja`. T
 ## Explicit limitations
 
 The current processor does not decode WebP, AVIF or animated GIF/video; it does not infer an unknown sheet grid, invent missing animation poses, pack multiple loose sprites into a compact atlas, estimate semantic pivots/collision polygons, or certify temporal consistency. It also cannot determine whether a cutout is aesthetically clean in every image. Unsupported inputs and ambiguous layouts must fail closed rather than be guessed.
+
+The sequence compiler and deterministic animator now preserve an explicitly authored normalized pivot (`{ x, y }` in the 0–1 frame coordinate space) and expose it in animator snapshots. This gives game renderers a stable anchor contract without pretending the system can infer foot positions or contact points from pixels. The caller must author and verify the pivot against the actual frames.
 
 These are extension points, not claims of existing capability. The next production-quality increments are broader decoder coverage, alignment-preserving alpha trimming across frame batches, measured pivot/anchor metadata, atlas packing with edge extrusion, frame-to-frame identity/motion diagnostics and visual Browser Run evidence. They should extend the same asset records and animation contracts.
