@@ -589,6 +589,40 @@ test('repair verification lifecycle records snapshot-bound checks and only accep
   assert.equal(m.repairVerification.checks.every(check => check.status === 'passed'), true);
 });
 
+test('repair verification can finish not_run when upstream checks pass but the independent verifier is unavailable', () => {
+  const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
+  let m = apply(start(), 'mission.repair_candidate_applied', {
+    permitId: 'permit-verification-not-run', actionDigest, candidateId: 'candidate-verification-not-run',
+    capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 0, revision: 1,
+    files: [{ path: 'src/app.mjs', previousSha256: null, sha256: 'd'.repeat(64), version: 1, revision: 1 }]
+  });
+  m = apply(m, 'mission.repair_verification_required', {
+    actionDigest, capsuleSha256, sourceRevision: 1,
+    requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'],
+    status: 'awaiting_verification'
+  });
+  m = apply(m, 'mission.repair_verification_started', {
+    actionDigest, capsuleSha256, sourceRevision: 1, snapshotDigest: 'e'.repeat(64), attempt: 1
+  });
+  m = apply(m, 'mission.repair_check_recorded', {
+    actionDigest, capsuleSha256, checkId: 'project_build', attempt: 1,
+    workspaceRevision: 1, status: 'passed', evidenceDigest: '1'.repeat(64)
+  });
+  m = apply(m, 'mission.repair_check_recorded', {
+    actionDigest, capsuleSha256, checkId: 'compiled_artifact_browser_run', attempt: 1,
+    workspaceRevision: 1, status: 'passed', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64)
+  });
+  m = apply(m, 'mission.repair_check_recorded', {
+    actionDigest, capsuleSha256, checkId: 'independent_verifier', attempt: 1,
+    workspaceRevision: 1, status: 'not_run', reason: 'INDEPENDENT_VERIFIER_NOT_CONFIGURED'
+  });
+  m = apply(m, 'mission.repair_verification_completed', {
+    actionDigest, capsuleSha256, evidenceDigest: '4'.repeat(64), status: 'not_run'
+  });
+  assert.equal(m.repairVerification.status, 'not_run');
+  assert.deepEqual(m.repairVerification.checks.map(check => check.status), ['passed', 'passed', 'not_run']);
+});
+
 test('repair verification lifecycle rejects duplicate checks, wrong attempts, and false green outcomes', () => {
   const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
   let m = apply(start(), 'mission.repair_candidate_applied', {
