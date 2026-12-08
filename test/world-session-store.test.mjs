@@ -40,7 +40,8 @@ test('world session rejects invalid invitations, forged actions, replay and out-
   assert.equal(store.act({ roomId: host.roomId, playerToken: 'x'.repeat(43), clientSeq: 1, action: { type: 'move', x: 2, y: 2 }, now: 2_000 }).error, 'WORLD_PLAYER_UNAUTHORIZED');
   assert.equal(store.act({ roomId: host.roomId, playerToken: host.playerToken, clientSeq: 1, action: { type: 'move', x: 10_001, y: 2 }, now: 2_000 }).error, 'WORLD_POSITION_INVALID');
   assert.equal(store.act({ roomId: host.roomId, playerToken: host.playerToken, clientSeq: 1, action: { type: 'move', x: 2, y: 2 }, now: 2_000 }).ok, true);
-  assert.equal(store.act({ roomId: host.roomId, playerToken: host.playerToken, clientSeq: 1, action: { type: 'move', x: 3, y: 3 }, now: 3_000 }).duplicate, true);
+  assert.equal(store.act({ roomId: host.roomId, playerToken: host.playerToken, clientSeq: 1, action: { type: 'move', x: 3, y: 3 }, now: 3_000 }).error, 'WORLD_ACTION_SEQUENCE_CONFLICT');
+  assert.equal(store.act({ roomId: host.roomId, playerToken: host.playerToken, clientSeq: 1, action: { type: 'move', x: 2, y: 2 }, now: 3_000 }).duplicate, true);
   assert.equal(store.act({ roomId: host.roomId, playerToken: host.playerToken, clientSeq: 0, action: { type: 'move', x: 3, y: 3 }, now: 3_000 }).error, 'WORLD_ACTION_INVALID');
 });
 
@@ -53,4 +54,31 @@ test('world session expires, enforces capacity, and only its owner can close it'
   assert.equal(store.state({ roomId: host.roomId, playerToken: host.playerToken, now: 3 }).error, 'WORLD_ROOM_UNAVAILABLE');
   const expired = store.create({ now: 0 });
   assert.equal(store.join({ roomId: expired.roomId, inviteCode: expired.inviteCode, now: 24 * 60 * 60 * 1000 }).error, 'WORLD_ROOM_UNAVAILABLE');
+});
+
+test('world session supports shared placement with ownership and sequence integrity', () => {
+  const store = createWorldSessionStore({ storage: memoryStorage() });
+  const host = store.create({ now: 1_000 });
+  const guest = store.join({ roomId: host.roomId, inviteCode: host.inviteCode, now: 2_000 });
+  const placed = store.act({
+    roomId: host.roomId, playerToken: guest.playerToken, clientSeq: 1,
+    action: { type: 'place', assetId: 'lantern_blue', x: 1_130, y: 2_120 }, now: 3_000
+  });
+  assert.equal(placed.ok, true);
+  assert.deepEqual(placed.state.objects[0], {
+    objectId: placed.state.objects[0].objectId,
+    assetId: 'lantern_blue',
+    x: 1_250,
+    y: 2_000,
+    createdBy: guest.playerId
+  });
+  assert.equal(store.act({
+    roomId: host.roomId, playerToken: guest.playerToken, clientSeq: 1,
+    action: { type: 'place', assetId: 'lantern_blue', x: 1_130, y: 2_120 }, now: 4_000
+  }).duplicate, true);
+  assert.equal(store.act({
+    roomId: host.roomId, playerToken: guest.playerToken, clientSeq: 2,
+    action: { type: 'remove', objectId: placed.state.objects[0].objectId }, now: 5_000
+  }).ok, true);
+  assert.equal(store.state({ roomId: host.roomId, playerToken: host.playerToken, now: 6_000 }).state.objects.length, 0);
 });
