@@ -4522,7 +4522,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'mission_commit_plan',
-        description: 'Commit a bounded multi-step mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. The server recompiles the plan against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
+        description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.plan.commit'],
