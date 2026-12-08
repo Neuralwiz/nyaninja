@@ -4893,6 +4893,8 @@ export async function handleXaiChat(request, env) {
                   : 'Reparationsverifiering avslutad · ' + event.status
               };
               const tone = event.type === 'repair.agent_failed' ? 'error'
+                : event.type === 'repair.verification_completed' ? (event.status === 'passed' ? 'success' : 'warning')
+                : event.type === 'repair.verification_check' && event.status === 'failed' ? 'error'
                 : event.type === 'repair.agent_skipped' ? 'warning'
                 : event.type === 'repair.agent_completed' && event.reviewStatus === 'pending_review' ? 'warning'
                 : event.type === 'repair.evaluation_completed' && event.status === 'completed' && event.testsPassed === true && event.evaluatorTrusted === true
