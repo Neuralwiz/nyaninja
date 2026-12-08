@@ -94,6 +94,32 @@ test('dependent tasks receive only digest-verified results from completed direct
   assert.match(received[0].inspect.resultDigest, /^[a-f0-9]{64}$/);
 });
 
+test('scheduler blocks a dependent task when a passed dependency result no longer matches its digest', async () => {
+  const compiled = plan([task('inspect'), task('build', ['inspect'])]);
+  const states = {
+    inspect: {
+      status: 'completed',
+      result: { summary: 'tampered result' },
+      resultDigest: '0'.repeat(64),
+      verification: { status: 'passed' }
+    }
+  };
+  let executions = 0;
+  const store = {
+    async getTaskStates() { return structuredClone(states); },
+    async claimTask() { throw new Error('must-not-claim'); },
+    async settleTask() { throw new Error('must-not-settle'); }
+  };
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    executeTask: async () => { executions++; return { ok: true }; },
+    verifyTask: async ({ resultDigest }) => ({ status: 'passed', resultDigest })
+  });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID');
+  assert.equal(executions, 0);
+});
+
 test('a verifier failure prevents downstream execution', async () => {
   const compiled = plan([task('repair'), task('release', ['repair'])]);
   const store = createMemoryMissionTaskStore();
