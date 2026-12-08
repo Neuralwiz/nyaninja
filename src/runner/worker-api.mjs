@@ -1109,6 +1109,15 @@ export function shouldOfferGameAssetTools(apiKey) {
 function isGameTaskRequest(message = '') {
   return /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|rpg|rollspel|spel(?:et|en|ar|a)?|plattformsspel|action[-\s]*rpg)\b/i.test(String(message));
 }
+export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
+  const classify = value => {
+    const text = String(value ?? '');
+    if (/\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(text)) return 'product';
+    if (isGameTaskRequest(text)) return 'game';
+    return null;
+  };
+  return classify(currentMessage) ?? classify(goal) ?? 'product';
+}
 /** Keep simple arcade work fast and substantial game work deliberate without the default high-effort delay. */
 export function chatReasoningEffort({ message = '' } = {}) {
   if (isQuickArcadeRequest(message)) return 'low';
@@ -2736,7 +2745,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         });
         emit({ type: 'execution.terminal_started' });
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
-          workspaceFiles: snapshot.files, assetScope: isGameTaskRequest(ownerGoal) ? 'game' : 'product'
+          workspaceFiles: snapshot.files, assetScope: projectAssetScopeForGoal(ownerGoal, body.message)
         });
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0) });
         const result = await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets);
@@ -2840,7 +2849,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (action === 'start') {
           snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
           binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
-          workspaceFiles: snapshot.files, assetScope: isGameTaskRequest(ownerGoal) ? 'game' : 'product'
+          workspaceFiles: snapshot.files, assetScope: projectAssetScopeForGoal(ownerGoal, body.message)
         });
         }
         let result;
@@ -2884,7 +2893,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
-          workspaceFiles: snapshot.files, assetScope: isGameTaskRequest(ownerGoal) ? 'game' : 'product'
+          workspaceFiles: snapshot.files, assetScope: projectAssetScopeForGoal(ownerGoal, body.message)
         });
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
         const binaryAssetDigest = projectBinaryAssetInputDigest(binaryAssets);
