@@ -126,16 +126,3 @@ test('projects proof coverage for the generic project requirement contract schem
   assert.equal(result.contractDigest, genericContract.digest);
   assert.equal(result.requirements.find(row => row.id === 'working-door').status, 'partial');
 });
-
-test('projects proof coverage for the generic project requirement contract schema', async () => {
-  const intent = 'Build a web app with a working door and a collectible relic.';
-  const body = {
-    schema: 'nyaninja/requirement-contract/v1', intent,
-    objectives: contract.objectives, sourceDigest: sha(intent)
-  };
-  const genericContract = { ...body, digest: sha(JSON.stringify(body)) };
-  const journal = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
-  const result = await projectRequirementCoverage({ contract: genericContract, compiledPlan: plan(), taskStates, journal });
-  assert.equal(result.contractDigest, genericContract.digest);
-  assert.equal(result.requirements.find(row => row.id === 'working-door').status, 'partial');
-});
