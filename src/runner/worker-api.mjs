@@ -2181,6 +2181,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const ownerGoal = (Array.isArray(missionContext?.history)
     ? missionContext.history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content
     : null) || (typeof body.message === 'string' ? body.message : '');
+  const projectAssetScope = projectAssetScopeForGoal(ownerGoal, body.message);
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
   let missionRunStarted = false;
@@ -2747,7 +2748,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         });
         emit({ type: 'execution.terminal_started' });
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
-          workspaceFiles: snapshot.files, assetScope: projectAssetScopeForGoal(ownerGoal, body.message)
+          workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0) });
         const result = await executionAgent.executeTerminal({ ...input, session: true }, snapshot, binaryAssets);
@@ -2851,7 +2852,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (action === 'start') {
           snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
           binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
-          workspaceFiles: snapshot.files, assetScope: projectAssetScopeForGoal(ownerGoal, body.message)
+          workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
         }
         let result;
@@ -2895,7 +2896,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
-          workspaceFiles: snapshot.files, assetScope: projectAssetScopeForGoal(ownerGoal, body.message)
+          workspaceFiles: snapshot.files, assetScope: projectAssetScope
         });
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
         const binaryAssetDigest = projectBinaryAssetInputDigest(binaryAssets);
@@ -3182,8 +3183,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let assetAudit = { status: 'not_run', checked: 0, items: [], reason: 'PROJECT_ASSET_AUDIT_NOT_RUN' };
         try {
           const projectAssets = await projectCoordinator.listProjectAssets({ projectId: requestedProjectId });
+          const scopedProjectAssets = projectAssets.filter(asset =>
+            projectAssetScope === 'product' ? asset?.scope === 'product' : asset?.scope !== 'product');
           assetAudit = auditProjectAssetUsage({
-            assets: projectAssets,
+            assets: scopedProjectAssets,
             workspaceFiles: snapshot.files,
             artifactFiles: artifactCapture.status === 'captured' ? artifactCapture.manifest?.files ?? [] : null,
             browserEvidence: { ...browserEvidence, animationAssets: renderedAnimationAssets,
