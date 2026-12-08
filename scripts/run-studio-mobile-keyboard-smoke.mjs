@@ -32,10 +32,12 @@ const check = (name, ok, detail = '') => { console.log((ok ? 'PASS ' : 'FAIL ') 
 // An iOS-like visual viewport the test can drive: height shrinks when the keyboard opens, offsetTop when Safari pans.
 const FAKE_VV = `(() => {
   const target = new EventTarget();
-  const state = { width: 390, height: 844, offsetTop: 0, offsetLeft: 0, scale: 1, pageTop: 0, pageLeft: 0 };
+  const state = { width: 390, height: 844, offsetTop: 0, offsetLeft: 0, scale: 1, pageTop: 0, pageLeft: 0, layoutHeight: 844 };
   const vv = new Proxy(target, { get(t, k) { if (k in state) return state[k]; const v = t[k]; return typeof v === 'function' ? v.bind(t) : v; } });
   Object.defineProperty(window, 'visualViewport', { configurable: true, get: () => vv });
-  window.__keyboard = (height, panned = 0) => { state.height = innerHeight - height - panned; state.offsetTop = panned; target.dispatchEvent(new Event('resize')); target.dispatchEvent(new Event('scroll')); };
+  // Reproduce both iOS behaviours: the visual viewport shrinks, and innerHeight may shrink with it.
+  Object.defineProperty(window, 'innerHeight', { configurable: true, get: () => state.layoutHeight });
+  window.__keyboard = (height, panned = 0) => { state.layoutHeight = 844 - height; state.height = 844 - height - panned; state.offsetTop = panned; target.dispatchEvent(new Event('resize')); target.dispatchEvent(new Event('scroll')); };
 })();`;
 try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
