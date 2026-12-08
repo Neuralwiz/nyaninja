@@ -1,0 +1,138 @@
+import { verifyEvidenceEntry } from './evidence-ledger.mjs';
+import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+
+const DIGEST = /^[a-f0-9]{64}$/;
+const PROOF_KINDS = new Set(['test', 'build', 'runtime', 'browser', 'experiment', 'observation']);
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const fail = code => { throw new Error(code); };
+
+/** Read-only requirement projection over the existing Mission plan, task store and RunJournal. */
+export async function projectRequirementCoverage({ contract, compiledPlan, taskStates, journal, verificationOptions = {} } = {}) {
+  if (!isRecord(contract) || contract.schema !== 'nyaninja/game-requirement-contract/v1' ||
+      !Array.isArray(contract.objectives) || !DIGEST.test(contract.digest ?? '') ||
+      !DIGEST.test(contract.sourceDigest ?? '')) fail('REQUIREMENT_COVERAGE_CONTRACT_INVALID');
+  if (!verifyCompiledMissionPlan(compiledPlan)) fail('REQUIREMENT_COVERAGE_PLAN_INVALID');
+  if (!isRecord(taskStates)) fail('REQUIREMENT_COVERAGE_TASK_STATES_INVALID');
+  if (!journal || !Array.isArray(journal.entries) || typeof journal.verify !== 'function') fail('REQUIREMENT_COVERAGE_JOURNAL_REQUIRED');
+  if (!(await journal.verify())) fail('REQUIREMENT_COVERAGE_JOURNAL_INTEGRITY_INVALID');
+
+  const objectiveIds = new Set();
+  for (const objective of contract.objectives) {
+    if (!isRecord(objective) || typeof objective.id !== 'string' ||
+        !/^[a-z][a-z0-9._-]{1,63}$/.test(objective.id) ||
+        typeof objective.sourceText !== 'string' || typeof objective.outcome !== 'string' ||
+        objectiveIds.has(objective.id)) fail('REQUIREMENT_COVERAGE_OBJECTIVE_INVALID');
+    objectiveIds.add(objective.id);
+  }
+  for (const task of compiledPlan.tasks) {
+    for (const requirementId of task.requirementIds ?? []) {
+      if (!objectiveIds.has(requirementId)) fail('REQUIREMENT_COVERAGE_UNKNOWN_REQUIREMENT');
+    }
+  }
+
+  const evidenceEntries = journal.entries.filter(entry => entry.kind === 'evidence');
+  const requirements = contract.objectives.map(objective => {
+    const tasks = compiledPlan.tasks.filter(task => (task.requirementIds ?? []).includes(objective.id));
+    const taskIds = tasks.map(task => task.id);
+    const verifiedTaskIds = [];
+    const missingEvidenceTaskIds = [];
+    const blockers = [];
+    const evidenceRefs = [];
+
+    if (tasks.length === 0) return {
+      id: objective.id, sourceText: objective.sourceText, outcome: objective.outcome,
+      importance: objective.importance, status: 'not_planned', taskIds: [],
+      verifiedTaskIds: [], missingEvidenceTaskIds: [], evidenceRefs: [],
+      reasons: ['NO_MISSION_TASK_MAPPED']
+    };
+
+    for (const task of tasks) {
+      const state = taskStates[task.id];
+      if (!state) { blockers.push({ taskId: task.id, reason: 'TASK_NOT_STARTED' }); continue; }
+      if (['failed', 'blocked', 'unknown', 'cancelled'].includes(state.status)) {
+        blockers.push({ taskId: task.id, reason: state.reason || ('TASK_' + state.status.toUpperCase()) });
+        continue;
+      }
+      if (state.status !== 'completed') {
+        blockers.push({ taskId: task.id, reason: state.status === 'running' ? 'TASK_IN_PROGRESS' : 'TASK_NOT_COMPLETED' });
+        continue;
+      }
+      if (state.verification?.status !== 'passed') {
+        blockers.push({ taskId: task.id, reason: state.verification?.reason || 'INDEPENDENT_VERIFICATION_NOT_PASSED' });
+        continue;
+      }
+      const resultDigest = state.resultDigest;
+      if (!DIGEST.test(resultDigest ?? '')) {
+        blockers.push({ taskId: task.id, reason: 'TASK_RESULT_DIGEST_MISSING' });
+        continue;
+      }
+      verifiedTaskIds.push(task.id);
+      const matching = evidenceEntries.filter(entry => {
+        const evidence = entry.input?.evidence;
+        if (!isRecord(evidence) || evidence.schema !== 'nyaninja/evidence/v1' ||
+            evidence.projectId !== compiledPlan.projectId || evidence.missionId !== compiledPlan.missionId ||
+            evidence.status !== 'passed' || !PROOF_KINDS.has(evidence.kind) ||
+            evidence.subject?.type !== 'requirement' || evidence.subject?.id !== objective.id ||
+            evidence.digests?.source !== contract.sourceDigest ||
+            !DIGEST.test(evidence.digests?.artifact ?? '') ||
+            !DIGEST.test(evidence.digests?.evaluator ?? '')) return false;
+        const refs = Array.isArray(evidence.references) ? evidence.references : [];
+        return refs.some(ref => ref.kind === 'mission_plan' && ref.id === compiledPlan.planDigest && ref.digest === compiledPlan.planDigest) &&
+          refs.some(ref => ref.kind === 'mission_task' && ref.id === task.id && ref.digest === resultDigest);
+      }).filter(entry => verifyEvidenceEntry(entry, verificationOptions).valid);
+
+      if (matching.length === 0) missingEvidenceTaskIds.push(task.id);
+      else for (const entry of matching) {
+        const checked = verifyEvidenceEntry(entry, verificationOptions);
+        evidenceRefs.push({
+          evidenceId: entry.input.evidence.evidenceId,
+          journalReceiptId: entry.id,
+          journalReceiptHash: entry.hash,
+          taskId: task.id,
+          resultDigest,
+          artifactDigest: entry.input.evidence.digests.artifact,
+          evaluatorDigest: entry.input.evidence.digests.evaluator,
+          authenticity: checked.authenticity
+        });
+      }
+    }
+
+    const allTasksVerified = verifiedTaskIds.length === tasks.length;
+    const allEvidencePresent = allTasksVerified && missingEvidenceTaskIds.length === 0;
+    const status = allEvidencePresent ? 'verified'
+      : blockers.some(item => item.reason !== 'TASK_NOT_STARTED') ? 'blocked'
+      : verifiedTaskIds.length > 0 ? 'partial'
+      : blockers.length === tasks.length && blockers.every(item => item.reason === 'TASK_NOT_STARTED') ? 'planned'
+      : 'in_progress';
+    const reasons = [
+      ...blockers.map(item => item.reason),
+      ...missingEvidenceTaskIds.map(taskId => 'PASSED_TASK_WITHOUT_BOUND_PROOF:' + taskId)
+    ];
+    return {
+      id: objective.id, sourceText: objective.sourceText, outcome: objective.outcome,
+      importance: objective.importance, status, taskIds, verifiedTaskIds,
+      missingEvidenceTaskIds, evidenceRefs, reasons
+    };
+  });
+
+  const statuses = ['verified', 'partial', 'in_progress', 'planned', 'blocked', 'not_planned'];
+  const counts = Object.fromEntries(statuses.map(status => [status, requirements.filter(row => row.status === status).length]));
+  return Object.freeze({
+    schema: 'nyaninja/requirement-coverage/v1',
+    missionId: compiledPlan.missionId,
+    projectId: compiledPlan.projectId,
+    planDigest: compiledPlan.planDigest,
+    contractDigest: contract.digest,
+    sourceDigest: contract.sourceDigest,
+    journalIntegrity: 'verified',
+    summary: Object.freeze({
+      total: requirements.length, verified: counts.verified,
+      remaining: requirements.length - counts.verified, counts: Object.freeze(counts)
+    }),
+    requirements: Object.freeze(requirements.map(row => Object.freeze({
+      ...row, taskIds: Object.freeze(row.taskIds), verifiedTaskIds: Object.freeze(row.verifiedTaskIds),
+      missingEvidenceTaskIds: Object.freeze(row.missingEvidenceTaskIds),
+      evidenceRefs: Object.freeze(row.evidenceRefs), reasons: Object.freeze(row.reasons)
+    })))
+  });
+}
