@@ -54,5 +54,8 @@ captured page errors or WebGL context losses. A page that merely reaches
 `document.readyState === 'complete'` remains `runtime_not_ready`.
 
 The probe returns evidence in a shape intended for the existing Browser Run execution
-adapter. It does not publish artifacts or promote builds. Gameplay claims still require
-the existing artifact playtest and claim ledger.
+adapter. `runGodotArtifactPlaytest` now gates the existing `runArtifactPlaytest` entrypoint:
+only a ready, digest-bound Godot runtime is handed to the shared gameplay playtester and
+its existing claim ledger. A failed startup explicitly records gameplay as `not_run`;
+it is never reported as a successful playtest. This adapter does not publish artifacts
+or promote builds.
