@@ -7,7 +7,7 @@ import { readFileSync as readFileSyncSafe } from 'node:fs';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution, projectBinaryAssetInputDigest, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution, projectBinaryAssetInputDigest, projectAssetScopeForGoal, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 import { chatMessageIdempotencyKey } from '../src/runner/worker-api.mjs';
 
@@ -2402,6 +2402,14 @@ test('project build wires source, signed-artifact and Browser Run evidence into 
   assert.match(source, /assetAudit,/);
   assert.match(source, /assetAudit: output\?\.assetAudit/);
   assert.match(source, /'build\.project_asset_audit_completed'/);
+});
+
+test('project asset hydration follows the project type and current user intent', () => {
+  assert.equal(projectAssetScopeForGoal('Create a Diablo-like game', 'Make the armor more detailed'), 'game');
+  assert.equal(projectAssetScopeForGoal('Create a game', 'Build a website for the game studio'), 'product');
+  assert.equal(projectAssetScopeForGoal('Create a website', 'Add a game trailer section'), 'product');
+  assert.equal(projectAssetScopeForGoal('Create a roguelike', 'Add a new enemy'), 'game');
+  assert.equal(projectAssetScopeForGoal('Create a website', 'Make the navigation cleaner'), 'product');
 });
 
 test('R2 binary assets are integrity-checked and serialized for isolated execution', async () => {
