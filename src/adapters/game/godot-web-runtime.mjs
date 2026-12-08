@@ -51,7 +51,7 @@ export function validateGodotWebExport({
   if (godotMajor !== 4) throw new Error('GODOT_VERSION_UNSUPPORTED');
   if (renderer !== 'gl_compatibility') throw new Error('GODOT_WEB_RENDERER_UNSUPPORTED');
   if (typeof threaded !== 'boolean') throw new Error('GODOT_THREAD_MODE_INVALID');
-  if (!Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1024 * 1024 || maxTotalBytes > 1024 * 1024 * 1024) throw new Error('GODOT_EXPORT_BUDGET_INVALID');
+  if (!Number.isSafeInteger(maxTotalBytes) || maxTotalBytes < 1 || maxTotalBytes > 1024 * 1024 * 1024) throw new Error('GODOT_EXPORT_BUDGET_INVALID');
 
   const totalBytes = normalized.reduce((sum, file) => sum + file.size, 0);
   if (totalBytes > maxTotalBytes) throw new Error('GODOT_EXPORT_BUDGET_EXCEEDED');
@@ -171,7 +171,7 @@ export function buildGodotBrowserRunCode(artifactUrl, { manifest, startupTimeout
     'const packLoaded = Boolean(snapshot?.resources?.some(url => pathOf(url).endsWith("/" + ' + JSON.stringify(manifest.pack) + ')));',
     'return { type: "godot_browser_probe", status: engineReady && canvasVisible && wasmLoaded && packLoaded && !snapshot.contextLost && !(snapshot.pageErrors || []).length ? "runtime_ready" : "runtime_not_ready", artifactDigest: ' + JSON.stringify(manifest.artifactDigest) + ', inventoryDigest: ' + JSON.stringify(manifest.inventoryDigest) + ', runtimeOrigin: ' + JSON.stringify(target.origin) + ', pageLoaded: snapshot?.readyState === "complete", engineReady, canvasVisible, wasmLoaded, packLoaded, contextLost: snapshot?.contextLost === true, pageErrors: (snapshot?.pageErrors || []).slice(0, 12), consoleErrors: (snapshot?.consoleErrors || []).slice(0, 12), resourceErrors: (snapshot?.resourceErrors || []).slice(0, 12), title: snapshot?.title || "", canvasCount: snapshot?.canvases?.length || 0 };',
     '}'
-  ].join('\\n');
+  ].join('\n');
 }
 
 /** Fail-closed validation of Browser Run evidence for the exact exported artifact. */
