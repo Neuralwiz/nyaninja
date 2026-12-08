@@ -422,7 +422,7 @@ test("Preview inspection is represented as an owner-visible Mission turn and can
 test("The project WebView is directly interactive and supports common login flows without same-origin access", () => {
   assert.match(markup, /sandbox="allow-scripts allow-forms allow-modals allow-popups allow-downloads"/);
   assert.match(markup, /allow="autoplay; fullscreen; gamepad; clipboard-read; clipboard-write" allowfullscreen/);
-  assert.match(cssSource, /\.project-preview iframe[\\s\\S]*?pointer-events: auto; touch-action: auto;/);
+  assert.ok(cssSource.includes(".project-preview iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--ink-0); pointer-events: auto; touch-action: auto; }"));
   assert.match(appScript, /function setPreviewExpanded\(expanded\)/);
   assert.match(appScript, /expandProjectPreview/);
   assert.match(appScript, /setPreviewExpanded\(false\);\$\("#projectPreview"\)\.classList\.remove\("active"\)/);
@@ -430,6 +430,6 @@ test("The project WebView is directly interactive and supports common login flow
 
 test("The project stage is substantially larger and can expand over the chat without hiding the global header", () => {
   assert.equal(decl(":root", "--studio-panel-width"), "clamp(480px, 50vw, 900px)");
-  assert.match(cssSource, /\.studio\.preview-expanded \.scene \\{ z-index: 35; inset: var\\(--studio-header-height\\) 0 0; width: auto;/);
+  assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: var(--studio-header-height) 0 0; width: auto;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
 });
