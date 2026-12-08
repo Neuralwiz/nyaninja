@@ -50,6 +50,13 @@ test('compiled sequence descriptors feed NyaKit and preserve authored frame pivo
   assert.equal(drawn.at(-1), animation.states.walk[0].canvas, 'returning to a one-shot state after idle starts a fresh playback');
   kit.draw(ctx, 'hero', 0, 0, { type: 'hero', animationId: 'hero-loop', state: 'attack', t: 1000, shadow: false });
   assert.equal(drawn.at(-1), animation.states.attack[0].canvas, 'per-state FPS and looping are applied independently');
+  kit.draw(ctx, 'hero', 0, 0, { type: 'hero', animationId: 'hero-loop', state: 'attack', t: 1500, shadow: false });
+  assert.equal(drawn.at(-1), animation.states.attack[1].canvas);
+  const render = kit.contract({ snapshot: () => ({}) }).snapshot().render;
+  assert.deepEqual(render.animationFrames.hero.walk.frameIndices, [0, 1]);
+  assert.equal(render.animationFrames.hero.walk.animated, true, 'render telemetry proves two distinct walk frames were actually drawn');
+  assert.equal(render.animationFrames.hero.attack.animated, true, 'looping animation frame changes are visible in the proof contract');
+  assert.equal(render.animationFrames.hero.attack.frameCount, 2);
   await assert.rejects(() => kit.loadAnimation('bad-fps', { walk: { frames: [{ src: 'a.png' }], fps: 40 } }), /NYAKIT_ANIMATION_FPS_INVALID/);
   await assert.rejects(() => kit.loadAnimation('bad-loop', { walk: { frames: [{ src: 'a.png' }], loop: 'yes' } }), /NYAKIT_ANIMATION_LOOP_INVALID/);
   await assert.rejects(() => kit.loadSprite('bad-pivot', 'bad.png', { pivot: { x: 2, y: 0.5 } }), /NYAKIT_SPRITE_PIVOT_INVALID/);
