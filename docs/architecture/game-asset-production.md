@@ -23,19 +23,6 @@ The Operator now exposes `game_asset_generate_procedural_sprite` when the privat
 
 This factory is intentionally a stylized/pixel-art fallback and a zero-provider-cost option. It is not a substitute for painterly/high-fidelity generated art, arbitrary 3D models, automatic rigging, or a full 2D editor. The original source and the deterministic PNG encoder remain versioned in NyaNinja; the port keeps Ninja's procedural geometry/animation/QA method while reusing NyaNinja's R2 store, hashes, build hydration and evidence path.
 
-## Combat feel runtime contract
-
-NyaKit now includes a deterministic, project-authored combat state machine adapted from Ninja's `CombatCore` and the measurable feel principles in VOWROT's Godot implementation. A generated game can create it with `NyaKit.combat({ id, combo, inputBufferMs, killHitstopMs, hitQuery })` and advance it from the game's fixed/update loop.
-
-- Attack definitions explicitly own windup, active and recovery durations, hitstop, damage, knockback, movement scale, turning rules and semantic hit/miss audio events. No VOWROT combo or timing is silently imposed on another genre.
-- Input buffering is bounded and configurable. Hitstop pauses combat progression without silently consuming the queued input window.
-- Hit candidates are queried by the game during the active window and de-duplicated per target unless the authored attack explicitly permits repeat hits.
-- The runtime reports measured phase durations, confirmed hits, whiffs, current phase, movement scale and recent combat events.
-- `NyaKit.contract().snapshot()` automatically includes those runtime-owned measurements under `combat.systems`. The existing Browser Run/playtest contract can therefore inspect the exact game's combat state instead of relying on chat claims or screenshots.
-- The core is dependency-free and ships inside the versioned `nyaninja-kit.js` runtime. Each game supplies its own attack definitions and hit query.
-
-VOWROT's 200 ms input buffer, measured attack phases, distinct hit/miss audio semantics, telegraphed boss attacks and deliberate dash invulnerability are retained as reference techniques in `benchmarks/vowrot/quality-floor.json`, not universal defaults. The next VOWROT-inspired increments are a configurable dash/evade timeline with verified invulnerability windows, telegraph-to-impact evidence, and a pooled semantic audio event layer. These should be added to NyaKit's existing runtime contract rather than introduced as a second engine or a parallel proof system.
-
 ## Current raster processor contract
 
 - Inputs: project-owned PNG and JPEG game assets only.
