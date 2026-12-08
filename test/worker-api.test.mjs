@@ -2422,6 +2422,17 @@ test('R2 binary assets are integrity-checked and serialized for isolated executi
   }, bucket, projectId);
   assert.notEqual(result.inventoryDigest, rebound.inventoryDigest,
     'binding metadata and asset version are part of the build/audit cache identity');
+
+  const unused = { ...asset, assetId: 'unused-art', path: 'public/assets/unused.png',
+    sha256: 'b'.repeat(64), objectKey: 'projects/' + projectId + '/assets/' + 'b'.repeat(64), version: 1 };
+  const unusedCoordinator = { async listProjectAssets() { return [asset, unused]; } };
+  const inventoryOnly = await loadProjectBinaryAssetsForExecution(unusedCoordinator, bucket, projectId, { workspaceFiles: [] });
+  const changedUnused = await loadProjectBinaryAssetsForExecution({
+    async listProjectAssets() { return [asset, { ...unused, binding: { gameObjectId: 'unused-object' }, version: 2 }]; }
+  }, bucket, projectId, { workspaceFiles: [] });
+  assert.equal(inventoryOnly.length, 0, 'unreferenced binaries are not hydrated into the build');
+  assert.notEqual(inventoryOnly.inventoryDigest, changedUnused.inventoryDigest,
+    'unreferenced game assets still invalidate a cached asset audit');
 });
 
 test('binary asset cache identity is stable by path and content hash, and changes with either', () => {
