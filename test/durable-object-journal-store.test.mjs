@@ -15,6 +15,7 @@ function mockSqliteStorage() {
     kv: {
       get(key) { return rows.has(key) ? structuredClone(rows.get(key)) : undefined; },
       put(key, value) { rows.set(key, structuredClone(value)); },
+      delete(key) { rows.delete(key); },
       list({ prefix, limit = 1000, startAfter = null }) {
         return [...rows.entries()]
           .filter(([key]) => key.startsWith(prefix) && (startAfter === null || key > startAfter))
