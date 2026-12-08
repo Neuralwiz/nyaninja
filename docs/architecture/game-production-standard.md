@@ -10,6 +10,12 @@ The first delivery should be a complete playable vertical slice: start state, re
 
 Implementation quality includes coherent visual direction, readable silhouettes, camera framing, animation/state feedback, stable input and timing, responsive layout, and avoiding duplicate animation loops/listeners on restart. Existing source and assets must be inspected and preserved before edits.
 
+## Game-first HUD and Roblox-inspired production methods
+
+Generated games must not receive permanent keyboard/tutorial overlays, WASD cards, generic control legends, floating help panels or debug badges by default. Keep the playable world and screenshot composition unobstructed. Explain controls in chat or behind an explicitly opened pause/help surface; show only a tiny, temporary contextual hint when the player first encounters a genuinely non-obvious interaction. Add mobile touch controls only when the game needs them, anchored to safe edges and outside important play areas.
+
+Borrow Roblox Studio's production discipline without importing its UI or block aesthetic: reusable version-pinned modules, hierarchical scene organization, coherent material families, terrain/biome composition, intentional asset reuse, and performance-aware loading. These methods complement the existing hash-pinned project asset inventory and art bible.
+
 ## Social game-world specialization
 
 When the owner asks for a social game world, virtual clubhouse or creative multiplayer world, the game-production guidance now activates a dedicated specialization. This is a production instruction layered onto the existing Operator, owner-grounded requirement contract, project asset inventory, build path and evidence ledger; it is not a new game engine or social-network backend.
