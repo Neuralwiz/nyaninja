@@ -24,7 +24,10 @@ test('chat agent uses the real Linux, build, browser and web capabilities when t
     'project_build automatically resolves declared npm dependencies',
     'use browser_snapshot and browser_act for actual website navigation',
     'use search_web for current external facts',
-    'Use workspace_list_files and workspace_read_file before modifying an existing project'
+    'Use workspace_list_files and workspace_read_file before modifying an existing project',
+    'Select tools from their declared capabilities and the evidence-backed needs of this project',
+    'a tool being available is not a reason to use it',
+    'Choose build/test commands from the project\'s actual declarations and conventions'
   ]) {
     assert.ok(workerSource.includes(phrase), 'missing operating guidance: ' + phrase);
   }
