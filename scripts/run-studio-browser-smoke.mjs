@@ -160,7 +160,7 @@ try {
   await page.screenshot({ path: resolve(OUTPUT, 'desktop-studio-open.png') });
   await page.locator('#studioClose').click();
   await page.setViewportSize({ width: 390, height: 844 });
-  report.interactions.dockedChatsMenu = 'passed';
+  report.interactions.overlayChatsMenu = 'passed';
 
   await page.reload({ waitUntil: 'load' });
   await page.locator('#studioToggle').click();
