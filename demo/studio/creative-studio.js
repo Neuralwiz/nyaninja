@@ -22,6 +22,11 @@
   function current(){return state.layers.find(x=>x.id===state.selected)||null;}
   function render(){
     if(!stage)return;
+    renderStage();
+    renderLayers();renderInspector();
+  }
+  function renderStage(){
+    if(!stage)return;
     stage.replaceChildren();
     svgEl("rect",{x:0,y:0,width:960,height:600,fill:"#0b0e14"},stage);
     svgEl("circle",{cx:480,cy:300,r:220,fill:"none",stroke:"#ffffff", "stroke-opacity":".05","stroke-width":"1"},stage);
@@ -35,7 +40,7 @@
       if(layer.id===state.selected){const ring=svgEl("circle",{cx:0,cy:0,r:layer.type==="text"?55:78,fill:"none",stroke:"#f0b27d","stroke-width":"1.5","stroke-dasharray":"4 5"},g);}
       g.addEventListener("click",event=>{event.stopPropagation();state.selected=layer.id;renderInspector();render();});
     }
-    renderLayers();renderInspector();if(timeline)timeline.value=String(state.tick);
+    if(timeline)timeline.value=String(state.tick);
   }
   function transformFor(layer,tick){
     const t=tick/1000, amp=layer.animation==="pulse"?1+Math.sin(t* Math.PI*2/(state.duration/1000))*.12:1;
@@ -91,6 +96,6 @@
     render();updatePlay();requestAnimationFrame(frame);
   }
   function updatePlay(){const b=root?.querySelector(".creative-play");if(b)b.textContent=state.playing?"Pausa":"Spela";}
-  function frame(now){raf=requestAnimationFrame(frame);if(!root||root.hidden)return;if(!last)last=now;const delta=Math.min(80,now-last);last=now;if(state.playing){state.tick+=delta;if(state.tick>=state.duration)state.tick=state.loop?state.tick%state.duration:state.duration;timeline.value=String(state.tick);root.querySelector(".creative-time").textContent=(state.tick/1000).toFixed(1)+" s";render();}}
+  function frame(now){raf=requestAnimationFrame(frame);if(!root||root.hidden)return;if(!last)last=now;const delta=Math.min(80,now-last);last=now;if(state.playing){state.tick+=delta;if(state.tick>=state.duration)state.tick=state.loop?state.tick%state.duration:state.duration;timeline.value=String(state.tick);root.querySelector(".creative-time").textContent=(state.tick/1000).toFixed(1)+" s";renderStage();}}
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",build,{once:true});else build();
 })();
