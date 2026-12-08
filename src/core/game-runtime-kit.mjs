@@ -666,9 +666,158 @@ export function installNyaKit(root) {
     return el;
   }
 
+
+  // ---------- deterministic, project-authored combat feel ----------
+  // Adapted from Ninja CombatCore and VOWROT's measured windup/active/recovery,
+  // input-buffer and hitstop principles. Values always come from this game's contract.
+  function createCombatCore(options = {}) {
+    const rawCombo = Array.isArray(options.combo) ? options.combo : [];
+    if (!rawCombo.length || rawCombo.length > 12) throw new Error('NYAKIT_COMBAT_COMBO_REQUIRED');
+    const bounded = (value, fallback, min, max, code) => {
+      const n = value === undefined ? fallback : Number(value);
+      if (!Number.isFinite(n) || n < min || n > max) throw new Error(code);
+      return n;
+    };
+    const combo = rawCombo.map((row, index) => {
+      if (!row || typeof row !== 'object') throw new Error('NYAKIT_COMBAT_ATTACK_INVALID');
+      const id = String(row.id || 'attack_' + (index + 1));
+      if (!/^[a-zA-Z0-9_-]{1,48}$/.test(id)) throw new Error('NYAKIT_COMBAT_ATTACK_ID_INVALID');
+      return Object.freeze({
+        id,
+        windupMs: bounded(row.windupMs, 120, 0, 3000, 'NYAKIT_COMBAT_TIMING_INVALID'),
+        activeMs: bounded(row.activeMs, 90, 1, 1500, 'NYAKIT_COMBAT_TIMING_INVALID'),
+        recoveryMs: bounded(row.recoveryMs, 180, 0, 4000, 'NYAKIT_COMBAT_TIMING_INVALID'),
+        hitstopMs: bounded(row.hitstopMs, 35, 0, 500, 'NYAKIT_COMBAT_HITSTOP_INVALID'),
+        damage: bounded(row.damage, 10, 0, 100000, 'NYAKIT_COMBAT_DAMAGE_INVALID'),
+        knockback: bounded(row.knockback, 0, 0, 100000, 'NYAKIT_COMBAT_KNOCKBACK_INVALID'),
+        stepImpulse: bounded(row.stepImpulse, 0, -100000, 100000, 'NYAKIT_COMBAT_IMPULSE_INVALID'),
+        moveScaleWindup: bounded(row.moveScaleWindup, 0.15, 0, 1, 'NYAKIT_COMBAT_MOVE_SCALE_INVALID'),
+        moveScaleActive: bounded(row.moveScaleActive, 0, 0, 1, 'NYAKIT_COMBAT_MOVE_SCALE_INVALID'),
+        moveScaleRecovery: bounded(row.moveScaleRecovery, 0.35, 0, 1, 'NYAKIT_COMBAT_MOVE_SCALE_INVALID'),
+        canTurnDuringActive: row.canTurnDuringActive === true,
+        allowMultiHitSameTarget: row.allowMultiHitSameTarget === true,
+        hitClass: String(row.hitClass || 'standard').slice(0, 32),
+        sfxOnSwing: String(row.sfxOnSwing || 'whiff').slice(0, 32),
+        sfxOnHit: String(row.sfxOnHit || 'hit').slice(0, 32)
+      });
+    });
+    if (new Set(combo.map(row => row.id)).size !== combo.length) throw new Error('NYAKIT_COMBAT_ATTACK_DUPLICATE');
+    const hitQuery = typeof options.hitQuery === 'function' ? options.hitQuery : () => [];
+    const hitstop = { remainingMs: 0, freeze(ms) {
+      if (Number.isFinite(ms) && ms > 0) this.remainingMs = Math.max(this.remainingMs, ms);
+    }, tick(ms) {
+      this.remainingMs = Math.max(0, this.remainingMs - Math.max(0, Number.isFinite(ms) ? ms : 0));
+      return { frozen: this.remainingMs > 0, remainingMs: this.remainingMs };
+    }, reset() { this.remainingMs = 0; } };
+    let inputBufferMs = bounded(options.inputBufferMs, 180, 0, 500, 'NYAKIT_COMBAT_BUFFER_INVALID');
+    let windupScale = 1, knockbackScale = 1, hitstopScale = 1;
+    let phase = 'idle', comboIndex = 0, phaseElapsedMs = 0, bufferRemainingMs = 0;
+    let previousAttackHeld = false, currentWindupMs = 0, currentActiveMs = 0, currentRecoveryMs = 0;
+    let confirmedHits = 0, whiffs = 0, lastHitTargetId = null, lastMeasuredFrames = null;
+    const hitTargetsThisAttack = new Set();
+    function startAttack(index, carryMs, events) {
+      comboIndex = index % combo.length; phase = 'windup'; phaseElapsedMs = Math.max(0, carryMs);
+      currentWindupMs = 0; currentActiveMs = 0; currentRecoveryMs = 0; bufferRemainingMs = 0;
+      hitTargetsThisAttack.clear();
+      const attack = combo[comboIndex];
+      events.push({ type: 'ATTACK_STARTED', attackId: attack.id, comboIndex,
+        threat: attack.windupMs * windupScale <= 350 ? 'telegraph' : attack.windupMs * windupScale <= 650 ? 'heavy' : 'critical' });
+    }
+    function step(deltaSeconds, attackPressed) {
+      if (typeof attackPressed !== 'boolean') throw new Error('NYAKIT_COMBAT_INPUT_INVALID');
+      const dtMs = Math.max(0, Math.min(100, (Number.isFinite(deltaSeconds) ? deltaSeconds : 0) * 1000));
+      const events = [];
+      const justPressed = attackPressed && !previousAttackHeld;
+      previousAttackHeld = attackPressed;
+      if (justPressed) bufferRemainingMs = inputBufferMs;
+      else if (bufferRemainingMs > 0) bufferRemainingMs = Math.max(0, bufferRemainingMs - dtMs);
+      const frozen = hitstop.tick(dtMs);
+      if (frozen.frozen) return { frozen: true, events };
+      if (phase === 'idle') {
+        if (bufferRemainingMs > 0) startAttack(0, 0, events);
+        return { frozen: false, events };
+      }
+      let remaining = dtMs;
+      while (remaining > 0 && phase !== 'idle') {
+        const attack = combo[comboIndex];
+        if (phase === 'windup') {
+          const needed = attack.windupMs * windupScale - phaseElapsedMs;
+          if (remaining < needed) { phaseElapsedMs += remaining; currentWindupMs += remaining; remaining = 0; }
+          else {
+            currentWindupMs += Math.max(0, needed); remaining -= Math.max(0, needed);
+            phase = 'active'; phaseElapsedMs = 0;
+            events.push({ type: 'ATTACK_ACTIVE', attackId: attack.id, comboIndex, stepImpulse: attack.stepImpulse });
+          }
+        } else if (phase === 'active') {
+          const candidates = hitQuery(attack, comboIndex);
+          if (!Array.isArray(candidates) || candidates.length > 64) throw new Error('NYAKIT_COMBAT_HIT_QUERY_INVALID');
+          for (const candidate of candidates) {
+            if (!candidate || typeof candidate.targetId !== 'string' || !candidate.targetId || candidate.targetId.length > 96) continue;
+            if (!attack.allowMultiHitSameTarget && hitTargetsThisAttack.has(candidate.targetId)) continue;
+            hitTargetsThisAttack.add(candidate.targetId); confirmedHits++; lastHitTargetId = candidate.targetId;
+            const damageScale = Number.isFinite(candidate.damageScale) ? clamp(candidate.damageScale, 0, 10) : 1;
+            const killed = candidate.killed === true;
+            const freezeMs = Math.round(Math.max(attack.hitstopMs, killed ? 160 : 0) * hitstopScale);
+            if (freezeMs > 0) hitstop.freeze(freezeMs);
+            events.push({ type: 'HIT_CONFIRMED', attackId: attack.id, comboIndex, targetId: candidate.targetId,
+              damage: Math.round(attack.damage * damageScale), knockback: Math.round(attack.knockback * knockbackScale),
+              direction: Array.isArray(candidate.direction) ? candidate.direction.slice(0, 3) : null,
+              hitstopMs: freezeMs, hitClass: attack.hitClass, killed, sfx: killed ? 'death' : attack.sfxOnHit });
+          }
+          const needed = attack.activeMs - phaseElapsedMs;
+          if (remaining < needed) { phaseElapsedMs += remaining; currentActiveMs += remaining; remaining = 0; }
+          else {
+            currentActiveMs += Math.max(0, needed); remaining -= Math.max(0, needed);
+            if (!hitTargetsThisAttack.size) { whiffs++; events.push({ type: 'ATTACK_WHIFFED', attackId: attack.id, comboIndex, sfx: attack.sfxOnSwing }); }
+            phase = 'recovery'; phaseElapsedMs = 0;
+          }
+        } else if (phase === 'recovery') {
+          const needed = attack.recoveryMs * windupScale - phaseElapsedMs;
+          if (remaining < needed) { phaseElapsedMs += remaining; currentRecoveryMs += remaining; remaining = 0; }
+          else {
+            currentRecoveryMs += Math.max(0, needed); remaining -= Math.max(0, needed);
+            const measured = { attackId: attack.id, windupMs: Math.round(currentWindupMs * 100) / 100,
+              activeMs: Math.round(currentActiveMs * 100) / 100, recoveryMs: Math.round(currentRecoveryMs * 100) / 100 };
+            lastMeasuredFrames = measured;
+            events.push({ type: 'ATTACK_FINISHED', attackId: attack.id, comboIndex, measured });
+            if (bufferRemainingMs > 0 && comboIndex + 1 < combo.length) startAttack(comboIndex + 1, remaining, events);
+            else { phase = 'idle'; comboIndex = 0; phaseElapsedMs = 0; remaining = 0; }
+          }
+        }
+      }
+      return { frozen: hitstop.remainingMs > 0, events };
+    }
+    function snapshot() {
+      const attack = phase === 'idle' ? null : combo[comboIndex];
+      return Object.freeze({ phase, attackId: attack ? attack.id : null, comboIndex, phaseElapsedMs,
+        hitstopRemainingMs: hitstop.remainingMs,
+        moveScale: !attack ? 1 : phase === 'windup' ? attack.moveScaleWindup : phase === 'active' ? attack.moveScaleActive : attack.moveScaleRecovery,
+        canTurn: phase !== 'active' || attack.canTurnDuringActive,
+        confirmedHits, whiffs, lastHitTargetId, lastMeasuredFrames,
+        bufferedInputMs: Math.round(bufferRemainingMs * 100) / 100 });
+    }
+    return Object.freeze({
+      step, snapshot,
+      applyFeel(feel = {}) {
+        if (Number.isFinite(feel.inputBuffer)) inputBufferMs = clamp(feel.inputBuffer, 0, 500);
+        if (Number.isFinite(feel.windupScale) && feel.windupScale > 0) windupScale = clamp(feel.windupScale, 0.25, 3);
+        if (Number.isFinite(feel.knockbackScale) && feel.knockbackScale > 0) knockbackScale = clamp(feel.knockbackScale, 0.1, 4);
+        if (Number.isFinite(feel.hitstop) && feel.hitstop >= 0) hitstopScale = feel.hitstop / 35;
+        return snapshot();
+      },
+      reset() {
+        phase = 'idle'; comboIndex = 0; phaseElapsedMs = 0; bufferRemainingMs = 0; previousAttackHeld = false;
+        currentWindupMs = 0; currentActiveMs = 0; currentRecoveryMs = 0;
+        confirmedHits = 0; whiffs = 0; lastHitTargetId = null; lastMeasuredFrames = null;
+        hitTargetsThisAttack.clear(); hitstop.reset();
+        return snapshot();
+      }
+    });
+  }
+
   const NyaKit = {
     version: '1.0.0', rng, loadSprite, loadAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
-    particles, lighting, fog, juice, sfx, unlockAudio, contract, harness, toClient, contactSheet, measureReadability, readability: readabilityReport,
+    particles, lighting, fog, juice, sfx, unlockAudio, combat: createCombatCore, contract, harness, toClient, contactSheet, measureReadability, readability: readabilityReport,
     qa: () => ({ sprites: qaRows.slice(), issues: qaRows.flatMap(q => q.issues.map(issue => q.id + ':' + issue)) }),
     _telemetry: telemetry, _removeBackground: removeBackground, _alphaBounds: alphaBounds
   };
@@ -676,7 +825,7 @@ export function installNyaKit(root) {
   return NyaKit;
 }
 
-export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.0.6';
+export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.0.7';
 export const GAME_RUNTIME_KIT_PATH = 'nyaninja-kit.js';
 export function gameRuntimeKitSource() {
   return '/* NyaKit ' + GAME_RUNTIME_KIT_VERSION + ' — installed by NyaNinja. Do not edit; reinstall with game_install_runtime_kit. */\n' +
