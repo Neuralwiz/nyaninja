@@ -36,8 +36,12 @@ The projection returns task IDs, verified task IDs, missing-evidence task IDs, p
 
 ## Runtime boundary
 
-projectRequirementCoverage is a deterministic, read-only projection. It owns no persistence. The caller supplies the current committed requirement contract, compiled Mission plan, durable task states and the existing RunJournal. The next integration step is to expose this projection from the existing Mission status/Studio read path so the UI can render the same truth without a second progress store.
+projectRequirementCoverage is a deterministic, read-only proof projection. It owns no persistence. The existing Mission reducer now retains the validated game requirement contract from the ordinary Operator activity stream. It validates source and contract digests, bounds every objective, and rejects Mission plan commits that map tasks to unknown or unregistered requirement IDs.
+
+The authenticated GET /v1/projects/:projectId/missions/:missionId/tasks response exposes the committed contract, each task's requirementIds, and a per-requirement execution projection. The execution projection deliberately reports awaiting_evidence and proofStatus=not_evaluated when all mapped tasks have passed their task verifier; it does not mislabel task completion as requirement proof. Unmapped requirements, partial work and blocked tasks include explicit reasons.
+
+The independent proof projector still consumes the existing RunJournal/Evidence Ledger. It does not own storage. This keeps Mission state and event history authoritative while making proof evaluation an explicit, separate read operation.
 
 ## Current implementation boundary
 
-The compiler and projector are implemented with unit coverage. This does not yet claim that every chat request automatically compiles a generic requirement contract, that every Mission task is already annotated with requirement IDs, that the Studio displays the projection, or that a live multi-step project mission has passed end-to-end.
+The requirement contract is currently registered by the game workflow. The Mission reducer, plan compiler and task-status API now preserve and expose that game contract and its task mappings. The general non-game requirement compiler, automatic mapping of every chat request into Mission DAG tasks, full Evidence Ledger-to-Mission API wiring, Studio rendering, and a live multi-step project mission have not yet been proven end-to-end.
