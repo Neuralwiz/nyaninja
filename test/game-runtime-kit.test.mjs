@@ -29,13 +29,20 @@ function spriteRoot() {
 
 test('compiled sequence descriptors feed NyaKit and preserve authored frame pivots through trimming', async () => {
   const kit = installNyaKit(spriteRoot());
-  const sequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'walk', fps: 12, pivot: { x: 0.5, y: 0.75 }, frames: [{ src: 'walk-0.png' }, { src: 'walk-1.png' }] };
+  const sequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'walk', fps: 12, loop: false, pivot: { x: 0.5, y: 0.75 }, frames: [{ src: 'walk-0.png' }, { src: 'walk-1.png' }] };
   const animation = await kit.loadAnimation('hero', { walk: sequence }, { height: 14 });
   assert.equal(animation.fpsByState.walk, 12);
+  assert.equal(animation.loopByState.walk, false);
   assert.equal(animation.states.walk.length, 2);
   assert.equal(animation.states.walk[0].anchorX, 7);
   assert.equal(animation.states.walk[0].anchorY, 13);
   assert.equal(animation.states.walk[1].anchorY, 13);
+  const drawn = [];
+  const ctx = { globalAlpha: 1, save() {}, restore() {}, translate() {}, scale() {}, drawImage(image) { drawn.push(image); } };
+  kit.draw(ctx, 'hero', 0, 0, { type: 'hero', state: 'walk', t: 1000, shadow: false });
+  assert.equal(drawn.at(-1), animation.states.walk[1].canvas, 'non-looping sequence holds its final frame');
+  await assert.rejects(() => kit.loadAnimation('bad-fps', { walk: { frames: [{ src: 'a.png' }], fps: 40 } }), /NYAKIT_ANIMATION_FPS_INVALID/);
+  await assert.rejects(() => kit.loadAnimation('bad-loop', { walk: { frames: [{ src: 'a.png' }], loop: 'yes' } }), /NYAKIT_ANIMATION_LOOP_INVALID/);
   await assert.rejects(() => kit.loadSprite('bad-pivot', 'bad.png', { pivot: { x: 2, y: 0.5 } }), /NYAKIT_SPRITE_PIVOT_INVALID/);
 });
 
