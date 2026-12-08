@@ -1795,7 +1795,7 @@ function startSavedGame(game){
  if(!game||game.launchable!==true)return;
  const revision=Number.isSafeInteger(game.revision)&&game.revision>0?game.revision:1;
  if(game.projectId&&game.projectId!==projectId){switchProject(game.projectId,{autoplay:revision,autoplayUrl:game.saved?game.artifactUrl:null});return;}
- setGameLibraryOpen(false);if(!railDocked())setStudioMenu(false,{focus:false});
+ setGameLibraryOpen(false);setStudioMenu(false,{focus:false});
  $("#projectPreview").classList.add("active");
  showProjectPreview(revision,game.saved?game.artifactUrl:null);
  toast("Startar "+String(game.title||"spelet").slice(0,48));
@@ -1806,9 +1806,7 @@ function startSavedGame(game){
  * erases it on the server for real (DELETE /missions/:id). Wide screens keep the menu docked beside
  * the stage; phones and tablets open it as a drawer. */
 const RAIL_PREF_KEY="nyaninja.rail.v1";
-const railDockQuery=window.matchMedia("(min-width: 1200px)");
 const otherProjectChats=new Map();
-function railDocked(){return railDockQuery.matches;}
 function relativeWhen(iso){
  const time=Date.parse(iso||"");if(!Number.isFinite(time))return "";
  const date=new Date(time),now=new Date(),yesterday=new Date(now);yesterday.setDate(now.getDate()-1);
@@ -1975,7 +1973,7 @@ function openOtherProjectChat(id,missionId){
  switchProject(id);
 }
 function afterMenuChoice(){
- if(!railDocked())setStudioMenu(false,{focus:false});
+ setStudioMenu(false,{focus:false});
  showChatSurface();
 }
 async function openSavedMission(missionId){
@@ -2062,7 +2060,7 @@ function setMemoryOpen(open){
  panel.hidden=!open;toggle.setAttribute("aria-expanded",open?"true":"false");
  if(open){setGameLibraryOpen(false);showChatSurface();loadMemory();}
 }
-$("#memoryToggle").addEventListener("click",()=>{setMemoryOpen($("#memoryPanel").hidden);if(!railDocked())setStudioMenu(false,{focus:false});if(!$("#memoryPanel").hidden)$("#memoryText").focus();});
+$("#memoryToggle").addEventListener("click",()=>{setMemoryOpen($("#memoryPanel").hidden);setStudioMenu(false,{focus:false});if(!$("#memoryPanel").hidden)$("#memoryText").focus();});
 $("#memoryClose").addEventListener("click",()=>{setMemoryOpen(false);$("#commandInput").focus();});
 $("#memoryForm").addEventListener("submit",async event=>{
  event.preventDefault();
@@ -2362,7 +2360,6 @@ function setStudioMenu(open,{remember=true,focus=true}={}){
 }
 function railPreferredOpen(){try{return localStorage.getItem(RAIL_PREF_KEY)==="open";}catch{return false;}}
 setStudioMenu(railPreferredOpen(),{remember:false,focus:false});
-railDockQuery.addEventListener?.("change",()=>{if(!$("#studioRail").hidden)setStudioMenu(false,{remember:false,focus:false});});
 $("#studioMenuToggle").addEventListener("click",()=>setStudioMenu($("#studioRail").hidden));
 $("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
 $("#studioRail").addEventListener("click",e=>{
@@ -2381,7 +2378,7 @@ document.addEventListener("keydown",e=>{
  if($("#projectPreview").classList.contains("active")){closeProjectPreview();$("#studioToggle").focus();return;}
  if(!$("#gameLibrary").hidden){setGameLibraryOpen(false);$("#studioMenuToggle").focus();return;}
  if(!$("#memoryPanel").hidden){setMemoryOpen(false);$("#commandInput").focus();return;}
- if(!$("#studioRail").hidden&&!railDocked()){setStudioMenu(false);return;}
+ if(!$("#studioRail").hidden){setStudioMenu(false);return;}
  if(studioOpen()){setStudioOpen(false);$("#studioToggle").focus();return;}
 });
 
