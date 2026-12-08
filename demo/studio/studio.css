@@ -2004,3 +2004,51 @@ a.rail-action { text-decoration: none; }
   .browser-handoff .handoff-actions { display: grid; grid-template-columns: 1fr 1fr; }
   .browser-handoff .handoff-actions .handoff-cancel { grid-column: 1 / -1; justify-self: start; min-height: 32px; }
 }
+
+/* Immersive play: when the owner expands a running game, the Studio chrome
+   gets out of the way. The two essential controls remain attached to the game. */
+.studio.preview-expanded .scene {
+  inset: 0;
+  width: auto;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: #05070b;
+}
+.studio.preview-expanded .studio-header {
+  transform: translateY(calc(-1 * var(--studio-header-height)));
+  opacity: 0;
+  pointer-events: none;
+  transition: transform .22s var(--ease), opacity .18s var(--ease);
+}
+.studio.preview-expanded .studio-panel-head { display: none; }
+.studio.preview-expanded .preview-exit,
+.studio.preview-expanded .preview-expand {
+  top: max(12px, calc(var(--safe-top) + 10px));
+  height: 38px;
+  background: rgba(8, 11, 17, .72);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .13);
+  backdrop-filter: blur(18px) saturate(145%);
+}
+.studio.preview-expanded .preview-state {
+  top: max(14px, calc(var(--safe-top) + 13px));
+}
+.studio.preview-expanded .preview-exit:hover,
+.studio.preview-expanded .preview-expand:hover {
+  background: rgba(18, 23, 33, .92);
+  box-shadow: 0 0 0 1px var(--accent-line);
+}
+@media (max-width: 700px) {
+  .studio.preview-expanded .preview-exit,
+  .studio.preview-expanded .preview-expand {
+    top: max(8px, calc(var(--safe-top) + 8px));
+    height: 40px;
+  }
+  .studio.preview-expanded .preview-state {
+    top: max(12px, calc(var(--safe-top) + 12px));
+    max-width: calc(100% - 164px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .studio.preview-expanded .studio-header { transition: none; }
+}
