@@ -252,3 +252,15 @@ test('asset audit verifies product-scoped visuals without inventing game-object 
   assert.equal(result.items[0].binding, 'not_applicable');
   assert.equal(result.items[0].status, 'verified');
 });
+
+test('unused project assets do not enter the current build gate', () => {
+  const result = auditProjectAssetUsage({
+    assets: [assets[0], { ...assets[0], assetId: 'old-enemy', path: 'public/assets/old-enemy.png', binding: { gameObjectId: 'legacy-enemy' } }],
+    workspaceFiles, artifactFiles,
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/hero-main.png'], failedImages: [], resourceErrors: [] }
+  });
+  assert.equal(result.status, 'verified');
+  assert.equal(result.verified, 1);
+  assert.equal(result.unused, 1);
+  assert.equal(result.items[1].status, 'unused');
+});
