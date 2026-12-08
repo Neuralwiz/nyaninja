@@ -8,6 +8,8 @@ test('inspection identifies framework, entry points, scripts, assets and gamepla
  assert.equal(r.project.name,'ashen-vale');assert.equal(r.project.engines[0].id,'phaser');assert.equal(r.project.engines[0].confidence,'high');
  assert.deepEqual(r.entrypoints,['/src/main.js','index.html:canvas']);assert.deepEqual(r.gameplaySignals.filter(x=>x.status==='source_signal_found').map(x=>x.id).sort(),['combat','jump_or_traversal','movement']);
  assert.equal(r.inventory.assetCount,2);assert.ok(f.reads.includes('src/player.js'));assert.ok(r.cautions.some(x=>x.includes('not proof')));
+ assert.ok(r.sourceEvidence.some(row=>row.id==='combat'&&row.evidence.some(item=>item.path==='src/player.js'&&item.line===3)));
+ assert.deepEqual(r.availableProjectCommands,[{name:'dev',command:'vite'},{name:'build',command:'vite build'},{name:'test',command:'vitest run'}]);
 });
 test('inspection bounds reads, skips generated/vendor folders and handles malformed manifests',async()=>{
  const files={'package.json':'{bad json','node_modules/phaser/index.js':'must not read','dist/game.js':'must not read','src/game.js':'requestAnimationFrame(loop);'};
@@ -32,4 +34,13 @@ test('inspection treats valid JSON with a non-object manifest shape as invalid i
  assert.equal(result.project.manifestStatus, 'invalid_shape');
  assert.equal(result.project.name, null);
  assert.equal(result.project.engines[0].id, 'custom-canvas');
+});
+
+test('inspection exposes only source-grounded subsystem evidence and declared project commands',async()=>{
+ const files={'package.json':JSON.stringify({scripts:{check:'npm run lint && npm test'}}),'src/game.js':'function steer() {}\nfunction collide() {}\nfunction playSound() {}'};
+ const f=fixture(files),r=await inspectGameProject({files:Object.keys(files).map(path=>({path})),readFile:f.readFile});
+ assert.ok(r.sourceEvidence.some(row=>row.id==='movement'&&row.evidence[0].path==='src/game.js'));
+ assert.ok(r.sourceEvidence.some(row=>row.id==='collision_or_physics'&&row.evidence[0].line===2));
+ assert.deepEqual(r.availableProjectCommands,[{name:'check',command:'npm run lint && npm test'}]);
+ assert.ok(r.cautions.some(note=>note.includes('navigation aids')));
 });
