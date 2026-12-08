@@ -2,7 +2,7 @@ import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { createDurableObjectJournalStore } from '../src/core/durable-object-journal-store.mjs';
-import { canonicalJson } from '../src/core/journal.mjs';
+import { canonicalJson, RunJournal } from '../src/core/journal.mjs';
 import { createDurableObjectAgentIdempotencyStore } from '../src/core/durable-object-agent-idempotency-store.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { runPolicy } from '../src/core/agent-loop.mjs';
@@ -15,9 +15,11 @@ function mockSqliteStorage() {
     kv: {
       get(key) { return rows.has(key) ? structuredClone(rows.get(key)) : undefined; },
       put(key, value) { rows.set(key, structuredClone(value)); },
-      list({ prefix }) {
+      list({ prefix, limit = 1000, startAfter = null }) {
         return [...rows.entries()]
-          .filter(([key]) => key.startsWith(prefix))
+          .filter(([key]) => key.startsWith(prefix) && (startAfter === null || key > startAfter))
+          .sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0)
+          .slice(0, limit)
           .map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
       }
     }
@@ -84,6 +86,22 @@ test('project runtime hydrates and appends the same RunJournal through Durable O
     localStore.append('run:durable-runtime-test:000001', { forged: true }),
     /JOURNAL_APPEND_ONLY/
   );
+});
+
+test('RunJournal hydration paginates Durable Object journal history beyond the KV list page size', async () => {
+  const storage = mockSqliteStorage();
+  const store = createDurableObjectJournalStore({ storage, prefix: 'project:long-run:journal:' });
+  const first = new RunJournal({ runId: 'long-run', store });
+  for (let index = 0; index < 1105; index += 1) {
+    await first.append({ kind: 'test', name: 'entry-' + index, status: 'recorded', input: { index } });
+  }
+  assert.equal(first.entries.length, 1105);
+  assert.equal(await first.verify(), true);
+  const restarted = new RunJournal({ runId: 'long-run', store });
+  await restarted.hydrate();
+  assert.equal(restarted.entries.length, 1105);
+  assert.equal(await restarted.verify(), true);
+  assert.equal(restarted.entries[1104].input.index, 1104);
 });
 
 test('Durable Object journal prefixes isolate projects', async () => {
