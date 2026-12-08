@@ -79,6 +79,20 @@ export async function runMissionTaskGraph({
     await emit({ type: 'mission.tasks_ready', taskIds: ready });
     const outcomes = await Promise.all(ready.map(async taskId => {
       const task = compiledPlan.tasks.find(item => item.id === taskId);
+      const dependencyResults = {};
+      for (const dependencyId of task.dependsOn) {
+        const dependency = states[dependencyId];
+        if (dependency?.status !== 'completed' || dependency.verification?.status !== 'passed' ||
+            !isRecord(dependency.result) || typeof dependency.resultDigest !== 'string' ||
+            digest(canonicalJson(dependency.result)) !== dependency.resultDigest) {
+          await emit({ type: 'mission.task_blocked', taskId, reason: 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID' });
+          return { taskId, claimed: false, status: 'blocked', reason: 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID' };
+        }
+        dependencyResults[dependencyId] = {
+          result: boundedRecord(dependency.result, 'MISSION_DEPENDENCY_RESULT_INVALID'),
+          resultDigest: dependency.resultDigest
+        };
+      }
       const claimId = randomUUID();
       let authorization;
       try { authorization = await authorizeTask({ task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest }); }
@@ -114,6 +128,7 @@ export async function runMissionTaskGraph({
           planDigest: compiledPlan.planDigest,
           taskId,
           claimId,
+          dependencyResults,
           idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
           signal: controller.signal
         }));
