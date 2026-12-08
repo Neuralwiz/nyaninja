@@ -42,7 +42,7 @@
     <span class="studio-brand-divider" aria-hidden="true"></span>
     <span class="studio-brand-context" id="projectTitle" title="Aktuellt projekt">Nytt projekt</span>
   </div>
-  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span>Studio</span></button>
+  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span>Arbetsyta</span></button>
   <div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite" data-tone="success"><i aria-hidden="true"></i><span>Redo</span></div>
 </header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
@@ -112,13 +112,13 @@
             <path class="emblem-eye" d="M84 52Q74 46 65 53L70 58Q77 55 84 59Z"/>
           </svg>
         </div>
-        <h1 class="home-prompt-title">Vad vill du skapa?</h1>
-        <p class="home-sub">Beskriv ett spel eller en sajt. NyaNinja bygger det, spelar det själv och visar vad som faktiskt fungerar.</p>
+        <h1 class="home-prompt-title">Vad vill du få gjort?</h1>
+        <p class="home-sub">Beskriv målet. NyaNinja undersöker, planerar och genomför arbetet – och visar vad som faktiskt blev klart.</p>
         <div class="starters" aria-label="Förslag att börja med">
-          <button type="button" class="starter" data-prompt="Bygg ett originellt slotspel i premiumklass: eget tema och art bible, 6×5 rutnät med tumble, free spins med multiplikatorer, feature buy, 96,5 % RTP, stora vinster med animationer och ljud, och testa det på dator och mobil.">Slotspel i premiumklass</button>
-          <button type="button" class="starter" data-prompt="Bygg en plattformare med rörelse, hopp, fiender och en tydlig bana, med egen grafik och ljud.">Plattformsspel</button>
-          <button type="button" class="starter" data-prompt="Researcha vad som har hänt inom AI den senaste veckan. Läs källorna och sammanfatta det viktigaste.">Researcha ett ämne</button>
-          <button type="button" class="starter" data-prompt="Bygg en snygg och modern landningssida för ett litet kafé, med meny och öppettider.">Bygg en webbsida</button>
+          <button type="button" class="starter" data-prompt="Bygg en komplett webbapp med genomarbetad design, fungerande flöden och verifiera den i webbläsaren.">Bygg en webbapp</button>
+          <button type="button" class="starter" data-prompt="Undersök det här projektet, hitta de viktigaste problemen och reparera dem med tester och verifiering.">Förbättra ett projekt</button>
+          <button type="button" class="starter" data-prompt="Undersök ett ämne noggrant, jämför tillförlitliga källor och sammanfatta slutsatserna med belägg.">Researcha och analysera</button>
+          <button type="button" class="starter" data-prompt="Skapa ett originellt spel med en tydlig spelmekanik, egen visuell stil och ett fungerande spelbart första område. Testa det.">Skapa ett spel</button>
         </div>
         <section class="recent-games" id="recentGames" hidden aria-label="Dina senaste spel">
           <div class="recent-games-head"><span>Senaste spelen</span><button type="button" class="recent-games-all" id="recentGamesAll">Visa alla</button></div>
@@ -132,7 +132,7 @@
 
     <div class="chat-attachment" id="chatAttachment"><img id="attachmentPreview" alt="Förhandsvisning av skärmbild"><span id="attachmentName">Skärmbild redo</span><button type="button" id="removeAttachment" aria-label="Ta bort skärmbild">×</button></div>
     <button type="button" class="jump-latest" id="jumpToLatest" hidden>Till senaste ↓</button>
-    <form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga eller be om något…"></textarea><button class="send" type="submit">Skicka<svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M8 12.5v-9M4 7.5l4-4 4 4"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button></form>
+    <form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Säg vad du vill göra, bygga eller undersöka…"></textarea><button class="send" type="submit">Skicka<svg viewBox="0 0 16 16" aria-hidden="true"><path class="send-arrow" d="M8 12.5v-9M4 7.5l4-4 4 4"/><rect class="send-stop" x="4.5" y="4.5" width="7" height="7" rx="1.5"/></svg></button></form>
   </div>
 </div>
 
