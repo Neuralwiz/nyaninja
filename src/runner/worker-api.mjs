@@ -60,7 +60,8 @@ import { readWebPage, readerModelText } from '../adapters/web/web-reader.mjs';
 import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary, sourceViolations, withoutUnbacked } from '../core/source-check.mjs';
 import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
-import { canonicalJson } from '../core/journal.mjs';
+import { canonicalJson, RunJournal } from '../core/journal.mjs';
+import { projectRequirementCoverage } from '../core/requirement-coverage.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 
@@ -6420,6 +6421,66 @@ export async function handleRepairControlRequest(request, env) {
           taskIds: mappedTasks.map(task => task.id), reasons
         };
       });
+      let requirementProof = {
+        status: mission.requirementContract ? 'unavailable' : 'not_applicable',
+        reason: mission.requirementContract ? 'REQUIREMENT_PROOF_NOT_EVALUATED' : 'REQUIREMENT_CONTRACT_NOT_REGISTERED'
+      };
+      if (mission.requirementContract) {
+        try {
+          if (typeof project.listMissionEvents !== 'function' || typeof project.listJournalEntries !== 'function') {
+            throw new Error('REQUIREMENT_PROOF_JOURNAL_UNAVAILABLE');
+          }
+          const events = await project.listMissionEvents({ ...query, limit: 1000 });
+          if (!Array.isArray(events) || events.length >= 1000) throw new Error('REQUIREMENT_PROOF_EVENT_HISTORY_INCOMPLETE');
+          const runIds = [...new Set(events.map(event => event?.payload?.runId)
+            .filter(value => typeof value === 'string' && value.trim()))];
+          if (runIds.length > 64) throw new Error('REQUIREMENT_PROOF_RUN_LIMIT_EXCEEDED');
+          const journals = [];
+          const journalStore = { list: prefix => project.listJournalEntries({ prefix }) };
+          for (const runId of runIds) {
+            const journal = new RunJournal({ runId, store: journalStore, projectId, missionId });
+            await journal.hydrate();
+            journals.push(journal);
+          }
+          const evidenceById = new Map();
+          for (const journal of journals) {
+            for (const entry of journal.entries) {
+              if (entry.kind !== 'evidence') continue;
+              const evidenceId = entry.input?.evidence?.evidenceId;
+              const key = typeof evidenceId === 'string' ? evidenceId : entry.runId + ':' + entry.id;
+              if (!evidenceById.has(key)) evidenceById.set(key, entry);
+            }
+          }
+          const journalView = {
+            entries: [...evidenceById.values()],
+            verify: async () => {
+              const results = await Promise.all(journals.map(journal => journal.verify()));
+              return results.every(Boolean);
+            }
+          };
+          const projection = await projectRequirementCoverage({
+            contract: mission.requirementContract,
+            compiledPlan: mission.compiledPlan,
+            taskStates,
+            journal: journalView
+          });
+          requirementProof = { status: 'evaluated', ...projection };
+        } catch (error) {
+          const reason = typeof error?.message === 'string' && /^[A-Z0-9_:-]{1,120}$/.test(error.message)
+            ? error.message : 'REQUIREMENT_PROOF_EVALUATION_FAILED';
+          requirementProof = { status: 'unavailable', reason };
+        }
+      }
+      const proofByRequirement = new Map((requirementProof.requirements ?? []).map(row => [row.id, row]));
+      const requirements = requirementCoverage.map(row => {
+        const proof = proofByRequirement.get(row.id);
+        return {
+          ...row,
+          proofStatus: proof?.status ?? 'not_evaluated',
+          evidenceRefs: proof?.evidenceRefs ?? [],
+          proofReasons: proof?.reasons ?? (requirementProof.status === 'unavailable' ? [requirementProof.reason] : [])
+        };
+      });
       const safeStates = Object.fromEntries(Object.entries(taskStates).map(([taskId, state]) => [taskId, {
         status: state.status,
         ...(typeof state.reason === 'string' ? { reason: state.reason } : {}),
@@ -6432,7 +6493,8 @@ export async function handleRepairControlRequest(request, env) {
         ok: true, projectId, missionId, missionState: mission.state,
         planDigest: mission.planDigest, readiness, tasks, taskStates: safeStates,
         requirementContract: mission.requirementContract ?? null,
-        requirements: requirementCoverage,
+        requirements,
+        requirementProof,
         execution: {
           ready: readiness.some(item => item.status === 'ready'),
           active: readiness.some(item => item.status === 'running'),
