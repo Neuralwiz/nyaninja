@@ -75,6 +75,37 @@ test('runtime dispatches compiled mission tasks through an exact trusted ToolReg
   assert.equal(result.taskStates.inspect.verification.status, 'passed');
 });
 
+test('dispatcher injects a verified dependency field before validating downstream tool arguments', async () => {
+  const calls = [];
+  const tools = registry({ execute: async ({ query }) => { calls.push(query); return { answer: query }; } });
+  const compiled = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1', maxParallelism: 1,
+      tasks: [
+        {
+          id: 'inspect', goal: 'Inspect the source', capability: { id: 'research', version: '1' },
+          risk: 'read', permissions: ['web.read'], dependsOn: [],
+          context: { toolArguments: { query: 'first result' } }, resultSchema: 'nyaninja/task-result/v1'
+        },
+        {
+          id: 'followup', goal: 'Use the inspected result', capability: { id: 'research', version: '1' },
+          risk: 'read', permissions: ['web.read'], dependsOn: ['inspect'],
+          context: {
+            toolArguments: { query: 'placeholder' },
+            inputBindings: [{ fromTaskId: 'inspect', fromPath: '/answer', toPath: '/query' }]
+          },
+          resultSchema: 'nyaninja/task-result/v1'
+        }
+      ]
+    },
+    capabilityProfiles: profile
+  });
+  const result = await runtime().runMissionTaskGraph({ compiledPlan: compiled, toolRegistry: tools, missionToolBindings: bindings });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(calls, ['first result', 'first result']);
+  assert.equal(result.taskStates.followup.verification.status, 'passed');
+});
+
 test('model-authored context cannot select a tool and invalid arguments are blocked before leasing', async () => {
   let calls = 0;
   const tools = registry({ execute: async ({ query }) => { calls++; return { answer: query }; } });
