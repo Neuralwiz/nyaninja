@@ -632,15 +632,23 @@ export function buildArtifactStreamEvents(event) {
     case 'build.project_asset_audit_completed': {
       const tone = event.status === 'verified' || event.status === 'not_applicable' ? 'success'
         : event.status === 'failed' ? 'error' : 'warning';
-      const label = event.status === 'verified' ? 'All grafik laddas i spelet'
-        : event.status === 'failed' ? 'Viss grafik saknas eller används inte'
+      const animationNotObserved = Number.isSafeInteger(event.auditSummary?.animationNotObservedCount)
+        ? event.auditSummary.animationNotObservedCount : 0;
+      const animationProvenanceMismatch = Number.isSafeInteger(event.auditSummary?.animationProvenanceMismatchCount)
+        ? event.auditSummary.animationProvenanceMismatchCount : 0;
+      const label = event.status === 'verified' ? 'All grafik och animerade bildrutor verifierade'
+        : event.status === 'failed' ? 'Viss grafik eller animationsidentitet stämmer inte'
         : event.status === 'not_applicable' ? 'Ingen grafik att kontrollera'
+        : animationProvenanceMismatch > 0 ? 'Animationsgrafikens hash stämmer inte med projektets asset'
+        : animationNotObserved > 0 ? 'Animationsbildrutor kunde inte bekräftas i speltestet'
         : 'Grafikkontrollen blev inte klar';
       return [status('project_asset_audit_completed', tone, label, {
         auditStatus: event.status ?? 'unknown',
         checked: Number.isSafeInteger(event.checked) ? event.checked : 0,
         verified: Number.isSafeInteger(event.verified) ? event.verified : 0,
         failed: Number.isSafeInteger(event.failed) ? event.failed : 0,
+        animationNotObservedCount: animationNotObserved,
+        animationProvenanceMismatchCount: animationProvenanceMismatch,
         items: Array.isArray(event.items) ? event.items.slice(0, 12) : []
       })];
     }
