@@ -33,7 +33,27 @@
           "risk": { "enum": ["read", "write", "external"] },
           "permissions": { "type": "array", "maxItems": 32, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 128 } },
           "dependsOn": { "type": "array", "maxItems": 8, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" } },
-          "context": { "type": "object", "maxProperties": 40 },
+          "context": {
+            "type": "object",
+            "maxProperties": 40,
+            "properties": {
+              "toolArguments": { "type": "object", "maxProperties": 40 },
+              "inputBindings": {
+                "type": "array",
+                "maxItems": 16,
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["fromTaskId", "fromPath", "toPath"],
+                  "properties": {
+                    "fromTaskId": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$" },
+                    "fromPath": { "type": "string", "minLength": 2, "maxLength": 512, "pattern": "^/" },
+                    "toPath": { "type": "string", "minLength": 2, "maxLength": 512, "pattern": "^/" }
+                  }
+                }
+              }
+            }
+          },
           "resultSchema": { "type": "string", "minLength": 1, "maxLength": 160 }
         }
       }
