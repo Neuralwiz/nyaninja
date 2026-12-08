@@ -13,6 +13,35 @@ const artifactFiles = [
   { path: 'dist/assets/hero-main.png' }
 ];
 
+test('asset audit fails closed on duplicate identities, duplicate paths and malformed hashes', () => {
+  const duplicateId = auditProjectAssetUsage({
+    assets: [assets[0], { ...assets[0], path: 'public/assets/hero-alt.png' }],
+    workspaceFiles,
+    artifactFiles: [...artifactFiles, { path: 'dist/assets/hero-alt.png' }],
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/hero-main.png', 'https://preview.example/assets/hero-alt.png'] }
+  });
+  assert.equal(duplicateId.status, 'failed');
+  assert.equal(duplicateId.items.every(item => item.status === 'invalid_metadata' && item.metadataIssues.includes('asset_id_duplicate')), true);
+
+  const duplicatePath = auditProjectAssetUsage({
+    assets: [assets[0], { ...assets[0], assetId: 'hero-alt' }],
+    workspaceFiles,
+    artifactFiles,
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/hero-main.png'] }
+  });
+  assert.equal(duplicatePath.status, 'failed');
+  assert.equal(duplicatePath.items.every(item => item.metadataIssues.includes('asset_path_duplicate')), true);
+
+  const malformedHash = auditProjectAssetUsage({
+    assets: [{ ...assets[0], sha256: 'not-a-sha256' }],
+    workspaceFiles,
+    artifactFiles,
+    browserEvidence: { status: 'inspected', assetResources: ['https://preview.example/assets/hero-main.png'] }
+  });
+  assert.equal(malformedHash.status, 'failed');
+  assert.ok(malformedHash.items[0].metadataIssues.includes('asset_hash_invalid'));
+});
+
 test('asset audit verifies source reference, packaged artifact and successful Browser Run resource load', () => {
   const result = auditProjectAssetUsage({
     assets, workspaceFiles, artifactFiles,
