@@ -18,6 +18,7 @@ import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mj
 import { createRunnerBridge } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
+import { createWorldSessionStore } from './world-session-store.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -66,6 +67,7 @@ export class RepairCoordinator extends DurableObject {
       storage: ctx.storage, budgetUsd: configuredAssetBudget
     });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
+    this.worldSessionStore = createWorldSessionStore({ storage: ctx.storage });
     this.projectConnectionVault = createProjectConnectionVault({
       storage: ctx.storage,
       encryptionKey: env.CONNECTION_VAULT_ENCRYPTION_KEY
@@ -208,6 +210,11 @@ export class RepairCoordinator extends DurableObject {
   getJob(jobId) { return this.bridge.getJob(jobId); }
   getMissionRecoverySnapshot(input) { return this.bridge.getMissionRecoverySnapshot(input); }
   authorizeProjectAccess(input) { return this.projectOwnerAccessStore.authorize(input); }
+  createWorldSession(input) { return this.worldSessionStore.create(input); }
+  joinWorldSession(input) { return this.worldSessionStore.join(input); }
+  getWorldSessionState(input) { return this.worldSessionStore.state(input); }
+  actInWorldSession(input) { return this.worldSessionStore.act(input); }
+  closeWorldSession(input) { return this.worldSessionStore.close(input); }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
   getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }
   putProjectConnectionCredential(input) { return this.projectConnectionVault.put(input); }
