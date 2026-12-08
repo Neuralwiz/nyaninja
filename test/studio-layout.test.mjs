@@ -363,9 +363,9 @@ test("Studio and the chat always sit below the fixed header", () => {
 test("Assistant HTML fences become polished, isolated design previews instead of raw code blocks", () => {
   assert.match(html, /\["html","htm","html-preview"\]/);
   assert.match(html, /function createHtmlPreview\(container,source,\{draft=false\}=\{\}\)/);
-  assert.match(html, /frame\.setAttribute\("sandbox",""\)/, "the preview has no script, form, popup or top-navigation permissions");
+  assert.match(html, /frame\.setAttribute\("sandbox","allow-scripts"\)/, "the preview permits local scripts only, without same-origin, forms, popups or top-navigation");
   assert.match(html, /frame\.setAttribute\("referrerpolicy","no-referrer"\)/);
-  assert.match(html, /default-src 'none'; img-src data: blob: https:; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'/, "preview CSP denies scripts, network connections, forms and nested frames");
+  assert.match(html, /default-src 'none'; script-src 'unsafe-inline'; img-src data: blob: https:; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'/, "preview CSP denies external scripts, network connections, forms and nested frames");
   assert.match(html, /source\.length<=48000/, "preview source is bounded");
   assert.match(html, /container\.classList\.contains\("is-draft"\)/, "streaming drafts show a lightweight placeholder instead of repeatedly reloading an iframe");
   assert.match(html, /toggle\.textContent=open\?"Dölj kod":"Visa kod"/, "the original HTML remains inspectable");
