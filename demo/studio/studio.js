@@ -612,7 +612,7 @@ function turnEvent(item,payload,{replay=false}={}){
   case "answer":live("Sammanställer svaret");closeTurnSteps(turn,li=>li._group!=="tool"&&li._group!=="handoff","done");return;
   case "answer_repair_started":live("Dubbelkollar svaret mot det som faktiskt gjordes");return;
   case "answer_repair_unavailable":addTurnStep(turn,{text:"Svaret kunde inte dubbelkollas helt",state:"warning",at});return;
-  case "model_retry":live("Modellen svarade inte · försöker igen");addTurnStep(turn,{text:"Modellen svarade inte i tid · nytt försök",state:"warning",group:"note",at});return;
+  case "model_retry":live("Nytt modellförsök · tidigare försök kan ha debiterats");addTurnStep(turn,{text:"Nytt modell-anrop planerat · tidigare försök kan ha medfört kostnad",state:"warning",group:"note",at});return;
   case "model_failed":addTurnStep(turn,{text:plainServerLabel(label)||"AI-motorn svarade inte",state:"failed",group:"note",at});return;
   case "mission_run_resumed":live("Fortsätter där körningen avbröts");addTurnStep(turn,{text:"Fortsatte efter ett avbrott · inget gjordes två gånger",state:"note",group:"note",at});return;
   case "run_budget_exhausted":addTurnStep(turn,{text:"Tiden för körningen tog slut · sparat arbete finns kvar",state:"warning",group:"note",at});return;
