@@ -360,7 +360,7 @@ test('mission task status is read from the durable plan and task store without e
       calls.push(['getMission', query]);
       return { projectId: 'project-1', missionId: 'mission-1', state: 'executing',
         compiledPlan, planDigest: compiledPlan.planDigest,
-        requirementContract } };
+        requirementContract };
     },
     async listMissionEvents() { return [{ type: 'mission.agent_run_started', payload: { runId: 'run-proof' } }]; },
     async listJournalEntries({ prefix }) {
