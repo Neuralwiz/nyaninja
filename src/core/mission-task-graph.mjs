@@ -33,6 +33,36 @@ function assertString(value, code, max = 256) {
   return value;
 }
 
+function validateInputBindings(value, { taskId, dependsOn }) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 16) fail('MISSION_TASK_INPUT_BINDINGS_INVALID');
+  const destinations = [];
+  return value.map(binding => {
+    if (!isRecord(binding) ||
+        typeof binding.fromTaskId !== 'string' || !dependsOn.includes(binding.fromTaskId) ||
+        typeof binding.fromPath !== 'string' || binding.fromPath.length > 512 ||
+        typeof binding.toPath !== 'string' || binding.toPath.length > 512) {
+      fail('MISSION_TASK_INPUT_BINDING_INVALID');
+    }
+    const parsePointer = pointer => {
+      if (!pointer.startsWith('/') || /~(?![01])/.test(pointer)) fail('MISSION_TASK_INPUT_POINTER_INVALID');
+      const parts = pointer.slice(1).split('/').map(part => part.replace(/~1/g, '/').replace(/~0/g, '~'));
+      if (parts.some(part => !part || ['__proto__', 'prototype', 'constructor'].includes(part))) {
+        fail('MISSION_TASK_INPUT_POINTER_INVALID');
+      }
+      return parts;
+    };
+    const from = parsePointer(binding.fromPath);
+    const to = parsePointer(binding.toPath);
+    if (destinations.some(existing => existing.length <= to.length && existing.every((part, index) => part === to[index]) ||
+        to.length <= existing.length && to.every((part, index) => part === existing[index]))) {
+      fail('MISSION_TASK_INPUT_BINDING_TARGET_OVERLAP');
+    }
+    destinations.push(to);
+    return { fromTaskId: binding.fromTaskId, fromPath: binding.fromPath, toPath: binding.toPath };
+  });
+}
+
 function assertStringList(value, code, maxItems = 16) {
   if (!Array.isArray(value) || value.length > maxItems) fail(code);
   const seen = new Set();
@@ -94,6 +124,7 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
     const dependsOn = assertStringList(task.dependsOn ?? [], 'MISSION_TASK_DEPENDENCIES_INVALID', 8);
     if (dependsOn.includes(task.id)) fail('MISSION_TASK_SELF_DEPENDENCY');
     const context = boundedJson(task.context ?? {}, 8192, 'MISSION_TASK_CONTEXT_INVALID');
+    context.inputBindings = validateInputBindings(context.inputBindings, { taskId: task.id, dependsOn });
     assertString(task.resultSchema, 'MISSION_TASK_RESULT_SCHEMA_INVALID', 160);
     return {
       id: task.id,
