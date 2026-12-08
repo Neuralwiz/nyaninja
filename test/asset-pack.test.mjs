@@ -61,7 +61,7 @@ test('asset_pack_publish reads verified project art, stores the pack and announc
   const a = await symbolPng(); const sha = createHash('sha256').update(a).digest('hex');
   const r2 = new Map(); r2.set('obj/koi', a);
   const env = { GAME_ASSETS: {
-    get: async key => r2.has(key) ? { arrayBuffer: async () => r2.get(key).buffer.slice(0), body: r2.get(key), customMetadata: r2.get(key).meta ?? { projectId: 'p'.repeat(32) } } : null,
+    get: async key => r2.has(key) ? { size: r2.get(key).length, arrayBuffer: async () => r2.get(key).buffer.slice(0), body: r2.get(key), customMetadata: r2.get(key).meta ?? { projectId: 'p'.repeat(32), sha256: sha } } : null,
     put: async (key, bytes, opts) => { const copy = new Uint8Array(bytes); copy.meta = opts.customMetadata; r2.set(key, copy); }
   } };
   const events = [];
@@ -77,5 +77,20 @@ test('asset_pack_publish reads verified project art, stores the pack and announc
   assert.equal((await serveAssetPackFile(env, 'q'.repeat(32), res.packId, 'pack.zip')).status, 404, 'another project cannot read it');
   assert.equal((await serveAssetPackFile(env, 'p'.repeat(32), res.packId, '../x.zip')).status, 400);
   assert.equal((await tool.execute({ title: 'x', assetIds: ['nope'] })).error, 'ASSET_PACK_ASSETS_NOT_FOUND');
+
+  const corruptCoordinator = { listProjectAssets: async () => [{
+    assetId: 'koi', role: 'slot-symbol-high', kind: 'icon', contentType: 'image/png',
+    objectKey: 'obj/koi', sha256: sha, size: a.length, scope: 'game'
+  }] };
+  const corruptTool = createAssetPackTool({ env, projectId: 'p'.repeat(32), projectCoordinator: corruptCoordinator });
+  const foreignObject = { ...env, GAME_ASSETS: { ...env.GAME_ASSETS,
+    get: async key => key === 'obj/koi' ? { size: a.length, arrayBuffer: async () => a.buffer.slice(0), customMetadata: { projectId: 'q'.repeat(32), sha256: sha } } : env.GAME_ASSETS.get(key),
+  } };
+  const foreignTool = createAssetPackTool({ env: foreignObject, projectId: 'p'.repeat(32), projectCoordinator: corruptCoordinator });
+  assert.equal((await foreignTool.execute({ title: 'Foreign asset' })).error, 'ASSET_PACK_OBJECT_INTEGRITY_FAILED');
+  const malformedTool = createAssetPackTool({ env, projectId: 'p'.repeat(32), projectCoordinator: {
+    listProjectAssets: async () => [{ assetId: 'koi', objectKey: 'projects/p/assets/koi', size: a.length, contentType: 'image/png' }]
+  } });
+  assert.equal((await malformedTool.execute({ title: 'Missing hash' })).error, 'ASSET_PACK_METADATA_INVALID');
   assert.match(gameProductionGuidance(), /create brand-new original art/);
 });
