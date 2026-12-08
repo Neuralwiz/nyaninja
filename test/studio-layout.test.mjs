@@ -236,6 +236,9 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
   assert.equal(decl(".operator", "bottom", "(max-width: 700px)"), "var(--kb)", "the phone chat ends on the keyboard");
   assert.match(decl(".operator", "padding"), /var\(--studio-safe-bottom\)/);
   assert.match(html, /closeProjectPreview\(\);\$\("#studioToggle"\)\.focus\(\)/);
+  assert.match(html, /let layoutHeight=Math\.max\(window\.innerHeight,document\.documentElement\.clientHeight\)/, "keyboard geometry is measured against the pre-focus layout height");
+  assert.match(html, /const kb=Math\.max\(0,Math\.round\(layoutHeight-visibleBottom\)\)/, "the keyboard gap remains correct when Safari also resizes innerHeight");
+  assert.match(html, /const open=focusedEditable&&kb>80/, "keyboard mode is only active while an editable control has focus");
   assert.equal(decl(".chat-log", "overscroll-behavior"), "contain");
   assert.equal(decl(".mission-library-list", "overscroll-behavior"), "contain");
   assert.ok(cssMedia.has("(prefers-reduced-motion: reduce)"));
