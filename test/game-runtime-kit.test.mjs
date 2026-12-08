@@ -29,7 +29,7 @@ function spriteRoot() {
 
 test('compiled sequence descriptors feed NyaKit and preserve authored frame pivots through trimming', async () => {
   const kit = installNyaKit(spriteRoot());
-  const sequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'walk', fps: 12, loop: false, pivot: { x: 0.5, y: 0.75 }, frames: [{ src: 'walk-0.png' }, { src: 'walk-1.png' }] };
+  const sequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'walk', fps: 12, loop: false, pivot: { x: 0.5, y: 0.75 }, frames: [{ src: 'walk-0.png', assetId: 'hero-walk-0', sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }, { src: 'walk-1.png', assetId: 'hero-walk-1', sha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }] };
   const attackSequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'attack', fps: 2, loop: true, frames: [{ src: 'attack-0.png' }, { src: 'attack-1.png' }] };
   const idleSequence = { schema: 'nyaninja/game-asset-animation-sequence/v1', name: 'idle', fps: 4, loop: true, frames: [{ src: 'idle-0.png' }] };
   const animation = await kit.loadAnimation('hero', { walk: sequence, attack: attackSequence, idle: idleSequence }, { height: 14 });
@@ -55,9 +55,14 @@ test('compiled sequence descriptors feed NyaKit and preserve authored frame pivo
   const render = kit.contract({ snapshot: () => ({}) }).snapshot().render;
   assert.deepEqual(render.animationFrames.hero.walk.frameIndices, [0, 1]);
   assert.equal(render.animationFrames.hero.walk.animated, true, 'render telemetry proves two distinct walk frames were actually drawn');
+  assert.deepEqual(render.animationFrames.hero.walk.assets, [
+    { frameIndex: 0, assetId: 'hero-walk-0', sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', sequenceId: 'walk' },
+    { frameIndex: 1, assetId: 'hero-walk-1', sha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', sequenceId: 'walk' }
+  ], 'rendered frames retain their exact immutable asset identities and hashes');
   assert.equal(render.animationFrames.hero.attack.animated, true, 'looping animation frame changes are visible in the proof contract');
   assert.equal(render.animationFrames.hero.attack.frameCount, 2);
   await assert.rejects(() => kit.loadAnimation('bad-fps', { walk: { frames: [{ src: 'a.png' }], fps: 40 } }), /NYAKIT_ANIMATION_FPS_INVALID/);
+  await assert.rejects(() => kit.loadSprite('bad-evidence', 'bad.png', { assetEvidence: { assetId: 'hero', sha256: 'not-a-hash' } }), /NYAKIT_ASSET_EVIDENCE_INVALID/);
   await assert.rejects(() => kit.loadAnimation('bad-loop', { walk: { frames: [{ src: 'a.png' }], loop: 'yes' } }), /NYAKIT_ANIMATION_LOOP_INVALID/);
   await assert.rejects(() => kit.loadSprite('bad-pivot', 'bad.png', { pivot: { x: 2, y: 0.5 } }), /NYAKIT_SPRITE_PIVOT_INVALID/);
 });
