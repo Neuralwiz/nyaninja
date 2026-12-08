@@ -7,6 +7,7 @@ const isRecord = value => value !== null && typeof value === 'object' && !Array.
 const clone = value => structuredClone(value);
 const fail = code => { throw new Error(code); };
 const MAX_RESULT_BYTES = 64 * 1024;
+const MAX_DEPENDENCY_INPUT_BYTES = 64 * 1024;
 const DEFINITIVE_OWNER_PERMIT_REJECTIONS = new Set([
   'OWNER_PERMIT_NOT_FOUND',
   'OWNER_PERMIT_OWNER_MISMATCH',
@@ -80,6 +81,7 @@ export async function runMissionTaskGraph({
     const outcomes = await Promise.all(ready.map(async taskId => {
       const task = compiledPlan.tasks.find(item => item.id === taskId);
       const dependencyResults = {};
+      let dependencyInputBytes = 0;
       const requiredDependencyIds = [...new Set((task.context?.inputBindings ?? []).map(binding => binding.fromTaskId))];
       for (const dependencyId of requiredDependencyIds) {
         const dependency = states[dependencyId];
@@ -89,10 +91,13 @@ export async function runMissionTaskGraph({
           await emit({ type: 'mission.task_blocked', taskId, reason: 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID' });
           return { taskId, claimed: false, status: 'blocked', reason: 'DEPENDENCY_RESULT_NOT_VERIFIED_OR_INTEGRITY_INVALID' };
         }
-        dependencyResults[dependencyId] = {
-          result: boundedRecord(dependency.result, 'MISSION_DEPENDENCY_RESULT_INVALID'),
-          resultDigest: dependency.resultDigest
-        };
+        const dependencyResult = boundedRecord(dependency.result, 'MISSION_DEPENDENCY_RESULT_INVALID');
+        dependencyInputBytes += new TextEncoder().encode(canonicalJson(dependencyResult)).byteLength;
+        if (dependencyInputBytes > MAX_DEPENDENCY_INPUT_BYTES) {
+          await emit({ type: 'mission.task_blocked', taskId, reason: 'DEPENDENCY_INPUT_BUDGET_EXCEEDED' });
+          return { taskId, claimed: false, status: 'blocked', reason: 'DEPENDENCY_INPUT_BUDGET_EXCEEDED' };
+        }
+        dependencyResults[dependencyId] = { result: dependencyResult, resultDigest: dependency.resultDigest };
       }
       const claimId = randomUUID();
       let authorization;
