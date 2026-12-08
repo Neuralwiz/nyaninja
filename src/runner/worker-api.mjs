@@ -1718,6 +1718,7 @@ function chatAgentActivityFromEvent(event) {
   if (type === 'gameplay.requirements_contract_registered' && Array.isArray(event.objectives)) {
     details.requirementContract = {
       schema: 'nyaninja/game-requirement-contract/v1',
+      intent: typeof event.intent === 'string' ? event.intent.slice(0, 12000) : '',
       digest: typeof event.contractDigest === 'string' && /^[a-f0-9]{64}$/.test(event.contractDigest) ? event.contractDigest : null,
       sourceDigest: typeof event.sourceDigest === 'string' && /^[a-f0-9]{64}$/.test(event.sourceDigest) ? event.sourceDigest : null,
       objectives: event.objectives.slice(0, 24).filter(row => row && typeof row === 'object' &&
@@ -3631,8 +3632,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const contract = validateGameRequirementContract(input, ownerGoal);
         gameRequirementContract = contract;
         const beforeActivity = activityIndex;
-        emit({ type: 'gameplay.requirements_contract_registered', contractDigest: contract.digest,
-          sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
+        emit({ type: 'gameplay.requirements_contract_registered', intent: contract.intent,
+          contractDigest: contract.digest, sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })) });
         const expectedActivityIndex = activityIndex;
         await flushAgentActivity();
