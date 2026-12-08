@@ -1,7 +1,7 @@
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import {runAgent,memoryIdempotencyStore,runPolicy} from '../src/core/agent-loop.mjs';
+import {checkpointMessages,runAgent,memoryIdempotencyStore,runPolicy} from '../src/core/agent-loop.mjs';
 import {RunJournal,memoryJournalStore,canonicalJson} from '../src/core/journal.mjs';
 import {ToolRegistry,validateToolArguments} from '../src/core/tool-registry.mjs';
 const answerPolicy={validate:async()=>({ok:true}),strip:async text=>text};
@@ -610,25 +610,65 @@ test('agent checkpoint refuses a different goal instead of restoring unrelated w
 });
 
 
-test('agent checkpoint refuses to resume against a changed project workspace revision', async () => {
+test('a checkpoint from before the project changed is not resumed: the run starts over from the request, told why, and the stale checkpoint is removed', async () => {
+ const cleared=[];const events=[];let seen=null;
  const checkpointStore = {
   async get(){return {version:2,checkpoint:{
    schema:'nyaninja/agent-checkpoint/v1',runId:'checkpoint-workspace',sequence:2,nextStep:3,
    goalDigest:createHash('sha256').update('Keep the same workspace').digest('hex'),
-   workspaceRevision:4,messages:[{role:'user',content:'Keep the same workspace'}],
+   workspaceRevision:4,messages:[{role:'user',content:'Keep the same workspace'},{role:'assistant',content:'STALE REASONING'}],
    baseMessages:[{role:'user',content:'Keep the same workspace'}],mission:null
   }};},
-  async save(){throw new Error('must not save');},
-  async clear(){return {cleared:false};}
+  async save(){return {saved:true,version:1};},
+  async clear(input){cleared.push(input);return {cleared:true};}
  };
- await assert.rejects(()=>runAgent({
+ const result=await runAgent({
   runId:'checkpoint-workspace',goal:'Keep the same workspace',
-  model:{complete:async()=>({kind:'final',text:'no'})},registry:new ToolRegistry(),
-  authorizeTool:allow,answerPolicy,checkpointStore,
+  model:{complete:async input=>{seen=input.messages;return {kind:'final',text:'Checked the project and finished.'};}},registry:new ToolRegistry(),
+  authorizeTool:allow,answerPolicy,checkpointStore,onEvent:event=>events.push(event),
   getWorkspaceRevision:async()=>5
- }),/AGENT_CHECKPOINT_WORKSPACE_REVISION_MISMATCH/);
+ });
+ assert.equal(result.status,'completed');
+ assert.deepEqual(cleared[0],{runId:'checkpoint-workspace',expectedVersion:2});
+ assert.equal(JSON.stringify(seen).includes('STALE REASONING'),false,'the stale reasoning is not replayed');
+ assert.ok(seen.some(message=>message.role==='system'&&/RESUMED AFTER AN INTERRUPTION/.test(message.content)&&/revision 4 → 5/.test(message.content)));
+ assert.ok(events.some(event=>event.type==='agent.checkpoint_stale'&&event.checkpointRevision===4&&event.currentRevision===5));
 });
 
+test('checkpoints leave out screenshots and shrink step by step until they fit; a too-large one never leaves an old one behind', async () => {
+ const saves=[];const cleared=[];let version=0;
+ const shot={type:'input_image',image_url:'data:image/jpeg;base64,'+'A'.repeat(300_000)};
+ const checkpointStore={
+  async get(){return null;},
+  async save({checkpoint}){
+   const size=JSON.stringify(checkpoint).length;saves.push(size);
+   if(size>192*1024)throw new Error('AGENT_CHECKPOINT_VALUE_TOO_LARGE');
+   return {saved:true,version:++version};
+  },
+  async clear(input){cleared.push(input);return {cleared:true};}
+ };
+ const registry=new ToolRegistry().register({name:'look',description:'Look',risk:'read',inputSchema:{type:'object',properties:{},additionalProperties:false},
+  execute:async()=>({ok:true}),toModelOutput:()=>[{type:'input_text',text:'seen'},shot]});
+ let turn=0;
+ const result=await runAgent({runId:'checkpoint-images',goal:'Look twice',registry,authorizeTool:allow,answerPolicy,checkpointStore,
+  model:{complete:async()=>++turn<=2?{kind:'tool_calls',calls:[{id:'l'+turn,name:'look',arguments:{}}]}:{kind:'final',text:'Looked twice.'}},
+  policy:runPolicy({maxSteps:5})});
+ assert.equal(result.status,'completed');
+ assert.ok(saves.length>=2&&saves.every(size=>size<20_000),'screenshots never reach the checkpoint: '+saves.join(','));
+ // A checkpoint that cannot fit even when fully shrunk removes the previous one instead of leaving it to be resumed.
+ const huge='x'.repeat(250_000);
+ const store2={...checkpointStore,async save({checkpoint}){if(JSON.stringify(checkpoint).length>192*1024)throw new Error('AGENT_CHECKPOINT_VALUE_TOO_LARGE');return {saved:true,version:++version};}};
+ const events=[];let turn2=0;
+ const registry2=new ToolRegistry().register({name:'big',description:'Big',risk:'read',inputSchema:{type:'object',properties:{},additionalProperties:false},execute:async()=>({ok:true})});
+ await runAgent({runId:'checkpoint-huge',goal:'Huge',registry:registry2,authorizeTool:allow,answerPolicy,checkpointStore:store2,onEvent:event=>events.push(event),
+  history:[{role:'user',content:huge}],
+  model:{complete:async()=>++turn2===1?{kind:'tool_calls',calls:[{id:'b1',name:'big',arguments:{}}]}:{kind:'final',text:'Done.'}},policy:runPolicy({maxSteps:4})});
+ assert.ok(events.some(event=>event.type==='agent.checkpoint_unavailable'));
+ const long=checkpointMessages(Array.from({length:400},(_,i)=>({role:i%2?'tool':'assistant',content:'m'+i})),0,{base:[{role:'user',content:'goal'}],mission:null});
+ assert.ok(long.length<=240);
+ assert.equal(long[0].content,'goal');
+ assert.equal(long[2].role,'assistant','the kept tail starts at an assistant turn');
+});
 
 test('oversized checkpoint context disables recovery without falsely failing the live run', async () => {
  let turn=0,executions=0;

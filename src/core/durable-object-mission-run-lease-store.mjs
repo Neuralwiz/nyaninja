@@ -34,7 +34,10 @@ export function createDurableObjectMissionRunLeaseStore({
       storage.transactionSync(() => {
         const key = keyOf(input.missionId);
         const prior = storage.kv.get(key);
-        if (prior?.status === 'running' && Date.parse(prior.leaseExpiresAt) > input.now) {
+        // takeoverSameRun: the caller attests that no attempt of this mission is executing (its live-run host had none),
+        // so a still-unexpired lease of the SAME logical run is an orphan from an attempt a deploy or reset ended.
+        const orphanOfSameRun = input.takeoverSameRun === true && prior?.runId === input.runId;
+        if (prior?.status === 'running' && Date.parse(prior.leaseExpiresAt) > input.now && !orphanOfSameRun) {
           result = prior.runId === input.runId && prior.attemptId === input.attemptId
             ? { claimed: true, leaseExpiresAt: prior.leaseExpiresAt, reused: true }
             : { claimed: false, reason: 'MISSION_RUN_ALREADY_ACTIVE', leaseExpiresAt: prior.leaseExpiresAt };
@@ -46,7 +49,7 @@ export function createDurableObjectMissionRunLeaseStore({
           missionId: input.missionId, runId: input.runId, attemptId: input.attemptId,
           status: 'running', leaseExpiresAt, updatedAt: new Date(input.now).toISOString()
         });
-        result = { claimed: true, leaseExpiresAt, reused: false };
+        result = { claimed: true, leaseExpiresAt, reused: false, ...(orphanOfSameRun && prior?.status === 'running' && Date.parse(prior.leaseExpiresAt) > input.now ? { tookOverOrphan: true } : {}) };
       });
       return clone(result);
     },

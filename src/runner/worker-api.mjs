@@ -1928,7 +1928,7 @@ export function chatMessageIdempotencyKey({ clientMessageId, message, runId } = 
   return 'chat-message:' + identity + ':' + digest;
 }
 
-async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [] }) {
+async function recordChatMission(projectCoordinator, { projectId, requestedMissionId, message, runId, attemptId, clientMessageId = null, images = [], takeoverOrphanLease = false }) {
   let missionId = requestedMissionId || randomUUID();
   let current = await projectCoordinator.getMission({ projectId, missionId });
   if (current && ['completed', 'cancelled', 'failed'].includes(current.state)) {
@@ -1993,7 +1993,7 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
         if (!settled?.settled) throw new Error('MISSION_RUN_ALREADY_ACTIVE');
       }
     } else {
-      if (Date.parse(priorLease.leaseExpiresAt) > Date.now()) {
+      if (Date.parse(priorLease.leaseExpiresAt) > Date.now() && !takeoverOrphanLease) {
         throw new Error('MISSION_RUN_ALREADY_ACTIVE');
       }
       if (!latestPriorUser || latestPriorUser.content !== message) {
@@ -2026,7 +2026,8 @@ async function recordChatMission(projectCoordinator, { projectId, requestedMissi
   if (resumed && history.at(-1)?.role === 'user' && history.at(-1)?.content === message) history.pop();
 
   const lease = await projectCoordinator.claimMissionRun({
-    missionId, runId: effectiveRunId, attemptId, now: Date.now()
+    missionId, runId: effectiveRunId, attemptId, now: Date.now(),
+    ...(takeoverOrphanLease && resumed ? { takeoverSameRun: true } : {})
   });
   if (!lease?.claimed) throw new Error(lease?.reason || 'MISSION_RUN_LEASE_UNAVAILABLE');
   return { missionId, history, events: priorEvents, runId: effectiveRunId, resumed, images: persistedImage ? [persistedImage] : [] };
@@ -2049,7 +2050,7 @@ function chatReceiptDigest(receipts) {
   return createHash('sha256').update(JSON.stringify(summary)).digest('hex');
 }
 
-async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl }) {
+async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmit, signal, executionKey, requestUrl, hostedRun = false }) {
   const requestedProjectId = typeof body.projectId === 'string' && /^[a-f0-9]{32}$/.test(body.projectId)
     ? body.projectId : null;
   const projectId = requestedProjectId;
@@ -2066,7 +2067,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       message: body.message.trim() || 'Inspect the attached screenshot.',
       runId, attemptId,
       clientMessageId: body.clientMessageId ?? null,
-      images
+      images,
+      // Only the mission's live-run host starts hosted runs, one at a time; when it starts one, no other run of this
+      // mission is executing (a deploy or reset ended it), so its leftover lease is an orphan the same run may take over.
+      takeoverOrphanLease: hostedRun === true
     })
     : null;
   if (missionContext?.images?.length) images = missionContext.images;
@@ -4669,7 +4673,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     })()
   };
 }
-export async function handleXaiChat(request, env) {
+export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
   if (request.method !== 'POST') return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
   const origin = request.headers.get('origin');
   if (origin && origin !== new URL(request.url).origin) return response(403, { ok: false, error: 'CHAT_ORIGIN_REJECTED' });
@@ -4761,7 +4765,7 @@ export async function handleXaiChat(request, env) {
       try {
         send('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
         const result = await runNyaNinjaChat({
-          body, images, webSearch: body.webSearch === true, env, ip,
+          body, images, webSearch: body.webSearch === true, env, ip, hostedRun,
           signal: runController.signal,
           executionKey,
           requestUrl: request.url,

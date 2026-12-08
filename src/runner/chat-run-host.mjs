@@ -14,7 +14,9 @@ export class NyaNinjaChatRunHost extends DurableObject {
       storage: ctx.storage,
       runChat: ({ url, headers, body }) => handleXaiChat(
         new Request(url, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body }),
-        publicRepairControlEnvironment(env)
+        publicRepairControlEnvironment(env),
+        // The host launches a run only when none is running for this mission (see chat-live-run start()).
+        { hostedRun: true }
       ),
       setAlarm: at => ctx.storage.setAlarm(at),
       waitUntil: promise => ctx.waitUntil(promise)

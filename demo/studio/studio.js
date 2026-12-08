@@ -1491,10 +1491,21 @@ let recoveringMissionRunId=null;
  * still running it (free: nothing new starts). If the server's run is gone, nothing is sent: a card
  * explains that it is paused and the owner decides. `explicit` is true only for the click on "Fortsätt".
  */
-function showPausedRun(assistant,pendingRun){
+const RESUME_FAILURE_TEXT={
+ MISSION_RUN_ALREADY_ACTIVE:"Den avbrutna körningen höll fortfarande sitt lås en kort stund. Försök igen.",
+ MISSION_RECOVERY_REQUIRED:"Ett tidigare meddelande i uppdraget avbröts och måste fortsätta först.",
+ LIVE_RUN_START_FAILED:"Servern kunde inte starta körningen just nu.",
+ CHAT_BUSY:"Servern har för många körningar igång just nu. Försök igen om en liten stund.",
+ CHAT_RATE_LIMITED:"För många försök på kort tid. Vänta en minut och försök igen.",
+ XAI_CREDITS_EXHAUSTED:"xAI-krediterna är slut eller utgiftsgränsen är nådd."
+};
+function showPausedRun(assistant,pendingRun,failure=null){
  const body=assistant.querySelector(".message-body");
- finishTurn(assistant,{state:"warning",text:"Pausad · väntar på ditt val"});
- setPlainBody(body,"En tidigare körning kan fortsätta. Ingenting startas automatiskt när du öppnar sidan. Granska stegen ovan och välj Fortsätt uppdraget när du vill återuppta samma Mission. Det använder xAI-krediter igen; redan sparade steg återanvänds.");
+ const code=failure?.code&&/^[A-Z0-9_]{3,80}$/.test(failure.code)?failure.code:null;
+ finishTurn(assistant,{state:"warning",text:failure?"Kunde inte fortsätta än":"Pausad · väntar på ditt val"});
+ setPlainBody(body,failure
+  ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Ingenting körs nu och inget har gjorts två gånger. Välj Fortsätt uppdraget för att försöka igen; redan sparade steg återanvänds."
+  :"En tidigare körning kan fortsätta. Ingenting startas automatiskt när du öppnar sidan. Granska stegen ovan och välj Fortsätt uppdraget när du vill återuppta samma Mission. Det använder xAI-krediter igen; redan sparade steg återanvänds.");
  assistant.querySelector(".approval-actions.paused-run")?.remove();
  const actions=document.createElement("div");actions.className="approval-actions paused-run";
  const resumeButton=document.createElement("button");resumeButton.type="button";resumeButton.className="button-primary";resumeButton.textContent="Fortsätt uppdraget";
@@ -1557,7 +1568,10 @@ async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=fa
    else if(state.pendingRun?.status==="resume"&&state.pendingRun.runId===pendingRun.runId&&attempt<2){
     setTurnLive(assistant._turn,"Ansluter igen strax");
     setTimeout(()=>resumeInterruptedChat(pendingRun,assistant,attempt+1,{explicit}),attempt===0?1200:3500);
-   }else{finishTurn(assistant,{state:"warning",text:"Svaret är inte klart ännu"});setPlainBody(body,"Körningen har inget sparat svar ännu. Det visas här automatiskt nästa gång du öppnar sessionen. Ingenting körs parallellt.");}
+   }else if(state.pendingRun?.status==="resume"){
+    // Nothing is running and nothing will appear by itself: say what happened and offer the same Continue as a paused run.
+    showPausedRun(assistant,state.pendingRun.runId===pendingRun.runId?pendingRun:{...pendingRun,...state.pendingRun},error);
+   }else{finishTurn(assistant,{state:"warning",text:"Inget svar sparades"});setPlainBody(body,"Körningen avslutades utan ett sparat svar"+(error?.code&&/^[A-Z0-9_]{3,80}$/.test(error.code)?" ("+error.code+")":"")+". Ingenting körs nu. Skicka meddelandet igen om du vill att NyaNinja gör om det.");}
   }catch{finishTurn(assistant,{state:"error",text:"Historiken gick inte att läsa"});setPlainBody(body,"Historiken kunde inte läsas, så ingen ny körning startades. Försök igen om en stund.");}
  }
  finally{endHandoffWaiting("ended");if(activeChatController===controller)activeChatController=null;setComposerBusy(false);if(recoveringMissionRunId===pendingRun.runId)recoveringMissionRunId=null;}

@@ -68,3 +68,18 @@ test('an expired lease can be superseded after the caller has reconciled the pri
   assert.equal(nextTurn.claimed, true);
   assert.equal((await second.get({ missionId: identity.missionId })).runId, 'next-run');
 });
+
+test('the live-run host may take over the unexpired lease of the same run a deploy ended, never another run\'s', async () => {
+  const db = storage();
+  const store = createDurableObjectMissionRunLeaseStore({ storage: db, leaseMs: 120_000 });
+  await store.claim({ ...identity, now: 1000 });
+  // Without the attestation the orphan still blocks for the rest of its lease.
+  assert.equal((await store.claim({ ...identity, attemptId: 'attempt-2', now: 5000 })).reason, 'MISSION_RUN_ALREADY_ACTIVE');
+  const taken = await store.claim({ ...identity, attemptId: 'attempt-2', now: 5000, takeoverSameRun: true });
+  assert.equal(taken.claimed, true);
+  assert.equal(taken.tookOverOrphan, true);
+  // The attestation never lets a different logical run push past a running one.
+  const other = await store.claim({ ...identity, runId: 'run-other', attemptId: 'attempt-3', now: 6000, takeoverSameRun: true });
+  assert.equal(other.claimed, false);
+  assert.equal(other.reason, 'MISSION_RUN_ALREADY_ACTIVE');
+});

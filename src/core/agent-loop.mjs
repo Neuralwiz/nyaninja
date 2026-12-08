@@ -54,6 +54,42 @@ export function runPolicy({maxSteps=12,maxToolCalls=24,maxCallsPerStep=6,maxRunM
  return {maxSteps,maxToolCalls,maxCallsPerStep,maxRunMs,modelTimeoutMs,modelIdleTimeoutMs,toolTimeoutMs,maxToolInputChars,maxModelRetries,maxModelTimeoutRetries,retryBaseDelayMs,
   stallNoteAfter,stallStopAfter,maxOpenPlanContinuations,maxContextChars,budgetNoteStepsLeft,rebasedToolChars,maxContextImages};
 }
+const CHECKPOINT_IMAGE_NOTE='[A screenshot was left out of the saved checkpoint. Take a new snapshot if you need to see the page.]';
+const CHECKPOINT_MAX_MESSAGES=240;
+const clip=(text,limit)=>text.length>limit?text.slice(0,limit)+'…[compacted for the checkpoint]':text;
+/**
+ * The saved form of the conversation for a checkpoint. Level 0 leaves out tool screenshots (a resumed run can look
+ * again); level 1 also shortens long tool output; level 2 also leaves out the owner's images and shortens long tool
+ * arguments. Over the store's message limit, the oldest steps give way to a summary (the mission brief when kept).
+ */
+export function checkpointMessages(list,level,{base=[],mission=null}={}) {
+ const textLimit=level>=2?1500:4000;
+ const compact=message=>{
+  if(!message||typeof message!=='object')return message;
+  let out=message;
+  if(Array.isArray(message.content)) {
+   const parts=message.content.map(part=>{
+    if(isImagePart(part)&&(message.role!=='user'||level>=2))return {type:'input_text',text:CHECKPOINT_IMAGE_NOTE};
+    if(level>=1&&message.role==='tool'&&typeof part?.text==='string')return {...part,text:clip(part.text,textLimit)};
+    return part;
+   });
+   out={...message,content:parts};
+  } else if(level>=1&&message.role==='tool'&&typeof message.content==='string') out={...message,content:clip(message.content,textLimit)};
+  if(level>=2&&Array.isArray(message.toolCalls)) out={...out,toolCalls:message.toolCalls.map(call=>({...call,arguments:Object.fromEntries(Object.entries(call?.arguments??{}).map(([key,value])=>[key,typeof value==='string'?clip(value,textLimit):value]))}))};
+  return out;
+ };
+ let saved=list.map(compact);
+ if(saved.length>CHECKPOINT_MAX_MESSAGES) {
+  // Keep the opening context and the most recent steps, starting at an assistant turn so no tool result is orphaned.
+  const keepTail=Math.floor(CHECKPOINT_MAX_MESSAGES/2);
+  let start=saved.length-keepTail;
+  while(start<saved.length&&saved[start]?.role!=='assistant')start++;
+  const head=base.length&&base.length<CHECKPOINT_MAX_MESSAGES/2?base.map(compact):saved.slice(0,Math.min(8,saved.length));
+  saved=[...head,{role:'system',content:mission?missionBrief(mission):'Earlier steps of this run were left out of the saved checkpoint; check the project state before relying on them.'},...saved.slice(start)];
+ }
+ return saved;
+}
+
 /** Keep a tool result usable after compaction: bounded text; the step's screenshots stay so the model still sees them. */
 function compactToolMessage(message,limit) {
  if(message?.role!=='tool')return message;
@@ -91,6 +127,8 @@ export async function runAgent({
  let checkpoint=null;
  if(checkpointStore) {
   const stored=await checkpointStore.get({runId:checkpointKey});
+  let staleRevision=null;
+  const earlyEmit=event=>{try{onEvent?.(event);}catch{}};
   if(stored) {
    checkpointVersion=stored.version;
    checkpoint=stored.checkpoint;
@@ -101,8 +139,21 @@ export async function runAgent({
     if(typeof getWorkspaceRevision!=='function')throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_UNAVAILABLE');
     let currentRevision=null;
     try { currentRevision=await getWorkspaceRevision({tool:'project_build'}); } catch {}
-    if(currentRevision!==checkpoint.workspaceRevision)throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_MISMATCH');
+    if(currentRevision!==checkpoint.workspaceRevision) staleRevision={checkpoint:checkpoint.workspaceRevision,current:currentRevision};
    }
+  }
+  if(stored&&staleRevision) {
+   // The project changed after this checkpoint (the interrupted step wrote files). Continuing from it would build on
+   // a picture of the project that is no longer true, so the run starts over from the owner's request, told plainly
+   // what happened, and the stale checkpoint is removed so no later attempt can resume from it either.
+   try { const cleared=await checkpointStore.clear({runId:checkpointKey,expectedVersion:stored.version}); if(!cleared?.cleared)earlyEmit({type:'agent.checkpoint_cleanup_deferred'}); }
+   catch { earlyEmit({type:'agent.checkpoint_cleanup_deferred'}); }
+   checkpointVersion=0;
+   checkpoint=null;
+   messages.push({role:'system',content:'RESUMED AFTER AN INTERRUPTION: an earlier attempt at this same request was cut off mid-step, after it had already changed the project (workspace revision '+staleRevision.checkpoint+' → '+(staleRevision.current??'unknown')+'). You are starting over from the owner\'s request with the earlier reasoning discarded. Inspect the current state of the project before changing anything, keep what the earlier attempt already did correctly instead of redoing it, and never repeat an external action (sending, posting, buying, deploying) that may already have happened — check first and ask the owner if unsure.'});
+   baseMessages=[...messages];
+   earlyEmit({type:'agent.checkpoint_stale',reason:'WORKSPACE_REVISION_CHANGED',checkpointRevision:staleRevision.checkpoint,currentRevision:staleRevision.current});
+  } else if(stored) {
    if(!Array.isArray(checkpoint.messages)||!Array.isArray(checkpoint.baseMessages)||
       !Number.isSafeInteger(checkpoint.nextStep)||checkpoint.nextStep<1||
       !Number.isSafeInteger(checkpoint.sequence)||checkpoint.sequence<1)throw new Error('AGENT_CHECKPOINT_VALUE_INVALID');
@@ -194,14 +245,22 @@ export async function runAgent({
     throw new Error('AGENT_CHECKPOINT_WORKSPACE_REVISION_INVALID');
    }
   }
-  const value={
-   schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
-   messages:structuredClone(messages),baseMessages:structuredClone(baseMessages),
-   mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),openPlanContinuations,
-   forceFinal,timeNoteSent,lastStepStart,
-   remainingActiveMs:remainingRunMs()
+  const valueAt=level=>{
+   const savedMessages=checkpointMessages(messages,level,{base:baseMessages,mission});
+   return {
+    schema:'nyaninja/agent-checkpoint/v1',runId:checkpointKey,sequence,nextStep:step+1,goalDigest,workspaceRevision,
+    messages:structuredClone(savedMessages),baseMessages:structuredClone(checkpointMessages(baseMessages,level)),
+    mission:mission?structuredClone(mission):null,toolCalls,stalled,progress:progressLedger.snapshot(),openPlanContinuations,
+    // The latest step keeps its place counted from the end when older steps were left out.
+    forceFinal,timeNoteSent,lastStepStart:Math.max(0,savedMessages.length-(messages.length-lastStepStart)),
+    remainingActiveMs:remainingRunMs()
+   };
   };
-  const saved=await checkpointStore.save({runId:checkpointKey,expectedVersion:checkpointVersion,checkpoint:value});
+  let saved=null;
+  for(let level=0;level<=2;level++) {
+   try { saved=await checkpointStore.save({runId:checkpointKey,expectedVersion:checkpointVersion,checkpoint:valueAt(level)}); break; }
+   catch(error) { if(error?.message!=='AGENT_CHECKPOINT_VALUE_TOO_LARGE'||level===2)throw error; }
+  }
   if(saved?.saved!==true)throw new Error(saved?.reason||'AGENT_CHECKPOINT_PERSIST_FAILED');
   checkpointVersion=saved.version;
   checkpointSequence=sequence;
@@ -628,6 +687,8 @@ export async function runAgent({
   try { await saveCheckpoint(step); }
   catch(error) {
    if(error?.message==='AGENT_CHECKPOINT_VALUE_TOO_LARGE') {
+    // An older checkpoint must not stay behind: resuming from it would replay a picture of the run that is gone.
+    await clearCheckpoint();
     checkpointDisabled=true;
     emit({type:'agent.checkpoint_unavailable',step,reason:'CHECKPOINT_PAYLOAD_TOO_LARGE'});
     continue;

@@ -175,3 +175,11 @@ test('browser handoff release is correlated to its durable handoff identity',()=
  assert.match(source,/body:JSON\.stringify\(\{message:text,handoffId:handoff\.handoffId\|\|undefined\}\)/);
  assert.match(source,/pendingHandoff=\{missionId:payload\.missionId\|\|activeMissionId,handoffId:payload\.handoffId\|\|null,assistant,card:panel\}/);
 });
+
+test('a resume that cannot continue says what happened and offers Continue again, never a promise that the answer appears by itself', async () => {
+  const studio = await import('node:fs/promises').then(fs => fs.readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8'));
+  assert.equal(studio.includes('Det visas här automatiskt nästa gång du öppnar sessionen. Ingenting körs parallellt.'), false);
+  assert.match(studio, /function showPausedRun\(assistant,pendingRun,failure=null\)/);
+  assert.match(studio, /else if\(state\.pendingRun\?\.status==="resume"\)\{[\s\S]{0,260}showPausedRun\(assistant,[^;]*,error\)/);
+  assert.match(studio, /MISSION_RUN_ALREADY_ACTIVE:"Den avbrutna körningen höll fortfarande sitt lås/);
+});
