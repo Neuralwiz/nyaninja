@@ -2094,13 +2094,13 @@ a.rail-action { text-decoration: none; }
   --slow: .22s;
 }
 
-.studio {
+.studio:not(.preview-expanded) {
   background:
     radial-gradient(900px 540px at 50% -20%, rgba(217,139,82,.055), transparent 68%),
     var(--ink-0);
 }
 .studio::before { display: none; }
-.studio-header {
+.studio .studio-header {
   background: rgba(9,10,11,.88);
   border-bottom-color: var(--line-1);
   backdrop-filter: blur(18px);
@@ -2115,7 +2115,7 @@ a.rail-action { text-decoration: none; }
 .studio-header-state { background: transparent; box-shadow: none; }
 .studio-header-state[data-tone="success"] { color: var(--text-3); }
 
-.operator { transition: right var(--slow) var(--ease); }
+.studio .operator { transition: right var(--slow) var(--ease); }
 .chat-log {
   padding-top: clamp(28px, 5vh, 52px);
   padding-bottom: 28px;
@@ -2123,7 +2123,7 @@ a.rail-action { text-decoration: none; }
 }
 .chat-log.active { gap: clamp(22px, 3.2vh, 30px); }
 .chat-message { animation-duration: .16s; }
-.chat-message.user {
+.studio .chat-message.user {
   max-width: min(76%, 620px);
   padding: 11px 15px;
   border: 1px solid rgba(232,226,214,.075);
@@ -2152,7 +2152,7 @@ a.rail-action { text-decoration: none; }
 .message-body.markdown p { margin-bottom: 12px; }
 .message-body.markdown :is(h3,h4,h5,h6) { margin-top: 20px; }
 
-.prompt-row {
+.studio .prompt-row {
   width: min(860px, calc(100% - 2 * var(--chat-gutter)));
   min-height: 62px;
   margin: auto auto max(8px, var(--studio-safe-bottom));
@@ -2169,7 +2169,7 @@ a.rail-action { text-decoration: none; }
   box-shadow: 0 0 0 3px rgba(217,139,82,.055), 0 12px 38px -28px rgba(0,0,0,.8);
 }
 #commandInput { font-size: 15px; line-height: 1.5; }
-.send {
+.studio .send {
   width: 40px;
   min-width: 40px;
   height: 40px;
@@ -2178,13 +2178,13 @@ a.rail-action { text-decoration: none; }
   box-shadow: none;
   color: #17110c;
 }
-.send:hover { background: var(--accent-strong); box-shadow: none; transform: translateY(-1px); }
-.send:active { transform: none; }
-.send svg { stroke: currentColor; }
+.studio .send:hover { background: var(--accent-strong); box-shadow: none; transform: translateY(-1px); }
+.studio .send:active { transform: none; }
+.studio .send svg { stroke: currentColor; }
 
 .operator-empty { padding-top: 28px; }
-.identity { padding-block: 12px 20px; }
-.ninja-emblem { width: 42px; filter: none; animation: none; }
+.studio .identity { padding-block: 12px 20px; }
+.studio .ninja-emblem { width: 42px; filter: none; animation: none; }
 .ninja-emblem::before { display: none; }
 .emblem-shell { stroke: rgba(217,139,82,.35); }
 .emblem-band { fill: var(--accent); }
@@ -2215,7 +2215,7 @@ a.rail-action { text-decoration: none; }
 }
 .starter:hover svg { color: var(--accent-strong); }
 
-.studio-rail {
+.studio .studio-rail {
   z-index: 40;
   top: calc(var(--studio-header-height) + 10px);
   bottom: max(10px, var(--studio-safe-bottom));
@@ -2238,7 +2238,7 @@ a.rail-action { text-decoration: none; }
   background: rgba(0,0,0,.48);
   backdrop-filter: blur(2px);
 }
-.studio.rail-docked { --rail-offset: 0px; }
+.studio.rail-docked:not(.preview-expanded) { --rail-offset: 0px; }
 .studio.rail-docked .studio-rail { box-shadow: 0 24px 80px -24px rgba(0,0,0,.82); animation: rail-in .16s var(--ease) both; }
 .rail-top { gap: 8px; }
 .rail-new {
@@ -2345,7 +2345,7 @@ a.rail-action { text-decoration: none; }
 .rail-tools-item .rail-action-label { display: none; }
 .rail-tools-item:focus-visible { outline-offset: -2px; }
 
-.scene {
+.studio .scene {
   background: #101213;
   border-left-color: var(--line-1);
   box-shadow: -20px 0 60px -45px rgba(0,0,0,.75);
