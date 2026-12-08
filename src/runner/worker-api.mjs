@@ -5519,6 +5519,56 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    // The room state lives in the same project Durable Object as the owner, workspace and mission journal.
+    // Joining is invite-capability based; gameplay actions require the per-player bearer token.
+    if (parts.length === 5 && parts[3] === 'world' && parts[4] === 'rooms' && request.method === 'POST') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let input;
+      try { input = await readJson(request, 8 * 1024); }
+      catch (error) { return errorResponse(error); }
+      try {
+        const created = await access.project.createWorldSession({ displayName: input.displayName });
+        return response(201, { ok: true, ...created });
+      } catch { return response(503, { ok: false, error: 'WORLD_SESSION_CREATE_FAILED' }); }
+    }
+    if (parts.length === 7 && parts[3] === 'world' && parts[4] === 'rooms' && parts[6] === 'join' && request.method === 'POST') {
+      let input;
+      try { input = await readJson(request, 8 * 1024); }
+      catch (error) { return errorResponse(error); }
+      try {
+        const joined = await coordinator(env, projectId).joinWorldSession({
+          roomId: parts[5], inviteCode: input.inviteCode, displayName: input.displayName
+        });
+        return response(joined.ok ? 200 : 403, joined);
+      } catch { return response(503, { ok: false, error: 'WORLD_SESSION_JOIN_FAILED' }); }
+    }
+    if (parts.length === 7 && parts[3] === 'world' && parts[4] === 'rooms' && parts[6] === 'state' && request.method === 'GET') {
+      const playerToken = request.headers.get('x-nyaninja-world-player');
+      try {
+        const result = await coordinator(env, projectId).getWorldSessionState({ roomId: parts[5], playerToken });
+        return response(result.ok ? 200 : 403, result);
+      } catch { return response(503, { ok: false, error: 'WORLD_SESSION_READ_FAILED' }); }
+    }
+    if (parts.length === 7 && parts[3] === 'world' && parts[4] === 'rooms' && parts[6] === 'actions' && request.method === 'POST') {
+      const playerToken = request.headers.get('x-nyaninja-world-player');
+      let input;
+      try { input = await readJson(request, 8 * 1024); }
+      catch (error) { return errorResponse(error); }
+      try {
+        const result = await coordinator(env, projectId).actInWorldSession({
+          roomId: parts[5], playerToken, clientSeq: input.clientSeq, action: input.action
+        });
+        return response(result.ok ? 200 : 403, result);
+      } catch { return response(503, { ok: false, error: 'WORLD_ACTION_FAILED' }); }
+    }
+    if (parts.length === 7 && parts[3] === 'world' && parts[4] === 'rooms' && parts[6] === 'close' && request.method === 'POST') {
+      const playerToken = request.headers.get('x-nyaninja-world-player');
+      try {
+        const result = await coordinator(env, projectId).closeWorldSession({ roomId: parts[5], playerToken });
+        return response(result.ok ? 200 : 403, result);
+      } catch { return response(503, { ok: false, error: 'WORLD_SESSION_CLOSE_FAILED' }); }
+    }
     if (parts.length === 5 && parts[3] === 'repair-sandbox' && parts[4] === 'probe' && request.method === 'POST') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
