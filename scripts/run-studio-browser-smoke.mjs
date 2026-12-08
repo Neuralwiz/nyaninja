@@ -176,13 +176,15 @@ try {
       preview: rect('#projectPreview'),
       headerOpacity: getComputedStyle(document.querySelector('#studioHeader')).opacity,
       headerPointerEvents: getComputedStyle(document.querySelector('#studioHeader')).pointerEvents,
-      panelHeadDisplay: getComputedStyle(document.querySelector('.studio-panel-head')).display
+      panelHeadDisplay: getComputedStyle(document.querySelector('.studio-panel-head')).display,
+      previewStateDisplay: getComputedStyle(document.querySelector('#previewState')).display
     };
   });
   assert.ok(immersive.scene.top <= 1 && immersive.scene.left <= 1 && immersive.scene.right >= 389 && immersive.scene.bottom >= 843, 'expanded play does not use the full phone viewport: ' + JSON.stringify(immersive));
   assert.equal(immersive.headerOpacity, '0', 'Studio header remains visible over expanded gameplay');
   assert.equal(immersive.headerPointerEvents, 'none', 'hidden Studio header still intercepts gameplay input');
   assert.equal(immersive.panelHeadDisplay, 'none', 'Studio panel chrome remains visible in immersive play');
+  assert.equal(immersive.previewStateDisplay, 'none', 'preview status overlay competes with the game in immersive play');
   await page.screenshot({ path: resolve(OUTPUT, 'phone-immersive-play.png') });
   await page.evaluate(() => document.querySelector('#studio').classList.remove('preview-expanded'));
   await page.keyboard.press('Escape');
