@@ -44,7 +44,7 @@ test('creates an isolated browser profile on a dedicated origin', () => {
 });
 
 import { Script } from 'node:vm';
-import { buildGodotBrowserRunCode, validateGodotBrowserEvidence } from '../src/adapters/game/godot-web-runtime.mjs';
+import { buildGodotBrowserRunCode, runGodotBrowserRuntimeProbe, validateGodotBrowserEvidence } from '../src/adapters/game/godot-web-runtime.mjs';
 
 const manifest = {
   engine: 'godot',
@@ -90,4 +90,36 @@ test('does not confuse a loaded page with a running Godot game', () => {
     type: 'godot_browser_probe', artifactDigest: 'c'.repeat(64),
     inventoryDigest: manifest.inventoryDigest, runtimeOrigin: 'https://runtime.example.net'
   }, { manifest, runtimeOrigin: 'https://runtime.example.net' }), /GODOT_BROWSER_EVIDENCE_BINDING_INVALID/);
+});
+
+
+test('runs the Godot readiness probe through the shared Browser Run executor', async () => {
+  const result = await runGodotBrowserRuntimeProbe({
+    artifactUrl: 'https://runtime.example.net/project/index.html',
+    runtimeOrigin: 'https://runtime.example.net',
+    manifest,
+    executeBrowser: async code => {
+      assert.doesNotThrow(() => new Script('(' + code + ')'));
+      return {
+        status: 'completed',
+        result: {
+          type: 'godot_browser_probe', status: 'runtime_ready',
+          artifactDigest: manifest.artifactDigest, inventoryDigest: manifest.inventoryDigest,
+          runtimeOrigin: 'https://runtime.example.net', pageLoaded: true,
+          engineReady: true, canvasVisible: true, wasmLoaded: true, packLoaded: true,
+          contextLost: false, pageErrors: [], consoleErrors: [], resourceErrors: []
+        }
+      };
+    }
+  });
+  assert.equal(result.status, 'runtime_ready');
+  assert.equal(result.engine, 'godot');
+  assert.throws(() => runGodotBrowserRuntimeProbe({
+    artifactUrl: 'https://runtime.example.net/project/index.html',
+    runtimeOrigin: 'https://other.example.net', manifest, executeBrowser: async () => ({ status: 'completed' })
+  }), /GODOT_BROWSER_RUNTIME_ORIGIN_MISMATCH/);
+  await assert.rejects(() => runGodotBrowserRuntimeProbe({
+    artifactUrl: 'https://runtime.example.net/project/index.html',
+    runtimeOrigin: 'https://runtime.example.net', manifest, executeBrowser: async () => ({ status: 'error' })
+  }), /GODOT_BROWSER_PROBE_EXECUTION_FAILED/);
 });
