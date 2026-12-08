@@ -11,7 +11,16 @@ import { gameMomentsSource, GAME_MOMENTS_PATH, GAME_MOMENTS_VERSION } from '../c
 import { gameSlotEngineSource, nyaSlot, GAME_SLOT_ENGINE_PATH, GAME_SLOT_ENGINE_VERSION, GAME_SLOT_SPEC_PATH } from '../core/game-slot-engine.mjs';
 import { tuneSlotSpec, verifySlotSpec, validateSlotQualityProfile } from '../core/game-slot-math.mjs';
 
-const WRITE_TOOLS = new Set(['workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file', 'game_install_runtime_kit', 'game_install_moments', 'slot_design_math', 'web_scaffold_app']);
+const WRITE_TOOLS = new Set([
+  'workspace_write_file', 'workspace_append_file', 'workspace_restore_file', 'workspace_delete_file',
+  'game_install_runtime_kit', 'game_install_moments', 'slot_design_math', 'web_scaffold_app',
+  // Binary assets live in the project asset store/R2 before they are hydrated into a build.
+  // Treat every asset-producing or asset-binding operation as a source mutation so a build
+  // made before the operation can never certify the newer project state.
+  'game_asset_generate', 'game_asset_generate_set', 'game_asset_edit', 'game_asset_upload',
+  'project_asset_upload', 'project_visual_asset_generate', 'game_asset_sequence',
+  'game_asset_animation_runtime'
+]);
 const isOkTool = (receipt, name) => receipt?.kind === 'tool' && receipt.status === 'ok' && (!name || receipt.name === name);
 const mutated = receipt => {
   if (!isOkTool(receipt)) return false;
