@@ -41,8 +41,7 @@ function addCost({missionId,epoch,seq,costUsd,kind,estimated}){
 /* ── Markup ────────────────────────────────────────────────────────────────── */
 const root=document.createElement("div");root.className="credits";root.id="credits";
 root.innerHTML=
- '<button type="button" class="credits-stop" id="creditsStop" hidden aria-label="Stoppa körningen"><i aria-hidden="true"></i><span>Stoppa</span></button>'+
- '<button type="button" class="credits-chip" id="creditsChip" aria-expanded="false" aria-controls="creditsPanel" aria-label="xAI-krediter"><span class="credits-label">xAI</span><b class="credits-value" id="creditsValue">…</b><em class="credits-run" id="creditsRun" hidden></em></button>'+
+ '<button type="button" class="credits-chip" id="creditsChip" aria-expanded="false" aria-controls="creditsPanel" aria-label="Visa förbrukning"><span class="credits-label">Förbrukning</span><b class="credits-value" id="creditsValue">…</b><em class="credits-run" id="creditsRun" hidden></em></button>'+
  '<section class="credits-panel" id="creditsPanel" hidden aria-label="xAI-krediter och kostnad">'+
   '<dl>'+
    '<div><dt>Kvar att använda</dt><dd id="creditsRemaining">…</dd></div>'+
@@ -51,10 +50,12 @@ root.innerHTML=
   '</dl>'+
   '<p class="credits-note" id="creditsNote"></p>'+
  '</section>';
-const anchor=document.getElementById("headerOperatorState");
-header.insertBefore(root,anchor||null);
+const railFoot=document.querySelector("#studioRail .rail-foot");
+if(railFoot)railFoot.prepend(root);
+const stop=document.createElement("button");stop.type="button";stop.className="credits-stop";stop.id="creditsStop";stop.hidden=true;stop.setAttribute("aria-label","Stoppa körningen");stop.innerHTML='<i aria-hidden="true"></i><span>Stoppa</span>';
+header.insertBefore(stop,document.getElementById("headerOperatorState")||null);
 const $=id=>document.getElementById(id);
-const chip=$("creditsChip"),panel=$("creditsPanel"),stop=$("creditsStop");
+const chip=$("creditsChip"),panel=$("creditsPanel");
 
 let snapshot=null,running=false,mode="idle";
 
