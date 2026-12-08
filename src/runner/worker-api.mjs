@@ -3713,7 +3713,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'game_asset_sequence',
-        description: 'Build a verified, ordered animation sequence from existing private-R2 PNG/JPEG/WebP frame assets. Supply the stable gameObjectId, animationState and 2–64 asset IDs with their exact current SHA-256 values in playback order. The tool verifies each stored object, hash, format and identical frame dimensions, then returns a runtime-ready sequence descriptor with relative public URLs, FPS, duration and loop behavior. It does not generate images or create another asset registry; use the returned descriptor to wire the existing game runtime.',
+        description: 'Build a verified, ordered animation sequence from existing private-R2 PNG/JPEG/WebP frame assets. Supply the stable gameObjectId, animationState and 2–64 asset IDs with their exact current SHA-256 values in playback order. The tool verifies each stored object, hash, format and identical frame dimensions, then returns a runtime-ready sequence descriptor with relative public URLs, FPS, duration, loop behavior and a consistent authored pivot when present. It does not generate images or create another asset registry; use the returned descriptor to wire the existing game runtime.',
         risk: 'read', version: '1.0.0',
         capabilities: ["workspace.read"], effects: ["workspace.read"],
         inputSchema: {
@@ -3761,7 +3761,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 asset.binding?.sequenceId !== name || asset.binding?.frameIndex !== verified.length) {
               throw new Error('GAME_ASSET_SEQUENCE_BINDING_MISMATCH');
             }
-            if (!['image/png','image/jpeg','image/webp'].includes(asset.contentType) ||
+            const framePivot = asset.binding?.pivot ?? null;\n            if (framePivot && (!Number.isFinite(framePivot.x) || !Number.isFinite(framePivot.y) || framePivot.x < 0 || framePivot.x > 1 || framePivot.y < 0 || framePivot.y > 1)) throw new Error('GAME_ASSET_SEQUENCE_PIVOT_INVALID');\n            if (!pivotInitialized) { authoredPivot = framePivot; pivotInitialized = true; }\n            else if (JSON.stringify(framePivot) !== JSON.stringify(authoredPivot)) throw new Error('GAME_ASSET_SEQUENCE_PIVOT_MISMATCH');\n            if (!['image/png','image/jpeg','image/webp'].includes(asset.contentType) ||
                 !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 4 * 1024 * 1024 ||
                 typeof asset.objectKey !== 'string') {
               throw new Error('GAME_ASSET_SEQUENCE_FRAME_UNSUPPORTED');
@@ -3785,7 +3785,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               expectedSha256: frame.expectedSha256
             });
           }
-          return { ...buildGameAssetAnimationSequence({ assets: verified, name, fps, loop }), binding: { gameObjectId, animationState, sequenceId: name } };
+          return { ...buildGameAssetAnimationSequence({ assets: verified, name, fps, loop, ...(authoredPivot ? { pivot: authoredPivot } : {}) }), binding: { gameObjectId, animationState, sequenceId: name } };
         }
       });
       // Free deterministic raster processing is available independently of paid image generation.
