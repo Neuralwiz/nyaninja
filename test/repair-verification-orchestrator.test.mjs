@@ -1,0 +1,130 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createRepairVerificationOrchestrator } from '../src/core/repair-verification-orchestrator.mjs';
+
+const digest = value => String(value).repeat(64).slice(0, 64);
+
+function fixture({ revision = 12, status = 'awaiting_verification', buildResult = null, verifierResult = null } = {}) {
+  const events = [];
+  const checks = ['project_build', 'compiled_artifact_browser_run', 'independent_verifier']
+    .map(id => ({ id, status: 'not_run' }));
+  let mission = {
+    projectId: 'project-1', missionId: 'mission-1',
+    repairVerification: {
+      actionDigest: digest('a'), capsuleSha256: digest('b'), sourceRevision: 12,
+      attempt: 0, status, startedAt: null, checks
+    }
+  };
+  const coordinator = {
+    async getMission() { return structuredClone(mission); },
+    async getWorkspaceExecutionSnapshot() {
+      return { revision, files: [{ path: 'index.html', sha256: digest('c'), version: 3 }] };
+    },
+    async appendMissionEvent(event) {
+      events.push(structuredClone(event));
+      const p = event.payload;
+      if (event.type === 'mission.repair_verification_started') {
+        mission.repairVerification = { ...mission.repairVerification, status: 'running',
+          attempt: p.attempt, snapshotDigest: p.snapshotDigest, startedAt: new Date().toISOString(),
+          checks: checks.map(check => ({ ...check, status: 'not_run' })) };
+      } else if (event.type === 'mission.repair_check_recorded') {
+        mission.repairVerification.checks = mission.repairVerification.checks.map(check =>
+          check.id === p.checkId ? { ...check, status: p.status, ...p } : check);
+      } else if (event.type === 'mission.repair_verification_completed') {
+        mission.repairVerification = { ...mission.repairVerification, status: p.status,
+          finalEvidenceDigest: p.evidenceDigest, completedAt: new Date().toISOString() };
+      }
+      return { created: true, mission: structuredClone(mission) };
+    }
+  };
+  const registry = {
+    get(name) {
+      if (name !== 'project_build') return null;
+      return { name, availability: true, execute: async () => structuredClone(buildResult) };
+    }
+  };
+  const verifier = async input => ({
+    status: verifierResult ?? 'passed',
+    resultDigest: input.resultDigest
+  });
+  return { coordinator, registry, verifier, events, getMission: () => structuredClone(mission) };
+}
+
+const successfulBuild = {
+  schema: 'nyaninja/project-build-result/v1',
+  status: 'commands_passed', workspaceRevision: 12, workspaceIntegrityStatus: 'verified',
+  artifactStatus: 'captured',
+  artifactManifest: { workspaceRevision: 12, artifactDigest: digest('d') },
+  browserStatus: 'inspected',
+  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0 }
+};
+
+test('orchestrator builds and inspects the exact repair revision, then records an independent verifier pass', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+
+  assert.equal(result.status, 'passed');
+  assert.deepEqual(result.checks.map(check => check.status), ['passed', 'passed', 'passed']);
+  assert.deepEqual(f.events.map(event => event.type), [
+    'mission.repair_verification_started',
+    'mission.repair_check_recorded',
+    'mission.repair_check_recorded',
+    'mission.repair_check_recorded',
+    'mission.repair_verification_completed'
+  ]);
+  assert.equal(f.events.every(event => event.correlationId === 'mission-1'), true);
+  assert.equal(f.events[0].payload.sourceRevision, 12);
+  assert.equal(f.events[0].payload.snapshotDigest.length, 64);
+  assert.equal(f.getMission().repairVerification.status, 'passed');
+});
+
+test('orchestrator never verifies a different workspace revision', async () => {
+  const f = fixture({ revision: 13, buildResult: successfulBuild });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.checks.every(check => check.reason === 'REPAIR_SOURCE_REVISION_CHANGED'), true);
+  assert.equal(f.events.some(event => event.type === 'mission.repair_check_recorded' && event.payload.status === 'passed'), false);
+});
+
+test('orchestrator leaves independent verification not_run when no separately bound verifier exists', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'not_run');
+  assert.equal(result.checks[2].status, 'not_run');
+});
+
+test('orchestrator does not claim a pass when the build or artifact browser inspection is inconclusive', async () => {
+  const f = fixture({ buildResult: { ...successfulBuild, workspaceIntegrityStatus: 'unknown', browserStatus: 'inconclusive' } });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.checks[0].status, 'unknown');
+  assert.equal(result.checks[1].status, 'unknown');
+  assert.equal(result.checks[2].status, 'not_run');
+});
+
+test('orchestrator does not rerun an active verification attempt', async () => {
+  const f = fixture({ status: 'running', buildResult: successfulBuild });
+  f.coordinator.getMission = async () => ({
+    projectId: 'project-1', missionId: 'mission-1',
+    repairVerification: { ...f.getMission().repairVerification, status: 'running',
+      attempt: 1, startedAt: new Date().toISOString() }
+  });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry, verifier: f.verifier,
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'running');
+  assert.equal(result.skipped, true);
+  assert.equal(f.events.length, 0);
+});
