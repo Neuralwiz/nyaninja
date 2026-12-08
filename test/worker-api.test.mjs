@@ -2433,7 +2433,7 @@ test('R2 binary hydration excludes product assets and rejects unsafe paths, exte
     { ...base, path: 'public/assets/../secret.png' },
     { ...base, path: 'public/assets/hero.jpg' },
     { ...base, objectKey: 'projects/other/assets/' + sha256 },
-    { ...base, assetId: 'other', path: 'public/assets/other.png' }
+    { ...base, assetId: 'other' }
   ]) {
     const list = invalid.assetId === 'other'
       ? [base, invalid]
@@ -2447,7 +2447,7 @@ test('R2 binary asset hydration refuses project payloads above the execution tra
   const projectId = 'a'.repeat(32);
   let fetched = false;
   const coordinator = { async listProjectAssets() {
-    return [{ path: 'public/assets/oversized.png', objectKey: 'oversized', sha256: '0'.repeat(64), size: 8 * 1024 * 1024 + 1 }];
+    return [{ assetId: 'oversized', path: 'public/assets/oversized.png', objectKey: 'projects/' + projectId + '/assets/' + '0'.repeat(64), sha256: '0'.repeat(64), size: 8 * 1024 * 1024 + 1, contentType: 'image/png', scope: 'game' }];
   }};
   const bucket = { async get() { fetched = true; throw new Error('must not fetch oversized object'); } };
   await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId), /PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED/);
@@ -2458,7 +2458,7 @@ test('R2 binary asset hydration fails closed when the stored object hash does no
   const bytes = new Uint8Array([1,2,3,4]);
   const projectId = 'a'.repeat(32);
   const sha256 = createHash('sha256').update(bytes).digest('hex');
-  const coordinator = { async listProjectAssets() { return [{ path: 'public/assets/a.png', objectKey: 'object', sha256, size: 4 }]; } };
+  const coordinator = { async listProjectAssets() { return [{ assetId: 'a', path: 'public/assets/a.png', objectKey: 'projects/' + projectId + '/assets/' + sha256, sha256, size: 4, contentType: 'image/png', scope: 'game' }]; } };
   const bucket = { async get() { return { size: 4, customMetadata: { sha256, projectId }, async arrayBuffer() { return new Uint8Array([4,3,2,1]).buffer; } }; } };
   await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId), /PROJECT_BINARY_ASSET_HASH_MISMATCH/);
 });
