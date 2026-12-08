@@ -115,6 +115,9 @@ test('asset audit requires exact rendered hash provenance for bound animation fr
     artifactFiles:animationBuild, browserEvidence:baseEvidence });
   assert.equal(verified.status,'verified');
   assert.equal(verified.items.every(item => item.animationUse === 'rendered'),true);
+  assert.equal(verified.animationEvidenceStatus,'inspected');
+  assert.equal(verified.animationEvidenceCount,2);
+  assert.equal(verified.animationEvidence[1].sequenceId,'hero-walk');
 
   const missingFrame = auditProjectAssetUsage({ assets:animationAssets, workspaceFiles:animationWorkspace,
     artifactFiles:animationBuild, browserEvidence:{ ...baseEvidence, animationAssets:baseEvidence.animationAssets.slice(0,1) } });
@@ -123,8 +126,8 @@ test('asset audit requires exact rendered hash provenance for bound animation fr
   assert.equal(missingFrame.items[1].animationUse,'not_observed');
 
   const wrongHash = auditProjectAssetUsage({ assets:animationAssets, workspaceFiles:animationWorkspace,
-    artifactFiles:animationBuild, browserEvidence:{ ...baseEvidence, animationAssets:baseEvidence.animationAssets.map(row =>
-      row.assetId === 'hero-walk-1' ? { ...row, sha256:'c'.repeat(64) } : row) } });
+    artifactFiles:animationBuild, browserEvidence:{ ...baseEvidence, animationAssets:[...baseEvidence.animationAssets,
+      { ...baseEvidence.animationAssets[1], sha256:'c'.repeat(64) }] } });
   assert.equal(wrongHash.status,'failed');
   assert.equal(wrongHash.items[1].status,'animation_provenance_mismatch');
   assert.equal(wrongHash.items[1].animationUse,'provenance_mismatch');
