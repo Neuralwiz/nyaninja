@@ -138,7 +138,9 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
     throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
   }
   const listed = await projectCoordinator.listProjectAssets({ projectId });
-  if (!Array.isArray(listed)) throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
+  if (!Array.isArray(listed) || listed.some(asset => asset?.scope !== undefined && !['game', 'product'].includes(asset.scope))) {
+    throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
+  }
 
   // Product/web art shares the durable inventory, but must never leak into a game build.
   // When a source snapshot is available, hydrate only exact asset paths it actually references;
