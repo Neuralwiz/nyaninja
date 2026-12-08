@@ -666,3 +666,38 @@ test('repair application evidence remains appendable after a Mission is terminal
   assert.equal(m.state, 'completed');
   assert.equal(m.lastRepairApplication.revision, 1);
 });
+
+test('durable Mission activity accepts only complete digest-bound owner requirement contracts', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'requirements-run', attemptId: 'requirements-attempt' });
+  const body = {
+    schema: 'nyaninja/game-requirement-contract/v1',
+    intent: 'Build a game with a working door and a collectible relic.',
+    objectives: [
+      { id: 'working-door', sourceText: 'working door', outcome: 'The door opens when activated', importance: 0.9 },
+      { id: 'collectible-relic', sourceText: 'collectible relic', outcome: 'The relic is added to inventory', importance: 0.8 }
+    ],
+    sourceDigest: createHash('sha256').update('Build a game with a working door and a collectible relic.').digest('hex')
+  };
+  const requirementContract = { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
+  const batch = contract => ({
+    runId: 'requirements-run', attemptId: 'requirements-attempt',
+    firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{
+      index: 1, activityType: 'gameplay.requirements_contract_registered',
+      label: 'Spelkraven är registrerade', tone: 'success',
+      details: { requirementContract: contract }
+    }]
+  });
+  const accepted = apply(m, 'mission.agent_activity', batch(requirementContract));
+  assert.equal(accepted.lastAgentRun.activityCount, 1);
+  assert.throws(() => apply(m, 'mission.agent_activity', batch({
+    ...requirementContract,
+    objectives: requirementContract.objectives.map(row => ({ ...row, outcome: 'Tampered outcome' }))
+  })), /MISSION_ACTIVITY_DETAIL_INVALID/);
+  assert.throws(() => apply(m, 'mission.agent_activity', batch({
+    ...requirementContract,
+    intent: 'A different owner request'
+  })), /MISSION_ACTIVITY_DETAIL_INVALID/);
+});
