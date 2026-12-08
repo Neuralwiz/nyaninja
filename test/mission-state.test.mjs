@@ -529,6 +529,11 @@ test('repair verification requirement rejects mismatched application evidence an
     capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 2, revision: 3,
     files: [{ path: '../escape.mjs', previousSha256: null, sha256: 'd'.repeat(64), version: 1, revision: 3 }]
   }), /MISSION_REPAIR_APPLICATION_FILE_INVALID/);
+  assert.throws(() => apply(m, 'mission.repair_candidate_applied', {
+    permitId: 'permit-repair-4', actionDigest: '2'.repeat(64), candidateId: 'candidate-4',
+    capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 2, revision: 3,
+    files: [{ path: 'src\\\\app.mjs', previousSha256: null, sha256: 'd'.repeat(64), version: 1, revision: 3 }]
+  }), /MISSION_REPAIR_APPLICATION_FILE_INVALID/);
 });
 
 test('repair application evidence remains appendable after a Mission is terminal', () => {
