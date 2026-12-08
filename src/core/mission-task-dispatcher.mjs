@@ -140,6 +140,7 @@ export function createMissionTaskDispatcher({
     const { task, signal, idempotencyKey, dependencyResults } = input;
     const { tool } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
+    const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
     if (!validation.ok) fail('MISSION_TOOL_ARGUMENTS_INVALID:' + validation.code + ':' + validation.path);
     if (task.requiresApproval === true || tool.approvalPolicy === 'always' ||
@@ -147,7 +148,7 @@ export function createMissionTaskDispatcher({
         tool.effects.includes('workspace.delete')) {
       if (typeof consumeApproval !== 'function') fail('OWNER_APPROVAL_CONSUMER_UNAVAILABLE');
       await consumeApproval({
-        task: structuredClone(task), toolName: tool.name, toolVersion: tool.version,
+        task: structuredClone(taskWithResolvedArguments), toolName: tool.name, toolVersion: tool.version,
         arguments: structuredClone(args), missionId: input.missionId,
         projectId: input.projectId, planDigest: input.planDigest
       });
@@ -180,9 +181,10 @@ export function createMissionTaskDispatcher({
     let args;
     try { args = resolveTaskArguments(input.task, input.dependencyResults); }
     catch (error) { return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'MISSION_TASK_INPUT_BINDING_INVALID' }; }
+    const taskWithResolvedArguments = { ...input.task, context: { ...input.task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
     if (!validation.ok) return { allowed: false, reason: 'MISSION_TOOL_ARGUMENTS_INVALID' };
-    const decision = await authorizeTask(input);
+    const decision = await authorizeTask({ ...input, task: taskWithResolvedArguments });
     if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };
     if ((tool.approvalPolicy === 'always' || input.task.requiresApproval) && decision.approved !== true) {
       return { ...decision, allowed: false, reason: 'OWNER_APPROVAL_REQUIRED' };
