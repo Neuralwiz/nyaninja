@@ -124,7 +124,9 @@ export function compileMissionPlan({ plan, capabilityProfiles, maxTasks = MAX_TA
     const dependsOn = assertStringList(task.dependsOn ?? [], 'MISSION_TASK_DEPENDENCIES_INVALID', 8);
     if (dependsOn.includes(task.id)) fail('MISSION_TASK_SELF_DEPENDENCY');
     const context = boundedJson(task.context ?? {}, 8192, 'MISSION_TASK_CONTEXT_INVALID');
-    context.inputBindings = validateInputBindings(context.inputBindings, { taskId: task.id, dependsOn });
+    const inputBindings = validateInputBindings(context.inputBindings, { taskId: task.id, dependsOn });
+    if (inputBindings.length) context.inputBindings = inputBindings;
+    else delete context.inputBindings;
     assertString(task.resultSchema, 'MISSION_TASK_RESULT_SCHEMA_INVALID', 160);
     return {
       id: task.id,
