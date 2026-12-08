@@ -450,11 +450,22 @@ function evaluateClaim(claim, run) {
         : proven('readability', { signal: 'render.readability', after: findings.summary });
     }
     case 'animation': {
-      const anim = at(a, 'render.animStates');
-      if (!anim || typeof anim !== 'object' || !Object.keys(anim).length) return missing('RENDER_TELEMETRY_MISSING', ['render.animStates (NyaKit.draw state)']);
-      const animated = Object.entries(anim).filter(([, states]) => Array.isArray(states) && states.length >= 2);
-      return animated.length ? proven('global', { signal: 'render.animStates', after: Object.fromEntries(animated.slice(0, 4)) })
-        : failed('global', 'ONLY_ONE_ANIMATION_STATE_SHOWN', { states: anim });
+      const frames = at(a, 'render.animationFrames');
+      if (!frames || typeof frames !== 'object' || !Object.keys(frames).length) {
+        return missing('RENDER_TELEMETRY_MISSING', ['render.animationFrames (NyaKit actually drawn frames)']);
+      }
+      const animated = [];
+      for (const [type, states] of Object.entries(frames).slice(0, 48)) {
+        if (!states || typeof states !== 'object') continue;
+        for (const [state, row] of Object.entries(states).slice(0, 24)) {
+          const indices = Array.isArray(row?.frameIndices) ? [...new Set(row.frameIndices.filter(Number.isSafeInteger))] : [];
+          if (row?.animated === true && row.framesDrawn >= 2 && indices.length >= 2) {
+            animated.push({ type, state, framesDrawn: row.framesDrawn, frameIndices: indices.slice(0, 16), draws: row.draws ?? 0 });
+          }
+        }
+      }
+      return animated.length ? proven('global', { signal: 'render.animationFrames', after: animated.slice(0, 4) })
+        : failed('global', 'NO_MULTI_FRAME_ANIMATION_RENDERED', { animationFrames: frames, states: at(a, 'render.animStates') ?? null });
     }
     default: return notRun(scenarioId, 'CLAIM_UNKNOWN');
   }
@@ -589,6 +600,7 @@ const REASON_TEXT = {
   SPRITE_BACKGROUND_NOT_REMOVED: 'några sprites har kvar bakgrunden',
   NO_SPRITES_LOADED: 'inga sprites laddades',
   ONLY_ONE_ANIMATION_STATE_SHOWN: 'bara ett animationsläge syntes',
+  NO_MULTI_FRAME_ANIMATION_RENDERED: 'ingen animation med flera faktiska bildrutor visades i speltestet',
   ASSETS_HARD_TO_READ: 'några figurer är för små, för stora eller smälter in i bakgrunden',
   PHONE_VIEWPORT_NOT_MEASURED: 'mobilstorleken gick inte att mäta',
   MOMENTS_RUNTIME_MISSING: 'spelet laddar inte NyaMoments',
