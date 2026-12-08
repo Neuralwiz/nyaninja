@@ -111,6 +111,10 @@ export function projectBinaryAssetInputDigest(assets) {
     return left < right ? -1 : left > right ? 1 : 0;
   });
   const digest = createHash('sha256');
+  if (typeof assets.inventoryDigest === 'string' && /^[a-f0-9]{64}$/.test(assets.inventoryDigest)) {
+    digest.update(assets.inventoryDigest, 'utf8');
+    digest.update('\n');
+  }
   for (const asset of rows) {
     if (typeof asset?.path !== 'string' || !asset.path ||
         typeof asset?.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(asset.sha256)) {
@@ -148,6 +152,7 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
     'audio/wav': ['wav'], 'video/mp4': ['mp4'], 'font/woff2': ['woff2']
   });
   const output = [];
+  const inventory = [];
   const paths = new Set();
   const ids = new Set();
   let totalBytes = 0;
@@ -186,7 +191,18 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
       throw new Error('PROJECT_BINARY_ASSET_HASH_MISMATCH');
     }
     output.push({ path: asset.path, sha256: asset.sha256, contentBase64: Buffer.from(bytes).toString('base64') });
+    inventory.push({
+      assetId: asset.assetId, kind: asset.kind ?? null, role: asset.role ?? null,
+      path: asset.path, binding: asset.binding ?? null, contentType: asset.contentType,
+      sha256: asset.sha256, size: asset.size, scope: asset.scope ?? 'game',
+      version: Number.isSafeInteger(asset.version) ? asset.version : null
+    });
   }
+  inventory.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  Object.defineProperty(output, 'inventoryDigest', {
+    value: createHash('sha256').update(canonicalJson(inventory)).digest('hex'),
+    enumerable: false
+  });
   return output;
 }
 
