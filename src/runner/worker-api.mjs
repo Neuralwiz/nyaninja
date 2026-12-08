@@ -14,6 +14,7 @@ import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, referenc
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
+import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedural-sprite-tool.mjs';
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
@@ -3819,7 +3820,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
       });
       // Free deterministic raster processing is available independently of paid image generation.
-      if (typeof env.GAME_ASSETS?.get === 'function') registry.register(createGameAssetRasterTool({ projectCoordinator, bucket: env.GAME_ASSETS, projectId }));
+      if (typeof env.GAME_ASSETS?.get === 'function') {
+        registry.register(createGameAssetRasterTool({ projectCoordinator, bucket: env.GAME_ASSETS, projectId }));
+        registry.register(createGameAssetProceduralSpriteTool({ projectCoordinator, projectId }));
+      }
       // Paid image generation is available to the Operator whenever configured; the durable budget governs spend.
       // Do not make the user explicitly request art: the Operator selects paid assets
       // when the game brief needs them, under the existing durable project budget.
