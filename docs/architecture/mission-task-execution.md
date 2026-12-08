@@ -62,6 +62,35 @@ These adapters are intentionally explicit. The scheduler itself does not create 
 
 The scheduler emits structured events for readiness, authorization holds, claim contention, task start, deferred Runner handoff, completion and unknown outcomes. Its callback is awaited before the scheduler advances. Commander projects bounded task transitions into the same Mission event stream as `mission.task_activity`, keyed by the immutable plan/task/claim identity; the Worker can also forward the events into Live Engineering. The shared runtime records bounded task events in its hash-chained RunJournal. Task state and result payloads remain in the per-project Durable Object task store. Mission activity events deliberately contain no raw task result or tool arguments and are operational history, not independent proof receipts.
 
+## Same-Mission repair verification evidence
+
+An owner-approved repair application creates `mission.repair_candidate_applied`
+and `mission.repair_verification_required` in the same Mission. The reducer now
+projects a bounded verification lifecycle rather than leaving this as a single
+`awaiting_verification` flag:
+
+- `mission.repair_verification_started` binds one attempt to the applied
+  action digest, Change Capsule digest, exact source revision and immutable
+  workspace snapshot digest.
+- `mission.repair_check_recorded` records one of the required checks:
+  `project_build`, `compiled_artifact_browser_run`, or
+  `independent_verifier`. Every result is bound to the same action, capsule,
+  attempt and source revision. A passed Browser Run must identify its artifact;
+  a passed independent verifier must identify the verifier.
+- `mission.repair_verification_completed` accepts `passed` only when all
+  three checks are independently recorded as passed. Failed, unknown and
+  not-run outcomes remain distinct. Duplicate checks, stale revisions,
+  mismatched identities and false-green completion are rejected.
+- The projection is reconstructed from the existing Mission event stream and
+  is returned by the owner-permit status route. No second verification journal
+  is introduced.
+
+This is the durable evidence/state contract, **not yet the automatic executor**.
+The Worker still needs to dispatch the build, exact-artifact Browser Run and
+separate read-only verifier from a recoverable background orchestration path.
+Until that dispatcher exists, a repair remains awaiting verification; these
+events must not be interpreted as proof that any check ran.
+
 ## Current maturity boundary
 
 Implemented and locally tested:
