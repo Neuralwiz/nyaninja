@@ -116,7 +116,9 @@ export function projectBinaryAssetInputDigest(assets) {
     digest.update('\n');
   }
   for (const asset of rows) {
-    if (typeof asset?.path !== 'string' || !asset.path ||
+    if (typeof asset?.path !== 'string' ||
+        !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(asset.path) ||
+        asset.path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
         typeof asset?.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(asset.sha256)) {
       throw new Error('PROJECT_BINARY_ASSET_DIGEST_INPUT_INVALID');
     }
