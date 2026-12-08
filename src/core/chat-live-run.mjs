@@ -89,6 +89,9 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
   const encoder = new TextEncoder();
   // In-memory state. A Durable Object is unique, so "pump is set" means the run is alive right here.
   let pump = null;            // { epoch, message, clientMessageId, requestFingerprint, reader, stopped }
+  // Reserve the start before the first awaited launch step. Durable Objects can interleave
+  // concurrent requests at awaits, so `pump` alone leaves a window for duplicate paid runs.
+  let starting = null;         // { clientMessageId, requestFingerprint, promise }
   let epoch = null, seq = 0, frames = [], replayBytes = 0, replayFloor = 0, finished = null;
   const subscribers = new Set();
   let heartbeat = null;
@@ -246,23 +249,48 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
         return json(409, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE', message: 'NyaNinja arbetar redan med ett annat meddelande i den här sessionen. Vänta tills det är klart eller stoppa det.' });
       }
       // A client message ID is an idempotency key, not a hint based on visible prompt text.
+      if (starting) {
+        if (!sameRequest(starting, body, fingerprint)) {
+          return json(409, { ok: false, error: 'MISSION_RUN_ALREADY_ACTIVE', message: 'NyaNinja håller redan på att starta en annan körning i den här sessionen.' });
+        }
+        const result = await starting.promise;
+        if (result.response) return result.response;
+        return subscribe(0, result.epoch);
+      }
       if (record && record.clientMessageId && record.clientMessageId === (body.clientMessageId ?? null)) {
         if (record.requestFingerprint !== fingerprint) return requestConflict();
         if (finished && frames.length) return subscribe(0, null);
+        if (['running', 'interrupted', 'paused'].includes(record.status)) {
+          // The Durable Object was reset after recording the start. Replaying the same POST
+          // must not turn a lost response into a second model/tool execution.
+          const paused = { ...record, status: 'paused', finishedAt: record.finishedAt ?? now() };
+          await storage.put(LIVE_RUN_RECORD_KEY, paused);
+          await setAlarm(paused.finishedAt + rules.retainMs);
+          return json(409, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Den tidigare körningen avbröts när servern startades om. Hämta uppdragshistoriken och fortsätt uttryckligen i stället för att skicka samma startförfrågan igen.' });
+        }
         if (['completed', 'failed', 'stopped', 'abandoned'].includes(record.status)) {
           return json(409, { ok: false, error: 'LIVE_RUN_RESULT_NOT_REPLAYABLE', message: 'Det här uppdraget är redan avslutat. Hämta resultatet från uppdragshistoriken i stället för att starta om det.' });
         }
       }
       if (record && !record.clientMessageId && !(body.clientMessageId ?? null) &&
           record.requestFingerprint === fingerprint && finished && frames.length) return subscribe(0, null);
-      const result = await launch({
+      const reservation = {
+        clientMessageId: body.clientMessageId ?? null,
+        requestFingerprint: fingerprint,
+        promise: null
+      };
+      starting = reservation;
+      reservation.promise = launch({
         url, headers, requestBody: JSON.stringify(body),
         message: body.message,
         clientMessageId: body.clientMessageId ?? null,
         requestFingerprint: fingerprint
-      }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }));
+      }).catch(error => ({ response: json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }) }))
+        .then(result => ({ ...result, epoch }));
+      const result = await reservation.promise;
+      if (starting === reservation) starting = null;
       if (result.response) return result.response;
-      return subscribe(0, epoch);
+      return subscribe(0, result.epoch);
     },
     /** Follows the run from after `after` in `knownEpoch`; a different epoch replays the new one from its start. */
     async subscribe({ after = 0, epoch: knownEpoch = null } = {}) {
