@@ -1044,7 +1044,7 @@ function renderBrowserHandoff(assistant,payload){
  if(payload?.released){endHandoffWaiting("released");return;}
  const raw=typeof payload?.url==="string"?payload.url:"";
  let liveUrl;
- try{liveUrl=new URL(raw);if(liveUrl.origin!=="https://live.browser.run")return;}catch{return;}
+ try{liveUrl=new URL(raw);if(liveUrl.origin!=="https://live.browser.run")return;liveUrl.pathname="/ui/view";liveUrl.searchParams.set("mode","tab");}catch{return;}
  const waiting=payload.waiting===true&&typeof (payload.missionId||activeMissionId)==="string";
  let panel=assistant._handoffCard;
  if(!panel||!panel.isConnected){
