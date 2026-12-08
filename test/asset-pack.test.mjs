@@ -80,7 +80,7 @@ test('asset_pack_publish reads verified project art, stores the pack and announc
 
   const corruptCoordinator = { listProjectAssets: async () => [{
     assetId: 'koi', role: 'slot-symbol-high', kind: 'icon', contentType: 'image/png',
-    objectKey: 'obj/koi', sha256: sha, size: a.length, scope: 'game'
+    objectKey, sha256: sha, size: a.length, scope: 'game'
   }] };
   const corruptTool = createAssetPackTool({ env, projectId: 'p'.repeat(32), projectCoordinator: corruptCoordinator });
   const foreignObject = { ...env, GAME_ASSETS: { ...env.GAME_ASSETS,
