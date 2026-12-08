@@ -40,11 +40,23 @@ export function createAssetPackTool({ env, projectId, projectCoordinator, emit =
       emit({ type: 'asset_pack.started', title, count: wanted.length });
       const items = [];
       for (const asset of wanted) {
+        if (typeof asset.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(asset.assetId) ||
+            typeof asset.objectKey !== 'string' || !asset.objectKey.startsWith('projects/' + projectId + '/assets/') ||
+            typeof asset.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(asset.sha256) ||
+            !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 24 * 1024 * 1024) {
+          return { ok: false, error: 'ASSET_PACK_METADATA_INVALID', assetId: asset.assetId ?? null };
+        }
         const object = await env.GAME_ASSETS.get(asset.objectKey);
         if (!object) return { ok: false, error: 'ASSET_PACK_OBJECT_MISSING', assetId: asset.assetId };
+        if (object.size !== asset.size || object.customMetadata?.projectId !== projectId ||
+            object.customMetadata?.sha256 !== asset.sha256) {
+          return { ok: false, error: 'ASSET_PACK_OBJECT_INTEGRITY_FAILED', assetId: asset.assetId };
+        }
         const bytes = new Uint8Array(await object.arrayBuffer());
-        if (asset.sha256 && sha256(bytes) !== asset.sha256) return { ok: false, error: 'ASSET_PACK_OBJECT_INTEGRITY_FAILED', assetId: asset.assetId };
-        items.push({ assetId: asset.assetId, role: asset.role ?? null, kind: asset.kind ?? null, contentType: asset.contentType, bytes, sha256: asset.sha256 ?? null });
+        if (bytes.byteLength !== asset.size || sha256(bytes) !== asset.sha256) {
+          return { ok: false, error: 'ASSET_PACK_OBJECT_INTEGRITY_FAILED', assetId: asset.assetId };
+        }
+        items.push({ assetId: asset.assetId, role: asset.role ?? null, kind: asset.kind ?? null, contentType: asset.contentType, bytes, sha256: asset.sha256 });
       }
       const pack = await buildAssetPack({ title, items, size, includeSources, styleNote });
       const put = (file, bytes, contentType) => env.GAME_ASSETS.put(keyFor(projectId, pack.packId, file), bytes, { httpMetadata: { contentType }, customMetadata: { projectId, sha256: sha256(bytes) } });
