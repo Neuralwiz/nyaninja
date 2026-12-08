@@ -4925,6 +4925,11 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
                 : event.status === 'cancelled' ? 'Agentkörningen avbröts · resultat journalfört'
                 : 'Agentresultat journalfört' });
             }
+            else if (event.type === 'repair.model_completed') send('status', {
+              phase: 'repair_model_completed', tone: 'working',
+              label: 'Reparationsförslag klara · ' + event.candidateCount,
+              telemetry: event.telemetry ?? null
+            });
             else if (event.type?.startsWith('repair.')) {
               const labels = {
                 'repair.snapshot_started': 'Läser projektets utgångsläge',
