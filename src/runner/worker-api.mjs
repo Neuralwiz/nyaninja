@@ -5616,21 +5616,32 @@ export async function handleRepairControlRequest(request, env) {
         if (permit.action?.kind === 'repair.candidate.apply') {
           const application = await project.getWorkspaceRepairApplication({ actionDigest: permit.actionDigest });
           let verification = { status: 'not_run' };
-          if (application?.status === 'applied' && typeof project.listMissionEvents === 'function') {
-            const events = await project.listMissionEvents({ projectId, missionId });
-            const required = (Array.isArray(events) ? events : []).find(event =>
-              event?.type === 'mission.repair_verification_required' &&
-              event?.payload?.actionDigest === permit.actionDigest
-            );
-            if (required) verification = {
-              status: 'awaiting_verification', missionId,
-              sourceRevision: required.payload.sourceRevision,
-              next: 'project_build_same_mission'
-            };
-            else verification = {
-              status: 'evidence_reconciliation_required',
-              next: 'retry_same_approval_to_reconcile_mission_evidence'
-            };
+          if (application?.status === 'applied' && typeof project.getMission === 'function') {
+            const mission = await project.getMission({ projectId, missionId });
+            const current = mission?.repairVerification;
+            if (current?.actionDigest === permit.actionDigest) {
+              const nextCheck = current.checks?.find(check => check.status === 'not_run')?.id ?? null;
+              verification = {
+                ...current, missionId,
+                next: current.status === 'awaiting_verification' ? 'start_same_mission_verification'
+                  : current.status === 'running' ? nextCheck
+                  : null
+              };
+            } else if (typeof project.listMissionEvents === 'function') {
+              const events = await project.listMissionEvents({ projectId, missionId });
+              const required = (Array.isArray(events) ? events : []).find(event =>
+                event?.type === 'mission.repair_verification_required' &&
+                event?.payload?.actionDigest === permit.actionDigest
+              );
+              verification = required ? {
+                status: 'awaiting_verification', missionId,
+                sourceRevision: required.payload.sourceRevision,
+                next: 'start_same_mission_verification'
+              } : {
+                status: 'evidence_reconciliation_required',
+                next: 'retry_same_approval_to_reconcile_mission_evidence'
+              };
+            } else verification = { status: 'unknown', reason: 'MISSION_VERIFICATION_STATE_UNAVAILABLE' };
           }
           return response(200, { ok: true, permit, application, verification });
         }
