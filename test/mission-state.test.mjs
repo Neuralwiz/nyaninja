@@ -536,6 +536,88 @@ test('repair verification requirement rejects mismatched application evidence an
   }), /MISSION_REPAIR_APPLICATION_FILE_INVALID/);
 });
 
+test('repair verification lifecycle records snapshot-bound checks and only accepts a complete independent pass', () => {
+  const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
+  let m = apply(start(), 'mission.repair_candidate_applied', {
+    permitId: 'permit-verification-1', actionDigest, candidateId: 'candidate-verification-1',
+    capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 4, revision: 5,
+    files: [{ path: 'src/app.mjs', previousSha256: 'd'.repeat(64), sha256: 'e'.repeat(64), version: 1, revision: 5 }]
+  });
+  m = apply(m, 'mission.repair_verification_required', {
+    actionDigest, capsuleSha256, sourceRevision: 5,
+    requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'],
+    status: 'awaiting_verification'
+  });
+  assert.equal(m.repairVerification.status, 'awaiting_verification');
+  assert.deepEqual(m.repairVerification.checks.map(check => check.status), ['not_run', 'not_run', 'not_run']);
+
+  const snapshotDigest = 'f'.repeat(64);
+  m = apply(m, 'mission.repair_verification_started', {
+    actionDigest, capsuleSha256, sourceRevision: 5, snapshotDigest, attempt: 1
+  });
+  assert.equal(m.repairVerification.status, 'running');
+  assert.equal(m.repairVerification.snapshotDigest, snapshotDigest);
+  assert.throws(() => apply(m, 'mission.repair_verification_completed', {
+    actionDigest, capsuleSha256, evidenceDigest: '9'.repeat(64), status: 'passed'
+  }), /MISSION_REPAIR_VERIFICATION_COMPLETION_INVALID/);
+  assert.throws(() => apply(m, 'mission.repair_check_recorded', {
+    actionDigest, capsuleSha256, checkId: 'project_build', attempt: 1,
+    workspaceRevision: 6, status: 'passed', evidenceDigest: '1'.repeat(64)
+  }), /MISSION_REPAIR_CHECK_EVIDENCE_INVALID/);
+
+  m = apply(m, 'mission.repair_check_recorded', {
+    actionDigest, capsuleSha256, checkId: 'project_build', attempt: 1,
+    workspaceRevision: 5, status: 'passed', evidenceDigest: '1'.repeat(64)
+  });
+  m = apply(m, 'mission.repair_check_recorded', {
+    actionDigest, capsuleSha256, checkId: 'compiled_artifact_browser_run', attempt: 1,
+    workspaceRevision: 5, status: 'passed', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64)
+  });
+  assert.throws(() => apply(m, 'mission.repair_check_recorded', {
+    actionDigest, capsuleSha256, checkId: 'independent_verifier', attempt: 1,
+    workspaceRevision: 5, status: 'passed', evidenceDigest: '4'.repeat(64)
+  }), /MISSION_REPAIR_CHECK_EVIDENCE_INVALID/);
+  m = apply(m, 'mission.repair_check_recorded', {
+    actionDigest, capsuleSha256, checkId: 'independent_verifier', attempt: 1,
+    workspaceRevision: 5, status: 'passed', evidenceDigest: '4'.repeat(64), verifierId: 'independent-test-verifier'
+  });
+  m = apply(m, 'mission.repair_verification_completed', {
+    actionDigest, capsuleSha256, evidenceDigest: '5'.repeat(64), status: 'passed'
+  });
+  assert.equal(m.repairVerification.status, 'passed');
+  assert.equal(m.repairVerification.completedAt != null, true);
+  assert.equal(m.repairVerification.checks.every(check => check.status === 'passed'), true);
+});
+
+test('repair verification lifecycle rejects duplicate checks, wrong attempts, and false green outcomes', () => {
+  const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
+  let m = apply(start(), 'mission.repair_candidate_applied', {
+    permitId: 'permit-verification-2', actionDigest, candidateId: 'candidate-verification-2',
+    capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 0, revision: 1,
+    files: [{ path: 'src/app.mjs', previousSha256: null, sha256: 'd'.repeat(64), version: 1, revision: 1 }]
+  });
+  m = apply(m, 'mission.repair_verification_required', {
+    actionDigest, capsuleSha256, sourceRevision: 1,
+    requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'],
+    status: 'awaiting_verification'
+  });
+  m = apply(m, 'mission.repair_verification_started', {
+    actionDigest, capsuleSha256, sourceRevision: 1, snapshotDigest: 'e'.repeat(64), attempt: 1
+  });
+  const buildCheck = {
+    actionDigest, capsuleSha256, checkId: 'project_build', attempt: 1,
+    workspaceRevision: 1, status: 'passed', evidenceDigest: 'f'.repeat(64)
+  };
+  m = apply(m, 'mission.repair_check_recorded', buildCheck);
+  assert.throws(() => apply(m, 'mission.repair_check_recorded', buildCheck), /MISSION_REPAIR_CHECK_ALREADY_RECORDED/);
+  assert.throws(() => apply(m, 'mission.repair_verification_started', {
+    actionDigest, capsuleSha256, sourceRevision: 1, snapshotDigest: 'e'.repeat(64), attempt: 3
+  }), /MISSION_REPAIR_VERIFICATION_START_INVALID/);
+  assert.throws(() => apply(m, 'mission.repair_verification_completed', {
+    actionDigest, capsuleSha256, evidenceDigest: '1'.repeat(64), status: 'passed'
+  }), /MISSION_REPAIR_VERIFICATION_COMPLETION_INVALID/);
+});
+
 test('repair application evidence remains appendable after a Mission is terminal', () => {
   let m = planned();
   m = apply(m, 'mission.execution_started');
