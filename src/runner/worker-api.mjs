@@ -10,7 +10,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
-import { auditProjectAssetUsage, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
 import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
@@ -3053,6 +3053,54 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             screenshot: browserRun?.result?.screenshot ?? null
           });
         }
+        // Proof-carrying game: play the exact signed artifact against the owner's own claims.
+        let claimLedger = null;
+        // Project facts, not the model, decide whether the art standard applies: real game images or a locked art bible.
+        let hasGeneratedArt = false;
+        try {
+          const assets = await projectCoordinator.listProjectAssets({ projectId });
+          hasGeneratedArt = (Array.isArray(assets) ? assets : []).some(asset => /^image\//.test(asset?.contentType ?? '') && asset?.scope !== 'product');
+          if (!hasGeneratedArt) hasGeneratedArt = Boolean(await projectCoordinator.readWorkspaceFile({ path: ART_BIBLE_PATH, offset: 0, maxChars: 64 }));
+        } catch {}
+        // A project that loads NyaMoments is held to the studio bar for its big moments.
+        let usesMoments = false;
+        for (const path of [GAME_MOMENTS_PATH, 'public/' + GAME_MOMENTS_PATH]) {
+          try { if (await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 64 })) { usesMoments = true; break; } } catch {}
+        }
+        // A project with slot-math.json is a NyaSlot game: every round the playtester plays is replayed against it.
+        let slotSpec = null, slotRtp = null;
+        try {
+          const file = await projectCoordinator.readWorkspaceFile({ path: GAME_SLOT_SPEC_PATH, offset: 0, maxChars: 400000 });
+          if (file && typeof file.content === 'string' && file.nextOffset === null) {
+            const slotMath = JSON.parse(file.content);
+            slotSpec = slotMath?.spec ?? null;
+            slotRtp = Number.isFinite(slotMath?.report?.rtp?.estimate) ? slotMath.report.rtp.estimate : null;
+          }
+        } catch { slotSpec = null; }
+        let playtestFrames = [];
+        let renderedAnimationAssets = [];
+        const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
+        if ((gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
+          try {
+            const playtest = await runArtifactPlaytest({
+              executeBrowser: code => executionAgent.executeBrowser({ code }),
+              artifactUrl: artifactPreview.url,
+              artifactDigest: artifactCapture.manifest.artifactDigest,
+              claims: gameClaims, ownerGoal, requirementContract: gameRequirementContract, slotSpec, emit
+            });
+            claimLedger = playtest.ledger;
+            renderedAnimationAssets = collectRenderedAnimationAssetEvidence(playtest.run);
+            playtestFrames = playtest.frames;
+            emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),
+              frames: playtest.frames.map(frame => ({ label: frame.label, mediaType: frame.mediaType, data: frame.data, sha256: frame.sha256 })) });
+            if (activeGameArtifact?.artifactDigest === artifactCapture.manifest.artifactDigest) {
+              activeGameArtifact.playtestFrames = playtest.frames.filter(frame => ['attack-2', 'contact-sheet', 'boss'].includes(frame.label));
+            }
+          } catch (error) {
+            emit({ type: 'gameplay.playtest_completed', verdict: 'not_run', summary: { total: gameClaims.length, proven: 0 },
+              reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_FAILED' });
+          }
+        }
         let assetAudit = { status: 'not_run', checked: 0, items: [], reason: 'PROJECT_ASSET_AUDIT_NOT_RUN' };
         try {
           const projectAssets = await projectCoordinator.listProjectAssets({ projectId: requestedProjectId });
@@ -3060,7 +3108,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             assets: projectAssets,
             workspaceFiles: snapshot.files,
             artifactFiles: artifactCapture.status === 'captured' ? artifactCapture.manifest?.files ?? [] : null,
-            browserEvidence
+            browserEvidence: { ...browserEvidence, animationAssets: renderedAnimationAssets,
+              animationEvidenceStatus: claimLedger ? 'inspected' : 'not_run' }
           });
         } catch (error) {
           assetAudit = {
@@ -3090,52 +3139,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length
           }
         });
-        // Proof-carrying game: play the exact signed artifact against the owner's own claims.
-        let claimLedger = null;
-        // Project facts, not the model, decide whether the art standard applies: real game images or a locked art bible.
-        let hasGeneratedArt = false;
-        try {
-          const assets = await projectCoordinator.listProjectAssets({ projectId });
-          hasGeneratedArt = (Array.isArray(assets) ? assets : []).some(asset => /^image\//.test(asset?.contentType ?? '') && asset?.scope !== 'product');
-          if (!hasGeneratedArt) hasGeneratedArt = Boolean(await projectCoordinator.readWorkspaceFile({ path: ART_BIBLE_PATH, offset: 0, maxChars: 64 }));
-        } catch {}
-        // A project that loads NyaMoments is held to the studio bar for its big moments.
-        let usesMoments = false;
-        for (const path of [GAME_MOMENTS_PATH, 'public/' + GAME_MOMENTS_PATH]) {
-          try { if (await projectCoordinator.readWorkspaceFile({ path, offset: 0, maxChars: 64 })) { usesMoments = true; break; } } catch {}
-        }
-        // A project with slot-math.json is a NyaSlot game: every round the playtester plays is replayed against it.
-        let slotSpec = null, slotRtp = null;
-        try {
-          const file = await projectCoordinator.readWorkspaceFile({ path: GAME_SLOT_SPEC_PATH, offset: 0, maxChars: 400000 });
-          if (file && typeof file.content === 'string' && file.nextOffset === null) {
-            const slotMath = JSON.parse(file.content);
-            slotSpec = slotMath?.spec ?? null;
-            slotRtp = Number.isFinite(slotMath?.report?.rtp?.estimate) ? slotMath.report.rtp.estimate : null;
-          }
-        } catch { slotSpec = null; }
-        let playtestFrames = [];
-        const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
-        if ((gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
-          try {
-            const playtest = await runArtifactPlaytest({
-              executeBrowser: code => executionAgent.executeBrowser({ code }),
-              artifactUrl: artifactPreview.url,
-              artifactDigest: artifactCapture.manifest.artifactDigest,
-              claims: gameClaims, ownerGoal, requirementContract: gameRequirementContract, slotSpec, emit
-            });
-            claimLedger = playtest.ledger;
-            playtestFrames = playtest.frames;
-            emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),
-              frames: playtest.frames.map(frame => ({ label: frame.label, mediaType: frame.mediaType, data: frame.data, sha256: frame.sha256 })) });
-            if (activeGameArtifact?.artifactDigest === artifactCapture.manifest.artifactDigest) {
-              activeGameArtifact.playtestFrames = playtest.frames.filter(frame => ['attack-2', 'contact-sheet', 'boss'].includes(frame.label));
-            }
-          } catch (error) {
-            emit({ type: 'gameplay.playtest_completed', verdict: 'not_run', summary: { total: gameClaims.length, proven: 0 },
-              reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_FAILED' });
-          }
-        }
         // Every game that built and rendered is kept in "Mina spel": its artifact is pinned against pruning,
         // with a playtest frame as thumbnail. Saving is best-effort and never fails the build.
         if (artifactPreview && executionAgent && browserEvidence.status !== 'failed' && typeof executionAgent.saveBuildArtifactGame === 'function') {
