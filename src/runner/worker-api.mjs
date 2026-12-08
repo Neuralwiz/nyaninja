@@ -172,6 +172,9 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
       ? 'projects/' + projectId + '/assets/' + asset.sha256 : '';
     const allowedExtensions = extensions[asset?.contentType];
     const extension = typeof asset?.path === 'string' ? asset.path.split('.').pop().toLowerCase() : '';
+    const scopeMatches = asset?.scope === undefined
+      ? assetScope !== 'product'
+      : ['game', 'product'].includes(asset.scope) && (assetScope === 'all' || asset.scope === assetScope);
     if (!asset || typeof asset.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(asset.assetId) ||
         typeof asset.path !== 'string' || asset.path.length > 220 ||
         !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(asset.path) ||
@@ -180,7 +183,7 @@ export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bu
         typeof asset.objectKey !== 'string' || asset.objectKey !== expectedObjectKey ||
         !/^[a-f0-9]{64}$/.test(asset.sha256) ||
         !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 24 * 1024 * 1024 ||
-        (asset.scope !== undefined && asset.scope !== 'game')) {
+        !scopeMatches) {
       throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
     }
     if (ids.has(asset.assetId) || paths.has(asset.path)) {
