@@ -5616,8 +5616,9 @@ export async function handleRepairControlRequest(request, env) {
         if (permit.action?.kind === 'repair.candidate.apply') {
           const application = await project.getWorkspaceRepairApplication({ actionDigest: permit.actionDigest });
           let verification = { status: 'not_run' };
-          if (application?.status === 'applied' && typeof project.getMission === 'function') {
-            const mission = await project.getMission({ projectId, missionId });
+          if (application?.status === 'applied') {
+            const mission = typeof project.getMission === 'function'
+              ? await project.getMission({ projectId, missionId }) : null;
             const current = mission?.repairVerification;
             if (current?.actionDigest === permit.actionDigest) {
               const nextCheck = current.checks?.find(check => check.status === 'not_run')?.id ?? null;
