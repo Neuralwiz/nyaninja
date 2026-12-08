@@ -294,8 +294,8 @@ function createHtmlPreview(container,source,{draft=false}={}){
  const frameWrap=document.createElement("div");frameWrap.className="html-preview-frame-wrap";
  if(draft){const pending=document.createElement("div");pending.className="html-preview-pending";pending.textContent="Förbereder visuell förhandsvisning…";frameWrap.append(pending);}
  else{
-  const frame=document.createElement("iframe");frame.className="html-preview-frame";frame.title="Isolerad HTML-designförhandsvisning";frame.setAttribute("sandbox","");frame.setAttribute("referrerpolicy","no-referrer");frame.setAttribute("loading","lazy");
-  const policy="default-src 'none'; img-src data: blob: https:; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'";
+  const frame=document.createElement("iframe");frame.className="html-preview-frame";frame.title="Isolerad HTML-designförhandsvisning";frame.setAttribute("sandbox","allow-scripts");frame.setAttribute("referrerpolicy","no-referrer");frame.setAttribute("loading","lazy");
+  const policy="default-src 'none'; script-src 'unsafe-inline'; img-src data: blob: https:; style-src 'unsafe-inline'; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; media-src 'none'";
   const safeSource=String(source).slice(0,48000);
   frame.srcdoc='<!doctype html><html lang="sv"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+policy+'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>html{min-height:100%;background:#f5f6f8}body{box-sizing:border-box;min-height:100vh;margin:0;padding:0;font-family:Inter,ui-sans-serif,system-ui,-apple-system,sans-serif}*,*::before,*::after{box-sizing:border-box}img{max-width:100%}</style></head><body>'+safeSource+'</body></html>';
   frameWrap.append(frame);
