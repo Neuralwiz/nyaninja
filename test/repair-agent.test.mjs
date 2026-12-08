@@ -5,12 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { runRepairAgent } from '../src/repair/repair-agent.mjs';
+import { createXaiRepairProposalModel } from '../src/repair/xai-repair-proposal-model.mjs';
 import { verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { RunJournal, memoryJournalStore } from '../src/core/journal.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 
 test('repair agent turns model hypotheses into scoped patches and selects only independently verified candidate', async () => {
+  const events = [];
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-agent-test-'));
   try {
     await mkdir(join(root, 'src'), { recursive: true });
@@ -22,6 +24,7 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
       projectRoot: root, inspectPaths: ['src/slug.mjs'], writablePaths: ['src'],
       evaluator: { id: 'slug-contract-v1', sha256: evaluatorSha, command: ['frozen-check'] },
       model: { propose: async ({ files }) => ({
+        telemetry: { costUsd: 0.003, costSource: 'provider', inputTokens: 200, outputTokens: 50 },
         candidates: [
           { id: 'candidate-fix', hypothesis: 'Reject separators and dot segments', edits: [{
             path: 'src/slug.mjs', expectedSha256: files[0].sha256,
@@ -37,7 +40,8 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
       executor: { evaluate: async ({ candidateId, evaluator }) => ({
         status: 'completed', exitCode: 0, evaluatorSha256: evaluator.sha256,
         testsPassed: candidateId === 'candidate-fix'
-      }) }
+      }) },
+      onEvent: event => events.push(event)
     });
     assert.equal(result.status, 'candidate_selected_pending_review');
     assert.equal(result.selectedCandidateId, 'candidate-fix');
@@ -47,6 +51,7 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
     assert.equal(result.candidates.find(c => c.id === 'candidate-weak').eligible, false);
     assert.equal(verifyChangeCapsule(result.capsule), true);
     assert.equal(result.capsule.promotion.status, 'not_run');
+    assert.equal(events.find(event => event.type === 'repair.model_completed')?.telemetry?.costUsd, 0.003);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -617,4 +622,17 @@ test('RepairAgent receives Math Lab hypotheses and hash-bound graph before propo
     assert.deepEqual(result.candidates[0].evaluation.freshHoldout.holdoutSeeds, ['fresh-holdout-seed-1']);
     assert.equal(result.capsule.environment.holdoutVerifier.id, 'foreign-project-holdout-v1');
   } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+
+test('xAI repair proposal adapter preserves provider usage telemetry', async () => {
+  const telemetry = { costUsd: 0.004, costSource: 'provider', inputTokens: 300, outputTokens: 60 };
+  const model = createXaiRepairProposalModel({
+    model: { provider: 'xai', model: 'grok-test', complete: async () => ({
+      kind: 'final', text: JSON.stringify({ candidates: [{ id: 'candidate-1', hypothesis: 'minimal fix', edits: [] }] }), telemetry
+    }) }
+  });
+  const result = await model.propose({ goal: 'Repair one issue', files: [{ path: 'src/a.mjs', sha256: sha('a'), content: 'a' }] });
+  assert.equal(result.candidates.length, 1);
+  assert.deepEqual(result.telemetry, telemetry);
 });
