@@ -400,6 +400,7 @@ export async function runAgent({
    if(first?.ok){await clearCheckpoint();emit({type:'agent.answer_ready'});return {status:'completed',answer:withRemainingPlan(response.text),receipts:allReceipts,journal,...(mission?{mission}:{})};}
    emit({type:'agent.answer_repair_started',step,violations:(first?.violations||[]).slice(0,8)});
    let repair=null;
+   const repairStartedAt=new Date(now()).toISOString();
    try {
     const repairBudget=remainingRunMs();
     if(repairBudget<=0)throw new Error('RUN_TIME_BUDGET');
@@ -408,16 +409,22 @@ export async function runAgent({
       {role:'system',content:'Revise the answer to remove or correct every unsupported action claim. Do not call tools. Keep supported explanations useful and natural. Violations: '+bounded(first?.violations||[])}],
      tools:[],signal:innerSignal
     }),Math.min(policy.modelTimeoutMs,repairBudget),repairBudget<=policy.modelTimeoutMs?'RUN_TIME_BUDGET':'MODEL_TIMEOUT',signal);
-    emit({type:'agent.answer_repair_completed',step,responseKind:repair?.kind||'invalid'});
+    const repairTelemetry=repair?.telemetry&&typeof repair.telemetry==='object'?repair.telemetry:null;
+    await record({kind:'model',name:'answer_repair',status:'ok',input:{step},output:{
+     responseKind:repair?.kind||'invalid',...(repairTelemetry?{telemetry:repairTelemetry}:{})
+    },startedAt:repairStartedAt});
+    emit({type:'agent.answer_repair_completed',step,responseKind:repair?.kind||'invalid',telemetry:repairTelemetry});
    } catch(error) {
     const cancelled=error?.message==='AGENT_ABORTED'||signal?.aborted;
     if(cancelled) {
+     await record({kind:'model',name:'answer_repair',status:'cancelled',input:{step},output:{error:'OWNER_CANCELLED',costStatus:'unknown'},startedAt:repairStartedAt});
      emit({type:'agent.cancelled',step,reason:'OWNER_CANCELLED'});
      return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
     }
     const rawReason=String(error?.code||error?.message||'MODEL_UNAVAILABLE');
     const reason=/^[A-Z0-9_:-]{1,80}$/.test(rawReason)?rawReason:'MODEL_UNAVAILABLE';
-    emit({type:'agent.answer_repair_unavailable',step,reason});
+    await record({kind:'model',name:'answer_repair',status:'failed',input:{step},output:{error:reason,costStatus:'unknown'},startedAt:repairStartedAt});
+    emit({type:'agent.answer_repair_unavailable',step,reason,costStatus:'unknown'});
    }
    const candidate=repair?.kind==='final'&&typeof repair.text==='string'?repair.text:'';
    let second={ok:false}; if(candidate){try{second=await answerPolicy.validate(candidate,allReceipts);}catch{second={ok:false,violations:['ANSWER_POLICY_FAILED']};}}
