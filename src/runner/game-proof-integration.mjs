@@ -121,6 +121,11 @@ export function needsClosingRetest(receipts, goal) {
   if (!extractGameClaims(goal).length) return false;
   const rows = Array.isArray(receipts) ? receipts : [];
   if (!rows.some(mutated)) return false;
+  // A failed/blocked build is still an attempt. Do not spend the reserved closing
+  // build on the exact same workspace: that only repeats the failure. A source
+  // mutation after the failure is new work and may receive one closing retest.
+  const attempt = latestBuildAttempt(rows);
+  if (attempt.failed) return rows.slice(attempt.index + 1).some(mutated);
   const latest = latestBuildLedger(rows);
   return latest.index < 0 || latest.changedAfter;
 }
