@@ -479,3 +479,21 @@ test("Studio chat and live stream keep a calm reading rhythm without nested crow
   assert.equal(decl('.turn-work[data-state="working"] .turn-label', "color"), "var(--text-1)");
   assert.equal(decl('.turn-work[data-state="working"] .turn-label', "animation"), undefined, "the active label does not shimmer or compete with the answer");
 });
+
+test("Live stream additions follow the transcript unless the owner has scrolled away", () => {
+  const stepStart = appScript.indexOf("function addTurnStep(");
+  const stepEnd = appScript.indexOf("\nfunction closeTurnSteps(", stepStart);
+  assert.ok(stepStart >= 0 && stepEnd > stepStart);
+  assert.match(appScript.slice(stepStart, stepEnd), /turn\.steps\.append\(li\)[\s\S]*?followChat\(\)/,
+    "new timeline events keep the latest activity in view");
+  const planStart = appScript.indexOf("function renderMissionPlan(");
+  const planEnd = appScript.indexOf("\nfunction renderTerminalOutput(", planStart);
+  assert.match(appScript.slice(planStart, planEnd), /renderProgressPanel\(\);followChat\(\)/,
+    "plan updates stay visible while the owner is following the stream");
+  const terminalStart = appScript.indexOf("function renderTerminalOutput(");
+  const terminalEnd = appScript.indexOf("\nfunction renderAgentScreenshot(", terminalStart);
+  assert.match(appScript.slice(terminalStart, terminalEnd), /followChat\(\)/,
+    "terminal output does not silently grow below the visible transcript");
+  assert.match(appScript, /if\(force\|\|log\._pinned!==false\)\{log\.scrollTop=log\.scrollHeight/,
+    "manual scroll position is still respected");
+});
