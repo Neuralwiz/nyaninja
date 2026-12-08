@@ -17,6 +17,7 @@ const types = { html: 'text/html; charset=utf-8', css: 'text/css', js: 'text/jav
 const digest = 'b'.repeat(64);
 const permitId = 'permit_abcdefghijklmnop';
 const log = [];
+const chatRequestIdentities = [];
 let scenario = 'research';
 let releaseResearch = null;
 let chatCalls = 0, historyCalls = 0;
@@ -75,6 +76,7 @@ const server = createServer(async (req, res) => {
   if (path === '/api/chat') {
     chatCalls++;
     const payload = JSON.parse(body || '{}');
+    chatRequestIdentities.push({ projectId: payload.projectId ?? null, missionId: payload.missionId ?? null, clientMessageId: payload.clientMessageId ?? null });
     log.push('chat:' + chatCalls + ':' + payload.message);
     if (scenario === 'research') return researchRun(res);
     if (scenario === 'drop') {
@@ -154,6 +156,10 @@ if (viewportWidth > 700) {
 
 // 1. A research run: one quiet live line, real steps only, plumbing filtered, header says one thing.
 await send('Hur hög är Mount Everest? Kolla två källor.');
+await page.waitForFunction(() => chatRequestIdentities.length === 1, null, { timeout: 10000 });
+const firstIdentity = chatRequestIdentities[0];
+check('the very first chat request creates a real project Mission and unique owner-message identity',
+  /^[a-f0-9]{32}$/.test(firstIdentity.projectId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.missionId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.clientMessageId || ''), JSON.stringify(firstIdentity));
 await page.waitForFunction(() => /sv\.wikipedia\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
 // The draft is rendered once per animation frame; wait for that frame instead of racing it.
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body strong'), null, { timeout: 10000 });
