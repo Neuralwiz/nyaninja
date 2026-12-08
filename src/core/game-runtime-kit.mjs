@@ -275,7 +275,7 @@ export function installNyaKit(root) {
   }
   // Pose variants → one animation set with shared height and foot anchor.
   async function loadAnimation(id, states, opts = {}) {
-    const out = { id, states: Object.create(null), height: Number(opts.height) || 96, fps: Number(opts.fps) || 8 };
+    const out = { id, states: Object.create(null), height: Number(opts.height) || 96, fps: Number(opts.fps) || 8, fpsByState: Object.create(null) };
     for (const [state, urls] of Object.entries(states || {})) {
       const descriptor = urls && typeof urls === 'object' && !Array.isArray(urls) && Array.isArray(urls.frames) ? urls : null;
       const list = descriptor ? descriptor.frames.map(frame => frame && typeof frame.src === 'string' ? frame.src : null) : Array.isArray(urls) ? urls : [urls];
@@ -284,7 +284,7 @@ export function installNyaKit(root) {
       for (let i = 0; i < list.length; i++) {
         out.states[state].push(await loadSprite(id + ':' + state + ':' + i, list[i], { ...opts, height: out.height, ...(descriptor?.pivot ? { pivot: descriptor.pivot } : {}) }));
       }
-      if (descriptor && Number.isFinite(descriptor.fps) && descriptor.fps > 0) out.fps = descriptor.fps;
+      out.fpsByState[state] = descriptor && Number.isFinite(descriptor.fps) && descriptor.fps > 0 ? descriptor.fps : out.fps;
     }
     if (!Object.keys(out.states).length) throw new Error('NYAKIT_ANIMATION_EMPTY');
     sprites[id] = out;
