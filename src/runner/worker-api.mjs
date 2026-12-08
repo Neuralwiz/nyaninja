@@ -6345,13 +6345,42 @@ export async function handleRepairControlRequest(request, env) {
         requiresApproval: task.requiresApproval,
         dependsOn: task.dependsOn
       }));
-      const requirementCoverage = (mission.requirementContract?.objectives ?? []).map(objective => ({
-        id: objective.id,
-        sourceText: objective.sourceText,
-        outcome: objective.outcome,
-        importance: objective.importance,
-        taskIds: tasks.filter(task => task.requirementIds.includes(objective.id)).map(task => task.id)
-      }));
+      const requirementCoverage = (mission.requirementContract?.objectives ?? []).map(objective => {
+        const mappedTasks = tasks.filter(task => task.requirementIds.includes(objective.id));
+        const mappedStates = mappedTasks.map(task => taskStates[task.id] ?? null);
+        const reasons = [];
+        if (mappedTasks.length === 0) reasons.push('NO_MISSION_TASK_MAPPED');
+        for (let index = 0; index < mappedTasks.length; index += 1) {
+          const state = mappedStates[index];
+          const taskId = mappedTasks[index].id;
+          if (!state) reasons.push('TASK_NOT_STARTED:' + taskId);
+          else if (['failed', 'blocked', 'unknown', 'cancelled'].includes(state.status)) {
+            reasons.push((state.reason || 'TASK_' + state.status.toUpperCase()) + ':' + taskId);
+          } else if (state.status !== 'completed') reasons.push('TASK_NOT_COMPLETED:' + taskId);
+          else if (state.verification?.status !== 'passed') {
+            reasons.push((state.verification?.reason || 'INDEPENDENT_VERIFICATION_NOT_PASSED') + ':' + taskId);
+          }
+        }
+        const blocked = mappedStates.some(state =>
+          ['failed', 'blocked', 'unknown', 'cancelled'].includes(state?.status) ||
+          ['failed', 'unknown'].includes(state?.verification?.status)
+        );
+        const allTasksIndependentlyVerified = mappedTasks.length > 0 && mappedStates.every(state =>
+          state?.status === 'completed' && state.verification?.status === 'passed'
+        );
+        const status = mappedTasks.length === 0 ? 'not_planned'
+          : blocked ? 'blocked'
+          : allTasksIndependentlyVerified ? 'awaiting_evidence'
+          : mappedStates.some(state => state?.status === 'running') ? 'in_progress'
+          : mappedStates.some(state => state?.status === 'completed') ? 'partial'
+          : 'planned';
+        if (allTasksIndependentlyVerified) reasons.push('REQUIREMENT_EVIDENCE_NOT_EVALUATED');
+        return {
+          id: objective.id, sourceText: objective.sourceText, outcome: objective.outcome,
+          importance: objective.importance, status, proofStatus: 'not_evaluated',
+          taskIds: mappedTasks.map(task => task.id), reasons
+        };
+      });
       const safeStates = Object.fromEntries(Object.entries(taskStates).map(([taskId, state]) => [taskId, {
         status: state.status,
         ...(typeof state.reason === 'string' ? { reason: state.reason } : {}),
