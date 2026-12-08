@@ -5625,7 +5625,7 @@ export async function handleRepairControlRequest(request, env) {
               verification = {
                 ...current, missionId,
                 next: current.status === 'awaiting_verification' ? 'start_same_mission_verification'
-                  : current.status === 'running' ? nextCheck
+                  : current.status === 'running' ? (nextCheck ?? 'complete_same_mission_verification')
                   : null
               };
             } else if (typeof project.listMissionEvents === 'function') {
