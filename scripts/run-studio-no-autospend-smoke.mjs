@@ -174,16 +174,31 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   await context.close();
 }
 
-// 4. Not connected: the widget says so and what to do; mobile keeps Stoppa and the chip inside the header.
+// 4. Not connected: credits live in the project/tools rail; only Stoppa occupies the header.
 {
   state.credits = 'off';
   const { page, context, errors } = await open('idle', { viewport: { width: 390, height: 780 } });
   await page.waitForFunction(() => document.querySelector('#creditsValue').textContent === 'ej kopplat', null, { timeout: 10000 });
+  await page.click('#studioMenuToggle');
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('#studioRail');
+    const credits = document.querySelector('#credits').getBoundingClientRect();
+    return rail && !rail.hidden && credits.width > 0 && credits.height > 0;
+  }, null, { timeout: 10000 });
   await page.click('#creditsChip');
   const note = await page.evaluate(() => document.querySelector('#creditsNote').textContent);
-  check('not connected says where to create the key', /console\.x\.ai/.test(note) && /XAI_MANAGEMENT_KEY/.test(note), note.slice(0, 80));
-  const box = await page.evaluate(() => { const r = document.querySelector('#credits').getBoundingClientRect(), h = document.querySelector('#studioHeader').getBoundingClientRect(); const p = document.querySelector('#creditsPanel').getBoundingClientRect(); return { inHeader: r.right <= innerWidth && r.left >= 0 && r.bottom <= h.bottom + 1, panelFits: p.left >= 0 && p.right <= innerWidth, overflowX: document.documentElement.scrollWidth > innerWidth }; });
-  check('on a phone the chip and panel stay inside the screen', box.inHeader && box.panelFits && !box.overflowX, JSON.stringify(box));
+  check('not connected says where to create the key', /console\\.x\\.ai/.test(note) && /XAI_MANAGEMENT_KEY/.test(note), note.slice(0, 80));
+  const box = await page.evaluate(() => {
+    const r = document.querySelector('#credits').getBoundingClientRect();
+    const rail = document.querySelector('#studioRail').getBoundingClientRect();
+    const p = document.querySelector('#creditsPanel').getBoundingClientRect();
+    return {
+      inProjectTools: r.left >= rail.left && r.right <= rail.right && r.top >= rail.top && r.bottom <= rail.bottom,
+      panelFits: p.left >= 0 && p.right <= innerWidth,
+      overflowX: document.documentElement.scrollWidth > innerWidth
+    };
+  });
+  check('on a phone the credits widget and panel stay inside project tools and the screen', box.inProjectTools && box.panelFits && !box.overflowX, JSON.stringify(box));
   await page.screenshot({ path: resolve(OUTPUT, 'mobile-not-connected.png') });
   check('no page errors (mobile)', errors.length === 0, errors.join(' | '));
   await context.close();
