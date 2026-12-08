@@ -240,7 +240,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         const pendingId = plan[pending];
         run.scenarios[pendingId] ??= { snaps: [], shots: [], error: 'PLAYTEST_TIME_BUDGET' };
       }
-      emit({ type: 'gameplay.playtest_budget_exhausted', artifactDigest, completedScenarioCount: Object.keys(run.scenarios).length, remainingScenarioCount: plan.length - index });
+      emit({ type: 'gameplay.playtest_budget_exhausted', artifactDigest, completedScenarioCount: index, remainingScenarioCount: plan.length - index });
       break;
     }
     // Slot play has its own evidence (recorded rounds replayed against the spec), so it does not need the snapshot contract.

@@ -53,7 +53,7 @@ function latestBuildAttempt(receipts) {
       const output = receipt.output ?? {};
       const stage = Array.isArray(output.stages) ? output.stages.find(item => item?.status === 'failed') : null;
       const reason = String(output.reason ?? output.error ?? stage?.stderr ?? stage?.id ?? receipt.status ?? 'BUILD_FAILED')
-        .replace(/\\s+/g, ' ').slice(0, 240);
+        .replace(/\s+/g, ' ').slice(0, 240);
       return { index, receipt, reason, failed: receipt.status !== 'ok' || output.mode === 'blocked' ||
         ['failed', 'error', 'blocked'].includes(String(output.status ?? '').toLowerCase()) };
     }
