@@ -188,6 +188,7 @@ function requestsNewProject(message){
  if(!value)return false;
  return /\b(?:skapa|bygg(?:a)?|gör(?:a)?|starta|börja|create|build|make|start)\b[\s\S]{0,48}\b(?:ett\s+|en\s+|a\s+)?(?:nytt|ny|new)\s+(?:spel|projekt|game|project)\b(?![\s-]+(?:läge|mode|level|feature|karaktär|character|activity)\b)/i.test(value);
 }
+let resumingFreshProjectDraft=false;
 async function resumeFreshProjectDraft(){
  let pending=null;
  try{pending=JSON.parse(sessionStorage.getItem("nyaninja.new-project-draft.v1")||"null");}catch{}
@@ -197,7 +198,7 @@ async function resumeFreshProjectDraft(){
  const input=$("#commandInput");if(!input||$("#commandForm").classList.contains("busy"))return;
  input.value=pending.prompt.slice(0,6000);input.dispatchEvent(new Event("input",{bubbles:true}));
  await new Promise(resolve=>requestAnimationFrame(resolve));
- $("#commandForm").requestSubmit();
+ resumingFreshProjectDraft=true;$("#commandForm").requestSubmit();if(resumingFreshProjectDraft)resumingFreshProjectDraft=false;
 }
 const missionStorageKey="nyaninja.mission.v1:"+projectId;
 const missionConfirmationKey=missionStorageKey+":confirmed";
@@ -2217,9 +2218,10 @@ async function recoverDroppedTurn({assistant,body,message,clientMessageId,image,
 }
 $("#commandForm").addEventListener("submit",async e=>{
  e.preventDefault();const form=e.currentTarget,input=$("#commandInput"),message=input.value.trim();
+ const resumedFreshProjectDraft=resumingFreshProjectDraft;resumingFreshProjectDraft=false;
  // The same button stops a running turn.
  if(form.dataset.mode==="stop"){stopActiveRun();return;}
- if(message&&requestsNewProject(message)){startNewProject({prompt:message});return;}
+ if(!resumedFreshProjectDraft&&message&&requestsNewProject(message)){startNewProject({prompt:message});return;}
  showChatSurface();
  if(pendingHandoff){if(await releaseHandoff(message||"Klar")){input.value="";fitComposer();}return;}
  if((!message&&!pendingScreenshot)||form.classList.contains("busy"))return;
