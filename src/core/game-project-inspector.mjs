@@ -68,7 +68,7 @@ export async function inspectGameProject({files=[],readFile}={}){
  if(html){for(const m of html.content.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi))entrypoints.push(m[1]);if(/<canvas\b/i.test(html.content))entrypoints.push('index.html:canvas');}
  for(const key of ['main','module','source','browser'])if(typeof manifest[key]==='string')entrypoints.push(manifest[key]);
  const scripts=manifest.scripts&&typeof manifest.scripts==='object'?Object.fromEntries(Object.entries(manifest.scripts).filter(([,v])=>typeof v==='string').slice(0,20)):{};
- const sourceEvidence=SIGNALS.map(([id,re])=>({id,evidence:sources.flatMap(file=>file.content.split(/\\r?\\n/).flatMap((line,index)=>re.test(line)?[{path:file.path,line:index+1,excerpt:line.trim().slice(0,240)}]:[])).slice(0,4)})).filter(row=>row.evidence.length);
+ const sourceEvidence=SIGNALS.map(([id,re])=>({id,evidence:sources.flatMap(file=>file.content.split(/\r?\n/).flatMap((line,index)=>re.test(line)?[{path:file.path,line:index+1,excerpt:line.trim().slice(0,240)}]:[])).slice(0,4)})).filter(row=>row.evidence.length);
  return {
   schema:'nyaninja/game-project-inspection/v1',
   evidenceScope:'bounded-workspace-source-inspection-not-runtime-verification',
