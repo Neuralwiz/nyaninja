@@ -10,9 +10,10 @@ const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
 test('Studio external application script is deferred and parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 2, 'Studio loads its application script and the credits widget');
+  assert.equal(scripts.length, 3, 'Studio loads its application, credits and Creative Studio scripts');
   assert.match(html, /<script src="\.\/studio\.js" defer><\/script>/);
   assert.match(html, /<script src="\.\/credits\.js" defer><\/script>/);
+  assert.ok(html.includes('src="./creative-studio.js" defer'));
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[0])).length, 0);
   assert.doesNotThrow(() => new Script(source, { filename: 'demo/studio/studio.js' }));
   assert.doesNotThrow(() => new Script(credits, { filename: 'demo/studio/credits.js' }));
