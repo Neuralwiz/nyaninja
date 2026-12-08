@@ -103,18 +103,47 @@ function createVerifiedRunnerRuntimeProfile(result) {
 
 export async function loadProjectBinaryAssetsForExecution(projectCoordinator, bucket, projectId) {
   if (typeof bucket?.get !== 'function') throw new Error('PROJECT_ASSET_BUCKET_NOT_CONFIGURED');
-  const assets = await projectCoordinator.listProjectAssets({ projectId });
-  if (!Array.isArray(assets) || assets.length > MAX_PROJECT_BINARY_ASSET_IMPORT_FILES) {
+  if (typeof projectId !== 'string' || !/^[a-f0-9]{32}$/.test(projectId) ||
+      typeof projectCoordinator?.listProjectAssets !== 'function') {
+    throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
+  }
+  const listed = await projectCoordinator.listProjectAssets({ projectId });
+  if (!Array.isArray(listed)) throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
+
+  // Product/web art shares the same durable inventory and budget, but must never leak into a game build.
+  const assets = listed.filter(asset => asset?.scope !== 'product');
+  if (assets.length > MAX_PROJECT_BINARY_ASSET_IMPORT_FILES) {
     throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
   }
+  const extensions = Object.freeze({
+    'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/avif': 'avif',
+    'model/gltf-binary': 'glb', 'audio/mpeg': 'mp3', 'audio/ogg': 'ogg',
+    'audio/wav': 'wav', 'video/mp4': 'mp4', 'font/woff2': 'woff2'
+  });
   const output = [];
+  const paths = new Set();
+  const ids = new Set();
   let totalBytes = 0;
   for (const asset of assets) {
-    if (!asset || typeof asset.path !== 'string' || !asset.path.startsWith('public/assets/') ||
-        typeof asset.objectKey !== 'string' || !/^[a-f0-9]{64}$/.test(asset.sha256) ||
-        !Number.isSafeInteger(asset.size) || asset.size < 1) {
+    const expectedObjectKey = typeof asset?.sha256 === 'string'
+      ? 'projects/' + projectId + '/assets/' + asset.sha256 : '';
+    const extension = extensions[asset?.contentType];
+    if (!asset || typeof asset.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(asset.assetId) ||
+        typeof asset.path !== 'string' || asset.path.length > 220 ||
+        !/^public\/assets\/[A-Za-z0-9._/-]+$/.test(asset.path) ||
+        asset.path.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.')) ||
+        !extension || asset.path.split('.').pop().toLowerCase() !== extension ||
+        typeof asset.objectKey !== 'string' || asset.objectKey !== expectedObjectKey ||
+        !/^[a-f0-9]{64}$/.test(asset.sha256) ||
+        !Number.isSafeInteger(asset.size) || asset.size < 1 || asset.size > 24 * 1024 * 1024 ||
+        (asset.scope !== undefined && asset.scope !== 'game')) {
       throw new Error('PROJECT_BINARY_ASSET_METADATA_INVALID');
     }
+    if (ids.has(asset.assetId) || paths.has(asset.path)) {
+      throw new Error('PROJECT_BINARY_ASSET_DUPLICATE_IDENTITY');
+    }
+    ids.add(asset.assetId);
+    paths.add(asset.path);
     totalBytes += asset.size;
     if (totalBytes > MAX_PROJECT_BINARY_ASSET_IMPORT_BYTES) {
       throw new Error('PROJECT_BINARY_ASSET_IMPORT_LIMIT_EXCEEDED');
