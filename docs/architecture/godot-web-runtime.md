@@ -12,7 +12,7 @@ Status: the first fail-closed export contract and browser isolation profile are 
 
 ## Browser isolation
 
-Games must run on a dedicated HTTPS origin distinct from the Studio origin. The iframe sandbox intentionally omits `allow-same-origin`; do not weaken it to make storage or browser APIs appear to work. Use an explicit message bridge with a versioned schema for approved host capabilities. The CSP profile limits scripts, workers, connections and frame ancestors to the Studio origin.
+Games must run on a dedicated HTTPS origin distinct from the Studio origin. The runtime origin must be a dedicated origin distinct from Studio. The iframe may use `allow-same-origin` within that isolated origin so Godot can fetch its WASM/PCK files and use browser storage; never host game exports on the Studio origin. Keep the explicit origin separation as a hard precondition. Use an explicit message bridge with a versioned schema for approved host capabilities. The CSP profile limits scripts, workers, connections and frame ancestors to the Studio origin.
 
 Do not serve untrusted game exports from the Studio origin. Do not pass credentials, cookies, Durable Object identifiers or ambient API tokens into the game frame.
 
