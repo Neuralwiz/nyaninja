@@ -5,7 +5,8 @@ import { Buffer } from 'node:buffer';
 import { readFile } from 'node:fs/promises';
 import { readFileSync as readFileSyncSafe } from 'node:fs';
 import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
-import { canonicalJson } from '../src/core/journal.mjs';
+import { canonicalJson, RunJournal } from '../src/core/journal.mjs';
+import { createEvidenceLedger } from '../src/core/evidence-ledger.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution, projectBinaryAssetInputDigest, projectAssetScopeForGoal, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
@@ -313,28 +314,58 @@ test('mission task status is read from the durable plan and task store without e
       id: 'research', version: '1.0.0', permissions: ['web.read'], maxRisk: 'read'
     }]
   });
+  const taskResult = { privateOutput: 'must-not-be-returned', artifactDigest: 'a'.repeat(64) };
+  const taskResultDigest = createHash('sha256').update(canonicalJson(taskResult)).digest('hex');
+  const evaluatorDigest = 'b'.repeat(64);
   const taskState = {
     inspect: {
       status: 'completed',
-      result: { privateOutput: 'must-not-be-returned' },
-      resultDigest: 'a'.repeat(64),
-      verification: { status: 'passed', verifier: 'independent' },
+      result: taskResult,
+      resultDigest: taskResultDigest,
+      verification: { status: 'passed', verifier: 'independent', evaluatorDigest },
       completedAt: '2026-12-05T00:00:00.000Z'
     }
   };
+  const intent = 'Build a game with a working door.';
+  const contractBody = {
+    schema: 'nyaninja/game-requirement-contract/v1', intent,
+    objectives: [{ id: 'working-door', sourceText: 'working door',
+      outcome: 'The door opens when activated', importance: 1 }],
+    sourceDigest: createHash('sha256').update(intent).digest('hex')
+  };
+  const requirementContract = {
+    ...contractBody,
+    digest: createHash('sha256').update(JSON.stringify(contractBody)).digest('hex')
+  };
+  const journalRows = new Map();
+  const journalStore = {
+    async append(key, value) { journalRows.set(key, structuredClone(value)); },
+    async list(prefix) { return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix)).sort(([a],[b]) => a.localeCompare(b)).map(([,value]) => structuredClone(value)); }
+  };
+  const proofJournal = new RunJournal({ runId: 'run-proof', store: journalStore, projectId: 'project-1', missionId: 'mission-1' });
+  const evidenceLedger = createEvidenceLedger({ journal: proofJournal });
+  await evidenceLedger.append({
+    runId: 'run-proof', projectId: 'project-1', missionId: 'mission-1',
+    kind: 'test', status: 'passed', subjectType: 'requirement', subjectId: 'working-door',
+    sourceDigest: requirementContract.sourceDigest, artifactDigest: taskResult.artifactDigest,
+    evaluatorDigest,
+    references: [
+      { kind: 'mission_plan', id: compiledPlan.planDigest, digest: compiledPlan.planDigest },
+      { kind: 'mission_task', id: 'inspect', digest: taskResultDigest }
+    ]
+  });
   const missionStub = {
     ...stub,
     async getMission(query) {
       calls.push(['getMission', query]);
       return { projectId: 'project-1', missionId: 'mission-1', state: 'executing',
         compiledPlan, planDigest: compiledPlan.planDigest,
-        requirementContract: {
-          schema: 'nyaninja/game-requirement-contract/v1',
-          digest: 'c'.repeat(64), sourceDigest: 'd'.repeat(64),
-          intent: 'Build a game with a working door.',
-          objectives: [{ id: 'working-door', sourceText: 'working door',
-            outcome: 'The door opens when activated', importance: 1 }]
-        } };
+        requirementContract } };
+    },
+    async listMissionEvents() { return [{ type: 'mission.agent_run_started', payload: { runId: 'run-proof' } }]; },
+    async listJournalEntries({ prefix }) {
+      return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix))
+        .sort(([a],[b]) => a.localeCompare(b)).map(([,value]) => structuredClone(value));
     },
     async getMissionTaskStates(query) {
       calls.push(['getMissionTaskStates', query]);
@@ -354,6 +385,10 @@ test('mission task status is read from the durable plan and task store without e
   assert.equal(result.body.readiness[0].status, 'verified');
   assert.equal(result.body.taskStates.inspect.resultDigest, 'a'.repeat(64));
   assert.equal(result.body.requirementContract.objectives[0].id, 'working-door');
+  assert.equal(result.body.requirementProof.status, 'evaluated');
+  assert.equal(result.body.requirementProof.summary.verified, 1);
+  assert.equal(result.body.requirements[0].proofStatus, 'verified');
+  assert.equal(result.body.requirements[0].evidenceRefs.length, 1);
   assert.deepEqual(result.body.requirements, [{
     id: 'working-door', sourceText: 'working door', outcome: 'The door opens when activated',
     importance: 1, status: 'awaiting_evidence', proofStatus: 'not_evaluated',
