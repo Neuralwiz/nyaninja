@@ -68,6 +68,7 @@ export async function inspectGameProject({files=[],readFile}={}){
  if(html){for(const m of html.content.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/gi))entrypoints.push(m[1]);if(/<canvas\b/i.test(html.content))entrypoints.push('index.html:canvas');}
  for(const key of ['main','module','source','browser'])if(typeof manifest[key]==='string')entrypoints.push(manifest[key]);
  const scripts=manifest.scripts&&typeof manifest.scripts==='object'?Object.fromEntries(Object.entries(manifest.scripts).filter(([,v])=>typeof v==='string').slice(0,20)):{};
+ const sourceEvidence=SIGNALS.map(([id,re])=>({id,evidence:sources.flatMap(file=>file.content.split(/\\r?\\n/).flatMap((line,index)=>re.test(line)?[{path:file.path,line:index+1,excerpt:line.trim().slice(0,240)}]:[])).slice(0,4)})).filter(row=>row.evidence.length);
  return {
   schema:'nyaninja/game-project-inspection/v1',
   evidenceScope:'bounded-workspace-source-inspection-not-runtime-verification',
@@ -75,8 +76,10 @@ export async function inspectGameProject({files=[],readFile}={}){
   project:{name:typeof manifest.name==='string'?manifest.name:null,packageManager:typeof manifest.packageManager==='string'?manifest.packageManager:null,manifestStatus,scripts,engines:engines(inventory,sources,manifest)},
   entrypoints:[...new Set(entrypoints)].slice(0,20),
   gameplaySignals:SIGNALS.map(([id,re])=>({id,status:re.test(joined)?'source_signal_found':'not_observed_in_inspected_files'})),
+  sourceEvidence,
+  availableProjectCommands:Object.entries(scripts).map(([name,command])=>({name,command})),
   inspectedFiles:sources.map(f=>({path:f.path,sha256:f.sha256,version:f.version,chars:f.content.length,truncated:f.truncated})),
   suggestedNextReads:selected.filter(f=>!sources.some(s=>s.path===f.path)).map(f=>f.path).slice(0,12),
-  cautions:['Source signals are not proof that mechanics work.','Engine signatures may be indirect or unused; inspect exact files before choosing an implementation path.','This inspection does not execute build scripts, launch a browser or verify gameplay.']
+  cautions:['Source signals are not proof that mechanics work.','Engine signatures may be indirect or unused; inspect exact files before choosing an implementation path.','sourceEvidence excerpts are navigation aids; read the complete current file and callers before editing.','availableProjectCommands are declarations only; choose and execute only commands that fit the inspected project and task.','An unobserved signal may exist outside the bounded inspected files.','This inspection does not execute build scripts, launch a browser or verify gameplay.']
  };
 }
