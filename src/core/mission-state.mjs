@@ -500,7 +500,7 @@ export function reduceMission(current, event) {
           !Array.isArray(payload.files) || payload.files.length < 1 || payload.files.length > 12) fail('MISSION_REPAIR_APPLICATION_INVALID');
       for (const file of payload.files) {
         if (!isRecord(file) || typeof file.path !== 'string' || !file.path.trim() || file.path.length > 240 ||
-            file.path.startsWith('/') || file.path.includes('\\\\') || file.path.split('/').some(part => !part || part === '.' || part === '..') ||
+            file.path.startsWith('/') || file.path.includes(String.fromCharCode(92)) || file.path.split('/').some(part => !part || part === '.' || part === '..') ||
             (file.previousSha256 != null && !/^[a-f0-9]{64}$/.test(file.previousSha256)) ||
             (file.sha256 != null && !/^[a-f0-9]{64}$/.test(file.sha256)) ||
             (file.version != null && (!Number.isSafeInteger(file.version) || file.version < 1)) ||
