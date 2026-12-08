@@ -2478,6 +2478,9 @@ test('product-scoped visuals hydrate into web builds without leaking game assets
   await assert.rejects(() => loadProjectBinaryAssetsForExecution(coordinator, bucket, projectId, {
     workspaceFiles, assetScope: 'unknown'
   }), /PROJECT_BINARY_ASSET_SCOPE_INVALID/);
+  await assert.rejects(() => loadProjectBinaryAssetsForExecution({
+    async listProjectAssets() { return [{ ...product, scope: 'other' }]; }
+  }, bucket, projectId, { workspaceFiles, assetScope: 'product' }), /PROJECT_BINARY_ASSET_METADATA_INVALID/);
 });
 
 test('binary asset cache identity is stable by path and content hash, and changes with either', () => {
