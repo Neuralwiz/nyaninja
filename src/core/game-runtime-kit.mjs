@@ -631,6 +631,7 @@ export function installNyaKit(root) {
         if (s.loot && Array.isArray(s.loot.onGround)) out.loot = { ...s.loot, onGround: s.loot.onGround.slice(0, 20).map(withScreen) };
         out.audio = { ...(s.audio || {}), played: Math.max(Number(s.audio?.played) || 0, telemetry.audio.played), unlocked: telemetry.audio.unlocked };
         out.render = renderReport();
+        out.combat = { ...(s.combat || {}), systems: { ...(s.combat?.systems || {}), ...combatSnapshotReport() } };
         return out;
       },
       arrange(name) { return typeof o.arrange === 'function' ? Boolean(o.arrange(String(name))) : false; },
@@ -670,7 +671,16 @@ export function installNyaKit(root) {
   // ---------- deterministic, project-authored combat feel ----------
   // Adapted from Ninja CombatCore and VOWROT's measured windup/active/recovery,
   // input-buffer and hitstop principles. Values always come from this game's contract.
+  const combatSystems = Object.create(null);
+  let combatSystemCounter = 0;
+  function combatSnapshotReport() {
+    const report = {};
+    for (const [id, state] of Object.entries(combatSystems)) report[id] = { ...state, events: state.events.slice(0, 12) };
+    return report;
+  }
   function createCombatCore(options = {}) {
+    const systemId = String(options.id || 'combat-' + (++combatSystemCounter));
+    if (!/^[a-zA-Z0-9_-]{1,48}$/.test(systemId) || combatSystems[systemId] || Object.keys(combatSystems).length >= 12) throw new Error('NYAKIT_COMBAT_SYSTEM_ID_INVALID');
     const rawCombo = Array.isArray(options.combo) ? options.combo : [];
     if (!rawCombo.length || rawCombo.length > 12) throw new Error('NYAKIT_COMBAT_COMBO_REQUIRED');
     const bounded = (value, fallback, min, max, code) => {
@@ -710,6 +720,8 @@ export function installNyaKit(root) {
       return { frozen: this.remainingMs > 0, remainingMs: this.remainingMs };
     }, reset() { this.remainingMs = 0; } };
     let inputBufferMs = bounded(options.inputBufferMs, 180, 0, 500, 'NYAKIT_COMBAT_BUFFER_INVALID');
+    const killHitstopMs = bounded(options.killHitstopMs, 0, 0, 800, 'NYAKIT_COMBAT_HITSTOP_INVALID');
+    let lastEvents = [];
     let windupScale = 1, knockbackScale = 1, hitstopScale = 1;
     let phase = 'idle', comboIndex = 0, phaseElapsedMs = 0, bufferRemainingMs = 0;
     let previousAttackHeld = false, currentWindupMs = 0, currentActiveMs = 0, currentRecoveryMs = 0;
@@ -727,12 +739,12 @@ export function installNyaKit(root) {
       if (typeof attackPressed !== 'boolean') throw new Error('NYAKIT_COMBAT_INPUT_INVALID');
       const dtMs = Math.max(0, Math.min(100, (Number.isFinite(deltaSeconds) ? deltaSeconds : 0) * 1000));
       const events = [];
+      const frozen = hitstop.tick(dtMs);
       const justPressed = attackPressed && !previousAttackHeld;
       previousAttackHeld = attackPressed;
       if (justPressed) bufferRemainingMs = inputBufferMs;
-      else if (bufferRemainingMs > 0) bufferRemainingMs = Math.max(0, bufferRemainingMs - dtMs);
-      const frozen = hitstop.tick(dtMs);
-      if (frozen.frozen) return { frozen: true, events };
+      else if (!frozen.frozen && bufferRemainingMs > 0) bufferRemainingMs = Math.max(0, bufferRemainingMs - dtMs);
+      if (frozen.frozen) { lastEvents = events; snapshot(); return { frozen: true, events }; }
       if (phase === 'idle') {
         if (bufferRemainingMs > 0) startAttack(0, 0, events);
         return { frozen: false, events };
@@ -757,7 +769,7 @@ export function installNyaKit(root) {
             hitTargetsThisAttack.add(candidate.targetId); confirmedHits++; lastHitTargetId = candidate.targetId;
             const damageScale = Number.isFinite(candidate.damageScale) ? clamp(candidate.damageScale, 0, 10) : 1;
             const killed = candidate.killed === true;
-            const freezeMs = Math.round(Math.max(attack.hitstopMs, killed ? 160 : 0) * hitstopScale);
+            const freezeMs = Math.round(Math.max(attack.hitstopMs, killed ? killHitstopMs : 0) * hitstopScale);
             if (freezeMs > 0) hitstop.freeze(freezeMs);
             events.push({ type: 'HIT_CONFIRMED', attackId: attack.id, comboIndex, targetId: candidate.targetId,
               damage: Math.round(attack.damage * damageScale), knockback: Math.round(attack.knockback * knockbackScale),
@@ -785,6 +797,8 @@ export function installNyaKit(root) {
           }
         }
       }
+      lastEvents = events.slice(0, 12);
+      snapshot();
       return { frozen: hitstop.remainingMs > 0, events };
     }
     function snapshot() {
@@ -795,7 +809,10 @@ export function installNyaKit(root) {
         canTurn: phase !== 'active' || attack.canTurnDuringActive,
         confirmedHits, whiffs, lastHitTargetId, lastMeasuredFrames,
         bufferedInputMs: Math.round(bufferRemainingMs * 100) / 100 });
+      combatSystems[systemId] = { ...state, events: lastEvents.slice(0, 12) };
+      return state;
     }
+    snapshot();
     return Object.freeze({
       step, snapshot,
       applyFeel(feel = {}) {
@@ -809,7 +826,7 @@ export function installNyaKit(root) {
         phase = 'idle'; comboIndex = 0; phaseElapsedMs = 0; bufferRemainingMs = 0; previousAttackHeld = false;
         currentWindupMs = 0; currentActiveMs = 0; currentRecoveryMs = 0;
         confirmedHits = 0; whiffs = 0; lastHitTargetId = null; lastMeasuredFrames = null;
-        hitTargetsThisAttack.clear(); hitstop.reset();
+        hitTargetsThisAttack.clear(); hitstop.reset(); lastEvents = [];
         return snapshot();
       }
     });
