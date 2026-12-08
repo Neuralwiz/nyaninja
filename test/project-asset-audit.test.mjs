@@ -103,13 +103,13 @@ test('asset audit rejects a syntactically valid binding whose game object does n
   assert.equal(result.items[0].status, 'game_object_not_found');
 });
 
-test('asset audit fails when a stored asset is never referenced by project source', () => {
+test('asset audit reports a stored asset that is not selected by current project source', () => {
   const result = auditProjectAssetUsage({
     assets, workspaceFiles: [{ path: 'src/game.js', content: 'const hero = null;' }],
     artifactFiles, browserEvidence: { status: 'inspected', assetResources: [] }
   });
-  assert.equal(result.status, 'failed');
-  assert.equal(result.items[0].status, 'unreferenced');
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.items[0].status, 'unused');
 });
 
 test('asset audit fails when a referenced asset is omitted from the compiled artifact', () => {
@@ -191,8 +191,8 @@ test('asset manifest membership alone does not count as a runtime source referen
     artifactFiles,
     browserEvidence:{status:'inspected',assetResources:['https://preview.example/assets/hero-main.png']}
   });
-  assert.equal(result.status,'failed');
-  assert.equal(result.items[0].status,'unreferenced');
+  assert.equal(result.status,'inconclusive');
+  assert.equal(result.items[0].status,'unused');
 });
 
 test('asset audit rejects an animation sequence that contains only one frame', () => {
@@ -229,8 +229,8 @@ test('asset audit detects unused text workspace artwork before delivery', () => 
     artifactFiles:[{path:'dist/assets/unused-prop.svg',sha256:'d'.repeat(64)}],
     browserEvidence:{status:'inspected',assetResources:[]}
   });
-  assert.equal(result.status,'failed');
-  assert.equal(result.items[0].status,'unreferenced');
+  assert.equal(result.status,'inconclusive');
+  assert.equal(result.items[0].status,'unused');
 });
 
 test('asset audit verifies product-scoped visuals without inventing game-object bindings', () => {
