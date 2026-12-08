@@ -32,7 +32,7 @@ test('procedural factory covers enemy, boss, pickup and tiles without paid gener
     { role: 'tiles', seed: 'basalt', materials: [{ name: 'basalt', color: '#514a4d' }] }
   ];
   for (const recipe of cases) {
-    const result = await buildSpriteSheet(recipe);
+    const result = await buildSpriteSheet({ ...recipe, ...(recipe.role === 'boss' ? { anatomy: recipe.kind } : {}) });
     assert.ok(result.png.byteLength > 32, recipe.role + ' PNG should contain bytes');
     assert.ok(result.atlas.frames.length > 0, recipe.role + ' should have atlas frames');
     if (recipe.role === 'boss') assert.equal(result.recipe.kind, 'serpent');
