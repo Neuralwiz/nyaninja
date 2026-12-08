@@ -164,12 +164,12 @@ test('answers get the model\'s follow-up ideas, copy and retry, and drafts rende
 
 test('chat spacing cleanup preserves Markdown code and URLs', () => {
  const start=source.indexOf('function normalizeChatSpacing(value){');
- const end=source.indexOf('\\n/* While NyaNinja writes',start);
+ const end=source.indexOf('\n/* While NyaNinja writes',start);
  assert.ok(start>=0&&end>start);
- const normalize=new Function(source.slice(start,end)+'\\nreturn normalizeChatSpacing;')();
+ const normalize=new Function(source.slice(start,end)+'\nreturn normalizeChatSpacing;')();
  assert.equal(normalize('Hej.Du är här,Nu fortsätter vi.'),'Hej. Du är här, Nu fortsätter vi.');
  assert.equal(normalize('`window.NyaKit` och `JSON.parse(value)`'),'`window.NyaKit` och `JSON.parse(value)`');
- const fenced='```js\\nwindow.NyaKit.harness();\\nJSON.parse(value);\\n```';
+ const fenced='```js\nwindow.NyaKit.harness();\nJSON.parse(value);\n```';
  assert.equal(normalize(fenced),fenced);
  assert.equal(normalize('Läs https://example.COM/a.B före start.'),'Läs https://example.COM/a.B före start.');
 });
