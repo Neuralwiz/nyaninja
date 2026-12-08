@@ -116,6 +116,13 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     throw new Error('PROJECT_ASSET_AUDIT_INPUT_INVALID');
   }
   if (!assets.length && !workspaceFiles.length) return { status:'not_applicable', checked:0, items:[], missingReferences:[] };
+  const observedAnimationAssets = (Array.isArray(browserEvidence?.animationAssets) ? browserEvidence.animationAssets : [])
+    .filter(row => row && typeof row.assetId === 'string' && ID.test(row.assetId) &&
+      typeof row.sha256 === 'string' && HASH.test(row.sha256) &&
+      typeof row.sequenceId === 'string' && ID.test(row.sequenceId) &&
+      typeof row.animationState === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(row.animationState) &&
+      Number.isSafeInteger(row.frameIndex) && row.frameIndex >= 0 && row.frameIndex < 64)
+    .slice(0, 512);
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
   const references = sourceAssetReferences(source);
@@ -151,14 +158,14 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       : !validBinding(asset.binding) ? 'unbound'
         : declaredGameObjects.has(asset.binding.gameObjectId) ? 'bound' : 'game_object_not_found';
     const animationBound = scope === 'game' && binding === 'bound' && Boolean(asset.binding?.sequenceId);
-    const animationEvidence = Array.isArray(browserEvidence?.animationAssets) ? browserEvidence.animationAssets : [];
+    const animationEvidence = observedAnimationAssets;
     const exactAnimationFrame = animationBound && animationEvidence.some(row =>
       row.assetId === asset.assetId && row.sha256 === asset.sha256 &&
       row.sequenceId === asset.binding.sequenceId && row.frameIndex === asset.binding.frameIndex &&
       row.animationState === asset.binding.animationState);
     const sameAssetWrongHash = animationBound && animationEvidence.some(row => row.assetId === asset.assetId && row.sha256 !== asset.sha256);
-    const animationUse = !animationBound ? 'not_required' : exactAnimationFrame ? 'rendered'
-      : sameAssetWrongHash ? 'provenance_mismatch'
+    const animationUse = !animationBound ? 'not_required' : sameAssetWrongHash ? 'provenance_mismatch'
+      : exactAnimationFrame ? 'rendered'
         : browserEvidence?.animationEvidenceStatus === 'inspected' ? 'not_observed' : 'not_run';
     const packagedFile = (artifactFiles??[]).find(file=>
       file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
@@ -230,5 +237,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   const inconclusive=requiredItems.length-verified-(hardFailures-missingReferences.length);
   const status=hardFailures?'failed':!items.length&&!missingReferences.length?'not_applicable':requiredItems.length>0&&verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
   return {status,checked:items.length,verified,failed:hardFailures,inconclusive:Math.max(0,inconclusive),unused:items.filter(item=>item.status==='unused').length,
+    animationEvidenceStatus: browserEvidence?.animationEvidenceStatus === 'inspected' ? 'inspected' : 'not_run',
+    animationEvidenceCount: observedAnimationAssets.length, animationEvidence: observedAnimationAssets,
     items:items.slice(0,100),missingReferences,omittedCount:Math.max(0,items.length-100)};
 }
