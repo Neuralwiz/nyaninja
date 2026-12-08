@@ -5611,9 +5611,61 @@ export async function handleRepairControlRequest(request, env) {
           capsuleSha256: action.capsuleSha256,
           candidateId: action.candidateId
         });
+        if (application?.status !== 'applied' || !Number.isSafeInteger(application.revision) ||
+            application.revision <= action.workspaceRevision || !Array.isArray(application.files) ||
+            application.files.length !== action.patch.length) {
+          throw new Error('REPAIR_APPLICATION_RECEIPT_INVALID');
+        }
+        const appliedPayload = {
+          schema: 'nyaninja/repair-candidate-applied/v1',
+          permitId, actionDigest: body.actionDigest, candidateId: action.candidateId,
+          capsuleSha256: action.capsuleSha256, baselineSha256: action.baselineSha256,
+          previousRevision: application.previousRevision ?? action.workspaceRevision,
+          revision: application.revision, appliedAt: application.appliedAt ?? null,
+          files: application.files.map(file => ({
+            path: file.path, previousSha256: file.previousSha256 ?? null,
+            sha256: file.sha256 ?? null, version: file.version ?? null,
+            revision: file.revision ?? null
+          }))
+        };
+        // Apply is idempotent on actionDigest. If Mission persistence fails after the
+        // workspace transaction, retrying this exact approval reconciles the missing events.
+        try {
+          await project.appendMissionEvent({
+            projectId, missionId, type: 'mission.repair_candidate_applied',
+            actor: { kind: 'system', id: 'repair-control-plane' },
+            correlationId: missionId, causationId: permitId,
+            idempotencyKey: 'repair-candidate-applied:' + body.actionDigest,
+            payload: appliedPayload
+          });
+          await project.appendMissionEvent({
+            projectId, missionId, type: 'mission.repair_verification_required',
+            actor: { kind: 'system', id: 'repair-control-plane' },
+            correlationId: missionId, causationId: permitId,
+            idempotencyKey: 'repair-verification-required:' + body.actionDigest,
+            payload: {
+              actionDigest: body.actionDigest, capsuleSha256: action.capsuleSha256,
+              sourceRevision: application.revision,
+              requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'],
+              status: 'awaiting_verification'
+            }
+          });
+        } catch {
+          return response(503, {
+            ok: false, error: 'REPAIR_APPLIED_MISSION_EVIDENCE_PENDING',
+            permit, application, reconciliation: {
+              status: 'required', actionDigest: body.actionDigest,
+              next: 'retry_same_approval_to_reconcile_mission_evidence'
+            }
+          });
+        }
         return response(200, {
           ok: true, permit, application,
-          verification: { status: 'not_run', next: 'rebuild_and_browser_verify' }
+          verification: {
+            status: 'awaiting_verification',
+            missionId, sourceRevision: application.revision,
+            next: 'project_build_same_mission'
+          }
         });
       } catch (error) {
         const code = String(error?.code ?? error?.message ?? 'REPAIR_CANDIDATE_APPLY_FAILED')
