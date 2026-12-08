@@ -1102,7 +1102,8 @@ export function summarizeProjectOutcome(receipts, goal = '') {
   }
   const changedAfterBuild = rows.slice(buildIndex + 1).some(receipt => {
     if (receipt?.status !== 'ok') return false;
-    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','game_install_runtime_kit','game_install_moments','slot_design_math','web_scaffold_app'].includes(receipt.name)) {
+    if (['workspace_write_file','workspace_append_file','workspace_restore_file','workspace_delete_file','game_install_runtime_kit','game_install_moments','slot_design_math','web_scaffold_app',
+      'game_asset_generate','game_asset_generate_set','game_asset_edit','game_asset_upload','project_asset_upload','project_visual_asset_generate'].includes(receipt.name)) {
       return true;
     }
     if (workspaceEditsChangedPaths(receipt).length) return true;
