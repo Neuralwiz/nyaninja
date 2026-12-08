@@ -2780,7 +2780,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let snapshot = null, binaryAssets = [];
         if (action === 'start') {
           snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
-          binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
+          binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, { workspaceFiles: snapshot.files });
         }
         let result;
         try { result = await executionAgent.manageJob(request, snapshot, binaryAssets); }
@@ -2822,7 +2822,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({ type: 'build.plan_started' });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
-        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId);
+        const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, { workspaceFiles: snapshot.files });
         const binaryAssetBytes = binaryAssets.reduce((sum, asset) => sum + Buffer.from(asset.contentBase64, 'base64').byteLength, 0);
         emit({ type: 'workspace.binary_assets_ready', count: binaryAssets.length, totalBytes: binaryAssetBytes, purpose: 'project_build' });
         let runtimeProfile = null;
