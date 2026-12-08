@@ -4895,7 +4895,7 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
               const retryLabel = event.reason === 'MODEL_TIMEOUT' ? 'Grok tog för lång tid · försöker igen'
                 : event.reason === 'XAI_RATE_LIMITED' ? 'Grok är tillfälligt belastad · försöker igen'
                 : 'Tillfälligt avbrott i modellanslutningen · försöker igen';
-              send('status', { phase: 'model_retry', tone: 'warning', label: retryLabel + ' · försök ' + event.attempt + '/' + event.maxRetries, attempt: event.attempt, maxRetries: event.maxRetries });
+              send('status', { phase: 'model_retry', tone: 'warning', label: retryLabel + ' · tidigare anrop kan ha debiterats · försök ' + event.attempt + '/' + event.maxRetries, attempt: event.attempt, maxRetries: event.maxRetries, priorAttemptCost: 'unknown' });
             }
             else if (event.type === 'agent.run_budget_exhausted') send('status', {
               phase: 'run_budget_exhausted', tone: 'warning',
