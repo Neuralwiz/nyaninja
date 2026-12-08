@@ -183,7 +183,7 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
   const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding'].includes(item.status)).length+missingReferences.length;
   const verified=requiredItems.filter(item=>item.status==='verified').length;
   const inconclusive=requiredItems.length-verified-(hardFailures-missingReferences.length);
-  const status=hardFailures?'failed':!requiredItems.length&&!missingReferences.length?'not_applicable':verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
+  const status=hardFailures?'failed':!items.length&&!missingReferences.length?'not_applicable':requiredItems.length>0&&verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
   return {status,checked:items.length,verified,failed:hardFailures,inconclusive:Math.max(0,inconclusive),unused:items.filter(item=>item.status==='unused').length,
     items:items.slice(0,100),missingReferences,omittedCount:Math.max(0,items.length-100)};
 }
