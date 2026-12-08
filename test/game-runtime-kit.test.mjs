@@ -113,3 +113,9 @@ test('readability: on-screen size comes from the real draw transform; colour is 
   listeners.resize();
   assert.deepEqual(kit.readability().entities, {});
 });
+
+test('animation poses share a foot anchor based on visible height, not transparent padding', () => {
+  const source = gameRuntimeKitSource();
+  assert.match(source, /const target = Number\(opts\.height\) > 0 \? Number\(opts\.height\) : b\.h;/);
+  assert.match(source, /anchorY = opts\.anchor === 'center' \? target \/ 2 : target;/);
+});
