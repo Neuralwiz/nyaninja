@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence } from '../src/core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, referencedProjectAssetPaths } from '../src/core/project-asset-audit.mjs';
 
 const assets = [
   { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character', sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero' } }
