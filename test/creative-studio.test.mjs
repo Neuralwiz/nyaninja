@@ -67,5 +67,5 @@ test('Creative Studio loads and saves its composition through the authenticated 
   assert.match(source, /CREATIVE_STUDIO_VERSION_CONFLICT|response.status===409/);
   assert.match(source, /Sparat i projektet/);
   assert.match(source, /Offline · lokal återställning, ej synkad/);
-  assert.ok(source.includes("creative-studio/composition"));
+  assert.ok(source.includes("data/creative-studio/composition.json"));
 });
