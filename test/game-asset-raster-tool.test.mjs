@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {encodePng} from '../src/core/game-asset-raster-tools.mjs';
+import {decodeRaster,encodePng} from '../src/core/game-asset-raster-tools.mjs';
 import {createGameAssetRasterTool} from '../src/core/game-asset-raster-tool.mjs';
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function fixture(width=4,height=4){const data=new Uint8ClampedArray(width*height*4);for(let y=0;y<height;y++)for(let x=0;x<width;x++){const i=(y*width+x)*4;data[i]=x*40+30;data[i+1]=y*40+20;data[i+2]=90;data[i+3]=255;}return encodePng({width,height,data});}
@@ -46,4 +46,43 @@ test('rejects unsupported raster encodings instead of guessing',async()=>{
  const bucket={get:async()=>({size:bytes.length,customMetadata:{sha256:source.sha256,projectId:'project-1'},arrayBuffer:async()=>bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength)})};
  const tool=createGameAssetRasterTool({projectCoordinator,bucket,projectId:'project-1'});
  await assert.rejects(()=>tool.execute({sourceAssetId:source.assetId,expectedSha256:source.sha256,operations:[{op:'trim'}],outputAssetId:'hero-new',outputPath:'public/assets/hero/new.png'}),/GAME_ASSET_PROCESS_SOURCE_UNSUPPORTED/);
+});
+
+async function alphaStrip(){
+ const width=8,height=4,data=new Uint8ClampedArray(width*height*4);
+ const paint=(x0,y0,x1,y1,color)=>{for(let y=y0;y<y1;y++)for(let x=x0;x<x1;x++){const i=(y*width+x)*4;data.set([...color,255],i);}};
+ paint(1,0,3,2,[220,80,40]);paint(4,0,8,4,[80,180,120]);
+ return encodePng({width,height,data});
+}
+function alphaBounds(image){
+ let x0=image.width,y0=image.height,x1=-1,y1=-1;
+ for(let y=0;y<image.height;y++)for(let x=0;x<image.width;x++)if(image.data[(y*image.width+x)*4+3]>12){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}
+ return x1<0?null:{x:x0,y:y0,width:x1-x0+1,height:y1-y0+1};
+}
+test('normalizes sprite strips with one shared scale and a stable bottom-centre geometric anchor',async()=>{
+ const bytes=await alphaStrip(),{tool,stored,source}=setup(bytes);
+ const result=await tool.execute({sourceAssetId:source.assetId,expectedSha256:source.sha256,operations:[],slice:{
+  cols:2,rows:1,outputAssetIds:['hero-walk-normal-0','hero-walk-normal-1'],outputPathBase:'public/assets/hero/walk-normal',
+  animationState:'walk',sequenceId:'walk-normal',normalize:{padding:1,pixelArt:true}
+ }});
+ assert.equal(result.status,'created');
+ const report=result.spriteSheet.normalization;
+ assert.equal(report.mode,'shared-scale-bottom-center');assert.equal(report.sharedScale,0.5);
+ assert.equal(report.semanticFootContact,'not_inferred');assert.equal(report.contentArea.ratio,0.25);
+ const images=await Promise.all(stored.map(row=>decodeRaster(row.bytes)));
+ const boxes=images.map(alphaBounds);
+ assert.deepEqual(images.map(row=>[row.width,row.height]),[[4,4],[4,4]]);
+ assert.deepEqual(boxes,[{x:1,y:2,width:1,height:1},{x:1,y:1,width:2,height:2}]);
+ assert.ok(boxes.every(box=>box.x+box.width/2===2&&box.y+box.height===3));
+ assert.ok(stored.every(row=>row.binding.animationState==='walk'));
+});
+test('refuses transparent-strip normalization when any frame has no visible pixels',async()=>{
+ const width=8,height=4,data=new Uint8ClampedArray(width*height*4);
+ for(let y=0;y<4;y++)for(let x=0;x<4;x++){const i=(y*width+x)*4;data.set([200,90,40,255],i);}
+ const bytes=await encodePng({width,height,data}),{tool,stored,source}=setup(bytes);
+ await assert.rejects(()=>tool.execute({sourceAssetId:source.assetId,expectedSha256:source.sha256,operations:[],slice:{
+  cols:2,rows:1,outputAssetIds:['hero-empty-0','hero-empty-1'],outputPathBase:'public/assets/hero/empty',
+  animationState:'walk',sequenceId:'walk-empty',normalize:{padding:1}
+ }}),/RASTER_SPRITE_FRAME_EMPTY/);
+ assert.equal(stored.length,0);
 });
