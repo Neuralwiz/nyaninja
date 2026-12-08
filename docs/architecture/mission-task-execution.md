@@ -45,6 +45,32 @@ The in-memory adapter exists only for deterministic tests and local simulations.
 6. **Results are bounded and content-addressed.** Task output is a plain JSON object capped at 64 KiB and SHA-256 bound before verification.
 7. **Plan identity is immutable.** Task rows are scoped by the compiled plan digest; a changed plan is a different execution identity.
 
+## Verified dependency result handoff
+
+Mission dependencies now carry data as well as ordering. A dependent task may declare bounded `context.inputBindings` entries:
+
+```json
+{
+  "toolArguments": { "source": "placeholder" },
+  "inputBindings": [
+    {
+      "fromTaskId": "inspect",
+      "fromPath": "/summary",
+      "toPath": "/source"
+    }
+  ]
+}
+```
+
+- `fromTaskId` must be a direct member of the task's `dependsOn` list.
+- `fromPath` and `toPath` are JSON Pointer paths. The source must exist in the upstream result and the destination must already exist in the downstream tool arguments; bindings replace values, they do not create arbitrary argument structure.
+- Destination paths may not overlap. Prototype-related path segments and malformed escapes are rejected by the compiler.
+- The scheduler supplies only direct dependency results whose task state is `completed`, whose independent verifier returned `passed`, and whose stored result still matches its SHA-256 digest.
+- The dispatcher applies bindings to a copy of the declared arguments and then validates the fully resolved arguments against the exact trusted tool input schema. The model cannot select another tool or expand its capability through a binding.
+- A missing, unverified or digest-mismatched dependency result blocks the dependent task; it is never substituted with a guess or replayed.
+
+This turns the existing Mission DAG into a real evidence-carrying pipeline: inspect → use verified findings → implement → verify, while preserving the same Mission identity, plan digest, leases, journal and approval gates.
+
 ## Runtime composition
 
 `createNyaNinjaRuntime` exposes `runMissionTaskGraph` when trusted adapters are supplied:
