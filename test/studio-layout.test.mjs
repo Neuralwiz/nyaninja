@@ -433,3 +433,21 @@ test("The project stage is substantially larger and can expand over the chat wit
   assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: var(--studio-header-height) 0 0; width: auto;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
 });
+
+
+test("Usage details are removed from the global header and live with project tools", () => {
+  assert.match(appScript, /document\.querySelector\("#studioRail \.rail-foot"\)/);
+  assert.match(appScript, /aria-label="Visa förbrukning"/);
+  assert.match(appScript, /header\.insertBefore\(stop,document\.getElementById\("headerOperatorState"\)\|\|null\)/);
+  assert.doesNotMatch(appScript, /credits-chip[^\n]*xAI-krediter/);
+});
+
+test("Browser handoff is a calm owner action with a concise destination and same-Mission return", () => {
+  assert.match(appScript, /Din tur i webbläsaren/);
+  assert.match(appScript, /Logga in eller slutför steget i webbläsaren/);
+  assert.match(appScript, /new URL\(payload\.pageUrl\|\|liveUrl\.href\)\.hostname/);
+  assert.match(appScript, /releaseHandoff\("Klar"\)/);
+  assert.match(appScript, /Avbryt uppdraget/);
+  assert.match(cssSource, /\.browser-handoff \{[\s\S]*?border-radius: var\(--radius-lg\)/);
+  assert.match(cssSource, /\.browser-handoff \.handoff-actions \{ align-items: center/);
+});
