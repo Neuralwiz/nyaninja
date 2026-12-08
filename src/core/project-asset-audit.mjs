@@ -1,5 +1,6 @@
 const WEB_PATH_PREFIX = 'public/';
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
+const HASH = /^[a-f0-9]{64}$/;
 function assetWebPath(path) {
   return typeof path === 'string' && path.startsWith(WEB_PATH_PREFIX) ? path.slice(WEB_PATH_PREFIX.length) : null;
 }
