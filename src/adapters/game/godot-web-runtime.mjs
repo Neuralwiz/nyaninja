@@ -113,3 +113,86 @@ export function createGodotBrowserRuntimeProfile({ runtimeOrigin, studioOrigin, 
     })
   });
 }
+
+
+/**
+ * Creates a Browser Run program for a Godot artifact. The probe deliberately
+ * distinguishes "HTML loaded" from "Godot started": only the explicit
+ * window.__NYANINJA_GODOT__ ready handshake can produce engineReady=true.
+ */
+export function buildGodotBrowserRunCode(artifactUrl, { manifest, startupTimeoutMs = 20000 } = {}) {
+  let target;
+  try {
+    target = new URL(artifactUrl);
+    if (!['https:', 'http:'].includes(target.protocol) || target.username || target.password ||
+        artifactUrl.length > 4096 || (target.protocol !== 'https:' && target.hostname !== 'localhost')) throw new Error('invalid');
+  } catch {
+    throw new Error('GODOT_BROWSER_URL_INVALID');
+  }
+  if (!manifest || manifest.engine !== 'godot' || manifest.platform !== 'web' ||
+      !SHA256.test(manifest.inventoryDigest ?? '') || !SHA256.test(manifest.artifactDigest ?? '') ||
+      typeof manifest.wasm !== 'string' || typeof manifest.pack !== 'string' ||
+      !SAFE_FILE.test(manifest.wasm) || !SAFE_FILE.test(manifest.pack) ||
+      !Number.isSafeInteger(startupTimeoutMs) || startupTimeoutMs < 1000 || startupTimeoutMs > 60000) {
+    throw new Error('GODOT_BROWSER_MANIFEST_INVALID');
+  }
+  const installProbe = `(() => {
+    if (window.__nyaGodotProbeInstalled) return;
+    window.__nyaGodotProbeInstalled = true;
+    const state = window.__nyaGodotProbe = { pageErrors: [], consoleErrors: [], resourceErrors: [], contextLost: false };
+    const push = (list, value) => { if (list.length < 20) list.push(String(value || 'unknown').slice(0, 300)); };
+    addEventListener('error', event => {
+      if (event.target && event.target !== window) push(state.resourceErrors, event.target.src || event.target.href || event.target.tagName);
+      else push(state.pageErrors, [event.message, event.filename, event.lineno].filter(Boolean).join(' @ '));
+    }, true);
+    addEventListener('unhandledrejection', event => push(state.pageErrors, event.reason?.stack || event.reason));
+    addEventListener('webglcontextlost', event => { state.contextLost = true; event.preventDefault(); }, true);
+    const originalError = console.error;
+    console.error = function(...args) { push(state.consoleErrors, args.join(' ')); return originalError.apply(this, args); };
+  })();`;
+  return [
+    'async () => {',
+    'const call = (method, params = {}, timeoutMs = 10000) => browser.cdp({ method, params, sessionId: "active", timeoutMs });',
+    'const delay = ms => new Promise(resolve => setTimeout(resolve, ms));',
+    'await call("Page.enable"); await call("Runtime.enable"); await call("Network.enable");',
+    'await call("Page.addScriptToEvaluateOnNewDocument", { source: ' + JSON.stringify(installProbe) + ' });',
+    'await call("Page.navigate", { url: ' + JSON.stringify(target.toString()) + ' }, 30000);',
+    'const deadline = Date.now() + ' + startupTimeoutMs + '; let snapshot = null;',
+    'while (Date.now() < deadline) {',
+    '  const raw = await call("Runtime.evaluate", { expression: "JSON.stringify((() => { const p = window.__nyaGodotProbe || {}; const h = window.__NYANINJA_GODOT__ || null; const canvases = [...document.querySelectorAll(\'canvas\')].map(c => { const r = c.getBoundingClientRect(); return { width: c.width, height: c.height, visible: r.width > 0 && r.height > 0 }; }); const resources = performance.getEntriesByType(\'resource\').map(e => e.name); return { href: location.href, readyState: document.readyState, title: document.title || \'\', handshake: h, canvases, resources, pageErrors: p.pageErrors || [], consoleErrors: p.consoleErrors || [], resourceErrors: p.resourceErrors || [], contextLost: p.contextLost === true }; })())", returnByValue: true });',
+    '  try { snapshot = JSON.parse(raw?.result?.result?.value ?? raw?.result?.value ?? "null"); } catch { snapshot = null; }',
+    '  if (snapshot && snapshot.readyState === "complete" && snapshot.handshake?.schema === 1 && snapshot.handshake?.engine === "godot" && snapshot.handshake?.major === 4 && snapshot.handshake?.state === "ready") break;',
+    '  await delay(250);',
+    '}',
+    'const canvasVisible = Boolean(snapshot?.canvases?.some(c => c.visible && c.width > 0 && c.height > 0));',
+    'const engineReady = Boolean(snapshot?.handshake?.schema === 1 && snapshot?.handshake?.engine === "godot" && snapshot?.handshake?.major === 4 && snapshot?.handshake?.state === "ready");',
+    'const pathOf = value => { try { return new URL(value).pathname; } catch { return ""; } };',
+    'const wasmLoaded = Boolean(snapshot?.resources?.some(url => pathOf(url).endsWith("/" + ' + JSON.stringify(manifest.wasm) + ')));',
+    'const packLoaded = Boolean(snapshot?.resources?.some(url => pathOf(url).endsWith("/" + ' + JSON.stringify(manifest.pack) + ')));',
+    'return { type: "godot_browser_probe", status: engineReady && canvasVisible && wasmLoaded && packLoaded && !snapshot.contextLost && !(snapshot.pageErrors || []).length ? "runtime_ready" : "runtime_not_ready", artifactDigest: ' + JSON.stringify(manifest.artifactDigest) + ', inventoryDigest: ' + JSON.stringify(manifest.inventoryDigest) + ', runtimeOrigin: ' + JSON.stringify(target.origin) + ', pageLoaded: snapshot?.readyState === "complete", engineReady, canvasVisible, wasmLoaded, packLoaded, contextLost: snapshot?.contextLost === true, pageErrors: (snapshot?.pageErrors || []).slice(0, 12), consoleErrors: (snapshot?.consoleErrors || []).slice(0, 12), resourceErrors: (snapshot?.resourceErrors || []).slice(0, 12), title: snapshot?.title || "", canvasCount: snapshot?.canvases?.length || 0 };',
+    '}'
+  ].join('\\n');
+}
+
+/** Fail-closed validation of Browser Run evidence for the exact exported artifact. */
+export function validateGodotBrowserEvidence(evidence, { manifest, runtimeOrigin } = {}) {
+  if (!evidence || evidence.type !== 'godot_browser_probe' ||
+      !manifest || evidence.artifactDigest !== manifest.artifactDigest ||
+      evidence.inventoryDigest !== manifest.inventoryDigest ||
+      evidence.runtimeOrigin !== runtimeOrigin) throw new Error('GODOT_BROWSER_EVIDENCE_BINDING_INVALID');
+  if (evidence.status !== 'runtime_ready' || evidence.pageLoaded !== true ||
+      evidence.engineReady !== true || evidence.canvasVisible !== true ||
+      evidence.wasmLoaded !== true || evidence.packLoaded !== true ||
+      evidence.contextLost === true || !Array.isArray(evidence.pageErrors) || evidence.pageErrors.length > 0) {
+    return Object.freeze({ status: 'not_ready', engine: 'godot', artifactDigest: manifest.artifactDigest, reasons: [
+      ...(!evidence.pageLoaded ? ['page_not_loaded'] : []),
+      ...(!evidence.engineReady ? ['godot_handshake_missing'] : []),
+      ...(!evidence.canvasVisible ? ['canvas_not_visible'] : []),
+      ...(!evidence.wasmLoaded ? ['wasm_not_loaded'] : []),
+      ...(!evidence.packLoaded ? ['pack_not_loaded'] : []),
+      ...(evidence.contextLost ? ['webgl_context_lost'] : []),
+      ...(Array.isArray(evidence.pageErrors) && evidence.pageErrors.length ? ['page_errors'] : [])
+    ] });
+  }
+  return Object.freeze({ status: 'runtime_ready', engine: 'godot', artifactDigest: manifest.artifactDigest, inventoryDigest: manifest.inventoryDigest, runtimeOrigin });
+}
