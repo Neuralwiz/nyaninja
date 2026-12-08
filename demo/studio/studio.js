@@ -2348,26 +2348,27 @@ $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioT
 })();
 function setStudioMenu(open,{remember=true,focus=true}={}){
  const menu=$("#studioRail"),toggle=$("#studioMenuToggle"),backdrop=$("#studioMenuBackdrop");
- const docked=railDocked();
- menu.hidden=!open;backdrop.hidden=!open||docked;
- $("#studio").classList.toggle("rail-docked",open&&docked);
+ // The project rail is a temporary drawer at every viewport size. It never steals
+ // permanent width from the conversation or changes the chat column underneath it.
+ menu.hidden=!open;backdrop.hidden=!open;
+ $("#studio").classList.remove("rail-docked");
  toggle.setAttribute("aria-expanded",open?"true":"false");
  toggle.setAttribute("aria-label",open?"Dölj chattar och projekt":"Visa chattar och projekt");
- if(docked&&remember){try{localStorage.setItem(RAIL_PREF_KEY,open?"open":"closed");}catch{}}
+ if(remember){try{localStorage.setItem(RAIL_PREF_KEY,open?"open":"closed");}catch{}}
  if(open&&!missionLibraryMissions.length&&!missionLibraryLoading)loadMissionLibrary();
- if(!focus||docked)return;
- if(open)menu.querySelector("button:not([disabled])")?.focus();
+ if(!focus)return;
+ if(open)menu.querySelector("button:not([disabled]),a:not([hidden])")?.focus();
  else toggle.focus();
 }
-function railPreferredOpen(){try{return localStorage.getItem(RAIL_PREF_KEY)!=="closed";}catch{return true;}}
-setStudioMenu(railDocked()&&railPreferredOpen(),{remember:false,focus:false});
-railDockQuery.addEventListener?.("change",()=>setStudioMenu(railDocked()&&railPreferredOpen(),{remember:false,focus:false}));
+function railPreferredOpen(){try{return localStorage.getItem(RAIL_PREF_KEY)==="open";}catch{return false;}}
+setStudioMenu(railPreferredOpen(),{remember:false,focus:false});
+railDockQuery.addEventListener?.("change",()=>{if(!$("#studioRail").hidden)setStudioMenu(false,{remember:false,focus:false});});
 $("#studioMenuToggle").addEventListener("click",()=>setStudioMenu($("#studioRail").hidden));
 $("#studioMenuBackdrop").addEventListener("click",()=>setStudioMenu(false));
 $("#studioRail").addEventListener("click",e=>{
  const action=e.target.closest("#gameLibraryToggle,#newMissionButton,#newProjectButton");
  if(!action)return;
- if(!railDocked())setStudioMenu(false,{focus:false});
+ setStudioMenu(false,{focus:false});
  if(action.id==="gameLibraryToggle")$("#gameLibraryClose").focus();
  else{showChatSurface();$("#commandInput").focus();}
 });
