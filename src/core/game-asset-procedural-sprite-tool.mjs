@@ -1,7 +1,6 @@
 import { buildSpriteSheet, SPRITE_ROLES } from './game-asset-procedural-sprites.mjs';
 
 const ID=/^[a-z0-9][a-z0-9._-]{1,63}$/;
-const PATH=/^public\/assets\/[A-Za-z0-9._/-]+\.png$/;
 const ROLE_KIND={hero:'character',enemy:'enemy',boss:'enemy',pickup:'prop',tiles:'tileset'};
 const fail=code=>{throw new Error(code);};
 
@@ -40,11 +39,11 @@ export function createGameAssetProceduralSpriteTool({projectCoordinator,projectI
    if(sheet.qa?.status==='failed')return {schema:'nyaninja/game-asset-procedural-sprite/v1',status:'rejected',reason:'SPRITE_QA_FAILED',
     qa:sheet.qa,stored:false};
    if(!(sheet.png instanceof Uint8Array)||sheet.png.byteLength<1||sheet.png.byteLength>8*1024*1024||
-      !Number.isSafeInteger(sheet.width)||!Number.isSafeInteger(sheet.height)||sheet.width>1024||sheet.height>1024)fail('GAME_ASSET_PROCEDURAL_OUTPUT_INVALID');
+      !Number.isSafeInteger(sheet.atlas?.width)||!Number.isSafeInteger(sheet.atlas?.height)||sheet.atlas.width>1024||sheet.atlas.height>1024)fail('GAME_ASSET_PROCEDURAL_OUTPUT_INVALID');
    const saved=await projectCoordinator.putProjectAsset({projectId,assetId,kind:ROLE_KIND[role],role:'procedural pixel atlas · '+role,
     path,binding:{gameObjectId},contentType:'image/png',bytes:sheet.png,expectedSha256:null});
    return {schema:'nyaninja/game-asset-procedural-sprite/v1',status:'created',
-    asset:{assetId:saved.assetId??assetId,path:saved.path??path,sha256:saved.sha256,width:sheet.width,height:sheet.height,
+    asset:{assetId:saved.assetId??assetId,path:saved.path??path,sha256:saved.sha256,width:sheet.atlas.width,height:sheet.atlas.height,
      bytes:sheet.png.byteLength,contentType:'image/png',gameObjectId},
     atlas:sheet.atlas,qa:sheet.qa,verification:'png_stored_and_recipe_qa_passed',
     nextAction:'Save this exact atlas descriptor beside the game source, load the returned PNG path, drive its named animations from real game states, then rebuild and inspect actual rendered frames in Browser Run.'};
