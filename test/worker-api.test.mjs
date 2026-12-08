@@ -300,6 +300,7 @@ test('mission task status is read from the durable plan and task store without e
       tasks: [{
         id: 'inspect',
         goal: 'Inspect the project',
+        requirementIds: ['working-door'],
         capability: { id: 'research', version: '1.0.0' },
         risk: 'read',
         permissions: ['web.read'],
@@ -355,7 +356,7 @@ test('mission task status is read from the durable plan and task store without e
   assert.equal(result.body.requirementContract.objectives[0].id, 'working-door');
   assert.deepEqual(result.body.requirements, [{
     id: 'working-door', sourceText: 'working door', outcome: 'The door opens when activated',
-    importance: 1, taskIds: []
+    importance: 1, taskIds: ['inspect']
   }]);
   assert.equal(JSON.stringify(result.body).includes('must-not-be-returned'), false);
   assert.equal(calls.find(call => call[0] === 'getMissionTaskStates')[1].planDigest, compiledPlan.planDigest);
