@@ -728,8 +728,14 @@ test('project chat history keeps attachment metadata but never returns raw image
   const messages = projectChatMessagesFromEvents([
     { eventId: 'evt-image', type: 'mission.message_received', payload: { message: 'Inspect this frame.', imageAttached: true } }
   ]);
-  assert.deepEqual(messages, [{ id: 'evt-image', role: 'user', content: 'Inspect this frame.', occurredAt: null, imageAttached: true }]);
-  assert.doesNotMatch(JSON.stringify(messages), /data:image/);
+  assert.deepEqual(messages, [{ id: 'evt-image', role: 'user', content: 'Inspect this frame.', occurredAt: null, imageAttached: true, attachmentAvailable: false }]);
+  const recoverable = projectChatMessagesFromEvents([
+    { eventId: 'evt-image-saved', type: 'mission.message_received', payload: {
+      message: 'Inspect this saved frame.', imageAttached: true, attachmentId: 'a'.repeat(64)
+    } }
+  ]);
+  assert.equal(recoverable[0].attachmentAvailable, true);
+  assert.doesNotMatch(JSON.stringify([...messages, ...recoverable]), /data:image/);
 });
 
 test('a late answer is shown under the message of its own run, not under a newer message', () => {
