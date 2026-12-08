@@ -44,6 +44,10 @@ test('slot requests and projects with NyaMoments get the big_moments claim and t
   const fromProject = extractGameClaims('Gör ett plattformsspel', { usesMoments: true }).find(c => c.id === 'big_moments');
   assert.equal(fromProject.source, 'project');
   assert.ok(!extractGameClaims('Gör ett plattformsspel').some(c => c.id === 'big_moments'));
+  // Leftovers from an earlier slot game in the same project do not hold a new action-RPG to slot moments.
+  for (const goal of ['Skapa ett snyggt roligt diablo liknande spel', 'Bygg ett action-RPG i en mörk dungeon'])
+    assert.ok(!extractGameClaims(goal, { usesMoments: true, usesNyaSlot: true }).some(c => ['big_moments', 'slot_rounds'].includes(c.id)), goal);
+  assert.ok(extractGameClaims('Bygg ett diablo-liknande slotspel', { usesMoments: true }).some(c => c.id === 'big_moments'));
   assert.ok(scenariosForClaims([{ id: 'big_moments', scenario: 'moments' }]).includes('moments'));
   assert.ok(SCENARIO_ORDER.indexOf('moments') < SCENARIO_ORDER.indexOf('death'));
   const code = buildPlaytestScenarioCode('https://a.example/x/', 'moments', PLAYTEST_SCENARIOS.moments);

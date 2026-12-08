@@ -110,7 +110,8 @@ function compactToolMessage(message,limit) {
 export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
- missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2
+ missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
+ voiceNote=null
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -315,8 +316,11 @@ export async function runAgent({
    try {
     const timeoutMs=Math.min(policy.modelTimeoutMs,modelBudget);
     let outputStarted=false;
+    // Deep in a run the context is mostly English tool output; a short note, sent with every call after the
+    // first and never stored, keeps what the owner reads in the owner's language and voice.
+    const callMessages=typeof voiceNote==='string'&&voiceNote&&step>1?[...messages,{role:'system',content:voiceNote}]:messages;
     response=await withTimeout((innerSignal,touch)=>model.complete({
-     runId,step,messages,tools:toolsForModel(),signal:innerSignal,
+     runId,step,messages:callMessages,tools:toolsForModel(),signal:innerSignal,
      onEvent:event=>{
       if(event?.type==='stream_activity'){touch();return;}
       if(event?.type==='model_progress')emit({type:'agent.model_progress',step,phase:event.phase??'provider_progress'});

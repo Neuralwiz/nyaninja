@@ -300,14 +300,14 @@ svg { display: block; }
   padding: 0 12px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--bad-soft);
-  box-shadow: 0 0 0 1px var(--bad-line);
-  color: var(--bad);
+  background: rgba(255, 255, 255, .04);
+  box-shadow: 0 0 0 1px var(--line-2);
+  color: var(--text-1);
   font-size: var(--fs-xs);
   font-weight: 600;
 }
-.credits-stop:hover { background: rgba(255, 116, 130, .2); }
-.credits-stop i { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+.credits-stop:hover { background: var(--bad-soft); box-shadow: 0 0 0 1px var(--bad-line); color: var(--bad); }
+.credits-stop i { width: 8px; height: 8px; border-radius: 2px; background: var(--bad); }
 .credits-stop[hidden], .credits-run[hidden], .credits-panel[hidden] { display: none; }
 .credits-panel {
   position: absolute;
@@ -902,6 +902,14 @@ svg { display: block; }
 
 /* Working: three lantern dots that breathe in turn, and the label in full colour. */
 .turn-work[data-state="working"] > summary { color: var(--text-1); }
+.turn-work[data-state="working"] .turn-label {
+  background: linear-gradient(90deg, var(--text-2) 0%, var(--text-2) 40%, #ffffff 50%, var(--text-2) 60%, var(--text-2) 100%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 2.2s linear infinite;
+}
 .turn-work[data-state="working"] .turn-dot {
   display: block;
   width: 4px;
@@ -918,17 +926,19 @@ svg { display: block; }
 .turn-work[data-state="error"] > summary { color: var(--bad); }
 
 .turn-panel {
+  position: relative;
   display: grid;
   gap: 0;
   max-height: min(46dvh, 420px);
-  margin-top: 6px;
+  margin: 6px 0 4px;
+  padding: 2px 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  border-radius: var(--radius-md);
-  box-shadow: 0 0 0 1px var(--line-2);
+  /* The turn's line, drawn inside the scroll box so the step points on it are never clipped. */
+  background: linear-gradient(var(--line-2), var(--line-2)) 3px 0 / 1px 100% no-repeat;
 }
 .turn-panel:empty, .turn-plan[hidden], .turn-plan-next[hidden] { display: none; }
-.turn-plan { display: grid; gap: 2px; margin: 0; padding: 10px 14px; list-style: none; border-bottom: 1px solid var(--line-1); }
+.turn-plan { display: grid; gap: 2px; margin: 0 0 6px; padding: 4px 0 8px 14px; background: var(--ink-0); list-style: none; border-bottom: 1px dashed var(--line-1); }
 .turn-plan li { display: grid; grid-template-columns: 14px minmax(0, 1fr); column-gap: 10px; padding: 3px 0; color: var(--text-2); font-size: var(--fs-sm); line-height: 1.5; }
 .turn-plan li::before { content: ""; grid-row: 1 / span 2; width: 12px; height: 12px; margin-top: 4px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--line-3); }
 .turn-plan li[data-status="in_progress"] { color: var(--text-1); font-weight: 600; }
@@ -940,32 +950,39 @@ svg { display: block; }
 .turn-plan li[data-status="skipped"] { color: var(--text-4); }
 .turn-plan li[data-status="skipped"] .turn-plan-title { text-decoration: line-through; }
 .turn-plan li small { grid-column: 2; color: var(--text-3); font-size: var(--fs-xs); font-weight: 400; }
-.turn-plan-next { margin: 0; padding: 8px 14px; border-bottom: 1px solid var(--line-1); color: var(--text-3); font-size: var(--fs-xs); }
+.turn-plan-next { margin: 0 0 6px; padding: 0 0 8px 16px; color: var(--text-3); font-size: var(--fs-xs); }
 
 .turn-steps { display: grid; margin: 0; padding: 0; list-style: none; }
 .turn-steps:empty { display: none; }
 .turn-step {
+  position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   column-gap: 10px;
   align-items: center;
-  min-height: 42px;
-  padding: 8px 14px;
-  color: var(--text-2);
+  min-height: 30px;
+  padding: 4px 4px 4px 16px;
+  color: var(--text-3);
   font-size: var(--fs-sm);
   line-height: 1.45;
+  animation: rise .2s var(--ease) both;
 }
-.turn-step + .turn-step { border-top: 1px solid var(--line-1); }
+/* Each step is a point on the turn's line: grey when done, lit while working, coloured when it went wrong. */
+.turn-step::before { content: ""; position: absolute; top: 50%; left: 0; width: 7px; height: 7px; margin-top: -3.5px; border-radius: 50%; background: var(--ink-4); box-shadow: 0 0 0 3px var(--ink-0); }
 .turn-step-label { min-width: 0; overflow-wrap: anywhere; }
 .turn-step-time { grid-column: 3; color: var(--text-4); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .turn-step-thumb { grid-column: 2; grid-row: 1; width: 40px; height: 26px; padding: 0; overflow: hidden; border: 0; border-radius: 5px; background: var(--ink-0); box-shadow: 0 0 0 1px var(--line-2); cursor: zoom-in; }
 .turn-step-thumb img { width: 100%; height: 100%; object-fit: cover; }
 .turn-step[data-state="working"] { color: var(--text-1); }
-.turn-step[data-state="working"] .turn-step-label::after { content: ""; display: inline-block; width: 5px; height: 5px; margin-left: 8px; vertical-align: 2px; border-radius: 50%; background: var(--accent); animation: pulse 1.4s var(--ease) infinite; }
-.turn-step[data-state="done"] { color: var(--text-2); }
+.turn-step[data-state="working"]::before { background: var(--accent); box-shadow: 0 0 0 3px var(--ink-0), 0 0 10px var(--accent); animation: pulse 1.4s var(--ease) infinite; }
+.turn-step[data-state="done"] { color: var(--text-3); }
+.turn-step[data-state="done"]::before { background: var(--text-4); }
 .turn-step[data-state="failed"] { color: var(--bad); }
+.turn-step[data-state="failed"]::before { background: var(--bad); }
 .turn-step:is([data-state="warning"], [data-state="waiting"]) { color: var(--warn); }
+.turn-step:is([data-state="warning"], [data-state="waiting"])::before { background: var(--warn); }
 .turn-step[data-state="stopped"] { color: var(--text-4); }
+.turn-step-time[hidden] { display: none; }
 
 .terminal-output { overflow: hidden; border-top: 1px solid var(--line-1); background: var(--ink-0); }
 .terminal-output summary { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 7px 11px; color: var(--text-2); font-size: var(--fs-xs); font-weight: 500; list-style: none; cursor: pointer; }
@@ -1673,7 +1690,7 @@ a.rail-action { text-decoration: none; }
   66% { background: var(--accent-line); box-shadow: 6px 0 0 var(--accent-line), 12px 0 0 var(--accent); }
 }
 @keyframes caret { to { opacity: 0; } }
-@keyframes studio-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+@keyframes studio-in { from { transform: translateX(100%); } to { transform: none; } }
 @keyframes rail-in { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
 @keyframes emblem-arrive { from { opacity: 0; transform: translateY(10px) scale(.94); } to { opacity: 1; transform: none; } }
 
@@ -1800,6 +1817,9 @@ a.rail-action { text-decoration: none; }
 /* Header: brand, then where you are (project › chat), then the two controls that matter. */
 
 .studio-crumb-sep, .studio-crumb-chat { display: none; }
+.studio .studio-header .studio-brand.crumb-same :is(.studio-brand-context, .studio-crumb-sep) { display: none; }
+/* Phones: the composer's own stop button is right under the thumb, so the header does not repeat it. */
+@media (max-width: 700px) { .studio:has(#commandForm[data-mode="stop"]) .credits-stop { display: none; } }
 .studio-brand:has(.studio-crumb-chat:not(:empty)) .studio-crumb-sep {
   display: block;
   width: 6px;

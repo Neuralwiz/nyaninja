@@ -149,7 +149,7 @@ test("Studio opens by itself for a game, a build or a plan, and stays closed onc
   assert.match(html, /function setStudioOpen\(open,\{auto=false\}=\{\}\)/);
   assert.match(html, /if\(auto&&open&&\(studioDismissed\|\|mobileChatQuery\.matches\)\)return/, "auto-open respects a close and never takes over a phone");
   assert.match(html, /\$\("#gameRoom"\)\.classList\.add\("building"\);studioHasNews\(\)/);
-  assert.match(html, /if\(hasPlan\)studioHasNews\(\)/);
+  assert.match(html, /if\(hasPlan\)studioHasQuietNews\(\)/, "a plan marks Studio but never moves the chat by itself");
   assert.match(html, /studioDismissed=false;setStudioOpen\(true\)/, "starting a game always shows it");
   assert.match(html, /\$\("#studioToggle"\)\.dataset\.attention="true"/, "on a phone, news marks the button instead");
   assert.equal(decl(".scene", "inset", "(max-width: 700px)"), "var(--studio-header-height) 0 0 0");

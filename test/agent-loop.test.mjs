@@ -842,3 +842,14 @@ test('screenshots count as a bounded image cost: the model sees each new screens
  assert.deepEqual(seen.map(entry=>entry.images),[0,1,2,3,3,3,3]);
  assert.equal(seen.some(entry=>entry.rebased),false);
 });
+
+test('the owner voice note rides along with every call after the first and is never stored',async()=>{
+ const seen=[];let turn=0;
+ const registry=new ToolRegistry().register({name:'peek',description:'Read project metadata.',risk:'read',execute:async()=>({revision:1})});
+ const model={complete:async({messages})=>{seen.push(messages.map(m=>m.content));return ++turn===1?{kind:'tool_calls',calls:[{id:'v-1',name:'peek',arguments:{}}]}:{kind:'final',text:'Klart.'};}};
+ const result=await runAgent({runId:'voice-note',goal:'Kolla projektet',model,registry,authorizeTool:allow,answerPolicy,voiceNote:'OWNER VOICE: svenska'});
+ assert.equal(result.status,'completed');
+ assert.ok(!seen[0].includes('OWNER VOICE: svenska'),'the first call already has the owner message right there');
+ assert.equal(seen[1].at(-1),'OWNER VOICE: svenska','later calls end with the note');
+ assert.equal(seen[1].filter(content=>content==='OWNER VOICE: svenska').length,1,'the note is not accumulated in the transcript');
+});

@@ -1,4 +1,5 @@
-const SWEDISH_MARKERS = /\b(kan|hur|vad|varför|jag|du|och|inte|det|är|att|med|för|tack|hej|vill|bygga|göra)\b|[åäö]/i;
+// Common Swedish words (no å/ä/ö needed): "Skapa ett snyggt roligt diablo liknande spel" is Swedish too.
+const SWEDISH_MARKERS = /\b(kan|hur|vad|varför|jag|du|och|inte|det|är|att|med|för|tack|hej|vill|bygga|bygg|göra|gör|skapa|ett|som|eller|men|ska|mig|min|mitt|också|liknande|snygg\w*|rolig\w*|spel\w*|sida|sidan|projekt\w*)\b|[åäö]/i;
 
 export function chatConversationGuidance({ webSearchEnabled = false } = {}) {
   return [
@@ -16,6 +17,15 @@ export function chatConversationGuidance({ webSearchEnabled = false } = {}) {
     'When a substantive answer naturally leads somewhere, end it with one final line in exactly this form: [[förslag: first | second | third]] — two or three short next requests the user is likely to want, written as the user would ask them, in the user\'s language, each under 60 characters and specific to this conversation (for example: [[förslag: Jämför med K2 | Visa källorna i en tabell]]). Never mention this line in the answer, never put it anywhere but last, and leave it out for small talk, clarifying questions, approvals and failures.',
     webSearchEnabled ? 'Web search is enabled; use it when fresh facts or external sources materially improve the answer.' : 'Web search may still be used when fresh facts or external sources materially improve the answer.'
   ].join(' ');
+}
+
+/** The owner's language and the house voice for everything they read while a run works (see runAgent voiceNote). */
+export function ownerVoiceNote(userMessage = '') {
+  const swedish = SWEDISH_MARKERS.test(String(userMessage));
+  return 'OWNER VOICE: ' + (swedish
+    ? 'Write every word the owner reads, the short notes between tool calls and the final answer, in natural Swedish, even when tool output is English.'
+    : 'Write every word the owner reads, the short notes between tool calls and the final answer, in the language of the owner\'s latest message.') +
+    ' Before a group of tool calls write at most one short sentence, and only when the direction changes; never narrate routine steps, tool names or internal checks.';
 }
 
 export function chatFailureMessage(code, userMessage = '') {

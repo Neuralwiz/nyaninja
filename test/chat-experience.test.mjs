@@ -35,3 +35,10 @@ test('follow-up suggestions are split off the answer, cleaned, deduplicated and 
   assert.deepEqual(splitAnswerSuggestions('Inget här.'), { answer: 'Inget här.', suggestions: [] });
   assert.match(chatConversationGuidance(), /\[\[förslag: first \| second \| third\]\]/);
 });
+
+test('owner voice note keeps run narration in the owner language and quiet', async () => {
+  const { ownerVoiceNote } = await import('../src/core/chat-experience.mjs');
+  assert.match(ownerVoiceNote('Skapa ett snyggt roligt diablo liknande spel'), /natural Swedish, even when tool output is English/);
+  assert.match(ownerVoiceNote('Build a dungeon crawler'), /language of the owner's latest message/);
+  assert.match(ownerVoiceNote('hej'), /at most one short sentence/);
+});

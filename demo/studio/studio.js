@@ -154,6 +154,7 @@ function renderProjectTitle(){
  const el=$("#projectTitle");if(!el)return;
  const title=knownProjects().find(item=>item.id===projectId)?.title||"";
  el.textContent=title||"Nytt projekt";el.title=title||"Aktuellt projekt";
+ syncCrumbs();
 }
 /** A saved game names its project. */
 function titleCurrentProject(title){
@@ -453,7 +454,8 @@ function renderProgressPanel(){
  const hasPlan=Boolean(progress.plan?.steps?.length),used=[...progress.used];
  panel.hidden=!hasPlan&&!used.length;
  $("#gameRoom").classList.toggle("has-progress",!panel.hidden);
- if(hasPlan)studioHasNews();else if($("#studioEmpty"))$("#studioEmpty").hidden=studioHasContent();
+ // A plan is not a reason to move the chat: it stays inline in the turn, Studio just gets a dot.
+ if(hasPlan)studioHasQuietNews();else if($("#studioEmpty"))$("#studioEmpty").hidden=studioHasContent();
  $("#progressPlanSection").hidden=!hasPlan;
  if(hasPlan){
   $("#progressSteps").replaceChildren(...progress.plan.steps);
@@ -504,6 +506,8 @@ function addTurnStep(turn,{text,state="working",group=null,toolName=null,subject
  const label=document.createElement("span");label.className="turn-step-label";label.textContent=text;
  const time=document.createElement("time");time.className="turn-step-time";
  time.textContent=turn.startedAt?formatClock(at-turn.startedAt):new Date(at).toLocaleTimeString("sv-SE",{hour:"2-digit",minute:"2-digit"});
+ // A row of 0:00 says nothing: offsets show once the turn has been going for a second.
+ if(turn.startedAt&&at-turn.startedAt<1000)time.hidden=true;
  li.append(label,time);Object.assign(li,{_text:text,_group:group,_toolName:toolName,_subject:subject});
  turn.steps.append(li);noteStepUsed(li);turn.count++;if(state==="working"||state==="waiting")turn.open.push(li);
  while(turn.steps.children.length>80)turn.steps.firstElementChild.remove();
@@ -759,10 +763,12 @@ function renderClaimLedger(assistant,payload){
  const bar=document.createElement("i");bar.className="claim-ledger-bar";bar.style.setProperty("--p",total?Math.round(100*proven/total)+"%":"0%");
  head.append(title,count,bar);
  const note=document.createElement("p");note.className="claim-ledger-note";
- note.textContent="NyaNinja spelade bygget själv med riktiga tangent- och musklick. Bara det som är bevisat räknas som klart.";
+ note.textContent="Spelat med riktiga tangent- och musklick. Bara bevisat räknas som klart.";
  const frames=new Map((Array.isArray(payload.frames)?payload.frames:[]).filter(frame=>["image/jpeg","image/png","image/webp"].includes(frame?.mediaType)&&typeof frame.data==="string"&&frame.data.length<1_500_000&&/^[A-Za-z0-9+/]*={0,2}$/.test(frame.data)).map(frame=>[String(frame.label),"data:"+frame.mediaType+";base64,"+frame.data]));
  const list=document.createElement("ul");list.className="claim-ledger-list";
  const provenList=document.createElement("ul");provenList.className="claim-ledger-list";
+ const untestedList=document.createElement("ul");untestedList.className="claim-ledger-list";
+ const untested=row=>row.status==="not_run"&&row.reason==="PROJECT_REQUIREMENT_NOT_COVERED";
  const order={failed:0,not_implemented:1,not_run:2,proven:3};
  for(const row of [...ledger.claims].sort((a,b)=>(order[a.status]??4)-(order[b.status]??4))){
   const meta=LEDGER_STATUS[row.status]||LEDGER_STATUS.not_run;
@@ -773,9 +779,14 @@ function renderClaimLedger(assistant,payload){
   text.append(why);li.append(icon,text);
   const frameLabel=(row.frames||[]).find(label=>frames.has(label));
   if(frameLabel){const thumb=document.createElement("img");thumb.className="claim-thumb";thumb.alt=frameText(frameLabel);thumb.loading="lazy";thumb.src=frames.get(frameLabel);thumb.addEventListener("click",()=>openLedgerFrame(thumb.src,thumb.alt));li.append(thumb);}
-  (row.status==="proven"&&ledger.claims.length>8?provenList:list).append(li);
+  (untested(row)?untestedList:row.status==="proven"&&ledger.claims.length>8?provenList:list).append(li);
  }
  card.append(head,note,list);
+ if(untestedList.childElementCount){
+  const fold=document.createElement("details");fold.className="claim-ledger-fold";
+  const label=document.createElement("summary");label.textContent=untestedList.childElementCount+(untestedList.childElementCount===1?" krav har":" krav har")+" inget eget speltest än";
+  fold.append(label,untestedList);card.append(fold);
+ }
  if(provenList.childElementCount){
   const fold=document.createElement("details");fold.className="claim-ledger-fold";
   const label=document.createElement("summary");label.textContent="Visa "+provenList.childElementCount+" bevisade funktioner";
@@ -1782,6 +1793,14 @@ function setChatTitle(text){
  const el=$("#chatTitle");if(el){el.textContent=title;el.title=title;}
  // The header reads project › chat, so the conversation needs no title bar of its own.
  const crumb=$("#headerChatTitle");if(crumb){crumb.textContent=title==="Ny chatt"?"":title;crumb.title=title;}
+ syncCrumbs();
+}
+/** Projects are named by their first message, so project and chat are often the same words: say them once. */
+function syncCrumbs(){
+ const brand=document.querySelector(".studio-brand");if(!brand)return;
+ const norm=text=>String(text||"").replace(/\s+/g," ").trim().toLocaleLowerCase("sv");
+ const chat=norm($("#headerChatTitle")?.textContent),project=norm($("#projectTitle")?.textContent);
+ brand.classList.toggle("crumb-same",Boolean(chat&&project)&&(chat.startsWith(project)||project.startsWith(chat)));
 }
 async function fetchMissions(id){
  const key=projectKeyFor(id);if(!key)throw new Error("PROJECT_KEY_MISSING");
@@ -2233,6 +2252,7 @@ function studioHasNews(){
  if(mobileChatQuery.matches){if(!studioOpen())$("#studioToggle").dataset.attention="true";return;}
  setStudioOpen(true,{auto:true});
 }
+function studioHasQuietNews(){$("#studioEmpty").hidden=studioHasContent();if(!studioOpen())$("#studioToggle").dataset.attention="true";}
 function studioOpen(){return $("#studio").classList.contains("studio-open");}
 /** On a phone, going back to the conversation closes the full-screen Studio. */
 function showChatSurface(){if(mobileChatQuery.matches&&studioOpen())setStudioOpen(false,{auto:true});}

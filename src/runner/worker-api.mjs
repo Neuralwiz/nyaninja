@@ -32,7 +32,7 @@ import { runPolicy } from '../core/agent-loop.mjs';
 import { isUserProjectWorkspacePath } from '../policy/project-workspace-paths.mjs';
 import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
-import { chatConversationGuidance, chatFailureMessage, splitAnswerSuggestions } from '../core/chat-experience.mjs';
+import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
 import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
@@ -4524,6 +4524,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     result = await runtime.runAgent({
     runId, goal: body.message.trim() || 'Inspect the attached screenshot and describe the relevant details.',
     history, model, registry,
+    voiceNote: ownerVoiceNote(body.message),
     missionMemory: true,
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,

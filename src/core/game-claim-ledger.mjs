@@ -64,6 +64,10 @@ const GAME_WORDS = /\b(game|gameplay|spel(?:et|en|ar|a)?|rpg|rollspel|platformer
  * facts.usesNyaSlot: the project has slot-math.json, so every played round is replayed against it.
  */
 const ART_CLAIMS = Object.freeze(['raster_visuals', 'sprite_alpha', 'asset_readability']);
+const SLOT_WORDS = /\b(slot\w*|casino\w*|kasino\w*|spelautomat\w*|enarmad\w*|free ?spins?|frispel\w*|jackpot\w*|rtp)\b/i;
+// Genres whose big moments are not slot moments (stor vinst, bonus). Arcade-like genres such as platformers can
+// load NyaMoments on purpose, so they stay held to it.
+const OTHER_GENRE = /\b(a?rpg|action-?rpg|diablo\w*|rollspel\w*|dungeon\w*|crawler|roguelike|roguelite|shooter|fps|strategi\w*|strategy|tower ?defen[cs]e|racing|pussel\w*|puzzle|äventyrsspel\w*|adventure)\b/i;
 export function extractGameClaims(goal = '', facts = {}) {
   const text = String(goal ?? '').slice(0, 12000);
   if (!GAME_WORDS.test(text)) return [];
@@ -86,11 +90,14 @@ export function extractGameClaims(goal = '', facts = {}) {
       rows.push({ id, label: entry.label, scenario: entry.scenario, source: 'project' });
     }
   }
-  if (facts?.usesNyaSlot === true && !has('slot_rounds')) {
+  // Project facts outlive the game that created them: slot-math.json or NyaMoments left behind by an earlier
+  // slot game in the same project do not hold a new action-RPG (or another non-slot genre) to slot moments.
+  const slotRequest = SLOT_WORDS.test(text) || !OTHER_GENRE.test(text);
+  if (facts?.usesNyaSlot === true && slotRequest && !has('slot_rounds')) {
     const entry = CLAIM_CATALOGUE.find(item => item.id === 'slot_rounds');
     rows.push({ id: entry.id, label: entry.label, scenario: entry.scenario, source: 'project' });
   }
-  if (facts?.usesMoments === true && !has('big_moments')) {
+  if (facts?.usesMoments === true && slotRequest && !has('big_moments')) {
     const entry = CLAIM_CATALOGUE.find(item => item.id === 'big_moments');
     rows.push({ id: entry.id, label: entry.label, scenario: entry.scenario, source: 'project' });
   }
