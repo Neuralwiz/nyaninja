@@ -26,8 +26,8 @@ function plan() {
   });
 }
 const taskStates = {
-  'inspect-door': { status: 'completed', result: { summary: 'Door interaction exists' }, resultDigest: sha('inspect'), verification: { status: 'passed' } },
-  'test-door': { status: 'completed', result: { passed: true }, resultDigest: sha('test'), verification: { status: 'passed' } }
+  'inspect-door': { status: 'completed', result: { summary: 'Door interaction exists', artifactDigest: sha('artifact-inspect-door') }, resultDigest: sha('inspect'), verification: { status: 'passed', evaluatorDigest: sha('evaluator-inspect-door') } },
+  'test-door': { status: 'completed', result: { passed: true, artifactDigest: sha('artifact-test-door') }, resultDigest: sha('test'), verification: { status: 'passed', evaluatorDigest: sha('evaluator-test-door') } }
 };
 
 test('maps each requirement to explicit Mission tasks and reports missing proof', async () => {
@@ -48,8 +48,8 @@ test('marks a requirement verified only with passed, source/plan/task/artifact/e
     await ledger.append({
       runId: 'run-1', projectId: 'project-1', missionId: 'mission-1',
       kind: 'browser', status: 'passed', subjectType: 'requirement', subjectId: 'working-door',
-      sourceDigest: contract.sourceDigest, artifactDigest: sha('artifact-' + taskId),
-      evaluatorDigest: sha('evaluator-' + taskId),
+      sourceDigest: contract.sourceDigest, artifactDigest: taskStates[taskId].result.artifactDigest,
+      evaluatorDigest: taskStates[taskId].verification.evaluatorDigest,
       references: [
         { kind: 'mission_plan', id: compiledPlan.planDigest, digest: compiledPlan.planDigest },
         { kind: 'mission_task', id: taskId, digest: taskStates[taskId].resultDigest }
@@ -62,6 +62,26 @@ test('marks a requirement verified only with passed, source/plan/task/artifact/e
   assert.equal(door.evidenceRefs.length, 2);
   assert.equal(result.summary.verified, 1);
   assert.equal(result.summary.remaining, 1);
+});
+
+test('does not accept evidence for a different artifact or evaluator than the verified task result', async () => {
+  const compiledPlan = plan();
+  const journal = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
+  const ledger = createEvidenceLedger({ journal });
+  await ledger.append({
+    runId: 'run-1', projectId: 'project-1', missionId: 'mission-1',
+    kind: 'test', status: 'passed', subjectType: 'requirement', subjectId: 'working-door',
+    sourceDigest: contract.sourceDigest, artifactDigest: sha('different-artifact'),
+    evaluatorDigest: taskStates['inspect-door'].verification.evaluatorDigest,
+    references: [
+      { kind: 'mission_plan', id: compiledPlan.planDigest, digest: compiledPlan.planDigest },
+      { kind: 'mission_task', id: 'inspect-door', digest: taskStates['inspect-door'].resultDigest }
+    ]
+  });
+  const result = await projectRequirementCoverage({ contract, compiledPlan, taskStates, journal });
+  const door = result.requirements.find(row => row.id === 'working-door');
+  assert.equal(door.status, 'partial');
+  assert.ok(door.missingEvidenceTaskIds.includes('inspect-door'));
 });
 
 test('fails closed when the append-only journal integrity check fails', async () => {
