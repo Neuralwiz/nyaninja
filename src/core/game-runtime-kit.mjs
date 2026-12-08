@@ -803,7 +803,7 @@ export function installNyaKit(root) {
     }
     function snapshot() {
       const attack = phase === 'idle' ? null : combo[comboIndex];
-      return Object.freeze({ phase, attackId: attack ? attack.id : null, comboIndex, phaseElapsedMs,
+      const state = Object.freeze({ phase, attackId: attack ? attack.id : null, comboIndex, phaseElapsedMs,
         hitstopRemainingMs: hitstop.remainingMs,
         moveScale: !attack ? 1 : phase === 'windup' ? attack.moveScaleWindup : phase === 'active' ? attack.moveScaleActive : attack.moveScaleRecovery,
         canTurn: phase !== 'active' || attack.canTurnDuringActive,
