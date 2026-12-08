@@ -91,9 +91,12 @@ export async function projectRequirementCoverage({ contract, compiledPlan, taskS
         const evidence = entry.input?.evidence;
         if (!isRecord(evidence) || evidence.schema !== 'nyaninja/evidence/v1' ||
             evidence.projectId !== compiledPlan.projectId || evidence.missionId !== compiledPlan.missionId ||
+            entry.runId !== evidence.runId || entry.projectId !== evidence.projectId || entry.missionId !== evidence.missionId ||
             evidence.status !== 'passed' || !PROOF_KINDS.has(evidence.kind) ||
             evidence.subject?.type !== 'requirement' || evidence.subject?.id !== objective.id ||
             evidence.digests?.source !== contract.sourceDigest ||
+            evidence.digests?.artifact !== state.result?.artifactDigest ||
+            evidence.digests?.evaluator !== state.verification?.evaluatorDigest ||
             !DIGEST.test(evidence.digests?.artifact ?? '') ||
             !DIGEST.test(evidence.digests?.evaluator ?? '')) return false;
         const refs = Array.isArray(evidence.references) ? evidence.references : [];
