@@ -1366,7 +1366,7 @@ export function projectChatMessagesFromEvents(events, limit = 80) {
         id: event.eventId ?? 'mission-' + String(event.seq ?? messages.length + 1),
         role: 'user', content: payload.goal.slice(0, 12_000),
         occurredAt: event.occurredAt ?? null, imageAttached: payload.imageAttached === true,
-        attachmentAvailable: payload.imageAttached === true && /^[a-f0-9]{64}$/.test(payload.attachmentId ?? '')
+        ...(payload.imageAttached === true ? { attachmentAvailable: /^[a-f0-9]{64}$/.test(payload.attachmentId ?? '') } : {})
       });
     } else if (event?.type === 'mission.message_received' && typeof payload.message === 'string') {
       messages.push(lastUserMessage = {
@@ -6092,7 +6092,7 @@ export async function handleRepairControlRequest(request, env) {
       const latestUser = [...messages].reverse().find(item => item.role === 'user' && item.handoff !== true) ?? null;
       const recovery = latestUser ? resolveChatMissionRecovery(events, latestUser.content) : { status: 'fresh' };
       const pendingRun = recovery.status === 'resume'
-        ? { status: 'resume', runId: recovery.runId, message: latestUser.content, imageAttached: latestUser.imageAttached === true, imageAvailable: latestUser.attachmentAvailable === true }
+        ? { status: 'resume', runId: recovery.runId, message: latestUser.content, imageAttached: latestUser.imageAttached === true, ...(latestUser.imageAttached === true ? { imageAvailable: latestUser.attachmentAvailable === true } : {}) }
         : recovery.status === 'blocked' ? { status: 'blocked', reason: recovery.reason } : null;
       return response(200, {
         ok: true,
