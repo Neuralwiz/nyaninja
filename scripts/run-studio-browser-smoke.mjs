@@ -103,7 +103,8 @@ try {
     assert.ok(metrics.send && metrics.send.height <= 48, viewport.name + ': send button is too tall');
     if (viewport.width <= 700) assert.ok(metrics.send.height >= 44 && metrics.send.width >= 44, viewport.name + ': send button is below the 44px touch target');
     assert.equal(metrics.sendWhiteSpace, 'nowrap', viewport.name + ': send label may wrap');
-    if (viewport.width <= 420) assert.ok(metrics.send.width >= 68, viewport.name + ': send button is too narrow');
+    // The send control is intentionally icon-only on compact screens; the 44px touch target above is the contract.
+    if (viewport.width <= 420) assert.ok(metrics.send.width >= 44, viewport.name + ': send button is too narrow');
     // The chat is the main surface: it starts with Studio closed and gets the room.
     assert.equal(metrics.studioOpen, false, viewport.name + ': Studio should start closed');
     assert.equal(metrics.studioToggleVisible, true, viewport.name + ': Studio toggle is hidden');
