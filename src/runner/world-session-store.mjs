@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 
 const ROOM_PREFIX = 'nyaninja:world-room:v1:';
 const ROOM_ID = /^[a-f0-9-]{36}$/;
@@ -50,7 +51,7 @@ export function createWorldSessionStore({ storage } = {}) {
     create({ now = Date.now(), displayName = 'Host' } = {}) {
       if (!Number.isSafeInteger(now) || now < 0) throw new Error('WORLD_SESSION_TIME_INVALID');
       const roomId = randomUUID();
-      const inviteCode = randomBytes(24).toString('base64url');
+      const inviteCode = randomBytes(32).toString('base64url');
       const playerToken = randomBytes(32).toString('base64url');
       const playerId = randomUUID();
       const room = {
