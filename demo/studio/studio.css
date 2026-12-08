@@ -51,11 +51,11 @@
   --on-primary: #090b10;
 
   /* The one accent: lantern light. Brand, live state and links only. */
-  --accent: #8b9cff;
-  --accent-strong: #b7c2ff;
-  --accent-soft: rgba(139, 156, 255, .12);
-  --accent-line: rgba(139, 156, 255, .34);
-  --accent-glow: rgba(139, 156, 255, .2);
+  --accent: #d98b52;
+  --accent-strong: #f0b27d;
+  --accent-soft: rgba(217, 139, 82, .12);
+  --accent-line: rgba(217, 139, 82, .34);
+  --accent-glow: rgba(217, 139, 82, .2);
 
   /* Semantic state: never decoration. */
   --ok: #4fd6a0;
@@ -148,7 +148,7 @@ button { cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action
 button:disabled { cursor: not-allowed; }
 a { color: var(--accent-strong); -webkit-tap-highlight-color: transparent; }
 svg { display: block; }
-::selection { background: rgba(139, 156, 255, .28); color: var(--text-1); }
+::selection { background: rgba(217, 139, 82, .28); color: var(--text-1); }
 :where(button, a, input, textarea, summary, [tabindex]):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
@@ -166,8 +166,8 @@ svg { display: block; }
   min-height: 100svh;
   overflow: hidden;
   isolation: isolate;
-  background: radial-gradient(1100px 560px at 58% -14%, rgba(139, 156, 255, .16), transparent 64%),
-    radial-gradient(900px 600px at 100% 110%, rgba(79, 214, 200, .045), transparent 60%),
+  background: radial-gradient(1100px 560px at 58% -14%, rgba(217, 139, 82, .16), transparent 64%),
+    radial-gradient(900px 600px at 100% 110%, rgba(217, 139, 82, .025), transparent 60%),
     var(--ink-0);
 }
 
@@ -343,7 +343,7 @@ svg { display: block; }
   place-items: center;
   overflow: hidden;
   border-left: 1px solid var(--line-1);
-  background: radial-gradient(100% 70% at 50% 0%, rgba(139, 156, 255, .07), transparent 68%), var(--ink-1);
+  background: radial-gradient(100% 70% at 50% 0%, rgba(217, 139, 82, .07), transparent 68%), var(--ink-1);
   border-left-color: var(--line-2);
   box-shadow: -30px 0 60px -40px rgba(0, 0, 0, .9);
 }
@@ -649,7 +649,7 @@ svg { display: block; }
   transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease);
 }
 .starter svg { width: 16px; height: 16px; flex: 0 0 16px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; color: var(--text-4); transition: color var(--fast) var(--ease); }
-.starter:hover { background: rgba(139, 156, 255, .08); border-color: var(--accent-line); color: var(--text-1); transform: translateY(-1px); }
+.starter:hover { background: rgba(217, 139, 82, .08); border-color: var(--accent-line); color: var(--text-1); transform: translateY(-1px); }
 .starter:hover svg { color: var(--accent-strong); }
 .prompt-shell:has(.chat-log.active) .operator-empty,
 .prompt-shell:has(.mission-library:not([hidden])) .operator-empty { display: none; }
@@ -714,7 +714,7 @@ svg { display: block; }
 .chat-message.assistant:has(.message-body.is-draft)::before {
   content: ""; position: absolute; top: 3px; bottom: 5px; left: 10px; width: 2px;
   border-radius: 2px; background: linear-gradient(180deg, var(--accent), var(--accent-line) 72%, transparent);
-  box-shadow: 0 0 14px rgba(139, 156, 255, .16); opacity: .9;
+  box-shadow: 0 0 14px rgba(217, 139, 82, .16); opacity: .9;
 }
 .chat-message.assistant:has(.turn-work[data-state="working"]) .message-body { text-wrap: pretty; }
 .message-edit {
@@ -791,7 +791,7 @@ svg { display: block; }
   min-width: 0;
   margin: 18px 0 22px;
   overflow: hidden;
-  border: 1px solid rgba(139, 156, 255, .2);
+  border: 1px solid rgba(217, 139, 82, .2);
   border-radius: 18px;
   background: linear-gradient(160deg, rgba(22, 29, 41, .98), rgba(11, 16, 24, .98));
   box-shadow: 0 18px 48px -30px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .035);
@@ -1230,7 +1230,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   box-shadow: 0 24px 60px -28px rgba(0, 0, 0, .95), 0 0 0 1px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .05);
   transition: border-color var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
 }
-.prompt-row:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 4px rgba(139, 156, 255, .07), 0 0 48px -12px rgba(139, 156, 255, .25), 0 24px 60px -28px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .06); }
+.prompt-row:focus-within { border-color: var(--accent-line); box-shadow: 0 0 0 4px rgba(217, 139, 82, .07), 0 0 48px -12px rgba(217, 139, 82, .25), 0 24px 60px -28px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .06); }
 .prompt-row.drag-over { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
 #commandInput {
   flex: 1;
@@ -1264,8 +1264,8 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: linear-gradient(180deg, #c3ccff 0%, #8b9cff 100%);
-  box-shadow: 0 0 0 1px rgba(183, 194, 255, .5), 0 6px 20px -6px rgba(139, 156, 255, .65), inset 0 1px 0 rgba(255, 255, 255, .55);
+  background: linear-gradient(180deg, #f0b27d 0%, #d98b52 100%);
+  box-shadow: 0 0 0 1px rgba(240, 178, 125, .5), 0 6px 20px -6px rgba(217, 139, 82, .65), inset 0 1px 0 rgba(255, 255, 255, .55);
   color: #0a0c14;
   white-space: nowrap;
   transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease), color var(--fast) var(--ease), transform var(--fast) var(--ease), opacity var(--fast) var(--ease);
@@ -1274,7 +1274,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .send-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; }
 .send svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .send .send-stop { display: none; fill: currentColor; stroke: none; }
-.send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(183, 194, 255, .7), 0 10px 26px -6px rgba(139, 156, 255, .8), inset 0 1px 0 rgba(255, 255, 255, .6); }
+.send:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 0 0 1px rgba(240, 178, 125, .7), 0 10px 26px -6px rgba(217, 139, 82, .8), inset 0 1px 0 rgba(255, 255, 255, .6); }
 .send:active:not(:disabled) { transform: scale(.94); }
 .send:disabled { cursor: wait; }
 /* Nothing typed: a quiet control, so the page has no lit button asking for nothing. */
@@ -1358,7 +1358,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .05), 0 6px 16px -10px rgba(0, 0, 0, .9);
 }
-.rail-new:hover { background: linear-gradient(180deg, rgba(139, 156, 255, .16), rgba(139, 156, 255, .08)); border-color: var(--accent-line); }
+.rail-new:hover { background: linear-gradient(180deg, rgba(217, 139, 82, .16), rgba(217, 139, 82, .08)); border-color: var(--accent-line); }
 .rail-new svg { color: var(--text-2); }
 .rail-search { position: relative; display: flex; align-items: center; color: var(--text-4); }
 .rail-search svg { position: absolute; left: 11px; pointer-events: none; }
@@ -1385,7 +1385,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .rail-chats, .rail-projects { display: flex; flex-direction: column; gap: 1px; margin: 0; padding: 0; list-style: none; }
 .rail-chat { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: var(--radius-sm); transition: background var(--fast) var(--ease); }
 .rail-chat:hover, .rail-chat:focus-within { background: var(--ink-2); }
-.rail-chat[aria-current="true"] { background: linear-gradient(90deg, rgba(139, 156, 255, .14), rgba(139, 156, 255, .04)); box-shadow: inset 0 0 0 1px rgba(139, 156, 255, .16); }
+.rail-chat[aria-current="true"] { background: linear-gradient(90deg, rgba(217, 139, 82, .14), rgba(217, 139, 82, .04)); box-shadow: inset 0 0 0 1px rgba(217, 139, 82, .16); }
 .rail-chat[aria-current="true"]::before { content: ""; position: absolute; top: 10px; bottom: 10px; left: 0; width: 2px; border-radius: 2px; background: var(--accent); box-shadow: 0 0 8px var(--accent); }
 .rail-chat-open {
   display: flex;
@@ -1584,7 +1584,7 @@ a.rail-action { text-decoration: none; }
 }
 .preview-expand svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .preview-expand:hover { background: var(--ink-3); box-shadow: 0 0 0 1px var(--accent-line); }
-.preview-expand[aria-pressed="true"] { background: rgba(139,156,255,.2); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
+.preview-expand[aria-pressed="true"] { background: rgba(217,139,82,.2); box-shadow: 0 0 0 1px var(--accent-line); color: var(--accent-strong); }
 .project-preview.active { display: block; animation: fade .3s var(--ease) both; }
 .preview-state {
   position: absolute;
@@ -1896,7 +1896,7 @@ a.rail-action { text-decoration: none; }
   height: 26px;
   border-radius: 8px;
   background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z' fill='%23111722' stroke='%238b9cff' stroke-width='1.4' stroke-linejoin='round'/%3E%3Cpath d='M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.3 13Q14.7 11.9 12 12.7 9.3 11.9 6.7 13Z' fill='%238b9cff'/%3E%3C/svg%3E") center / 18px no-repeat, linear-gradient(180deg, #1a1f2b, #11141b);
-  box-shadow: 0 0 0 1px var(--line-2), 0 4px 14px -6px rgba(139, 156, 255, .35);
+  box-shadow: 0 0 0 1px var(--line-2), 0 4px 14px -6px rgba(217, 139, 82, .35);
 }
 
 /* Home: the mark, one question, a few starts, and the composer right under them in the middle. */
@@ -1910,7 +1910,7 @@ a.rail-action { text-decoration: none; }
   inset: -60%;
   z-index: -1;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(139, 156, 255, .28), transparent 62%);
+  background: radial-gradient(circle, rgba(217, 139, 82, .28), transparent 62%);
   filter: blur(6px);
 }
 
