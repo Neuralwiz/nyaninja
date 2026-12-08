@@ -156,7 +156,15 @@ if (viewportWidth > 700) {
 
 // 1. A research run: one quiet live line, real steps only, plumbing filtered, header says one thing.
 await send('Hur hög är Mount Everest? Kolla två källor.');
-await page.waitForFunction(() => chatRequestIdentities.length === 1, null, { timeout: 10000 });
+await new Promise((resolveRequest, rejectRequest) => {
+  const deadline = Date.now() + 10000;
+  const poll = () => {
+    if (chatRequestIdentities.length === 1) return resolveRequest();
+    if (Date.now() >= deadline) return rejectRequest(new Error('FIRST_CHAT_REQUEST_NOT_OBSERVED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
 const firstIdentity = chatRequestIdentities[0];
 check('the very first chat request creates a real project Mission and unique owner-message identity',
   /^[a-f0-9]{32}$/.test(firstIdentity.projectId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.missionId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.clientMessageId || ''), JSON.stringify(firstIdentity));
