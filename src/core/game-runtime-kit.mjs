@@ -210,6 +210,7 @@ export function installNyaKit(root) {
 
   // ---------- sprites ----------
   const sprites = Object.create(null);
+  const animationClocks = new Map();
   const qaRows = [];
   const MAX_WORK = 1024;
   async function loadSprite(id, url, opts = {}) {
@@ -348,7 +349,7 @@ export function installNyaKit(root) {
     return { sprite: spr, native: false };
   }
   /**
-   * draw(ctx, idOrSprite, x, y, { type, state, t, scale, flip, alpha, flash, facing })
+   * draw(ctx, idOrSprite, x, y, { type, animationId, animationTime, state, t, scale, flip, alpha, flash, facing })
    * `type` names the game entity (e.g. "player", "enemy:hound", "boss", "loot:potion").
    */
   function draw(ctx, ref, x, y, o = {}) {
@@ -358,7 +359,21 @@ export function installNyaKit(root) {
     const t = Number.isFinite(o.t) ? o.t : now();
     markAnim(type, state);
     if (!spr) { markEntity(type, 'shape'); return false; }
-    const { sprite: f, native } = frameFor(spr, state, t);
+    let frameTime = t;
+    if (spr.states) {
+      const selectedState = spr.states[state] ? state : state === 'run' && spr.states.walk ? 'walk' : spr.states.idle ? 'idle' : Object.keys(spr.states)[0];
+      if (spr.loopByState?.[selectedState] === false) {
+        const clockId = String(o.animationId || type).slice(0, 120);
+        let clock = animationClocks.get(clockId);
+        if (!clock || clock.state !== selectedState) {
+          clock = { state: selectedState, startedAt: t };
+          animationClocks.set(clockId, clock);
+          if (animationClocks.size > 512) animationClocks.delete(animationClocks.keys().next().value);
+        }
+        frameTime = Number.isFinite(o.animationTime) ? Math.max(0, o.animationTime) : Math.max(0, t - clock.startedAt);
+      }
+    }
+    const { sprite: f, native } = frameFor(spr, state, frameTime);
     if (!f || !f.canvas) { markEntity(type, 'shape'); return false; }
     markEntity(type, 'sprite');
     const scale = Number(o.scale) || 1;
@@ -627,7 +642,7 @@ export function installNyaKit(root) {
   return NyaKit;
 }
 
-export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.0.3';
+export const GAME_RUNTIME_KIT_VERSION = 'nyakit/1.0.4';
 export const GAME_RUNTIME_KIT_PATH = 'nyaninja-kit.js';
 export function gameRuntimeKitSource() {
   return '/* NyaKit ' + GAME_RUNTIME_KIT_VERSION + ' — installed by NyaNinja. Do not edit; reinstall with game_install_runtime_kit. */\n' +
