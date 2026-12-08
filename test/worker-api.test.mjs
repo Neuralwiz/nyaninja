@@ -2265,8 +2265,13 @@ test('owner approval applies only the exact repair candidate through workspace C
     async consumeOwnerPermit(input) { calls.push(['consume', input]); permit = { ...permit, status: 'consumed' }; return permit; },
     async applyWorkspaceRepairEdits(input) {
       calls.push(['apply', input]);
-      return { status: 'applied', revision: 9, files: [{ path: 'src/game.js', sha256: 'd'.repeat(64) }] };
-    }
+      return {
+        status: 'applied', previousRevision: 7, revision: 9,
+        appliedAt: '2026-12-08T12:00:00.000Z',
+        files: [{ path: 'src/game.js', previousSha256: 'a'.repeat(64), sha256: 'd'.repeat(64), version: 3, revision: 9 }]
+      };
+    },
+    async appendMissionEvent(input) { calls.push(['mission', input]); return { created: true }; }
   };
   const base = '/v1/projects/' + previewProjectId + '/missions/' + action.missionId + '/permits/' + permitId + '/approve';
   const responseValue = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + base, {
@@ -2276,10 +2281,23 @@ test('owner approval applies only the exact repair candidate through workspace C
   }), { ...env, REPAIR_COORDINATOR: { getByName() { return project; } } }));
   assert.equal(responseValue.status, 200);
   assert.equal(responseValue.body.application.status, 'applied');
-  assert.equal(responseValue.body.verification.status, 'not_run');
+  assert.equal(responseValue.body.verification.status, 'awaiting_verification');
+  assert.equal(responseValue.body.verification.missionId, action.missionId);
+  assert.equal(responseValue.body.verification.sourceRevision, 9);
   assert.equal(calls.find(item => Array.isArray(item) && item[0] === 'consume')[1].actionDigest, actionDigest);
   assert.equal(calls.find(item => Array.isArray(item) && item[0] === 'apply')[1].expectedRevision, 7);
   assert.deepEqual(calls.find(item => Array.isArray(item) && item[0] === 'apply')[1].edits, patch);
+  const missionEvents = calls.filter(item => Array.isArray(item) && item[0] === 'mission').map(item => item[1]);
+  assert.deepEqual(missionEvents.map(item => item.type), [
+    'mission.repair_candidate_applied', 'mission.repair_verification_required'
+  ]);
+  assert.ok(missionEvents.every(item => item.missionId === action.missionId && item.correlationId === action.missionId));
+  assert.equal(missionEvents[0].payload.actionDigest, actionDigest);
+  assert.equal(missionEvents[0].payload.revision, 9);
+  assert.equal(missionEvents[1].payload.sourceRevision, 9);
+  assert.deepEqual(missionEvents[1].payload.requiredChecks, [
+    'project_build', 'compiled_artifact_browser_run', 'independent_verifier'
+  ]);
 });
 
 test('Grok Imagine asset generation is gated on the existing XAI key and writes through the R2 asset store', async () => {
