@@ -1564,15 +1564,24 @@ const RESUME_FAILURE_TEXT={
 function showPausedRun(assistant,pendingRun,failure=null){
  const body=assistant.querySelector(".message-body");
  const code=failure?.code&&/^[A-Z0-9_]{3,80}$/.test(failure.code)?failure.code:null;
- finishTurn(assistant,{state:"warning",text:failure?"Kunde inte fortsätta än":"Pausad · väntar på ditt val"});
+ const needsImage=pendingRun?.imageAttached===true&&pendingRun.imageAvailable!==true;
+ finishTurn(assistant,{state:"warning",text:failure?"Kunde inte fortsätta än":needsImage?"Bilden behöver bifogas igen":"Pausad · väntar på ditt val"});
  setPlainBody(body,failure
   ?(RESUME_FAILURE_TEXT[code]||"Servern svarade"+(code?" "+code:" med ett fel")+".")+" Ingenting körs nu och inget har gjorts två gånger. Välj Fortsätt uppdraget för att försöka igen; redan sparade steg återanvänds."
-  :"En tidigare körning kan fortsätta. Ingenting startas automatiskt när du öppnar sidan. Granska stegen ovan och välj Fortsätt uppdraget när du vill återuppta samma Mission. Det använder xAI-krediter igen; redan sparade steg återanvänds.");
+  :needsImage
+   ?"Den här äldre körningen har en bild som inte finns kvar i den privata bilageförvaringen. Ingenting körs om automatiskt. Starta en ny chatt i samma projekt och bifoga bilden igen; den här historiken lämnas kvar."
+   :"En tidigare körning kan fortsätta. Ingenting startas automatiskt när du öppnar sidan. Granska stegen ovan och välj Fortsätt uppdraget när du vill återuppta samma Mission. Det använder xAI-krediter igen; redan sparade steg återanvänds.");
  assistant.querySelector(".approval-actions.paused-run")?.remove();
  const actions=document.createElement("div");actions.className="approval-actions paused-run";
- const resumeButton=document.createElement("button");resumeButton.type="button";resumeButton.className="button-primary";resumeButton.textContent="Fortsätt uppdraget";
+ const resumeButton=document.createElement("button");resumeButton.type="button";resumeButton.className="button-primary";
+ resumeButton.textContent=needsImage?"Fortsätt i en ny chatt":"Fortsätt uppdraget";
  resumeButton.addEventListener("click",()=>{
   if($("#commandForm").classList.contains("busy")){toast("Vänta tills NyaNinja är klar, eller stoppa körningen.");return;}
+  if(needsImage){
+   actions.remove();startNewMission({quiet:true});
+   const input=$("#commandInput");input.value=String(pendingRun.message||"").slice(0,4000);fitComposer();input.focus();
+   toast("Bifoga bilden igen och skicka för att fortsätta i projektet.");return;
+  }
   resumeButton.disabled=true;resumeButton.textContent="Ansluter…";
   actions.remove();setPlainBody(body,"");assistant.querySelector(".turn-work")?.remove();assistant._turn=null;
   resumeInterruptedChat(pendingRun,assistant,0,{explicit:true});
@@ -1593,10 +1602,7 @@ async function attachIfLive(pendingRun,assistant){
 }
 async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=false}={}){
  const body=assistant.querySelector(".message-body");
- if(!pendingRun||pendingRun.status!=="resume"||pendingRun.imageAttached){
-  if(pendingRun?.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});setPlainBody(body,"Bilden sparas inte i historiken. Bifoga den igen så fortsätter NyaNinja analysen. Ingenting har körts om.");}
-  return;
- }
+ if(!pendingRun||pendingRun.status!=="resume")return;
  if(recoveringMissionRunId===pendingRun.runId)return;
  const form=$("#commandForm");if(form.classList.contains("busy"))return;
  recoveringMissionRunId=pendingRun.runId;
@@ -1670,7 +1676,7 @@ async function restoreChatSession({showError=false}={}){
     lastAssistant=item;lastAssistant._savedStatus=typeof message.status==="string"?message.status:null;
     for(const approval of message.ownerApprovals||[])renderOwnerApproval(item,approval);
    }else for(const card of log.querySelectorAll(".approval-card"))card.dataset.supersededOnLoad="true";
-   if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent="Skärmbild bifogad · sparas inte i historiken";item.append(attachment);}
+   if(message.imageAttached===true){const attachment=document.createElement("span");attachment.className="chat-receipt";attachment.textContent=message.attachmentAvailable===true?"Skärmbild sparad privat · kan användas vid återupptagning":"Skärmbild bifogad · behöver bifogas igen för en ny körning";item.append(attachment);}
    chatHistory.push({role:message.role,content:message.content});
   }
   while(chatHistory.length>8)chatHistory.shift();
@@ -1680,9 +1686,19 @@ async function restoreChatSession({showError=false}={}){
    // The interrupted turn gets a live line; its saved steps are replayed into it, nothing is written into the answer.
    const assistant=addChatMessage("assistant","",{streaming:true});
    for(const item of activity)turnEvent(assistant,item,{replay:true});
-   if(pending.imageAttached){finishTurn(assistant,{state:"warning",text:"Bilden behövs igen"});setPlainBody(assistant.querySelector(".message-body"),"Bilden sparas inte i historiken. Bifoga samma bild igen så fortsätter NyaNinja. Ingenting körs om utan den.");return true;}
    showPausedRun(assistant,pending);
    queueMicrotask(()=>attachIfLive(pending,assistant));
+  }else if(pending?.status==="blocked"){
+   const assistant=addChatMessage("assistant","");
+   const body=assistant.querySelector(".message-body");
+   finishTurn(assistant,{state:"warning",text:"Återupptagning blockerad · säkerhetskontroll"});
+   setPlainBody(body,pending.reason==="MISSION_MULTIPLE_INTERRUPTED_RUNS"
+    ?"Flera avbrutna körningar hittades i samma uppdrag. För att undvika dubbelarbete startar NyaNinja ingenting automatiskt. Starta en ny chatt i samma projekt för att fortsätta; den här historiken finns kvar."
+    :"Ett tidigare uppdrag behöver stämmas av innan det kan fortsätta. NyaNinja har inte startat något nytt. Starta en ny chatt i samma projekt om du vill fortsätta arbetet.");
+   const actions=document.createElement("div");actions.className="approval-actions paused-run";
+   const fresh=document.createElement("button");fresh.type="button";fresh.className="button-primary";fresh.textContent="Ny chatt i projektet";
+   fresh.addEventListener("click",()=>startNewMission());
+   actions.append(fresh);assistant.append(actions);
   }else if(lastAssistant&&activity.length){
    createTurn(lastAssistant,{live:false});
    for(const item of activity)turnEvent(lastAssistant,item,{replay:true});
