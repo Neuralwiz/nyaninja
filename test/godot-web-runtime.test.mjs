@@ -114,7 +114,7 @@ test('runs the Godot readiness probe through the shared Browser Run executor', a
   });
   assert.equal(result.status, 'runtime_ready');
   assert.equal(result.engine, 'godot');
-  assert.throws(() => runGodotBrowserRuntimeProbe({
+  await assert.rejects(() => runGodotBrowserRuntimeProbe({
     artifactUrl: 'https://runtime.example.net/project/index.html',
     runtimeOrigin: 'https://other.example.net', manifest, executeBrowser: async () => ({ status: 'completed' })
   }), /GODOT_BROWSER_RUNTIME_ORIGIN_MISMATCH/);
