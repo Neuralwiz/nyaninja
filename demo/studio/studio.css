@@ -30,11 +30,11 @@
   color-scheme: dark;
 
   /* Surfaces: midnight blue-black, lightest last. */
-  --ink-0: #070a10;
-  --ink-1: #0b0f17;
-  --ink-2: #111722;
-  --ink-3: #18202d;
-  --ink-4: #212b3b;
+  --ink-0: #080b11;
+  --ink-1: #0d121b;
+  --ink-2: #131b27;
+  --ink-3: #1b2634;
+  --ink-4: #263345;
   --line-1: rgba(168, 186, 230, .07);
   --line-2: rgba(168, 186, 230, .11);
   --line-3: rgba(168, 186, 230, .19);
@@ -42,20 +42,20 @@
   /* Text: every step passes WCAG AA (4.5:1) on --ink-2. */
   --text-1: #eef1f7;
   --text-2: #c3cad8;
-  --text-3: #98a1b4;
-  --text-4: #828ca0;
+  --text-3: #a4adbd;
+  --text-4: #8c97aa;
 
   /* Primary action: moonlight on night. */
-  --primary: #eef1f7;
-  --primary-hover: #ffffff;
+  --primary: #e8d8b5;
+  --primary-hover: #f3e7ce;
   --on-primary: #070a10;
 
   /* The one accent: lantern light. Brand, live state and links only. */
-  --accent: #f4bf4f;
-  --accent-strong: #ffd27a;
-  --accent-soft: rgba(244, 191, 79, .1);
-  --accent-line: rgba(244, 191, 79, .3);
-  --accent-glow: rgba(244, 191, 79, .22);
+  --accent: #d8b978;
+  --accent-strong: #ead4a5;
+  --accent-soft: rgba(216, 185, 120, .11);
+  --accent-line: rgba(216, 185, 120, .32);
+  --accent-glow: rgba(216, 185, 120, .2);
 
   /* Semantic state: never decoration. */
   --ok: #4fd6a0;
@@ -179,7 +179,7 @@ svg { display: block; }
   gap: 10px;
   padding: var(--safe-top) max(var(--studio-gutter), env(safe-area-inset-right, 0px)) 0 max(calc(var(--studio-gutter) - 8px), env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
-  background: rgba(7, 10, 16, .78);
+  background: linear-gradient(180deg, rgba(12, 16, 24, .94), rgba(8, 11, 17, .84));
   backdrop-filter: blur(18px) saturate(150%);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
 }
@@ -568,9 +568,9 @@ svg { display: block; }
   display: flex;
   flex-direction: column;
   padding: 0 0 max(16px, var(--studio-safe-bottom));
-  background: var(--ink-0);
+  background: radial-gradient(ellipse at 50% 0%, rgba(216, 185, 120, .045), transparent 44%), linear-gradient(180deg, #090d14 0%, var(--ink-0) 58%);
   transition: left var(--slow) var(--ease), right var(--slow) var(--ease);
-  /* Content keeps Claude's reading width however wide the column gets. */
+  /* Content keeps its reading width however wide the column gets. */
   --chat-gutter: max(var(--panel-pad), calc((100% - var(--chat-max)) / 2));
 }
 .prompt-shell {
@@ -1003,8 +1003,8 @@ svg { display: block; }
   padding: 0 var(--space-4);
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--primary);
-  color: var(--on-primary);
+  background: linear-gradient(145deg, #f0dfbb, #d7bd88);
+  color: #17140f;
   font-size: var(--fs-sm);
   font-weight: 600;
   transition: background var(--fast) var(--ease), transform var(--fast) var(--ease);
@@ -1104,10 +1104,10 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   padding: 7px 7px 7px var(--space-4);
   border-radius: var(--radius-xl);
   background: var(--ink-2);
-  box-shadow: 0 0 0 1px var(--line-2), 0 18px 40px -26px rgba(0, 0, 0, .9);
+  box-shadow: 0 0 0 1px rgba(216, 185, 120, .13), 0 22px 54px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .035);
   transition: box-shadow var(--fast) var(--ease);
 }
-.prompt-row:focus-within { box-shadow: 0 0 0 1px var(--accent-line), 0 0 0 4px var(--accent-soft), 0 18px 40px -26px rgba(0, 0, 0, .9); }
+.prompt-row:focus-within { box-shadow: 0 0 0 1px var(--accent-line), 0 0 0 4px var(--accent-soft), 0 22px 54px -30px rgba(0, 0, 0, .95), inset 0 1px 0 rgba(255, 255, 255, .04); }
 .prompt-row.drag-over { box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-soft); }
 #commandInput {
   flex: 1;
@@ -1149,7 +1149,7 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 .send svg { width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .send .send-stop { display: none; fill: currentColor; stroke: none; }
-.send:hover:not(:disabled) { background: var(--primary-hover); }
+.send:hover:not(:disabled) { background: linear-gradient(145deg, #f5e8ce, #e4cda0); box-shadow: 0 4px 18px rgba(216, 185, 120, .16); }
 .send:active:not(:disabled) { transform: translateY(1px); }
 .send:disabled { opacity: .45; cursor: wait; }
 #commandForm:is([data-mode="locked"], [data-mode="stopping"]) .send svg { display: none; }
