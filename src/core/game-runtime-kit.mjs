@@ -631,7 +631,6 @@ export function installNyaKit(root) {
         if (s.loot && Array.isArray(s.loot.onGround)) out.loot = { ...s.loot, onGround: s.loot.onGround.slice(0, 20).map(withScreen) };
         out.audio = { ...(s.audio || {}), played: Math.max(Number(s.audio?.played) || 0, telemetry.audio.played), unlocked: telemetry.audio.unlocked };
         out.render = renderReport();
-        out.combat = { ...(s.combat || {}), systems: { ...(s.combat?.systems || {}), ...combatSnapshotReport() } };
         return out;
       },
       arrange(name) { return typeof o.arrange === 'function' ? Boolean(o.arrange(String(name))) : false; },
@@ -668,124 +667,9 @@ export function installNyaKit(root) {
   }
 
 
-  const combatSystems = Object.create(null);
-  let combatSystemCounter = 0;
-  function combatSnapshotReport() {
-    return Object.fromEntries(Object.entries(combatSystems).map(([id, state]) => [id, { ...state, events: state.events.slice(0, 12) }]));
-  }
-  function createCombatCore(options = {}) {
-    const id = String(options.id || 'combat-' + (++combatSystemCounter));
-    if (!/^[a-zA-Z0-9_-]{1,48}$/.test(id) || combatSystems[id] || Object.keys(combatSystems).length >= 12) throw new Error('NYAKIT_COMBAT_SYSTEM_ID_INVALID');
-    const rows = options.combo;
-    if (!Array.isArray(rows) || !rows.length || rows.length > 12) throw new Error('NYAKIT_COMBAT_COMBO_REQUIRED');
-    const bound = (v, d, min, max, code) => {
-      const n = v === undefined ? d : Number(v);
-      if (!Number.isFinite(n) || n < min || n > max) throw new Error(code);
-      return n;
-    };
-    const combo = rows.map((r, i) => {
-      if (!r || typeof r !== 'object') throw new Error('NYAKIT_COMBAT_ATTACK_INVALID');
-      const aid = String(r.id || 'attack_' + (i + 1));
-      if (!/^[a-zA-Z0-9_-]{1,48}$/.test(aid)) throw new Error('NYAKIT_COMBAT_ATTACK_ID_INVALID');
-      return Object.freeze({
-        id: aid, windupMs: bound(r.windupMs,120,0,3000,'NYAKIT_COMBAT_TIMING_INVALID'),
-        activeMs: bound(r.activeMs,90,1,1500,'NYAKIT_COMBAT_TIMING_INVALID'),
-        recoveryMs: bound(r.recoveryMs,180,0,4000,'NYAKIT_COMBAT_TIMING_INVALID'),
-        hitstopMs: bound(r.hitstopMs,35,0,500,'NYAKIT_COMBAT_HITSTOP_INVALID'),
-        damage: bound(r.damage,10,0,100000,'NYAKIT_COMBAT_DAMAGE_INVALID'),
-        knockback: bound(r.knockback,0,0,100000,'NYAKIT_COMBAT_KNOCKBACK_INVALID'),
-        stepImpulse: bound(r.stepImpulse,0,-100000,100000,'NYAKIT_COMBAT_IMPULSE_INVALID'),
-        moveScaleWindup: bound(r.moveScaleWindup,.15,0,1,'NYAKIT_COMBAT_MOVE_SCALE_INVALID'),
-        moveScaleActive: bound(r.moveScaleActive,0,0,1,'NYAKIT_COMBAT_MOVE_SCALE_INVALID'),
-        moveScaleRecovery: bound(r.moveScaleRecovery,.35,0,1,'NYAKIT_COMBAT_MOVE_SCALE_INVALID'),
-        canTurnDuringActive:r.canTurnDuringActive===true, allowMultiHitSameTarget:r.allowMultiHitSameTarget===true,
-        hitClass:String(r.hitClass||'standard').slice(0,32), sfxOnSwing:String(r.sfxOnSwing||'whiff').slice(0,32),
-        sfxOnHit:String(r.sfxOnHit||'hit').slice(0,32)
-      });
-    });
-    if (new Set(combo.map(x=>x.id)).size!==combo.length) throw new Error('NYAKIT_COMBAT_ATTACK_DUPLICATE');
-    const query = typeof options.hitQuery==='function' ? options.hitQuery : ()=>[];
-    const bufferMax=bound(options.inputBufferMs,180,0,500,'NYAKIT_COMBAT_BUFFER_INVALID');
-    const killStop=bound(options.killHitstopMs,0,0,800,'NYAKIT_COMBAT_HITSTOP_INVALID');
-    let buffer=bufferMax, windScale=1, knockScale=1, stopScale=1, phase='idle', index=0, elapsed=0, buffered=0, held=false;
-    let hits=0, whiffs=0, lastTarget=null, measured=null, events=[];
-    let wind=0, active=0, recovery=0, stop=0;
-    const touched=new Set();
-    function snap() {
-      const a=phase==='idle'?null:combo[index];
-      const state=Object.freeze({phase,attackId:a?.id||null,comboIndex:index,phaseElapsedMs:elapsed,hitstopRemainingMs:stop,
-        moveScale:!a?1:phase==='windup'?a.moveScaleWindup:phase==='active'?a.moveScaleActive:a.moveScaleRecovery,
-        canTurn:phase!=='active'||a.canTurnDuringActive,confirmedHits:hits,whiffs,lastHitTargetId:lastTarget,
-        lastMeasuredFrames:measured,bufferedInputMs:Math.round(buffered*100)/100});
-      combatSystems[id]={...state,events:events.slice(0,12)};
-      return state;
-    }
-    function begin(n,carry,out) {
-      index=n%combo.length; phase='windup'; elapsed=Math.max(0,carry); buffered=0;
-      wind=active=recovery=0; touched.clear();
-      const a=combo[index], ms=a.windupMs*windScale;
-      out.push({type:'ATTACK_STARTED',attackId:a.id,comboIndex:index,threat:ms<=350?'telegraph':ms<=650?'heavy':'critical'});
-    }
-    function step(seconds,pressed) {
-      if(typeof pressed!=='boolean') throw new Error('NYAKIT_COMBAT_INPUT_INVALID');
-      const dt=Math.max(0,Math.min(100,(Number.isFinite(seconds)?seconds:0)*1000)), out=[];
-      stop=Math.max(0,stop-dt);
-      const frozen=stop>0, edge=pressed&&!held; held=pressed;
-      if(edge) buffered=buffer;
-      else if(!frozen&&buffered>0) buffered=Math.max(0,buffered-dt);
-      if(frozen){events=out;snap();return {frozen:true,events:out};}
-      if(phase==='idle'){if(buffered>0)begin(0,0,out);events=out;snap();return {frozen:false,events:out};}
-      let left=dt;
-      while(left>0&&phase!=='idle'){
-        const a=combo[index];
-        if(phase==='windup'){
-          const need=a.windupMs*windScale-elapsed, used=Math.min(left,Math.max(0,need));
-          elapsed+=used;wind+=used;left-=used;
-          if(used>=need){phase='active';elapsed=0;out.push({type:'ATTACK_ACTIVE',attackId:a.id,comboIndex:index,stepImpulse:a.stepImpulse});}
-        } else if(phase==='active'){
-          const candidates=query(a,index);
-          if(!Array.isArray(candidates)||candidates.length>64)throw new Error('NYAKIT_COMBAT_HIT_QUERY_INVALID');
-          for(const c of candidates){
-            if(!c||typeof c.targetId!=='string'||!c.targetId||c.targetId.length>96||(!a.allowMultiHitSameTarget&&touched.has(c.targetId)))continue;
-            touched.add(c.targetId);hits++;lastTarget=c.targetId;
-            const scale=Number.isFinite(c.damageScale)?clamp(c.damageScale,0,10):1,killed=c.killed===true;
-            const freeze=Math.round(Math.max(a.hitstopMs,killed?killStop:0)*stopScale);
-            stop=Math.max(stop,freeze);
-            out.push({type:'HIT_CONFIRMED',attackId:a.id,comboIndex:index,targetId:c.targetId,damage:Math.round(a.damage*scale),
-              knockback:Math.round(a.knockback*knockScale),direction:Array.isArray(c.direction)?c.direction.slice(0,3):null,
-              hitstopMs:freeze,hitClass:a.hitClass,killed,sfx:killed?'death':a.sfxOnHit});
-          }
-          const need=a.activeMs-elapsed,used=Math.min(left,Math.max(0,need));
-          elapsed+=used;active+=used;left-=used;
-          if(used>=need){if(!touched.size){whiffs++;out.push({type:'ATTACK_WHIFFED',attackId:a.id,comboIndex:index,sfx:a.sfxOnSwing});}phase='recovery';elapsed=0;}
-        } else {
-          const need=a.recoveryMs*windScale-elapsed,used=Math.min(left,Math.max(0,need));
-          elapsed+=used;recovery+=used;left-=used;
-          if(used>=need){
-            measured={attackId:a.id,windupMs:Math.round(wind*100)/100,activeMs:Math.round(active*100)/100,recoveryMs:Math.round(recovery*100)/100};
-            out.push({type:'ATTACK_FINISHED',attackId:a.id,comboIndex:index,measured});
-            if(buffered>0&&index+1<combo.length)begin(index+1,left,out);
-            else{phase='idle';index=0;elapsed=0;left=0;}
-          }
-        }
-      }
-      events=out.slice(0,12);snap();return {frozen:stop>0,events:out};
-    }
-    snap();
-    return Object.freeze({step,snapshot:snap,applyFeel(feel={}) {
-      if(Number.isFinite(feel.inputBuffer))buffer=clamp(feel.inputBuffer,0,500);
-      if(Number.isFinite(feel.windupScale)&&feel.windupScale>0)windScale=clamp(feel.windupScale,.25,3);
-      if(Number.isFinite(feel.knockbackScale)&&feel.knockbackScale>0)knockScale=clamp(feel.knockbackScale,.1,4);
-      if(Number.isFinite(feel.hitstop)&&feel.hitstop>=0)stopScale=feel.hitstop/35;
-      return snap();
-    },reset() {
-      phase='idle';index=0;elapsed=buffered=wind=active=recovery=stop=0;held=false;hits=whiffs=0;lastTarget=measured=null;
-      touched.clear();events=[];return snap();
-    }});
-  }
   const NyaKit = {
     version: '1.0.0', rng, loadSprite, loadAnimation, sprites, draw, drawVfxEntity, drawShapeEntity, pattern, makeTileable,
-    particles, lighting, fog, juice, sfx, unlockAudio, combat: createCombatCore, contract, harness, toClient, contactSheet, measureReadability, readability: readabilityReport,
+    particles, lighting, fog, juice, sfx, unlockAudio, contract, harness, toClient, contactSheet, measureReadability, readability: readabilityReport,
     qa: () => ({ sprites: qaRows.slice(), issues: qaRows.flatMap(q => q.issues.map(issue => q.id + ':' + issue)) }),
     _telemetry: telemetry, _removeBackground: removeBackground, _alphaBounds: alphaBounds
   };
