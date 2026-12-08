@@ -2625,6 +2625,31 @@ test('project writes after a successful build invalidate its ready artifact unti
   assert.equal(outcome.gameplayStatus,'not_run');
 });
 
+test('asset mutations after a successful build invalidate the project outcome', () => {
+  const digest = 'c'.repeat(64);
+  const successful = {
+    schema: 'nyaninja/project-build-result/v1', status: 'commands_passed',
+    workspaceIntegrityStatus: 'verified', artifactStatus: 'captured',
+    artifactPreview: { status: 'available' }, browserStatus: 'inspected',
+    artifactManifest: { artifactDigest: digest }, assetAudit: { status: 'verified' }
+  };
+  for (const name of [
+    'game_asset_generate', 'game_asset_generate_set', 'game_asset_edit',
+    'game_asset_upload', 'project_asset_upload', 'project_visual_asset_generate'
+  ]) {
+    const outcome = summarizeProjectOutcome([
+      { kind: 'tool', name: 'project_build', status: 'ok', output: successful },
+      { kind: 'tool', name: 'gameplay_probe_artifact', status: 'ok',
+        output: { status: 'passed', verification: 'passed', artifactDigest: digest } },
+      { kind: 'tool', name, status: 'ok', output: { status: 'created' } }
+    ], 'Skapa ett action-RPG');
+    assert.equal(outcome.status, 'incomplete', name);
+    assert.equal(outcome.reason, 'PROJECT_CHANGED_AFTER_BUILD', name);
+    assert.equal(outcome.artifactPreviewUrl, null, name);
+    assert.equal(outcome.gameplayStatus, 'not_run', name);
+  }
+});
+
 test('non-game project builds do not require a gameplay probe, but still require artifact and browser evidence', () => {
   const output={schema:'nyaninja/project-build-result/v1',status:'commands_passed',
     workspaceIntegrityStatus:'verified',artifactStatus:'captured',
