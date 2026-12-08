@@ -8,13 +8,13 @@
 <meta name="description" content="NyaNinja bygger, speltestar och lagar spel och webbprojekt – och visar bevis för vad som faktiskt fungerar.">
 <link rel="preload" href="./fonts/geist.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="./studio.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z%27 fill=%27%23121824%27 stroke=%27%23f4bf4f%27 stroke-width=%271.4%27/%3E%3Cpath d=%27M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.6 12.4Q15 11.2 12 12.2 9 11.2 6.4 12.4Z%27 fill=%27%23f4bf4f%27/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 24 24%27%3E%3Cpath d=%27M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z%27 fill=%27%23121824%27 stroke=%27%238b9cff%27 stroke-width=%271.4%27/%3E%3Cpath d=%27M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.6 12.4Q15 11.2 12 12.2 9 11.2 6.4 12.4Z%27 fill=%27%238b9cff%27/%3E%3C/svg%3E">
 </head>
 <body>
 <main class="studio" id="studio">
 
 <section class="scene" id="gameRoom" aria-label="Studio">
-  <div class="studio-panel-head"><span class="studio-panel-title">Studio</span><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng Studio">×</button></div>
+  <div class="studio-panel-head"><span class="studio-panel-title">Arbetsyta</span><button type="button" class="studio-panel-close" id="studioClose" aria-label="Stäng Studio">×</button></div>
   <p class="studio-empty" id="studioEmpty">Här visas spelet medan NyaNinja bygger det, förloppet medan den arbetar och spelen du startar.</p>
   <div class="project-preview" id="projectPreview" aria-label="Liveförhandsvisning av projekt">
     <iframe id="projectPreviewFrame" title="Spelförhandsvisning i NyaNinja" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
@@ -42,7 +42,7 @@
     <span class="studio-brand-divider" aria-hidden="true"></span>
     <span class="studio-brand-context" id="projectTitle" title="Aktuellt projekt">Nytt projekt</span>
   </div>
-  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa Studio"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span>Arbetsyta</span></button>
+  <button type="button" class="studio-toggle" id="studioToggle" aria-expanded="false" aria-controls="gameRoom" aria-label="Visa arbetsyta"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M14.5 4.5v15"/></svg><span>Arbetsyta</span></button>
   <div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite" data-tone="success"><i aria-hidden="true"></i><span>Redo</span></div>
 </header>
 <button type="button" class="studio-menu-backdrop" id="studioMenuBackdrop" aria-label="Stäng sidomeny" hidden></button>
@@ -104,7 +104,7 @@
           <svg viewBox="0 0 120 120" role="img" aria-label="Ninjamask">
             <defs>
               <linearGradient id="emblemShell" x1="30" y1="10" x2="90" y2="115" gradientUnits="userSpaceOnUse"><stop stop-color="#2a3548"/><stop offset="1" stop-color="#0b0f17"/></linearGradient>
-              <linearGradient id="emblemBand" x1="28" y1="40" x2="92" y2="64" gradientUnits="userSpaceOnUse"><stop stop-color="#ffd98a"/><stop offset="1" stop-color="#e9a83a"/></linearGradient>
+              <linearGradient id="emblemBand" x1="28" y1="40" x2="92" y2="64" gradientUnits="userSpaceOnUse"><stop stop-color="#b7c2ff"/><stop offset="1" stop-color="#8295ff"/></linearGradient>
             </defs>
             <path class="emblem-shell" d="M60 8 103 27 98 74Q93 97 60 113 27 97 22 74L17 27Z"/>
             <path class="emblem-band" d="M27 47Q42 37 60 43 78 37 93 47L88 65Q74 58 60 63 46 58 32 65Z"/>
