@@ -407,24 +407,28 @@ test("Every owner-started chat or preview inspection has a durable Mission ident
 });
 
 
-test("Studio uses a restrained graphite and indigo product visual system", () => {
-  assert.match(cssSource, /--ink-0: #07080b/);
-  assert.match(cssSource, /--accent: #8b9cff/);
-  assert.match(cssSource, /--chat-max: 820px/);
-  assert.match(cssSource, /\.prompt-row \{[\s\S]*?background: rgba\(17, 20, 27, \.88\);[\s\S]*?backdrop-filter: blur\(20px\)/, "a floating glass composer");
-  assert.match(cssSource, /\.send \{[\s\S]*?background: linear-gradient\(180deg, #c3ccff 0%, #8b9cff 100%\)/, "the one lit control");
+test("Studio uses a restrained graphite and warm-lantern product visual system", () => {
+  assert.match(cssSource, /--ink-0: #090a0b/);
+  assert.match(cssSource, /--accent: #d98b52/);
+  assert.match(cssSource, /--chat-max: 860px/);
+  assert.match(cssSource, /\.studio \.prompt-row \{[\s\S]*?background: #151718;[\s\S]*?backdrop-filter: blur\(16px\)/, "a quiet, stable composer surface");
+  assert.match(cssSource, /\.studio \.send \{[\s\S]*?background: var\(--accent\)/, "the one warm primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
   assert.match(cssSource, /\.starters \{ display: flex; flex-wrap: wrap; justify-content: center/);
   assert.match(markup, /Vad bygger vi idag\?/);
   assert.match(markup, /Bygg, undersök och förbättra – och se vad som faktiskt blev klart\./);
-  // A desktop tool, not a page: breadcrumb instead of a title bar, history grouped by day, tools as an icon row.
+  // A desktop tool, not a page: breadcrumb, grouped history and one deliberate tools disclosure.
   assert.match(markup, /<span class="studio-crumb-chat" id="headerChatTitle"><\/span>/);
   assert.match(appScript, /Boolean\(chat&&project\)&&chat===project/, "only identical project and chat names collapse into one breadcrumb");
   assert.doesNotMatch(appScript, /chat\.startsWith\(project\)|project\.startsWith\(chat\)/, "prefix matches must not hide a distinct title");
   assert.equal(decl(".prompt-meta", "display"), "none");
   assert.match(html, /function chatGroup\(iso\)/);
   assert.match(markup, /<div class="rail-foot" role="toolbar" aria-label="Projektverktyg">/);
-  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 5, "every tool keeps its name");
+  assert.match(markup, /class="rail-tools"/);
+  assert.match(markup, /<summary aria-label="Visa projektverktyg">/);
+  assert.equal((markup.match(/class="rail-action-label"/g) || []).length, 1, "the game library remains a single named destination; other tools live in one group");
+  assert.match(cssSource, /\.studio \.studio-rail \{[\s\S]*?position: absolute;[\s\S]*?border-radius: 18px/);
+  assert.match(appScript, /menu\.hidden=!open;backdrop\.hidden=!open/);
   assert.doesNotMatch(markup, /Slotspel i premiumklass|Plattformsspel/);
 });
 
@@ -451,7 +455,7 @@ test("The project WebView is directly interactive and supports common login flow
 });
 
 test("The project stage is substantially larger and can expand over the chat without hiding the global header", () => {
-  assert.equal(decl(":root", "--studio-panel-width"), "clamp(420px, 48vw, 900px)");
+  assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 50vw, 920px)");
   assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: var(--studio-header-height) 0 0; width: auto;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
 });
@@ -476,11 +480,11 @@ test("Browser handoff is a calm owner action with a concise destination and same
 });
 
 test("Studio chat and live stream keep a calm reading rhythm without nested crowding", () => {
-  assert.equal(decl(".chat-log.active", "gap"), "24px", "conversation turns stay connected without large empty gaps");
-  assert.equal(decl(".chat-log", "padding-top"), "24px", "the transcript does not start with excess dead space");
-  assert.equal(decl(".chat-message.user", "max-width"), "min(78%, 640px)", "user bubbles stay compact and readable");
-  assert.equal(decl(".chat-message.assistant", "max-width"), "min(100%, 82ch)", "assistant answers keep an editorial reading width");
-  assert.equal(decl(".message-body.markdown", "line-height"), "1.62", "long answers remain comfortable without looking loose");
+  assert.equal(decl(".studio .chat-log.active", "gap"), "clamp(22px, 3.2vh, 30px)", "conversation turns keep a measured, consistent rhythm");
+  assert.equal(decl(".studio .chat-log", "padding-top"), "clamp(28px, 5vh, 52px)", "the transcript has breathing room without losing usable height");
+  assert.equal(decl(".studio .chat-message.user", "max-width"), "min(76%, 620px)", "user bubbles stay compact and readable");
+  assert.equal(decl(".studio .chat-message.assistant", "max-width"), "min(100%, 84ch)", "assistant answers keep an editorial reading width");
+  assert.equal(decl(".studio .message-body.markdown", "line-height"), "1.68", "long answers remain comfortable without looking loose");
   assert.equal(decl(".turn-panel", "max-height"), "min(34dvh, 320px)", "the live timeline cannot dominate the transcript");
   assert.equal(decl(".turn-panel", "max-height", "(max-width: 700px)"), "30dvh", "the timeline yields more space to the conversation on phones");
   assert.equal(decl(".turn-step", "min-height"), "28px", "timeline rows remain compact");
