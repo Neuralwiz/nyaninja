@@ -592,10 +592,12 @@ export function reduceMission(current, event) {
       const evidenceDigest = requirePayloadString(payload, 'evidenceDigest', 64);
       const status = payload.status;
       const checkStatuses = (repairVerification?.checks ?? []).map(check => check.status);
+      const hasFailure = checkStatuses.includes('failed');
+      const hasNotRun = checkStatuses.includes('not_run');
       const consistent = status === 'passed' ? checkStatuses.length === 3 && checkStatuses.every(value => value === 'passed')
-        : status === 'failed' ? checkStatuses.includes('failed')
-        : status === 'unknown' ? checkStatuses.includes('unknown') && !checkStatuses.includes('failed')
-        : status === 'not_run' ? checkStatuses.includes('not_run')
+        : status === 'failed' ? hasFailure
+        : status === 'unknown' ? !hasFailure && (checkStatuses.includes('unknown') || (hasNotRun && checkStatuses.includes('passed')))
+        : status === 'not_run' ? checkStatuses.length === 3 && checkStatuses.every(value => value === 'not_run')
         : false;
       if (!repairVerification || repairVerification.status !== 'running' ||
           actionDigest !== repairVerification.actionDigest || capsuleSha256 !== repairVerification.capsuleSha256 ||
