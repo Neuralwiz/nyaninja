@@ -126,14 +126,22 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   check('clicking Fortsätt sends exactly one request', state.chatPosts.length === 1, String(state.chatPosts.length));
   const post = state.chatPosts[0] ?? {};
   check('that request carries project, mission and its own message id', post.projectId === projectId && post.missionId === 'm-ashen' && /^[A-Za-z0-9_-]{16,80}$/.test(post.clientMessageId || ''), JSON.stringify({ p: post.projectId?.slice(0, 4), m: post.missionId, c: post.clientMessageId?.slice(0, 6) }));
+  await page.click('#studioMenuToggle');
+  await page.waitForFunction(() => {
+    const rail = document.querySelector('#studioRail');
+    const credits = document.querySelector('#credits').getBoundingClientRect();
+    return rail && !rail.hidden && credits.width > 0 && credits.height > 0;
+  });
   await page.click('#creditsChip');
   const money = await page.evaluate(() => ({ chip: document.querySelector('#creditsValue').textContent, mission: document.querySelector('#creditsMission').textContent, remaining: document.querySelector('#creditsRemaining').textContent, today: document.querySelector('#creditsToday').textContent }));
-  check('header shows the real remaining credits', /\$12,50/.test(money.chip), money.chip);
+  check('the project drawer shows the real remaining credits', /\$12,50/.test(money.chip), money.chip);
   check('panel shows remaining and today', /\$12,50/.test(money.remaining) && /\$0,43/.test(money.today), JSON.stringify(money));
   check('mission cost is the sum of each call, "~" because one was estimated', /^~\$0,063 · modell \$0,063$/.test(money.mission), money.mission);
   await page.screenshot({ path: resolve(OUTPUT, 'credits-panel.png') });
   // Reloading replays nothing into the total twice: costs are kept by event, not recomputed from a stream.
   await page.reload({ waitUntil: 'load' });
+  if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.click('#studioMenuToggle');
+  await page.waitForFunction(() => document.querySelector('#credits').getBoundingClientRect().width > 0);
   await page.click('#creditsChip');
   const after = await page.evaluate(() => document.querySelector('#creditsMission').textContent);
   check('a reload does not change the mission total', /^~\$0,063/.test(after), after);
