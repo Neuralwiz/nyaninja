@@ -45,7 +45,13 @@ function validateBinding(binding) {
       !Number.isSafeInteger(binding.frameIndex) || binding.frameIndex < 0 || binding.frameIndex >= 64)) {
     fail('PROJECT_ASSET_ANIMATION_BINDING_INVALID');
   }
-  if (binding.pivot !== undefined && (!binding.pivot || typeof binding.pivot !== 'object' || Array.isArray(binding.pivot) ||\n      Object.keys(binding.pivot).some(key => !['x','y'].includes(key)) ||\n      !Number.isFinite(binding.pivot.x) || !Number.isFinite(binding.pivot.y) ||\n      binding.pivot.x < 0 || binding.pivot.x > 1 || binding.pivot.y < 0 || binding.pivot.y > 1)) {\n    fail('PROJECT_ASSET_BINDING_PIVOT_INVALID');\n  }\n  return structuredClone(binding);
+  if (binding.pivot !== undefined && (!binding.pivot || typeof binding.pivot !== 'object' || Array.isArray(binding.pivot) ||
+      Object.keys(binding.pivot).some(key => !['x','y'].includes(key)) ||
+      !Number.isFinite(binding.pivot.x) || !Number.isFinite(binding.pivot.y) ||
+      binding.pivot.x < 0 || binding.pivot.x > 1 || binding.pivot.y < 0 || binding.pivot.y > 1)) {
+    fail('PROJECT_ASSET_BINDING_PIVOT_INVALID');
+  }
+  return structuredClone(binding);
 }
 function validateMetadata({ assetId, kind, role, path, contentType, bytes, binding, scope }) {
   if (typeof assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(assetId)) fail('PROJECT_ASSET_ID_INVALID');
