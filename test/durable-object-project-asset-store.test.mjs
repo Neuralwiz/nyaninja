@@ -107,7 +107,7 @@ test('persists validated game-object and animation-frame bindings', async () => 
   }),/PROJECT_ASSET_ANIMATION_BINDING_INVALID/);
 });
 
-test('stores product visuals in the same R2 project asset store without game-object bindings', async () => {
+test('persists normalized sprite pivots and rejects invalid anchor metadata', async () => {\n  const {store}=makeStore();\n  const binding={gameObjectId:'iron-warden',animationState:'walk',sequenceId:'iron-warden-walk',frameIndex:0,pivot:{x:0.5,y:0.94}};\n  const row=await store.putAsset({assetId:'iron-walk-pivot',kind:'character',role:'Hero walk frame',path:'public/assets/iron-walk-pivot.png',contentType:'image/png',bytes:png,binding});\n  assert.deepEqual(row.binding.pivot,{x:0.5,y:0.94});\n  await assert.rejects(()=>store.putAsset({assetId:'bad-pivot',kind:'character',role:'Invalid anchor',path:'public/assets/bad-pivot.png',contentType:'image/png',bytes:png,binding:{gameObjectId:'iron-warden',pivot:{x:1.1,y:0.5}}}),/PROJECT_ASSET_BINDING_PIVOT_INVALID/);\n});\n\ntest('stores product visuals in the same R2 project asset store without game-object bindings', async () => {
   const {store}=makeStore();
   const row=await store.putAsset({
     assetId:'landing-hero',scope:'product',kind:'background',role:'Website hero visual',
