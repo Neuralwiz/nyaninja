@@ -353,3 +353,67 @@ test('durable Mission store persists applied repair and verification-required ev
     'mission.repair_candidate_applied', 'mission.repair_verification_required'
   ]);
 });
+
+test('durable Mission store recovers every repair verification stage and its exact evidence binding', async () => {
+  const store = createDurableObjectMissionStore({ storage: fakeStorage() });
+  await store.append(command({ payload: { goal: 'Repair and verify this project' } }));
+  const actionDigest = 'a'.repeat(64), capsuleSha256 = 'b'.repeat(64);
+  await store.append(command({
+    type: 'mission.repair_candidate_applied',
+    idempotencyKey: 'repair-applied:' + actionDigest,
+    actor: { kind: 'system', id: 'repair-control-plane' },
+    payload: {
+      schema: 'nyaninja/repair-candidate-applied/v1',
+      permitId: 'permit-verification', actionDigest, candidateId: 'candidate-verification',
+      capsuleSha256, baselineSha256: 'c'.repeat(64), previousRevision: 11, revision: 12,
+      appliedAt: '2026-12-08T00:00:00.000Z',
+      files: [{ path: 'src/index.mjs', previousSha256: 'd'.repeat(64), sha256: 'e'.repeat(64), version: 3, revision: 12 }]
+    }
+  }));
+  await store.append(command({
+    type: 'mission.repair_verification_required',
+    idempotencyKey: 'repair-required:' + actionDigest,
+    actor: { kind: 'system', id: 'repair-control-plane' },
+    payload: {
+      actionDigest, capsuleSha256, sourceRevision: 12,
+      requiredChecks: ['project_build', 'compiled_artifact_browser_run', 'independent_verifier'],
+      status: 'awaiting_verification'
+    }
+  }));
+  const started = await store.append(command({
+    type: 'mission.repair_verification_started',
+    idempotencyKey: 'repair-start:' + actionDigest + ':1',
+    actor: { kind: 'system', id: 'repair-verification-orchestrator' },
+    payload: { actionDigest, capsuleSha256, sourceRevision: 12, snapshotDigest: 'f'.repeat(64), attempt: 1 }
+  }));
+  assert.equal(started.mission.repairVerification.status, 'running');
+  const checks = [
+    { checkId: 'project_build', status: 'passed', evidenceDigest: '1'.repeat(64) },
+    { checkId: 'compiled_artifact_browser_run', status: 'passed', evidenceDigest: '2'.repeat(64), artifactDigest: '3'.repeat(64) },
+    { checkId: 'independent_verifier', status: 'passed', evidenceDigest: '4'.repeat(64), verifierId: 'isolated-readonly-verifier' }
+  ];
+  for (const check of checks) {
+    await store.append(command({
+      type: 'mission.repair_check_recorded',
+      idempotencyKey: 'repair-check:' + actionDigest + ':' + check.checkId + ':1',
+      actor: { kind: 'system', id: 'repair-verification-orchestrator' },
+      payload: {
+        actionDigest, capsuleSha256, attempt: 1, workspaceRevision: 12, ...check
+      }
+    }));
+  }
+  const completed = await store.append(command({
+    type: 'mission.repair_verification_completed',
+    idempotencyKey: 'repair-complete:' + actionDigest + ':1',
+    actor: { kind: 'system', id: 'repair-verification-orchestrator' },
+    payload: { actionDigest, capsuleSha256, evidenceDigest: '5'.repeat(64), status: 'passed' }
+  }));
+  assert.equal(completed.mission.repairVerification.status, 'passed');
+  assert.equal(completed.mission.repairVerification.attempt, 1);
+  assert.equal(completed.mission.repairVerification.snapshotDigest, 'f'.repeat(64));
+  assert.deepEqual(completed.mission.repairVerification.checks.map(check => check.id), [
+    'project_build', 'compiled_artifact_browser_run', 'independent_verifier'
+  ]);
+  assert.equal((await store.getMission({ projectId: 'project-1', missionId: 'mission-1' })).repairVerification.status, 'passed');
+});
+
