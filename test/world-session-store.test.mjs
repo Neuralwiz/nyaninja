@@ -5,7 +5,8 @@ import { createWorldSessionStore } from '../src/runner/world-session-store.mjs';
 function memoryStorage() {
   const values = new Map();
   return {
-    kv: { get: key => values.get(key), put: (key, value) => values.set(key, structuredClone(value)) },
+    get: key => values.get(key),
+    put: (key, value) => values.set(key, structuredClone(value)),
     transactionSync: operation => operation()
   };
 }
