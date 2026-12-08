@@ -39,12 +39,12 @@ function publicState(room, now) {
 
 export function createWorldSessionStore({ storage } = {}) {
   if (typeof storage?.transactionSync !== 'function' ||
-      typeof storage?.get !== 'function' ||
-      typeof storage?.put !== 'function') throw new Error('WORLD_SESSION_STORAGE_INVALID');
+      typeof storage?.kv?.get !== 'function' ||
+      typeof storage?.kv?.put !== 'function') throw new Error('WORLD_SESSION_STORAGE_INVALID');
 
   function read(roomId) {
     if (typeof roomId !== 'string' || !ROOM_ID.test(roomId)) return null;
-    return storage.get(ROOM_PREFIX + roomId) ?? null;
+    return storage.kv.get(ROOM_PREFIX + roomId) ?? null;
   }
 
   return Object.freeze({
@@ -78,7 +78,7 @@ export function createWorldSessionStore({ storage } = {}) {
           }
         }
       };
-      storage.transactionSync(() => storage.put(ROOM_PREFIX + roomId, room));
+      storage.transactionSync(() => storage.kv.put(ROOM_PREFIX + roomId, room));
       return { roomId, inviteCode, playerToken, playerId, state: publicState(room, now) };
     },
 
