@@ -29,7 +29,7 @@ The chat-run Mission activity stream also records a compact, hash-bound build pr
 
 If any required provenance binding is absent, or the bounded activity batch cannot retain every build record, the Mission journal records an explicit inconclusive activity with a reason and count. Missing provenance is never silently upgraded to a successful artifact record. A persistence failure remains a Mission audit-persistence failure.
 
-Requirement proof continues to use the RunJournal/Evidence Ledger rule above: every mapped task must be completed and independently verified, and its passed evidence must bind the owner source digest, exact plan, task result, artifact and evaluator. A build activity, Browser Run screenshot, task completion event or chat response cannot substitute for that signed/verified proof path.
+Requirement proof continues to use the RunJournal/Evidence Ledger rule above: every mapped task must be completed and independently verified, and its passed evidence must bind the owner source digest, exact plan, task result, artifact and evaluator. A build activity, Browser Run screenshot, task completion event or chat response cannot substitute for that journal-verified proof path. Evidence authenticity remains separately reported as unsigned, unverified or cryptographically verified according to the configured key.
 
 ## Projection statuses
 
