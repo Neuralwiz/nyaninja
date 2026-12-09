@@ -87,5 +87,13 @@ test('Creative Studio restores a valid offline draft when the project has no ser
 
 test('Creative Studio never silently replaces an unreadable server composition with local defaults', () => {
   assert.match(source, /if\(!applyComposition\(result\.composition\)\)throw new Error\("CREATIVE_STUDIO_REMOTE_DOCUMENT_INVALID"\)/);
-  assert.match(source, /catch\{\s*applyComposition\(cached\);\s*persistenceAvailable=false;/);
+  assert.match(source, /catch\{\s*compositionLoaded=applyComposition\(cached\);\s*persistenceAvailable=false;/);
+});
+
+
+test('Creative Studio preserves an intentionally empty saved composition instead of inserting starter layers', () => {
+  assert.match(source, /compositionLoaded=false/);
+  assert.match(source, /compositionLoaded=true/);
+  assert.match(source, /if\(!compositionLoaded&&!state\.layers\.length\)/);
+  assert.match(source, /compositionLoaded=applyComposition\(cached\)/);
 });
