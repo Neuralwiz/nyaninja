@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
+import { readMissionRequirementControl } from '../src/core/mission-requirement-control.mjs';
+
+const sha = value => createHash('sha256').update(value).digest('hex');
+const intent = 'Build a web app with a searchable project list.';
+const contractBody = {
+  schema: 'nyaninja/requirement-contract/v1',
+  intent,
+  objectives: [{
+    id: 'search-projects',
+    sourceText: 'searchable project list',
+    outcome: 'Search filters the project list',
+    importance: 0.9
+  }],
+  sourceDigest: sha(intent)
+};
+const contract = {
+  ...contractBody,
+  digest: sha(JSON.stringify(contractBody))
+};
+const profiles = [{
+  id: 'builder', version: '1', permissions: ['project.read'], maxRisk: 'read'
+}];
+const compiledPlan = compileMissionPlan({
+  plan: {
+    schema: 'nyaninja/mission-plan/v1',
+    projectId: 'project-1', missionId: 'mission-1', maxParallelism: 1,
+    tasks: [{
+      id: 'inspect-search',
+      goal: 'Inspect the searchable project list',
+      requirementIds: ['search-projects'],
+      capability: { id: 'builder', version: '1' },
+      risk: 'read', permissions: ['project.read'],
+      dependsOn: [], context: {}, resultSchema: 'object'
+    }]
+  },
+  capabilityProfiles: profiles
+});
+
+function coordinator({ missionState = 'planned', requirementContract = contract,
+  plan = compiledPlan, taskStates = {}, events = [] } = {}) {
+  const mission = {
+    projectId: 'project-1', missionId: 'mission-1', state: missionState,
+    requirementContract, compiledPlan: plan, planDigest: plan?.planDigest
+  };
+  return {
+    async getMission() { return structuredClone(mission); },
+    async getMissionTaskStates() { return structuredClone(taskStates); },
+    async listMissionEvents() { return structuredClone(events); },
+    async listJournalEntries() { return []; }
+  };
+}
+
+test('reports missing requirement registration before planning', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({ requirementContract: null }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.status, 'not_registered');
+  assert.equal(result.recommendation, 'register_requirements');
+});
+
+test('directs a registered requirement contract toward a mapped committed plan', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({ plan: null }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.status, 'plan_missing');
+  assert.equal(result.recommendation, 'commit_requirement_mapped_plan');
+  assert.equal(result.requirements[0].status, 'not_planned');
+});
+
+test('uses durable requirement and task state to select the next execution action', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({ missionState: 'planned' }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.status, 'evaluated');
+  assert.equal(result.journalIntegrity, 'verified');
+  assert.equal(result.summary.remaining, 1);
+  assert.equal(result.requirements[0].status, 'planned');
+  assert.equal(result.recommendation, 'execute_committed_mission');
+});
+
+test('does not tell the Operator to rerun a terminal Mission when only proof is missing', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({
+      missionState: 'completed',
+      taskStates: {
+        'inspect-search': {
+          status: 'completed',
+          result: { artifactDigest: sha('artifact') },
+          resultDigest: sha('result'),
+          verification: { status: 'passed', evaluatorDigest: sha('evaluator') }
+        }
+      },
+      events: [{ type: 'mission.agent_run_started', payload: { runId: 'run-1' } }]
+    }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.requirements[0].status, 'partial');
+  assert.equal(result.recommendation, 'inspect_requirement_proof_gap');
+  assert.equal(result.reason, 'MISSION_TERMINAL_WITH_UNVERIFIED_REQUIREMENTS');
+});
