@@ -109,6 +109,15 @@ test('waits for owner input instead of trying to dispatch a waiting Mission', as
   assert.equal(result.reason, 'OWNER_INPUT_REQUIRED');
 });
 
+test('does not expose dispatchable tasks while a Mission is paused', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({ missionState: 'paused' }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.recommendation, 'reconcile_mission_before_execution');
+  assert.deepEqual(result.nextTaskIds, []);
+});
+
 test('routes an interrupted verification transition to reconciliation, not task replay', async () => {
   const result = await readMissionRequirementControl({
     coordinator: coordinator({ missionState: 'verifying' }),
