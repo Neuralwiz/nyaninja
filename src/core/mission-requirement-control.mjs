@@ -147,7 +147,8 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
     planDigest: mission.planDigest,
     contractDigest: coverage.contractDigest,
     sourceDigest: coverage.sourceDigest,
-    journalIntegrity: coverage.journalIntegrity,
+    // An empty run set means execution has not emitted a journal yet; it is not proof of journal integrity.
+    journalIntegrity: journals.length > 0 ? coverage.journalIntegrity : 'not_started',
     summary: coverage.summary,
     recommendation, reason,
     requirements: coverage.requirements.map(row => ({
