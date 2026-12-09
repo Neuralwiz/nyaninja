@@ -153,9 +153,13 @@ export class RepairCoordinator extends DurableObject {
   async reconcileRunnerLifecycle() {
     const recovery = await this.bridge.reconcileExpiredLeases();
     const taskSettlement = await this.reconcileRunnerTaskSettlements();
+    const taskLeases = await this.missionTaskStore.reconcileExpiredLeases({ now: Date.now(), limit: 1000 });
     const delivery = await this.syncRunnerMissionOutbox();
-    const pending = taskSettlement.pending > 0 || delivery.remaining > 0 || recovery.pendingOutbox > 0;
-    const leaseAt = recovery.nextLeaseExpiresAt ? Date.parse(recovery.nextLeaseExpiresAt) : null;
+    const pending = taskSettlement.pending > 0 || taskLeases.pendingScan || delivery.remaining > 0 || recovery.pendingOutbox > 0;
+    const leaseTimes = [recovery.nextLeaseExpiresAt, taskLeases.nextLeaseExpiresAt]
+      .filter(value => typeof value === 'string' && Number.isFinite(Date.parse(value)))
+      .map(value => Date.parse(value));
+    const leaseAt = leaseTimes.length ? Math.min(...leaseTimes) : null;
     if (pending || leaseAt !== null) {
       const retryAt = pending ? Date.now() + 5_000 : Number.POSITIVE_INFINITY;
       const nextAt = leaseAt === null ? retryAt : Math.min(retryAt, leaseAt);
@@ -164,6 +168,7 @@ export class RepairCoordinator extends DurableObject {
       await this.ctx.storage.deleteAlarm();
     }
     return { ...recovery, taskSettlements: taskSettlement.settled, taskSettlementsPending: taskSettlement.pending,
+      taskLeasesExpired: taskLeases.expired, taskLeaseScanPending: taskLeases.pendingScan,
       delivered: delivery.delivered ?? 0, remaining: delivery.remaining ?? 0 };
   }
 
