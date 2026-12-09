@@ -4,7 +4,7 @@
   const projectId = (() => { try { return localStorage.getItem("nyaninja.project.v1") || "default"; } catch { return "default"; } })();
   const storageKey = "nyaninja.creative.v1:" + projectId;
   const compositionApi = /^[a-f0-9]{32}$/.test(projectId) ? "/v1/projects/"+encodeURIComponent(projectId)+"/creative-studio/composition" : null;
-  let persistenceReady=false, persistenceAvailable=false, persistenceSha=null, persistenceTimer=0, persistenceQueue=Promise.resolve(), persistenceStatus=null, restoreNeedsSync=false;
+  let persistenceReady=false, persistenceAvailable=false, persistenceSha=null, persistenceTimer=0, persistenceQueue=Promise.resolve(), persistenceStatus=null, restoreNeedsSync=false, compositionLoaded=false;
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
   const palette = ["#d98b52", "#f0b27d", "#8ca4ff", "#78d6b0", "#f1e7d5", "#c5a5ef"];
   const state = { name:"Ny komposition", width:960, height:600, duration:2400, loop:true, playing:!reducedMotion, selected:null, layers:[], libraryAssets:[], tick:0 };
@@ -90,7 +90,9 @@
       if(!response.ok||result.ok!==true)throw new Error(result.error||"CREATIVE_STUDIO_LOAD_FAILED");
       if(result.composition){
         if(!applyComposition(result.composition))throw new Error("CREATIVE_STUDIO_REMOTE_DOCUMENT_INVALID");
+        compositionLoaded=true;
       }else if(cached&&applyComposition(cached)){
+        compositionLoaded=true;
         // Recover a valid offline draft only when the authoritative project has no composition yet.
         restoreNeedsSync=true;
       }
@@ -98,7 +100,7 @@
       persistenceAvailable=true;
       setPersistenceStatus(result.composition?"Sparat i projektet":restoreNeedsSync?"Lokal version · synkar…":"Nytt projekt · ännu inte sparat");
     }catch{
-      applyComposition(cached);
+      compositionLoaded=applyComposition(cached);
       persistenceAvailable=false;
       setPersistenceStatus("Offline · lokal återställning, ej synkad");
     }
@@ -220,7 +222,7 @@
       if(restoreNeedsSync){restoreNeedsSync=false;persist();}
       button.disabled=false;
       timeline.max=String(state.duration);root.querySelector(".creative-duration").value=String(state.duration);root.querySelector(".creative-loop").checked=state.loop;
-      if(!state.layers.length){addLayer("circle");addLayer("star");addLayer("text");const text=state.layers.find(x=>x.type==="text");text.text="Din idé";text.color="#f1e7d5";state.selected=text.id;}
+      if(!compositionLoaded&&!state.layers.length){addLayer("circle");addLayer("star");addLayer("text");const text=state.layers.find(x=>x.type==="text");text.text="Din idé";text.color="#f1e7d5";state.selected=text.id;}
       render();updatePlay();
     });
   }
