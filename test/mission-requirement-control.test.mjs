@@ -79,7 +79,7 @@ test('uses durable requirement and task state to select the next execution actio
     projectId: 'project-1', missionId: 'mission-1'
   });
   assert.equal(result.status, 'evaluated');
-  assert.equal(result.journalIntegrity, 'verified');
+  assert.equal(result.journalIntegrity, 'not_started');
   assert.equal(result.summary.remaining, 1);
   assert.equal(result.requirements[0].status, 'planned');
   assert.equal(result.recommendation, 'execute_committed_mission');
@@ -114,6 +114,16 @@ test('routes an interrupted verification transition to reconciliation, not task 
   });
   assert.equal(result.recommendation, 'reconcile_mission_before_execution');
   assert.equal(result.reason, 'MISSION_REQUIRES_RECONCILIATION');
+});
+
+test('fails closed when the Mission event history is truncated', async () => {
+  const events = Array.from({ length: 500 }, (_, index) => ({
+    type: 'mission.agent_run_started', payload: { runId: 'run-' + index }
+  }));
+  await assert.rejects(() => readMissionRequirementControl({
+    coordinator: coordinator({ events }),
+    projectId: 'project-1', missionId: 'mission-1'
+  }), /MISSION_REQUIREMENT_CONTROL_EVENT_HISTORY_INCOMPLETE/);
 });
 
 test('does not tell the Operator to rerun a terminal Mission when only proof is missing', async () => {
