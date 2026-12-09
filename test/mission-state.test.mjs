@@ -342,6 +342,29 @@ test('mission activity durably accepts bounded gameplay mechanics and asset audi
   }), /MISSION_ACTIVITY_DETAIL_INVALID/);
 });
 
+test('mission activity rejects malformed build artifact provenance digests', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'artifact-run-1', attemptId: 'artifact-attempt-1' });
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    runId: 'artifact-run-1', attemptId: 'artifact-attempt-1',
+    firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{
+      index: 1, activityType: 'build.artifact_evidence_recorded',
+      label: 'Build evidence', tone: 'success',
+      details: {
+        revision: '7',
+        planDigest: 'a'.repeat(64),
+        artifactDigest: 'b'.repeat(64),
+        artifactEvidenceDigest: 'not-a-digest',
+        artifactStatus: 'captured',
+        browserStatus: 'inspected',
+        status: 'commands_passed'
+      }
+    }]
+  }), /MISSION_ACTIVITY_DETAIL_INVALID/);
+});
+
 test('agent activity rejects an old attempt, sequence gaps and writes after completion', () => {
   let m = start();
   m = apply(m, 'mission.understanding_started');
