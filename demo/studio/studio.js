@@ -1470,6 +1470,50 @@ function renderSourceCheck(check){
  chip.textContent=parts.join(" · ");
  return chip;
 }
+const MISSION_PROOF_LABELS=Object.freeze({
+ verified:"Verifierat",partial:"Delvis klart",in_progress:"Pågår",planned:"Planerat",
+ blocked:"Blockerat",not_planned:"Inte planerat",not_evaluated:"Inte utvärderat"
+});
+function renderMissionProof(assistant,progress){
+ if(!assistant||!progress||!Array.isArray(progress.requirements)||!progress.requirements.length)return;
+ let card=assistant.querySelector(":scope > .mission-proof-card");
+ if(!card){card=document.createElement("section");card.className="mission-proof-card";card.setAttribute("aria-label","Krav och verifiering");assistant.append(card);}
+ const heading=document.createElement("div");heading.className="mission-proof-heading";
+ const title=document.createElement("strong");title.textContent="Kravöversikt";heading.append(title);
+ const summary=progress.summary;
+ const count=document.createElement("span");count.className="mission-proof-count";
+ count.textContent=summary&&Number.isSafeInteger(summary.verified)&&Number.isSafeInteger(summary.total)
+  ?summary.verified+" av "+summary.total+" verifierade"
+  :progress.status==="unavailable"?"Kunde inte verifieras":"Status ej tillgänglig";
+ heading.append(count);
+ const list=document.createElement("ul");list.className="mission-proof-list";
+ for(const item of progress.requirements.slice(0,24)){
+  const row=document.createElement("li"),name=document.createElement("span"),status=document.createElement("span");
+  name.textContent=String(item.outcome||item.id||"Krav").slice(0,180);
+  status.textContent=MISSION_PROOF_LABELS[item.proofStatus]||MISSION_PROOF_LABELS[item.status]||"Inte utvärderat";
+  status.dataset.status=item.proofStatus||item.status||"unknown";
+  row.append(name,status);list.append(row);
+ }
+ const note=document.createElement("p");note.className="mission-proof-note";
+ if(progress.status==="unavailable")note.textContent="Kravstatusen kunde inte hämtas. Inget räknas som verifierat.";
+ else if(progress.status!=="evaluated")note.textContent="Kravbevis har ännu inte utvärderats.";
+ else note.textContent="Endast bevis som matchar rätt plan, uppgift, artefakt och verifierare räknas.";
+ card.replaceChildren(heading,list,note);
+}
+async function refreshMissionProof(assistant,missionId){
+ if(typeof missionId!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))return;
+ const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/progress";
+ try{
+  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+  if(!response.ok)throw new Error("MISSION_PROGRESS_UNAVAILABLE");
+  const payload=await response.json();
+  if(payload?.ok!==true||!payload.progress||activeMissionId!==missionId)return;
+  renderMissionProof(assistant,payload.progress);
+ }catch{
+  if(activeMissionId!==missionId)return;
+  renderMissionProof(assistant,{status:"unavailable",requirements:[{id:"unavailable",outcome:"Kravstatus kunde inte hämtas",status:"not_evaluated",proofStatus:"not_evaluated"}]});
+ }
+}
 function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  if(pendingHandoff?.assistant===assistant)endHandoffWaiting("ended");
  body.classList.remove("is-draft");
@@ -1482,6 +1526,7 @@ function finishChatResponse(assistant,body,meta,{recovered=false}={}){
  renderTurnFooter(assistant,body,meta);
  renderTurnActions(assistant,body,meta);
  if(assistant===$("#chatLog").lastElementChild)renderSuggestions(assistant,meta.suggestions);
+ refreshMissionProof(assistant,activeMissionId);
  const outcome=meta.projectOutcome||null;
  if(Number.isSafeInteger(meta.workspaceRevision)&&typeof outcome?.artifactPreviewUrl==="string")showProjectPreview(meta.workspaceRevision,outcome.artifactPreviewUrl);
  else if(meta.hasPreview&&Number.isSafeInteger(meta.workspaceRevision)&&(!outcome||outcome.status==="passed"||outcome.reason==="PROJECT_PREVIEW_DELIVERY_FAILED"))showProjectPreview(meta.workspaceRevision);
