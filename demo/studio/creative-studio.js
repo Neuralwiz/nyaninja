@@ -4,7 +4,7 @@
   const projectId = (() => { try { return localStorage.getItem("nyaninja.project.v1") || "default"; } catch { return "default"; } })();
   const storageKey = "nyaninja.creative.v1:" + projectId;
   const compositionApi = /^[a-f0-9]{32}$/.test(projectId) ? "/v1/projects/"+encodeURIComponent(projectId)+"/creative-studio/composition" : null;
-  let persistenceReady=false, persistenceAvailable=false, persistenceSha=null, persistenceTimer=0, persistenceQueue=Promise.resolve(), persistenceStatus=null;
+  let persistenceReady=false, persistenceAvailable=false, persistenceSha=null, persistenceTimer=0, persistenceQueue=Promise.resolve(), persistenceStatus=null, restoreNeedsSync=false;
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
   const palette = ["#d98b52", "#f0b27d", "#8ca4ff", "#78d6b0", "#f1e7d5", "#c5a5ef"];
   const state = { name:"Ny komposition", width:960, height:600, duration:2400, loop:true, playing:!reducedMotion, selected:null, layers:[], libraryAssets:[], tick:0 };
@@ -88,10 +88,15 @@
       const response=await fetch(compositionApi,{method:"GET",credentials:"same-origin",headers:{accept:"application/json"}});
       const result=await response.json();
       if(!response.ok||result.ok!==true)throw new Error(result.error||"CREATIVE_STUDIO_LOAD_FAILED");
-      if(result.composition)applyComposition(result.composition);
+      if(result.composition){
+        if(!applyComposition(result.composition))throw new Error("CREATIVE_STUDIO_REMOTE_DOCUMENT_INVALID");
+      }else if(cached&&applyComposition(cached)){
+        // Recover a valid offline draft only when the authoritative project has no composition yet.
+        restoreNeedsSync=true;
+      }
       persistenceSha=result.sha256;
       persistenceAvailable=true;
-      setPersistenceStatus(result.composition?"Sparat i projektet":"Nytt projekt · ännu inte sparat");
+      setPersistenceStatus(result.composition?"Sparat i projektet":restoreNeedsSync?"Lokal version · synkar…":"Nytt projekt · ännu inte sparat");
     }catch{
       applyComposition(cached);
       persistenceAvailable=false;
@@ -211,7 +216,9 @@
     root.querySelectorAll("[data-export]").forEach(b=>b.addEventListener("click",()=>b.dataset.export==="svg"?download("nyaninja-creative.svg",new Blob([exportSvg(true)],{type:"image/svg+xml"})):exportPng()));
     root.querySelector(".creative-send").addEventListener("click",()=>{const input=document.getElementById("commandInput");if(input){const prompt=root.querySelector(".creative-prompt")?.value.trim()||"";input.value=(prompt?"Skapa detta visuella innehåll: "+prompt+"\n\n":"")+"PRODUKTIONSUPPDRAG – använd NyaNinjas riktiga projekt-assetflöde, inte bara en textbeskrivning eller SVG. Börja med game_asset_budget och game_asset_list för att kontrollera budget, befintliga tillgångar och återanvändbar stil. Bevara projektets befintliga art direction och objektidentiteter. Om briefen behöver flera relaterade visuella delar, använd game_asset_generate_set med en gemensam art bible och tydliga roller/bindningar. Om det är en animerad spelkaraktär eller effekt: skapa 3–4 verkliga bildrutor med samma gameObjectId, animationState, sequenceId och sammanhängande frameIndex; använd en referensbaserad edit för att bevara identiteten när det passar, och kompilera därefter med game_asset_sequence. Håll dig inom projektets godkända budget och verktygens körgränser; avbryt tydligt om budget eller lagring saknas. Spara tillgångarna i den befintliga projektinventeringen, koppla in dem i den faktiska spelkoden och kör project_build samt Browser Run. Visa resultatet i chatten med asset_pack_publish när det är relevant. Rapportera asset-ID/hash, faktisk kostnad och exakt vad som byggts/testats; kalla inte en asset integrerad förrän spelet faktiskt laddar och använder den.\n\nKompositionsbrief: "+state.layers.length+" redigerbara SVG-lager, "+(state.duration/1000).toFixed(1)+" sekunders loop, "+(state.loop?"loopad":"enkel")+". Använd SVG:n nedan som visuell riktning och behåll dess färg-/rörelseidé där det passar.\n\nHär är den redigerbara SVG-källan:\n```svg\n"+exportSvg(true)+"\n```";input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();}root.hidden=true;});
     load().finally(()=>{
-      persistenceReady=true;button.disabled=false;
+      persistenceReady=true;
+      if(restoreNeedsSync){restoreNeedsSync=false;persist();}
+      button.disabled=false;
       timeline.max=String(state.duration);root.querySelector(".creative-duration").value=String(state.duration);root.querySelector(".creative-loop").checked=state.loop;
       if(!state.layers.length){addLayer("circle");addLayer("star");addLayer("text");const text=state.layers.find(x=>x.type==="text");text.text="Din idé";text.color="#f1e7d5";state.selected=text.id;}
       render();updatePlay();
