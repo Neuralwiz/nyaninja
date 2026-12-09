@@ -428,8 +428,13 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             contract.objectives.length > 24 ||
             !/^[a-f0-9]{64}$/.test(contract.sourceDigest ?? '') ||
             !/^[a-f0-9]{64}$/.test(contract.digest ?? '') ||
+            !['nyaninja/game-requirement-contract/v1', 'nyaninja/requirement-contract/v1'].includes(contract.schema) ||
             typeof contract.intent !== 'string' ||
-            createHash('sha256').update(contract.intent).digest('hex') !== contract.sourceDigest) {
+            createHash('sha256').update(contract.intent).digest('hex') !== contract.sourceDigest ||
+            createHash('sha256').update(JSON.stringify({
+              schema: contract.schema, intent: contract.intent,
+              objectives: contract.objectives, sourceDigest: contract.sourceDigest
+            })).digest('hex') !== contract.digest) {
           return blockedForEvidence('MISSION_REQUIREMENT_CONTRACT_INVALID');
         }
         if (!runtime.journal || typeof runtime.journal.append !== 'function' ||
