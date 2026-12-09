@@ -240,7 +240,7 @@ test('Studio renders owner-visible requirement proof without promoting unverifie
 });
 
 test('Studio proof receipt stays visually quiet and responsive', () => {
-  assert.match(html, /\.mission-proof-card/);
-  assert.match(html, /\.mission-proof-list/);
-  assert.match(html, /@media \(max-width: 700px\) \{\s*\.mission-proof-card/);
+  assert.match(css, /\.mission-proof-card/);
+  assert.match(css, /\.mission-proof-list/);
+  assert.match(css, /@media \(max-width: 700px\) \{\s*\.mission-proof-card/);
 });
