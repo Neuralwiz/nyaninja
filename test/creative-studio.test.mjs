@@ -68,3 +68,12 @@ test('Creative Studio loads and saves its composition through the authenticated 
   assert.match(source, /Sparat i projektet/);
   assert.match(source, /Offline · lokal återställning, ej synkad/);
 });
+
+test('Creative Studio offline recovery validates canonical asset paths, unique IDs and matching image references', () => {
+  assert.match(source, /segments\.length>=2/);
+  assert.match(source, /value\.includes\("%"\)/);
+  assert.match(source, /libraryIds\.has\(item\.assetId\)/);
+  assert.match(source, /layerIds\.has\(layer\.id\)/);
+  assert.match(source, /libraryById\.get\(layer\.assetId\)!==layer\.url/);
+  assert.match(source, /Number\.isFinite\(layer\.x\)/);
+});
