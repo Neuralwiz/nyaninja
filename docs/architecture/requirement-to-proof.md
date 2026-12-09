@@ -50,6 +50,14 @@ The authenticated GET /v1/projects/:projectId/missions/:missionId/tasks response
 
 The independent proof projector still consumes the existing RunJournal/Evidence Ledger. It does not own storage. This keeps Mission state and event history authoritative while making proof evaluation an explicit, separate read operation.
 
+## Operator decision input
+
+The read-only `mission_requirement_status` capability exposes the same persisted requirement contract, immutable Mission plan, durable task states and RunJournal evidence projection to the Operator at the start of substantial follow-up work and on resume. It returns each objective's mapped tasks, independent verification state, proof receipts and explicit blockers, together with a bounded recommendation for the next action.
+
+The recommendation distinguishes work that should be executed through the existing committed Mission, owner approval/input pauses, blocked tasks that need inspection, interrupted verification that needs reconciliation, terminal Missions with a proof gap, and Missions whose requirements are already verified. A terminal Mission with missing proof is not blindly dispatched again. The capability reads the existing stores; it does not create another plan, task queue, journal or progress registry.
+
+This projection is a decision input, not a substitute for policy. The committed plan, authorization gates, task leases, independent verifier and journal proof checks remain authoritative. If the projection cannot read complete event history or verify the journal chain, the Operator receives an explicit unavailable/error outcome and must not infer that requirements are complete.
+
 ## Current implementation boundary
 
 The project_register_requirements capability registers owner-grounded requirements for games, websites, web apps, APIs, libraries and other code projects. The game workflow remains compatible through its existing game_register_requirements adapter. Both contract forms are retained by the same Mission reducer; the plan compiler and task-status API expose their task mappings. The Commander now persists exact-artifact evidence after independent verification, and the task-status API evaluates that evidence across the mission's run journals. The remaining proof gap is a live multi-step non-game project run from a real owner chat request through registration, complete mapping, execution, repair and verified API projection. Studio rendering of the proof projection is also still outstanding.
