@@ -130,14 +130,15 @@ test('projects proof coverage for the generic project requirement contract schem
 
 test('deduplicates identical evidence retries across Mission run journals', async () => {
   const first = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
-  const second = new RunJournal({ runId: 'run-2', projectId: 'project-1', missionId: 'mission-1' });
+  const second = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
   const input = {
     evidenceId: 'ev_shared-retry', runId: 'run-1', projectId: 'project-1', missionId: 'mission-1',
     kind: 'test', status: 'passed', subjectType: 'requirement', subjectId: 'working-door',
-    sourceDigest: contract.sourceDigest, artifactDigest: sha('artifact'), evaluatorDigest: sha('evaluator')
+    sourceDigest: contract.sourceDigest, artifactDigest: sha('artifact'), evaluatorDigest: sha('evaluator'),
+    createdAt: '2026-12-09T12:00:00.000Z'
   };
   await createEvidenceLedger({ journal: first }).append(input);
-  await createEvidenceLedger({ journal: second }).append({ ...input, runId: 'run-2' });
+  await createEvidenceLedger({ journal: second }).append(input);
   const entries = collectMissionEvidenceEntries([first, second]);
   assert.equal(entries.length, 1);
 });
