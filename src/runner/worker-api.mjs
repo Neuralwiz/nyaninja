@@ -467,7 +467,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
   }`;
 }
 
-export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspectedAt = Date.now()) {
+export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspectedAt = Date.now(), expectedArtifactUrl = null) {
   const inspection = result?.status === 'completed' && result.result?.type === 'build_artifact_browser_run'
     ? result.result.inspection : null;
   if (!inspection || typeof inspection !== 'object') {
@@ -476,6 +476,21 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
       reason: result?.error ? String(result.error).slice(0, 180) : 'BROWSER_INSPECTION_UNAVAILABLE',
       inspectedAt
     };
+  }
+  if (expectedArtifactUrl !== null) {
+    let expected, observed;
+    try {
+      expected = new URL(expectedArtifactUrl);
+      observed = new URL(inspection.url);
+    } catch {
+      return { status: 'inconclusive', artifactDigest, inspectedAt,
+        reason: 'BROWSER_ARTIFACT_URL_UNVERIFIABLE', observedUrl: null };
+    }
+    if (expected.origin !== observed.origin || expected.pathname !== observed.pathname) {
+      return { status: 'inconclusive', artifactDigest, inspectedAt,
+        reason: 'BROWSER_ARTIFACT_URL_MISMATCH',
+        observedUrl: observed.origin + observed.pathname };
+    }
   }
   const pageErrors = Array.isArray(inspection.pageErrors) ? inspection.pageErrors.slice(0, 20) : [];
   const consoleErrors = Array.isArray(inspection.consoleErrors) ? inspection.consoleErrors.slice(0, 20) : [];
@@ -3046,6 +3061,12 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               ? String(error.message) : 'BUILD_ARTIFACT_CAPTURE_FAILED'
           };
         }
+        if (artifactCapture.status === 'captured' && artifactCapture.manifest &&
+            (artifactCapture.manifest.workspaceRevision !== snapshot.revision ||
+             artifactCapture.manifest.planDigest !== result.planDigest ||
+             !/^[a-f0-9]{64}$/.test(artifactCapture.manifest.artifactDigest ?? ''))) {
+          artifactCapture = { status: 'inconclusive', reason: 'BUILD_ARTIFACT_SOURCE_BINDING_MISMATCH' };
+        }
         emit({
           type: 'build.artifact_capture_completed',
           status: artifactCapture.status,
@@ -3102,7 +3123,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               if (activeGameArtifact?.artifactDigest === artifactCapture.manifest.artifactDigest) activeGameArtifact.loadedScreenshot = browserRun.result.screenshot;
             }
             browserEvidence = summarizeBuildArtifactBrowserRun(
-              browserRun, artifactCapture.manifest.artifactDigest
+              browserRun, artifactCapture.manifest.artifactDigest, Date.now(), artifactPreview.url
             );
           } catch (error) {
             browserEvidence = {
