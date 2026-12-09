@@ -56,6 +56,8 @@ The read-only `mission_requirement_status` capability exposes the same persisted
 
 The recommendation distinguishes work that should be executed through the existing committed Mission, owner approval/input pauses, blocked tasks that need inspection, interrupted verification that needs reconciliation, terminal Missions with a proof gap, and Missions whose requirements are already verified. A terminal Mission with missing proof is not blindly dispatched again. The capability reads the existing stores; it does not create another plan, task queue, journal or progress registry.
 
+An accepted or planned Mission with no started agent run reports journal integrity as `not_started`, not `verified`. A missing journal is not a successful integrity check and cannot be presented as proof.
+
 This projection is a decision input, not a substitute for policy. The committed plan, authorization gates, task leases, independent verifier and journal proof checks remain authoritative. If the projection cannot read complete event history or verify the journal chain, the Operator receives an explicit unavailable/error outcome and must not infer that requirements are complete.
 
 ## Current implementation boundary
