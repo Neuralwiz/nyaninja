@@ -2277,28 +2277,37 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const missionLeaseHeartbeat = projectCoordinator && missionId && missionRunStarted
     ? setInterval(renewMissionLease, 30_000) : null;
   const missionArtifactEvidence = [];
+  let missionArtifactEvidenceUnavailable = 0;
+  let missionArtifactEvidenceDropped = 0;
   const emit = event => {
     renewMissionLease();
-    if (event?.type === 'build.project_build_completed' &&
-        /^[a-f0-9]{64}$/.test(event.artifactDigest ?? '') &&
+    if (event?.type === 'build.project_build_completed') {
+      const bindingValid = /^[a-f0-9]{64}$/.test(event.artifactDigest ?? '') &&
         /^[a-f0-9]{64}$/.test(event.planDigest ?? '') &&
-        (typeof event.workspaceRevision === 'string' || Number.isSafeInteger(event.workspaceRevision))) {
-      const binding = {
-        workspaceRevision: event.workspaceRevision,
-        planDigest: event.planDigest,
-        artifactDigest: event.artifactDigest,
-        buildStatus: event.buildStatus ?? 'unknown',
-        workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
-        artifactStatus: event.artifactStatus ?? 'unknown',
-        artifactPreviewStatus: event.artifactPreviewStatus ?? 'unavailable',
-        browserStatus: event.browserStatus ?? 'not_run',
-        assetAuditStatus: event.assetAuditStatus ?? 'not_run'
-      };
-      missionArtifactEvidence.push({
-        ...binding,
-        evidenceDigest: createHash('sha256').update(JSON.stringify(binding)).digest('hex')
-      });
-      if (missionArtifactEvidence.length > 4) missionArtifactEvidence.shift();
+        (typeof event.workspaceRevision === 'string' || Number.isSafeInteger(event.workspaceRevision));
+      if (!bindingValid) {
+        missionArtifactEvidenceUnavailable += 1;
+      } else {
+        const binding = {
+          workspaceRevision: event.workspaceRevision,
+          planDigest: event.planDigest,
+          artifactDigest: event.artifactDigest,
+          buildStatus: event.buildStatus ?? 'unknown',
+          workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
+          artifactStatus: event.artifactStatus ?? 'unknown',
+          artifactPreviewStatus: event.artifactPreviewStatus ?? 'unavailable',
+          browserStatus: event.browserStatus ?? 'not_run',
+          assetAuditStatus: event.assetAuditStatus ?? 'not_run'
+        };
+        if (missionArtifactEvidence.length < 3) {
+          missionArtifactEvidence.push({
+            ...binding,
+            evidenceDigest: createHash('sha256').update(JSON.stringify(binding)).digest('hex')
+          });
+        } else {
+          missionArtifactEvidenceDropped += 1;
+        }
+      }
     }
     try { liveEmit(event); } catch {}
     if (!activityCaptureOpen) return;
@@ -4826,8 +4835,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       (pending.length ? ': ' + pending.slice(0, 3).join('; ') : '') + '. Granska och godkänn i kortet, så fortsätter jag exakt där. Inget har skickats än.' };
   }
   if (projectCoordinator && missionId && missionRunStarted &&
-      missionArtifactEvidence.length > 0 && !activityPersistError) {
-    const firstActivityIndex = activityPersistedCount + 1;
+      (missionArtifactEvidence.length > 0 || missionArtifactEvidenceUnavailable > 0 || missionArtifactEvidenceDropped > 0) &&
+      !activityPersistError) {
+    const firstActivityIndex = activityIndex + 1;
     const items = missionArtifactEvidence.map((evidence, index) => ({
       index: firstActivityIndex + index,
       activityType: 'build.artifact_evidence_recorded',
@@ -4845,11 +4855,31 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         status: evidence.buildStatus
       }
     }));
+    const incompleteCount = missionArtifactEvidenceUnavailable + missionArtifactEvidenceDropped;
+    if (incompleteCount > 0) {
+      items.push({
+        index: firstActivityIndex + items.length,
+        activityType: 'build.artifact_evidence_incomplete',
+        label: 'Vissa byggbevis saknas eller kunde inte bindas till exakt revision',
+        tone: 'warning',
+        details: {
+          reason: missionArtifactEvidenceUnavailable > 0
+            ? 'BUILD_PROVENANCE_BINDING_INCOMPLETE'
+            : 'BUILD_PROVENANCE_EVIDENCE_BATCH_TRUNCATED',
+          status: 'inconclusive',
+          errorCount: incompleteCount
+        }
+      });
+    }
     try {
       await appendChatMissionEvent(projectCoordinator, {
         projectId, missionId, runId, attemptId, type: 'mission.agent_activity',
         idempotencyKey: 'mission.artifact-evidence:' + runId + ':' + attemptId + ':' +
-          createHash('sha256').update(items.map(item => item.details.artifactEvidenceDigest).join(':')).digest('hex'),
+          createHash('sha256').update(JSON.stringify({
+            evidenceDigests: items.map(item => item.details.artifactEvidenceDigest ?? null),
+            unavailable: missionArtifactEvidenceUnavailable,
+            dropped: missionArtifactEvidenceDropped
+          })).digest('hex'),
         payload: {
           runId, attemptId,
           firstActivityIndex,
