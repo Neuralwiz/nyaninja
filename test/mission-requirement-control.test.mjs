@@ -85,6 +85,24 @@ test('uses durable requirement and task state to select the next execution actio
   assert.equal(result.recommendation, 'execute_committed_mission');
 });
 
+test('waits for owner input instead of trying to dispatch a waiting Mission', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({ missionState: 'waiting_for_input' }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.recommendation, 'await_owner_input');
+  assert.equal(result.reason, 'OWNER_INPUT_REQUIRED');
+});
+
+test('routes an interrupted verification transition to reconciliation, not task replay', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({ missionState: 'verifying' }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.recommendation, 'reconcile_mission_before_execution');
+  assert.equal(result.reason, 'MISSION_REQUIRES_RECONCILIATION');
+});
+
 test('does not tell the Operator to rerun a terminal Mission when only proof is missing', async () => {
   const result = await readMissionRequirementControl({
     coordinator: coordinator({
