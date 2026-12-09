@@ -6473,9 +6473,16 @@ export async function handleRepairControlRequest(request, env) {
       return response(result.created ? 201 : 200, { ok: true, ...result });
     }
 
-    if (parts.length === 6 && parts[3] === 'missions' && parts[5] === 'tasks' && request.method === 'GET') {
-      assertRoleCredentialSeparation(env);
-      requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+    if (parts.length === 6 && parts[3] === 'missions' &&
+        ['tasks', 'progress'].includes(parts[5]) && request.method === 'GET') {
+      const ownerProgressView = parts[5] === 'progress';
+      if (ownerProgressView) {
+        const access = await authorizeProjectPreview(request, projectId, env);
+        if (access.response) return access.response;
+      } else {
+        assertRoleCredentialSeparation(env);
+        requireSingleCredential(request, env.OPERATOR_API_TOKEN);
+      }
       const missionId = projectFromPath(parts[4]);
       const project = coordinator(env, projectId);
       const query = { projectId, missionId };
@@ -6595,18 +6602,45 @@ export async function handleRepairControlRequest(request, env) {
         ...(typeof state.resultDigest === 'string' ? { resultDigest: state.resultDigest } : {}),
         ...(typeof state.completedAt === 'string' ? { completedAt: state.completedAt } : {})
       }]));
+      const execution = {
+        ready: readiness.some(item => item.status === 'ready'),
+        active: readiness.some(item => item.status === 'running'),
+        verified: readiness.filter(item => item.status === 'verified').length,
+        total: readiness.length
+      };
+      if (ownerProgressView) {
+        const proofSummary = requirementProof.status === 'evaluated'
+          ? requirementProof.summary
+          : null;
+        return response(200, {
+          ok: true, projectId, missionId, missionState: mission.state,
+          progress: {
+            status: requirementProof.status,
+            ...(requirementProof.reason ? { reason: requirementProof.reason } : {}),
+            ...(proofSummary ? { summary: proofSummary } : {}),
+            requirements: requirements.map(row => ({
+              id: row.id,
+              outcome: row.outcome,
+              importance: row.importance,
+              status: row.proofStatus === 'verified' ? 'verified' : row.status,
+              proofStatus: row.proofStatus,
+              reasons: row.proofReasons.length ? row.proofReasons : row.reasons
+            })),
+            execution: {
+              active: execution.active,
+              total: execution.total,
+              completed: execution.verified
+            }
+          }
+        });
+      }
       return response(200, {
         ok: true, projectId, missionId, missionState: mission.state,
         planDigest: mission.planDigest, readiness, tasks, taskStates: safeStates,
         requirementContract: mission.requirementContract ?? null,
         requirements,
         requirementProof,
-        execution: {
-          ready: readiness.some(item => item.status === 'ready'),
-          active: readiness.some(item => item.status === 'running'),
-          verified: readiness.filter(item => item.status === 'verified').length,
-          total: readiness.length
-        }
+        execution
       });
     }
 
