@@ -434,7 +434,7 @@ test('owner Mission progress exposes only a compact proof projection with projec
     ...env,
     REPAIR_COORDINATOR: { getByName() { return missionStub; } }
   };
-  const authorizedRequest = new Request('https://repair.example/v1/projects/project-1/missions/mission-1/progress', {
+  const authorizedRequest = new Request('https://repair.example/v1/projects/' + previewProjectId + '/missions/mission-1/progress', {
     method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey) }
   });
   const result = await parsed(await handleRepairControlRequest(authorizedRequest, missionEnv));
