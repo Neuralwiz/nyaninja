@@ -128,7 +128,7 @@ test('projects proof coverage for the generic project requirement contract schem
 });
 
 
-test('deduplicates identical evidence retries across Mission run journals', async () => {
+test('deduplicates identical evidence receipt copies across journal views', async () => {
   const first = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
   const second = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
   const input = {
