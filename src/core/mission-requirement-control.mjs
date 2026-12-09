@@ -118,7 +118,10 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
   // running work consumes parallelism slots and is never suggested for duplicate dispatch.
   const readiness = deriveTaskReadiness(mission.compiledPlan, taskStates);
   const activeCount = readiness.filter(item => item.status === 'running').length;
-  const nextTaskIds = selectReadyTasks(mission.compiledPlan, taskStates, activeCount);
+  const dispatchAllowed = ['planned', 'executing'].includes(mission.state);
+  const nextTaskIds = dispatchAllowed
+    ? selectReadyTasks(mission.compiledPlan, taskStates, activeCount)
+    : [];
 
   const blocked = coverage.requirements.some(row => row.status === 'blocked');
   const unmapped = coverage.requirements.some(row => row.status === 'not_planned');
