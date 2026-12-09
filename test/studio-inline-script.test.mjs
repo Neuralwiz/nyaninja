@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { Script } from 'node:vm';
 
 const html = await readFile(new URL('../demo/studio/index.html', import.meta.url), 'utf8');
+const css = await readFile(new URL('../demo/studio/studio.css', import.meta.url), 'utf8');
 const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
 const credits = await readFile(new URL('../demo/studio/credits.js', import.meta.url), 'utf8');
 const studio = html + '\n' + source;
