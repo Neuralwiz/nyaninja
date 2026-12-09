@@ -24,6 +24,27 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
     fail('MISSION_REQUIREMENT_CONTROL_MISSION_NOT_FOUND');
   }
 
+  if (mission.state === 'waiting_for_input') {
+    return Object.freeze({
+      schema: 'nyaninja/mission-requirement-control/v1',
+      status: 'waiting_for_input',
+      missionId, projectId, missionState: mission.state,
+      recommendation: 'await_owner_input',
+      reason: 'OWNER_INPUT_REQUIRED',
+      requirements: []
+    });
+  }
+  if (mission.state === 'waiting_for_approval') {
+    return Object.freeze({
+      schema: 'nyaninja/mission-requirement-control/v1',
+      status: 'waiting_for_approval',
+      missionId, projectId, missionState: mission.state,
+      recommendation: 'await_owner_approval',
+      reason: 'OWNER_APPROVAL_REQUIRED',
+      approval: mission.pendingApproval ?? null,
+      requirements: []
+    });
+  }
   const contract = mission.requirementContract ?? null;
   if (!contract) {
     return Object.freeze({
@@ -108,12 +129,12 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
   } else if (unmapped) {
     recommendation = 'repair_requirement_mapping';
     reason = 'REQUIREMENT_NOT_MAPPED';
-  } else if (coverage.summary.remaining === 0) {
-    recommendation = 'no_requirement_work_remaining';
-    reason = 'ALL_REQUIREMENTS_VERIFIED';
   } else if (['paused', 'needs_reconciliation', 'cancelling', 'verifying'].includes(mission.state)) {
     recommendation = 'reconcile_mission_before_execution';
     reason = 'MISSION_REQUIRES_RECONCILIATION';
+  } else if (coverage.summary.remaining === 0) {
+    recommendation = 'no_requirement_work_remaining';
+    reason = 'ALL_REQUIREMENTS_VERIFIED';
   } else if (['completed', 'failed', 'cancelled'].includes(mission.state)) {
     recommendation = 'inspect_requirement_proof_gap';
     reason = 'MISSION_TERMINAL_WITH_UNVERIFIED_REQUIREMENTS';
