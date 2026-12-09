@@ -1,5 +1,6 @@
 import { RunJournal } from './journal.mjs';
 import { collectMissionEvidenceEntries, projectRequirementCoverage } from './requirement-coverage.mjs';
+import { deriveTaskReadiness, selectReadyTasks } from './mission-task-graph.mjs';
 
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -113,6 +114,12 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
     contract, compiledPlan: mission.compiledPlan, taskStates, journal: journalView
   });
 
+  // Reuse Mission's canonical dependency/readiness engine. Only ready tasks are offered;
+  // running work consumes parallelism slots and is never suggested for duplicate dispatch.
+  const readiness = deriveTaskReadiness(mission.compiledPlan, taskStates);
+  const activeCount = readiness.filter(item => item.status === 'running').length;
+  const nextTaskIds = selectReadyTasks(mission.compiledPlan, taskStates, activeCount);
+
   const blocked = coverage.requirements.some(row => row.status === 'blocked');
   const unmapped = coverage.requirements.some(row => row.status === 'not_planned');
   let recommendation = 'execute_committed_mission';
@@ -150,6 +157,8 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
     // An empty run set means execution has not emitted a journal yet; it is not proof of journal integrity.
     journalIntegrity: journals.length > 0 ? coverage.journalIntegrity : 'not_started',
     summary: coverage.summary,
+    readiness,
+    nextTaskIds,
     recommendation, reason,
     requirements: coverage.requirements.map(row => ({
       id: row.id, sourceText: row.sourceText, outcome: row.outcome,
