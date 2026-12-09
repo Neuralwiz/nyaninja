@@ -99,6 +99,9 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
   if (mission.state === 'waiting_for_approval') {
     recommendation = 'await_owner_approval';
     reason = 'OWNER_APPROVAL_REQUIRED';
+  } else if (mission.state === 'waiting_for_input') {
+    recommendation = 'await_owner_input';
+    reason = 'OWNER_INPUT_REQUIRED';
   } else if (blocked) {
     recommendation = 'inspect_blocked_tasks';
     reason = 'MISSION_TASK_BLOCKED';
@@ -108,7 +111,7 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
   } else if (coverage.summary.remaining === 0) {
     recommendation = 'no_requirement_work_remaining';
     reason = 'ALL_REQUIREMENTS_VERIFIED';
-  } else if (['paused', 'needs_reconciliation', 'cancelling'].includes(mission.state)) {
+  } else if (['paused', 'needs_reconciliation', 'cancelling', 'verifying'].includes(mission.state)) {
     recommendation = 'reconcile_mission_before_execution';
     reason = 'MISSION_REQUIRES_RECONCILIATION';
   } else if (['completed', 'failed', 'cancelled'].includes(mission.state)) {
