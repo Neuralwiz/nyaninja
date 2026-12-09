@@ -1,0 +1,137 @@
+import { RunJournal } from './journal.mjs';
+import { collectMissionEvidenceEntries, projectRequirementCoverage } from './requirement-coverage.mjs';
+
+const fail = code => { throw new Error(code); };
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+/**
+ * Read the authoritative requirement/plan/task/proof state for one Mission.
+ * This is a projection over existing Durable Object state and RunJournals;
+ * it creates no second task registry, journal or progress store.
+ */
+export async function readMissionRequirementControl({ coordinator, projectId, missionId } = {}) {
+  if (typeof coordinator?.getMission !== 'function' ||
+      typeof coordinator?.getMissionTaskStates !== 'function') {
+    fail('MISSION_REQUIREMENT_CONTROL_COORDINATOR_INVALID');
+  }
+  if (typeof projectId !== 'string' || !projectId.trim() ||
+      typeof missionId !== 'string' || !missionId.trim()) {
+    fail('MISSION_REQUIREMENT_CONTROL_IDENTITY_INVALID');
+  }
+
+  const mission = await coordinator.getMission({ projectId, missionId });
+  if (!isRecord(mission) || mission.projectId !== projectId || mission.missionId !== missionId) {
+    fail('MISSION_REQUIREMENT_CONTROL_MISSION_NOT_FOUND');
+  }
+
+  const contract = mission.requirementContract ?? null;
+  if (!contract) {
+    return Object.freeze({
+      schema: 'nyaninja/mission-requirement-control/v1',
+      status: 'not_registered',
+      missionId, projectId, missionState: mission.state,
+      planStatus: mission.compiledPlan ? 'committed' : 'not_committed',
+      recommendation: 'register_requirements',
+      reason: 'OWNER_REQUIREMENT_CONTRACT_NOT_REGISTERED',
+      requirements: []
+    });
+  }
+
+  if (!mission.compiledPlan || typeof mission.planDigest !== 'string' ||
+      mission.compiledPlan.planDigest !== mission.planDigest) {
+    return Object.freeze({
+      schema: 'nyaninja/mission-requirement-control/v1',
+      status: 'plan_missing',
+      missionId, projectId, missionState: mission.state,
+      contractDigest: contract.digest ?? null,
+      planStatus: 'not_committed',
+      recommendation: 'commit_requirement_mapped_plan',
+      reason: 'MISSION_PLAN_NOT_COMMITTED',
+      requirements: contract.objectives.map(objective => ({
+        id: objective.id, sourceText: objective.sourceText, outcome: objective.outcome,
+        importance: objective.importance, status: 'not_planned', taskIds: [],
+        reasons: ['NO_COMMITTED_MISSION_PLAN']
+      }))
+    });
+  }
+
+  const taskStates = await coordinator.getMissionTaskStates({
+    projectId, missionId, planDigest: mission.planDigest
+  });
+  if (!isRecord(taskStates)) fail('MISSION_REQUIREMENT_CONTROL_TASK_STATES_INVALID');
+  if (typeof coordinator.listMissionEvents !== 'function' ||
+      typeof coordinator.listJournalEntries !== 'function') {
+    fail('MISSION_REQUIREMENT_CONTROL_PROOF_STORE_UNAVAILABLE');
+  }
+
+  const events = await coordinator.listMissionEvents({ projectId, missionId, limit: 500 });
+  if (!Array.isArray(events) || events.length >= 500) {
+    fail('MISSION_REQUIREMENT_CONTROL_EVENT_HISTORY_INCOMPLETE');
+  }
+  const runIds = [...new Set(events
+    .filter(event => event?.type === 'mission.agent_run_started')
+    .map(event => event?.payload?.runId)
+    .filter(value => typeof value === 'string' && value.trim()))];
+  if (runIds.length > 64) fail('MISSION_REQUIREMENT_CONTROL_RUN_LIMIT_EXCEEDED');
+
+  const journalStore = { list: prefix => coordinator.listJournalEntries({ prefix }) };
+  const journals = [];
+  for (const runId of runIds) {
+    const journal = new RunJournal({ runId, store: journalStore, projectId, missionId });
+    await journal.hydrate();
+    journals.push(journal);
+  }
+  const journalView = {
+    entries: collectMissionEvidenceEntries(journals),
+    verify: async () => {
+      const results = await Promise.all(journals.map(journal => journal.verify()));
+      return results.every(Boolean);
+    }
+  };
+  const coverage = await projectRequirementCoverage({
+    contract, compiledPlan: mission.compiledPlan, taskStates, journal: journalView
+  });
+
+  const blocked = coverage.requirements.some(row => row.status === 'blocked');
+  const unmapped = coverage.requirements.some(row => row.status === 'not_planned');
+  let recommendation = 'execute_committed_mission';
+  let reason = 'REMAINING_REQUIREMENTS';
+  if (mission.state === 'waiting_for_approval') {
+    recommendation = 'await_owner_approval';
+    reason = 'OWNER_APPROVAL_REQUIRED';
+  } else if (blocked) {
+    recommendation = 'inspect_blocked_tasks';
+    reason = 'MISSION_TASK_BLOCKED';
+  } else if (unmapped) {
+    recommendation = 'repair_requirement_mapping';
+    reason = 'REQUIREMENT_NOT_MAPPED';
+  } else if (coverage.summary.remaining === 0) {
+    recommendation = 'no_requirement_work_remaining';
+    reason = 'ALL_REQUIREMENTS_VERIFIED';
+  } else if (['paused', 'needs_reconciliation', 'cancelling'].includes(mission.state)) {
+    recommendation = 'reconcile_mission_before_execution';
+    reason = 'MISSION_REQUIRES_RECONCILIATION';
+  } else if (['completed', 'failed', 'cancelled'].includes(mission.state)) {
+    recommendation = 'inspect_requirement_proof_gap';
+    reason = 'MISSION_TERMINAL_WITH_UNVERIFIED_REQUIREMENTS';
+  }
+
+  return Object.freeze({
+    schema: 'nyaninja/mission-requirement-control/v1',
+    status: 'evaluated',
+    missionId, projectId, missionState: mission.state,
+    planDigest: mission.planDigest,
+    contractDigest: coverage.contractDigest,
+    sourceDigest: coverage.sourceDigest,
+    journalIntegrity: coverage.journalIntegrity,
+    summary: coverage.summary,
+    recommendation, reason,
+    requirements: coverage.requirements.map(row => ({
+      id: row.id, sourceText: row.sourceText, outcome: row.outcome,
+      importance: row.importance, status: row.status,
+      taskIds: row.taskIds, verifiedTaskIds: row.verifiedTaskIds,
+      missingEvidenceTaskIds: row.missingEvidenceTaskIds,
+      evidenceRefs: row.evidenceRefs, reasons: row.reasons
+    }))
+  });
+}
