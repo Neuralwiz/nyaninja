@@ -77,3 +77,15 @@ test('Creative Studio offline recovery validates canonical asset paths, unique I
   assert.match(source, /libraryById\.get\(layer\.assetId\)!==layer\.url/);
   assert.match(source, /Number\.isFinite\(layer\.x\)/);
 });
+
+
+test('Creative Studio restores a valid offline draft when the project has no server composition', () => {
+  assert.match(source, /else if\(cached&&applyComposition\(cached\)\)/);
+  assert.match(source, /restoreNeedsSync=true/);
+  assert.match(source, /if\(restoreNeedsSync\)\{restoreNeedsSync=false;persist\(\);\}/);
+});
+
+test('Creative Studio never silently replaces an unreadable server composition with local defaults', () => {
+  assert.match(source, /if\(!applyComposition\(result\.composition\)\)throw new Error\("CREATIVE_STUDIO_REMOTE_DOCUMENT_INVALID"\)/);
+  assert.match(source, /catch\{\s*applyComposition\(cached\);\s*persistenceAvailable=false;/);
+});
