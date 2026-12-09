@@ -396,6 +396,70 @@ test('mission task status is read from the durable plan and task store without e
   assert.equal(calls.find(call => call[0] === 'getMissionTaskStates')[1].planDigest, compiledPlan.planDigest);
 });
 
+test('owner Mission progress exposes only a compact proof projection with project-key authorization', async () => {
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Inspect the door', requirementIds: ['working-door'],
+        capability: { id: 'research', version: '1.0.0' }, risk: 'read',
+        permissions: ['web.read'], dependsOn: [], context: {}, resultSchema: 'object'
+      }]
+    },
+    capabilityProfiles: [{ id: 'research', version: '1.0.0', permissions: ['web.read'], maxRisk: 'read' }]
+  });
+  const intent = 'Build a game with a working door.';
+  const body = {
+    schema: 'nyaninja/game-requirement-contract/v1', intent,
+    objectives: [{ id: 'working-door', sourceText: 'working door', outcome: 'The door opens', importance: 1 }],
+    sourceDigest: createHash('sha256').update(intent).digest('hex')
+  };
+  const requirementContract = {
+    ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex')
+  };
+  const missionStub = {
+    ...stub,
+    async getMission() {
+      return { projectId: 'project-1', missionId: 'mission-1', state: 'executing',
+        compiledPlan, planDigest: compiledPlan.planDigest, requirementContract };
+    },
+    async listMissionEvents() { return []; },
+    async listJournalEntries() { return []; },
+    async getMissionTaskStates() {
+      return { inspect: { status: 'queued', reason: 'WAITING_FOR_RUNNER' } };
+    }
+  };
+  const missionEnv = {
+    ...env,
+    REPAIR_COORDINATOR: { getByName() { return missionStub; } }
+  };
+  const authorizedRequest = new Request('https://repair.example/v1/projects/project-1/missions/mission-1/progress', {
+    method: 'GET', headers: { cookie: projectAccessCookieHeader('project-1', projectAccessKey) }
+  });
+  const result = await parsed(await handleRepairControlRequest(authorizedRequest, missionEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.progress.status, 'evaluated');
+  assert.equal(result.body.progress.summary.total, 1);
+  assert.equal(result.body.progress.summary.verified, 0);
+  assert.equal(result.body.progress.requirements[0].status, 'planned');
+  assert.equal(result.body.progress.requirements[0].proofStatus, 'planned');
+  assert.equal(Object.hasOwn(result.body, 'tasks'), false);
+  assert.equal(Object.hasOwn(result.body, 'taskStates'), false);
+  assert.equal(Object.hasOwn(result.body, 'requirementContract'), false);
+  assert.equal(JSON.stringify(result.body).includes('capability'), false);
+  assert.equal(JSON.stringify(result.body).includes('resultDigest'), false);
+});
+
+test('owner Mission progress rejects missing project credentials before reading Mission state', async () => {
+  calls.length = 0;
+  const result = await parsed(await handleRepairControlRequest(request(
+    '/v1/projects/project-1/missions/mission-1/progress', { method: 'GET' }
+  ), env));
+  assert.equal(result.status, 401);
+  assert.equal(calls.length, 0);
+});
+
 test('mission task status rejects an uncommitted plan and missing mission', async () => {
   const cases = [
     { mission: { missionId: 'mission-1', state: 'accepted' }, expected: 409, error: 'MISSION_PLAN_NOT_COMMITTED' },
