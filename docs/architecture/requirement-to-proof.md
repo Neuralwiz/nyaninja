@@ -54,6 +54,8 @@ The independent proof projector still consumes the existing RunJournal/Evidence 
 
 The read-only `mission_requirement_status` capability exposes the same persisted requirement contract, immutable Mission plan, durable task states and RunJournal evidence projection to the Operator at the start of substantial follow-up work and on resume. It returns each objective's mapped tasks, independent verification state, proof receipts and explicit blockers, together with a bounded recommendation for the next action.
 
+The projection also includes the canonical Mission dependency-readiness result and a bounded `nextTaskIds` dispatch suggestion. It uses `deriveTaskReadiness` and `selectReadyTasks`, respects the plan's parallelism limit, excludes already-running tasks, and returns no dispatch candidates while a Mission is paused, waiting, verifying or terminal. The Operator must still pass every task through the existing lease, capability and verifier gates.
+
 The recommendation distinguishes work that should be executed through the existing committed Mission, owner approval/input pauses, blocked tasks that need inspection, interrupted verification that needs reconciliation, terminal Missions with a proof gap, and Missions whose requirements are already verified. A terminal Mission with missing proof is not blindly dispatched again. The capability reads the existing stores; it does not create another plan, task queue, journal or progress registry.
 
 An accepted or planned Mission with no started agent run reports journal integrity as `not_started`, not `verified`. A missing journal is not a successful integrity check and cannot be presented as proof.
