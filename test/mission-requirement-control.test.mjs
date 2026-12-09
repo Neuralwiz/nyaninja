@@ -85,6 +85,19 @@ test('uses durable requirement and task state to select the next execution actio
   assert.equal(result.recommendation, 'execute_committed_mission');
 });
 
+test('preserves the approval pause even before inspecting or dispatching tasks', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({
+      missionState: 'waiting_for_approval',
+      requirementContract: null
+    }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.status, 'waiting_for_approval');
+  assert.equal(result.recommendation, 'await_owner_approval');
+  assert.equal(result.reason, 'OWNER_APPROVAL_REQUIRED');
+});
+
 test('waits for owner input instead of trying to dispatch a waiting Mission', async () => {
   const result = await readMissionRequirementControl({
     coordinator: coordinator({ missionState: 'waiting_for_input' }),
