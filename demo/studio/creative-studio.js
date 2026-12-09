@@ -83,7 +83,7 @@
   }
   async function load(){
     let cached=null;try{cached=JSON.parse(localStorage.getItem(storageKey)||"null");}catch{}
-    if(!compositionApi){applyComposition(cached);setPersistenceStatus("Projektkoppling saknas");return;}
+    if(!compositionApi){compositionLoaded=applyComposition(cached);setPersistenceStatus("Projektkoppling saknas");return;}
     try{
       const response=await fetch(compositionApi,{method:"GET",credentials:"same-origin",headers:{accept:"application/json"}});
       const result=await response.json();
