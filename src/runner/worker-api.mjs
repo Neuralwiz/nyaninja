@@ -2276,8 +2276,30 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   // activity so a healthy in-flight request does not look abandoned.
   const missionLeaseHeartbeat = projectCoordinator && missionId && missionRunStarted
     ? setInterval(renewMissionLease, 30_000) : null;
+  const missionArtifactEvidence = [];
   const emit = event => {
     renewMissionLease();
+    if (event?.type === 'build.project_build_completed' &&
+        /^[a-f0-9]{64}$/.test(event.artifactDigest ?? '') &&
+        /^[a-f0-9]{64}$/.test(event.planDigest ?? '') &&
+        (typeof event.workspaceRevision === 'string' || Number.isSafeInteger(event.workspaceRevision))) {
+      const binding = {
+        workspaceRevision: event.workspaceRevision,
+        planDigest: event.planDigest,
+        artifactDigest: event.artifactDigest,
+        buildStatus: event.buildStatus ?? 'unknown',
+        workspaceIntegrityStatus: event.workspaceIntegrityStatus ?? 'unknown',
+        artifactStatus: event.artifactStatus ?? 'unknown',
+        artifactPreviewStatus: event.artifactPreviewStatus ?? 'unavailable',
+        browserStatus: event.browserStatus ?? 'not_run',
+        assetAuditStatus: event.assetAuditStatus ?? 'not_run'
+      };
+      missionArtifactEvidence.push({
+        ...binding,
+        evidenceDigest: createHash('sha256').update(JSON.stringify(binding)).digest('hex')
+      });
+      if (missionArtifactEvidence.length > 4) missionArtifactEvidence.shift();
+    }
     try { liveEmit(event); } catch {}
     if (!activityCaptureOpen) return;
     const activity = chatAgentActivityFromEvent(event);
@@ -3289,6 +3311,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
         emit({
           type: 'build.project_build_completed',
+          workspaceRevision: snapshot.revision,
+          planDigest: result.planDigest ?? null,
           buildStatus: result.status,
           workspaceIntegrityStatus: result.workspaceIntegrityStatus ?? 'unknown',
           artifactStatus: artifactCapture.status,
@@ -4800,6 +4824,44 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const pending = ownerApprovalRequests.map(item => item.summary).filter(Boolean);
     result = { ...result, answer: 'Jag har pausat före en åtgärd som kräver ditt godkännande' +
       (pending.length ? ': ' + pending.slice(0, 3).join('; ') : '') + '. Granska och godkänn i kortet, så fortsätter jag exakt där. Inget har skickats än.' };
+  }
+  if (projectCoordinator && missionId && missionRunStarted &&
+      missionArtifactEvidence.length > 0 && !activityPersistError) {
+    const firstActivityIndex = activityPersistedCount + 1;
+    const items = missionArtifactEvidence.map((evidence, index) => ({
+      index: firstActivityIndex + index,
+      activityType: 'build.artifact_evidence_recorded',
+      label: evidence.browserStatus === 'inspected'
+        ? 'Byggartefakt och Browser Run bundna till samma Mission'
+        : 'Byggartefakt sparad · Browser Run har en ofullständig verifiering',
+      tone: evidence.browserStatus === 'inspected' ? 'success' : 'warning',
+      details: {
+        revision: String(evidence.workspaceRevision),
+        planDigest: evidence.planDigest,
+        artifactDigest: evidence.artifactDigest,
+        artifactEvidenceDigest: evidence.evidenceDigest,
+        artifactStatus: evidence.artifactStatus,
+        browserStatus: evidence.browserStatus,
+        status: evidence.buildStatus
+      }
+    }));
+    try {
+      await appendChatMissionEvent(projectCoordinator, {
+        projectId, missionId, runId, attemptId, type: 'mission.agent_activity',
+        idempotencyKey: 'mission.artifact-evidence:' + runId + ':' + attemptId + ':' +
+          createHash('sha256').update(items.map(item => item.details.artifactEvidenceDigest).join(':')).digest('hex'),
+        payload: {
+          runId, attemptId,
+          firstActivityIndex,
+          lastActivityIndex: firstActivityIndex + items.length - 1,
+          items
+        }
+      });
+      activityPersistedCount = firstActivityIndex + items.length - 1;
+    } catch (error) {
+      activityPersistError = String(error?.message ?? 'MISSION_ARTIFACT_EVIDENCE_PERSIST_FAILED').slice(0, 120);
+      liveEmit({ type: 'mission.audit_persist_failed', event: 'artifact_evidence_recorded', reason: activityPersistError });
+    }
   }
   let missionRunPersisted = false;
   if (projectCoordinator && missionId && missionRunStarted) {
