@@ -399,7 +399,7 @@ test('mission task status is read from the durable plan and task store without e
 test('owner Mission progress exposes only a compact proof projection with project-key authorization', async () => {
   const compiledPlan = compileMissionPlan({
     plan: {
-      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1',
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: previewProjectId,
       maxParallelism: 1,
       tasks: [{
         id: 'inspect', goal: 'Inspect the door', requirementIds: ['working-door'],
@@ -421,7 +421,7 @@ test('owner Mission progress exposes only a compact proof projection with projec
   const missionStub = {
     ...stub,
     async getMission() {
-      return { projectId: 'project-1', missionId: 'mission-1', state: 'executing',
+      return { projectId: previewProjectId, missionId: 'mission-1', state: 'executing',
         compiledPlan, planDigest: compiledPlan.planDigest, requirementContract };
     },
     async listMissionEvents() { return []; },
@@ -435,7 +435,7 @@ test('owner Mission progress exposes only a compact proof projection with projec
     REPAIR_COORDINATOR: { getByName() { return missionStub; } }
   };
   const authorizedRequest = new Request('https://repair.example/v1/projects/project-1/missions/mission-1/progress', {
-    method: 'GET', headers: { cookie: projectAccessCookieHeader('project-1', projectAccessKey) }
+    method: 'GET', headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey) }
   });
   const result = await parsed(await handleRepairControlRequest(authorizedRequest, missionEnv));
   assert.equal(result.status, 200);
