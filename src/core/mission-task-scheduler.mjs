@@ -320,7 +320,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       if (!Number.isFinite(now) || !Number.isInteger(limit) || limit < 1 || limit > 5000) {
         fail('MISSION_TASK_RECONCILIATION_INPUT_INVALID');
       }
-      const cursorKey = prefix + '__reconcile_cursor__';
+      const cursorKey = prefix.slice(0, -1) + ':_reconcile_cursor';
       const cursor = storage.kv.get(cursorKey) ?? null;
       const rows = [...storage.kv.list({ prefix, ...(cursor ? { startAfter: cursor } : {}), limit })]
         .filter(([key]) => key !== cursorKey);
