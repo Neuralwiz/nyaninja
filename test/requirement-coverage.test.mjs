@@ -158,3 +158,13 @@ test('fails closed when the same evidence ID names conflicting proof across runs
   assert.throws(() => collectMissionEvidenceEntries([first, second]),
     /REQUIREMENT_EVIDENCE_ID_COLLISION/);
 });
+
+
+test('fails closed when a Mission evidence receipt has no stable evidence ID', () => {
+  const malformed = {
+    kind: 'evidence', runId: 'run-1', projectId: 'project-1', missionId: 'mission-1',
+    id: 'receipt-1', input: { evidence: { schema: 'nyaninja/evidence/v1' } }
+  };
+  assert.throws(() => collectMissionEvidenceEntries([{ entries: [malformed] }]),
+    /REQUIREMENT_EVIDENCE_ID_INVALID/);
+});
