@@ -61,7 +61,7 @@ import { UNBACKED_NOTE, checkAnswerSources, linksIn, sourceCheckSummary, sourceV
 import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { canonicalJson, RunJournal } from '../core/journal.mjs';
-import { projectRequirementCoverage } from '../core/requirement-coverage.mjs';
+import { collectMissionEvidenceEntries, projectRequirementCoverage } from '../core/requirement-coverage.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 
@@ -6557,17 +6557,8 @@ export async function handleRepairControlRequest(request, env) {
             await journal.hydrate();
             journals.push(journal);
           }
-          const evidenceById = new Map();
-          for (const journal of journals) {
-            for (const entry of journal.entries) {
-              if (entry.kind !== 'evidence') continue;
-              const evidenceId = entry.input?.evidence?.evidenceId;
-              const key = typeof evidenceId === 'string' ? evidenceId : entry.runId + ':' + entry.id;
-              if (!evidenceById.has(key)) evidenceById.set(key, entry);
-            }
-          }
           const journalView = {
-            entries: [...evidenceById.values()],
+            entries: collectMissionEvidenceEntries(journals),
             verify: async () => {
               const results = await Promise.all(journals.map(journal => journal.verify()));
               return results.every(Boolean);
