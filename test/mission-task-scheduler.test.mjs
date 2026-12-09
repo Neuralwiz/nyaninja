@@ -247,7 +247,7 @@ test('alarm reconciliation quarantines expired task leases and never replays the
 test('alarm reconciliation paginates large task histories with a durable cursor', async () => {
   const storage = fakeStorage();
   const store = createDurableObjectMissionTaskStore({ storage });
-  const base = { projectId: 'p1', missionId: 'm1', planDigest: 'b'.repeat(64), ownerId: 'operator', maxParallelism: 1 };
+  const base = { projectId: 'p1', missionId: 'm1', planDigest: 'b'.repeat(64), ownerId: 'operator', maxParallelism: 4 };
   for (let index = 0; index < 3; index++) {
     await store.claimTask({ ...base, taskId: 'task-' + index, claimId: 'claim-' + index, leaseExpiresAt: new Date(2000).toISOString(), now: 1000 });
   }
