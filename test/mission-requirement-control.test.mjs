@@ -83,6 +83,8 @@ test('uses durable requirement and task state to select the next execution actio
   assert.equal(result.summary.remaining, 1);
   assert.equal(result.requirements[0].status, 'planned');
   assert.equal(result.recommendation, 'execute_committed_mission');
+  assert.deepEqual(result.nextTaskIds, ['inspect-search']);
+  assert.deepEqual(result.readiness, [{ taskId: 'inspect-search', status: 'ready', reason: null }]);
 });
 
 test('preserves the approval pause even before inspecting or dispatching tasks', async () => {
@@ -114,6 +116,47 @@ test('routes an interrupted verification transition to reconciliation, not task 
   });
   assert.equal(result.recommendation, 'reconcile_mission_before_execution');
   assert.equal(result.reason, 'MISSION_REQUIRES_RECONCILIATION');
+});
+
+test('does not re-dispatch a task that is already running', async () => {
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({
+      taskStates: { 'inspect-search': { status: 'running' } }
+    }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.readiness[0].status, 'running');
+  assert.deepEqual(result.nextTaskIds, []);
+});
+
+test('exposes only dependency-ready tasks and keeps downstream work waiting', async () => {
+  const dependentPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1',
+      projectId: 'project-1', missionId: 'mission-1', maxParallelism: 2,
+      tasks: [
+        {
+          id: 'inspect-search', goal: 'Inspect the search implementation',
+          requirementIds: ['search-projects'],
+          capability: { id: 'builder', version: '1' }, risk: 'read',
+          permissions: ['project.read'], dependsOn: [], context: {}, resultSchema: 'object'
+        },
+        {
+          id: 'verify-search', goal: 'Verify the search implementation',
+          requirementIds: ['search-projects'],
+          capability: { id: 'builder', version: '1' }, risk: 'read',
+          permissions: ['project.read'], dependsOn: ['inspect-search'], context: {}, resultSchema: 'object'
+        }
+      ]
+    },
+    capabilityProfiles: profiles
+  });
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({ plan: dependentPlan }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.deepEqual(result.nextTaskIds, ['inspect-search']);
+  assert.deepEqual(result.readiness.map(item => item.status), ['ready', 'waiting']);
 });
 
 test('fails closed when the Mission event history is truncated', async () => {
