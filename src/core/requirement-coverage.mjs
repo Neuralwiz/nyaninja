@@ -21,8 +21,10 @@ export function collectMissionEvidenceEntries(journals) {
     for (const entry of journal.entries) {
       if (entry?.kind !== 'evidence') continue;
       const evidenceId = entry.input?.evidence?.evidenceId;
-      const key = typeof evidenceId === 'string' && evidenceId.trim()
-        ? evidenceId : String(entry.runId ?? 'unknown') + ':' + String(entry.id ?? 'unknown');
+      if (typeof evidenceId !== 'string' || !/^ev_[A-Za-z0-9_-]{1,120}$/.test(evidenceId)) {
+        fail('REQUIREMENT_EVIDENCE_ID_INVALID');
+      }
+      const key = evidenceId;
       const existing = byId.get(key);
       if (existing) {
         const identity = item => canonicalJson({
