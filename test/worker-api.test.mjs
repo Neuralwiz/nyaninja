@@ -442,8 +442,8 @@ test('owner Mission progress exposes only a compact proof projection with projec
   assert.equal(result.body.progress.status, 'evaluated');
   assert.equal(result.body.progress.summary.total, 1);
   assert.equal(result.body.progress.summary.verified, 0);
-  assert.equal(result.body.progress.requirements[0].status, 'planned');
-  assert.equal(result.body.progress.requirements[0].proofStatus, 'planned');
+  assert.equal(result.body.progress.requirements[0].status, 'in_progress');
+  assert.equal(result.body.progress.requirements[0].proofStatus, 'in_progress');
   assert.equal(Object.hasOwn(result.body, 'tasks'), false);
   assert.equal(Object.hasOwn(result.body, 'taskStates'), false);
   assert.equal(Object.hasOwn(result.body, 'requirementContract'), false);
