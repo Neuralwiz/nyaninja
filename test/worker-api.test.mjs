@@ -427,7 +427,7 @@ test('owner Mission progress exposes only a compact proof projection with projec
     async listMissionEvents() { return []; },
     async listJournalEntries() { return []; },
     async getMissionTaskStates() {
-      return { inspect: { status: 'queued', reason: 'WAITING_FOR_RUNNER' } };
+      return { inspect: { status: 'pending', reason: 'WAITING_FOR_RUNNER' } };
     }
   };
   const missionEnv = {
