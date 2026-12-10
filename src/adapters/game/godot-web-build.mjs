@@ -230,7 +230,8 @@ export function createGodotWebArtifactManifest({
       !SHA256.test(sourceRevision ?? '') ||
       typeof buildAttemptId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(buildAttemptId) ||
       !isRecord(toolchain) || toolchain.engine !== 'godot' || !parseVersion(toolchain.version) ||
-      typeof toolchain.toolchainId !== 'string' || typeof toolchain.adapterId !== 'string' ||
+      typeof toolchain.toolchainId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchain.toolchainId) ||
+      typeof toolchain.adapterId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchain.adapterId) ||
       !/^\\d+\\.\\d+\\.\\d+$/.test(toolchain.adapterVersion ?? '') ||
       !SHA256.test(toolchain.binarySha256 ?? '') || !SHA256.test(toolchain.exportTemplateSha256 ?? '') ||
       !SHA256.test(toolchain.conformanceReceiptSha256 ?? '') || threaded !== false) {
