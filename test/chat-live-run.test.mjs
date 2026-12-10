@@ -265,6 +265,34 @@ test('a completed client message ID cannot be replayed with altered content', as
   assert.equal(calls.length, 1);
 });
 
+test('read-only status distinguishes live and interrupted hosts without launching or mutating work', async () => {
+  const run = fakeRun();
+  const { host, calls } = harness({ runs: [run] });
+  const empty = await host.status();
+  assert.deepEqual(await empty.json(), {
+    ok: true, status: 'not_found', live: false, epoch: null, startedAt: null, finishedAt: null
+  });
+  await (await start(host)).body.cancel();
+  const live = await host.status();
+  assert.deepEqual(await live.json(), {
+    ok: true, status: 'running', live: true, epoch: 'epoch-1', startedAt: 1_000, finishedAt: null
+  });
+  assert.equal(calls.length, 1, 'status reads never start another agent run');
+
+  const storage = memoryStorage();
+  await storage.put(LIVE_RUN_RECORD_KEY, { epoch: 'old-epoch', status: 'running', startedAt: 900 });
+  const restarted = createChatLiveRunHost({
+    storage, runChat: async () => { throw new Error('status must not launch'); },
+    setAlarm: () => {}, waitUntil: () => {}, now: () => 2_000
+  });
+  const interrupted = await restarted.status();
+  assert.deepEqual(await interrupted.json(), {
+    ok: true, status: 'interrupted', live: false, epoch: 'old-epoch', startedAt: 900, finishedAt: null
+  });
+  assert.equal((await storage.get(LIVE_RUN_RECORD_KEY)).status, 'running',
+    'a read-only status check does not rewrite a stale record');
+});
+
 test('stop reaches the agent run through the host', async () => {
   const run = fakeRun();
   const { host, storage } = harness({ runs: [run] });
