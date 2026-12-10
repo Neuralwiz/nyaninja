@@ -233,3 +233,45 @@
   vertical-align: super;
 }
 .cite:hover { background: var(--accent); color: var(--on-primary); }
+
+/* Mission status strip */
+.mission-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 12px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-sm);
+  background: var(--ink-3);
+  border: 1px solid var(--line-2);
+  font-size: var(--fs-xs);
+}
+.mission-phase {
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-2);
+}
+.mission-phase[data-phase="thinking"],
+.mission-phase[data-phase="generating"],
+.mission-phase[data-phase="writing"],
+.mission-phase[data-phase="building"],
+.mission-phase[data-phase="verifying"] { color: var(--accent-strong); }
+.mission-phase[data-phase="awaiting_approval"] { color: var(--warn); }
+.mission-phase[data-phase="unknown"],
+.mission-phase[data-phase="error"] { color: var(--danger); }
+.mission-phase[data-phase="done"] { color: var(--ok); }
+.mission-detail { color: var(--text-3); flex: 1; }
+.mission-actions { display: flex; gap: 6px; align-items: center; }
+.mission-verify {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ink-4);
+}
+.mission-verify[data-status="passed"] { color: var(--ok); }
+.mission-verify[data-status="failed"] { color: var(--danger); }
+.mission-verify[data-status="unknown"],
+.mission-verify[data-status="not_run"] { color: var(--text-4); }
