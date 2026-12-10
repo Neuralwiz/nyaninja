@@ -788,7 +788,7 @@ export function installNyaMoments(root) {
     version: '1.1.0', configure, bigWin, bonusIntro, clusterBurst, scatterTease, multiplier, symbolLand, winCountUp, rehearse, liven, celebrate, still, pose,
     tierFor: (amount, bet) => { const i = tierIndex(Number(amount) / Number(bet)); return i < 0 ? null : cfg.tiers[i].id; },
     get busy() { return blocking > 0; },
-    report: () => ({ kit: 'nyamoments/1', moments: log.map(r => ({ ...r })), sounds: soundsPlayed, config: { turbo: cfg.turbo, reducedMotion: cfg.reducedMotion, tiers: cfg.tiers.map(t => ({ id: t.id, label: t.label, x: t.x })) } })
+    report: () => ({ kit: 'nyamoments/1', moments: log.map(r => ({ ...r })), sounds: soundsPlayed, config: { turbo: cfg.turbo, reducedMotion: cfg.reducedMotion, tiers: cfg.tiers.map(t => ({ id: t.id, label: t.label, x: t.x })), labels: { ...cfg.labels } } })
   };
   root.NyaMoments = api;
   root.__NYANINJA_MOMENTS__ = { report: api.report, rehearse };
