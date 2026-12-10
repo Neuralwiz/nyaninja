@@ -3386,6 +3386,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           workspaceFiles: snapshot.files,
           browserObservations: browserEvidence,
           assetAudit,
+          explorationEvidence: exploration,
           goal: ownerGoal.trim().slice(0, 2000) || null
         });
         // Only start the isolated repair sandbox when a repair would actually run.
