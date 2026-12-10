@@ -2513,3 +2513,5 @@ a.rail-action { text-decoration: none; }
   opacity: 0 !important;
   pointer-events: none !important;
 }
+
+#studioHeader[hidden] { display: none !important; }
