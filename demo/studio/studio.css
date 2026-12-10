@@ -53,3 +53,78 @@
   transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
 }
 .suggestion:hover { background: var(--accent-soft); border-color: var(--accent-line); }
+
+/* Live workspace / game preview panel */
+.studio-workspace-toggle {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid var(--line-2);
+  color: var(--text-2);
+  border-radius: var(--radius-sm);
+  padding: 4px 10px;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.studio-workspace-toggle[aria-pressed="true"] {
+  border-color: var(--accent-line);
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+}
+.workspace-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: min(520px, 42vw);
+  height: 100vh;
+  background: var(--ink-1);
+  border-left: 1px solid var(--line-2);
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  box-shadow: -8px 0 24px rgba(0,0,0,.25);
+}
+.workspace-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line-1);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+}
+.workspace-close {
+  background: none;
+  border: none;
+  color: var(--text-3);
+  font-size: 20px;
+  cursor: pointer;
+  line-height: 1;
+}
+.workspace-body {
+  flex: 1;
+  position: relative;
+  background: #111;
+}
+.workspace-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-4);
+  font-size: var(--fs-sm);
+  text-align: center;
+  padding: 20px;
+}
+.workspace-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #000;
+}
+body.workspace-open .operator {
+  margin-right: min(520px, 42vw);
+}
+@media (max-width: 800px) {
+  .workspace-panel { width: 100vw; }
+  body.workspace-open .operator { margin-right: 0; }
+}
