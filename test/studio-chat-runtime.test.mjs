@@ -19,8 +19,8 @@ test("SSE stream handles chunk boundaries, CRLF and duplicate sequence numbers",
   let requestOptions = null;
   const encoder = new TextEncoder();
   const chunks = [
-    "event: message\r\ndata: {\"seq\":1,\"delta\":\"Hel",
-    "lo\"}\r\n\r\nevent: message\r\ndata: {\"seq\":1,\"delta\":\"DUPLICATE\"}\r\n\r\n",
+    "event: delta\r\ndata: {\"seq\":1,\"delta\":\"Hel",
+    "lo\"}\r\n\r\nevent: delta\r\ndata: {\"seq\":1,\"delta\":\"DUPLICATE\"}\r\n\r\n",
     "event: activity\r\ndata: {\"seq\":2,\"type\":\"build\",\"label\":\"Bygger\"}\r\n\r\n",
     "event: done\r\ndata: {\"done\":true}\r\n\r\n"
   ];
