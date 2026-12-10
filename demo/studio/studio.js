@@ -901,92 +901,88 @@ function openLedgerFrame(src,alt){
 const BOARD_STAGES=[["style","Stil"],["art","Grafik"],["math","Matematik"],["code","Kod"],["build","Bygge"],["test","Speltest"],["saved","Sparat"]];
 const BOARD_TOOL_STAGE={web_scaffold_app:"style",game_generate_asset_set:"art",game_generate_asset:"art",game_edit_asset:"art",slot_design_math:"math",project_build:"build",game_install_runtime_kit:"code",game_install_moments:"code",workspace_write_file:"code",workspace_edit_file:"code",workspace_append_file:"code"};
 const buildBoard=(()=>{
- let turn=null,el=null,ownerProjectId=null,stages={},assets=new Map(),files=new Set(),playtestFrames=new Map(),seenMath=false;
- const ensure=()=>{
-  if(el)return el;
-  el=document.createElement("section");el.className="build-board";el.id="buildBoard";el.setAttribute("aria-label","Spelbygget live");
+ const boards=new Map();
+ const isGameEvent=p=>Boolean(BOARD_TOOL_STAGE[p?.toolName])||/^(asset_item_|art_bible_|slot_math|playtest|game_saved|closing_build|closing_retest)/.test(String(p?.phase||""));
+ const ensure=state=>{
+  if(state.el)return state.el;
+  const el=document.createElement("section");el.className="build-board";el.dataset.projectId=state.ownerProjectId||"";el.setAttribute("aria-label","Spelbygget live");
   el.innerHTML='<header class="bb-head"><span class="bb-kicker">Bygger live</span><strong class="bb-title">Nytt spel</strong><span class="bb-now" role="status" aria-live="polite"></span></header>'+
    '<ol class="bb-stages"></ol><div class="bb-body"><div class="bb-col bb-art" hidden><h3>Grafik</h3><div class="bb-assets"></div></div>'+
    '<div class="bb-col bb-math" hidden><h3>Matematik</h3><dl class="bb-math-grid"></dl></div>'+
    '<div class="bb-col bb-test" hidden><h3>Speltest</h3><p class="bb-progress" aria-live="polite"></p><div class="bb-progress-track" aria-hidden="true"><i></i></div><div class="bb-frames"></div><p class="bb-verdict"></p><button class="bb-rerun" type="button" hidden>Testa senaste versionen igen</button></div>'+
    '<div class="bb-col bb-code" hidden><h3>Kod</h3><ul class="bb-files"></ul></div></div>';
-  el.querySelector(".bb-rerun").addEventListener("click",()=>{
-   if(ownerProjectId!==projectId){el.querySelector(".bb-rerun").textContent="Öppna samma projekt för att testa igen";return;}
+  const rerun=el.querySelector(".bb-rerun");
+  rerun.addEventListener("click",()=>{
+   if(state.ownerProjectId!==projectId){rerun.textContent="Öppna samma projekt för att testa igen";return;}
    sendChatMessage("Kör ett nytt fullständigt speltest av den senaste spelversionen. Bygg en ny signerad artefakt från nuvarande källkod och låt NyaNinja spela igenom spelet med riktiga tangent- och musklick via Browser Run. Visa förlopp och skärmbilder direkt i chatten. Ändra inte spelet om inte testet hittar ett konkret fel; rapportera även sådant som inte gick att testa.");
   });
-  const host=turn||$("#chatLog").lastElementChild||$("#chatLog");
-  const body=host.querySelector?.(".message-body");
-  if(body)host.insertBefore(el,body);else host.append(el);
-  return el;
+  state.el=el;return el;
  };
- const renderStages=()=>{
-  const list=el.querySelector(".bb-stages");list.replaceChildren();
+ const getState=(assistant,create=false)=>{
+  let state=boards.get(assistant);
+  if(!state&&create){
+   state={assistant,ownerProjectId:projectId,el:null,stages:{},assets:new Map(),files:new Set(),playtestFrames:new Map(),seenMath:false};
+   boards.set(assistant,state);
+   const el=ensure(state),target=assistant.querySelector(".message-body")||assistant;
+   target.append(el);
+   studioHasNews();
+  }
+  return state;
+ };
+ const renderStages=state=>{
+  const list=state.el.querySelector(".bb-stages");list.replaceChildren();
   for(const [id,label] of BOARD_STAGES){
-   if(id==="math"&&!seenMath)continue;
-   const li=document.createElement("li");li.className="bb-stage";li.dataset.state=stages[id]||"pending";
+   if(id==="math"&&!state.seenMath)continue;
+   const li=document.createElement("li");li.className="bb-stage";li.dataset.state=state.stages[id]||"pending";
    li.innerHTML='<i aria-hidden="true"></i><span></span>';li.querySelector("span").textContent=label;
    list.append(li);
   }
  };
- const mark=(id,state)=>{
+ const mark=(state,id,nextState)=>{
   if(!id)return;
-  // A step another step takes over from is done if it produced something (code: saved files), otherwise paused.
-  if(state==="active")for(const key of Object.keys(stages))if(stages[key]==="active"&&key!==id)stages[key]=key==="code"&&files.size?"done":"paused";
-  if(stages[id]==="done"&&state==="active")return;
-  stages[id]=state;renderStages();
+  if(nextState==="active")for(const key of Object.keys(state.stages))if(state.stages[key]==="active"&&key!==id)state.stages[key]=key==="code"&&state.files.size?"done":"paused";
+  if(state.stages[id]==="done"&&nextState==="active")return;
+  state.stages[id]=nextState;renderStages(state);
  };
- const reset=assistant=>{
-  turn=assistant;ownerProjectId=projectId;stages={};assets=new Map();files=new Set();playtestFrames=new Map();seenMath=false;ensure();
-  if(assistant&&el.parentElement!==assistant){
-   const body=assistant.querySelector(".message-body");
-   if(body)assistant.insertBefore(el,body);else assistant.append(el);
-  }
-  el.querySelector(".bb-title").textContent="Nytt spel";el.querySelector(".bb-now").textContent="";
-  for(const sel of [".bb-assets",".bb-math-grid",".bb-frames",".bb-files"])el.querySelector(sel).replaceChildren();
-  el.querySelector(".bb-verdict").textContent="";el.querySelector(".bb-progress").textContent="";el.querySelector(".bb-progress-track i").style.width="0%";el.querySelector(".bb-rerun").hidden=true;
-  for(const col of el.querySelectorAll(".bb-col"))col.hidden=true;
-  renderStages();
-  $("#gameRoom").classList.add("building");studioHasNews();
- };
- const isGameEvent=p=>Boolean(BOARD_TOOL_STAGE[p?.toolName])||/^(asset_item_|art_bible_|slot_math|playtest|game_saved|closing_build|closing_retest)/.test(String(p?.phase||""));
- const assetTile=(id,state,path)=>{
-  const host=el.querySelector(".bb-assets");el.querySelector(".bb-art").hidden=false;
-  let tile=assets.get(id);
-  if(!tile){tile=document.createElement("figure");tile.className="bb-asset";tile.innerHTML='<span class="bb-asset-img"></span><figcaption></figcaption>';tile.querySelector("figcaption").textContent=id;host.append(tile);assets.set(id,tile);}
-  tile.dataset.state=state;
-  if(path&&state==="done"&&projectId){
+ const assetTile=(state,id,status,path)=>{
+  const el=state.el,host=el.querySelector(".bb-assets");el.querySelector(".bb-art").hidden=false;
+  let tile=state.assets.get(id);
+  if(!tile){tile=document.createElement("figure");tile.className="bb-asset";tile.innerHTML='<span class="bb-asset-img"></span><figcaption></figcaption>';tile.querySelector("figcaption").textContent=id;host.append(tile);state.assets.set(id,tile);}
+  tile.dataset.state=status;
+  if(path&&status==="done"&&state.ownerProjectId){
    const img=new Image();img.alt=id;img.decoding="async";
-   img.src="/v1/projects/"+encodeURIComponent(projectId)+"/asset?path="+encodeURIComponent(String(path).replace(/^public\//,""));
+   img.src="/v1/projects/"+encodeURIComponent(state.ownerProjectId)+"/asset?path="+encodeURIComponent(String(path).replace(/^public\//,""));
    img.addEventListener("load",()=>{const slot=tile.querySelector(".bb-asset-img");slot.replaceChildren(img);tile.classList.add("loaded");},{once:true});
   }
  };
  const status=(assistant,p)=>{
   if(!p||typeof p!=="object")return;
-  if(turn!==assistant){if(!isGameEvent(p))return;reset(assistant);}
-  const phase=String(p.phase||"");
+  let state=getState(assistant,false);
+  if(!state){if(!isGameEvent(p))return;state=getState(assistant,true);}
+  const el=state.el,phase=String(p.phase||"");
   if(p.label)el.querySelector(".bb-now").textContent=String(p.label).slice(0,140);
   const toolStage=BOARD_TOOL_STAGE[p.toolName];
-  if(phase==="tool"&&toolStage){if(toolStage==="math"){seenMath=true;}mark(toolStage,"active");}
-  if(phase==="tool_complete"&&toolStage)mark(toolStage,p.tone==="error"?"warn":"done");
-  if(phase.startsWith("art_bible_"))mark("style","done");
-  if(phase==="asset_item_started"){mark("art","active");assetTile(p.subject||"bild","working",null);}
-  if(phase==="asset_item_completed"){mark("art","active");assetTile(p.subject||"bild","done",p.path);}
-  if(phase==="asset_item_failed")assetTile(p.subject||"bild","failed",null);
-  if(phase==="slot_math_started"){seenMath=true;mark("math","active");}
+  if(phase==="tool"&&toolStage){if(toolStage==="math")state.seenMath=true;mark(state,toolStage,"active");}
+  if(phase==="tool_complete"&&toolStage)mark(state,toolStage,p.tone==="error"?"warn":"done");
+  if(phase.startsWith("art_bible_"))mark(state,"style","done");
+  if(phase==="asset_item_started"){mark(state,"art","active");assetTile(state,p.subject||"bild","working",null);}
+  if(phase==="asset_item_completed"){mark(state,"art","active");assetTile(state,p.subject||"bild","done",p.path);}
+  if(phase==="asset_item_failed")assetTile(state,p.subject||"bild","failed",null);
+  if(phase==="slot_math_started"){state.seenMath=true;mark(state,"math","active");}
   if(phase==="slot_math"){
-   seenMath=true;mark("math",p.tone==="success"?"done":"warn");
+   state.seenMath=true;mark(state,"math",p.tone==="success"?"done":"warn");
    const grid=el.querySelector(".bb-math-grid");el.querySelector(".bb-math").hidden=false;grid.replaceChildren();
    const pct=bp=>(Math.round(bp/10)/10).toLocaleString("sv-SE")+" %";
    const rows=[["RTP",Number.isSafeInteger(p.rtpBp)?pct(p.rtpBp):null],["Vinstfrekvens",Number.isSafeInteger(p.hitRateBp)?pct(p.hitRateBp):null],["Free spins",Number.isSafeInteger(p.featureEvery)?"1 på "+p.featureEvery:null],["Volatilitet",{low:"Låg",medium:"Medel",high:"Hög","very high":"Mycket hög"}[p.volatility]||null],["Största vinst",Number.isSafeInteger(p.maxWinX)?p.maxWinX.toLocaleString("sv-SE")+"×":null],["Feature buy",Number.isSafeInteger(p.buyCost)?p.buyCost+"× insats":null]];
    for(const [k,v] of rows){if(!v)continue;const dt=document.createElement("dt");dt.textContent=k;const dd=document.createElement("dd");dd.textContent=v;grid.append(dt,dd);}
   }
   if(phase==="workspace_saved"&&typeof p.path==="string"){
-   mark("code","active");files.add(p.path);el.querySelector(".bb-code").hidden=false;
-   const ul=el.querySelector(".bb-files");ul.replaceChildren(...[...files].slice(-8).map(path=>{const li=document.createElement("li");li.textContent=path;return li;}));
+   mark(state,"code","active");state.files.add(p.path);el.querySelector(".bb-code").hidden=false;
+   const ul=el.querySelector(".bb-files");ul.replaceChildren(...[...state.files].slice(-8).map(path=>{const li=document.createElement("li");li.textContent=path;return li;}));
   }
-  if(phase==="closing_build")mark("build","active");
+  if(phase==="closing_build")mark(state,"build","active");
   if(phase==="playtest"){
-   mark("test",p.tone==="working"?"active":p.tone==="success"?"done":"warn");
+   mark(state,"test",p.tone==="working"?"active":p.tone==="success"?"done":"warn");
    el.querySelector(".bb-test").hidden=false;
    if(p.progress&&Number.isSafeInteger(p.progress.index)&&Number.isSafeInteger(p.progress.count)&&p.progress.count>0){
     const done=Math.max(0,Math.min(p.progress.count,p.progress.index-(p.progress.completed?0:1)));
@@ -994,41 +990,53 @@ const buildBoard=(()=>{
     el.querySelector(".bb-progress-track i").style.width=Math.round(done/p.progress.count*100)+"%";
    }else if(p.label)el.querySelector(".bb-progress").textContent=String(p.label).slice(0,140);
   }
-  if(phase==="game_saved"){mark("saved","done");if(p.title){el.querySelector(".bb-title").textContent=p.title;titleCurrentProject(p.title);}gameLibraryItems=[];loadGameLibrary();}
+  if(phase==="game_saved"){
+   mark(state,"saved","done");
+   if(p.title){el.querySelector(".bb-title").textContent=p.title;if(state.ownerProjectId===projectId)titleCurrentProject(p.title);}
+   gameLibraryItems=[];loadGameLibrary();
+  }
  };
- // Browser Run emits a bounded set of signed-artifact snapshots as scenarios finish; keep them attached to this assistant turn.
  const frame=(assistant,payload,{live=true}={})=>{
-  if(turn!==assistant||!el||!payload||payload.mediaType!=="image/jpeg"||typeof payload.data!=="string"||
+  const state=getState(assistant,false);if(!state||!payload||payload.mediaType!=="image/jpeg"||typeof payload.data!=="string"||
      payload.data.length>1_600_000||!/^[A-Za-z0-9+/]+={0,2}$/.test(payload.data)||!/^[a-f0-9]{64}$/.test(payload.sha256||"")||
      !/^[a-z0-9-]{1,32}$/.test(payload.label||""))return;
-  const host=el.querySelector(".bb-frames"),key=String(payload.scenario||"final")+":"+payload.label;
-  const prior=playtestFrames.get(key);if(prior)prior.remove();
+  const host=state.el.querySelector(".bb-frames"),key=String(payload.scenario||"final")+":"+payload.label;
+  const prior=state.playtestFrames.get(key);if(prior)prior.remove();
   const figure=document.createElement("figure");figure.className="bb-playtest-frame";figure.dataset.live=live?"true":"false";
   const scenario=String(payload.scenario||"");
   const image=document.createElement("img");image.alt="NyaNinja speltest · "+(scenario?scenario+" · ":"")+payload.label;image.src="data:image/jpeg;base64,"+payload.data;
   image.addEventListener("click",()=>openLedgerFrame(image.src,image.alt));
   const caption=document.createElement("figcaption");caption.textContent=(scenario?scenario.replace(/[-_]+/g," ")+" · ":"")+String(payload.label).replace(/[-_]+/g," ");
-  figure.append(image,caption);host.append(figure);playtestFrames.set(key,figure);
-  while(playtestFrames.size>6){const [oldKey,oldNode]=playtestFrames.entries().next().value;oldNode.remove();playtestFrames.delete(oldKey);}
+  figure.append(image,caption);host.append(figure);state.playtestFrames.set(key,figure);
+  while(state.playtestFrames.size>6){const [oldKey,oldNode]=state.playtestFrames.entries().next().value;oldNode.remove();state.playtestFrames.delete(oldKey);}
  };
  const ledger=(assistant,payload)=>{
-  if(turn!==assistant||!el)return;
-  const led=payload?.ledger;if(!led)return;
+  const state=getState(assistant,false);if(!state)return;
+  const el=state.el,led=payload?.ledger;if(!led)return;
   el.querySelector(".bb-test").hidden=false;
   const sum=led.summary||{};
   el.querySelector(".bb-verdict").textContent=(led.verdict==="proven"?"Allt bevisat":led.verdict==="partial"?"Delvis bevisat":led.verdict==="unplayable"?"Inte spelbart än":"Ej testat")+(Number.isSafeInteger(sum.total)?" · "+(sum.proven??0)+" av "+sum.total:"");
   el.querySelector(".bb-verdict").dataset.verdict=String(led.verdict||"");
-  mark("test",led.verdict==="proven"?"done":"warn");
+  mark(state,"test",led.verdict==="proven"?"done":"warn");
   el.querySelector(".bb-progress").textContent="Speltestprotokollet är klart";
   el.querySelector(".bb-progress-track i").style.width="100%";
-  el.querySelector(".bb-frames").replaceChildren();playtestFrames=new Map();
+  el.querySelector(".bb-frames").replaceChildren();state.playtestFrames=new Map();
   const frames=(Array.isArray(payload.frames)?payload.frames:[]).filter(f=>f&&f.mediaType==="image/jpeg"&&typeof f.data==="string"&&/^[A-Za-z0-9+/]+=*$/.test(f.data)&&/^[a-f0-9]{64}$/.test(f.sha256||"")).slice(0,6);
   for(const f of frames)frame(assistant,{...f,scenario:"final"},{live:false});
   el.querySelector(".bb-rerun").hidden=false;
  };
- const finish=assistant=>{if(turn!==assistant||!el)return;for(const key of Object.keys(stages))if(stages[key]==="active")stages[key]=key==="code"&&files.size?"done":"paused";renderStages();el.classList.add("finished");el.querySelector(".bb-kicker").textContent="Senaste bygget";};
- /** A build belongs to its conversation: switching chats takes it off Studio. */
- const clear=()=>{el?.remove();el=null;turn=null;$("#gameRoom").classList.remove("building");$("#studioEmpty").hidden=studioHasContent();};
+ const finish=assistant=>{
+  const state=getState(assistant,false);if(!state)return;
+  for(const key of Object.keys(state.stages))if(state.stages[key]==="active")state.stages[key]=key==="code"&&state.files.size?"done":"paused";
+  renderStages(state);state.el.classList.add("finished");state.el.querySelector(".bb-kicker").textContent="Senaste bygget";
+ };
+ const clear=assistant=>{
+  if(assistant){const state=boards.get(assistant);if(state){state.el?.remove();boards.delete(assistant);}return;}
+  for(const state of boards.values())state.el?.remove();
+  boards.clear();
+  const gameRoom=$("#gameRoom");if(gameRoom)gameRoom.classList.remove("building");
+  const empty=$("#studioEmpty");if(empty)empty.hidden=studioHasContent();
+ };
  return {status,ledger,frame,finish,clear};
 })();
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
