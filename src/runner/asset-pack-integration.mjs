@@ -16,7 +16,7 @@ export const assetPackUrl = (projectId, packId, file) => '/v1/projects/' + encod
 export function createAssetPackTool({ env, projectId, projectCoordinator, emit = () => {} }) {
   return {
     name: 'asset_pack_publish',
-    description: 'Deliver generated art as a finished asset pack in the chat. Takes project assets (by assetId, or all game assets when omitted), finishes each the same way — background removed when it sits on a plain backdrop, trimmed, centred in a square with an even margin, resized (256/512/1024) — keeps full scenes whole, adds a contact sheet, manifest (roles, sizes, SHA-256), README, the untouched sources and a ZIP, and shows the pack to the owner as a gallery with downloads. Generate symbols isolated on a plain flat background so the cut-out is clean. Include the returned downloadUrl in your answer.',
+    description: 'Deliver generated art as a finished asset pack in the chat. Takes project assets (by assetId, or all game assets when omitted), finishes each the same way — background removed when it sits on a plain backdrop, trimmed, centred in a square with an even margin, resized (256/512/1024) — keeps full scenes whole, adds a contact sheet, manifest (roles, sizes, SHA-256), README, the untouched sources and a ZIP, and shows the pack to the owner as a gallery with downloads. Use isolated plain backgrounds only for asset roles that need a clean cut-out; preserve full scenes, backgrounds and environment plates as whole compositions. Include the returned downloadUrl in your answer.',
     risk: 'write', version: '1.0.0',
     capabilities: ['workspace.write'], effects: ['workspace.write'],
     inputSchema: {
