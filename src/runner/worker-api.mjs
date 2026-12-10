@@ -3232,7 +3232,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let playtestFrames = [];
         let renderedAnimationAssets = [];
         const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
-        const playtestRequested = /\b(?:testa(?:\s+själv|\s+spelet|\s+spelet\s+själv)?|speltest|spela\s+själv|spela\s+igenom|playtest|play\s+through|test\s+the\s+game)\\b/i.test(ownerGoal);
+        const playtestRequested = /\b(?:testa(?:\s+själv|\s+spelet|\s+spelet\s+själv)?|speltest|spela\s+själv|spela\s+igenom|playtest|play\s+through|test\s+the\s+game)\b/i.test(ownerGoal);
         if ((gameClaims.length || gameRequirementContract?.objectives?.length || playtestRequested) && artifactPreview && browserEvidence.status !== 'failed') {
           try {
             const playtest = await runArtifactPlaytest({
