@@ -110,7 +110,6 @@ function setWorkspaceOpen(open) {
 }
 
 function previewSrc(url) {
-  // Route through the wrapper so the CSS hot-reload client can be auto-injected when same-origin
   const wrapper = new URL("./preview-frame.html", location.href);
   wrapper.searchParams.set("src", url);
   return wrapper.toString();
@@ -190,6 +189,24 @@ function shouldLiveReload(evt) {
          evt.file || evt.diff || evt.path || evt.artifactDigest;
 }
 
+/** Pull a playable URL from any shape the backend may emit (signed capability, artifact, preview). */
+function extractPlayableUrl(evt) {
+  if (!evt || typeof evt !== "object") return null;
+  const direct = evt.artifactUrl || evt.previewUrl || evt.url || evt.signedUrl || evt.capabilityUrl;
+  if (typeof direct === "string" && direct.startsWith("http")) return direct;
+  const nested = evt.artifact?.url || evt.artifact?.previewUrl || evt.preview?.url || evt.evidence?.previewUrl || evt.evidence?.artifactUrl;
+  if (typeof nested === "string" && nested.startsWith("http")) return nested;
+  // Look one level deeper for common keys
+  for (const key of ["artifact", "preview", "evidence", "result", "output"]) {
+    const obj = evt[key];
+    if (obj && typeof obj === "object") {
+      const u = obj.artifactUrl || obj.previewUrl || obj.url || obj.signedUrl;
+      if (typeof u === "string" && u.startsWith("http")) return u;
+    }
+  }
+  return null;
+}
+
 workspaceToggle?.addEventListener("click", () => setWorkspaceOpen(workspacePanel.hidden));
 workspaceClose?.addEventListener("click", () => setWorkspaceOpen(false));
 
@@ -217,8 +234,9 @@ async function sendMessage(text) {
       updateGameLoop(currentStreaming, evt);
       attachProjectIntel(currentStreaming, evt);
 
-      if (evt.artifactUrl || evt.previewUrl || evt.url) {
-        showGamePreview(evt.artifactUrl || evt.previewUrl || evt.url);
+      const playable = extractPlayableUrl(evt);
+      if (playable) {
+        showGamePreview(playable);
       } else if (currentPreviewUrl && isCssChange(evt)) {
         scheduleCssHotReload();
       } else if (currentPreviewUrl && shouldLiveReload(evt)) {
