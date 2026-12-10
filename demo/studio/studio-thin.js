@@ -109,13 +109,19 @@ function setWorkspaceOpen(open) {
   if (open && currentPreviewUrl) setWorkspaceStatus("Live", "live");
 }
 
+function previewSrc(url) {
+  // Route through the wrapper so the CSS hot-reload client can be auto-injected when same-origin
+  const wrapper = new URL("./preview-frame.html", location.href);
+  wrapper.searchParams.set("src", url);
+  return wrapper.toString();
+}
+
 function showGamePreview(url) {
   if (!workspacePreview || !url) return;
   if (workspaceEmpty) workspaceEmpty.hidden = true;
   workspacePreview.hidden = false;
-  const bust = url.includes("?") ? `&_=${Date.now()}` : `?_=${Date.now()}`;
   currentPreviewUrl = url;
-  workspacePreview.src = url + bust;
+  workspacePreview.src = previewSrc(url);
   setWorkspaceOpen(true);
   setWorkspaceStatus("Laddar spelet…", "loading");
 }
@@ -123,8 +129,7 @@ function showGamePreview(url) {
 function reloadPreview() {
   if (!currentPreviewUrl || !workspacePreview || workspacePreview.hidden) return;
   setWorkspaceStatus("Laddar om…", "reloading");
-  const bust = currentPreviewUrl.includes("?") ? `&_=${Date.now()}` : `?_=${Date.now()}`;
-  workspacePreview.src = currentPreviewUrl + bust;
+  workspacePreview.src = previewSrc(currentPreviewUrl);
 }
 
 function hotReloadCSS() {
