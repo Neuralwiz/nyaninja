@@ -340,3 +340,16 @@ export function isGamePlaytestRequest(text, { gameProjectInspected = false } = {
   const contextualSelfPlaytest = gameProjectInspected && /\btesta\s+själv\b/i.test(goal);
   return explicitGamePlaytest || contextualSelfPlaytest;
 }
+
+
+/** Conservative project classification for short-form self-play requests. */
+export function isGameProjectInspection(game) {
+  const engines = Array.isArray(game?.project?.engines) ? game.project.engines : [];
+  const engineIds = engines.map(engine => engine?.id).filter(id => typeof id === 'string');
+  const signalCount = Array.isArray(game?.gameplaySignals)
+    ? game.gameplaySignals.filter(signal => signal?.status === 'source_signal_found').length : 0;
+  const knownEngine = engineIds.some(id => id !== 'unknown' && id !== 'custom-canvas');
+  const customCanvasGame = engineIds.includes('custom-canvas') && signalCount >= 2;
+  const canvasGame = Array.isArray(game?.entrypoints) && game.entrypoints.some(entry => /canvas/i.test(entry)) && signalCount >= 2;
+  return knownEngine || signalCount >= 3 || customCanvasGame || canvasGame;
+}
