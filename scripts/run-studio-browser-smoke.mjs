@@ -135,6 +135,7 @@ try {
       };
       return {
         width: innerWidth,
+        height: innerHeight,
         documentWidth: document.documentElement.scrollWidth,
         bodyWidth: document.body.scrollWidth,
         header: rect("#studioHeader"),
@@ -154,6 +155,9 @@ try {
     assert.equal(metrics.sceneDisplay, "none", viewport.name + ": separate Studio panel is visible");
     assert.equal(metrics.studioToggleDisplay, "none", viewport.name + ": separate Studio toggle is visible");
     assert.equal(metrics.studioOpen, false, viewport.name + ": Studio panel state should stay closed");
+    assert.ok(metrics.header && metrics.header.y <= 1, viewport.name + ": fixed header is vertically offset");
+    assert.ok(metrics.operator && metrics.operator.bottom <= viewport.height + 1, viewport.name + ": chat extends below the viewport");
+    assert.ok(metrics.composer && metrics.composer.bottom <= viewport.height + 1, viewport.name + ": composer is clipped by the viewport");
     assert.ok(metrics.documentWidth <= viewport.width, viewport.name + ": document horizontal overflow");
     assert.ok(metrics.bodyWidth <= viewport.width, viewport.name + ": body horizontal overflow");
     assert.ok(metrics.operator && metrics.operator.width <= viewport.width, viewport.name + ": chat exceeds viewport");
