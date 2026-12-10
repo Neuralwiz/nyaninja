@@ -173,6 +173,12 @@ try {
     await playAction.click();
     await page.waitForFunction(() => document.querySelector('#projectPreviewFrame')?.src.includes('/artifacts/'));
     check(label + ': the chat play action reopens the same built artifact', await page.locator('#projectPreviewFrame').getAttribute('src').then(src => src.includes('/artifacts/' + 'd'.repeat(64) + '/')));
+    if (label === 'phone') {
+      const playingUrl = await page.locator('#projectPreviewFrame').getAttribute('src');
+      await page.locator('#studioToggle').click();
+      check('phone: chat can be reopened without losing the running game artifact', !(await page.locator('#studio').evaluate(node => node.classList.contains('studio-open'))) &&
+        (await page.locator('#projectPreviewFrame').getAttribute('src')) === playingUrl);
+    }
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });
     if (label === 'desktop') {
       const head = await page.evaluate(() => { const close = document.querySelector('#studioClose'); const r = close.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); const board = document.querySelector('.build-board').getBoundingClientRect(); const panel = document.querySelector('#gameRoom').getBoundingClientRect();
