@@ -7,6 +7,9 @@ test('chat guidance prioritizes natural conversation and evidence-based action',
   assert.match(guidance, /normal conversation/);
   assert.match(guidance, /Do not start an agent workflow/);
   assert.match(guidance, /Never invent sources, actions, files, test results or deployment state/);
+  assert.match(guidance, /do not narrate internal progress in assistant message text/);
+  assert.match(guidance, /no numbered work checklists/);
+  assert.match(guidance, /Keep intermediate model turns silent/);
   assert.match(guidance, /complete self-contained HTML preview in a fenced html code block/);
   assert.match(guidance, /responsive, polished and accessible/);
   assert.match(guidance, /small inline vanilla JavaScript only when it creates a real local interaction/);
