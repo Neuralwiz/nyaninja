@@ -98,7 +98,13 @@ test('asset_pack_publish reads verified project art, stores the pack and announc
 
 test('generic asset-pack errors do not recommend slot-only planning', async () => {
   const { createAssetPackTool } = await import('../src/runner/asset-pack-integration.mjs');
-  const tool = createAssetPackTool({});
-  const result = await tool.execute({ assets: [] }).catch(error => ({ error: error.message }));
-  assert.ok(!JSON.stringify(result).match(/slot_asset_plan/i));
+  const tool = createAssetPackTool({
+    env: { GAME_ASSETS: { get: async () => null, put: async () => null } },
+    projectId: 'project-test',
+    projectCoordinator: { listProjectAssets: async () => [] }
+  });
+  const result = await tool.execute({ title: 'Empty pack' });
+  assert.equal(result.error, 'ASSET_PACK_EMPTY');
+  assert.match(result.hint, /game_asset_generate_set/);
+  assert.doesNotMatch(result.hint, /slot_asset_plan/i);
 });
