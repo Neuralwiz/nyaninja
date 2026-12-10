@@ -6,6 +6,34 @@ const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 /**
+ * Canonical fail-closed policy for the final Mission execution boundary.
+ * Approval is the sole lifecycle exception and is still validated by CommanderBridge.
+ */
+export function evaluateMissionExecutionGate(control) {
+  if (!isRecord(control)) {
+    return { allowed: false, reason: 'MISSION_REQUIREMENT_CONTROL_NOT_READY', recommendation: null };
+  }
+  if (control.status === 'waiting_for_approval') {
+    return { allowed: true, approvalRecovery: true, reason: 'OWNER_APPROVAL_REQUIRED' };
+  }
+  if (control.status !== 'evaluated') {
+    return {
+      allowed: false,
+      reason: control.reason ?? 'MISSION_REQUIREMENT_CONTROL_NOT_READY',
+      recommendation: control.recommendation ?? null
+    };
+  }
+  if (control.recommendation !== 'execute_committed_mission') {
+    return {
+      allowed: false,
+      reason: control.reason ?? 'MISSION_REQUIREMENT_WORK_NOT_DISPATCHABLE',
+      recommendation: control.recommendation ?? null
+    };
+  }
+  return { allowed: true, approvalRecovery: false, reason: null };
+}
+
+/**
  * Read the authoritative requirement/plan/task/proof state for one Mission.
  * This is a projection over existing Durable Object state and RunJournals;
  * it creates no second task registry, journal or progress store.
