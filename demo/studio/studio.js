@@ -1974,6 +1974,12 @@ function chatRow(mission,ownerProjectId=projectId){
    const headers={"x-nyaninja-project-key":projectKeyFor(ownerProjectId)||""};
    try{
     const checked=await fetch(base+"/status",{headers,credentials:"same-origin",cache:"no-store"});
+    if(checked.status===404){
+     mission.lastAgentRun={...mission.lastAgentRun,status:"not_found"};
+     renderMissionLibrary({force:true});
+     toast("Ingen aktiv serverkörning hittades. Historiken finns kvar.");
+     return;
+    }
     if(!checked.ok)throw new Error("LIVE_RUN_STATUS_FAILED");
     const status=await checked.json();
     if(status?.live!==true||status?.status!=="running"){
