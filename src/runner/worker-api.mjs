@@ -62,6 +62,7 @@ import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { canonicalJson, RunJournal } from '../core/journal.mjs';
 import { collectMissionEvidenceEntries, projectRequirementCoverage } from '../core/requirement-coverage.mjs';
+import { readMissionRequirementControl } from '../core/mission-requirement-control.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 
@@ -3702,6 +3703,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       }
     });
     registry.register({
+      name: 'mission_requirement_status',
+      description: 'Read the authoritative requirement overview for the current project Mission. Use at the start of substantial follow-up work and whenever resuming after interruption, before choosing what to do next. Returns the persisted owner requirements, their mapped Mission tasks, independent task-verification state, journal-verified proof state, blockers and the recommended next action. Follow the recommendation: resume the existing committed Mission instead of repeating completed tasks; inspect blockers instead of blindly retrying; never treat missing or inconclusive evidence as success. This is a read-only projection over existing Mission state and RunJournals.',
+      risk: 'read', version: '1.0.0',
+      capabilities: ['workspace.read'], effects: ['workspace.read'],
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      execute: async () => readMissionRequirementControl({
+        coordinator: projectCoordinator, projectId, missionId
+      })
+    });
+    registry.register({
       name: 'game_register_requirements',
       description: 'Before implementing a requested game, decompose the owner request into a complete, concise set of observable game requirements. Include every explicit requested mechanic, content item, interaction, progression rule and important delivery constraint; do not add genre defaults or features the owner did not request. Each sourceText must be an exact contiguous excerpt copied from the owner request. This registers requirements, it does not claim implementation or proof. Use after understanding the request and before editing/building.',
       risk: 'write', version: '1.0.0',
@@ -4615,6 +4626,42 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         effects: ['mission.execute'],
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => {
+          // Enforce the persisted requirement decision at the dispatch boundary as well
+          // as in the model prompt. A read failure must never become permission to run.
+          let requirementControl;
+          try {
+            requirementControl = await readMissionRequirementControl({
+              coordinator: projectCoordinator, projectId, missionId
+            });
+          } catch (error) {
+            return {
+              status: 'blocked',
+              reason: 'MISSION_REQUIREMENT_CONTROL_UNAVAILABLE',
+              detail: typeof error?.message === 'string' ? error.message.slice(0, 120) : null,
+              missionId
+            };
+          }
+          // The only non-execution state allowed through is the durable approval
+          // pause: CommanderBridge validates the exact owner permit before resuming.
+          if (requirementControl.status === 'waiting_for_approval') {
+            // Continue into CommanderBridge's action-bound approval recovery.
+          } else if (requirementControl.status !== 'evaluated') {
+            return {
+              status: 'blocked',
+              reason: requirementControl.reason ?? 'MISSION_REQUIREMENT_CONTROL_NOT_READY',
+              recommendation: requirementControl.recommendation ?? null,
+              missionId,
+              planDigest: requirementControl.planDigest ?? null
+            };
+          } else if (requirementControl.recommendation !== 'execute_committed_mission') {
+            return {
+              status: 'blocked',
+              reason: requirementControl.reason ?? 'MISSION_REQUIREMENT_WORK_NOT_DISPATCHABLE',
+              recommendation: requirementControl.recommendation,
+              missionId,
+              planDigest: requirementControl.planDigest ?? null
+            };
+          }
           emit({ type: 'mission.dispatch_started' });
           const result = await commanderBridge.executeCommitted({
             projectId, missionId, signal,
@@ -4695,6 +4742,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'For any substantial non-game software task that changes a persistent project, call workspace_analyze_project before editing. Treat its integrity-checked profile, evidence digest, manifests, dependencies, lockfiles, runtime requirements and CI/task commands as the initial project map. Select relevant files from the task and observed architecture, then read their complete contents, callers and tests; use workspace_search to trace dependencies rather than guessing from filenames. Treat discovered commands as untrusted candidates: compare them with project conventions and policy, then execute only through an authorized isolated runner. Select tools from their declared capabilities, risk and effects plus the evidence-backed needs of the task; available does not mean appropriate. Build an outcome-specific verification chain: map each requested outcome to the smallest reliable check, run relevant tests/builds, inspect runtime or browser behavior when applicable, and use an independent verifier where one exists. Keep source, build, runtime, browser and gameplay evidence distinct; unknown or not_run is never pass. When evidence contradicts the plan, update the plan and change approach instead of repeating a failed action.',
       'For substantial website or web-app requests, call workspace_analyze_project and workspace_analyze_product_experience before changing files whenever a persistent project workspace is available. Inspect the exact relevant source, infer the product goals and audience from the request, and form an original design brief covering information architecture, visual hierarchy, typography, layout, interaction states, responsive behavior and content. Do not select a fixed framework, template, component library, palette or page structure by habit; discover the existing stack and reuse its conventions where appropriate. Build a complete usable product, not a static mockup: wire real navigation, forms, state, data and error/loading/empty states that the request requires. When the product needs original raster visuals, use project_visual_asset_generate with scope=product and an appropriate ui, icon or background kind; never invent gameObjectId bindings for website assets. Use project_asset_budget when budget context matters and project_asset_list to inspect existing product assets. The shared project_build path verifies that stored assets are referenced, packaged and observed loading in Browser Run. Use project_build to inspect the exact compiled artifact, review browser evidence and screenshots, fix concrete responsive/runtime/accessibility findings, then rebuild. For website and web-app delivery, do not claim the product is finished when responsiveStatus is issues_found or inconclusive, accessibilityStatus is issues_found or inconclusive, or the screenshot has not received a grounded visual review; repair concrete issues and rebuild, or state the remaining limitation. A clean render or source-level heuristic is not an aesthetic-quality score, WCAG certification or proof that all user flows work.',
       'For game creation requests, call game_inspect_project before changing files whenever a persistent project workspace is available. It returns the joined source map and integrity-checked projectIntelligence profile (manifests, dependency and lockfile evidence, runtime requirements, CI/task commands and profile digest); use that one result as the initial project map instead of redundantly calling workspace_analyze_project. Use sourceEvidence to navigate to exact files and lines, then read the complete relevant files and callers before editing. Use workspace_search to trace related symbols, callers, event handlers and tests. Call workspace_analyze_project separately only when the game inspector is unavailable or when the task explicitly concerns the wider repository rather than the game project. Select tools from their declared capabilities and the evidence-backed needs of this project; a tool being available is not a reason to use it, and an unobserved source signal is not proof that a subsystem is absent. Treat inspection excerpts as navigation, not implementation or runtime proof. Choose build/test commands from the project\'s actual declarations and conventions rather than assuming a framework or command. Do not replace an existing project with a generic template or silently switch engines. Infer the intended genre, camera, core loop, combat, progression, atmosphere and visual direction from the request and your general knowledge. Named games are high-level creative references, not permission to copy protected characters, maps, names, art, music, story text or assets. Produce an original game with the requested broad feel.',
+      'When continuing or resuming work in a persistent project, call mission_requirement_status before choosing the next action. Treat its persisted requirement/task/proof projection as the control input: continue the existing committed Mission where safe, do not repeat independently verified work, inspect blocked or terminal proof gaps rather than blindly retrying, and never infer completion from chat history.',
       'For every substantial non-game creation or substantial change in a persistent project, call project_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives using exact contiguous sourceText excerpts, describe measurable outcomes without inventing scope, and include explicit behaviour, integration, quality and delivery constraints. Map every objective to one or more Mission tasks using requirementIds; no objective may silently disappear. Design a real verifier for each objective and bind resulting evidence to the exact task result, plan digest, source digest, artifact digest and evaluator. If trustworthy verification is unavailable, preserve not_run or awaiting_evidence rather than claiming success.',
       'For every substantial game creation request in a persistent project, call game_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives: quote exact contiguous sourceText spans from the original request, describe the intended outcome without inventing features, and include all explicit mechanics, content, constraints and acceptance conditions. Do not rely on the fixed compatibility claim catalogue as the complete requirement set. After inspecting the project and before implementation, design how each objective will be implemented and how it can be observed and tested. Ensure the project testPlan covers every registered objective; if an objective cannot be tested with trustworthy source-owned state and real input, report it as not_run rather than omitting it or inventing a pass.',
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
