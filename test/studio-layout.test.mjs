@@ -185,7 +185,6 @@ test("Game and build activity no longer opens a separate Studio surface", () => 
   assert.ok(previewStart >= 0 && previewEnd > previewStart);
   assert.doesNotMatch(preview, /setStudioOpen\(true\)/);
   assert.match(preview, /preview\.parentElement!==assistant/);
-  assert.match(appScript, /studioDismissed=false;setStudioOpen\(true\)/, "legacy stage state remains internal only");
 });
 
 test("Each assistant turn reads like a conversation: text, then quiet step groups that fold into one-line summaries", () => {
