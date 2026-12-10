@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { Script } from 'node:vm';
 
 const html = await readFile(new URL('../demo/studio/index.html', import.meta.url), 'utf8');
+const css = await readFile(new URL('../demo/studio/studio.css', import.meta.url), 'utf8');
 const source = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
 const credits = await readFile(new URL('../demo/studio/credits.js', import.meta.url), 'utf8');
 const studio = html + '\n' + source;
@@ -223,4 +224,23 @@ test('streamed assistant text follows the real response stream without a second 
   assert.match(draft, /body\._shown=raw\.length/);
   assert.doesNotMatch(draft, /Math\.ceil\(backlog/);
   assert.match(draft, /body\._shown=raw\.length/);
+});
+
+
+test('Studio renders owner-visible requirement proof without promoting unverified tasks', () => {
+  assert.match(source, /function refreshMissionProof\(assistant,missionId\)/);
+  assert.match(source, /\/progress/);
+  assert.match(source, /x-nyaninja-project-key/);
+  assert.match(source, /credentials:"same-origin"/);
+  assert.match(source, /MISSION_PROOF_LABELS/);
+  assert.match(source, /Endast bevis som matchar rätt plan, uppgift, artefakt och verifierare räknas/);
+  assert.match(source, /name\.textContent=String\(item\.outcome/);
+  assert.doesNotMatch(source, /mission-proof[^\n]*innerHTML/);
+  assert.match(source, /refreshMissionProof\(assistant,activeMissionId\)/);
+});
+
+test('Studio proof receipt stays visually quiet and responsive', () => {
+  assert.match(css, /\.mission-proof-card/);
+  assert.match(css, /\.mission-proof-list/);
+  assert.match(css, /@media \(max-width: 700px\) \{\s*\.mission-proof-card/);
 });

@@ -23,6 +23,14 @@ A requirement is verified only when every mapped task is completed, its independ
 
 The journal chain is verified before any evidence is counted. An evidence entry with a failed, unknown or not-run status never satisfies a requirement. A task completion receipt alone is not proof of the requirement.
 
+## Operational artifact trace versus requirement proof
+
+The chat-run Mission activity stream also records a compact, hash-bound build provenance item when a completed build can be bound to an exact workspace revision, compiled plan digest and content-addressed artifact digest. It carries the build-integrity, preview, Browser Run and asset-audit outcomes into the same Mission run history. This is operational traceability: it helps explain which artifact a chat build inspected, but it is not itself requirement proof and does not change a requirement's coverage status.
+
+If any required provenance binding is absent, or the bounded activity batch cannot retain every build record, the Mission journal records an explicit inconclusive activity with a reason and count. Missing provenance is never silently upgraded to a successful artifact record. A persistence failure remains a Mission audit-persistence failure.
+
+Requirement proof continues to use the RunJournal/Evidence Ledger rule above: every mapped task must be completed and independently verified, and its passed evidence must bind the owner source digest, exact plan, task result, artifact and evaluator. A build activity, Browser Run screenshot, task completion event or chat response cannot substitute for that journal-verified proof path. Evidence authenticity remains separately reported as unsigned, unverified or cryptographically verified according to the configured key.
+
 ## Projection statuses
 
 - not_planned: no Mission task is mapped to the requirement.
@@ -42,6 +50,18 @@ The authenticated GET /v1/projects/:projectId/missions/:missionId/tasks response
 
 The independent proof projector still consumes the existing RunJournal/Evidence Ledger. It does not own storage. This keeps Mission state and event history authoritative while making proof evaluation an explicit, separate read operation.
 
+## Operator decision input
+
+The read-only `mission_requirement_status` capability exposes the same persisted requirement contract, immutable Mission plan, durable task states and RunJournal evidence projection to the Operator at the start of substantial follow-up work and on resume. It returns each objective's mapped tasks, independent verification state, proof receipts and explicit blockers, together with a bounded recommendation for the next action.
+
+The projection also includes the canonical Mission dependency-readiness result and a bounded `nextTaskIds` dispatch suggestion. It uses `deriveTaskReadiness` and `selectReadyTasks`, respects the plan's parallelism limit, excludes already-running tasks, and returns no dispatch candidates while a Mission is paused, waiting, verifying or terminal. The Operator must still pass every task through the existing lease, capability and verifier gates.
+
+The recommendation distinguishes work that should be executed through the existing committed Mission, owner approval/input pauses, blocked tasks that need inspection, interrupted verification that needs reconciliation, terminal Missions with a proof gap, and Missions whose requirements are already verified. A terminal Mission with missing proof is not blindly dispatched again. The capability reads the existing stores; it does not create another plan, task queue, journal or progress registry. The `mission_execute_committed` dispatch boundary independently re-reads this projection immediately before execution. Only an evaluated Mission whose recommendation is `execute_committed_mission` may proceed. Missing/unavailable requirement state, unregistered requirements, unmapped plans, blocked work, reconciliation states, proof gaps and already-verified requirements fail closed. The only lifecycle exception is `waiting_for_approval`, which is passed to Commander solely so its existing durable action-bound permit recovery can validate the exact owner approval. This closes the gap between a model-facing recommendation and the actual tool invocation.
+
+An accepted or planned Mission with no started agent run reports journal integrity as `not_started`, not `verified`. A missing journal is not a successful integrity check and cannot be presented as proof.
+
+This projection is a decision input, not a substitute for policy. The committed plan, authorization gates, task leases, independent verifier and journal proof checks remain authoritative. If the projection cannot read complete event history or verify the journal chain, the Operator receives an explicit unavailable/error outcome and must not infer that requirements are complete.
+
 ## Current implementation boundary
 
-The project_register_requirements capability registers owner-grounded requirements for games, websites, web apps, APIs, libraries and other code projects. The game workflow remains compatible through its existing game_register_requirements adapter. Both contract forms are retained by the same Mission reducer; the plan compiler and task-status API expose their task mappings. The Commander now persists exact-artifact evidence after independent verification, and the task-status API evaluates that evidence across the mission's run journals. The remaining proof gap is a live multi-step non-game project run from a real owner chat request through registration, complete mapping, execution, repair and verified API projection. Studio rendering of the proof projection is also still outstanding.
+The project_register_requirements capability registers owner-grounded requirements for games, websites, web apps, APIs, libraries and other code projects. The game workflow remains compatible through its existing game_register_requirements adapter. Both contract forms are retained by the same Mission reducer; the plan compiler and task-status API expose their task mappings. The Commander now persists exact-artifact evidence after independent verification, and the task-status API evaluates that evidence across the mission's run journals. The remaining proof gap is a live multi-step non-game project run from a real owner chat request through registration, complete mapping, execution, repair and verified API projection. Studio now renders the owner-visible requirement proof receipt from the authenticated Mission progress projection; this UI is a read-only summary and never upgrades unverified work.

@@ -5,7 +5,7 @@ import { validateGameRequirementContract } from '../src/core/game-requirement-co
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { RunJournal } from '../src/core/journal.mjs';
 import { createEvidenceLedger } from '../src/core/evidence-ledger.mjs';
-import { projectRequirementCoverage } from '../src/core/requirement-coverage.mjs';
+import { collectMissionEvidenceEntries, projectRequirementCoverage } from '../src/core/requirement-coverage.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const profiles = [{ id: 'builder', version: '1', permissions: ['project.read'], maxRisk: 'read' }];
@@ -125,4 +125,46 @@ test('projects proof coverage for the generic project requirement contract schem
   });
   assert.equal(result.contractDigest, genericContract.digest);
   assert.equal(result.requirements.find(row => row.id === 'working-door').status, 'partial');
+});
+
+
+test('deduplicates identical evidence receipt copies across journal views', async () => {
+  const first = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
+  const second = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
+  const input = {
+    evidenceId: 'ev_shared-retry', runId: 'run-1', projectId: 'project-1', missionId: 'mission-1',
+    kind: 'test', status: 'passed', subjectType: 'requirement', subjectId: 'working-door',
+    sourceDigest: contract.sourceDigest, artifactDigest: sha('artifact'), evaluatorDigest: sha('evaluator'),
+    createdAt: '2026-12-09T12:00:00.000Z'
+  };
+  await createEvidenceLedger({ journal: first }).append(input);
+  await createEvidenceLedger({ journal: second }).append(input);
+  const entries = collectMissionEvidenceEntries([first, second]);
+  assert.equal(entries.length, 1);
+});
+
+test('fails closed when the same evidence ID names conflicting proof across runs', async () => {
+  const first = new RunJournal({ runId: 'run-1', projectId: 'project-1', missionId: 'mission-1' });
+  const second = new RunJournal({ runId: 'run-2', projectId: 'project-1', missionId: 'mission-1' });
+  const base = {
+    evidenceId: 'ev_conflicting', projectId: 'project-1', missionId: 'mission-1',
+    kind: 'test', status: 'passed', subjectType: 'requirement', subjectId: 'working-door',
+    sourceDigest: contract.sourceDigest, artifactDigest: sha('artifact-a'), evaluatorDigest: sha('evaluator')
+  };
+  await createEvidenceLedger({ journal: first }).append({ ...base, runId: 'run-1' });
+  await createEvidenceLedger({ journal: second }).append({
+    ...base, runId: 'run-2', artifactDigest: sha('artifact-b')
+  });
+  assert.throws(() => collectMissionEvidenceEntries([first, second]),
+    /REQUIREMENT_EVIDENCE_ID_COLLISION/);
+});
+
+
+test('fails closed when a Mission evidence receipt has no stable evidence ID', () => {
+  const malformed = {
+    kind: 'evidence', runId: 'run-1', projectId: 'project-1', missionId: 'mission-1',
+    id: 'receipt-1', input: { evidence: { schema: 'nyaninja/evidence/v1' } }
+  };
+  assert.throws(() => collectMissionEvidenceEntries([{ entries: [malformed] }]),
+    /REQUIREMENT_EVIDENCE_ID_INVALID/);
 });

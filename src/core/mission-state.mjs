@@ -12,7 +12,7 @@ const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'step', 'attempt', 'maxRetries', 'nextAttempt', 'fileCount', 'revision', 'exitCode',
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
-  'outputTruncated', 'artifactDigest', 'browserStatus', 'path',
+  'outputTruncated', 'artifactDigest', 'browserStatus', 'planDigest', 'artifactEvidenceDigest', 'artifactStatus', 'path',
   'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'requirementContract', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId'
 ]);
 
@@ -484,7 +484,7 @@ export function reduceMission(current, event) {
           } else if (typeof value === 'string') {
             if (value.length > (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120) ||
                 /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
-            if (key === 'artifactDigest' && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (['artifactDigest', 'planDigest', 'artifactEvidenceDigest'].includes(key) && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'transition' && !['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'selectedCandidateId' && !/^[A-Za-z0-9_.:-]{1,120}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');

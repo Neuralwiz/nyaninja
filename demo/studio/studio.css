@@ -2404,3 +2404,30 @@ a.rail-action { text-decoration: none; }
 .creative-close{min-width:44px;min-height:44px}
 .creative-layer,.creative-add button,.creative-library-item,.creative-play,.creative-remove{min-height:44px}
 .creative-export button{min-height:44px}
+
+
+/* Requirement proof is a quiet receipt beneath the answer, not another dashboard panel. */
+.mission-proof-card {
+  width: min(100%, 720px);
+  margin: 12px 0 4px;
+  padding: 11px 13px;
+  border: 1px solid var(--line-2);
+  border-radius: 12px;
+  background: rgba(255,255,255,.018);
+  color: var(--text-2);
+  font-size: 12px;
+}
+.mission-proof-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.mission-proof-heading strong { color:var(--text-1); font-weight:600; }
+.mission-proof-count { color:var(--text-3); font-variant-numeric:tabular-nums; }
+.mission-proof-list { display:grid; gap:7px; margin:10px 0 0; padding:0; list-style:none; }
+.mission-proof-list li { display:flex; align-items:baseline; justify-content:space-between; gap:12px; min-width:0; }
+.mission-proof-list li > span:first-child { min-width:0; overflow-wrap:anywhere; color:var(--text-2); }
+.mission-proof-list li > span:last-child { flex:none; color:var(--text-3); font-size:11px; }
+.mission-proof-list [data-status="verified"] { color:#8fc6a1 !important; }
+.mission-proof-list [data-status="blocked"] { color:#d99482 !important; }
+.mission-proof-note { margin:9px 0 0; color:var(--text-3); font-size:11px; line-height:1.45; }
+@media (max-width: 700px) {
+  .mission-proof-card { margin-top:10px; padding:10px 11px; }
+  .mission-proof-list li { align-items:flex-start; }
+}
