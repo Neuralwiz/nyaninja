@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { createCommanderMissionBridge, commitCommanderMissionPlan, createRegistryMissionVerifier } from '../src/core/mission-commander-bridge.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
-import { RunJournal } from '../src/core/journal.mjs';
+import { RunJournal, canonicalJson } from '../src/core/journal.mjs';
+import { readMissionRequirementControl } from '../src/core/mission-requirement-control.mjs';
 
 const profiles = [{ id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' }];
 const compiledPlan = compileMissionPlan({
@@ -536,4 +537,209 @@ test('Commander blocks requirement-bearing completion when the durable evidence 
   assert.equal(result.status, 'blocked');
   assert.equal(result.reason, 'MISSION_REQUIREMENT_EVIDENCE_CONTEXT_UNAVAILABLE');
   assert.equal(mission.state, 'executing');
+});
+
+
+test('Commander-to-journal integration verifies an owner requirement only after independent artifact-bound proof', async () => {
+  const intent = 'Build a web app with a searchable project list.';
+  const sourceDigest = createHash('sha256').update(intent).digest('hex');
+  const contractBody = {
+    schema: 'nyaninja/requirement-contract/v1',
+    intent,
+    objectives: [{
+      id: 'search-projects',
+      sourceText: 'searchable project list',
+      outcome: 'A user can filter the project list by a search query.',
+      importance: 0.9
+    }],
+    sourceDigest
+  };
+  const requirementContract = {
+    ...contractBody,
+    digest: createHash('sha256').update(JSON.stringify(contractBody)).digest('hex')
+  };
+  const projectId = 'project-1';
+  const missionId = 'mission-proof-integration';
+  const runId = 'run-proof-integration';
+  const planInput = {
+    schema: 'nyaninja/mission-plan/v1',
+    projectId,
+    missionId,
+    maxParallelism: 1,
+    tasks: [{
+      id: 'build-search',
+      goal: 'Build and verify the searchable project list.',
+      requirementIds: ['search-projects'],
+      capability: { id: 'research', version: '1.0.0' },
+      risk: 'read',
+      permissions: ['web.read'],
+      dependsOn: [],
+      context: { toolArguments: { query: 'searchable project list' } },
+      resultSchema: 'nyaninja/task-result/v1'
+    }]
+  };
+  const tools = new ToolRegistry();
+  tools.register({
+    name: 'read_probe', version: '1.0.0', description: 'Task executor',
+    risk: 'read', capabilities: ['web.read'], effects: ['network.read'],
+    inputSchema: {
+      type: 'object',
+      properties: { query: { type: 'string' } },
+      required: ['query'], additionalProperties: false
+    },
+    execute: async ({ query }) => ({ inspected: query })
+  });
+  tools.register({
+    name: 'verify_probe', version: '2.0.0', description: 'Independent artifact verifier',
+    risk: 'read', capabilities: ['mission.verify'], effects: ['verification.read'],
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'object' }, result: { type: 'object' },
+        resultDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        missionId: { type: 'string' }, projectId: { type: 'string' }, planDigest: { type: 'string' }
+      },
+      required: ['task','result','resultDigest','missionId','projectId','planDigest'],
+      additionalProperties: false
+    },
+    outputSchema: {
+      type: 'object',
+      properties: {
+        status: { type: 'string', enum: ['passed','failed','not_run'] },
+        resultDigest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+        verifier: { type: 'string' }
+      },
+      required: ['status','resultDigest','verifier'],
+      additionalProperties: false
+    },
+    execute: async input => ({
+      status: 'passed', resultDigest: input.resultDigest, verifier: 'verify_probe@2.0.0'
+    })
+  });
+  const executionBindings = [{
+    capabilityId: 'research', capabilityVersion: '1.0.0',
+    toolName: 'read_probe', toolVersion: '1.0.0',
+    permissions: ['web.read'], toolCapabilities: ['web.read']
+  }];
+  const verifier = createRegistryMissionVerifier({
+    registry: tools,
+    executionBindings,
+    verifierBindings: [{
+      capabilityId: 'research', capabilityVersion: '1.0.0',
+      toolName: 'verify_probe', toolVersion: '2.0.0',
+      toolCapabilities: ['mission.verify']
+    }]
+  });
+
+  const journalRows = new Map();
+  const journalStore = {
+    async append(key, value) {
+      if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY');
+      journalRows.set(key, structuredClone(value));
+    },
+    async list(prefix) {
+      return [...journalRows.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([, value]) => structuredClone(value));
+    }
+  };
+  const journal = new RunJournal({ runId, store: journalStore, projectId, missionId });
+  const taskStates = {};
+  const missionEvents = [{
+    type: 'mission.agent_run_started',
+    payload: { runId }
+  }];
+  let mission = {
+    projectId, missionId, state: 'accepted',
+    requirementContract, compiledPlan: null, planDigest: null
+  };
+  const capabilityProfiles = [{
+    id: 'research', version: '1.0.0',
+    permissions: ['web.read'], maxRisk: 'read'
+  }];
+  const coordinator = {
+    async getMission() { return structuredClone(mission); },
+    async getMissionTaskStates() { return structuredClone(taskStates); },
+    async listMissionEvents() { return structuredClone(missionEvents); },
+    async listJournalEntries({ prefix }) { return journalStore.list(prefix); },
+    async appendMissionEvent(command) {
+      const event = structuredClone(command);
+      missionEvents.push(event);
+      if (command.type === 'mission.plan_committed') {
+        mission.compiledPlan = compileMissionPlan({
+          plan: command.payload.plan, capabilityProfiles
+        });
+        mission.planDigest = mission.compiledPlan.planDigest;
+        mission.state = 'planned';
+      } else if (command.type === 'mission.execution_started') {
+        mission.state = 'executing';
+      } else if (command.type === 'mission.verification_started') {
+        mission.state = 'verifying';
+      } else if (command.type === 'mission.completed') {
+        mission.state = 'completed';
+      }
+      return { created: true, event, mission: structuredClone(mission) };
+    }
+  };
+
+  const committed = await commitCommanderMissionPlan({
+    coordinator, projectId, missionId, plan: planInput, runId
+  });
+  assert.equal(committed.state, 'planned');
+  assert.match(committed.planDigest, /^[a-f0-9]{64}$/);
+
+  const runtime = {
+    runId, journal,
+    async runMissionTaskGraph({ compiledPlan, authorizeTask, verifyTask, onEvent }) {
+      const task = compiledPlan.tasks[0];
+      await onEvent({ type: 'mission.task_started', taskId: task.id });
+      const authorization = await authorizeTask({
+        task, projectId, missionId, planDigest: compiledPlan.planDigest
+      });
+      assert.equal(authorization.allowed, true);
+      const result = {
+        ...(await tools.get('read_probe').execute(task.context.toolArguments)),
+        artifactDigest: createHash('sha256').update('built-web-app-artifact').digest('hex')
+      };
+      const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+      const verification = await verifyTask({
+        task, result, resultDigest, projectId, missionId,
+        planDigest: compiledPlan.planDigest
+      });
+      assert.equal(verification.status, 'passed');
+      assert.match(verification.evaluatorDigest, /^[a-f0-9]{64}$/);
+      taskStates[task.id] = {
+        status: 'completed', result, resultDigest,
+        verification: {
+          status: verification.status,
+          evaluatorDigest: verification.evaluatorDigest
+        }
+      };
+      await onEvent({
+        type: 'mission.task_completed', taskId: task.id,
+        resultDigest, verification: 'passed'
+      });
+      return { status: 'completed', taskStates: structuredClone(taskStates) };
+    }
+  };
+  const bridge = createCommanderMissionBridge({
+    coordinator, runtime, registry: tools, bindings: executionBindings,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    verifyTask: verifier
+  });
+  const execution = await bridge.executeCommitted({ projectId, missionId });
+  assert.equal(execution.status, 'completed');
+  assert.equal(execution.requirementEvidenceRecorded, 1);
+  assert.equal(mission.state, 'completed');
+
+  const projection = await readMissionRequirementControl({
+    coordinator, projectId, missionId
+  });
+  assert.equal(projection.status, 'evaluated');
+  assert.equal(projection.journalIntegrity, 'verified');
+  assert.equal(projection.requirements[0].status, 'verified');
+  assert.equal(projection.requirements[0].evidenceRefs.length, 1);
+  assert.equal(projection.recommendation, 'no_requirement_work_remaining');
+  assert.deepEqual(projection.nextTaskIds, []);
 });
