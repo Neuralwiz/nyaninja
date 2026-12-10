@@ -148,6 +148,7 @@ function evaluateCandidate(candidate, requirements) {
       .map(probe => Object.freeze({
         capabilityId: probe.capabilityId,
         probeId: probe.probeId,
+        status: probe.status,
         evidenceSha256: probe.evidenceSha256,
         evidence: probe.evidence
       }))),
