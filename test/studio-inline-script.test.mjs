@@ -21,10 +21,17 @@ test('Studio external application script is deferred and parses as valid JavaScr
   assert.doesNotThrow(() => new Script(credits, { filename: 'demo/studio/credits.js' }));
 });
 
-test('interrupted missions never resume on page load: a live run is only followed, otherwise an owner click is required', () => {
+test('interrupted missions never auto-attach or restart on page load; a live run needs an owner choice', () => {
   // The behaviour is proven in a real browser by scripts/run-studio-no-autospend-smoke.mjs; this keeps the wiring in place.
   assert.doesNotMatch(studio, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
   assert.match(studio, /queueMicrotask\(\(\)=>attachIfLive\(pending,assistant\)\)/);
+  const attach = studio.slice(studio.indexOf('async function attachIfLive'), studio.indexOf('function showLiveRun'));
+  const liveChoice = studio.slice(studio.indexOf('function showLiveRun'), studio.indexOf('async function resumeInterruptedChat'));
+  assert.match(attach, /showLiveRun\(pendingRun,assistant\)/);
+  assert.doesNotMatch(attach, /resumeInterruptedChat\(/, 'page restore may detect a live run but never subscribe automatically');
+  assert.match(liveChoice, /resumeInterruptedChat\(pendingRun,assistant,0,\{explicit:false\}\)/, 'following the existing run requires the owner click');
+  assert.match(studio, /Anslut till körningen/);
+  assert.match(studio, /Stoppa körningen/);
   assert.match(studio, /resumeButton\.textContent=needsImage\?"Fortsätt i en ny chatt":"Fortsätt uppdraget"/);
   assert.match(studio, /async function resumeInterruptedChat\(pendingRun,assistant,attempt=0,\{explicit=false\}=\{\}\)/);
   assert.match(studio, /if\(!explicit\)\{showPausedRun\(assistant,pendingRun\);return;\}\s*await streamChat\(/, 'the message is only sent again after an explicit click');
@@ -32,6 +39,42 @@ test('interrupted missions never resume on page load: a live run is only followe
   assert.doesNotMatch(studio, /previewCaptureTimer=setTimeout\(\(\)=>autoInspectPreview/, 'a preview error no longer starts a paid run by itself');
   assert.match(studio, /attempt<2/);
   assert.match(studio, /recoveringMissionRunId/);
+});
+
+test('background execution is opt-in per mission and page exit stops the active hosted run by default', () => {
+  assert.match(credits, /nyaninja\.background\.v1:/);
+  assert.match(credits, /Fortsätt efter att jag lämnat sidan/);
+  assert.match(credits, /background\.addEventListener\("change"/);
+  assert.match(source, /window\.addEventListener\("pagehide"/);
+  assert.match(source, /const activeHere=Boolean\(activeChatController\)/, 'page exit must stop a run even before the SSE cursor is assigned');
+  assert.match(source, /localStorage\.getItem\("nyaninja\.background\.v1:"\+missionId\)==="true"/);
+  assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
+  assert.match(source, /Stop by Mission identity even before the SSE response supplies its cursor/);
+  assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
+});
+
+test('other project chat lists expose a direct stop action for journal-marked active missions', () => {
+  assert.match(source, /mission\.lastAgentRun\?\.status==="running"/);
+  assert.match(source, /\/missions\/"\+encodeURIComponent\(mission\.missionId\)\+"\/live\/stop/);
+  assert.match(source, /Körningen stoppades\. Projektfiler och chatthistorik finns kvar/);
+});
+
+test('background execution is opt-in per mission and page exit stops the active hosted run by default', () => {
+  assert.match(credits, /nyaninja\.background\.v1:/);
+  assert.match(credits, /Fortsätt efter att jag lämnat sidan/);
+  assert.match(credits, /background\.addEventListener\("change"/);
+  assert.match(source, /window\.addEventListener\("pagehide"/);
+  assert.match(source, /const activeHere=Boolean\(activeChatController\)/, 'page exit must stop a run even before the SSE cursor is assigned');
+  assert.match(source, /localStorage\.getItem\("nyaninja\.background\.v1:"\+missionId\)==="true"/);
+  assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
+  assert.match(source, /Stop by Mission identity even before the SSE response supplies its cursor/);
+  assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
+});
+
+test('other project chat lists expose a direct stop action for journal-marked active missions', () => {
+  assert.match(source, /mission\.lastAgentRun\?\.status==="running"/);
+  assert.match(source, /\/missions\/"\+encodeURIComponent\(mission\.missionId\)\+"\/live\/stop/);
+  assert.match(source, /Körningen stoppades\. Projektfiler och chatthistorik finns kvar/);
 });
 
 test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {
