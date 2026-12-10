@@ -199,18 +199,18 @@ try {
 
   await page.locator("#expandProjectPreview").click();
   await page.waitForFunction(() => document.querySelector("#projectPreview").classList.contains("preview-expanded"));
-  await page.waitForFunction(() => getComputedStyle(document.querySelector("#studioHeader")).opacity === "0");
+  await page.waitForFunction(() => document.querySelector("#studioHeader").hidden === true);
   const expanded = await page.evaluate(() => {
     const node = document.querySelector("#projectPreview");
     const box = node.getBoundingClientRect();
     return {
       top: box.top, left: box.left, right: box.right, bottom: box.bottom,
-      headerOpacity: getComputedStyle(document.querySelector("#studioHeader")).opacity,
+      headerDisplay: getComputedStyle(document.querySelector("#studioHeader")).display,
       stateDisplay: getComputedStyle(document.querySelector("#previewState")).display
     };
   });
   assert.ok(expanded.top <= 1 && expanded.left <= 1 && expanded.right >= 389 && expanded.bottom >= 843, "expanded inline preview does not fill the phone viewport");
-  assert.equal(expanded.headerOpacity, "0", "header remains visible over expanded preview");
+  assert.equal(expanded.headerDisplay, "none", "header remains visible over expanded preview");
   assert.equal(expanded.stateDisplay, "none", "preview status overlaps the game");
   await page.keyboard.press("Escape");
   assert.equal(await page.locator("#projectPreview").evaluate(node => node.classList.contains("preview-expanded")), false, "Escape did not close expanded preview");
