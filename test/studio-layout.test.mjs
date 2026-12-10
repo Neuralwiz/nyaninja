@@ -237,8 +237,10 @@ test("The live build board is created only for game work and is owned by its ass
   assert.match(html, /isGameEvent=p=>Boolean\(BOARD_TOOL_STAGE\[p\?\.toolName\]\)/);
   assert.match(html, /buildBoard\.status\(assistant,\{\.\.\.state,label\}\)/);
   assert.match(html, /buildBoard\.ledger\(assistant,payload\)/);
+  assert.match(html, /onPlaytestFrame:payload=>\{buildBoard\.frame\(assistant,payload\)/);
+  assert.match(html, /Testa senaste versionen igen/);
   assert.match(html, /"\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/asset\?path="/);
-  assert.doesNotMatch(html.slice(html.indexOf('const buildBoard='), html.indexOf('return {status,ledger,finish,clear}')), /setInterval|Math\.random|progress\s*\+=/);
+  assert.doesNotMatch(html.slice(html.indexOf('const buildBoard='), html.indexOf('return {status,ledger,frame,finish,clear}')), /setInterval|Math\.random|progress\s*\+=/);
   assert.match(html, /const host=turn\|\|\$\("#chatLog"\)\.lastElementChild\|\|\$\("#chatLog"\)/);
   assert.match(html, /if\(assistant&&el\.parentElement!==assistant\)/);
   assert.doesNotMatch(html, /\$\("#gameRoom"\)\.append\(el\)/);
