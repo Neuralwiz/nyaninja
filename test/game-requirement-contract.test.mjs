@@ -26,7 +26,7 @@ test('rejects invented, duplicated, oversized and malformed requirements', () =>
 });
 
 
-test('game intent detection is genre-agnostic and does not depend on a fixed genre catalogue', async () => {
+test('game intent detection recognizes common genre-only prompts without selecting templates', async () => {
   const { isGameWorkIntent } = await import('../src/core/game-requirement-contract.mjs');
   for (const request of [
     'Create a cozy fishing simulator game',
