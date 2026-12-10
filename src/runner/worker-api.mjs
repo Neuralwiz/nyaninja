@@ -1248,18 +1248,26 @@ export function summarizeProjectOutcome(receipts, goal = '') {
     }
     return false;
   });
-  const claimLedger = build.claimLedger ? compactLedger(build.claimLedger) : null;
+  const rawClaimLedger = build.claimLedger;
+  const ledgerShapeValid = rawClaimLedger && Array.isArray(rawClaimLedger.claims) &&
+    rawClaimLedger.claims.every(row => row && typeof row === 'object' && !Array.isArray(row) &&
+      (row.frames == null || (Array.isArray(row.frames) && row.frames.every(frame => frame && typeof frame === 'object' && !Array.isArray(frame))))) &&
+    rawClaimLedger.summary && typeof rawClaimLedger.summary === 'object' && !Array.isArray(rawClaimLedger.summary);
+  const ledgerBindingValid = ledgerShapeValid &&
+    rawClaimLedger.schema === 'nyaninja/game-claim-ledger/v1' &&
+    /^[a-f0-9]{64}$/.test(artifactDigest ?? '') &&
+    rawClaimLedger.artifactDigest === artifactDigest;
+  // Never compact untrusted/corrupt evidence before checking its envelope. A
+  // malformed ledger must become an incomplete outcome, not crash the mission.
+  const claimLedger = ledgerBindingValid ? compactLedger(rawClaimLedger) : null;
   // A green ledger is useful only for the exact artifact produced by this build.
   // This is the same artifact-notary principle used by Ninja's game candidate gate,
   // adapted to NyaNinja's signed-artifact and claim-ledger pipeline.
-  if (gameRequired && build.claimLedger && (
-    build.claimLedger.schema !== 'nyaninja/game-claim-ledger/v1' ||
-    !/^[a-f0-9]{64}$/.test(artifactDigest ?? '') ||
-    build.claimLedger.artifactDigest !== artifactDigest
-  )) {
+  if (gameRequired && rawClaimLedger && !ledgerBindingValid) {
     return { ...base, artifactPreviewUrl: null, status: 'incomplete',
       reason: 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH', gameplayStatus: 'not_run',
-      ...(claimLedger ? { claimLedger, claimLedgerArtifactMismatch: true } : {}) };
+      ...(claimLedger ? { claimLedger, claimLedgerArtifactMismatch: true } : {}),
+      claimLedgerArtifactMismatch: true };
   }
   if (changedAfterBuild) {
     return { ...base, artifactPreviewUrl: null, status:'incomplete', reason:'PROJECT_CHANGED_AFTER_BUILD', gameplayStatus:'not_run', ...(claimLedger ? { claimLedger, claimLedgerStale: true } : {}) };
