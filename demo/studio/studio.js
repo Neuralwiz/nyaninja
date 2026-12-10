@@ -52,6 +52,7 @@ $("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#
 function showProjectPreview(revision,artifactUrl=null){
  if(!Number.isSafeInteger(revision)||revision<1)return;
  // Keep the preview in the conversation; do not reopen the separate Studio surface.
+ $("#chatLog").classList.add("active");
  let target=null;
  if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
   try{
