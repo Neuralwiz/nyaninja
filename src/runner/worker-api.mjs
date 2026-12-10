@@ -1629,7 +1629,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
   'build.artifact_preview_completed', 'build.project_build_completed',
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
-  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded', 'gameplay.requirements_contract_registered', 'project.requirements_contract_registered',
+  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_scenario_started', 'gameplay.playtest_scenario_completed', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded', 'gameplay.requirements_contract_registered', 'project.requirements_contract_registered',
   'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
   'repair.snapshot_started', 'repair.snapshot_ready',
   'repair.attempt_started', 'repair.attempt_failed', 'repair.progress_classified', 'repair.retry_scheduled',
@@ -1695,6 +1695,15 @@ function chatAgentActivityFromEvent(event) {
   }
   if (typeof event.backfillComplete === 'boolean') details.memoryBackfillComplete = event.backfillComplete;
   if (typeof event.visualFrameChanged === 'boolean') details.visualFrameChanged = event.visualFrameChanged;
+  if (['gameplay.playtest_scenario_started', 'gameplay.playtest_scenario_completed'].includes(type)) {
+    const scenario = safeChatActivityText(event.scenario, 32);
+    if (scenario && /^[a-z][a-z0-9_-]{1,31}$/.test(scenario)) details.scenario = scenario;
+    if (typeof event.ok === 'boolean') details.ok = event.ok;
+  }
+  if (type === 'build.artifact_preview_completed') {
+    if (event.status === 'available' && typeof event.artifactUrl === 'string' && event.artifactUrl.length <= 2048) details.artifactUrl = event.artifactUrl;
+    if (Number.isSafeInteger(event.workspaceRevision)) details.workspaceRevision = event.workspaceRevision;
+  }
   if (typeof event.verification === 'string') details.verification = safeChatActivityText(event.verification, 48);
   if (['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(event.transition)) details.transition = event.transition;
   if (typeof event.progressed === 'boolean') details.progressed = event.progressed;
@@ -1887,7 +1896,11 @@ function chatAgentActivityFromEvent(event) {
     case 'build.browser_started': label = 'Öppnar spelet i webbläsaren'; break;
     case 'build.browser_completed': label = 'Spelet är öppnat och kontrollerat i webbläsaren'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
     case 'gameplay.probe_started': label = 'Testar spelets kontroller'; break;
-    case 'gameplay.playtest_started': case 'gameplay.playtest_completed': label = playtestStatusLabel(event) ?? 'Speltest'; tone = event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning') : 'working'; break;
+    case 'gameplay.playtest_started': case 'gameplay.playtest_scenario_started': case 'gameplay.playtest_scenario_completed': case 'gameplay.playtest_completed':
+      label = playtestStatusLabel(event) ?? 'Speltest';
+      tone = event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning')
+        : event.type === 'gameplay.playtest_scenario_completed' && event.ok ? 'success' : event.type === 'gameplay.playtest_scenario_completed' ? 'warning' : 'working';
+      break;
     case 'gameplay.probe_completed':
       label = event.status === 'passed' ? 'Kontrollerna fungerar · ' + String(event.passedMechanics ?? 0) + ' bevisade'
         : event.status === 'failed' ? 'Speltestet hittade ett fel'
@@ -3103,7 +3116,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({
           type: 'build.artifact_capture_completed',
           status: artifactCapture.status,
-          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null,
+          workspaceRevision: snapshot.revision,
+          artifactUrl: artifactPreview?.url ?? null
         });
         let artifactCapability = null;
         if (artifactCapture.manifest) {
@@ -5280,11 +5295,26 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
             else if (event.type === 'game.saved') send('status', { phase: 'game_saved', tone: 'success', label: (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel', title: typeof event.title === 'string' ? event.title.slice(0, 100) : null, kind: event.kind === 'slot' ? 'slot' : 'game' });
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Tänker igenom nästa steg' });
+            else if (event.type === 'build.artifact_preview_completed') send('status', {
+              phase: 'artifact_preview_completed', tone: event.status === 'available' ? 'success' : 'warning',
+              label: event.status === 'available' ? 'Den byggda spelversionen laddas i chatten' : 'Den byggda förhandsvisningen kunde inte öppnas',
+              artifactUrl: event.status === 'available' && typeof event.artifactUrl === 'string' ? event.artifactUrl : null,
+              revision: Number.isSafeInteger(event.workspaceRevision) ? event.workspaceRevision : null
+            });
             else if (event.type === 'gameplay.ledger') send('ledger', { ledger: event.ledger, frames: Array.isArray(event.frames) ? event.frames.slice(0, 14) : [] });
+            else if (event.type === 'gameplay.playtest_frame') {
+              const frame = event;
+              if (frame.mediaType === 'image/jpeg' && typeof frame.data === 'string' && frame.data.length <= 1_600_000 &&
+                  /^[A-Za-z0-9+/]+={0,2}$/.test(frame.data) && /^[a-f0-9]{64}$/.test(frame.sha256 || '') &&
+                  /^[a-z0-9-]{1,32}$/.test(frame.label || '') && /^[a-z][a-z0-9_-]{1,31}$/.test(frame.scenario || '')) {
+                send('playtest_frame', { label: frame.label, scenario: frame.scenario, mediaType: frame.mediaType, data: frame.data, sha256: frame.sha256 });
+              }
+            }
             else if (typeof event.type === 'string' && event.type.startsWith('gameplay.playtest_')) {
               const label = playtestStatusLabel(event);
               if (label) send('status', { phase: 'playtest', tone: event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning') : 'working', label,
-                ...(event.type === 'gameplay.playtest_scenario_started' ? { progress: { index: event.index, count: event.count } } : {}) });
+                ...(['gameplay.playtest_scenario_started', 'gameplay.playtest_scenario_completed'].includes(event.type)
+                  ? { progress: { index: event.index, count: event.count, completed: event.type === 'gameplay.playtest_scenario_completed' } } : {}) });
             }
             else if (event.type === 'agent.finish_guard') send('status', { phase: 'finish_guard', tone: 'working',
               label: event.reason === 'GAME_CHANGED_AFTER_BUILD' ? 'Sista ändringen är inte byggd än · bygger och speltestar den'
