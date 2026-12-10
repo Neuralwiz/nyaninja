@@ -3280,6 +3280,21 @@ test('game outcome follows the playtest claim ledger and goes stale after edits'
   assert.equal(mismatched.gameplayStatus, 'not_run');
   assert.equal(mismatched.claimLedgerArtifactMismatch, true);
   assert.equal(mismatched.artifactPreviewUrl, null);
+
+  const wrongSchemaLedger = { ...ledger('ok'), schema: 'ninja/game-claim-ledger/v1' };
+  const wrongSchema = summarize([build(wrongSchemaLedger)], goal);
+  assert.equal(wrongSchema.status, 'incomplete');
+  assert.equal(wrongSchema.reason, 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH');
+  assert.equal(wrongSchema.gameplayStatus, 'not_run');
+  assert.equal(wrongSchema.artifactPreviewUrl, null);
+
+  const malformedDigestLedger = { ...ledger('ok'), artifactDigest: 'not-a-sha256' };
+  const malformedDigest = summarize([build(malformedDigestLedger)], goal);
+  assert.equal(malformedDigest.status, 'incomplete');
+  assert.equal(malformedDigest.reason, 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH');
+  assert.equal(malformedDigest.gameplayStatus, 'not_run');
+  assert.equal(malformedDigest.artifactPreviewUrl, null);
+
   assert.equal(repairWouldRun(null), false);
 });
 
