@@ -15,6 +15,13 @@ export default {
     if (assetStudio) return assetStudio;
     const limited = await enforceRateLimit(request, env);
     if (limited) return limited;
-    return handleRepairControlRequest(request, publicRepairControlEnvironment(env));
+    const result = await handleRepairControlRequest(request, publicRepairControlEnvironment(env));
+    const url = new URL(request.url);
+    const isApi = url.pathname.startsWith('/api/') || url.pathname.startsWith('/v1/') || url.pathname === '/health';
+    if (result.status === 404 && !isApi && ['GET', 'HEAD'].includes(request.method) &&
+        typeof env.ASSETS?.fetch === 'function') {
+      return env.ASSETS.fetch(request);
+    }
+    return result;
   }
 };
