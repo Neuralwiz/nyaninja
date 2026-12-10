@@ -16,14 +16,22 @@ NyaNinja already has stronger Cloudflare-native building blocks for this:
 
 The missing cross-check was that a build's embedded claim ledger had to identify the exact artifact digest from that same build. `summarizeProjectOutcome` now fails closed with `GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH` when a game ledger is missing its expected schema, has an invalid artifact digest, or names another artifact. A mismatched ledger cannot produce a passed gameplay result or a preview-ready outcome.
 
-Regression coverage lives in `test/worker-api.test.mjs`.
+### Exploration-only artifact play
+
+Ninja's browser game agent contributes the next invariant: a bounded allowlisted input sequence can look for a reaction, and that look can never become a pass.
+
+`src/adapters/game/artifact-exploration.mjs` derives a fixed play profile from the owner goal, rotates keys when the page fingerprint does not change, and refuses any action outside the key and control allowlist. The owner's raw sentence is not copied into the plan or the receipt. `explore_signed_artifact` runs the resulting press sequence through the existing signed-artifact probe. `sealExplorationObservation` always returns `verdict: exploration_only` and `verification: not_run`, even when the underlying probe summary says passed. `summarizeProjectOutcome` and the "speltestat" answer check ignore that evidence, so it cannot satisfy or cancel the gameplay contract.
+
+The one-shot probe still cannot click an arbitrary on-screen control. Control choice exists in `chooseExplorationAction` for a caller that can see the page; the executable plan emits allowlisted key presses only. This lane does not replace `gameplay_probe_artifact` or the claim ledger.
+
+Regression coverage lives in `test/artifact-exploration.test.mjs` and `test/worker-api.test.mjs`.
 
 ## Reuse selectively
 
 | Ninja capability | NyaNinja counterpart | Decision |
 |---|---|---|
 | `game-candidate-gate.mjs` — immutable owner acceptance and source-bound evidence | `game-requirement-contract.mjs`, `artifact-playtest.mjs`, `game-claim-ledger.mjs`, `summarizeProjectOutcome` | Adapt the invariants, not the Ninja-specific paths or receipt schema. Artifact/ledger cross-binding is now enforced. |
-| `game-browser-agent.mjs` — bounded exploratory inputs, allowlisted keys/controls, stagnation avoidance | `artifact-playtest.mjs`, `artifact-gameplay-probe.mjs`, Browser Run/CDP adapters | Useful next enhancement as a separate exploratory lane. It must remain `exploration_only`; it cannot replace the deterministic claim ledger or verifier. Do not copy its hard-coded Ninja preview origin or direct page abstraction. |
+| `game-browser-agent.mjs` — bounded exploratory inputs, allowlisted keys/controls, stagnation avoidance | `artifact-exploration.mjs`, `artifact-playtest.mjs`, `artifact-gameplay-probe.mjs` | Adapted as `explore_signed_artifact`. The receipt stays `exploration_only` and cannot replace the claim ledger or `gameplay_probe_artifact`. Ninja's preview origin and page object are not copied. |
 | `game-repair-cycle.mjs` — A/B repair cycle, baseline preservation, explicit candidate promotion | `repair-agent.mjs`, `candidate-selector.mjs`, `change-capsule.mjs`, Mission DAG, Durable Object stores | Preserve the A/B and no-blind-promotion semantics. Do not copy its Node filesystem, Ninja SQLite tables, or `build-app` dependencies into the Worker runtime. |
 | `game-skeptic.mjs` — bounded adversarial input checks | `reality/game-skeptic.mjs`, `game-skeptic-ratchet.mjs`, `artifact-playtest.mjs` | NyaNinja already has an evidence-bound implementation and proof workflow. Reuse scenarios only after mapping them to NyaNinja's artifact and receipt contracts. |
 | `game-art-direction.mjs` — role-based art direction and animation clip expectations | `game-art-bible.mjs`, `game-asset-set.mjs`, asset animation sequence/runtime, R2 asset store | Reuse vocabulary and production checklists where they fill a real gap. Do not create another asset registry, style bible, or generation job engine. |

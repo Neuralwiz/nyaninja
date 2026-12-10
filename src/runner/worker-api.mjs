@@ -20,6 +20,7 @@ import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as art
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
+import { EXPLORATION_SCHEMA, isExplorationOnlyEvidence, planExplorationProbeSteps, sealExplorationObservation } from '../adapters/game/artifact-exploration.mjs';
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract } from '../core/game-requirement-contract.mjs';
@@ -1106,7 +1107,7 @@ const TOOL_LABELS = Object.freeze({
   project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_act_sequence: 'Utför flera webbsteg', browser_tabs: 'Hanterar webbläsarflikar', browser_download: 'Laddar ned en fil', browser_upload: 'Laddar upp en fil', browser_find: 'Söker på sidan', browser_extract: 'Hämtar data från sidan', browser_devtools: 'Läser sidans fel och anrop', terminal_job: 'Hanterar en bakgrundsprocess', browser_handoff: 'Förbereder mänsklig övertagning',
-  gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
+  gameplay_probe_artifact: 'Speltestar funktioner och kontroller', explore_signed_artifact: 'Provar spelet utan att godkänna det', game_asset_generate_set: 'Skapar bilder i samma stil',
   workspace_list_files: 'Läser projektets filer', workspace_read_file: 'Läser projektfil', workspace_search: 'Söker i projektet', workspace_analyze_project: 'Kartlägger projektets förmågor', repository_repair: 'Undersöker och reparerar projektfel', workspace_analyze_product_experience: 'Analyserar produktens designunderlag', project_asset_budget: 'Kontrollerar projektets assetbudget', project_asset_list: 'Hämtar produktens visuella tillgångar', project_asset_upload: 'Lagrar produktens visuella tillgång', project_visual_asset_generate: 'Skapar produktens visuella tillgång',
   workspace_write_file: 'Skriver kod', workspace_apply_edits: 'Ändrar kod', workspace_delete_file: 'Tar bort projektfil'
 });
@@ -1281,7 +1282,8 @@ export function summarizeProjectOutcome(receipts, goal = '') {
       gameplayStatus: verdict === 'proven' ? 'passed' : verdict === 'unplayable' ? 'failed' : 'partial' };
   }
   const probes = rows.filter(receipt => receipt?.kind === 'tool' && receipt.name === 'gameplay_probe_artifact' &&
-    receipt.status === 'ok' && receipt.output?.artifactDigest === artifactDigest);
+    receipt.status === 'ok' && receipt.output?.artifactDigest === artifactDigest &&
+    !isExplorationOnlyEvidence(receipt.output));
   const probe = probes[probes.length - 1]?.output ?? null;
   if (probe?.status === 'failed') return { ...base, status: 'failed', reason: 'GAMEPLAY_CONTRACT_FAILED', gameplayStatus: 'failed' };
   if (probe?.status !== 'passed' || probe?.verification !== 'passed') {
@@ -1329,7 +1331,8 @@ export function chatAnswerPolicy({ sourceEvidence = null } = {}) {
   // A passed gameplay contract on the signed artifact is real play-testing evidence.
   const gameplayPassed = receipts => (Array.isArray(receipts) ? receipts : []).some(receipt =>
     receipt?.kind === 'tool' && receipt.name === 'gameplay_probe_artifact' && receipt.status === 'ok' &&
-    receipt.output?.verification === 'passed' && /^[a-f0-9]{64}$/.test(receipt.output?.artifactDigest ?? ''));
+    receipt.output?.verification === 'passed' && !isExplorationOnlyEvidence(receipt.output) &&
+    /^[a-f0-9]{64}$/.test(receipt.output?.artifactDigest ?? ''));
   const browserRuns = receipts => (Array.isArray(receipts) ? receipts : []).filter(receipt =>
     receipt?.kind === 'tool' && receipt.status === 'ok' && (
       (['browser_snapshot', 'browser_act', 'browser_act_sequence', 'browser_tabs', 'browser_read', 'slot_playtest'].includes(receipt.name) && receipt.output?.status === 'ok') ||
@@ -3562,6 +3565,40 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           finalScreenshot: finalScreenshot?.data ? { mediaType: finalScreenshot.mediaType, sha256: summary.final?.screenshotSha256 ?? null, contentStoredInChat: true } : null
         };
       }
+    });
+    registry.register({
+      name: 'explore_signed_artifact',
+      description: 'Play the exact latest signed build with a short allowlisted key sequence derived from the owner goal. This lane is exploration_only: it can show whether the page reacts to real input, and it can never pass, fail a gameplay contract, replace the claim ledger, or replace gameplay_probe_artifact. Do not describe its result as tested, proven, or approved.',
+      risk: 'write', version: '1.0.0',
+      capabilities: ['browser.inspect', 'browser.interact'], effects: ['browser', 'network'],
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      execute: async () => {
+        const plan = planExplorationProbeSteps({ goal: ownerGoal });
+        if (!activeGameArtifact || activeGameArtifact.expiresAt <= Date.now()) {
+          return {
+            schema: EXPLORATION_SCHEMA, status: 'not_run', verification: 'not_run', verdict: 'exploration_only',
+            reason: 'LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE', artifactDigest: null, intent: plan.intent, steps: [],
+            inputsExecuted: 0, visualFrameChanged: false, scope: 'bounded-exploration-not-gameplay-proof'
+          };
+        }
+        emit({ type: 'gameplay.exploration_started', artifactDigest: activeGameArtifact.artifactDigest, stepCount: plan.steps.length, profile: plan.intent.profile, objective: plan.intent.objective });
+        let browserRun;
+        try {
+          browserRun = await executionAgent.executeBrowser({ code: buildArtifactGameplayProbeCode(activeGameArtifact.url, plan.steps) });
+          if (browserRun?.status === 'completed' && browserRun.result && typeof browserRun.result === 'object') {
+            browserRun.result.initialScreenshot = activeGameArtifact.loadedScreenshot ?? null;
+            browserRun.result.finalScreenshot = await captureActivePageScreenshot(code => executionAgent.executeBrowser({ code }));
+          }
+        } catch (error) {
+          browserRun = { status: 'error', error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'EXPLORATION_BROWSER_FAILED' };
+        }
+        const observation = summarizeArtifactGameplayProbe(browserRun, activeGameArtifact.artifactDigest, Date.now(), null);
+        const sealed = sealExplorationObservation(observation, { artifactDigest: activeGameArtifact.artifactDigest, intent: plan.intent, steps: plan.steps });
+        emit({ type: 'gameplay.exploration_completed', status: sealed.status, verdict: sealed.verdict, artifactDigest: sealed.artifactDigest, inputsExecuted: sealed.inputsExecuted, visualFrameChanged: sealed.visualFrameChanged === true, reason: sealed.reason ?? null });
+        return sealed;
+      },
+      toModelOutput: ({ output }) => [{ type: 'input_text', text: 'Exploration-only observation of the signed artifact. verdict is always exploration_only. status measured means allowlisted inputs ran; it is not a gameplay pass, claim-ledger result, or release approval. not_run is never a pass.\n' + JSON.stringify(output ?? {}).slice(0, 4000) }],
+      toReceiptOutput: ({ output }) => output ?? null
     });
   }
 
