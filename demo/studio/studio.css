@@ -2485,3 +2485,21 @@ a.rail-action { text-decoration: none; }
 .chat-only.preview-expanded .studio-header,
 .chat-only.preview-expanded .studio-menu-backdrop { opacity: 0; pointer-events: none; }
 .chat-only .chat-message .project-preview.preview-expanded .preview-state { display: none !important; }
+
+.project-preview.preview-expanded {
+  position: fixed !important;
+  z-index: 9999 !important;
+  inset: 0 !important;
+  width: 100vw !important;
+  height: 100dvh !important;
+  margin: 0 !important;
+  padding: max(8px, env(safe-area-inset-top)) 8px max(8px, env(safe-area-inset-bottom)) !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: #05070b !important;
+}
+.project-preview.preview-expanded iframe {
+  height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) !important;
+  min-height: 0 !important;
+}
+.project-preview.preview-expanded .preview-state { display: none !important; }
