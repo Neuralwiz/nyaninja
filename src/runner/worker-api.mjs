@@ -3782,7 +3782,15 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           objectives: {
             type: 'array', minItems: 1, maxItems: 24,
             items: { type: 'object', properties: {
-              id: { type: 'string', pattern: '^[a-z][a-z0-9._-]{1,63}
+              id: { type: 'string', pattern: '^[a-z][a-z0-9._-]{1,63}$' },
+              sourceText: { type: 'string', minLength: 4, maxLength: 500 },
+              outcome: { type: 'string', minLength: 1, maxLength: 600 },
+              importance: { type: 'number', minimum: 0, maximum: 1 }
+            }, required: ['id','sourceText','outcome','importance'], additionalProperties: false }
+          }
+        },
+        required: ['objectives','gameDesign'], additionalProperties: false
+      },
       execute: async input => {
         const contract = validateGameRequirementContract(input, ownerGoal);
         gameRequirementContract = contract;
