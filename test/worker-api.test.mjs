@@ -3311,6 +3311,20 @@ test('game outcome follows the playtest claim ledger and goes stale after edits'
   assert.equal(malformedFrame.gameplayStatus, 'not_run');
   assert.equal(malformedFrame.artifactPreviewUrl, null);
 
+  const inconsistentSummaryLedger = { ...ledger('ok'), summary: { ...ledger('ok').summary, proven: 0 } };
+  const inconsistentSummary = summarize([build(inconsistentSummaryLedger)], goal);
+  assert.equal(inconsistentSummary.status, 'incomplete');
+  assert.equal(inconsistentSummary.reason, 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH');
+  assert.equal(inconsistentSummary.gameplayStatus, 'not_run');
+  assert.equal(inconsistentSummary.artifactPreviewUrl, null);
+
+  const inconsistentVerdictLedger = { ...ledger('ok'), verdict: 'partial' };
+  const inconsistentVerdict = summarize([build(inconsistentVerdictLedger)], goal);
+  assert.equal(inconsistentVerdict.status, 'incomplete');
+  assert.equal(inconsistentVerdict.reason, 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH');
+  assert.equal(inconsistentVerdict.gameplayStatus, 'not_run');
+  assert.equal(inconsistentVerdict.artifactPreviewUrl, null);
+
   assert.equal(repairWouldRun(null), false);
 });
 
