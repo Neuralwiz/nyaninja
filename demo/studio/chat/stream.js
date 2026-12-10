@@ -1,8 +1,7 @@
 export function parseSseFrame(frame) {
   let event = "message";
-  let data = [];
-  let id = null;
-  for (const line of frame.split("\n")) {
+  const data = [];
+  for (const line of String(frame).split(/\r\n|\r|\n/)) {
     if (!line || line.startsWith(":")) continue;
     const colon = line.indexOf(":");
     const field = colon < 0 ? line : line.slice(0, colon);
@@ -10,124 +9,229 @@ export function parseSseFrame(frame) {
     if (value.startsWith(" ")) value = value.slice(1);
     if (field === "event") event = value || "message";
     else if (field === "data") data.push(value);
-    else if (field === "id" && !value.includes("\0")) id = value;
   }
-  if (!data.length) return null;
-  return { event, data: data.join("\n"), id };
+  return data.length ? { event, data: data.join("\n") } : null;
 }
 
-export async function streamChat({ message, onDelta, onActivity, onDone, onError, signal }) {
-  let response;
+function wait(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener("abort", () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    }, { once: true });
+  });
+}
+
+export function liveRunPath(projectId, missionId) {
+  return "/v1/projects/" + encodeURIComponent(projectId) +
+    "/missions/" + encodeURIComponent(missionId) + "/live";
+}
+
+export async function stopChatRun({ projectId, missionId, projectKey }) {
+  if (!projectId || !missionId || !projectKey) return { status: "unavailable" };
+  const response = await fetch(liveRunPath(projectId, missionId) + "/stop", {
+    method: "POST",
+    headers: { "x-nyaninja-project-key": projectKey },
+    credentials: "same-origin",
+    keepalive: true
+  });
+  if (!response.ok && response.status !== 404) throw new Error("Kunde inte stoppa agentkörningen.");
+  return { status: response.ok ? "stopped" : "not-running" };
+}
+
+export async function streamChat({
+  message, history = [], images = [], webSearch = true, projectId, missionId,
+  clientMessageId, projectKey, onDelta, onActivity, onSession, onHeartbeat,
+  onApprovalRequired, onReset, onDone, onReady, onError, signal
+}) {
+  if (!/^[a-f0-9]{32}$/.test(projectId || "") ||
+      !/^[a-f0-9]{64}$/.test(projectKey || "") ||
+      typeof missionId !== "string" || !missionId ||
+      typeof clientMessageId !== "string" || !clientMessageId) {
+    const error = new Error("Projektets säkra chattidentitet saknas. Ladda om sidan och försök igen.");
+    onError?.(error);
+    return { status: "error" };
+  }
+
+  let full = "";
+  let sources = null;
+  let lastSeq = 0;
+  let epoch = null;
+  let completed = false;
+  let ended = null;
+  let response = null;
+  let reconnects = 0;
+  const maxReconnects = 4;
+
+  const dispatch = frame => {
+    const parsed = parseSseFrame(frame);
+    if (!parsed) return;
+    if (parsed.event === "live_reset") {
+      let reset = {};
+      try { reset = JSON.parse(parsed.data); } catch {}
+      lastSeq = 0;
+      epoch = typeof reset.epoch === "string" ? reset.epoch : epoch;
+      onReset?.(reset);
+      return;
+    }
+    if (parsed.event === "live_end") {
+      try { ended = JSON.parse(parsed.data).status || "ended"; } catch { ended = "ended"; }
+      return;
+    }
+
+    let payload;
+    try { payload = JSON.parse(parsed.data); }
+    catch { throw new Error("Chatten skickade ett ogiltigt strömevent."); }
+    if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
+
+    if (Number.isSafeInteger(payload.seq)) {
+      if (payload.seq <= lastSeq) return;
+      if (payload.seq !== lastSeq + 1) throw new Error("Strömmen tappade ett arbetssteg. Jag försöker återansluta utan att starta om arbetet.");
+      lastSeq = payload.seq;
+    }
+
+    const event = parsed.event;
+    if (event === "session") {
+      if (typeof payload.missionId === "string") onSession?.(payload);
+      return;
+    }
+    if (event === "heartbeat") {
+      onHeartbeat?.(payload);
+      return;
+    }
+    if (event === "delta") {
+      const delta = typeof payload.text === "string" ? payload.text : typeof payload.delta === "string" ? payload.delta : "";
+      if (delta) {
+        full += delta;
+        onDelta?.(full, payload);
+      }
+      return;
+    }
+    if (event === "status" || event === "activity") {
+      onActivity?.({ ...payload, type: payload.type || event, event });
+      return;
+    }
+    if (event === "plan") {
+      onActivity?.({ ...payload, type: "plan", event });
+      return;
+    }
+    if (event === "approval_required") {
+      onApprovalRequired?.(payload);
+      onActivity?.({ ...payload, type: "approval_required", event });
+      return;
+    }
+    if (event === "reset") {
+      onReset?.(payload);
+      return;
+    }
+    if (event === "handoff" || event === "handoff_released" ||
+        event === "screenshot" || event === "ledger" || event === "asset_pack" ||
+        event === "terminal_output" || event === "tool" || event === "file" ||
+        event === "diff" || event === "reasoning") {
+      onActivity?.({ ...payload, type: payload.type || event, event });
+      return;
+    }
+    if (event === "error") {
+      const error = new Error(String(payload.message || payload.error || "Agentkörningen rapporterade ett fel."));
+      error.code = String(payload.error || "AGENT_RUN_FAILED");
+      error.diagnostic = payload.diagnostic || null;
+      throw error;
+    }
+    if (event === "done") {
+      if (Array.isArray(payload.sourcesRead)) sources = payload.sourcesRead;
+      const answer = typeof payload.answer === "string" ? payload.answer : full;
+      completed = true;
+      onDone?.(answer, sources, payload);
+      return;
+    }
+    if (payload.type && payload.type !== "heartbeat") onActivity?.(payload);
+  };
+
+  async function readResponse(currentResponse) {
+    if (!currentResponse.ok || !currentResponse.body) {
+      let detail = {};
+      try { detail = await currentResponse.json(); } catch {}
+      const error = new Error(detail.message || `Chatten svarade med HTTP ${currentResponse.status}.`);
+      error.code = detail.error || "CHAT_REQUEST_FAILED";
+      error.status = currentResponse.status;
+      throw error;
+    }
+    const headerEpoch = currentResponse.headers.get("x-nyaninja-live-epoch");
+    if (headerEpoch) epoch = headerEpoch;
+    onReady?.({ missionId, epoch, reconnects });
+
+    const reader = currentResponse.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    try {
+      while (!completed) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        let boundary;
+        while ((boundary = buffer.indexOf("\n\n")) !== -1) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          dispatch(frame);
+          if (completed) break;
+        }
+      }
+      if (!completed) {
+        buffer += decoder.decode();
+        buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+        if (buffer.trim()) dispatch(buffer);
+      }
+    } finally {
+      try { reader.releaseLock(); } catch {}
+    }
+  }
+
   try {
     response = await fetch("/api/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
-        "Cache-Control": "no-cache"
+        "Cache-Control": "no-cache",
+        "x-nyaninja-project-key": projectKey
       },
-      body: JSON.stringify({ message, stream: true }),
+      credentials: "same-origin",
+      body: JSON.stringify({
+        message,
+        history: Array.isArray(history) ? history.slice(-8) : [],
+        images: Array.isArray(images) ? images : [],
+        webSearch: webSearch !== false,
+        stream: true,
+        projectId,
+        missionId,
+        clientMessageId
+      }),
       signal
     });
-  } catch (error) {
-    if (error?.name !== "AbortError") onError?.(error);
-    return { status: signal?.aborted ? "aborted" : "error" };
-  }
 
-  if (!response.ok || !response.body) {
-    const error = new Error(`Chatten svarade med HTTP ${response.status}`);
-    onError?.(error);
-    return { status: "error", statusCode: response.status };
-  }
-
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  let full = "";
-  let sources = null;
-  let lastSeq = 0;
-  let completed = false;
-  let lastEventId = null;
-
-  const dispatch = frame => {
-    const parsed = parseSseFrame(frame);
-    if (!parsed || parsed.data === "[DONE]") {
-      if (parsed?.data === "[DONE]") {
-        completed = true;
-        onDone?.(full, sources, { type: "done", id: parsed.id });
-      }
-      return;
-    }
-    let evt;
-    try {
-      evt = JSON.parse(parsed.data);
-    } catch {
-      throw new Error("Chatten skickade ett ogiltigt strömevent.");
-    }
-    if (!evt || typeof evt !== "object" || Array.isArray(evt)) return;
-    if (parsed.id !== null) lastEventId = parsed.id;
-
-    const seq = Number(evt.seq);
-    if (Number.isSafeInteger(seq) && seq > 0) {
-      if (seq <= lastSeq) return;
-      lastSeq = seq;
-    }
-
-    const delta = typeof evt.delta === "string" ? evt.delta
-      : typeof evt.text === "string" && !evt.done ? evt.text : null;
-    if (delta !== null) {
-      full += delta;
-      onDelta?.(full, evt);
-    }
-
-    if (evt.sourcesRead || evt.sources) {
-      const incoming = evt.sourcesRead || evt.sources;
-      if (Array.isArray(incoming)) sources = incoming;
-    }
-
-    if (evt.activity || evt.tool || evt.plan || evt.asset || evt.file || evt.diff || evt.reasoning || evt.type ||
-        /^(activity|tool|plan|asset|file|diff|reasoning|step)$/.test(parsed.event)) {
-      onActivity?.({ ...evt, event: evt.event || parsed.event });
-    }
-
-    if (evt.type === "error" || parsed.event === "error") {
-      throw new Error(String(evt.message || evt.error || "Agentkörningen rapporterade ett fel."));
-    }
-
-    if (evt.done === true || evt.completed === true || evt.type === "done" ||
-        parsed.event === "done" || parsed.data === "[DONE]") {
-      completed = true;
-      onDone?.(full, sources, evt);
-    }
-  };
-
-  try {
     while (!completed) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-      let boundary;
-      while ((boundary = buffer.indexOf("\n\n")) !== -1) {
-        const frame = buffer.slice(0, boundary);
-        buffer = buffer.slice(boundary + 2);
-        dispatch(frame);
-        if (completed) break;
-      }
+      await readResponse(response);
+      if (completed) break;
+      if (signal?.aborted) return { status: "aborted", full, lastSeq, epoch };
+      if (!epoch) throw new Error("Anslutningen bröts innan en återanslutningsbar körning bekräftades. Slutstatusen är osäker.");
+      if (ended) throw new Error("Agentkörningen avslutades utan ett bekräftat slutresultat (" + ended + ").");
+      if (reconnects >= maxReconnects) throw new Error("Anslutningen kunde inte återställas. Arbetet startades inte om och slutstatusen är osäker.");
+      reconnects += 1;
+      await wait(Math.min(250 * (2 ** (reconnects - 1)), 2000), signal);
+      response = await fetch(liveRunPath(projectId, missionId) +
+        "?after=" + lastSeq + "&epoch=" + encodeURIComponent(epoch), {
+          headers: { Accept: "text/event-stream", "x-nyaninja-project-key": projectKey },
+          credentials: "same-origin",
+          cache: "no-store",
+          signal
+        });
     }
-    if (!completed) {
-      buffer += decoder.decode();
-      buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-      if (buffer.trim()) dispatch(buffer);
-    }
-    if (!completed && !signal?.aborted) {
-      throw new Error("Anslutningen stängdes innan agenten skickade ett färdigt svar. Försök fortsätta från samma chatt.");
-    }
-    return { status: completed ? "completed" : "aborted", full, lastSeq, lastEventId };
+    return { status: "completed", full, lastSeq, epoch, reconnects };
   } catch (error) {
-    if (error?.name !== "AbortError" && !signal?.aborted) onError?.(error);
-    return { status: signal?.aborted ? "aborted" : "error", full, lastSeq, lastEventId };
-  } finally {
-    try { reader.releaseLock(); } catch {}
+    if (error?.name === "AbortError" || signal?.aborted) return { status: "aborted", full, lastSeq, epoch, reconnects };
+    onError?.(error);
+    return { status: "error", full, lastSeq, epoch, reconnects, error };
   }
 }
