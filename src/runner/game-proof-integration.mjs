@@ -167,8 +167,9 @@ const SCENARIO_TEXT = {
   pause: 'pausar spelet', assets: 'granskar grafiken', readability: 'mäter grafiken på dator och mobil', moments: 'spelar upp de stora stunderna', slotplay: 'snurrar och räknar om varje runda', death: 'låter spelaren dö', restart: 'startar om'
 };
 export function playtestStatusLabel(event) {
-  if (event?.type === 'gameplay.playtest_started') return 'Speltestaren spelar bygget · ' + (event.claimCount ?? 0) + ' funktioner att bevisa';
-  if (event?.type === 'gameplay.playtest_scenario_started') return 'Speltestaren ' + (SCENARIO_TEXT[event.scenario] ?? 'spelar') + ' · ' + event.index + '/' + event.count;
+  if (event?.type === 'gameplay.playtest_started') return 'NyaNinja spelar bygget · ' + (event.claimCount ?? 0) + ' funktioner att bevisa';
+  if (event?.type === 'gameplay.playtest_scenario_started') return 'NyaNinja spelar: ' + (SCENARIO_TEXT[event.scenario] ?? 'spelar') + ' · ' + event.index + '/' + event.count;
+  if (event?.type === 'gameplay.playtest_scenario_completed') return 'NyaNinja har testat: ' + (SCENARIO_TEXT[event.scenario] ?? 'scenariot') + ' · ' + event.index + '/' + event.count;
   if (event?.type === 'gameplay.playtest_budget_exhausted') return 'Speltest pausat · tidsbudgeten tog slut, återstående funktioner är ej testade';
   if (event?.type === 'gameplay.playtest_completed') return 'Speltest klart · ' + (event.summary?.proven ?? 0) + ' av ' + (event.summary?.total ?? 0) + ' funktioner bevisade';
   return null;
