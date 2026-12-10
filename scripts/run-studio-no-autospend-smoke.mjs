@@ -133,6 +133,13 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
     return rail && !rail.hidden && credits.width > 0 && credits.height > 0;
   });
   await page.click('#creditsChip');
+  check('background continuation is off by default', !(await page.isChecked('#creditsBackground')));
+  await page.check('#creditsBackground');
+  const optedIn = await page.evaluate(() => localStorage.getItem('nyaninja.background.v1:m-ashen'));
+  check('the owner can explicitly enable background continuation for this mission', optedIn === 'true', String(optedIn));
+  await page.uncheck('#creditsBackground');
+  const optedOut = await page.evaluate(() => localStorage.getItem('nyaninja.background.v1:m-ashen'));
+  check('turning it off removes the background permission', optedOut === null, String(optedOut));
   const money = await page.evaluate(() => ({ chip: document.querySelector('#creditsValue').textContent, mission: document.querySelector('#creditsMission').textContent, remaining: document.querySelector('#creditsRemaining').textContent, today: document.querySelector('#creditsToday').textContent }));
   check('the project drawer shows the real remaining credits', /\$12,50/.test(money.chip), money.chip);
   check('panel shows remaining and today', /\$12,50/.test(money.remaining) && /\$0,43/.test(money.today), JSON.stringify(money));
