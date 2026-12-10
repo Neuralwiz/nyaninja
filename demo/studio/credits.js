@@ -62,13 +62,15 @@ const chip=$("creditsChip"),panel=$("creditsPanel"),background=$("creditsBackgro
 
 let snapshot=null,running=false,mode="idle";
 
+function backgroundAllowed(id=currentMissionId()){try{return Boolean(id)&&localStorage.getItem(BACKGROUND_PREFIX+id)==="true";}catch{return false;}}
 function missionTotal(){
  const id=currentMissionId();if(!id)return null;
  const ledger=readLedger(id);
  return {total:ledger.model+ledger.image,model:ledger.model,image:ledger.image,estimated:ledger.estimated};
 }
 function render(){
- const mission=missionTotal();
+ const mission=missionTotal(),missionId=currentMissionId();
+ background.checked=backgroundAllowed(missionId);background.disabled=!missionId;
  const value=$("creditsValue"),run=$("creditsRun");
  if(!snapshot)value.textContent="…";
  else if(snapshot.connected&&Number.isFinite(snapshot.remainingUsd))value.textContent=usd(snapshot.remainingUsd);
