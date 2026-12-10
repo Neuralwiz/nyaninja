@@ -112,6 +112,7 @@ window.addEventListener("message",event=>{
 });
 async function inspectPreview(image,revision,runtimeError=null){
  if(autoInspectBusy||previewInspectionRevision===revision)return;
+ // The composer busy class is presentation state; only the live controller proves another Mission is running.
  if(activeChatController&&!activeChatController.signal.aborted){
   setPreviewState("Vänta tills den pågående körningen är klar innan du granskar","warning");
   offerPreviewInspection({image,revision,error:runtimeError});
