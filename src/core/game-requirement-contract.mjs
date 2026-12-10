@@ -101,6 +101,11 @@ export function assertGameDesignReady(contract) {
 
 export function isGameWorkIntent(value) {
   if (typeof value !== 'string') return false;
+  // A product/website request mentioning a game studio is still product work.
+  // Only an explicit playable/gameplay surface overrides the product-domain signal.
+  const productIntent = /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(value);
+  const playableGameIntent = /\b(?:playable|gameplay|game demo|playable demo)\b/i.test(value);
+  if (productIntent && !playableGameIntent) return false;
   // Detect the work domain, not a closed list of genres or game templates.
   // Genre names remain owner-defined and are validated separately in gameDesign.
   return /\b(?:games?|gameplay|game world|video games?|playable|rpg|roguelikes?|roguelites?|metroidvania|spel(?:et|en|ar|a|värld|mekanik|generering)?|spela)\b/i.test(value);
