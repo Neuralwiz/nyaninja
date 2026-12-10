@@ -920,9 +920,11 @@ const buildBoard=(()=>{
    '<div class="bb-col bb-math" hidden><h3>Matematik</h3><dl class="bb-math-grid"></dl></div>'+
    '<div class="bb-col bb-test" hidden><h3>Speltest</h3><div class="bb-frames"></div><p class="bb-verdict"></p></div>'+
    '<div class="bb-col bb-code" hidden><h3>Kod</h3><ul class="bb-files"></ul></div></div>';
+  // Keep the board as a sibling of .message-body inside its assistant turn.
+  // finishChatResponse replaces the message body's children with rendered Markdown;
+  // nesting the board there silently deletes it as soon as the answer is finalized.
   const host=turn||$("#chatLog").lastElementChild||$("#chatLog");
-  const body=host.querySelector?.(".message-body");
-  if(body)body.append(el);else host.append(el);
+  host.append(el);
   return el;
  };
  const renderStages=()=>{
@@ -943,10 +945,7 @@ const buildBoard=(()=>{
  };
  const reset=assistant=>{
   turn=assistant;stages={};assets=new Map();files=new Set();seenMath=false;ensure();
-  if(assistant&&el.parentElement!==assistant){
-   const body=assistant.querySelector(".message-body");
-   if(body)body.append(el);else assistant.append(el);
-  }
+  if(assistant&&el.parentElement!==assistant)assistant.append(el);
   el.querySelector(".bb-title").textContent="Nytt spel";el.querySelector(".bb-now").textContent="";
   for(const sel of [".bb-assets",".bb-math-grid",".bb-frames",".bb-files"])el.querySelector(sel).replaceChildren();
   el.querySelector(".bb-verdict").textContent="";
@@ -2285,8 +2284,8 @@ $("#importGameButton")?.addEventListener("click",()=>{const input=$("#importGame
 $("#importGameInput")?.addEventListener("change",event=>{if(event.target.files?.length)importGameFolder(event.target.files);});
 try{const prompt=sessionStorage.getItem("nyaninja.import-prompt");if(prompt){sessionStorage.removeItem("nyaninja.import-prompt");const input=$("#commandInput");input.value=prompt;fitComposer();toast("Spelet är importerat. Skicka när du vill att NyaNinja bygger det.");if(!window.matchMedia("(hover: none)").matches)input.focus();}}catch{}
 try{const autoplay=Number(sessionStorage.getItem("nyaninja.autoplay")),autoplayUrl=sessionStorage.getItem("nyaninja.autoplay-url");sessionStorage.removeItem("nyaninja.autoplay");sessionStorage.removeItem("nyaninja.autoplay-url");if(Number.isSafeInteger(autoplay)&&autoplay>0)setTimeout(()=>{$("#projectPreview").classList.add("active");showProjectPreview(autoplay,autoplayUrl);},300);}catch{}
-// The home stage shows the latest saved games as soon as the page opens.
-setTimeout(()=>{if(!gameLibraryItems.length)loadGameLibrary();},400);
+// Load the saved-game shelf immediately after the Studio runtime is initialized.
+void loadGameLibrary();
 function isRecoverableStreamFailure(error){
  const reason=String(error?.message||error||""),failureCode=String(error?.code||"");
  return error instanceof TypeError||/STREAM_UNAVAILABLE|STREAM_STALLED|XAI_STREAM_INCOMPLETE|XAI_STREAM_FAILED|XAI_STREAM_SEQUENCE_GAP|Failed to fetch|NetworkError|network|WORKER_REQUEST_FAILED|UPSTREAM_TIMEOUT/i.test(reason)||["AGENT_RUN_FAILED","XAI_UPSTREAM_FAILED","XAI_RATE_LIMITED","MODEL_TIMEOUT"].includes(failureCode);
