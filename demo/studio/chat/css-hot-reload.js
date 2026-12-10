@@ -1,6 +1,6 @@
-// Optional CSS hot-reload client for NyaNinja workspace previews.
-// Include this script in a game/preview HTML so styles update without full reload
-// when the Studio sends { type: "nyaninja:css-hot-reload" }.
+// CSS hot-reload client for NyaNinja workspace previews.
+// Listens for { type: "nyaninja:css-hot-reload" } and refreshes stylesheets
+// without a full page reload. Auto-injected by preview-frame.html when possible.
 
 (function () {
   if (typeof window === "undefined") return;
@@ -17,18 +17,19 @@
 
   function hotReloadStylesheets() {
     const links = [...document.querySelectorAll('link[rel="stylesheet"]')];
+    let replaced = 0;
     for (const link of links) {
       const href = link.getAttribute("href");
-      if (!href) continue;
+      if (!href || href.startsWith("data:")) continue;
       const next = document.createElement("link");
       next.rel = "stylesheet";
       next.href = bust(href);
-      next.onload = () => link.remove();
+      if (link.media) next.media = link.media;
+      next.onload = () => { link.remove(); replaced++; };
       next.onerror = () => next.remove();
       link.parentNode.insertBefore(next, link.nextSibling);
     }
-    // Also re-apply any <style> tags that were injected dynamically if needed
-    document.dispatchEvent(new CustomEvent("nyaninja:css-hot-reloaded"));
+    document.dispatchEvent(new CustomEvent("nyaninja:css-hot-reloaded", { detail: { replaced } }));
   }
 
   window.addEventListener("message", (event) => {
@@ -36,6 +37,5 @@
     hotReloadStylesheets();
   });
 
-  // Expose for manual use / tests
   window.NyaNinjaCssHotReload = hotReloadStylesheets;
 })();
