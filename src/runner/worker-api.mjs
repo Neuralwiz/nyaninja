@@ -1249,6 +1249,18 @@ export function summarizeProjectOutcome(receipts, goal = '') {
     return false;
   });
   const claimLedger = build.claimLedger ? compactLedger(build.claimLedger) : null;
+  // A green ledger is useful only for the exact artifact produced by this build.
+  // This is the same artifact-notary principle used by Ninja's game candidate gate,
+  // adapted to NyaNinja's signed-artifact and claim-ledger pipeline.
+  if (gameRequired && build.claimLedger && (
+    build.claimLedger.schema !== 'nyaninja/game-claim-ledger/v1' ||
+    !/^[a-f0-9]{64}$/.test(artifactDigest ?? '') ||
+    build.claimLedger.artifactDigest !== artifactDigest
+  )) {
+    return { ...base, artifactPreviewUrl: null, status: 'incomplete',
+      reason: 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH', gameplayStatus: 'not_run',
+      ...(claimLedger ? { claimLedger, claimLedgerArtifactMismatch: true } : {}) };
+  }
   if (changedAfterBuild) {
     return { ...base, artifactPreviewUrl: null, status:'incomplete', reason:'PROJECT_CHANGED_AFTER_BUILD', gameplayStatus:'not_run', ...(claimLedger ? { claimLedger, claimLedgerStale: true } : {}) };
   }
