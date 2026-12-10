@@ -16,12 +16,10 @@ test('game production guidance registers complete owner-grounded requirements be
 test('game production guidance preserves genre-defining interactions instead of genericizing games', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
-    'Preserve the requested genre',
+    'PRESERVE THE OWNER-DEFINED GENRE',
     'generic arena/wave shooter',
-    'steering and track progression',
-    'tactical decisions and turns',
-    'gathering/crafting/survival pressure',
-    'real-time combat/build/loot progression'
+    'derive the mechanics that make this game recognizable directly from the owner’s words',
+    'rather than selecting from a predefined catalogue'
   ]) assert.ok(guidance.includes(phrase), 'missing guidance: ' + phrase);
 });
 
