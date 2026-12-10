@@ -79,6 +79,23 @@ const server = createServer(async (req, res) => {
     chatRequestIdentities.push({ projectId: payload.projectId ?? null, missionId: payload.missionId ?? null, clientMessageId: payload.clientMessageId ?? null, message: payload.message ?? null });
     log.push('chat:' + chatCalls + ':' + payload.message);
     if (scenario === 'research') return researchRun(res);
+    if (scenario === 'framing') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
+      res.write(': keepalive\\r\\n\\r\\n');
+      res.write('event: session\\r\\ndata: {"missionId":"m-framing","seq":1}\\r\\n\\r\\n');
+      // Deliberately split a single SSE event across network chunks and data fields.
+      res.write('event: delta\\r\\ndata: {"text":"SSE stream",\\r\\n');
+      setTimeout(() => {
+        res.write('data: "seq":2}\\r\\n\\r\\n');
+        // At-least-once replay of the same sequence must not append the text twice.
+        res.write('event: delta\\r\\ndata: {"text":" DUPLICATE","seq":2}\\r\\n\\r\\n');
+        setTimeout(() => {
+          res.write('event: heartbeat\\r\\ndata: {"seq":3}\\r\\n\\r\\n');
+          res.end('event: done\\r\\ndata: {"status":"completed","answer":"SSE stream","missionId":"m-framing","seq":4}\\r\\n\\r\\n');
+        }, 120);
+      }, 20);
+      return;
+    }
     if (scenario === 'drop') {
       if (chatCalls === 1) return sse(res, [['session', { missionId: 'm-drop' }], ['status', { phase: 'tool', toolName: 'web_search', label: 'Söker på webben' }], ['delta', { text: 'Halvvägs…' }]], { dropAfter: true });
       return sse(res, [['error', { error: 'AGENT_RUN_FAILED', message: 'busy', diagnostic: { message: 'MISSION_RUN_ALREADY_ACTIVE' } }]]);
@@ -220,7 +237,19 @@ check('composer is back to Skicka', done.mode === 'idle');
 await page.waitForTimeout(400);
 await page.screenshot({ path: resolve(OUTPUT, 'research-done.png') });
 
-// 2. Dropped connection: the answer lands in the same bubble, composer stays locked meanwhile.
+// 2. SSE framing: chunk boundaries, CRLF, multi-line data and duplicate replay stay lossless.
+scenario = 'framing';
+await page.evaluate(() => startNewMission());
+await send('Testa strömmande återkoppling');
+await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .message-body')?.textContent.includes('SSE stream'), null, { timeout: 10000 });
+await page.waitForTimeout(70);
+const framedDraft = await page.locator('.chat-message.assistant:last-child .message-body').textContent();
+check('SSE multi-line data survives split network chunks', framedDraft.trim() === 'SSE stream', framedDraft.trim());
+await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .turn-work')?.dataset.state === 'success', null, { timeout: 10000 });
+const framedFinal = await page.locator('.chat-message.assistant:last-child .message-body').textContent();
+check('duplicate replay sequence is ignored and final answer is stable', framedFinal.trim() === 'SSE stream', framedFinal.trim());
+
+// 3. Dropped connection: the answer lands in the same bubble, composer stays locked meanwhile.
 scenario = 'drop';chatCalls = 0;
 await page.evaluate(() => startNewMission());
 await send('Hur hög är Mount Everest enligt Wikipedia?');
