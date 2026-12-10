@@ -1860,7 +1860,7 @@ async function loadGameLibrary(){
  gameLibraryLoading=true;$("#gameLibraryStatus").textContent="Letar efter startbara spel…";
  try{
   const projects=knownProjects().map(item=>{let key=null;try{key=localStorage.getItem("nyaninja.project-key.v1:"+item.id);}catch{}return {...item,key:item.id===projectId?projectAccessKey:key};}).filter(item=>item.key&&/^[a-f0-9]{64}$/.test(item.key));
-  const results=await Promise.all(projects.map(async item=>{
+  await Promise.all(projects.map(async item=>{
    try{
     const response=await fetch("/v1/projects/"+encodeURIComponent(item.id)+"/games",{headers:{accept:"application/json","x-nyaninja-project-key":item.key},credentials:"same-origin",cache:"no-store"});
     if(!response.ok)return item.id===projectId?Promise.reject(new Error("GAME_LIBRARY_REQUEST_FAILED")):[];
