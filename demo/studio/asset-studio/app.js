@@ -21,7 +21,7 @@ function log(message, kind="ENGINE") {
   const text=document.createElement("span"); text.textContent=String(message).slice(0,500);
   row.append(time,label,text); box.append(row); box.scrollTop=box.scrollHeight;
 }
-function setBusy(value) { state.busy=value; $("#generate").disabled=value; $("#generate b").textContent=value?"Working…":"Generate asset"; $("#connection-state").innerHTML=value?"<i></i> PRODUCING":"<i></i> READY"; $("#stage-status").textContent=value?"WORKING":"READY"; }
+function setBusy(value) { state.busy=value; $("#generate").disabled=value; $("#import-asset").disabled=value; $("#generate b").textContent=value?"Working…":"Generate asset"; $("#connection-state").innerHTML=value?"<i></i> PRODUCING":"<i></i> READY"; $("#stage-status").textContent=value?"WORKING":"READY"; }
 function safeText(value, fallback="—") { return typeof value==="string" && value ? value : fallback; }
 async function refreshInventory() {
   const url="/v1/projects/"+state.project.projectId+"/assets";
@@ -63,6 +63,7 @@ function imageType(type) { return ["image/png","image/jpeg","image/webp","image/
 async function renderPreview(asset) {
   const stage=$("#stage-preview"); stage.replaceChildren();
   const src=await assetUrl(asset);
+  if(state.selected?.assetId!==asset.assetId)return;
   if(!src) { const fallback=document.createElement("div"); fallback.textContent="Preview unavailable"; fallback.className="strip-empty"; stage.append(fallback); return; }
   if(imageType(asset.contentType)) { const img=document.createElement("img"); img.src=src; img.alt=asset.role||"Selected asset"; stage.append(img); return; }
   if(asset.contentType==="video/mp4") { const video=document.createElement("video"); video.src=src; video.controls=true; video.playsInline=true; stage.append(video); return; }
@@ -183,7 +184,7 @@ const IMPORT_TYPES={
   mp4:["video/mp4","video"],woff2:["font/woff2","font"]
 };
 async function importAsset(file) {
-  if(!file)return;
+  if(state.busy||!file)return;
   if(file.size<1||file.size>8*1024*1024){toast("Maximal storlek är 8 MB.");return;}
   const ext=file.name.split(".").pop().toLowerCase(),meta=IMPORT_TYPES[ext];
   if(!meta){toast("Filformatet stöds inte.");return;}
