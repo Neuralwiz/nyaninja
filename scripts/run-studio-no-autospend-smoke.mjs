@@ -176,7 +176,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   check('the error is shown with a labelled button', /körfel/i.test(state1.preview) && /använder krediter/.test(state1.button), JSON.stringify(state1));
   await page.screenshot({ path: resolve(OUTPUT, 'preview-error.png') });
   await page.click('#previewInspect');
-  await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Klart efter ditt klick'), null, { timeout: 10000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-message.assistant')].some(node => node.textContent.includes('Klart efter ditt klick')), null, { timeout: 10000 });
   check('clicking it sends exactly one request, with a message id', state.chatPosts.length === 1 && Boolean(state.chatPosts[0].clientMessageId), String(state.chatPosts.length));
   check('no page errors (preview)', errors.length === 0, errors.join(' | '));
   await context.close();
