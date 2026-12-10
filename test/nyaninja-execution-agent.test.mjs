@@ -339,6 +339,11 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
   assert.match(agent, /bytes\[0\] === 0xff && bytes\[1\] === 0xd8/);
   assert.match(agent, /async listSavedGames\(\)/);
   assert.match(agent, /const next = \[entry\]/, 'one project keeps one current game card across builds');
+  assert.doesNotMatch(agent, /MAX_SAVED_GAMES/, 'the project library is no longer a multi-build gallery');
+  assert.match(agent, /SAVED_GAMES_CLEARED_KEY/);
+  assert.match(agent, /async isGameLibraryCleared\(\)/);
+  assert.match(agent, /ctx\.storage\.put\(SAVED_GAMES_CLEARED_KEY, true\)/);
+  assert.match(agent, /ctx\.storage\.delete\(SAVED_GAMES_CLEARED_KEY\)/, 'a new saved build reopens the library');
   assert.match(agent, /async clearSavedGames\(\)/);
   assert.match(agent, /SAVED_GAME_THUMB_PREFIX \+ game\.artifactDigest/);
   assert.match(agent, /async getSavedGameThumbnail\(/);
@@ -346,6 +351,9 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
   assert.match(api, /parts\[3\] === 'games' && parts\[5\] === 'thumbnail'/);
   assert.match(api, /parts\[3\] === 'games' && request\.method === 'DELETE'/);
   assert.match(api, /agent\.clearSavedGames\(\)/);
+  assert.match(api, /libraryCleared = typeof agent\.isGameLibraryCleared/);
+  assert.match(api, /saved\.length > 0 \|\| libraryCleared \|\| !entry/);
+  assert.doesNotMatch(api.slice(api.indexOf("if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET')"), api.indexOf("if (parts.length === 4 && parts[3] === 'missions'")), /games: \[\.\.\.saved/);
   assert.match(api, /parts\[3\] === 'asset' && request\.method === 'GET'/);
   assert.match(api, /createBuildArtifactPreviewCapability\(\{ projectId, executionNamespaceId, artifactDigest: game\.artifactDigest \}\)/);
   assert.match(api, /executionAgent\.saveBuildArtifactGame\(\{/);
