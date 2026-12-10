@@ -2302,6 +2302,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ? missionContext.history.find(item => item?.role === 'user' && typeof item.content === 'string')?.content
     : null) || (typeof body.message === 'string' ? body.message : '');
   const projectAssetScope = projectAssetScopeForGoal(ownerGoal, body.message);
+  const slotRequested = isExplicitSlotRequest(ownerGoal);
   const ownerApprovalRequests = [];
   if (missionContext?.runId) runId = missionContext.runId;
   let missionRunStarted = false;
@@ -3697,7 +3698,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     const containerFiles = { write: input => executionAgent.writeContainerFile(input), read: input => executionAgent.readContainerFile(input) };
     for (const tool of createBrowserTools({ runBrowser, emit, onDocument: rememberPage, files: containerFiles })) registry.register(tool);
     // Slot Intelligence plugin: same Browser Run tab and Mission Core, fixed programs, play money only.
-    registry.register(createSlotPlaytestTool({ runBrowser, emit }));
+    registry.register({ ...createSlotPlaytestTool({ runBrowser, emit }), availability: slotRequested });
     registry.register({
       name: 'browser_handoff',
       description: 'When a website requires the human to log in, complete MFA/CAPTCHA or enter sensitive information, mint a fresh Cloudflare Live View link and hand control to the user. The link is sent only to the chat UI and MUST NOT be returned to the model or stored.',
@@ -3949,6 +3950,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           inspectSlotProject({ files, readFile })
         ]);
         const slotConfirmed = slotDomain?.detection?.status === 'slot_domain_detected';
+        if (slotConfirmed) {
+          for (const name of ['slot_playtest', 'slot_design_math', 'slot_asset_plan']) {
+            if (registry.get(name)) registry.setAvailability(name, true);
+          }
+        }
         return {
           ...game, projectIntelligence, slotDomain,
           ...(slotConfirmed ? { specializedProductionGuidance: slotProductionGuidance() } : {})
@@ -3957,10 +3963,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
     registry.register(createGameMomentsTool({ projectCoordinator, emit }));
-    registry.register(createSlotDesignMathTool({ projectCoordinator, emit }));
+    registry.register({ ...createSlotDesignMathTool({ projectCoordinator, emit }), availability: slotRequested });
     registry.register(createGameQualityDirectorTool({
       emit,
-      isToolAvailable: name => Boolean(registry.get(name)),
+      isToolAvailable: name => Boolean(registry.get(name)?.availability),
       persistDecision: async decision => {
         if (!missionId || !missionRunStarted) throw new Error('MISSION_JOURNAL_UNAVAILABLE');
         const before = activityIndex;
@@ -4489,7 +4495,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           },
           emit
         }));
-        registry.register(createSlotAssetPlanTool({ projectCoordinator, projectId }));
+        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId }), availability: slotRequested });
       }
       registry.register({
         name: 'game_asset_upload',
