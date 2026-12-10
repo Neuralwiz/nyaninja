@@ -110,8 +110,12 @@ window.addEventListener("message",event=>{
  }
 });
 async function inspectPreview(image,revision,runtimeError=null){
- const form=$("#commandForm");
- if(autoInspectBusy||previewInspectionRevision===revision||form.classList.contains("busy"))return;
+ if(autoInspectBusy||previewInspectionRevision===revision)return;
+ if(activeChatController&&!activeChatController.signal.aborted){
+  setPreviewState("Vänta tills den pågående körningen är klar innan du granskar","warning");
+  offerPreviewInspection({image,revision,error:runtimeError});
+  return;
+ }
  previewInspectionRevision=revision;autoInspectBusy=true;
  activeChatController=new AbortController();const inspectController=activeChatController;
  setComposerBusy(true);showChatSurface();
