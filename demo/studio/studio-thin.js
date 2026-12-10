@@ -12,6 +12,7 @@ import { attachProjectIntel } from "./chat/project-intel.js";
 
 const $ = s => document.querySelector(s);
 document.documentElement.classList.add("chat-only");
+// Always start fresh – do not restore previous conversation on load
 
 let chatLog = $("#chatLog");
 let currentStreaming = null;
@@ -154,7 +155,36 @@ function showEmptyState() {
   });
   log.appendChild(empty);
 }
+
+function resetToStart() {
+  abortCtrl?.abort();
+  abortCtrl = null;
+  currentStreaming = null;
+  lastUserText = "";
+  const log = ensureLog();
+  log.innerHTML = "";
+  setStatus("Redo");
+  showStop(false);
+  showEmptyState();
+  const title = $("#chatTitle");
+  if (title) title.textContent = "Ny chatt";
+  const project = $("#projectTitle");
+  if (project) project.textContent = "Nytt projekt";
+}
+
+function wireLogo() {
+  const brand = document.querySelector(".studio-brand");
+  if (!brand) return;
+  brand.style.cursor = "pointer";
+  brand.title = "Ny chatt";
+  brand.onclick = (e) => {
+    e.preventDefault();
+    resetToStart();
+  };
+}
+
 showEmptyState();
+wireLogo();
 
 if (form && input) {
   form.addEventListener("submit", (e) => {
