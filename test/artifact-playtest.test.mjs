@@ -48,7 +48,7 @@ test('replaying the recorded Chrome run through the orchestrator yields the same
   assert.ok(events.some(event => event.type === 'gameplay.playtest_scenario_started'));
   assert.ok(events.some(event => event.type === 'gameplay.playtest_scenario_completed'));
   const streamedFrames = events.filter(event => event.type === 'gameplay.playtest_frame');
-  assert.ok(streamedFrames.length >= 10, 'frames are streamed as soon as each scenario captures them');
+  assert.equal(streamedFrames.length, 6, 'the first six key frames stream live without duplicating the full evidence bundle');
   assert.ok(streamedFrames.every(frame => frame.mediaType === 'image/jpeg' && /^[a-f0-9]{64}$/.test(frame.sha256)));
 });
 
