@@ -21,7 +21,7 @@ let mission = null;
 
 function initMission() {
   if (mission) return;
-  const mount = document.querySelector(".command-form") || document.body;
+  const mount = document.querySelector("#commandForm")?.parentElement || document.body;
   mission = createMissionStatus(mount);
 }
 function ensureLog() {
@@ -135,6 +135,26 @@ function showStop(show) {
   }
   if (stopBtn) stopBtn.style.display = show ? "" : "none";
 }
+
+function showEmptyState() {
+  const log = ensureLog();
+  if (log.children.length) return;
+  const empty = document.createElement("div");
+  empty.className = "empty-state";
+  empty.innerHTML = `
+    <div class="empty-title">Vad vill du bygga?</div>
+    <div class="empty-suggestions">
+      <button type="button" class="suggestion" data-prompt="Gör ett enkelt plattformsspel">Plattformsspel</button>
+      <button type="button" class="suggestion" data-prompt="Förklara hur det här projektet fungerar">Förklara projektet</button>
+      <button type="button" class="suggestion" data-prompt="Bygg en liten todo-app">Todo-app</button>
+    </div>
+  `;
+  empty.querySelectorAll("button").forEach(btn => {
+    btn.onclick = () => sendMessage(btn.dataset.prompt);
+  });
+  log.appendChild(empty);
+}
+showEmptyState();
 
 if (form && input) {
   form.addEventListener("submit", (e) => {
