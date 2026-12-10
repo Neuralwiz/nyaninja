@@ -1,6 +1,6 @@
 # Godot Web Runtime — export and browser boundary
 
-Status: the first fail-closed export contract and browser isolation profile are implemented. A production exporter, object-storage publisher, iframe host and live Godot browser proof are not yet wired or verified.
+Status: the fail-closed export contract, engine-neutral adapter selection, Godot Web build planner and byte-verified export manifest are implemented with tests. The production exporter, object-storage publisher, iframe host and live Godot browser proof are not yet wired or verified.
 
 ## Supported first target
 
