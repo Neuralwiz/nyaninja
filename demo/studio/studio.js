@@ -996,6 +996,7 @@ const buildBoard=(()=>{
   }
   if(phase==="game_saved"){mark("saved","done");if(p.title){el.querySelector(".bb-title").textContent=p.title;titleCurrentProject(p.title);}gameLibraryItems=[];loadGameLibrary();}
  };
+ // Browser Run emits a bounded set of signed-artifact snapshots as scenarios finish; keep them attached to this assistant turn.
  const frame=(assistant,payload,{live=true}={})=>{
   if(turn!==assistant||!el||!payload||payload.mediaType!=="image/jpeg"||typeof payload.data!=="string"||
      payload.data.length>1_600_000||!/^[A-Za-z0-9+/]+={0,2}$/.test(payload.data)||!/^[a-f0-9]{64}$/.test(payload.sha256||"")||
