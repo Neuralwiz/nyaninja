@@ -12,9 +12,19 @@ Implementation quality includes coherent visual direction, readable silhouettes,
 
 ## Game-first HUD and Roblox-inspired production methods
 
-**Hard rule — no covering overlays.** Generated games must not create permanent or start-screen overlays that cover the playfield. This includes title cards, start menus, "how to play" boxes, restart panels, WASD cards, control legends, floating help, and debug badges. The game world must be visible and interactive immediately. Do not render a centered modal, card, or panel with buttons like "Start", "How to play", or "Restart" on top of the canvas.
+**Hard rule — no covering overlays. Ever.**
 
-Explain controls only in the chat response or behind an explicitly opened pause menu that the player chooses to open. Show at most a tiny, temporary hint (one short line, auto-dismiss) the first time a non-obvious interaction is needed. Mobile touch controls, if needed, stay at the edges and never cover important play areas.
+Generated games must never create any start screen, title card, modal, centered panel, or overlay that covers the playfield. This is a hard failure, not a preference.
+
+Forbidden examples (do not generate these):
+- A box with a game title and buttons like "Gå ut", "Hur man spelar", "Börja om", "Start", "How to play", or "Restart"
+- Any centered card, dialog, or panel on top of the canvas at load
+- WASD cards, control legends, floating help panels, or debug badges
+- Any UI that the player must click through before the world is interactive
+
+The game world must be visible and interactive the moment the page loads. The player should be able to move and act immediately.
+
+Controls and restart are explained only in the chat response. If a pause menu is needed, it must be explicitly opened by the player (e.g. Escape key) and must not appear by default. At most one tiny, temporary hint (one short line that auto-dismisses) may appear the first time a non-obvious interaction is required. Mobile touch controls, if needed, stay at the edges and never cover important play areas.
 
 Borrow Roblox Studio's production discipline without importing its UI or block aesthetic: reusable version-pinned modules, hierarchical scene organization, coherent material families, terrain/biome composition, intentional asset reuse, and performance-aware loading. These methods complement the existing hash-pinned project asset inventory and art bible.
 
