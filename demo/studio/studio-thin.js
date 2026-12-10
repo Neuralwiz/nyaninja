@@ -1,3 +1,7 @@
+// NOT THE ACTIVE STUDIO ENTRYPOINT.
+// demo/studio/index.html loads studio.js as the single production runtime.
+// This alternate chat-first shell is not wired into the live UI; port any useful feature into studio.js
+// and its real browser smoke tests before considering this file for activation.
 // State-of-the-art chat-first orchestrator – plan, regenerate, status
 import { renderChatMarkdown } from "./chat/markdown.js";
 import { createTurn, finishTurn, attachSources, attachActivity, attachPlan, addRegenerate, attachReasoning, attachToolCard } from "./chat/turns.js";
