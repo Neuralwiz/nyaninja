@@ -1,11 +1,47 @@
 import { createHash } from 'node:crypto';
 import { verifyEvidenceEntry } from './evidence-ledger.mjs';
 import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
+import { canonicalJson } from './journal.mjs';
 
 const DIGEST = /^[a-f0-9]{64}$/;
 const PROOF_KINDS = new Set(['test', 'build', 'runtime', 'browser', 'experiment', 'observation']);
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const fail = code => { throw new Error(code); };
+
+/**
+ * Merge evidence from the Mission's per-run journals without allowing an evidenceId
+ * collision to hide a conflicting receipt. Identical retries are safely deduplicated.
+ */
+export function collectMissionEvidenceEntries(journals) {
+  if (!Array.isArray(journals) || journals.some(journal => !Array.isArray(journal?.entries))) {
+    fail('REQUIREMENT_COVERAGE_JOURNALS_INVALID');
+  }
+  const byId = new Map();
+  for (const journal of journals) {
+    for (const entry of journal.entries) {
+      if (entry?.kind !== 'evidence') continue;
+      const evidenceId = entry.input?.evidence?.evidenceId;
+      if (typeof evidenceId !== 'string' || !/^ev_[A-Za-z0-9_-]{1,120}$/.test(evidenceId)) {
+        fail('REQUIREMENT_EVIDENCE_ID_INVALID');
+      }
+      const key = evidenceId;
+      const existing = byId.get(key);
+      if (existing) {
+        const identity = item => canonicalJson({
+          evidence: item.input?.evidence ?? null,
+          signature: item.output?.signature ?? null,
+          signatureStatus: item.output?.signatureStatus ?? null
+        });
+        if (identity(existing) !== identity(entry)) {
+          fail('REQUIREMENT_EVIDENCE_ID_COLLISION');
+        }
+        continue;
+      }
+      byId.set(key, entry);
+    }
+  }
+  return [...byId.values()];
+}
 
 /** Read-only requirement projection over the existing Mission plan, task store and RunJournal. */
 export async function projectRequirementCoverage({ contract, compiledPlan, taskStates, journal, verificationOptions = {} } = {}) {
