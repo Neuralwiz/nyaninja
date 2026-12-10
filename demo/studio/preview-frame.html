@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NyaNinja Preview</title>
+<style>
+  html,body{margin:0;height:100%;background:#000;overflow:hidden}
+  iframe{border:0;width:100%;height:100%;background:#000}
+</style>
+</head>
+<body>
+<iframe id="inner" sandbox="allow-scripts allow-forms allow-modals allow-same-origin"></iframe>
+<script>
+(function(){
+  const params = new URLSearchParams(location.search);
+  const target = params.get("src");
+  const frame = document.getElementById("inner");
+  if (!target) {
+    document.body.innerHTML = '<p style="color:#888;font:14px system-ui;padding:20px">Ingen preview-URL.</p>';
+    return;
+  }
+
+  // Hot-reload client that will be injected when possible
+  const hotReloadSrc = new URL("./chat/css-hot-reload.js", location.href).href;
+
+  function injectHotReload(win) {
+    try {
+      const doc = win.document;
+      if (doc.querySelector("script[data-nyaninja-hot]")) return;
+      const s = doc.createElement("script");
+      s.src = hotReloadSrc;
+      s.dataset.nyaninjaHot = "1";
+      s.async = true;
+      (doc.head || doc.documentElement).appendChild(s);
+    } catch (e) {
+      // Cross-origin – fall back to postMessage only
+    }
+  }
+
+  frame.addEventListener("load", () => {
+    injectHotReload(frame.contentWindow);
+  });
+
+  // Forward CSS hot-reload messages from parent into the inner frame
+  window.addEventListener("message", (event) => {
+    if (event.data?.type !== "nyaninja:css-hot-reload") return;
+    try {
+      frame.contentWindow?.postMessage(event.data, "*");
+    } catch {}
+  });
+
+  // Load target with cache-bust
+  const bust = target.includes("?") ? `&_=${Date.now()}` : `?_=${Date.now()}`;
+  frame.src = target + bust;
+})();
+</script>
+</body>
+</html>
