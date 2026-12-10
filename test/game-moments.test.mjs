@@ -95,3 +95,12 @@ test('living symbols: liven/celebrate/still exist, pose drives canvas games dete
   assert.deepEqual(M.pose('scatter', 800, 1), { scale: 1, rotate: 0, dy: 0, glow: 0, shine: null });
   assert.equal(M.liven([], { style: 'premium' }).name, 'liven');
 });
+
+
+test('default reward moments use neutral game language, never casino win labels', () => {
+  const root = {};
+  new Function('window', 'globalThis', gameMomentsSource().replace('typeof window !== "undefined" ? window : globalThis', 'window'))(root, root);
+  const tiers = root.NyaMoments.report().config.tiers;
+  assert.deepEqual(tiers.map(t => t.label), ['GREAT!', 'EPIC!', 'LEGENDARY!', 'MYTHIC!']);
+  assert.ok(!tiers.some(t => /BIG WIN|MEGA WIN|FREE SPINS/i.test(t.label)));
+});
