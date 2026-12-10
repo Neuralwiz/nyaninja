@@ -55,7 +55,9 @@ test('background execution is opt-in per mission and page exit stops the active 
 
 test('other project chat lists expose a direct stop action for journal-marked active missions', () => {
   assert.match(source, /mission\.lastAgentRun\?\.status==="running"/);
-  assert.match(source, /\/missions\/"\+encodeURIComponent\(mission\.missionId\)\+"\/live\/stop/);
+  assert.ok(source.includes('const base="/v1/projects/"+encodeURIComponent(ownerProjectId)+"/missions/"+encodeURIComponent(mission.missionId)+"/live";'));
+  assert.ok(source.includes('fetch(base+"/status"'));
+  assert.ok(source.includes('fetch(base+"/stop"'));
   assert.match(source, /Körningen stoppades\. Projektfiler och chatthistorik finns kvar/);
   assert.ok(source.includes('const checked=await fetch(base+"/status"'));
 });
