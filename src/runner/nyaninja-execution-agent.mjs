@@ -702,12 +702,33 @@ export class NyaNinjaExecutionAgent extends Agent {
   // workspace history and build artifacts are deliberately preserved.
   async clearSavedGames() {
     const list = await this.listSavedGames();
-    for (const game of list) {
-      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + game.artifactDigest);
-    }
     await this.ctx.storage.delete(SAVED_GAMES_KEY);
     await this.ctx.storage.put(SAVED_GAMES_CLEARED_KEY, true);
-    return { deleted: list.length };
+
+    // Clearing the gallery removes its artifact pins, but preserves the normal
+    // bounded build history. Delete only saved artifacts outside that history,
+    // and only blobs that are not referenced by any retained manifest.
+    const indexValue = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
+    const retainedDigests = Array.isArray(indexValue)
+      ? indexValue.filter(value => /^[a-f0-9]{64}$/.test(value))
+      : [];
+    const retainedBlobs = new Set();
+    for (const digest of retainedDigests) {
+      const manifest = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of manifest?.files ?? []) retainedBlobs.add(file.sha256);
+    }
+    for (const game of list) {
+      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + game.artifactDigest);
+      if (retainedDigests.includes(game.artifactDigest)) continue;
+      const manifestKey = BUILD_ARTIFACT_PREFIX + "manifest:" + game.artifactDigest;
+      const manifest = await this.ctx.storage.get(manifestKey);
+      await this.ctx.storage.delete(manifestKey);
+      for (const file of manifest?.files ?? []) {
+        if (!/^[a-f0-9]{64}$/.test(file?.sha256 ?? "") || retainedBlobs.has(file.sha256)) continue;
+        await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
+      }
+    }
+    return { deleted: list.length, retainedBuilds: retainedDigests.length };
   }
 
   async isGameLibraryCleared() {
