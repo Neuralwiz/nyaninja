@@ -188,13 +188,13 @@ test("Game and build activity no longer opens a separate Studio surface", () => 
   const newsStart = appScript.indexOf("function studioHasNews()");
   const newsEnd = appScript.indexOf("function studioHasQuietNews()", newsStart);
   assert.ok(newsStart >= 0 && newsEnd > newsStart);
-  assert.doesNotMatch(appScript.slice(newsStart, newsEnd), /setStudioOpen\\(true\\)/);
+  assert.doesNotMatch(appScript.slice(newsStart, newsEnd), /setStudioOpen\(true\)/);
 });
 
 test("each game build stays attached to its own assistant turn", () => {
-  assert.match(appScript, /const boards=new Map\\(\\)/);
-  assert.match(appScript, /const getState=\\(assistant,create=false\\)=>/);
-  assert.match(appScript, /target\\.append\\(el\\)/);
+  assert.match(appScript, /const boards=new Map\(\)/);
+  assert.match(appScript, /const getState=\(assistant,create=false\)=>/);
+  assert.match(appScript, /target\.append\(el\)/);
   assert.doesNotMatch(appScript, /id="buildBoard"/);
 });
 
