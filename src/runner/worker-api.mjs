@@ -24,7 +24,7 @@ import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract } from '../core/game-requirement-contract.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
-import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, isGamePlaytestRequest, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, isGamePlaytestRequest, isGameProjectInspection, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
@@ -3780,10 +3780,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           inspectProjectIntelligence({ files, readFile }),
           inspectSlotProject({ files, readFile })
         ]);
-        const recognizedEngine = Array.isArray(game.project?.engines) && game.project.engines.some(engine => engine?.id && engine.id !== 'unknown');
-        const gameplaySignalCount = Array.isArray(game.gameplaySignals) ? game.gameplaySignals.filter(signal => signal.status === 'source_signal_found').length : 0;
-        const canvasEntry = Array.isArray(game.entrypoints) && game.entrypoints.some(entry => /canvas/i.test(entry));
-        gameProjectInspected = Boolean(recognizedEngine || gameplaySignalCount >= 3 || canvasEntry);
+        gameProjectInspected = isGameProjectInspection(game);
         return { ...game, projectIntelligence, slotDomain };
       }
     });
