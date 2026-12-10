@@ -1,174 +1,217 @@
-// State-of-the-art chat-first orchestrator – plan, regenerate, status
 import { renderChatMarkdown } from "./chat/markdown.js";
-import { createTurn, finishTurn, attachSources, attachActivity, attachPlan, addRegenerate, attachReasoning, attachToolCard } from "./chat/turns.js";
+import {
+  createTurn, finishTurn, attachSources, attachActivity, attachPlan,
+  addRegenerate, attachReasoning, attachToolCard
+} from "./chat/turns.js";
 import { streamChat } from "./chat/stream.js";
-import { startVoiceSession } from "./chat/webrtc.js";
 import { attachAssetCard } from "./chat/assets.js";
 import { attachFilePreview } from "./chat/preview.js";
 import { createMissionStatus } from "./chat/mission.js";
 import { attachSuggestions, attachCodeCopy, defaultSuggestions } from "./chat/suggestions.js";
 
-const $ = s => document.querySelector(s);
+const $ = selector => document.querySelector(selector);
 document.documentElement.classList.add("chat-only");
 
+const form = $("#commandForm");
+const input = $("#commandInput");
+const sendButton = form?.querySelector('button[type="submit"]');
 let chatLog = $("#chatLog");
-let currentStreaming = null;
-let abortCtrl = null;
+let activeController = null;
+let activeTurn = null;
 let lastUserText = "";
-let mission = null;
+let turnCounter = 0;
 
-function initMission() {
-  if (mission) return;
-  const mount = document.querySelector(".command-form") || document.body;
-  mission = createMissionStatus(mount);
+function setStatus(label, tone = "success") {
+  const state = $("#headerOperatorState");
+  if (!state) return;
+  state.dataset.tone = tone;
+  const span = state.querySelector("span");
+  if (span) span.textContent = String(label || "Redo");
 }
+
 function ensureLog() {
   if (!chatLog) chatLog = $("#chatLog");
   return chatLog;
 }
 
-function setStatus(text, tone = "success") {
-  const el = $("#headerOperatorState");
-  if (!el) return;
-  el.dataset.tone = tone;
-  const span = el.querySelector("span");
-  if (span) span.textContent = text;
-}
-
-function addChatMessage(role, content, {streaming = false, sources = null} = {}) {
+function addChatMessage(role, content, { streaming = false } = {}) {
   const log = ensureLog();
-  const item = document.createElement("div");
+  if (!log) return null;
+  const item = document.createElement("article");
   item.className = `message message-${role}`;
-  item.innerHTML = `<div class="message-body"></div>`;
-  const body = item.querySelector(".message-body");
+  const body = document.createElement("div");
+  body.className = "message-body";
   if (content) renderChatMarkdown(body, content);
-  if (streaming) {
-    createTurn(item);
-    currentStreaming = item;
-  } else {
-    finishTurn(item, {state: "done"});
-  }
-  if (sources) attachSources(item, sources);
-  log.appendChild(item);
+  item.append(body);
+  if (streaming) createTurn(item);
+  else finishTurn(item, { state: "done" });
+  log.append(item);
   log.scrollTop = log.scrollHeight;
   return item;
 }
 
-function updateStreaming(text) {
-  if (!currentStreaming) return;
-  const body = currentStreaming.querySelector(".message-body");
-  if (body) renderChatMarkdown(body, text);
-  ensureLog().scrollTop = ensureLog().scrollHeight;
+function scrollIfNearBottom(log) {
+  if (!log) return;
+  const remaining = log.scrollHeight - log.scrollTop - log.clientHeight;
+  if (remaining < 140) log.scrollTop = log.scrollHeight;
 }
 
-function endStreaming(finalText, sources) {
-  if (!currentStreaming) return;
-  const body = currentStreaming.querySelector(".message-body");
-  if (body && finalText) renderChatMarkdown(body, finalText, sources);
-  attachCodeCopy(currentStreaming);
-  finishTurn(currentStreaming, {state: "done"});
-  if (sources) attachSources(currentStreaming, sources);
-  addRegenerate(currentStreaming, () => sendMessage(lastUserText));
-  attachSuggestions(currentStreaming, defaultSuggestions(lastUserText));
-  currentStreaming = null;
-  setStatus("Redo");
-  showStop(false);
+function renderTurnText(item, text) {
+  const body = item?.querySelector(".message-body");
+  if (!body) return;
+  renderChatMarkdown(body, text);
+  scrollIfNearBottom(ensureLog());
 }
 
-async function sendMessage(text) {
-  if (!text?.trim()) return;
+function finishAssistantTurn(item, mission, finalText, sources, state = "done") {
+  if (!item || item.dataset.finalized === "true") return;
+  item.dataset.finalized = "true";
+  if (finalText !== undefined) renderTurnText(item, finalText);
+  if (sources) attachSources(item, sources);
+  attachCodeCopy(item);
+  finishTurn(item, { state });
+  if (state === "done") {
+    addRegenerate(item, () => sendMessage(lastUserText));
+    attachSuggestions(item, defaultSuggestions(lastUserText));
+  }
+  mission?.update({ type: state === "done" ? "done" : state === "error" ? "error" : "unknown" });
+  if (activeTurn === item) {
+    activeTurn = null;
+    activeController = null;
+    setComposerMode("idle");
+    setStatus(state === "done" ? "Redo" : state === "error" ? "Fel" : "Avbruten",
+      state === "done" ? "success" : state === "error" ? "error" : "warning");
+  }
+}
+
+function setComposerMode(mode) {
+  if (!form || !sendButton) return;
+  form.dataset.mode = mode;
+  sendButton.setAttribute("aria-label", mode === "running" ? "Stoppa agenten" : "Skicka");
+  const label = sendButton.querySelector(".send-label");
+  if (label) label.textContent = mode === "running" ? "Stoppa" : "Skicka";
+}
+
+function stopActiveTurn() {
+  if (!activeController) return;
+  activeController.abort();
+}
+
+async function sendMessage(rawText) {
+  const text = String(rawText ?? "").trim();
+  if (!text) return;
+  if (activeController) {
+    const previous = activeTurn;
+    activeController.abort();
+    if (previous) {
+      finishTurn(previous, { state: "interrupted" });
+      previous.dataset.finalized = "true";
+    }
+  }
+
   lastUserText = text;
   addChatMessage("user", text);
-  abortCtrl?.abort();
-  abortCtrl = new AbortController();
-  setStatus("Tänker…", "working");
-  initMission();
-  mission?.update({ type: "thinking" });
-  showStop(true);
-  addChatMessage("assistant", "", {streaming: true});
-  await streamChat({
+  const item = addChatMessage("assistant", "", { streaming: true });
+  if (!item) {
+    setStatus("Chatten kunde inte starta", "error");
+    return;
+  }
+
+  const controller = new AbortController();
+  const turnId = ++turnCounter;
+  activeController = controller;
+  activeTurn = item;
+  const mission = createMissionStatus(item);
+  mission.update({ type: "thinking" });
+  setComposerMode("running");
+  setStatus("Arbetar…", "working");
+
+  let pendingText = "";
+  let framePending = false;
+  const paint = textValue => {
+    pendingText = textValue;
+    if (framePending) return;
+    framePending = true;
+    requestAnimationFrame(() => {
+      framePending = false;
+      if (activeTurn === item && item.dataset.finalized !== "true") renderTurnText(item, pendingText);
+    });
+  };
+
+  const result = await streamChat({
     message: text,
-    signal: abortCtrl.signal,
-    onDelta: updateStreaming,
-    onActivity: (evt) => {
-      mission?.update(evt);
-      if (!currentStreaming) return;
-      if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
-      else if (evt.plan) attachPlan(currentStreaming, evt.plan);
-      else if (evt.asset) attachAssetCard(currentStreaming, evt.asset);
-      else if (evt.file || evt.diff) attachFilePreview(currentStreaming, evt.file || evt);
-      else if (evt.tool || evt.name) attachToolCard(currentStreaming, evt);
-      else attachActivity(currentStreaming, evt);
+    signal: controller.signal,
+    onDelta: fullText => paint(fullText),
+    onActivity: event => {
+      if (activeTurn !== item || item.dataset.finalized === "true") return;
+      mission.update(event);
+      if (event.reasoning) attachReasoning(item, event.reasoning);
+      if (event.plan) attachPlan(item, event.plan);
+      if (event.asset) attachAssetCard(item, event.asset);
+      if (event.file || event.diff) attachFilePreview(item, event.file || event);
+      if (event.tool || event.name) attachToolCard(item, event);
+      if (event.activity || event.label || event.detail || event.type) attachActivity(item, event.activity || event);
+      scrollIfNearBottom(ensureLog());
     },
-    onDone: (full, sources) => { mission?.update({ type: "done" }); endStreaming(full, sources); },
-    onError: (err) => {
-      mission?.update({ type: "error", detail: err.message });
-      endStreaming(`Något gick fel: ${err.message}`);
-      setStatus("Fel", "error");
+    onDone: (fullText, sources) => {
+      if (activeTurn !== item || item.dataset.finalized === "true") return;
+      finishAssistantTurn(item, mission, fullText, sources, "done");
+    },
+    onError: error => {
+      if (activeTurn !== item || item.dataset.finalized === "true") return;
+      const isInterrupted = /anslutningen stängdes|network|failed to fetch/i.test(String(error?.message || ""));
+      const message = isInterrupted
+        ? "Anslutningen bröts innan ett bekräftat slutresultat kom tillbaka. Utfallet är därför osäkert – kontrollera projektets senaste status innan du startar om arbetet."
+        : `Jag kunde inte slutföra körningen: ${error?.message || "okänt fel"}`;
+      finishAssistantTurn(item, mission, message, null, isInterrupted ? "interrupted" : "error");
     }
   });
-}
 
-window.NyaNinjaChat = {
-  renderChatMarkdown, createTurn, finishTurn, attachSources, attachActivity, attachPlan,
-  addChatMessage, updateStreaming, endStreaming, sendMessage, startVoiceSession
-};
-
-const form = $("#commandForm");
-const input = $("#commandInput");
-// Stop button
-let stopBtn = null;
-function showStop(show) {
-  if (!form) return;
-  if (show && !stopBtn) {
-    stopBtn = document.createElement("button");
-    stopBtn.type = "button";
-    stopBtn.className = "suggestion stop-btn";
-    stopBtn.textContent = "Stoppa";
-    stopBtn.style.marginLeft = "8px";
-    stopBtn.onclick = () => abortCtrl?.abort();
-    form.appendChild(stopBtn);
+  if (turnId !== turnCounter || activeTurn !== item || item.dataset.finalized === "true") return;
+  if (result.status === "aborted") {
+    finishAssistantTurn(item, mission, "Körningen stoppades. Inget slutresultat har bekräftats.", null, "interrupted");
+  } else if (result.status === "error") {
+    finishAssistantTurn(item, mission, "Körningen avslutades utan ett bekräftat slutresultat.", null, "error");
   }
-  if (stopBtn) stopBtn.style.display = show ? "" : "none";
 }
 
 if (form && input) {
-  form.addEventListener("submit", (e) => {
-    e.preventDefault();
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    if (form.dataset.mode === "running") {
+      stopActiveTurn();
+      return;
+    }
     const text = input.value.trim();
     if (!text) return;
     input.value = "";
     input.style.height = "auto";
     sendMessage(text);
   });
+
   input.addEventListener("input", () => {
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight, 160) + "px";
   });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
+
+  input.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
       form.requestSubmit();
     }
   });
 }
 
-if (form && !form.querySelector(".voice-btn")) {
-  const voiceBtn = document.createElement("button");
-  voiceBtn.type = "button";
-  voiceBtn.className = "suggestion voice-btn";
-  voiceBtn.textContent = "Röst";
-  voiceBtn.style.marginLeft = "8px";
-  let session = null;
-  voiceBtn.onclick = async () => {
-    if (session) {
-      session.stop();
-      session = null;
-      voiceBtn.textContent = "Röst";
-      return;
-    }
-    session = await startVoiceSession({});
-    voiceBtn.textContent = "Stoppa";
-  };
-  form.appendChild(voiceBtn);
-}
+window.NyaNinjaChat = {
+  renderChatMarkdown,
+  createTurn,
+  finishTurn,
+  attachSources,
+  attachActivity,
+  attachPlan,
+  addChatMessage,
+  sendMessage,
+  stopActiveTurn
+};
+
+setComposerMode("idle");
