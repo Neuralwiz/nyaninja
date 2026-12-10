@@ -336,7 +336,7 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         item.sha256 = sha256;
         const frame = { label: item.label, mediaType: 'image/jpeg', data: fetched.result.data, sha256 };
         frames.push(frame);
-        emit({ type: 'gameplay.playtest_frame', scenario: id, ...frame });
+        if (frames.length <= 6) emit({ type: 'gameplay.playtest_frame', scenario: id, ...frame });
       } catch {}
     }
     emit({ type: 'gameplay.playtest_scenario_completed', scenario: id, index: index + 1, count: plan.length, ok: !run.scenarios[id].error });
