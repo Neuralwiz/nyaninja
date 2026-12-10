@@ -305,7 +305,7 @@ test('Commander refuses a plan that silently omits a registered owner requiremen
   await assert.rejects(commitCommanderMissionPlan({
     coordinator, projectId: 'project-1', missionId: 'mission-1', runId: 'run-2',
     plan: { schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
-      maxParallelism: 1, tasks: [{ id: 'inspect', requirementIds: ['auth'] }] }
+      maxParallelism: 1, tasks: [{ id: 'inspect', requirementIds: ['search', 'auth'] }] }
   }), /COMMANDER_PLAN_REQUIREMENT_MAPPING_INCOMPLETE/);
   assert.equal(appended, false);
 });
