@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { parseSseFrame, streamChat } from "../demo/studio/chat/stream.js";
+const identity = { projectId: "a".repeat(32), missionId: "mission-test", projectKey: "b".repeat(64), clientMessageId: "client-message-0001" };
 import { escapeHtml, safeHttpUrl } from "../demo/studio/chat/safe-html.js";
 import { highlightCode } from "../demo/studio/chat/highlight.js";
 
@@ -15,6 +16,7 @@ test("SSE parser ignores comments and joins repeated data fields with newlines",
 
 test("SSE stream handles chunk boundaries, CRLF and duplicate sequence numbers", async () => {
   const originalFetch = globalThis.fetch;
+  let requestOptions = null;
   const encoder = new TextEncoder();
   const chunks = [
     "event: message\r\ndata: {\"seq\":1,\"delta\":\"Hel",
@@ -22,23 +24,30 @@ test("SSE stream handles chunk boundaries, CRLF and duplicate sequence numbers",
     "event: activity\r\ndata: {\"seq\":2,\"type\":\"build\",\"label\":\"Bygger\"}\r\n\r\n",
     "event: done\r\ndata: {\"done\":true}\r\n\r\n"
   ];
-  globalThis.fetch = async () => new Response(new ReadableStream({
+  globalThis.fetch = async (url, options) => { requestOptions = { url, options }; return new Response(new ReadableStream({
     start(controller) {
       for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
       controller.close();
     }
-  }), { status: 200, headers: { "content-type": "text/event-stream" } });
+  }), { status: 200, headers: { "content-type": "text/event-stream", "x-nyaninja-live-epoch": "epoch-test" } }); };
   const deltas = [];
   const activities = [];
   const completed = [];
   try {
     const result = await streamChat({
+      ...identity,
       message: "test",
       onDelta: value => deltas.push(value),
       onActivity: event => activities.push(event),
       onDone: (full, sources, event) => completed.push({ full, event })
     });
     assert.equal(result.status, "completed");
+    assert.equal(requestOptions.url, "/api/chat");
+    assert.equal(requestOptions.options.headers["x-nyaninja-project-key"], identity.projectKey);
+    const sent = JSON.parse(requestOptions.options.body);
+    assert.equal(sent.projectId, identity.projectId);
+    assert.equal(sent.missionId, identity.missionId);
+    assert.equal(sent.clientMessageId, identity.clientMessageId);
     assert.deepEqual(deltas, ["Hello"]);
     assert.equal(activities.length, 1);
     assert.equal(activities[0].label, "Bygger");
@@ -59,6 +68,7 @@ test("an abruptly closed stream is not reported as a successful answer", async (
   const completed = [];
   try {
     const result = await streamChat({
+      ...identity,
       message: "test",
       onError: error => errors.push(error.message),
       onDone: (...args) => completed.push(args)
