@@ -377,3 +377,15 @@ test('game library UI deduplicates projects and exposes an owner-confirmed clear
   assert.match(html, /id="gameLibraryClear"/);
   assert.match(css, /\.game-library-clear/);
 });
+
+
+test('terminal agent and session share the 900-second ceiling without changing the 120-second default', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const terminal = await read('../src/runner/terminal-session.mjs');
+  const config = JSON.parse(await read('../wrangler.jsonc'));
+  assert.match(agent, /MAX_TERMINAL_TIMEOUT_SECONDS = 900/);
+  assert.match(agent, /DEFAULT_TERMINAL_TIMEOUT_SECONDS = 120/);
+  assert.match(terminal, /MAX_TERMINAL_TIMEOUT_SECONDS = 900/);
+  assert.match(terminal, /MAX_JOB_WAIT_SECONDS = 300/);
+  assert.equal(config.limits.cpu_ms, 120000);
+});
