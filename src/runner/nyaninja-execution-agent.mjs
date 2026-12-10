@@ -24,6 +24,7 @@ const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
 const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
 // Saved games: build artifacts the owner keeps. They are exempt from the latest-three pruning.
 const SAVED_GAMES_KEY = BUILD_ARTIFACT_PREFIX + "saved-games";
+const SAVED_GAMES_CLEARED_KEY = BUILD_ARTIFACT_PREFIX + "saved-games-cleared";
 const SAVED_GAME_THUMB_PREFIX = BUILD_ARTIFACT_PREFIX + "thumb:";
 const MAX_SAVED_GAMES = 60;
 const MAX_SAVED_GAME_THUMB_BYTES = 400_000;
@@ -666,29 +667,96 @@ export class NyaNinjaExecutionAgent extends Agent {
       fileCount: manifest.files.length, totalBytes: manifest.totalBytes,
       thumbnail: thumb, savedAt: Date.now()
     };
-    const next = [entry, ...list];
-    const dropped = next.splice(MAX_SAVED_GAMES);
+    const next = [entry];
+    const dropped = list;
+    // A successful build after an owner clear creates the new visible current game.
+    await this.ctx.storage.delete(SAVED_GAMES_CLEARED_KEY);
     await this.ctx.storage.put(SAVED_GAMES_KEY, next);
-    // A game pushed out of the list loses its pin; its artifact is removed unless the build index still holds it.
-    const index = (await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY)) ?? [];
+    const indexValue = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
+    const retainedDigests = Array.isArray(indexValue) ? indexValue : [];
+    const retainedBlobs = new Set();
+    for (const digest of [...retainedDigests, artifactDigest]) {
+      const kept = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of kept?.files ?? []) retainedBlobs.add(file.sha256);
+    }
     for (const old of dropped) {
       await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + old.artifactDigest);
-      if (index.includes(old.artifactDigest)) continue;
-      const keep = new Set();
-      for (const digest of [...index, ...next.map(game => game.artifactDigest)]) {
-        const kept = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
-        for (const file of kept?.files ?? []) keep.add(file.sha256);
+      if (retainedDigests.includes(old.artifactDigest)) continue;
+      const oldKey = BUILD_ARTIFACT_PREFIX + "manifest:" + old.artifactDigest;
+      const oldManifest = await this.ctx.storage.get(oldKey);
+      await this.ctx.storage.delete(oldKey);
+      for (const file of oldManifest?.files ?? []) {
+        if (/^[a-f0-9]{64}$/.test(file?.sha256 ?? "") && !retainedBlobs.has(file.sha256)) {
+          await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
+        }
       }
-      const oldManifest = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + old.artifactDigest);
-      await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "manifest:" + old.artifactDigest);
-      for (const file of oldManifest?.files ?? []) if (!keep.has(file.sha256)) await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
     }
     return entry;
   }
 
   async listSavedGames() {
-    const list = (await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? [];
-    return Array.isArray(list) ? list.filter(game => game && /^[a-f0-9]{64}$/.test(game.artifactDigest ?? "")) : [];
+    const stored = await this.ctx.storage.get(SAVED_GAMES_KEY);
+    const list = Array.isArray(stored)
+      ? stored.filter(game => game && /^[a-f0-9]{64}$/.test(game.artifactDigest ?? ""))
+      : [];
+    if (list.length <= 1) return list;
+
+    // Migrate legacy libraries created before project-scoped identity was enforced:
+    // keep the newest current build, not one card per historical artifact hash.
+    const [current, ...duplicates] = [...list].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+    await this.ctx.storage.put(SAVED_GAMES_KEY, [current]);
+    const indexValue = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
+    const retainedDigests = Array.isArray(indexValue) ? indexValue : [];
+    const retainedBlobs = new Set();
+    for (const digest of [...retainedDigests, current.artifactDigest]) {
+      const manifest = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of manifest?.files ?? []) retainedBlobs.add(file.sha256);
+    }
+    for (const old of duplicates) {
+      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + old.artifactDigest);
+      if (retainedDigests.includes(old.artifactDigest)) continue;
+      const key = BUILD_ARTIFACT_PREFIX + "manifest:" + old.artifactDigest;
+      const manifest = await this.ctx.storage.get(key);
+      await this.ctx.storage.delete(key);
+      for (const file of manifest?.files ?? []) {
+        if (/^[a-f0-9]{64}$/.test(file?.sha256 ?? "") && !retainedBlobs.has(file.sha256)) {
+          await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
+        }
+      }
+    }
+    return [current];
+  }
+
+  async clearSavedGames() {
+    const list = await this.listSavedGames();
+    await this.ctx.storage.delete(SAVED_GAMES_KEY);
+    await this.ctx.storage.put(SAVED_GAMES_CLEARED_KEY, true);
+    const indexValue = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
+    const retainedDigests = Array.isArray(indexValue)
+      ? indexValue.filter(value => /^[a-f0-9]{64}$/.test(value))
+      : [];
+    const retainedBlobs = new Set();
+    for (const digest of retainedDigests) {
+      const manifest = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
+      for (const file of manifest?.files ?? []) retainedBlobs.add(file.sha256);
+    }
+    for (const game of list) {
+      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + game.artifactDigest);
+      if (retainedDigests.includes(game.artifactDigest)) continue;
+      const key = BUILD_ARTIFACT_PREFIX + "manifest:" + game.artifactDigest;
+      const manifest = await this.ctx.storage.get(key);
+      await this.ctx.storage.delete(key);
+      for (const file of manifest?.files ?? []) {
+        if (/^[a-f0-9]{64}$/.test(file?.sha256 ?? "") && !retainedBlobs.has(file.sha256)) {
+          await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
+        }
+      }
+    }
+    return { deleted: list.length, retainedBuilds: retainedDigests.length };
+  }
+
+  async isGameLibraryCleared() {
+    return (await this.ctx.storage.get(SAVED_GAMES_CLEARED_KEY)) === true;
   }
 
   async getSavedGameThumbnail({ artifactDigest } = {}) {
