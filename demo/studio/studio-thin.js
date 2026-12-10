@@ -78,6 +78,40 @@ function endStreaming(finalText, sources) {
   showStop(false);
 }
 
+// Workspace / live game preview
+const workspacePanel = $("#workspacePanel");
+const workspaceToggle = $("#workspaceToggle");
+const workspaceClose = $("#workspaceClose");
+const workspacePreview = $("#workspacePreview");
+const workspaceEmpty = document.querySelector(".workspace-empty");
+
+function setWorkspaceOpen(open) {
+  if (!workspacePanel || !workspaceToggle) return;
+  workspacePanel.hidden = !open;
+  workspaceToggle.setAttribute("aria-pressed", String(open));
+  workspaceToggle.textContent = open ? "Dölj arbetsyta" : "Visa arbetsyta";
+  document.body.classList.toggle("workspace-open", open);
+}
+
+function showGamePreview(url) {
+  if (!workspacePreview || !url) return;
+  if (workspaceEmpty) workspaceEmpty.hidden = true;
+  workspacePreview.hidden = false;
+  workspacePreview.src = url;
+  setWorkspaceOpen(true);
+}
+
+function clearGamePreview() {
+  if (workspacePreview) {
+    workspacePreview.hidden = true;
+    workspacePreview.src = "";
+  }
+  if (workspaceEmpty) workspaceEmpty.hidden = false;
+}
+
+workspaceToggle?.addEventListener("click", () => setWorkspaceOpen(workspacePanel.hidden));
+workspaceClose?.addEventListener("click", () => setWorkspaceOpen(false));
+
 async function sendMessage(text) {
   if (!text?.trim()) return;
   lastUserText = text;
@@ -97,6 +131,10 @@ async function sendMessage(text) {
       mission?.update(evt);
       updateGameLoop(currentStreaming, evt);
       attachProjectIntel(currentStreaming, evt);
+      // Show live game in workspace when an artifact or preview URL appears
+      if (evt.artifactUrl || evt.previewUrl || evt.url) {
+        showGamePreview(evt.artifactUrl || evt.previewUrl || evt.url);
+      }
       if (!currentStreaming) return;
       if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
       else if (evt.plan) attachPlan(currentStreaming, evt.plan);
@@ -116,7 +154,8 @@ async function sendMessage(text) {
 
 window.NyaNinjaChat = {
   renderChatMarkdown, createTurn, finishTurn, attachSources, attachActivity, attachPlan,
-  addChatMessage, updateStreaming, endStreaming, sendMessage, startVoiceSession
+  addChatMessage, updateStreaming, endStreaming, sendMessage, startVoiceSession,
+  showGamePreview, clearGamePreview, setWorkspaceOpen
 };
 
 const form = $("#commandForm");
@@ -165,6 +204,8 @@ function resetToStart() {
   log.innerHTML = "";
   setStatus("Redo");
   showStop(false);
+  clearGamePreview();
+  setWorkspaceOpen(false);
   showEmptyState();
   const title = $("#chatTitle");
   if (title) title.textContent = "Ny chatt";
