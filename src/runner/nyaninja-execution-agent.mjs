@@ -668,8 +668,10 @@ export class NyaNinjaExecutionAgent extends Agent {
     };
     const next = [entry];
     const dropped = list;
-    await this.ctx.storage.delete(SAVED_GAMES_CLEARED_KEY);
+    // Publish the replacement pointer before removing the clear tombstone. If storage
+    // fails between these writes, the library remains either cleared or visibly saved.
     await this.ctx.storage.put(SAVED_GAMES_KEY, next);
+    await this.ctx.storage.delete(SAVED_GAMES_CLEARED_KEY);
     const indexValue = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
     const retainedDigests = Array.isArray(indexValue) ? indexValue : [];
     const retainedBlobs = new Set();
