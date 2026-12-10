@@ -238,6 +238,14 @@ test("Studio exposes an owner-scoped My Games shelf with a real preview launch a
   assert.match(html, /about:blank/);
 });
 
+test("exploration on the build board stays a warning and cannot replace a ledger verdict", () => {
+  const board = html.slice(html.indexOf("const buildBoard="), html.indexOf("return {status,ledger,finish,clear}"));
+  assert.match(board, /phase==="exploration"/);
+  assert.match(board, /verdict\.dataset\.verdict==="exploration_only"/);
+  assert.match(board, /delete verdict\.dataset\.verdict/);
+  assert.doesNotMatch(board.slice(board.indexOf('phase==="exploration"'), board.indexOf('phase==="game_saved"')), /mark\("test","done"\)/);
+});
+
 test("Studio turns the stage into a live build board only for game work, from streamed events", () => {
   assert.match(html, /const buildBoard=/);
   assert.match(html, /isGameEvent=p=>Boolean\(BOARD_TOOL_STAGE\[p\?\.toolName\]\)/);
