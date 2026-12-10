@@ -3,6 +3,7 @@ import { renderChatMarkdown } from "./chat/markdown.js";
 import { createTurn, finishTurn, attachSources, attachActivity, attachPlan, addRegenerate, attachReasoning, attachToolCard } from "./chat/turns.js";
 import { streamChat } from "./chat/stream.js";
 import { startVoiceSession } from "./chat/webrtc.js";
+import { attachAssetCard } from "./chat/assets.js";
 
 const $ = s => document.querySelector(s);
 document.documentElement.classList.add("chat-only");
@@ -95,6 +96,7 @@ async function sendMessage(text) {
       if (!currentStreaming) return;
       if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
       else if (evt.plan) attachPlan(currentStreaming, evt.plan);
+      else if (evt.asset) attachAssetCard(currentStreaming, evt.asset);
       else if (evt.tool || evt.name) attachToolCard(currentStreaming, evt);
       else attachActivity(currentStreaming, evt);
     },
