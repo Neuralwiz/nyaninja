@@ -169,7 +169,7 @@ test("The conversation is the only primary surface; preview and build output liv
   assert.equal(decl(".chat-only .studio-toggle", "display"), "none");
   assert.equal(decl(".chat-only .chat-message .project-preview", "position"), "relative");
   assert.equal(decl(".project-preview.preview-expanded", "position"), "fixed");
-  assert.match(appScript, /const assistant=\[\.\.\.\$\("#chatLog"\)\.children\]\.reverse\(\)\.find/);
+  assert.match(appScript, /(?:const|let) assistant=\[\.\.\.\$\("#chatLog"\)\.children\]\.reverse\(\)\.find/);
   assert.match(appScript, /if\(assistant&&preview\.parentElement!==assistant\)/);
   assert.match(appScript, /const host=turn\|\|\$\("#chatLog"\)\.lastElementChild\|\|\$\("#chatLog"\)/);
   assert.doesNotMatch(html, /\.room-view/);
