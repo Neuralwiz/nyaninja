@@ -77,6 +77,9 @@ test("Visual assets are delivered as content inside the ordinary chat turn", () 
   assert.ok(start >= 0 && end > start, "chat asset renderer exists");
   const renderer = appScript.slice(start, end);
   assert.match(renderer, /card\.className="asset-pack"/);
+  assert.match(renderer, /if\(!items\.length\)return/, "a visual result is not hidden just because a ZIP download is unavailable");
+  assert.match(renderer, /items\.length===1\?" single":""/, "a single created visual receives a larger preview");
+  assert.match(renderer, /if\(zip\)\{const main=/, "package download is optional");
   assert.match(renderer, /assistant\.querySelector\("\.message-body"\)/, "visuals attach to the assistant message");
   assert.match(renderer, /frame\.append\(img\)/, "each generated asset is shown as an image");
   assert.match(renderer, /nyaninja:asset-pack-ready/, "published assets remain available to the project pipeline");
