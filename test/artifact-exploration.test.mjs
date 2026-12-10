@@ -220,3 +220,39 @@ test('exploration evidence bound to another artifact or a foreign key fails clos
   assert.equal(foreign.status, 'not_run');
   assert.equal(foreign.reason, 'EXPLORATION_STEPS_INVALID');
 });
+
+
+test('generated browser steps carry one absolute deadline through every CDP call', () => {
+  const code = buildExplorationStepCode('https://preview.example/game/index.html', null, { navigate: true, timeoutMs: 900 });
+  assert.match(code, /const DEADLINE = Date\.now\(\) \+ 900;/);
+  assert.match(code, /Math\.min\(10000, left - 50\)/);
+  assert.match(code, /Math\.min\(DEADLINE, Date\.now\(\) \+ 8000\)/);
+  assert.doesNotMatch(code, /30000/);
+});
+
+test('an exploration step that finishes after its wall-clock budget is explicitly marked exhausted', async () => {
+  let clock = 0;
+  let calls = 0;
+  const executeBrowser = async code => {
+    calls += 1;
+    if (calls > 1) clock = 1200;
+    const browser = { cdp: async ({ method }) => method === 'Runtime.evaluate'
+      ? { result: { value: JSON.stringify({ ready: true, canvas: true, text: 'playing', controls: [], origin: 'https://preview.example', pathname: '/game/index.html' }) } }
+      : {} };
+    return { status: 'completed', result: await new Function('browser', 'return (' + code + ')')(browser)() };
+  };
+  const receipt = await runArtifactExploration({
+    executeBrowser,
+    artifactUrl: 'https://preview.example/game/index.html',
+    artifactDigest: digest,
+    goal: 'ett spel',
+    maxActions: 1,
+    maxMs: 1000,
+    now: () => clock
+  });
+  assert.equal(receipt.status, 'measured');
+  assert.equal(receipt.inputsExecuted, 1);
+  assert.equal(receipt.reason, 'TIME_BUDGET_EXHAUSTED');
+  assert.equal(receipt.verification, 'not_run');
+  assert.equal(receipt.verdict, 'exploration_only');
+});
