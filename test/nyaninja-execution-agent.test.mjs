@@ -344,6 +344,8 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
   assert.match(agent, /ctx\.storage\.put\(SAVED_GAMES_CLEARED_KEY, true\)/);
   assert.match(agent, /ctx\.storage\.delete\(SAVED_GAMES_CLEARED_KEY\)/, 'a new saved build reopens the library');
   assert.match(agent, /async clearSavedGames\(\)/);
+  assert.match(agent, /const retainedBlobs = new Set\(\)/, 'clear preserves blobs still referenced by bounded build history');
+  assert.match(agent, /if \(retainedDigests\.includes\(game\.artifactDigest\)\) continue;/);
   assert.match(agent, /SAVED_GAME_THUMB_PREFIX \+ game\.artifactDigest/);
   assert.match(agent, /async getSavedGameThumbnail\(/);
   const api = await read('../src/runner/worker-api.mjs');
