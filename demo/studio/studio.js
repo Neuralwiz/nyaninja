@@ -1161,6 +1161,7 @@ function chatHttpFailureCopy(code){
  const messages={
   CHAT_RATE_LIMITED:"Du har skickat många meddelanden på kort tid. Vänta en liten stund och försök igen.",
   CHAT_BUSY:"NyaNinja arbetar redan med andra förfrågningar. Försök igen om en liten stund.",
+  LIVE_RUN_TIMED_OUT:"Körningen stoppades automatiskt vid den serverstyrda tidsgränsen. Inget fortsätter i bakgrunden; granska sparade steg och fortsätt uttryckligen om du vill.",
   XAI_RATE_LIMITED:"Modellen är tillfälligt överbelastad. Försök igen om en liten stund.",
   PROJECT_ACCESS_DENIED:"Projektets ägarverifiering kunde inte godkänna åtkomsten.",
   PROJECT_ACCESS_STORE_UNAVAILABLE:"Projektets ägarverifiering är tillfälligt otillgänglig.",
