@@ -191,6 +191,35 @@
 .asset-kind { font-size: var(--fs-xs); color: var(--text-3); margin-top: 2px; }
 .asset-sha { font-size: 10px; color: var(--text-4); font-family: var(--font-mono); margin-top: 4px; }
 
+.file-previews { margin-bottom: 12px; }
+.file-preview {
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--ink-3);
+  overflow: hidden;
+  margin-bottom: 8px;
+}
+.file-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background: var(--ink-4);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  border-bottom: 1px solid var(--line-1);
+}
+.file-name { font-family: var(--font-mono); }
+.file-body {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-x: auto;
+  max-height: 320px;
+}
+.diff-add { color: #4fd6a0; }
+.diff-del { color: #ff7a7a; }
+
 .cite {
   display: inline-block;
   margin: 0 2px;
