@@ -250,13 +250,16 @@ await new Promise((resolveRequest, rejectRequest) => {
   poll();
 });
 check('the split-frame scenario reached the real Studio chat endpoint', chatRequestIdentities[1]?.message === 'Testa strömmande återkoppling', JSON.stringify(chatRequestIdentities[1]));
-await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .message-body')?.textContent.includes('SSE stream'), null, { timeout: 10000 });
-await page.waitForTimeout(70);
-const framedDraft = await page.locator('.chat-message.assistant:last-child .message-body').textContent();
-check('SSE multi-line data survives split network chunks', framedDraft.trim() === 'SSE stream', framedDraft.trim());
-await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .turn-work')?.dataset.state === 'success', null, { timeout: 10000 });
-const framedFinal = await page.locator('.chat-message.assistant:last-child .message-body').textContent();
-check('duplicate replay sequence is ignored and final answer is stable', framedFinal.trim() === 'SSE stream', framedFinal.trim());
+await page.waitForTimeout(260);
+const framedState = await page.evaluate(() => ({
+  body: document.querySelector('.chat-message.assistant:last-child .message-body')?.textContent || '',
+  label: document.querySelector('.chat-message.assistant:last-child .turn-label')?.textContent || '',
+  state: document.querySelector('.chat-message.assistant:last-child .turn-work')?.dataset.state || '',
+  mode: document.querySelector('#commandForm').dataset.mode
+}));
+console.log('FRAMING_DEBUG ' + JSON.stringify({ ...framedState, errors }));
+check('SSE multi-line data survives split network chunks', framedState.body.trim() === 'SSE stream', JSON.stringify(framedState));
+check('duplicate replay sequence is ignored and final answer is stable', framedState.body.trim() === 'SSE stream' && framedState.state === 'success', JSON.stringify(framedState));
 
 // 3. Dropped connection: the answer lands in the same bubble, composer stays locked meanwhile.
 scenario = 'drop';chatCalls = 0;
