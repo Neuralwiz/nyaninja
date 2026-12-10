@@ -46,7 +46,7 @@ test('background execution is opt-in per mission and page exit stops the active 
   assert.match(credits, /Fortsätt efter att jag lämnat sidan/);
   assert.match(credits, /background\.addEventListener\("change"/);
   assert.match(source, /window\.addEventListener\("pagehide"/);
-  assert.match(source, /const activeHere=Boolean\(activeChatController\)/, 'page exit must stop a run even before the SSE cursor is assigned');
+  assert.match(source, /const activeHere=Boolean\(activeChatController&&\$\("#commandForm"\)\.classList\.contains\("busy"\)\)/, 'page exit must stop a run even before the SSE cursor is assigned');
   assert.match(source, /localStorage\.getItem\("nyaninja\.background\.v1:"\+missionId\)==="true"/);
   assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
   assert.match(source, /Stop by Mission identity even before the SSE response supplies its cursor/);
@@ -57,24 +57,7 @@ test('other project chat lists expose a direct stop action for journal-marked ac
   assert.match(source, /mission\.lastAgentRun\?\.status==="running"/);
   assert.match(source, /\/missions\/"\+encodeURIComponent\(mission\.missionId\)\+"\/live\/stop/);
   assert.match(source, /Körningen stoppades\. Projektfiler och chatthistorik finns kvar/);
-});
-
-test('background execution is opt-in per mission and page exit stops the active hosted run by default', () => {
-  assert.match(credits, /nyaninja\.background\.v1:/);
-  assert.match(credits, /Fortsätt efter att jag lämnat sidan/);
-  assert.match(credits, /background\.addEventListener\("change"/);
-  assert.match(source, /window\.addEventListener\("pagehide"/);
-  assert.match(source, /const activeHere=Boolean\(activeChatController\)/, 'page exit must stop a run even before the SSE cursor is assigned');
-  assert.match(source, /localStorage\.getItem\("nyaninja\.background\.v1:"\+missionId\)==="true"/);
-  assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
-  assert.match(source, /Stop by Mission identity even before the SSE response supplies its cursor/);
-  assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
-});
-
-test('other project chat lists expose a direct stop action for journal-marked active missions', () => {
-  assert.match(source, /mission\.lastAgentRun\?\.status==="running"/);
-  assert.match(source, /\/missions\/"\+encodeURIComponent\(mission\.missionId\)\+"\/live\/stop/);
-  assert.match(source, /Körningen stoppades\. Projektfiler och chatthistorik finns kvar/);
+  assert.match(source, /const checked=await fetch\(base\+"\\/status"/);
 });
 
 test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {
