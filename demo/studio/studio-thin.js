@@ -78,12 +78,14 @@ function endStreaming(finalText, sources) {
   showStop(false);
 }
 
-// Workspace / live game preview
+// Workspace / live game preview with live-reload
 const workspacePanel = $("#workspacePanel");
 const workspaceToggle = $("#workspaceToggle");
 const workspaceClose = $("#workspaceClose");
 const workspacePreview = $("#workspacePreview");
 const workspaceEmpty = document.querySelector(".workspace-empty");
+let currentPreviewUrl = null;
+let liveReloadTimer = null;
 
 function setWorkspaceOpen(open) {
   if (!workspacePanel || !workspaceToggle) return;
@@ -97,11 +99,30 @@ function showGamePreview(url) {
   if (!workspacePreview || !url) return;
   if (workspaceEmpty) workspaceEmpty.hidden = true;
   workspacePreview.hidden = false;
-  workspacePreview.src = url;
+  // Cache-bust so the browser actually reloads the same URL
+  const bust = url.includes("?") ? `&_=${Date.now()}` : `?_=${Date.now()}`;
+  currentPreviewUrl = url;
+  workspacePreview.src = url + bust;
   setWorkspaceOpen(true);
 }
 
+function reloadPreview() {
+  if (!currentPreviewUrl || !workspacePreview || workspacePreview.hidden) return;
+  const bust = currentPreviewUrl.includes("?") ? `&_=${Date.now()}` : `?_=${Date.now()}`;
+  workspacePreview.src = currentPreviewUrl + bust;
+}
+
+function scheduleLiveReload() {
+  if (liveReloadTimer) clearTimeout(liveReloadTimer);
+  liveReloadTimer = setTimeout(() => {
+    reloadPreview();
+    liveReloadTimer = null;
+  }, 400);
+}
+
 function clearGamePreview() {
+  if (liveReloadTimer) { clearTimeout(liveReloadTimer); liveReloadTimer = null; }
+  currentPreviewUrl = null;
   if (workspacePreview) {
     workspacePreview.hidden = true;
     workspacePreview.src = "";
@@ -131,10 +152,14 @@ async function sendMessage(text) {
       mission?.update(evt);
       updateGameLoop(currentStreaming, evt);
       attachProjectIntel(currentStreaming, evt);
-      // Show live game in workspace when an artifact or preview URL appears
+
+      // Live preview + live-reload
       if (evt.artifactUrl || evt.previewUrl || evt.url) {
         showGamePreview(evt.artifactUrl || evt.previewUrl || evt.url);
+      } else if (currentPreviewUrl && shouldLiveReload(evt)) {
+        scheduleLiveReload();
       }
+
       if (!currentStreaming) return;
       if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
       else if (evt.plan) attachPlan(currentStreaming, evt.plan);
@@ -152,10 +177,18 @@ async function sendMessage(text) {
   });
 }
 
+function shouldLiveReload(evt) {
+  if (!evt) return false;
+  const type = String(evt.type || evt.event || evt.tool || evt.name || "").toLowerCase();
+  return type.includes("file") || type.includes("write") || type.includes("build") ||
+         type.includes("artifact") || type.includes("compile") || type.includes("update") ||
+         evt.file || evt.diff || evt.path || evt.artifactDigest;
+}
+
 window.NyaNinjaChat = {
   renderChatMarkdown, createTurn, finishTurn, attachSources, attachActivity, attachPlan,
   addChatMessage, updateStreaming, endStreaming, sendMessage, startVoiceSession,
-  showGamePreview, clearGamePreview, setWorkspaceOpen
+  showGamePreview, clearGamePreview, setWorkspaceOpen, reloadPreview
 };
 
 const form = $("#commandForm");
