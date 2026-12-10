@@ -126,6 +126,7 @@ test("Game-library clearing waits for all projects and reports partial results",
   const start = appScript.indexOf("async function clearGameLibrary()");
   const end = appScript.indexOf("\nfunction setGameLibraryOpen(", start);
   assert.ok(start >= 0 && end > start, "game-library clear handler exists");
+  assert.match(handler, /if\\(gameLibraryLoading\\)\\{toast/);
   const handler = appScript.slice(start, end);
   assert.match(handler, /await Promise\.all\(projects\.map\(async item=>/);
   assert.match(handler, /return \{id:item\.id,ok:true\}/);
