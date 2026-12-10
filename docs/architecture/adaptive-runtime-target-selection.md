@@ -1,6 +1,6 @@
 # Adaptive runtime target selection
 
-Status: **Core selection policy implemented and unit-tested; production adapter composition and end-to-end build dispatch are not yet wired.**
+Status: **Core selection policy implemented with regression tests authored; CI execution is pending. Production adapter composition and end-to-end build dispatch are not yet wired.**
 
 ## Decision
 
@@ -52,6 +52,7 @@ VOWROT's Godot project is a valuable compatibility fixture and source of domain-
 - [x] Optional preferences rank only candidates that already satisfy every hard requirement.
 - [x] Deterministic tie-breaking and explicit allow/exclude constraints.
 - [x] Missing or invalid proof produces verification_required, not a fallback.
+- [ ] GitHub CI confirms the regression suite.
 - [ ] Trusted runtime composition supplies real adapters and pins.
 - [ ] Selected adapter is wired to the existing isolated project build and artifact pipeline.
 - [ ] Godot export, immutable publication, isolated preview and real Browser Run proof pass end to end.
