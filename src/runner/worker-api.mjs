@@ -23,7 +23,7 @@ import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, 
 import { explorationNotRun, explorationStatusLabel, isExplorationOnlyEvidence, runArtifactExploration } from '../adapters/game/artifact-exploration.mjs';
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
-import { validateGameRequirementContract } from '../core/game-requirement-contract.mjs';
+import { validateGameRequirementContract, assertGameDesignReady, isGameWorkIntent } from '../core/game-requirement-contract.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
@@ -2461,7 +2461,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (priorRequirementActivity?.details?.requirementContract) {
     try {
       const saved = priorRequirementActivity.details.requirementContract;
-      const restored = validateGameRequirementContract({ objectives: saved.objectives }, ownerGoal);
+      const restored = validateGameRequirementContract({ objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) }, saved.intent ?? ownerGoal);
       if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
     } catch {}
   }
@@ -3013,6 +3013,19 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       },
       execute: async ({ includeTests = true } = {}) => {
         emit({ type: 'build.plan_started' });
+        const genreGate = isGameWorkIntent(ownerGoal)
+          ? assertGameDesignReady(gameRequirementContract)
+          : { status: 'not_applicable', reason: null, semanticConformance: 'not_run' };
+        if (genreGate.status === 'blocked') {
+          const report = { schema: 'nyaninja/game-design-gate-report/v1', status: 'blocked',
+            reason: genreGate.reason, question: genreGate.question, buildStatus: 'not_run',
+            artifactStatus: 'not_captured', browserStatus: 'not_run', gameplayStatus: 'not_run' };
+          emit({ type: 'build.genre_gate_blocked', ...report });
+          return { schema: 'nyaninja/project-build-result/v1', mode: 'genre_gate', status: 'blocked',
+            reason: genreGate.reason, genreGate: report, buildCommandStatus: 'not_run',
+            artifactStatus: 'not_captured', browserStatus: 'not_run', gameplayStatus: 'not_run' };
+        }
+        if (genreGate.status === 'ready') emit({ type: 'build.genre_gate_passed', ...genreGate });
         const snapshot = await projectCoordinator.getWorkspaceExecutionSnapshot();
         if (!snapshot || !Array.isArray(snapshot.files)) throw new Error('BUILD_WORKSPACE_SNAPSHOT_UNAVAILABLE');
         const binaryAssets = await loadProjectBinaryAssetsForExecution(projectCoordinator, env.GAME_ASSETS, requestedProjectId, {
@@ -3044,7 +3057,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         }
         // R2 asset writes are versioned independently from the text workspace revision.
         // Include their exact path+content hashes or a second build can reuse stale art.
-        const buildKey = String(snapshot.revision) + ':' + String(includeTests) + ':' +
+        const buildKey = String(snapshot.revision) + ':' + String(includeTests) + ':' + (genreGate.contractDigest ?? 'no-game-design') + ':' +
           (runtimeProfile?.digest ?? (runtimeProbeFailure ? 'runtime-failed:' + runtimeProbeFailure : 'standalone')) + ':' +
           binaryAssetDigest;
         const priorBuild = projectBuildResults.get(buildKey);
@@ -3171,7 +3184,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         emit({
           type: 'build.artifact_capture_completed',
           status: artifactCapture.status,
-          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null,
+          genreGateStatus: genreGate.status,
+          genreContractDigest: genreGate.contractDigest ?? null
         });
         let artifactCapability = null;
         if (artifactCapture.manifest) {
@@ -3423,6 +3438,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           : { status: 'not_run', reason: repairDecision.reason, reviewStatus: 'not_available' };
         const completedBuild = {
           ...result,
+          ...(genreGate.status === 'ready' ? { genreGate: { schema: 'nyaninja/game-design-gate-report/v1', ...genreGate } } : {}),
           repairContext,
           repairDecision,
           repairAgent,
