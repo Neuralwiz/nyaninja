@@ -36,7 +36,8 @@ export function createBuildRepairContext({
   sandboxBoundary = null,
   goal = null,
   assetAudit = null,
-  gameplayEvidence = null
+  gameplayEvidence = null,
+  explorationEvidence = null
 } = {}) {
   if (!isRecord(buildResult) || !Array.isArray(workspaceFiles)) {
     throw new Error('BUILD_REPAIR_CONTEXT_INVALID');
@@ -155,6 +156,36 @@ export function createBuildRepairContext({
     source:'gameplay', status:'failed',
     artifactDigest:gameplayArtifactDigest,
     checks:gameplayChecks.slice(0,8).map(check => ({ mechanic:check?.mechanic ?? 'unknown', status:check?.status ?? 'unknown' }))
+  });
+
+  // Exploration is advisory only: bind its summary to this exact artifact,
+  // keep it out of repair eligibility, and never treat it as gameplay proof.
+  const explorationSteps = Array.isArray(explorationEvidence?.steps) ? explorationEvidence.steps : [];
+  const explorationBound = explorationEvidence?.schema === 'nyaninja/artifact-exploration/v1' &&
+    explorationEvidence?.verdict === 'exploration_only' &&
+    explorationEvidence?.verification === 'not_run' &&
+    explorationEvidence?.artifactDigest === buildArtifactDigest &&
+    /^[a-f0-9]{64}$/.test(buildArtifactDigest ?? '') &&
+    explorationSteps.length <= 8 &&
+    explorationSteps.every(step => step && typeof step === 'object' &&
+      typeof step.changed === 'boolean' &&
+      Number.isSafeInteger(step.index) &&
+      (step.action?.kind === 'key' && typeof step.action.key === 'string' ||
+       step.action?.kind === 'control' && typeof step.action.id === 'string'));
+  if (explorationBound) diagnostics.push({
+    source: 'exploration_advisory',
+    status: explorationEvidence.status === 'measured' ? 'measured' : 'not_run',
+    artifactDigest: buildArtifactDigest,
+    inputsExecuted: Number.isSafeInteger(explorationEvidence.inputsExecuted)
+      ? Math.min(8, Math.max(0, explorationEvidence.inputsExecuted)) : 0,
+    observedChanges: explorationSteps.filter(step => step.changed === true).length,
+    reason: typeof explorationEvidence.reason === 'string' ? explorationEvidence.reason.slice(0, 120) : null,
+    actions: explorationSteps.slice(0, 8).map(step => ({
+      index: step.index,
+      kind: step.action.kind,
+      action: step.action.kind === 'key' ? step.action.key : step.action.id,
+      changed: step.changed
+    }))
   });
 
   const workspaceDigest = sha256(JSON.stringify(
