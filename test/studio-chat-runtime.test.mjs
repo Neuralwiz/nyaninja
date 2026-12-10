@@ -58,6 +58,51 @@ test("SSE stream handles chunk boundaries, CRLF and duplicate sequence numbers",
   }
 });
 
+test("a dropped socket reattaches to the same Mission after the last applied sequence", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const first = [
+    "event: session\\ndata: {\\"missionId\\":\\"mission-test\\",\\"seq\\":1}\\n\\n",
+    "event: delta\\ndata: {\\"text\\":\\"Hello\\",\\"seq\\":2}\\n\\n"
+  ].join("");
+  const replay = [
+    "event: delta\\ndata: {\\"text\\":\\" there\\",\\"seq\\":3}\\n\\n",
+    "event: done\\ndata: {\\"status\\":\\"completed\\",\\"answer\\":\\"Hello there\\",\\"seq\\":4}\\n\\n"
+  ].join("");
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, options });
+    const body = calls.length === 1 ? first : replay;
+    return new Response(body, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream",
+        "x-nyaninja-live-epoch": "epoch-test"
+      }
+    });
+  };
+  const deltas = [];
+  const sessions = [];
+  const finals = [];
+  try {
+    const result = await streamChat({
+      ...identity,
+      message: "test",
+      onDelta: value => deltas.push(value),
+      onSession: value => sessions.push(value.missionId),
+      onDone: value => finals.push(value)
+    });
+    assert.equal(result.status, "completed");
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0].url, "/api/chat");
+    assert.match(calls[1].url, /\\/missions\\/mission-test\\/live\\?after=2&epoch=epoch-test/);
+    assert.deepEqual(sessions, ["mission-test"]);
+    assert.deepEqual(deltas, ["Hello", "Hello there"]);
+    assert.deepEqual(finals, ["Hello there"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("an abruptly closed stream is not reported as a successful answer", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => new Response("data: {\"delta\":\"partial\"}\n\n", {
