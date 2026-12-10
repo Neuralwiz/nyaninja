@@ -102,6 +102,12 @@ test('Studio auto-opens the exact signed build artifact even while gameplay veri
   assert.match(source, /Öppnar byggd spelversion/);
 });
 
+test('Studio opens the signed build artifact as soon as its SSE event arrives', () => {
+  assert.match(source, /else if\(event===\"artifact\"\)onArtifact\?\.\(payload\)/);
+  assert.match(source, /onArtifact:payload=>\{if\(typeof payload\?\.artifactUrl===\"string\"\)showProjectPreview\(null,payload\.artifactUrl\);\}/);
+  assert.match(source, /const hasRevision=Number\.isSafeInteger\(revision\)&&revision>=1/);
+  assert.match(source, /url\.origin===location\.origin&&url\.pathname\.startsWith\(prefix\)/);
+});
 test('built artifact preview reports ready state and runtime errors to the Studio', () => {
   assert.match(source, /event\.data\.artifact===true/);
   assert.match(source, /Byggd spelversion · hämtar livebild/);

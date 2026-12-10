@@ -34,8 +34,7 @@ function closeProjectPreview(){
 $("#closeProjectPreview").addEventListener("click",closeProjectPreview);
 $("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#studio").classList.contains("preview-expanded")));
 function showProjectPreview(revision,artifactUrl=null){
- if(!Number.isSafeInteger(revision)||revision<1)return;
- studioDismissed=false;setStudioOpen(true);
+ const hasRevision=Number.isSafeInteger(revision)&&revision>=1;
  let target=null;
  if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
   try{
@@ -44,11 +43,15 @@ function showProjectPreview(revision,artifactUrl=null){
    if(url.origin===location.origin&&url.pathname.startsWith(prefix)&&!url.username&&!url.password)target=url.href;
   }catch{}
  }
- if(!target)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
+ if(!target&&hasRevision)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
+ if(!target)return;
+ studioDismissed=false;setStudioOpen(true);
+ const revisionKey=hasRevision?revision:null;
  const frame=$("#projectPreviewFrame");
- if(previewRevision===revision&&frame.src===target&&$("#projectPreview").classList.contains("active"))return;
- previewRevision=revision;$("#projectPreview").classList.add("active");
- setPreviewState((target.includes("/artifacts/")?"Öppnar byggd spelversion":"Startar källkodsförhandsvisning")+" · revision "+revision);
+ if(previewRevision===revisionKey&&frame.src===target&&$("#projectPreview").classList.contains("active"))return;
+ previewRevision=revisionKey;$("#projectPreview").classList.add("active");
+ const label=target.includes("/artifacts/")?"Öppnar byggd spelversion":"Startar källkodsförhandsvisning";
+ setPreviewState(label+(hasRevision?" · revision "+revision:""));
  frame.src=target;
 }
 window.addEventListener("message",event=>{
@@ -980,6 +983,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onDelta:text=>appendDraft(body,text),
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
+  onArtifact:payload=>{if(typeof payload?.artifactUrl==="string")showProjectPreview(null,payload.artifactUrl);},
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
@@ -1197,7 +1201,7 @@ function parseSseFrame(frame){
  }
  return {event,data:data.join("\n")};
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack,onArtifact}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
  if(!attach)ensureActiveMissionId();
@@ -1243,6 +1247,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   if(event==="delta")onDelta(payload.text||"");
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="heartbeat")onHeartbeat?.(payload);
+  else if(event==="artifact")onArtifact?.(payload);
   else if(event==="activity")onActivity?.(payload);
   else if(event==="plan")onPlan?.(payload);
   else if(event==="approval_required")onApprovalRequired?.(payload);
