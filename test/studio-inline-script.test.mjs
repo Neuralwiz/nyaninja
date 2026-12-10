@@ -43,7 +43,7 @@ test('background execution is opt-in per mission and page exit stops the active 
   assert.match(credits, /background\.addEventListener\("change"/);
   assert.match(source, /window\.addEventListener\("pagehide"/);
   assert.match(source, /localStorage\.getItem\("nyaninja\.background\.v1:"\+activeMissionId\)==="true"/);
-  assert.match(source, /fetch\(liveRunPath\(activeMissionId\)\+"\/stop".*keepalive:true/);
+  assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
 });
 
 test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {
