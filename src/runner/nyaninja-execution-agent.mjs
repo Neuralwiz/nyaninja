@@ -638,8 +638,8 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 
   /**
-   * Keep a built game: register it in the saved-games list (newest first, max 60) so its artifact is
-   * never pruned, with an optional JPEG thumbnail from the playtest. Re-saving the same digest updates it.
+   * Keep the current built game for this project so its artifact is never pruned,
+   * with an optional JPEG thumbnail from the playtest. A new save replaces the prior game pointer.
    */
   async saveBuildArtifactGame({ artifactDigest, title, kind, verdict, proven, total, rtp, workspaceRevision, thumbnail } = {}) {
     const manifest = await this.getBuildArtifactManifest({ artifactDigest });
