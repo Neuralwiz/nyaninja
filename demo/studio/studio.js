@@ -1949,7 +1949,22 @@ function chatRow(mission,ownerProjectId=projectId){
  open.append(title,when);
  open.addEventListener("click",()=>ownerProjectId===projectId?openSavedMission(mission.missionId):openOtherProjectChat(ownerProjectId,mission.missionId));
  const remove=iconButton("rail-chat-delete","Radera chatten "+missionTitle(mission),"trash",()=>confirmChatErase(li,mission,ownerProjectId));
- li.append(open,remove);
+ li.append(open);
+ if(mission.lastAgentRun?.status==="running"){
+  const stop=document.createElement("button");stop.type="button";stop.className="rail-chat-stop";stop.textContent="Stoppa";stop.setAttribute("aria-label","Stoppa körningen i "+missionTitle(mission));
+  stop.addEventListener("click",async()=>{
+   stop.disabled=true;stop.textContent="Stoppar…";
+   try{
+    const response=await fetch("/v1/projects/"+encodeURIComponent(ownerProjectId)+"/missions/"+encodeURIComponent(mission.missionId)+"/live/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectKeyFor(ownerProjectId)||""},credentials:"same-origin",keepalive:true});
+    if(!response.ok)throw new Error("LIVE_RUN_STOP_FAILED");
+    mission.lastAgentRun={...mission.lastAgentRun,status:"cancelled"};
+    renderMissionLibrary({force:true});
+    toast("Körningen stoppades. Projektfiler och chatthistorik finns kvar.");
+   }catch{stop.disabled=false;stop.textContent="Stoppa";toast("Kunde inte stoppa körningen. Öppna chatten och kontrollera dess status.");}
+  });
+  li.append(stop);
+ }
+ li.append(remove);
  return li;
 }
 /** Deleting asks once, in place, and says plainly that it cannot be undone. */
