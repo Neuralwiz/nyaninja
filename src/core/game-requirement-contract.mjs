@@ -101,5 +101,7 @@ export function assertGameDesignReady(contract) {
 
 export function isGameWorkIntent(value) {
   if (typeof value !== 'string') return false;
-  return /\b(?:game|games|gameplay|game world|video game|spel|spela|spelvärld|spelmekanik|spelgenerering|platformer|action[- ]?rpg|racing game|strategy game)\b/i.test(value);
+  // Detect the work domain, not a closed list of genres or game templates.
+  // Genre names remain owner-defined and are validated separately in gameDesign.
+  return /\b(?:games?|gameplay|game world|video games?|playable|spel(?:et|en|ar|a|värld|mekanik|generering)?|spela)\b/i.test(value);
 }
