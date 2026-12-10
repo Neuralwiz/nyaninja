@@ -309,6 +309,9 @@ test('non-slot game requests do not receive slot or casino production guidance',
   assert.ok(!guidance.includes('SLOT ASSET STUDIO BRIDGE'));
   assert.ok(!guidance.includes('NyaSlot'));
   assert.ok(!guidance.includes('casino motifs'));
+  for (const phrase of ['SLOT DOMAIN SPECIALIZATION', 'STUDIO-LEVEL BIG MOMENTS', 'FREE SPINS', 'MEGA WIN', 'scatterTease', 'NyaSlot']) {
+    assert.ok(!guidance.includes(phrase), 'slot-specific language leaked into generic guidance: ' + phrase);
+  }
 });
 
 test('slot production guidance is selected only by explicit positive slot intent', () => {
