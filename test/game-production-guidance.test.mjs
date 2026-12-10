@@ -280,7 +280,7 @@ test('game production guidance forbids permanent control overlays and uses game-
   ]) assert.ok(guidance.includes(phrase), 'missing clean-game rule: ' + phrase);
 });
 
-test('game production guidance adopts reusable Roblox-style world methods and Ninja procedural 2D atlases', () => {
+test('game production guidance adopts reusable modular world methods and Ninja procedural 2D atlases', () => {
   const guidance = gameProductionGuidance();
   for (const phrase of [
     'MODULAR WORLD AND CONTENT WORKFLOW',
