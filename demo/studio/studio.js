@@ -1,6 +1,6 @@
 const sentence=s=>{const t=String(s);return t.charAt(0).toLocaleUpperCase("sv")+t.slice(1);};
 const $=s=>document.querySelector(s);let timer;
-let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false,pendingInspection=null;
+let previewRevision=null,previewInspectionRevision=null,previewCaptureTimer=null,runtimeErrorTimer=null,pendingRuntimeError=null,autoInspectBusy=false,pendingInspection=null,previewHomeMarker=null;
 /** A preview error is only ever *offered* for inspection. The inspection is a paid agent run, so it starts on a click. */
 function offerPreviewInspection(patch){
  pendingInspection={image:null,revision:previewRevision,error:null,...pendingInspection,...patch};
@@ -22,9 +22,17 @@ function setOperatorState(label,tone="working"){
  header.querySelector("span").textContent=sentence(String(label||"Redo").replace(/\s+/g," ").slice(0,64));
 }
 function setPreviewExpanded(expanded){
- const button=$("#expandProjectPreview");
+ const button=$("#expandProjectPreview"),preview=$("#projectPreview");
  $("#studio").classList.toggle("preview-expanded",expanded);
- $("#projectPreview").classList.toggle("preview-expanded",expanded);
+ if(expanded&&!previewHomeMarker&&preview.parentNode){
+  previewHomeMarker=document.createComment("inline-preview-home");
+  preview.parentNode.insertBefore(previewHomeMarker,preview);
+  document.body.append(preview);
+ }else if(!expanded&&previewHomeMarker){
+  if(previewHomeMarker.parentNode)previewHomeMarker.parentNode.insertBefore(preview,previewHomeMarker);
+  previewHomeMarker.remove();previewHomeMarker=null;
+ }
+ preview.classList.toggle("preview-expanded",expanded);
  button.setAttribute("aria-pressed",expanded?"true":"false");
  button.setAttribute("aria-label",expanded?"Återställ förhandsvisningen":"Utöka förhandsvisningen");
  button.querySelector("span").textContent=expanded?"Återställ":"Utöka";
