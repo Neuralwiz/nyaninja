@@ -487,7 +487,7 @@ test("The project WebView is directly interactive and supports common login flow
 test("The inline project preview expands over the conversation only when the owner asks", () => {
   assert.equal(decl(".chat-only .chat-message .project-preview", "position"), "relative");
   assert.equal(decl(".chat-only .chat-message .project-preview.preview-expanded", "position"), "fixed");
-  assert.match(appScript, /\$\("#projectPreview"\)\.classList\.toggle\("preview-expanded",expanded\)/);
+  assert.match(appScript, /preview\.classList\.toggle\("preview-expanded",expanded\)/);
   assert.match(appScript, /\$\("#studio"\)\.classList\.toggle\("preview-expanded",expanded\)/);
   assert.match(appScript, /event\.key==="Escape"&&\$\("#projectPreview"\)\.classList\.contains\("preview-expanded"\)/);
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
