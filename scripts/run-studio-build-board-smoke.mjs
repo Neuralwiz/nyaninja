@@ -138,7 +138,7 @@ try {
     check(label + ': a research answer does not open the build board', !(await page.locator('#gameRoom.building').count()));
     scenario = 'slot';
     await send('Bygg ett slotspel i premiumklass');
-    await page.waitForSelector('#gameRoom.building .bb-asset.loaded', { timeout: 8000 }).catch(() => {});
+    await page.waitForSelector('.chat-message.assistant .build-board .bb-asset.loaded', { timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(500);
     const live = await page.evaluate(() => ({ loaded: document.querySelectorAll('.bb-asset.loaded').length, working: document.querySelectorAll('.bb-asset[data-state="working"]').length,
       active: [...document.querySelectorAll('.bb-stage[data-state="active"]')].map(n => n.textContent), done: [...document.querySelectorAll('.bb-stage[data-state="done"]')].map(n => n.textContent), stages: [...document.querySelectorAll('.bb-stage')].map(n => n.textContent) }));
@@ -157,9 +157,15 @@ try {
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });
     if (label === 'desktop') {
-      const head = await page.evaluate(() => { const close = document.querySelector('#studioClose'); const r = close.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); const board = document.querySelector('.build-board').getBoundingClientRect(); const panel = document.querySelector('#gameRoom').getBoundingClientRect();
-        return { closeOnTop: top === close || close.contains(top), boardFills: Math.abs(board.top - panel.top) < 2 && Math.abs(board.width - panel.width) < 2 }; });
-      check('desktop: the finished board fills Studio and never covers its close button', head.closeOnTop && head.boardFills, JSON.stringify(head));
+      const head = await page.evaluate(() => {
+        const board = document.querySelector('.chat-message.assistant .build-board');
+        const turn = board?.closest('.chat-message.assistant');
+        const box = board?.getBoundingClientRect(), parent = turn?.getBoundingClientRect();
+        return { boardInChat: Boolean(board && turn), sceneDisplay: getComputedStyle(document.querySelector('#gameRoom')).display,
+          boardFitsTurn: Boolean(box && parent && box.width > 0 && box.left >= parent.left - 1 && box.right <= parent.right + 1) };
+      });
+      check('desktop: the finished build board belongs to its assistant turn and does not use a Studio panel',
+        head.boardInChat && head.sceneDisplay === 'none' && head.boardFitsTurn, JSON.stringify(head));
     }
     if (label === 'desktop') {
       if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.locator('#studioMenuToggle').click(); await page.locator('#gameLibraryToggle').click();
@@ -168,13 +174,16 @@ try {
       await page.screenshot({ path: OUTPUT + '/desktop-library.png' });
       await page.locator('#gameLibraryList .game-card').first().click();
       await page.waitForTimeout(300);
-      check('desktop: starting a saved game opens its exact artifact', ((await page.locator('#projectPreviewFrame').getAttribute('src')) || '').includes('/artifacts/' + 'a'.repeat(64) + '/'));
+      check('desktop: starting a saved game opens its exact artifact inline',
+        ((await page.locator('#projectPreviewFrame').getAttribute('src')) || '').includes('/artifacts/' + 'a'.repeat(64) + '/') &&
+        await page.locator('.chat-message.assistant .project-preview.active').count() === 1 &&
+        await page.locator('#gameRoom').evaluate(node => getComputedStyle(node).display === 'none'));
     }
     if (label === 'desktop') {
       if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.locator('#studioMenuToggle').click();
       await page.locator('#newMissionButton').click();
       await page.waitForTimeout(300);
-      check('desktop: a new chat takes the old build off Studio', !(await page.locator('#buildBoard').count()) && !(await page.locator('#gameRoom.building').count()));
+      check('desktop: a new chat clears the previous inline build card', !(await page.locator('.chat-message.assistant .build-board').count()) && !(await page.locator('#gameRoom.building').count()));
     }
     scenario = 'pack';
     await send('Skapa ett nytt asset pack till ett slotspel');
