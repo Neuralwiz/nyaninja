@@ -2431,3 +2431,156 @@ a.rail-action { text-decoration: none; }
   .mission-proof-card { margin-top:10px; padding:10px 11px; }
   .mission-proof-list li { align-items:flex-start; }
 }
+
+
+/* 13. Studio experience refinement -----------------------------------------
+   Keep the existing interaction model and layout contract. This layer only
+   sharpens hierarchy and motion: one calm work surface, readable live output,
+   and a game preview that remains the visual priority.
+   ------------------------------------------------------------------------- */
+:root {
+  --studio-surface: rgba(18, 21, 28, .72);
+  --studio-surface-raised: rgba(24, 28, 37, .82);
+  --studio-hairline: rgba(220, 229, 244, .085);
+  --studio-glow: 0 18px 54px -34px rgba(0, 0, 0, .9);
+}
+
+.studio-header {
+  background: rgba(7, 8, 11, .78);
+  border-bottom-color: var(--studio-hairline);
+}
+
+.studio-brand-context,
+.studio-crumb-chat {
+  text-overflow: ellipsis;
+}
+
+.scene {
+  background:
+    radial-gradient(80% 45% at 50% 0%, rgba(217, 139, 82, .055), transparent 78%),
+    linear-gradient(180deg, rgba(18, 21, 28, .96), rgba(10, 12, 16, .98));
+  box-shadow: -24px 0 64px -48px rgba(0, 0, 0, .95);
+}
+
+.studio-panel-head {
+  height: 48px;
+  padding-inline: 18px 12px;
+  letter-spacing: .045em;
+}
+
+.build-board {
+  gap: clamp(16px, 2.2vh, 24px);
+  padding: 62px clamp(18px, 2.2vw, 30px) max(24px, env(safe-area-inset-bottom));
+  scrollbar-gutter: stable;
+}
+
+.bb-head { gap: 7px; }
+.bb-kicker { letter-spacing: .035em; }
+.bb-title { max-width: 20ch; text-wrap: balance; }
+.bb-now { max-width: 54ch; line-height: 1.55; }
+
+.chat-log.active {
+  gap: clamp(22px, 3.2vh, 30px);
+  scroll-padding-block: 28px;
+}
+
+.chat-message {
+  line-height: 1.72;
+  text-wrap: pretty;
+}
+
+.chat-message.user {
+  width: fit-content;
+  max-width: min(86%, 680px);
+  margin-left: auto;
+  padding: 11px 15px;
+  border: 1px solid var(--studio-hairline);
+  border-radius: 17px 17px 5px 17px;
+  background: linear-gradient(145deg, rgba(34, 39, 50, .78), rgba(21, 24, 31, .88));
+  box-shadow: 0 8px 26px -22px rgba(0, 0, 0, .9);
+}
+
+.chat-message.assistant {
+  position: relative;
+  max-width: min(100%, 760px);
+  padding-inline: 22px 4px;
+}
+
+.chat-message.assistant:has(.turn-work[data-state="working"])::before,
+.chat-message.assistant:has(.message-body.is-draft)::before {
+  left: 7px;
+  width: 2px;
+  background: linear-gradient(180deg, var(--accent-strong), rgba(217, 139, 82, .18) 78%, transparent);
+  box-shadow: 0 0 18px rgba(217, 139, 82, .12);
+}
+
+.turn-work {
+  border-color: var(--studio-hairline);
+  background: linear-gradient(145deg, rgba(22, 25, 33, .72), rgba(13, 15, 20, .54));
+  box-shadow: var(--studio-glow);
+  backdrop-filter: blur(12px);
+}
+
+.turn-step {
+  min-height: 31px;
+  padding-block: 4px;
+  column-gap: 11px;
+}
+
+.turn-step[data-state="working"] .turn-step-label {
+  color: var(--text-1);
+  font-weight: 560;
+}
+
+.message-body {
+  max-width: 72ch;
+  line-height: 1.78;
+  text-wrap: pretty;
+}
+
+.message-body.is-draft::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -.16em;
+  border-radius: 2px;
+  background: var(--accent-strong);
+  opacity: .8;
+  animation: pulse 1.1s steps(2, start) infinite;
+}
+
+.prompt-row {
+  border-color: rgba(220, 229, 244, .12);
+  background: rgba(17, 20, 27, .94);
+  box-shadow: 0 22px 64px -34px rgba(0, 0, 0, .98), inset 0 1px 0 rgba(255, 255, 255, .055);
+}
+
+.prompt-row:focus-within {
+  border-color: rgba(217, 139, 82, .42);
+  box-shadow: 0 0 0 3px rgba(217, 139, 82, .075), 0 20px 58px -34px rgba(0, 0, 0, .98), inset 0 1px 0 rgba(255, 255, 255, .06);
+}
+
+.project-preview {
+  background:
+    radial-gradient(80% 60% at 50% 0%, rgba(217, 139, 82, .045), transparent 72%),
+    #07080b;
+}
+
+.preview-state {
+  border: 1px solid rgba(220, 229, 244, .1);
+  background: rgba(8, 10, 14, .82);
+  backdrop-filter: blur(14px);
+}
+
+@media (max-width: 700px) {
+  .chat-message.user { max-width: 92%; }
+  .chat-message.assistant { padding-left: 18px; padding-right: 0; }
+  .build-board { padding: 54px 16px max(18px, env(safe-area-inset-bottom)); }
+  .studio-panel-head { padding-inline: 14px 10px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-body.is-draft::after { animation: none; opacity: .65; }
+}
