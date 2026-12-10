@@ -921,7 +921,7 @@ const buildBoard=(()=>{
    '<div class="bb-col bb-code" hidden><h3>Kod</h3><ul class="bb-files"></ul></div></div>';
   const host=turn||$("#chatLog").lastElementChild||$("#chatLog");
   const body=host.querySelector?.(".message-body");
-  if(body)host.insertBefore(el,body);else host.append(el);
+  if(body)body.append(el);else host.append(el);
   return el;
  };
  const renderStages=()=>{
@@ -944,7 +944,7 @@ const buildBoard=(()=>{
   turn=assistant;stages={};assets=new Map();files=new Set();seenMath=false;ensure();
   if(assistant&&el.parentElement!==assistant){
    const body=assistant.querySelector(".message-body");
-   if(body)assistant.insertBefore(el,body);else assistant.append(el);
+   if(body)body.append(el);else assistant.append(el);
   }
   el.querySelector(".bb-title").textContent="Nytt spel";el.querySelector(".bb-now").textContent="";
   for(const sel of [".bb-assets",".bb-math-grid",".bb-frames",".bb-files"])el.querySelector(sel).replaceChildren();
