@@ -10,7 +10,7 @@
 </style>
 </head>
 <body>
-<iframe id="inner" sandbox="allow-scripts allow-forms allow-modals allow-same-origin"></iframe>
+<iframe id="inner" sandbox="allow-scripts allow-forms allow-modals"></iframe>
 <script>
 (function(){
   const params = new URLSearchParams(location.search);
@@ -21,27 +21,6 @@
     return;
   }
 
-  // Hot-reload client that will be injected when possible
-  const hotReloadSrc = new URL("./chat/css-hot-reload.js", location.href).href;
-
-  function injectHotReload(win) {
-    try {
-      const doc = win.document;
-      if (doc.querySelector("script[data-nyaninja-hot]")) return;
-      const s = doc.createElement("script");
-      s.src = hotReloadSrc;
-      s.dataset.nyaninjaHot = "1";
-      s.async = true;
-      (doc.head || doc.documentElement).appendChild(s);
-    } catch (e) {
-      // Cross-origin – fall back to postMessage only
-    }
-  }
-
-  frame.addEventListener("load", () => {
-    injectHotReload(frame.contentWindow);
-  });
-
   // Forward CSS hot-reload messages from parent into the inner frame
   window.addEventListener("message", (event) => {
     if (event.data?.type !== "nyaninja:css-hot-reload") return;
@@ -50,7 +29,7 @@
     } catch {}
   });
 
-  // Load target with cache-bust
+  // Load target with cache-bust. No allow-same-origin – same safe model as Ninja.
   const bust = target.includes("?") ? `&_=${Date.now()}` : `?_=${Date.now()}`;
   frame.src = target + bust;
 })();
