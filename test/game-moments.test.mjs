@@ -109,6 +109,8 @@ test('default reward moments use neutral game language, never casino win labels'
 test('generic moment defaults do not inject slot-only labels', () => {
   const root = { document: null, performance: { now: () => 0 }, matchMedia: () => ({ matches: true }) };
   installNyaMoments(root);
-  const labels = root.NyaMoments.report().config;
+  const labels = root.NyaMoments.report().config.labels;
+  assert.equal(labels.freeSpins, 'BONUS ROUND');
+  assert.equal(labels.tapToStart, 'TAP TO CONTINUE');
   assert.ok(!JSON.stringify(labels).match(/FREE SPINS|TAP TO START|BIG WIN|MEGA WIN/i));
 });
