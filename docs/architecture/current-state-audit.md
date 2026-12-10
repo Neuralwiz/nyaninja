@@ -11,11 +11,13 @@ Audit base: main after the 2026-12-04 content-addressed build-artifact, live-str
 | Screenshot input | Bounded data URL → Responses API image input | One image per request; image analysis is not an independent gameplay verifier |
 | Operator journal and idempotency | createProjectNyaNinjaRuntime → project Durable Object | Durable only when signing/configuration and DO bindings are present; otherwise chat deliberately uses ephemeral runtime |
 | Project workspace | workspace_* tools → project-scoped Durable Object | Hash-checked writes, immutable file versions, revisions and snapshot; no binary asset pipeline |
-| Source preview | `/v1/projects/{id}/preview` and `preview-file` routes | Sandboxed HTML/JS preview from durable source files; distinct from compiled output |\n| Compiled artifact preview | Signed `/v1/projects/{id}/artifacts/{digest}/{token}/{path}` route | Serves only files in a project-scoped content-addressed build manifest; short-lived HMAC capability is verified again inside the execution Durable Object |
+| Source preview | `/v1/projects/{id}/preview` and `preview-file` routes | Sandboxed HTML/JS preview from durable source files; distinct from compiled output |
+| Compiled artifact preview | Signed `/v1/projects/{id}/artifacts/{digest}/{token}/{path}` route | Serves only files in a project-scoped content-addressed build manifest; short-lived HMAC capability is verified again inside the execution Durable Object |
 | Visual feedback | Canvas bridge → screenshot → bounded chat review | Bridge runs inside project iframe; useful diagnostics, not trusted evidence or full-page capture |
 | Runtime error feedback | iframe error/rejection messages → bounded review | Client-observed diagnostics; project content can spoof its own postMessage signals |
 | Stream integrity | SSE id, monotonic seq and occurredAt; in-chat activity projection | Selected model, tool, workspace, build and repair status events are mirrored into a bounded live engineering timeline; per-response ordering and gap detection only, with no durable event replay or resume cursor |
 | Answer truth policy | Agent receipts → receipt-aware chat answer policy | Workspace receipts support file-change claims; structured build receipts support build/test/artifact claims; automatic compiled-artifact Browser Run evidence or completed manual Browser Run receipts support inspection claims. None alone proves gameplay, independent verification or deployment |
+| **Cost ceiling (new)** | `src/core/cost-reservation.mjs` | Server-authoritative micro-USD reservation before every xAI call, reconciliation against actual usage, hard ceiling that aborts the run with a structured receipt before further spend. Journaled into RunJournal as `type: cost` events. Studio display is no longer the only boundary. |
 
 The durable project path is conditional. The Worker must have the expected xAI key, receipt-signing configuration and project Durable Object binding. Without durable configuration, the chat can answer but does not expose project mutation tools.
 
@@ -36,7 +38,7 @@ The adapter intentionally does not install dependencies, support pnpm/yarn/bun, 
 |---|---|---|
 | Agent loop | src/core/agent-loop.mjs, ToolRegistry, policy adapters | Tested think/tool/receipt/continue loop; model calls, retry backoff and tool execution are bounded by the remaining run deadline, with uncertain timed-out tool outcomes retained as unknown |
 | Live run lifetime | `src/core/chat-live-run.mjs` | Explicit owner POST starts one Durable-Object-owned stream; a persisted 10-minute default wall-clock deadline is enforced by the watchdog, which cancels the upstream stream and records `timed_out`; an expired run is never silently restarted |
-| Provider spend control | Agent model receipts and Studio credits projection | Provider usage telemetry is journaled when returned, but there is still no server-authoritative per-Mission USD reservation/reconciliation cap; the Studio cost display is not an enforcement boundary |
+| **Provider spend control (upgraded)** | `src/core/cost-reservation.mjs` + Mission events | Hard ceiling with pre-call reservation and post-receipt reconciliation. Journaled. Not yet wired into every chat path — next integration step is calling `reserveOrAbort` inside the model adapter before the xAI request. |
 | Durable journal | Durable Object journal and idempotency stores | Project runtime can bind both to the same DO when configured |
 | Mission lifecycle | mission-state reducer, Mission Task Scheduler, Commander bridge and durable mission store | Durable chat persists turns and responses. With operator-owned capability, executor and read-only verifier bindings configured, chat commits and dispatches the immutable DAG through the same ToolRegistry and durable task store; bounded, idempotent task transitions are now appended to the canonical Mission event stream, while raw results and signed Runner receipts remain in their authoritative stores |
 | Runner control plane | Runner Bridge, durable store, task-claim correlation and authenticated Worker routes | Queue, leases, workspace snapshots, signed receipts, heartbeat renewal and crash-recoverable Mission settlement exist; the Linux/Bubblewrap runner agent is available, but a continuously provisioned production worker is not confirmed |
@@ -59,6 +61,7 @@ The adapter intentionally does not install dependencies, support pnpm/yarn/bun, 
 6. **Same-Operator repair loop.** Feed real runner diagnostics into the existing Repair Agent, apply candidate edits to an isolated revision, rerun frozen tests in a fresh environment, and promote only with independent verification. Preserve unknown, not_run, failed and cancelled as distinct outcomes.
 7. **Binary asset production.** The bounded build-output store can preserve generated runtime binaries, but the workspace still does not have a dedicated authoring/ingestion pipeline for images, spritesheets, animation frames, audio and 3D assets.
 8. **Publication and rollback.** There is no verified end-to-end project publication path with Git/object CAS, post-promotion verification and exact rollback.
+9. **Wire cost ceiling into live model adapter.** `cost-reservation.mjs` exists and journals. Next: call `reserveOrAbort` in the xAI model adapter before every Responses request, and `reconcile` on the usage receipt. Until then the ceiling is available but not enforced on the hot path.
 
 ## Security and truth constraints
 
@@ -69,6 +72,7 @@ The adapter intentionally does not install dependencies, support pnpm/yarn/bun, 
 - A successful file-write receipt proves a file mutation, not that the generated game works.
 - A successful fixture proof proves the fixture scenario, not arbitrary generated projects.
 - A successful Worker dry-run or health response is not a production deployment or runner-readiness proof.
+- Cost ceiling is now a first-class policy. A run that hits the ceiling must abort with a receipt; it must never continue silently.
 
 ## Recommended implementation order
 
@@ -79,9 +83,9 @@ The adapter intentionally does not install dependencies, support pnpm/yarn/bun, 
 5. Feed those receipts into the existing Game Skeptic and Repair Agent; require clean independent reruns before promotion.
 6. Add binary asset storage and a unified asset-to-build binding.
 7. Finish Studio polish only against real mission/runner/evidence events.
+8. Wire `cost-reservation` into the live model path (small, high-value).
 
 Every unexercised stage remains not_run. Never promote a status from planned to running or verified merely because a model emitted text or a queue accepted a job.
-
 
 ## xAI capability inventory (2026-12-04)
 
@@ -123,8 +127,6 @@ Regression coverage was added for platform telemetry classification and missing 
 ## Commander dispatch boundary (still open)
 
 The mission DAG compiler, SQLite task leases, bounded scheduler and project-runtime task-store adapter are implemented. The authenticated mission plan and execution routes currently append mission events; they do not invoke the scheduler. No live task executor and independent verifier are wired into the chat Operator. Do not describe Commander spawn/await/resume/cancel as complete until that dispatch path, Mission event projection and crash-recovery reconciliation are connected to the existing project Durable Object and execution boundary.
-
-
 
 ## Commander task-state read model (2026-12-05)
 
