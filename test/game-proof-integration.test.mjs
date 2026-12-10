@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { evaluateClaimLedger } from '../src/core/game-claim-ledger.mjs';
 import {
   createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, latestBuildLedger,
-  playtestStatusLabel, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt
+  playtestStatusLabel, isGamePlaytestRequest, isGameProjectInspection, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt
 } from '../src/runner/game-proof-integration.mjs';
 import { GAME_RUNTIME_KIT_PATH } from '../src/core/game-runtime-kit.mjs';
 
@@ -75,8 +75,10 @@ test('answer policy rejects claims the ledger refutes and appends the protocol',
 });
 
 test('playtest status labels are plain Swedish', () => {
-  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_started', claimCount: 9 }), /Speltestaren spelar bygget · 9/);
-  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_scenario_started', scenario: 'boss', index: 3, count: 8 }), /möter bossen · 3\/8/);
+  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_started', claimCount: 9 }), /NyaNinja spelar bygget · 9/);
+  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_scenario_started', scenario: 'boss', index: 3, count: 8 }), /NyaNinja spelar: möter bossen · 3\/8/);
+  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_scenario_completed', scenario: 'boss', index: 3, count: 8 }), /NyaNinja har testat: möter bossen · 3\/8/);
+  assert.match(playtestStatusLabel({ type: 'gameplay.playtest_started', claimCount: 0 }), /letar efter projektets egna testscenarier/);
   assert.match(playtestStatusLabel({ type: 'gameplay.playtest_completed', summary: { proven: 5, total: 7 } }), /5 av 7/);
   assert.match(playtestStatusLabel({ type: 'gameplay.playtest_budget_exhausted' }), /tidsbudgeten tog slut.*ej testade/);
   assert.equal(playtestStatusLabel({ type: 'other' }), null);
@@ -164,4 +166,24 @@ test('a failed build is diagnosed once instead of being mistaken for a build tha
   const rebuild = guard(corrected);
   assert.equal(rebuild.reason, 'GAME_SOURCE_CHANGED_AFTER_FAILED_BUILD');
   assert.match(rebuild.message, /Run project_build once now/);
+});
+
+
+test('chat playtest intent is game-specific and supports a short follow-up after game inspection', () => {
+  assert.equal(isGamePlaytestRequest('testa spelet själv'), true);
+  assert.equal(isGamePlaytestRequest('spela igenom'), true);
+  assert.equal(isGamePlaytestRequest('playtest'), true);
+  assert.equal(isGamePlaytestRequest('testa webbappen'), false);
+  assert.equal(isGamePlaytestRequest('testa själv'), false);
+  assert.equal(isGamePlaytestRequest('testa själv', { gameProjectInspected: true }), true);
+});
+
+
+test('game inspection does not mistake a generic canvas app for a game', () => {
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'phaser' }] } }), true);
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'custom-canvas' }] }, gameplaySignals: [{ status: 'source_signal_found' }] }), false);
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'custom-canvas' }] }, gameplaySignals: [{ status: 'source_signal_found' }, { status: 'source_signal_found' }] }), true);
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'unknown' }] }, gameplaySignals: [{ status: 'source_signal_found' }, { status: 'source_signal_found' }] }), false);
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'unknown' }] }, gameplaySignals: [{ status: 'source_signal_found' }, { status: 'source_signal_found' }, { status: 'source_signal_found' }] }), true);
+  assert.equal(isGameProjectInspection({ entrypoints: ['index.html:canvas'] }), false);
 });
