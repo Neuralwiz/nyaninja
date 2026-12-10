@@ -168,7 +168,7 @@ test("The conversation is the only primary surface; preview and build output liv
   assert.equal(decl(".chat-only .scene", "display"), "none");
   assert.equal(decl(".chat-only .studio-toggle", "display"), "none");
   assert.equal(decl(".chat-only .chat-message .project-preview", "position"), "relative");
-  assert.equal(decl(".chat-only .chat-message .project-preview.preview-expanded", "position"), "fixed");
+  assert.equal(decl(".project-preview.preview-expanded", "position"), "fixed");
   assert.match(appScript, /const assistant=\[\.\.\.\$\("#chatLog"\)\.children\]\.reverse\(\)\.find/);
   assert.match(appScript, /if\(assistant&&preview\.parentElement!==assistant\)/);
   assert.match(appScript, /const host=turn\|\|\$\("#chatLog"\)\.lastElementChild\|\|\$\("#chatLog"\)/);
@@ -177,8 +177,8 @@ test("The conversation is the only primary surface; preview and build output liv
 
 test("Game and build activity no longer opens a separate Studio surface", () => {
   assert.match(html, /<main class="studio chat-only" id="studio">/);
-  assert.equal(decl(".chat-only .scene", "display"), "none !important");
-  assert.equal(decl(".chat-only .studio-toggle", "display"), "none !important");
+  assert.equal(decl(".chat-only .scene", "display"), "none");
+  assert.equal(decl(".chat-only .studio-toggle", "display"), "none");
   const previewStart = appScript.indexOf("function showProjectPreview(");
   const previewEnd = appScript.indexOf("\nwindow.addEventListener(\"message\"", previewStart);
   const preview = appScript.slice(previewStart, previewEnd);
