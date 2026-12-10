@@ -363,7 +363,9 @@ test('game library keeps one current artifact per project and clears legacy dupl
   assert.match(api, /parts\[3\] === 'games' && request\.method === 'DELETE'/);
   assert.match(api, /agent\.clearSavedGames\(\)/);
   assert.match(api, /libraryCleared = typeof agent\.isGameLibraryCleared/);
+  assert.match(api, /hasSavedArtifact = saved\.length > 0/);
   assert.match(api, /hasSavedArtifact \|\| libraryCleared \|\| !entry/);
+  assert.doesNotMatch(api, /listSavedGames\(\)\)\.slice\(0, 60\)/);
 });
 
 test('game library UI deduplicates projects and exposes an owner-confirmed clear-all action', async () => {
