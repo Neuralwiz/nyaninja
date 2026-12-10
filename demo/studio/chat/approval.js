@@ -63,6 +63,12 @@ export function attachApprovalCard(item, payload, {
     deny.disabled = state !== "pending";
     actions.hidden = !["pending", "approved"].includes(state);
   };
+  card._supersede = async () => {
+    if (!["pending", "loading"].includes(card.dataset.state)) return;
+    setState("superseded", "Du skickade ett nytt meddelande. Den tidigare åtgärden utförs inte.");
+    try { await request("/deny", { actionDigest: payload.actionDigest }); } catch {}
+  };
+
   const request = async (suffix = "", body = null) => {
     const response = await fetch(url + suffix, {
       method: body ? "POST" : "GET",
