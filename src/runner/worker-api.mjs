@@ -1894,8 +1894,7 @@ function chatAgentActivityFromEvent(event) {
     case 'gameplay.probe_started': label = 'Testar spelets kontroller'; break;
     case 'gameplay.playtest_started': case 'gameplay.playtest_scenario_started': case 'gameplay.playtest_scenario_completed': case 'gameplay.playtest_completed':
       label = playtestStatusLabel(event) ?? 'Speltest';
-      tone = event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning')
-        : event.type === 'gameplay.playtest_scenario_completed' && event.ok ? 'success' : event.type === 'gameplay.playtest_scenario_completed' ? 'warning' : 'working';
+      tone = event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning') : 'working';
       break;
     case 'gameplay.probe_completed':
       label = event.status === 'passed' ? 'Kontrollerna fungerar · ' + String(event.passedMechanics ?? 0) + ' bevisade'
