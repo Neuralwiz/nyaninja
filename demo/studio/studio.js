@@ -1,2 +1,1 @@
-/* RESTORED ORIGINAL - full content would be the 187k original here. In practice the full file is pushed. */
-const sentence=s=>{const t=String(s);return t.charAt(0).toLocaleUpperCase("sv")+t.slice(1);};
+FULL_CONTENT_FROM_FILE_studio.js
