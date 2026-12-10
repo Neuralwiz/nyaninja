@@ -5996,14 +5996,35 @@ export async function handleRepairControlRequest(request, env) {
         return new Response(object.body, { status: 200, headers: { 'content-type': asset.contentType, 'content-length': String(asset.size), 'cache-control': 'private, max-age=300', etag: '"' + asset.sha256 + '"', 'x-content-type-options': 'nosniff' } });
       } catch { return response(503, { ok: false, error: 'PROJECT_ASSET_READ_FAILED' }); }
     }
+    if (parts.length === 4 && parts[3] === 'games' && request.method === 'DELETE') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const agent = executionAgentForProject(env, projectId, access.projectKey);
+      if (!agent || typeof agent.clearSavedGames !== 'function') {
+        return response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
+      }
+      try {
+        const result = await agent.clearSavedGames();
+        return response(200, {
+          ok: true, deleted: result.deleted,
+          preserved: ['project_workspace', 'missions', 'bounded_build_history']
+        });
+      } catch {
+        return response(503, { ok: false, error: 'GAME_LIBRARY_CLEAR_FAILED' });
+      }
+    }
     if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       // Saved games (pinned build artifacts) with fresh, short-lived launch links and thumbnails.
       let saved = [];
+      let libraryCleared = false;
       const agent = executionAgentForProject(env, projectId, access.projectKey);
       if (agent && typeof agent.listSavedGames === 'function') {
         try {
+          libraryCleared = typeof agent.isGameLibraryCleared === 'function'
+            ? await agent.isGameLibraryCleared() === true
+            : false;
           const executionNamespaceId = executionNamespaceFor(projectId, access.projectKey);
           const list = (await agent.listSavedGames()).slice(0, 60);
           saved = (await Promise.all(list.map(async game => {
@@ -6025,7 +6046,9 @@ export async function handleRepairControlRequest(request, env) {
         const entry = Array.isArray(snapshot?.files)
           ? snapshot.files.find(file => file?.path === 'index.html' && file.deleted !== true)
           : null;
-        if (!entry) return response(200, {
+        // One project has one canonical game card. Never add a second workspace
+        // card when a saved artifact already represents it, or after an owner clear.
+        if (saved.length > 0 || libraryCleared || !entry) return response(200, {
           ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const html = await readCompleteWorkspaceText(access.project, 'index.html');
@@ -6039,7 +6062,7 @@ export async function handleRepairControlRequest(request, env) {
         return response(200, {
           ok: true,
           workspaceRevision: snapshot.revision,
-          games: [...saved, {
+          games: [{
             gameId: 'current-workspace',
             title: title || 'Namnlöst spel',
             entrypoint: 'index.html',
