@@ -213,7 +213,7 @@ try {
         galleryInChat: Boolean(galleryTurn), separateTurns: Boolean(boardTurn && galleryTurn && boardTurn !== galleryTurn),
         boardInGameRoom: Boolean(document.querySelector('#gameRoom .build-board')) };
     });
-    check(label + ': a later chat task preserves the earlier build in its own assistant turn', continuity.boardCount >= 1 && continuity.boardInChat && continuity.galleryInChat && continuity.separateTurns && !continuity.boardInGameRoom, JSON.stringify(continuity));
+    check(label + ': a later chat task preserves the earlier build in its own assistant turn', continuity.boardCount >= 2 && continuity.boardInChat && continuity.galleryInChat && continuity.separateTurns && !continuity.boardInGameRoom, JSON.stringify(continuity));
     await page.locator('.asset-pack').scrollIntoViewIfNeeded().catch(() => {});
     await page.screenshot({ path: OUTPUT + '/' + label + '-asset-pack.png' });
     check(label + ': no page errors', errors.length === 0, errors.join(' | '));
