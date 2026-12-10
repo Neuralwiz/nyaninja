@@ -22,3 +22,10 @@
 .motion-controls input[type=range]{padding:0;accent-color:#d28d55}
 .motion-play{border:1px solid #71533b;background:#241b14;color:#e4b17d;border-radius:6px;padding:7px 10px;font:9px var(--mono);white-space:nowrap}
 .motion-frame{min-width:52px;text-align:right}
+
+.model-report{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px;width:100%;margin-top:5px}
+.model-stat{display:grid;gap:6px;padding:8px 4px;border:1px solid #37312b;border-radius:6px;background:#14171a}
+.model-stat span{font:7px var(--mono);color:#8f969f;text-transform:uppercase}
+.model-stat b{font:13px var(--mono);color:#e6b47f}
+.model-report p{grid-column:1/-1;margin:4px 0 0;text-align:left}
+.font-specimen{margin-top:12px;padding:18px 10px;border:1px solid #37312b;border-radius:7px;color:#e8d4bc;font-size:20px;line-height:1.5}

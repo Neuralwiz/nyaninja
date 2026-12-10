@@ -27,7 +27,11 @@ async function refreshInventory() {
   const url="/v1/projects/"+state.project.projectId+"/assets";
   const res=await fetch(url,{headers:apiHeaders(),cache:"no-store"});
   if(!res.ok) { if(res.status!==401 && res.status!==403) log("Biblioteket är ännu inte tillgängligt ("+res.status+"). Skicka din första instruktion för att initiera projektet.","PROJECT"); return; }
-  const data=await res.json(); state.assets=Array.isArray(data.assets)?data.assets:[];
+  const data=await res.json();
+  const nextAssets=Array.isArray(data.assets)?data.assets:[];
+  const nextById=new Map(nextAssets.map(asset=>[asset.assetId,asset]));
+  for(const old of state.assets){const next=nextById.get(old.assetId);if(next&&next.sha256!==old.sha256){const cached=state.urls.get(old.assetId);if(cached)URL.revokeObjectURL(cached);state.urls.delete(old.assetId);}}
+  state.assets=nextAssets;
   $("#asset-count").textContent=String(state.assets.length).padStart(2,"0");
   const budget=data.budget?.remainingUsd;
   $("#budget-left").textContent=Number.isFinite(budget)?"$"+budget.toFixed(2):"—";
@@ -38,6 +42,8 @@ async function assetUrl(asset) {
   if(!["image/png","image/jpeg","image/webp","image/avif","model/gltf-binary","audio/mpeg","audio/ogg","audio/wav","video/mp4","font/woff2"].includes(asset.contentType)) return null;
   const res=await fetch("/v1/projects/"+state.project.projectId+"/asset?path="+encodeURIComponent(asset.path),{headers:apiHeaders(),cache:"no-store"});
   if(!res.ok) return null;
+  const etag=(res.headers.get("etag")||"").replace(/^"|"$/g,"");
+  if(!asset.sha256||etag!==asset.sha256)return null;
   const url=URL.createObjectURL(await res.blob()); state.urls.set(asset.assetId,url); return url;
 }
 function renderAssets() {
@@ -72,7 +78,24 @@ async function renderPreview(asset) {
   const label=document.createElement("b"); label.textContent=asset.contentType==="model/gltf-binary"?"3D MODEL · GLB":asset.contentType==="font/woff2"?"FONT · WOFF2":"BINARY ASSET";
   const detail=document.createElement("span"); detail.textContent=(asset.size||0).toLocaleString("sv-SE")+" bytes · SHA-256 "+(asset.sha256||"").slice(0,12);
   wrap.append(label,detail);
-  if(asset.contentType==="model/gltf-binary") { const note=document.createElement("p"); note.textContent="Modellen är importerad och hash-verifierad. Interaktiv 3D-visning kräver en separat modellrenderer; exportera originalfilen här."; wrap.append(note); }
+  if(asset.contentType==="model/gltf-binary") {
+    const report=document.createElement("div");report.className="model-report";report.textContent="Reading GLB structure…";wrap.append(report);
+    try {
+      const buffer=await (await fetch(src)).arrayBuffer(),view=new DataView(buffer);
+      if(view.byteLength<20||view.getUint32(0,true)!==0x46546c67||view.getUint32(4,true)!==2||view.getUint32(8,true)!==view.byteLength)throw new Error("GLB_HEADER_INVALID");
+      const jsonLength=view.getUint32(12,true),jsonType=view.getUint32(16,true);
+      if(jsonType!==0x4e4f534a||jsonLength<2||jsonLength>view.byteLength-20)throw new Error("GLB_JSON_CHUNK_INVALID");
+      const model=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,jsonLength)).replace(/[\\u0000\\s]+$/g,""));
+      const rows=[["Meshes",model.meshes?.length||0],["Nodes",model.nodes?.length||0],["Materials",model.materials?.length||0],["Textures",model.textures?.length||0],["Animations",model.animations?.length||0]];
+      report.replaceChildren();for(const [name,value] of rows){const row=document.createElement("div");row.className="model-stat";const k=document.createElement("span");k.textContent=name;const v=document.createElement("b");v.textContent=String(value);row.append(k,v);report.append(row);}
+      const anims=(model.animations||[]).map(item=>item.name).filter(Boolean);
+      if(anims.length){const names=document.createElement("p");names.textContent="Animation clips: "+anims.join(" · ");report.append(names);}
+      const note=document.createElement("p");note.textContent="GLB v2 structure and embedded JSON inspected. This is not a rendered 3D viewport.";report.append(note);
+    } catch {report.textContent="GLB could not be structurally inspected. Original binary remains available for export.";}
+  } else if(asset.contentType==="font/woff2") {
+    const style=document.createElement("style");style.textContent="@font-face{font-family:ForgeImportedFont;src:url("+JSON.stringify(src)+") format('woff2')}";document.head.append(style);
+    const specimen=document.createElement("div");specimen.className="font-specimen";specimen.textContent="The quick brown fox · ÅÄÖ · 012345";specimen.style.fontFamily="ForgeImportedFont, sans-serif";wrap.append(specimen);
+  }
   stage.append(wrap);
 }
 async function renderMotion(asset) {
@@ -110,9 +133,10 @@ async function selectAsset(asset, refresh=true) {
   $("#integrity-hash").textContent=(asset.sha256||"").slice(0,14)+"…";
   $("#integrity-version").textContent=String(asset.version||1);
   $("#pipe-generation").textContent="RECORDED"; $("#pipe-storage").textContent="STORED";
-  $("#pipe-validation").textContent="HASH BOUND"; $("#pipe-usage").textContent="NOT PROVEN";
+  $("#pipe-validation").textContent="VERIFYING"; $("#pipe-usage").textContent="NOT PROVEN";
   $("#download-selected").disabled=false;
   await renderPreview(asset);
+  $("#pipe-validation").textContent=state.urls.has(asset.assetId)?"R2 HASH VERIFIED":"NOT VERIFIED";
   await renderMotion(asset);
   if(refresh) log("Valde "+(asset.role||asset.assetId)+" · SHA-256 "+(asset.sha256||"").slice(0,12),"INSPECT");
 }

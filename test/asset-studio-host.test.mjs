@@ -44,3 +44,13 @@ test('Asset Studio documents and routes authenticated binary imports and model/a
   assert.match(app, /requestAnimationFrame/);
   assert.doesNotThrow(() => new Function(app));
 });
+
+test('Asset Studio verifies stored asset ETags and inspects GLB v2 structure before describing it', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const app = await readFile(new URL('../demo/studio/asset-studio/app.js', import.meta.url), 'utf8');
+  assert.match(app, /etag!==asset\.sha256/);
+  assert.match(app, /GLB_HEADER_INVALID/);
+  assert.match(app, /model\.animations/);
+  assert.match(app, /R2 HASH VERIFIED/);
+  assert.doesNotThrow(() => new Function(app));
+});
