@@ -1570,6 +1570,12 @@ function renderTurnActions(assistant,body,meta){
  if(!footer){footer=document.createElement("div");footer.className="turn-footer";assistant.append(footer);}
  footer.querySelector(".turn-actions")?.remove();
  const actions=document.createElement("div");actions.className="turn-actions";
+ const gamePreviewUrl=typeof meta.projectOutcome?.artifactPreviewUrl==="string"?meta.projectOutcome.artifactPreviewUrl:null;
+ if(meta.projectOutcome?.gameRequired===true&&Number.isSafeInteger(meta.workspaceRevision)&&(meta.hasPreview===true||gamePreviewUrl)){
+  const play=document.createElement("button");play.type="button";play.className="suggestion turn-play";play.dataset.action="play";
+  play.textContent="Spela spelet";play.addEventListener("click",()=>showProjectPreview(meta.workspaceRevision,gamePreviewUrl));
+  actions.append(play);
+ }
  const copy=iconButton("turn-action","Kopiera svaret","copy",()=>copyText(chatBodyText(body),copy));copy.append(chatIcon(ICONS.check));
  actions.append(copy);
  if(meta.status!=="awaiting_approval"){
