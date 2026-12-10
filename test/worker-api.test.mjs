@@ -120,6 +120,18 @@ const request = (path, { method = 'POST', token, identityHeader, identity, body,
     ...(body !== undefined ? { body: JSON.stringify(body) } : {})
   });
 const parsed = async response => ({ status: response.status, body: await response.json() });
+test('live-run status route is owner-authorized and does not dispatch work', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('const liveRunRoute =');
+  const end = source.indexOf('// Project memory, owned and curated', start);
+  const route = source.slice(start, end);
+  assert.ok(start >= 0 && end > start);
+  assert.ok(route.includes("liveRunRoute[2] === 'status' && request.method === 'GET'"));
+  assert.ok(route.includes('authorizeProjectPreview(request, projectId, env)'));
+  assert.ok(route.includes("host.fetch('https://live-run/status', { method: 'GET' })"));
+  assert.ok(!route.includes('host.start('), 'status inspection cannot start an agent run');
+});
+
 test('project preview URL is derived from the active Worker origin and exact project id', () => {
   assert.equal(
     projectPreviewUrl('https://studio.example/api/chat?ignored=1#fragment', 'project:one'),
