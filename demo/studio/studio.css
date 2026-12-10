@@ -2508,3 +2508,8 @@ a.rail-action { text-decoration: none; }
 @media (max-width: 700px) {
   .chat-only .send { width: 44px; min-width: 44px; height: 44px; }
 }
+
+.chat-only.preview-expanded #studioHeader {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
