@@ -1,7 +1,7 @@
 import { renderChatMarkdown } from "./chat/markdown.js";
 import {
   createTurn, finishTurn, attachSources, attachActivity, attachPlan,
-  addRegenerate, attachReasoning, attachToolCard
+  addRegenerate, attachToolCard
 } from "./chat/turns.js";
 import { streamChat, stopChatRun } from "./chat/stream.js";
 import { attachAssetCard } from "./chat/assets.js";
@@ -290,13 +290,13 @@ async function sendMessage(rawText, { resume = false } = {}) {
       if (activeTurn !== item || item.dataset.finalized === "true") return;
       mission.update(event);
       if (event.plan && Array.isArray(event.plan)) attachPlan(item, event.plan);
-      if (event.reasoning) attachReasoning(item, event.reasoning);
       if (event.asset) attachAssetCard(item, event.asset);
       if (event.file || event.diff) attachFilePreview(item, event.file || event);
+      const phase = String(event.phase || event.type || "").toLowerCase();
       if (event.tool || event.toolName || event.name) attachToolCard(item, {
         ...event,
         name: event.name || event.toolName || event.tool,
-        status: event.status || (event.type === "tool_complete" ? "done" : "running")
+        status: event.status || (phase === "tool_complete" ? "done" : phase === "tool_issue" ? "error" : "running")
       });
       const label = meaningfulStatus(event);
       if (label) attachActivity(item, { ...event, label });
@@ -317,8 +317,11 @@ async function sendMessage(rawText, { resume = false } = {}) {
     },
     onDone: (answer, sources, metadata) => {
       if (activeTurn !== item || item.dataset.finalized === "true") return;
-      const waiting = metadata?.status === "awaiting_approval";
-      finishAssistantTurn(item, mission, answer, sources, metadata || {}, waiting ? "waiting" : "done");
+      const status = String(metadata?.status || "completed");
+      const state = status === "awaiting_approval" ? "waiting"
+        : ["failed", "error"].includes(status) ? "error"
+        : ["cancelled", "interrupted", "paused", "unknown"].includes(status) ? "interrupted" : "done";
+      finishAssistantTurn(item, mission, answer, sources, metadata || {}, state);
     },
     onError: error => {
       if (activeTurn !== item || item.dataset.finalized === "true") return;
