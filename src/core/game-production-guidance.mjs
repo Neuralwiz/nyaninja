@@ -52,13 +52,11 @@ export function gameProductionGuidance({ slotRequested = false } = {}) {
 /** Genre-specific rules are injected only for an explicit slot request. */
 export function isExplicitSlotRequest(value) {
   const goal = String(value ?? '');
-  const slotPhrase = /(?:slot\\s*game|slotspel\\p{L}*|casino game|kasinospel\\p{L}*|slot machine|spelautomat\\p{L}*|video slot|reel game)/iu;
-  const negatedSlotIntent = /\\b(?:do not|don't|dont|never|no|remove|exclude|not|inte|ej|aldrig|uteslut|exkludera|ta bort)\\b[\\s\\S]{0,80}/iu.test(goal) &&
-    /\\b(?:do not|don't|dont|never|no|remove|exclude|not|inte|ej|aldrig|uteslut|exkludera|ta bort)\\b[\\s\\S]{0,80}\\b(?:slot\\s*game|slotspel\\p{L}*|casino game|kasinospel\\p{L}*|slot machine|spelautomat\\p{L}*|video slot|reel game)\\b/iu.test(goal);
+  const slotPhrase = /\b(?:slot\s*game|slotspel\p{L}*|casino game|kasinospel\p{L}*|slot machine|spelautomat\p{L}*|video slot|reel game)\b/iu;
+  const negatedSlotIntent = /\b(?:do not|don't|dont|never|no|remove|exclude|not|inte|ej|aldrig|uteslut|exkludera|ta bort)\b[\s\S]{0,80}\b(?:slot\s*game|slotspel\p{L}*|casino game|kasinospel\p{L}*|slot machine|spelautomat\p{L}*|video slot|reel game)\b/iu.test(goal);
   if (negatedSlotIntent) return false;
-  const explicitSlotWork = /\\b(?:create|build|make|design|generate|implement|develop|fix|repair|improve|skapa|bygg|gör|utveckla|fixa|förbättra|reparera)\\b[\\s\\S]{0,80}/iu.test(goal) && slotPhrase.test(goal);
-  const slotProjectMention = slotPhrase.test(goal);
-  return explicitSlotWork || slotProjectMention;
+  const explicitSlotWork = /\b(?:create|build|make|design|generate|implement|develop|fix|repair|improve|skapa|bygg|gör|utveckla|fixa|förbättra|reparera)\b[\s\S]{0,80}\b(?:slot\s*game|slotspel\p{L}*|casino game|kasinospel\p{L}*|slot machine|spelautomat\p{L}*|video slot|reel game)\b/iu.test(goal);
+  return explicitSlotWork || slotPhrase.test(goal);
 }
 
 export function slotProductionGuidance() {
