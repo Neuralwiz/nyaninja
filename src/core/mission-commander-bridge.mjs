@@ -24,7 +24,15 @@ export async function commitCommanderMissionPlan({
     const objectives = current?.requirementContract?.objectives;
     if (Array.isArray(objectives) && objectives.length > 0) {
       if (!Array.isArray(plan.tasks)) fail('COMMANDER_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
-      const mapped = new Set(plan.tasks.flatMap(task => Array.isArray(task?.requirementIds) ? task.requirementIds : []));
+      const objectiveIds = new Set(objectives.map(objective => objective?.id).filter(id => typeof id === 'string'));
+      const mapped = new Set();
+      for (const task of plan.tasks) {
+        const requirementIds = Array.isArray(task?.requirementIds) ? task.requirementIds : [];
+        if (requirementIds.some(id => typeof id !== 'string' || !objectiveIds.has(id))) {
+          fail('COMMANDER_PLAN_REQUIREMENT_MAPPING_UNKNOWN');
+        }
+        for (const id of requirementIds) mapped.add(id);
+      }
       if (objectives.some(objective => !mapped.has(objective.id))) {
         fail('COMMANDER_PLAN_REQUIREMENT_MAPPING_INCOMPLETE');
       }

@@ -310,6 +310,22 @@ test('Commander refuses a plan that silently omits a registered owner requiremen
   assert.equal(appended, false);
 });
 
+test('Commander rejects unknown requirement IDs even when all registered objectives are mapped', async () => {
+  let appended = false;
+  const coordinator = {
+    async getMission() {
+      return { requirementContract: { objectives: [{ id: 'search' }] } };
+    },
+    async appendMissionEvent() { appended = true; }
+  };
+  await assert.rejects(commitCommanderMissionPlan({
+    coordinator, projectId: 'project-1', missionId: 'mission-1', runId: 'run-unknown',
+    plan: { schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1, tasks: [{ id: 'inspect', requirementIds: ['search', 'auth'] }] }
+  }), /COMMANDER_PLAN_REQUIREMENT_MAPPING_UNKNOWN/);
+  assert.equal(appended, false);
+});
+
 test('Commander plan commit rejects project or mission identity substitution', async () => {
   let calls = 0;
   await assert.rejects(commitCommanderMissionPlan({
