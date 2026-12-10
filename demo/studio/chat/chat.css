@@ -100,13 +100,29 @@
   list-style: none;
 }
 .reasoning summary::-webkit-details-marker { display: none; }
-.reasoning-body {
-  padding: 8px 12px 10px;
-  font-size: var(--fs-xs);
-  color: var(--text-4);
-  white-space: pre-wrap;
+
+.reasoning-chain { padding: 4px 0; }
+.reasoning-step {
+  display: flex;
+  gap: 8px;
+  padding: 6px 12px;
   border-top: 1px solid var(--line-1);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
 }
+.reasoning-step:first-child { border-top: 0; }
+.step-num {
+  flex: 0 0 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 10px;
+  font-weight: 650;
+  display: grid;
+  place-items: center;
+}
+.step-text { flex: 1; line-height: 1.4; }
 
 .tool-cards {
   display: flex;
