@@ -1956,6 +1956,12 @@ function chatRow(mission,ownerProjectId=projectId){
    stop.disabled=true;stop.textContent="Stoppar…";
    try{
     const response=await fetch("/v1/projects/"+encodeURIComponent(ownerProjectId)+"/missions/"+encodeURIComponent(mission.missionId)+"/live/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectKeyFor(ownerProjectId)||""},credentials:"same-origin",keepalive:true});
+    if(response.status===404){
+     mission.lastAgentRun={...mission.lastAgentRun,status:"paused"};
+     renderMissionLibrary({force:true});
+     toast("Ingen aktiv körning hittades. Historiken finns kvar.");
+     return;
+    }
     if(!response.ok)throw new Error("LIVE_RUN_STOP_FAILED");
     mission.lastAgentRun={...mission.lastAgentRun,status:"cancelled"};
     renderMissionLibrary({force:true});
