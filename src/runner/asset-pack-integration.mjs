@@ -36,7 +36,7 @@ export function createAssetPackTool({ env, projectId, projectCoordinator, emit =
       const wanted = assetIds ? assetIds.map(id => all.find(asset => asset.assetId === id) ?? { assetId: id, missing: true }) : all.filter(asset => asset.scope !== 'product').slice(0, 40);
       const missing = wanted.filter(asset => asset.missing).map(asset => asset.assetId);
       if (missing.length) return { ok: false, error: 'ASSET_PACK_ASSETS_NOT_FOUND', missing, hint: 'Use game_asset_list for the exact asset ids.' };
-      if (!wanted.length) return { ok: false, error: 'ASSET_PACK_EMPTY', hint: 'Generate the art first (game_asset_generate_set / slot_asset_plan), then publish the pack.' };
+      if (!wanted.length) return { ok: false, error: 'ASSET_PACK_EMPTY', hint: 'Generate the requested art first with game_asset_generate_set, then publish the pack.' };
       emit({ type: 'asset_pack.started', title, count: wanted.length });
       const items = [];
       for (const asset of wanted) {
