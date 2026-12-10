@@ -185,6 +185,8 @@ test("Game and build activity no longer opens a separate Studio surface", () => 
   assert.ok(previewStart >= 0 && previewEnd > previewStart);
   assert.match(preview, /studioDismissed=false;setStudioOpen\(true\)/);
   assert.match(preview, /\$\("#chatLog"\)\.classList\.add\("active"\)/);
+  assert.match(appScript, /if\(activeChatController&&!activeChatController\.signal\.aborted\)/);
+  assert.doesNotMatch(appScript, /form\.classList\.contains\("busy"\)/);
   assert.match(preview, /preview\.parentElement!==assistant/);
 });
 
