@@ -111,7 +111,11 @@ try {
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();
   page.on("pageerror", error => pageErrors.push(error.message));
-  page.on("requestfailed", request => failedRequests.push({ url: request.url(), error: request.failure()?.errorText }));
+  page.on("requestfailed", request => {
+    const error = request.failure()?.errorText;
+    // Closing a page intentionally aborts outstanding chat/library requests; this is not a failed asset load.
+    if (error && error !== "net::ERR_ABORTED") failedRequests.push({ url: request.url(), error });
+  });
   await mkdir(OUTPUT, { recursive: true });
 
   for (const viewport of viewports) {
