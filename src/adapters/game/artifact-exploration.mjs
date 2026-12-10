@@ -239,9 +239,10 @@ function targetFromUrl(artifactUrl) {
 }
 
 /** One Browser Run call. The first call navigates; later calls stay on that artifact. */
-export function buildExplorationStepCode(artifactUrl, action = null, { navigate = false } = {}) {
+export function buildExplorationStepCode(artifactUrl, action = null, { navigate = false, timeoutMs = 10_000 } = {}) {
   const target = targetFromUrl(artifactUrl);
   if (!target) throw new Error('EXPLORATION_URL_INVALID');
+  const budgetMs = Number.isSafeInteger(timeoutMs) ? Math.min(20_000, Math.max(250, timeoutMs)) : 10_000;
   let encoded = null;
   if (action != null) {
     if (action.kind === 'key' && EXPLORATION_KEYS.includes(action.key) && Object.keys(action).length === 2) encoded = { kind: 'key', key: action.key };
@@ -250,16 +251,18 @@ export function buildExplorationStepCode(artifactUrl, action = null, { navigate 
   }
   return [
     'async () => {',
-    'const call = (method, params = {}, timeoutMs = 10000) => browser.cdp({ method, params, sessionId: "active", timeoutMs });',
-    'const delay = ms => new Promise(resolve => setTimeout(resolve, ms));',
+    'const DEADLINE = Date.now() + ' + budgetMs + ';',
+    'const remaining = () => Math.max(0, DEADLINE - Date.now());',
+    'const call = (method, params = {}) => { const left = remaining(); if (left < 100) throw new Error("EXPLORATION_TIME_BUDGET_EXHAUSTED"); return browser.cdp({ method, params, sessionId: "active", timeoutMs: Math.max(100, Math.min(10000, left - 50)) }); };',
+    'const delay = ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, remaining())));'
     'const KEYS = ' + JSON.stringify(explorationKeys()) + ';',
     'const ACTION = ' + JSON.stringify(encoded) + ';',
     'const read = async () => { const response = await call("Runtime.evaluate", { expression: ' + JSON.stringify(OBSERVE_EXPRESSION) + ', returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (typeof value === "string") { try { return JSON.parse(value); } catch { throw new Error("EXPLORATION_OBSERVATION_INVALID"); } } if (value && typeof value === "object") return value; throw new Error("EXPLORATION_OBSERVATION_UNAVAILABLE"); };',
     'const samePage = observation => observation && observation.origin === ' + JSON.stringify(target.origin) + ' && observation.pathname === ' + JSON.stringify(target.pathname) + ';',
     navigate ? [
       'await call("Page.enable"); await call("Runtime.enable");',
-      'await call("Page.navigate", { url: ' + JSON.stringify(target.toString()) + ' }, 30000);',
-      'const deadline = Date.now() + 8000; let opened = null; let readyAt = 0;',
+      'await call("Page.navigate", { url: ' + JSON.stringify(target.toString()) + ' });',
+      'const deadline = Math.min(DEADLINE, Date.now() + 8000); let opened = null; let readyAt = 0;'
       'while (Date.now() < deadline) { try { const snapshot = await read(); if (samePage(snapshot) && snapshot.ready === true) { if (!readyAt) readyAt = Date.now(); const surface = snapshot.canvas === true || (Array.isArray(snapshot.controls) && snapshot.controls.length > 0); if (surface || Date.now() - readyAt >= 1200) { opened = snapshot; break; } } } catch {} await delay(150); }',
       'if (!opened) throw new Error("EXPLORATION_PAGE_NOT_READY");'
     ].join('\n') : '',
@@ -407,10 +410,12 @@ export async function runArtifactExploration({
   if (signal?.aborted) return finish([], 'ABORTED');
   let observation;
   try {
-    const opened = await executeBrowser(buildExplorationStepCode(artifactUrl, null, { navigate: true }));
+    const openBudget = Math.max(250, Math.min(20_000, stopAt - now()));
+    const opened = await executeBrowser(buildExplorationStepCode(artifactUrl, null, { navigate: true, timeoutMs: openBudget }));
     if (opened?.status === 'error') return finish([], browserFailure(opened.error));
     observation = stepPayload(opened)?.observation ?? null;
     if (!observation) return finish([], 'EXPLORATION_STEP_INVALID');
+    if (now() >= stopAt) return finish([], 'TIME_BUDGET_EXHAUSTED');
   } catch (error) {
     return finish([], browserFailure(error));
   }
@@ -429,8 +434,9 @@ export async function runArtifactExploration({
     const before = explorationFingerprint(observation);
     let payload;
     try {
+      const stepBudget = Math.max(250, Math.min(20_000, stopAt - now()));
       const result = await executeBrowser(buildExplorationStepCode(artifactUrl, action.kind === 'key'
-        ? { kind: 'key', key: action.key } : { kind: 'control', id: action.id }, { navigate: false }));
+        ? { kind: 'key', key: action.key } : { kind: 'control', id: action.id }, { navigate: false, timeoutMs: stepBudget }));
       if (result?.status === 'error') { reason = browserFailure(result.error); break; }
       payload = stepPayload(result);
     } catch (error) {
@@ -445,6 +451,7 @@ export async function runArtifactExploration({
     steps.push(recorded);
     history.push({ ...recorded, beforeFingerprint: before, afterFingerprint: explorationFingerprint(payload.observation) });
     observation = payload.observation;
+    if (now() >= stopAt) { reason = 'TIME_BUDGET_EXHAUSTED'; break; }
   }
   if (!steps.length) return finish([], reason || 'EXPLORATION_NOT_MEASURED');
   return finish(steps, reason);
