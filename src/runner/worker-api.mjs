@@ -4641,29 +4641,27 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               missionId
             };
           }
-          if (requirementControl.status === 'waiting_for_input') {
-            return { status: 'blocked', reason: 'OWNER_INPUT_REQUIRED', missionId };
-          }
-          if (requirementControl.status === 'plan_missing') {
-            return { status: 'blocked', reason: 'MISSION_PLAN_NOT_COMMITTED', missionId };
-          }
-          const unsafeRecommendations = new Set([
-            'inspect_blocked_tasks',
-            'repair_requirement_mapping',
-            'reconcile_mission_before_execution',
-            'inspect_requirement_proof_gap'
-          ]);
-          if (unsafeRecommendations.has(requirementControl.recommendation)) {
+          // The only non-execution state allowed through is the durable approval
+          // pause: CommanderBridge validates the exact owner permit before resuming.
+          if (requirementControl.status === 'waiting_for_approval') {
+            // Continue into CommanderBridge's action-bound approval recovery.
+          } else if (requirementControl.status !== 'evaluated') {
             return {
               status: 'blocked',
-              reason: requirementControl.reason,
+              reason: requirementControl.reason ?? 'MISSION_REQUIREMENT_CONTROL_NOT_READY',
+              recommendation: requirementControl.recommendation ?? null,
+              missionId,
+              planDigest: requirementControl.planDigest ?? null
+            };
+          } else if (requirementControl.recommendation !== 'execute_committed_mission') {
+            return {
+              status: 'blocked',
+              reason: requirementControl.reason ?? 'MISSION_REQUIREMENT_WORK_NOT_DISPATCHABLE',
               recommendation: requirementControl.recommendation,
               missionId,
               planDigest: requirementControl.planDigest ?? null
             };
           }
-          // Approval recovery remains in CommanderBridge, which validates the exact
-          // durable owner permit before it can resume the same immutable plan.
           emit({ type: 'mission.dispatch_started' });
           const result = await commanderBridge.executeCommitted({
             projectId, missionId, signal,
