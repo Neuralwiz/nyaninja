@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
-  evaluateAdapterConformance, verifyAdapterConformanceReceipt
+  evaluateAdapterConformance
 } from '../src/core/adapter-conformance.mjs';
 import { selectRuntimeTarget } from '../src/core/runtime-target-selection.mjs';
 
@@ -133,4 +134,10 @@ test('selection rejects duplicate adapters and malformed requirement weights', a
   assert.throws(() => selectRuntimeTarget({
     candidates: [one], requirements: { preferredCapabilities: [{ id: 'runtime.web_export', weight: 0 }] }
   }), /RUNTIME_TARGET_PREFERENCES_INVALID/);
+});
+
+test('Core selection policy stays engine-neutral and never imports project-selected code', async () => {
+  const source = await readFile(new URL('../src/core/runtime-target-selection.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /godot|unity|three(?:\.js)?|canvas|babylon/i);
+  assert.doesNotMatch(source, /import\s*\([^)]*candidate|dynamic import/i);
 });
