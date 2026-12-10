@@ -1,19 +1,18 @@
-// Mission status – phase, resume, verification (truthful to stream events)
 export function createMissionStatus(mount) {
   const el = document.createElement("div");
   el.className = "mission-status";
+  el.setAttribute("role", "status");
+  el.setAttribute("aria-live", "polite");
   el.innerHTML = `
     <div class="mission-phase">Redo</div>
     <div class="mission-detail"></div>
     <div class="mission-actions"></div>
   `;
   if (mount) mount.prepend(el);
-  else document.body.prepend(el);
 
   const phaseEl = el.querySelector(".mission-phase");
   const detailEl = el.querySelector(".mission-detail");
   const actionsEl = el.querySelector(".mission-actions");
-
   let state = {
     phase: "idle",
     detail: "",
@@ -26,78 +25,68 @@ export function createMissionStatus(mount) {
     const labels = {
       idle: "Redo",
       thinking: "Tänker",
-      generating: "Genererar",
+      generating: "Skapar",
       writing: "Skriver",
       building: "Bygger",
       verifying: "Verifierar",
       awaiting_approval: "Väntar på godkännande",
-      unknown: "Okänt utfall",
+      unknown: "Utfall osäkert",
+      interrupted: "Avbruten",
       done: "Klar",
       error: "Fel"
     };
-    phaseEl.textContent = labels[state.phase] || state.phase;
+    phaseEl.textContent = labels[state.phase] || "Arbetar";
     phaseEl.dataset.phase = state.phase;
-    detailEl.textContent = state.detail || "";
-    actionsEl.innerHTML = "";
-    if (state.resumable) {
-      const btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "suggestion";
-      btn.textContent = "Fortsätt";
-      btn.onclick = () => window.NyaNinjaChat?.sendMessage?.("fortsätt");
-      actionsEl.appendChild(btn);
-    }
+    detailEl.textContent = state.detail;
+    actionsEl.replaceChildren();
     if (state.verification) {
-      const v = document.createElement("span");
-      v.className = "mission-verify";
-      v.dataset.status = state.verification;
-      v.textContent = state.verification;
-      actionsEl.appendChild(v);
+      const verification = document.createElement("span");
+      verification.className = "mission-verify";
+      verification.dataset.status = state.verification;
+      verification.textContent = state.verification;
+      actionsEl.append(verification);
     }
   }
 
-  function update(evt) {
-    if (!evt) return;
-    state.lastEvent = evt;
-    const type = evt.type || evt.event || "";
-    if (type.includes("model") || type.includes("thinking") || evt.reasoning) {
+  function update(event) {
+    if (!event) return;
+    state.lastEvent = event;
+    const type = String(event.type || event.event || "").toLowerCase();
+    if (type.includes("model") || type.includes("thinking") || event.reasoning) {
       state.phase = "thinking";
       state.detail = "Modellen arbetar";
-    } else if (type.includes("asset") || evt.asset) {
+    } else if (type.includes("asset") || event.asset) {
       state.phase = "generating";
-      state.detail = "Asset";
-    } else if (type.includes("write") || type.includes("file") || evt.file) {
+      state.detail = "Skapar visuellt innehåll";
+    } else if (type.includes("write") || type.includes("file") || event.file) {
       state.phase = "writing";
-      state.detail = "Skriver kod";
+      state.detail = "Uppdaterar projektfiler";
     } else if (type.includes("build") || type.includes("project_build")) {
       state.phase = "building";
-      state.detail = "Bygger projekt";
+      state.detail = "Bygger projektet";
     } else if (type.includes("verif") || type.includes("browser_run")) {
       state.phase = "verifying";
-      state.detail = "Verifierar";
+      state.detail = "Kontrollerar resultatet";
     } else if (type.includes("approval") || type.includes("awaiting")) {
       state.phase = "awaiting_approval";
-      state.detail = "Kräver godkännande";
-      state.resumable = true;
+      state.detail = "Väntar på ditt godkännande";
     } else if (type.includes("unknown") || type.includes("timeout") || type.includes("cancelled")) {
       state.phase = "unknown";
-      state.detail = "Utfall okänt – kan återupptas";
-      state.resumable = true;
-    } else if (type.includes("done") || type.includes("completed") || evt.done) {
+      state.detail = "Arbetets slutstatus är inte bekräftad";
+    } else if (type.includes("interrupted")) {
+      state.phase = "interrupted";
+      state.detail = "Körningen avbröts";
+    } else if (type.includes("done") || type.includes("completed") || event.done) {
       state.phase = "done";
       state.detail = "";
-      state.resumable = false;
+    } else if (type.includes("error")) {
+      state.phase = "error";
+      state.detail = String(event.detail || event.message || "Ett fel inträffade");
     }
-    if (evt.verification) state.verification = evt.verification;
-    if (evt.resumable !== undefined) state.resumable = !!evt.resumable;
-    render();
-  }
-
-  function reset() {
-    state = { phase: "idle", detail: "", resumable: false, verification: null, lastEvent: null };
+    if (event.verification) state.verification = String(event.verification);
     render();
   }
 
   render();
-  return { update, reset, get state() { return state; } };
+  return { update, get state() { return { ...state }; }, element: el };
 }
