@@ -275,3 +275,24 @@
 .mission-verify[data-status="failed"] { color: var(--danger); }
 .mission-verify[data-status="unknown"],
 .mission-verify[data-status="not_run"] { color: var(--text-4); }
+
+/* Suggestions and copy */
+.suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.copy-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border: 1px solid var(--line-2);
+  background: var(--ink-3);
+  color: var(--text-3);
+  border-radius: var(--radius-sm);
+  padding: 3px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.copy-btn:hover { border-color: var(--accent-line); color: var(--text-1); }
