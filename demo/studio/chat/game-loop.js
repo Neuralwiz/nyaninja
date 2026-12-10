@@ -42,7 +42,16 @@ export function updateGameLoop(item, evt) {
   } else if (type.includes("artifact") || evt.artifactUrl || evt.artifactDigest) {
     setStep("artifact", "done", "Artefakt klar");
     if (evt.artifactUrl) {
-      detail.innerHTML = `<a href="${esc(evt.artifactUrl)}" target="_blank" rel="noopener">Öppna artefakt</a>`;
+      const url = esc(evt.artifactUrl);
+      detail.innerHTML = `<a href="${url}" target="_blank" rel="noopener" class="game-artifact-link">Öppna artefakt</a> · <button type="button" class="game-play-btn" data-url="${url}">Spela här</button>`;
+      const play = detail.querySelector(".game-play-btn");
+      if (play) {
+        play.addEventListener("click", () => {
+          if (window.NyaNinjaChat?.showGamePreview) {
+            window.NyaNinjaChat.showGamePreview(evt.artifactUrl);
+          }
+        });
+      }
     }
   } else if (type.includes("probe") || type.includes("gameplay_probe")) {
     setStep("probe", evt.status === "observed" ? "done" : (evt.status === "failed" ? "failed" : "running"));
