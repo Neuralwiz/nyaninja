@@ -1,9 +1,13 @@
-// Real SSE stream client for /api/chat
-export async function streamChat({ message, onDelta, onDone, onError, signal }) {
+// State-of-the-art SSE client for NyaNinja /api/chat
+export async function streamChat({ message, onDelta, onActivity, onDone, onError, signal }) {
   const res = await fetch("/api/chat", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify({ message }),
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+      "Cache-Control": "no-cache"
+    },
+    body: JSON.stringify({ message, stream: true }),
     signal
   });
   if (!res.ok || !res.body) {
@@ -15,26 +19,35 @@ export async function streamChat({ message, onDelta, onDone, onError, signal }) 
   let buffer = "";
   let full = "";
   let sources = null;
+  let lastSeq = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split("\n");
-      buffer = lines.pop() || "";
-      for (const line of lines) {
-        if (!line.startsWith("data:")) continue;
-        const data = line.slice(5).trim();
-        if (data === "[DONE]") continue;
+      const parts = buffer.split("\n\n");
+      buffer = parts.pop() || "";
+      for (const part of parts) {
+        const lines = part.split("\n");
+        let event = "message";
+        let data = "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) event = line.slice(6).trim();
+          else if (line.startsWith("data:")) data += line.slice(5).trim();
+        }
+        if (!data || data === "[DONE]") continue;
         try {
           const evt = JSON.parse(data);
+          if (evt.seq && evt.seq <= lastSeq) continue;
+          if (evt.seq) lastSeq = evt.seq;
           if (evt.delta || evt.text) {
             full += evt.delta || evt.text || "";
-            onDelta?.(full);
+            onDelta?.(full, evt);
           }
+          if (evt.activity || evt.tool || evt.plan) onActivity?.(evt);
           if (evt.sourcesRead) sources = evt.sourcesRead;
-          if (evt.done || evt.type === "done") {
-            onDone?.(full, sources);
+          if (evt.done || event === "done" || evt.type === "done") {
+            onDone?.(full, sources, evt);
             return;
           }
         } catch {}
