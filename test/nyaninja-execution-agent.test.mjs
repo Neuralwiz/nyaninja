@@ -367,3 +367,16 @@ test('game library keeps one current artifact per project, migrates legacy dupli
     /games: \[\.\.\.saved/
   );
 });
+
+test('game library UI deduplicates projects and exposes an owner-confirmed clear-all action', async () => {
+  const ui = await read('../demo/studio/studio.js');
+  const html = await read('../demo/studio/index.html');
+  const css = await read('../demo/studio/studio.css');
+  assert.match(ui, /const currentByProject = new Map\(\)/);
+  assert.match(ui, /async function clearGameLibrary\(\)/);
+  assert.match(ui, /window\.confirm\(/);
+  assert.match(ui, /method: "DELETE"/);
+  assert.match(ui, /projectKeyFor\(item\.id\)/);
+  assert.match(html, /id="gameLibraryClear"/);
+  assert.match(css, /\.game-library-clear/);
+});
