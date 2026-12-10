@@ -23,9 +23,11 @@ test('interrupted missions never auto-attach or restart on page load; a live run
   // The behaviour is proven in a real browser by scripts/run-studio-no-autospend-smoke.mjs; this keeps the wiring in place.
   assert.doesNotMatch(studio, /queueMicrotask\(\(\)=>resumeInterruptedChat\(pending,assistant\)\)/);
   assert.match(studio, /queueMicrotask\(\(\)=>attachIfLive\(pending,assistant\)\)/);
-  const attach = studio.slice(studio.indexOf('async function attachIfLive'), studio.indexOf('async function resumeInterruptedChat'));
+  const attach = studio.slice(studio.indexOf('async function attachIfLive'), studio.indexOf('function showLiveRun'));
+  const liveChoice = studio.slice(studio.indexOf('function showLiveRun'), studio.indexOf('async function resumeInterruptedChat'));
   assert.match(attach, /showLiveRun\(pendingRun,assistant\)/);
   assert.doesNotMatch(attach, /resumeInterruptedChat\(/, 'page restore may detect a live run but never subscribe automatically');
+  assert.match(liveChoice, /resumeInterruptedChat\(pendingRun,assistant,0,\{explicit:false\}\)/, 'following the existing run requires the owner click');
   assert.match(studio, /Anslut till körningen/);
   assert.match(studio, /Stoppa körningen/);
   assert.match(studio, /resumeButton\.textContent=needsImage\?"Fortsätt i en ny chatt":"Fortsätt uppdraget"/);
