@@ -337,3 +337,10 @@ test('slot routing ignores negative mentions of unwanted casino or slot imagery'
   assert.equal(isExplicitSlotRequest('Do not turn this into a slot game'), false);
   assert.equal(isExplicitSlotRequest('Build a Diablo-like game with no casino elements'), false);
 });
+
+test('game generation uses an open-vocabulary owner-grounded design contract and excludes implicit genre templates', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of ['OPEN-VOCABULARY GAME DESIGN CONTRACT','genre is free text','exact request excerpts','emergent design grounded in the requested mechanics','semantic conformance unverified']) {
+    assert.ok(guidance.toLowerCase().includes(phrase.toLowerCase()), 'missing adaptive genre contract rule: ' + phrase);
+  }
+});
