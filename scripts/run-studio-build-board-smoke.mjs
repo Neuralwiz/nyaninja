@@ -28,7 +28,7 @@ const frameB64 = thumb.toString('base64');
 
 let scenario = 'slot';
 let release = null;
-function slotRun(res) {
+function slotRun(res, projectId) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
   let seq = 0;
   const write = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq }) + '\n\n');
@@ -49,6 +49,8 @@ function slotRun(res) {
     for (const path of ['index.html', 'game.js', 'slot-math.json']) write('status', { phase: 'workspace_saved', tone: 'success', label: 'Källkod sparad · ' + path, path });
     write('status', { phase: 'tool', toolName: 'project_build', label: 'Bygger projektet' });
     write('status', { phase: 'tool_complete', tone: 'success', toolName: 'project_build', label: 'Bygget klart' });
+    const artifactUrl = '/v1/projects/' + encodeURIComponent(projectId) + '/artifacts/' + 'd'.repeat(64) + '/test-capability/dist/index.html';
+    write('artifact', { artifactUrl, artifactDigest: 'd'.repeat(64), revision: 7 });
     write('status', { phase: 'playtest', tone: 'working', label: 'Speltestaren snurrar och räknar om varje runda' });
     write('ledger', { ledger: { verdict: 'proven', summary: { total: 3, proven: 3 }, claims: [
       { id: 'game_starts', label: 'Spelet startar', status: 'proven' }, { id: 'slot_rounds', label: 'Varje runda är motorns resultat', status: 'proven' }, { id: 'big_moments', label: 'De stora stunderna', status: 'proven' }] },
@@ -59,7 +61,8 @@ function slotRun(res) {
     write('status', { phase: 'game_saved', tone: 'success', label: 'Slotspelet sparat i Mina spel', title: 'Lantern Tide', kind: 'slot' });
     saved = true;
     write('delta', { text: 'Lantern Tide är klart och sparat.' });
-    write('done', { status: 'completed', answer: 'Lantern Tide är klart och sparat.', missionId: 'm-slot', persistence: 'durable' });
+    write('done', { status: 'completed', answer: 'Lantern Tide är klart och sparat.', missionId: 'm-slot', persistence: 'durable',
+      workspaceRevision: 7, hasPreview: true, projectOutcome: { gameRequired: true, artifactPreviewUrl: artifactUrl } });
     res.end(); r();
   }; });
 }
@@ -87,7 +90,12 @@ const server = createServer(async (req, res) => {
       let seq = 0; const w = (e, d) => res.write('event: ' + e + '\ndata: ' + JSON.stringify({ ...d, seq: ++seq }) + '\n\n');
       w('status', { phase: 'tool', toolName: 'search_web', label: 'Söker på webben' }); w('delta', { text: 'Svar.' }); w('done', { status: 'completed', answer: 'Svar.', missionId: 'm-r' }); return res.end();
     }
-    return slotRun(res);
+    const payload = JSON.parse(body || '{}');
+    return slotRun(res, payload.projectId);
+  }
+  if (path.startsWith('/v1/projects/') && path.includes('/artifacts/')) {
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+    return res.end('<!doctype html><html><body style="margin:0;background:#111"><canvas width="640" height="360"></canvas><script>parent.postMessage({type:"nyaninja.preview.ready",artifact:true,hasCanvas:true},"*")</script></body></html>');
   }
   if (path.startsWith('/v1/')) {
     const pid = path.split('/')[3];
@@ -157,6 +165,14 @@ try {
     check(label + ': playtest frames and verdict are shown', done.frames === 2 && done.verdictKind === 'proven' && /Allt bevisat · 3 av 3/.test(done.verdict || ''), done.verdict);
     check(label + ': every stage that ran is done, and the game is named', ['Stil', 'Grafik', 'Matematik', 'Bygge', 'Speltest', 'Sparat'].every(s => done.stages[s] === 'done') && done.title === 'Lantern Tide', JSON.stringify(done.stages));
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
+    await page.waitForFunction(() => document.querySelector('#projectPreviewFrame')?.src.includes('/artifacts/'));
+    check(label + ': the exact built game opens beside the chat', await page.locator('#projectPreview').evaluate(node => node.classList.contains('active')));
+    await page.locator('#closeProjectPreview').click();
+    const playAction = page.locator('.chat-message.assistant .turn-play').last();
+    check(label + ': the chat answer offers a playable game action', await playAction.count() === 1);
+    await playAction.click();
+    await page.waitForFunction(() => document.querySelector('#projectPreviewFrame')?.src.includes('/artifacts/'));
+    check(label + ': the chat play action reopens the same built artifact', await page.locator('#projectPreviewFrame').getAttribute('src').then(src => src.includes('/artifacts/' + 'd'.repeat(64) + '/')));
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });
     if (label === 'desktop') {
       const head = await page.evaluate(() => { const close = document.querySelector('#studioClose'); const r = close.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); const board = document.querySelector('.build-board').getBoundingClientRect(); const panel = document.querySelector('#gameRoom').getBoundingClientRect();
