@@ -61,7 +61,8 @@ function showProjectPreview(revision,artifactUrl=null){
  }
  if(!target)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
  const preview=$("#projectPreview");
- const assistant=[...$("#chatLog").children].reverse().find(node=>node.classList.contains("chat-message")&&node.classList.contains("assistant"));
+ let assistant=[...$("#chatLog").children].reverse().find(node=>node.classList.contains("chat-message")&&node.classList.contains("assistant"));
+ if(!assistant)assistant=addChatMessage("assistant","Startar spelet…");
  if(assistant&&preview.parentElement!==assistant){
   const footer=assistant.querySelector(":scope > .turn-footer");
   if(footer)assistant.insertBefore(preview,footer);else assistant.append(preview);
@@ -1890,6 +1891,7 @@ function startSavedGame(game){
  const revision=Number.isSafeInteger(game.revision)&&game.revision>0?game.revision:1;
  if(game.projectId&&game.projectId!==projectId){switchProject(game.projectId,{autoplay:revision,autoplayUrl:game.saved?game.artifactUrl:null});return;}
  setGameLibraryOpen(false);setStudioMenu(false,{focus:false});
+ addChatMessage("assistant","Startar "+String(game.title||"spelet").replace(/\\s+/g," ").slice(0,64)+" i den här chatten.");
  $("#projectPreview").classList.add("active");
  showProjectPreview(revision,game.saved?game.artifactUrl:null);
  toast("Startar "+String(game.title||"spelet").slice(0,48));
