@@ -28,7 +28,7 @@ const frameB64 = thumb.toString('base64');
 
 let scenario = 'slot';
 let release = null;
-function slotRun(res) {
+function slotRun(res, projectId) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
   let seq = 0;
   const write = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq }) + '\n\n');
@@ -40,7 +40,7 @@ function slotRun(res) {
     write('status', { phase: 'asset_item_started', tone: 'working', label: 'Ritar ' + id, subject: id });
     if (done) write('status', { phase: 'asset_item_completed', tone: 'success', label: 'Bild klar · ' + id, subject: id, path: 'public/assets/' + id + '.png' });
   }
-  return new Promise(r => { release = () => {
+  return new Promise(r => { release = async () => {
     write('status', { phase: 'asset_item_completed', tone: 'success', label: 'Bild klar · orb', subject: 'orb', path: 'public/assets/orb.png' });
     write('status', { phase: 'tool_complete', tone: 'success', toolName: 'game_generate_asset_set', label: 'Grafiken klar' });
     write('status', { phase: 'tool', toolName: 'slot_design_math', label: 'Räknar slotmatematiken' });
@@ -49,10 +49,15 @@ function slotRun(res) {
     for (const path of ['index.html', 'game.js', 'slot-math.json']) write('status', { phase: 'workspace_saved', tone: 'success', label: 'Källkod sparad · ' + path, path });
     write('status', { phase: 'tool', toolName: 'project_build', label: 'Bygger projektet' });
     write('status', { phase: 'tool_complete', tone: 'success', toolName: 'project_build', label: 'Bygget klart' });
-    write('status', { phase: 'playtest', tone: 'working', label: 'Speltestaren snurrar och räknar om varje runda' });
+    write('status', { phase: 'artifact_preview_completed', tone: 'success', label: 'Den byggda spelversionen laddas i chatten', revision: 7, artifactUrl: '/v1/projects/' + projectId + '/artifacts/' + 'a'.repeat(64) + '/token/dist/index.html' });
+    await new Promise(resolve => setTimeout(resolve, 180));
+    write('status', { phase: 'playtest', tone: 'working', label: 'NyaNinja spelar: går runt med WASD · 1/3', progress: { index: 1, count: 3, completed: false } });
+    write('playtest_frame', { label: 'move', scenario: 'move', mediaType: 'image/jpeg', data: frameB64, sha256: 'a'.repeat(64) });
+    await new Promise(resolve => setTimeout(resolve, 250));
+    write('status', { phase: 'playtest', tone: 'working', label: 'NyaNinja har testat: går runt med WASD · 1/3', progress: { index: 1, count: 3, completed: true } });
     write('ledger', { ledger: { verdict: 'proven', summary: { total: 3, proven: 3 }, claims: [
       { id: 'game_starts', label: 'Spelet startar', status: 'proven' }, { id: 'slot_rounds', label: 'Varje runda är motorns resultat', status: 'proven' }, { id: 'big_moments', label: 'De stora stunderna', status: 'proven' }] },
-      frames: [{ label: 'start', mediaType: 'image/jpeg', data: frameB64 }, { label: 'moment-phone', mediaType: 'image/jpeg', data: frameB64 }] });
+      frames: [{ label: 'start', mediaType: 'image/jpeg', data: frameB64, sha256: 'a'.repeat(64) }, { label: 'moment-phone', mediaType: 'image/jpeg', data: frameB64, sha256: 'b'.repeat(64) }] });
     write('status', { phase: 'playtest', tone: 'success', label: 'Speltestet klart · 3 av 3 bevisade' });
     write('status', { phase: 'game_saved', tone: 'success', label: 'Slotspelet sparat i Mina spel', title: 'Lantern Tide', kind: 'slot' });
     saved = true;
@@ -85,10 +90,11 @@ const server = createServer(async (req, res) => {
       let seq = 0; const w = (e, d) => res.write('event: ' + e + '\ndata: ' + JSON.stringify({ ...d, seq: ++seq }) + '\n\n');
       w('status', { phase: 'tool', toolName: 'search_web', label: 'Söker på webben' }); w('delta', { text: 'Svar.' }); w('done', { status: 'completed', answer: 'Svar.', missionId: 'm-r' }); return res.end();
     }
-    return slotRun(res);
+    return slotRun(res, JSON.parse(body || '{}').projectId);
   }
   if (path.startsWith('/v1/')) {
     const pid = path.split('/')[3];
+    if (path.includes('/artifacts/')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end('<!doctype html><title>Built game</title><canvas></canvas>'); }
     if (path.includes('/asset-packs/')) {
       const name = path.split('/').pop().replace(/\.png$/, '');
       const bytes = name === 'contact-sheet' ? thumb : pictures[name];
@@ -146,13 +152,21 @@ try {
     check(label + ': the style step is done and art is the active step', live.done.includes('Stil') && live.active.join() === 'Grafik', JSON.stringify(live));
     check(label + ': no maths step before any maths happened', !live.stages.includes('Matematik'));
     await page.screenshot({ path: OUTPUT + '/' + label + '-building.png' });
-    await page.evaluate(() => 0); release?.(); release = null;
+    const pendingPlaytest = release?.(); release = null;
+    await page.waitForFunction(() => document.querySelector('#projectPreviewFrame')?.src.includes('/artifacts/'), { timeout: 4000 }).catch(() => {});
+    const previewLive = await page.evaluate(() => ({ active: document.querySelector('#projectPreview')?.classList.contains('active'), src: document.querySelector('#projectPreviewFrame')?.getAttribute('src') || '', parentIsAssistant: document.querySelector('#projectPreview')?.parentElement?.classList.contains('assistant') }));
+    check(label + ': compiled game preview opens before the playtest finishes', previewLive.active && previewLive.src.includes('/artifacts/') && previewLive.parentIsAssistant, JSON.stringify(previewLive));
+    await page.waitForSelector('.bb-playtest-frame[data-live="true"] img', { timeout: 4000 }).catch(() => {});
+    const liveFrame = await page.locator('.bb-playtest-frame[data-live="true"] img').count();
+    check(label + ': NyaNinja shows a captured frame while it is playing', liveFrame === 1, String(liveFrame));
+    await pendingPlaytest;
     await page.waitForSelector('.build-board.finished', { timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(600);
     const done = await page.evaluate(() => ({ title: document.querySelector('.bb-title')?.textContent, rtp: [...document.querySelectorAll('.bb-math-grid dd')].map(n => n.textContent), verdict: document.querySelector('.bb-verdict')?.textContent,
       frames: document.querySelectorAll('.bb-frames img').length, files: [...document.querySelectorAll('.bb-files li')].map(n => n.textContent), stages: Object.fromEntries([...document.querySelectorAll('.bb-stage')].map(n => [n.textContent, n.dataset.state])) }));
     check(label + ': the maths card shows the streamed numbers', done.rtp[0] === '96,5 %' && done.rtp.includes('1 på 338') && done.rtp.includes('Hög'), JSON.stringify(done.rtp));
     check(label + ': playtest frames and verdict are shown', done.frames === 2 && /Allt bevisat · 3 av 3/.test(done.verdict || ''), done.verdict);
+    check(label + ': chat offers a direct rerun of the latest game test', await page.locator('.bb-rerun').isVisible() && /Testa senaste versionen igen/.test(await page.locator('.bb-rerun').textContent()));
     check(label + ': every stage that ran is done, and the game is named', ['Stil', 'Grafik', 'Matematik', 'Bygge', 'Speltest', 'Sparat'].every(s => done.stages[s] === 'done') && done.title === 'Lantern Tide', JSON.stringify(done.stages));
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });
