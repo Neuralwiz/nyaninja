@@ -28,7 +28,7 @@ test('credential guidance routes sensitive dashboard setup through owner handoff
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /Do not type the secret with browser_act/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /Secrets Store/i);
   assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /cannot read Worker environment bindings/i);
-  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /never returning the value|never returning/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /never its value/i);
 });
 
 test('action contract accepts only typed actions with refs and http(s) navigation', () => {
