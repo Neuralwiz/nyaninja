@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto';
-import { validateGodotWebExport } from './godot-web-runtime.mjs';
+import {
+  runGodotArtifactPlaytest, runGodotBrowserRuntimeProbe, validateGodotWebExport
+} from './godot-web-runtime.mjs';
 import { canonicalJson } from '../../core/journal.mjs';
 
 const SHA256 = /^[a-f0-9]{64}$/;
@@ -63,6 +65,7 @@ function validateToolchain(toolchain, selection) {
   if (!isRecord(toolchain) || toolchain.schema !== 'nyaninja/runtime-toolchain-profile/v1' ||
       typeof toolchain.toolchainId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchain.toolchainId) ||
       toolchain.engine !== 'godot' || !parseVersion(toolchain.version) ||
+      !/^\\d+\\.\\d+\\.\\d+$/.test(toolchain.adapterVersion ?? '') ||
       !/^\/[A-Za-z0-9._/-]{1,240}$/.test(toolchain.executable ?? '') ||
       !SHA256.test(toolchain.binarySha256 ?? '') || !SHA256.test(toolchain.exportTemplateSha256 ?? '') ||
       !SHA256.test(toolchain.conformanceReceiptSha256 ?? '') ||
@@ -226,6 +229,8 @@ export function createGodotWebArtifactManifest({
       !SHA256.test(sourceRevision ?? '') ||
       typeof buildAttemptId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(buildAttemptId) ||
       !isRecord(toolchain) || toolchain.engine !== 'godot' || !parseVersion(toolchain.version) ||
+      typeof toolchain.toolchainId !== 'string' || typeof toolchain.adapterId !== 'string' ||
+      !/^\\d+\\.\\d+\\.\\d+$/.test(toolchain.adapterVersion ?? '') ||
       !SHA256.test(toolchain.binarySha256 ?? '') || !SHA256.test(toolchain.exportTemplateSha256 ?? '') ||
       !SHA256.test(toolchain.conformanceReceiptSha256 ?? '') || threaded !== false) {
     fail('GODOT_ARTIFACT_BINDING_INVALID');
@@ -260,6 +265,9 @@ export function createGodotWebArtifactManifest({
     engine: 'godot',
     engineVersion: toolchain.version,
     toolchain: {
+      toolchainId: toolchain.toolchainId,
+      adapterId: toolchain.adapterId,
+      adapterVersion: toolchain.adapterVersion,
       binarySha256: toolchain.binarySha256,
       exportTemplateSha256: toolchain.exportTemplateSha256,
       conformanceReceiptSha256: toolchain.conformanceReceiptSha256
@@ -273,4 +281,56 @@ export function createGodotWebArtifactManifest({
     files: inventory.files
   };
   return Object.freeze({ ...body, artifactDigest: sha256(JSON.stringify(body)) });
+}
+
+
+/** Create an explicit adapter instance for trusted Core composition. */
+export function createGodotWebAdapter({ toolchainProfile } = {}) {
+  if (!isRecord(toolchainProfile) || typeof toolchainProfile.adapterId !== 'string' ||
+      !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchainProfile.adapterId) ||
+      !/^\\d+\\.\\d+\\.\\d+$/.test(toolchainProfile.adapterVersion ?? '')) {
+    fail('GODOT_ADAPTER_PROFILE_INVALID');
+  }
+  const limitations = [
+    'The production Godot exporter is not connected to the isolated project execution container.',
+    'Immutable artifact publication and a dedicated isolated runtime origin are not yet wired.'
+  ];
+  return Object.freeze({
+    contract: Object.freeze({
+      schema: 'nyaninja/adapter-contract/v1',
+      adapterId: toolchainProfile.adapterId,
+      version: toolchainProfile.adapterVersion,
+      operations: Object.freeze([
+        Object.freeze({ id: 'runtime.plan_web_export', method: 'planWebExport' }),
+        Object.freeze({ id: 'runtime.validate_web_export', method: 'validateWebExport' }),
+        Object.freeze({ id: 'runtime.probe_startup', method: 'probeStartup' }),
+        Object.freeze({ id: 'runtime.playtest', method: 'playtest' })
+      ]),
+      capabilities: Object.freeze([
+        Object.freeze({ id: 'runtime.web_export_planning', status: 'supported' }),
+        Object.freeze({ id: 'runtime.web_export_inventory_validation', status: 'supported' }),
+        Object.freeze({ id: 'runtime.browser_startup_probe', status: 'supported' }),
+        Object.freeze({ id: 'runtime.gameplay_playtest', status: 'best_effort' }),
+        Object.freeze({ id: 'runtime.web_export_execution', status: 'unsupported', reason: 'No production Godot export executor is connected to the isolated project container.' }),
+        Object.freeze({ id: 'runtime.immutable_artifact_publish', status: 'unsupported', reason: 'The immutable Godot artifact publisher is not implemented.' }),
+        Object.freeze({ id: 'runtime.isolated_preview_host', status: 'unsupported', reason: 'A dedicated isolated game origin and iframe host are not yet wired.' })
+      ]),
+      limitations: Object.freeze(limitations)
+    }),
+    planWebExport(input = {}) {
+      return createGodotWebBuildPlan({
+        ...input,
+        toolchain: toolchainProfile
+      });
+    },
+    validateWebExport(input = {}) {
+      return validateGodotWebExport(input);
+    },
+    probeStartup(input = {}) {
+      return runGodotBrowserRuntimeProbe(input);
+    },
+    playtest(input = {}) {
+      return runGodotArtifactPlaytest(input);
+    }
+  });
 }
