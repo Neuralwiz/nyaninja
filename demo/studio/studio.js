@@ -51,6 +51,7 @@ document.addEventListener("keydown",event=>{
 $("#expandProjectPreview").addEventListener("click",()=>setPreviewExpanded(!$("#projectPreview").classList.contains("preview-expanded")));
 function showProjectPreview(revision,artifactUrl=null){
  if(!Number.isSafeInteger(revision)||revision<1)return;
+ studioDismissed=false;setStudioOpen(true);
  let target=null;
  if(typeof artifactUrl==="string"&&artifactUrl.length<=2048){
   try{
