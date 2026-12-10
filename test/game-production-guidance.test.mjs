@@ -18,7 +18,7 @@ test('game production guidance preserves genre-defining interactions instead of 
   for (const phrase of [
     'PRESERVE THE OWNER-DEFINED GENRE',
     'generic arena/wave shooter',
-    'derive the mechanics that make this game recognizable directly from the owner’s words',
+    'Derive the mechanics that make this game recognizable directly from the owner’s words',
     'rather than selecting from a predefined catalogue'
   ]) assert.ok(guidance.includes(phrase), 'missing guidance: ' + phrase);
 });
