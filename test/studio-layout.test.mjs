@@ -68,6 +68,21 @@ test("Studio loads its deferred application script as a separate asset", () => {
   assert.doesNotThrow(() => new Script(appScript, { filename: "demo/studio/studio.js" }));
 });
 
+test("Studio SSE framing preserves multi-line data and ignores comments", () => {
+  const start = appScript.indexOf("function parseSseFrame(");
+  const end = appScript.indexOf("\nasync function streamChat(", start);
+  assert.ok(start >= 0 && end > start, "the browser stream parser is present");
+  const sandbox = {};
+  new Script(appScript.slice(start, end) + "\nglobalThis.parseSseFrame = parseSseFrame;").runInNewContext(sandbox);
+  const parsed = sandbox.parseSseFrame(": keepalive\\r\\n\\r\\nevent: delta\\r\\ndata: {\"text\":\"chunked\",\\r\\ndata: \"seq\":7}\\r\\n\\r\\n");
+  assert.equal(parsed.event, "delta");
+  assert.deepEqual(JSON.parse(parsed.data), { text: "chunked", seq: 7 });
+  assert.deepEqual(sandbox.parseSseFrame("data: first\\ndata: second").data, "first\\nsecond");
+  assert.deepEqual(sandbox.parseSseFrame(": heartbeat\\r\\rdata: value").data, "value");
+  assert.match(appScript, /if\(payload\.seq<=lastSequence\)return/);
+  assert.match(appScript, /if\(payload\.seq!==lastSequence\+1\)throw new Error\("XAI_STREAM_SEQUENCE_GAP"\)/);
+});
+
 test("Studio has one token-driven design system and responsive layout contract", () => {
   for (const token of ["--ink-0", "--ink-1", "--ink-2", "--text-1", "--text-3", "--accent", "--ok", "--warn", "--bad", "--radius-md", "--font-sans", "--font-mono", "--studio-header-height", "--studio-panel-width", "--chat-max"]) {
     assert.ok(decl(":root", token), "missing design token " + token);
