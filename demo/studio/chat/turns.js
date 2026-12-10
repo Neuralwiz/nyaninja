@@ -1,4 +1,4 @@
-// State-of-the-art turns: reasoning chains, tool cards, sources, plan
+// State-of-the-art turns: reasoning chains with error handling
 export function createTurn(item, {live = true} = {}) {
   if (!item) return;
   item.classList.add("turn", "message");
@@ -46,21 +46,34 @@ export function attachReasoning(item, textOrChain) {
   const chain = details.querySelector(".reasoning-chain");
   if (!chain) return;
 
-  if (Array.isArray(textOrChain)) {
-    chain.innerHTML = "";
-    textOrChain.forEach((step, i) => {
-      const div = document.createElement("div");
-      div.className = "reasoning-step";
-      div.innerHTML = `<span class="step-num">${i + 1}</span><span class="step-text">${esc(step.text || step)}</span>`;
-      chain.appendChild(div);
-    });
-  } else {
-    const existing = chain.querySelectorAll(".reasoning-step").length;
-    const div = document.createElement("div");
-    div.className = "reasoning-step";
-    div.innerHTML = `<span class="step-num">${existing + 1}</span><span class="step-text">${esc(textOrChain)}</span>`;
-    chain.appendChild(div);
+  try {
+    if (Array.isArray(textOrChain)) {
+      chain.innerHTML = "";
+      textOrChain.forEach((step, i) => addReasoningStep(chain, step, i + 1));
+    } else {
+      const existing = chain.querySelectorAll(".reasoning-step").length;
+      addReasoningStep(chain, textOrChain, existing + 1);
+    }
+  } catch (err) {
+    console.error("Reasoning chain error:", err);
+    addReasoningStep(chain, { text: "Kunde inte visa steget", error: true }, chain.querySelectorAll(".reasoning-step").length + 1);
   }
+}
+
+function addReasoningStep(chain, step, num) {
+  const div = document.createElement("div");
+  div.className = "reasoning-step";
+  const isError = step?.error || step?.status === "error" || String(step?.text || step).toLowerCase().includes("fel");
+  if (isError) div.classList.add("error");
+  const text = typeof step === "string" ? step : (step.text || step.label || "Steg");
+  div.innerHTML = `<span class="step-num">${num}</span><span class="step-text">${esc(text)}</span>`;
+  if (isError) {
+    const badge = document.createElement("span");
+    badge.className = "step-error";
+    badge.textContent = "fel";
+    div.appendChild(badge);
+  }
+  chain.appendChild(div);
 }
 
 export function attachToolCard(item, tool) {
