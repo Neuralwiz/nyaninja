@@ -8,7 +8,7 @@ import { projectAccessCookieHeader } from '../src/runner/project-access.mjs';
 import { canonicalJson, RunJournal } from '../src/core/journal.mjs';
 import { createEvidenceLedger } from '../src/core/evidence-ledger.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
-import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, loadProjectBinaryAssetsForExecution, projectBinaryAssetInputDigest, projectAssetScopeForGoal, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
+import { handleRepairControlRequest, publicRepairControlEnvironment, chatAnswerPolicy, chatAgentPolicy, projectPreviewUrl, projectChatMessagesFromEvents, projectChatActivityFromEvents, buildProjectMemoryContext, buildArtifactPreviewUrl, buildArtifactBrowserRunCode, summarizeBuildArtifactBrowserRun, buildArtifactStreamEvents, buildPlayableArtifactEvent, loadProjectBinaryAssetsForExecution, projectBinaryAssetInputDigest, projectAssetScopeForGoal, summarizeProjectOutcome } from '../src/runner/worker-api.mjs';
 import { buildArtifactGameplayProbeCode, summarizeArtifactGameplayProbe } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 import { chatMessageIdempotencyKey } from '../src/runner/worker-api.mjs';
 
@@ -2038,6 +2038,20 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
   assert.equal(exactArtifact.status, 'inspected');
 });
 
+
+test('playable artifact event exposes only the exact same-origin signed build artifact', () => {
+  const digest = 'a'.repeat(64);
+  const url = 'https://nyaninja.cryptchat.chat/v1/projects/project-1/artifacts/' + digest + '/' + 'b'.repeat(43) + '/dist/index.html';
+  const build = { artifactDigest: digest, artifactManifest: { artifactDigest: digest },
+    artifactPreview: { status: 'available', url, entrypoint: 'dist/index.html', expiresAt: 1_800_000_000_000 } };
+  const event = buildPlayableArtifactEvent(build, 'https://nyaninja.cryptchat.chat/api/chat');
+  assert.equal(event.artifactUrl, url);
+  assert.equal(event.artifactDigest, digest);
+  assert.equal(event.entrypoint, 'dist/index.html');
+  assert.equal(buildPlayableArtifactEvent({ ...build, artifactPreview: { ...build.artifactPreview, url: 'https://evil.example/game' } }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
+  assert.equal(buildPlayableArtifactEvent({ ...build, artifactPreview: { ...build.artifactPreview, status: 'unavailable' } }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
+  assert.equal(buildPlayableArtifactEvent({ ...build, artifactDigest: null, artifactManifest: null }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
+});
 
 test('build artifact stream emits ordered build, capture, Browser Run and screenshot events', () => {
   assert.deepEqual(buildArtifactStreamEvents({ type: 'build.plan_started' })[0], {
