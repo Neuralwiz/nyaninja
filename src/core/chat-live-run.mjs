@@ -307,6 +307,21 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       if (record?.status === 'paused') return json(404, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Körningen är pausad. Den startas inte om automatiskt.' });
       return json(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
     },
+    async status() {
+      const record = await storage.get(LIVE_RUN_RECORD_KEY);
+      const live = Boolean(pump);
+      // A persisted "running" record without an in-memory pump means this DO instance
+      // was reset. Report it as interrupted; status reads must never relaunch or mutate it.
+      const status = live ? 'running'
+        : record?.status === 'running' || record?.status === 'interrupted' ? 'interrupted'
+          : typeof record?.status === 'string' ? record.status : 'not_found';
+      return json(200, {
+        ok: true, status, live,
+        epoch: typeof record?.epoch === 'string' ? record.epoch : null,
+        startedAt: Number.isFinite(record?.startedAt) ? record.startedAt : null,
+        finishedAt: Number.isFinite(record?.finishedAt) ? record.finishedAt : null
+      });
+    },
     async stop() {
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (pump) {
