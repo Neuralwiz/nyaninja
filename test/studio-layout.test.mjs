@@ -122,6 +122,20 @@ test("Studio components are defined once, never layered with overriding passes",
   assert.ok(Buffer.byteLength(cssSource) < 140 * 1024, "stylesheet stays within the 140 KB budget");
 });
 
+test("Game-library clearing waits for all projects and reports partial results", () => {
+  const start = appScript.indexOf("async function clearGameLibrary()");
+  const end = appScript.indexOf("\\nfunction setGameLibraryOpen(", start);
+  assert.ok(start >= 0 && end > start, "game-library clear handler exists");
+  const handler = appScript.slice(start, end);
+  assert.match(handler, /await Promise\\.all\\(projects\\.map\\(async item=>/);
+  assert.match(handler, /return \\{id:item\\.id,ok:true\\}/);
+  assert.match(handler, /return \\{id:item\\.id,ok:false,error:/);
+  assert.match(handler, /const cleared=results\\.filter\\(item=>item\\.ok\\)\\.length/);
+  assert.match(handler, /await loadGameLibrary\\(\\)/);
+  assert.match(handler, /Delvis rensat:/);
+  assert.doesNotMatch(handler, /catch\\{\\s*await loadGameLibrary/);
+});
+
 test("Studio navigation is a deliberate overlay drawer at every viewport size", () => {
   assert.match(html, /id="studioHeader"/);
   assert.match(html, /id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail"/);
