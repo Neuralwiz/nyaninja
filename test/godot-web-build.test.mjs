@@ -193,23 +193,23 @@ test('export manifest rejects incomplete inventories, duplicate paths, unsafe by
   const files = [
     { path: 'index.html', bytes: new TextEncoder().encode('<html></html>') },
     { path: 'game.js', bytes: new TextEncoder().encode('loader') },
-    { path: 'game.wasm', bytes: new Uint8Array([0, 97, 115, 109]) },
+    { path: 'game.wasm', bytes: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]) },
     { path: 'game.pck', bytes: new Uint8Array([1, 2]) }
   ];
   const input = {
     files, projectId: 'project-123', sourceRevision: 'd'.repeat(64),
-    buildAttemptId: 'mission/build-1', toolchain
+    buildAttemptId: 'mission/build-1', toolchain, runtimeSelection
   };
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, files: files.slice(0, 3)
-  }), /GODOT_EXPORT_WASM_MAGIC_INVALID/);
+  }), /GODOT_EXPORT_RUNTIME_FILES_INVALID/);
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, files: [...files, files[0]]
   }), /GODOT_EXPORT_PATH_DUPLICATE/);
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, files: files.map(file => file.path === 'game.wasm'
       ? { ...file, bytes: new Uint8Array([1, 2, 3]) } : file)
-  }), /GODOT_EXPORT_WASM_MIME_INVALID|GODOT_EXPORT_WASM_MAGIC_INVALID/);
+  }), /GODOT_EXPORT_WASM_MAGIC_INVALID/);
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, sourceRevision: 'not-a-digest'
   }), /GODOT_ARTIFACT_BINDING_INVALID/);
