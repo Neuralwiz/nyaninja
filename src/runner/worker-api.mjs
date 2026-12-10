@@ -4626,6 +4626,44 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         effects: ['mission.execute'],
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         execute: async () => {
+          // Enforce the persisted requirement decision at the dispatch boundary as well
+          // as in the model prompt. A read failure must never become permission to run.
+          let requirementControl;
+          try {
+            requirementControl = await readMissionRequirementControl({
+              coordinator: projectCoordinator, projectId, missionId
+            });
+          } catch (error) {
+            return {
+              status: 'blocked',
+              reason: 'MISSION_REQUIREMENT_CONTROL_UNAVAILABLE',
+              detail: typeof error?.message === 'string' ? error.message.slice(0, 120) : null,
+              missionId
+            };
+          }
+          if (requirementControl.status === 'waiting_for_input') {
+            return { status: 'blocked', reason: 'OWNER_INPUT_REQUIRED', missionId };
+          }
+          if (requirementControl.status === 'plan_missing') {
+            return { status: 'blocked', reason: 'MISSION_PLAN_NOT_COMMITTED', missionId };
+          }
+          const unsafeRecommendations = new Set([
+            'inspect_blocked_tasks',
+            'repair_requirement_mapping',
+            'reconcile_mission_before_execution',
+            'inspect_requirement_proof_gap'
+          ]);
+          if (unsafeRecommendations.has(requirementControl.recommendation)) {
+            return {
+              status: 'blocked',
+              reason: requirementControl.reason,
+              recommendation: requirementControl.recommendation,
+              missionId,
+              planDigest: requirementControl.planDigest ?? null
+            };
+          }
+          // Approval recovery remains in CommanderBridge, which validates the exact
+          // durable owner permit before it can resume the same immutable plan.
           emit({ type: 'mission.dispatch_started' });
           const result = await commanderBridge.executeCommitted({
             projectId, missionId, signal,
