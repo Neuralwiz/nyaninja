@@ -14,8 +14,6 @@
 <body>
 <main class="studio chat-only" id="studio">
 
-<!-- Studio panel removed from chat-first flow -->
-
 <header class="studio-header" id="studioHeader">
   <button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Visa chattar och projekt"><span></span><span></span></button>
   <div class="studio-brand">
@@ -25,6 +23,7 @@
     <span class="studio-brand-context" id="projectTitle" title="Aktuellt projekt">Nytt projekt</span>
   </div>
   <div class="studio-header-state" id="headerOperatorState" role="status" aria-live="polite" data-tone="success"><i aria-hidden="true"></i><span>Redo</span></div>
+  <button type="button" class="studio-workspace-toggle" id="workspaceToggle" aria-pressed="false">Visa arbetsyta</button>
 </header>
 
 <div class="operator" id="operator">
@@ -34,6 +33,17 @@
     <form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga NyaNinja…"></textarea><button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka</span></button></form>
   </div>
 </div>
+
+<aside class="workspace-panel" id="workspacePanel" hidden>
+  <div class="workspace-head">
+    <span>Arbetsyta</span>
+    <button type="button" class="workspace-close" id="workspaceClose" aria-label="Dölj arbetsyta">×</button>
+  </div>
+  <div class="workspace-body" id="workspaceBody">
+    <div class="workspace-empty">Spelet visas här medan det skapas.</div>
+    <iframe id="workspacePreview" class="workspace-frame" sandbox="allow-scripts allow-forms allow-modals" title="Live förhandsvisning av spelet" hidden></iframe>
+  </div>
+</aside>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </main>
