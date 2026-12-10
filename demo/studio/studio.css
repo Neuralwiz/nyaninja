@@ -82,6 +82,21 @@
   display: flex;
   flex-direction: column;
   box-shadow: -8px 0 24px rgba(0,0,0,.25);
+  transition: border-color 0.2s ease;
+}
+.workspace-panel.is-css-updating {
+  border-left-color: var(--accent);
+}
+.workspace-panel.is-css-updating .workspace-head::after {
+  content: "CSS";
+  margin-left: 8px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  padding: 1px 6px;
+  border-radius: 4px;
 }
 .workspace-head {
   display: flex;
