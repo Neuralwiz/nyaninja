@@ -648,7 +648,6 @@ export class NyaNinjaExecutionAgent extends Agent {
     // new build of that game, not a new game/library card.
     const list = ((await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? [])
       .filter(game => game?.artifactDigest && game.artifactDigest !== artifactDigest);
-    const previousCurrent = list[0] ?? null;
     let thumb = null;
     if (typeof thumbnail === "string" && thumbnail.length <= MAX_SAVED_GAME_THUMB_BYTES * 1.4 && /^[A-Za-z0-9+/]+=*$/.test(thumbnail)) {
       const bytes = Buffer.from(thumbnail, "base64");
