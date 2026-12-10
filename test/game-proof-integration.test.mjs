@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { evaluateClaimLedger } from '../src/core/game-claim-ledger.mjs';
 import {
   createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, latestBuildLedger,
-  playtestStatusLabel, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt
+  playtestStatusLabel, isGamePlaytestRequest, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt
 } from '../src/runner/game-proof-integration.mjs';
 import { GAME_RUNTIME_KIT_PATH } from '../src/core/game-runtime-kit.mjs';
 
