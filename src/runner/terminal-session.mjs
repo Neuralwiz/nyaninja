@@ -7,11 +7,11 @@
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 export const MAX_TERMINAL_OUTPUT_CHARS = 10_000;
-export const MAX_TERMINAL_TIMEOUT_SECONDS = 300;
+export const MAX_TERMINAL_TIMEOUT_SECONDS = 900;
 // Terminal output keeps the start and, above all, the end of a long run (test summaries, the last error).
 export const TERMINAL_HEAD_CHARS = 2_000;
 const TERMINAL_TAIL_CHARS = MAX_TERMINAL_OUTPUT_CHARS - TERMINAL_HEAD_CHARS;
-export const MAX_JOB_WAIT_SECONDS = 120;
+export const MAX_JOB_WAIT_SECONDS = 300;
 export const MAX_RUNNING_JOBS = 6;
 export const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 export const MAX_UPLOAD_BYTES = 1024 * 1024;
@@ -287,4 +287,3 @@ export function validateJobInput(input = {}) {
   }
   return request;
 }
-
