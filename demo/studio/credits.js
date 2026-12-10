@@ -9,6 +9,7 @@
  */
 (()=>{
 const KEY_PREFIX="nyaninja.cost.v1:";
+const BACKGROUND_PREFIX="nyaninja.background.v1:";
 const header=document.getElementById("studioHeader");
 if(!header)return;
 const projectId=(()=>{try{const id=localStorage.getItem("nyaninja.project.v1");return /^[a-f0-9]{32}$/.test(id||"")?id:null;}catch{return null;}})();
@@ -48,6 +49,8 @@ root.innerHTML=
    '<div><dt>Förbrukat idag</dt><dd id="creditsToday">…</dd></div>'+
    '<div><dt>Det här uppdraget</dt><dd id="creditsMission">$0,00</dd></div>'+
   '</dl>'+
+  '<label class="credits-background"><input id="creditsBackground" type="checkbox"><span>Fortsätt efter att jag lämnat sidan</span></label>'+
+  '<p class="credits-background-note">Av som standard. Aktivera bara för uppdrag som du uttryckligen vill ska fortsätta i bakgrunden.</p>'+
   '<p class="credits-note" id="creditsNote"></p>'+
  '</section>';
 const railFoot=document.querySelector("#studioRail .rail-foot");
@@ -55,7 +58,7 @@ if(railFoot)railFoot.prepend(root);
 const stop=document.createElement("button");stop.type="button";stop.className="credits-stop";stop.id="creditsStop";stop.hidden=true;stop.setAttribute("aria-label","Stoppa körningen");stop.innerHTML='<i aria-hidden="true"></i><span>Stoppa</span>';
 header.insertBefore(stop,document.getElementById("headerOperatorState")||null);
 const $=id=>document.getElementById(id);
-const chip=$("creditsChip"),panel=$("creditsPanel");
+const chip=$("creditsChip"),panel=$("creditsPanel"),background=$("creditsBackground");
 
 let snapshot=null,running=false,mode="idle";
 
@@ -107,7 +110,7 @@ async function refresh(){
 }
 
 /* ── Wiring ────────────────────────────────────────────────────────────────── */
-chip.addEventListener("click",()=>{
+background.addEventListener("change",()=>{const id=currentMissionId();if(!id){background.checked=false;return;}try{if(background.checked)localStorage.setItem(BACKGROUND_PREFIX+id,"true");else localStorage.removeItem(BACKGROUND_PREFIX+id);}catch{background.checked=false;} });\nchip.addEventListener("click",()=>{
  const open=panel.hidden;panel.hidden=!open;chip.setAttribute("aria-expanded",open?"true":"false");
  if(open){render();refresh();}
 });
