@@ -103,5 +103,5 @@ export function isGameWorkIntent(value) {
   if (typeof value !== 'string') return false;
   // Detect the work domain, not a closed list of genres or game templates.
   // Genre names remain owner-defined and are validated separately in gameDesign.
-  return /\b(?:games?|gameplay|game world|video games?|playable|spel(?:et|en|ar|a|värld|mekanik|generering)?|spela)\b/i.test(value);
+  return /\b(?:games?|gameplay|game world|video games?|playable|rpg|roguelikes?|roguelites?|metroidvania|spel(?:et|en|ar|a|värld|mekanik|generering)?|spela)\b/i.test(value);
 }
