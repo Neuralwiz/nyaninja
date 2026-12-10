@@ -24,8 +24,8 @@ const BUILD_ARTIFACT_PREFIX = "nyaninja:build-artifacts:v1:";
 const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
 // Saved games: build artifacts the owner keeps. They are exempt from the latest-three pruning.
 const SAVED_GAMES_KEY = BUILD_ARTIFACT_PREFIX + "saved-games";
+const SAVED_GAMES_CLEARED_KEY = BUILD_ARTIFACT_PREFIX + "saved-games-cleared";
 const SAVED_GAME_THUMB_PREFIX = BUILD_ARTIFACT_PREFIX + "thumb:";
-const MAX_SAVED_GAMES = 60;
 const MAX_SAVED_GAME_THUMB_BYTES = 400_000;
 const savedGameText = (value, max) => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
 const MAX_BUILD_ARTIFACT_TRANSFER_BYTES = 12 * 1024 * 1024;
@@ -672,6 +672,8 @@ export class NyaNinjaExecutionAgent extends Agent {
     // The execution Durable Object is already project-scoped. Keep exactly one
     // current-game pointer here; build history remains in the bounded artifact index.
     const next = [entry];
+    // A successful new build starts a fresh visible library entry after an owner clear.
+    await this.ctx.storage.delete(SAVED_GAMES_CLEARED_KEY);
     await this.ctx.storage.put(SAVED_GAMES_KEY, next);
     const dropped = list;
     // A game pushed out of the list loses its pin; its artifact is removed unless the build index still holds it.
@@ -704,7 +706,12 @@ export class NyaNinjaExecutionAgent extends Agent {
       await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + game.artifactDigest);
     }
     await this.ctx.storage.delete(SAVED_GAMES_KEY);
+    await this.ctx.storage.put(SAVED_GAMES_CLEARED_KEY, true);
     return { deleted: list.length };
+  }
+
+  async isGameLibraryCleared() {
+    return (await this.ctx.storage.get(SAVED_GAMES_CLEARED_KEY)) === true;
   }
 
   async getSavedGameThumbnail({ artifactDigest } = {}) {
