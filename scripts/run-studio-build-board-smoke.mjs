@@ -62,7 +62,7 @@ function slotRun(res, projectId) {
     saved = true;
     write('delta', { text: 'Lantern Tide är klart och sparat.' });
     write('done', { status: 'completed', answer: 'Lantern Tide är klart och sparat.', missionId: 'm-slot', persistence: 'durable',
-      workspaceRevision: 7, hasPreview: true, projectOutcome: { gameRequired: true, artifactPreviewUrl: artifactUrl } });
+      workspaceRevision: 7, hasPreview: true, projectOutcome: { gameRequired: false } });
     res.end(); r();
   }; });
 }
