@@ -317,3 +317,12 @@ test('slot production guidance is selected only by explicit positive slot intent
   assert.equal(isExplicitSlotRequest('Create a video slot game with original symbols'), true);
   assert.equal(isExplicitSlotRequest('Improve this casino game'), true);
 });
+
+
+test('default reward moments use neutral game language, never casino win labels', () => {
+  const root = {};
+  new Function('window', 'globalThis', gameMomentsSource().replace('typeof window !== "undefined" ? window : globalThis', 'window'))(root, root);
+  const tiers = root.NyaMoments.report().config.tiers;
+  assert.deepEqual(tiers.map(t => t.label), ['GREAT!', 'EPIC!', 'LEGENDARY!', 'MYTHIC!']);
+  assert.ok(!tiers.some(t => /BIG WIN|MEGA WIN|FREE SPINS/i.test(t.label)));
+});
