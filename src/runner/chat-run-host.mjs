@@ -34,6 +34,7 @@ export class NyaNinjaChatRunHost extends DurableObject {
       const after = Number(url.searchParams.get('after') ?? 0);
       return this.host.subscribe({ after: Number.isSafeInteger(after) ? after : 0, epoch: url.searchParams.get('epoch') || null });
     }
+    if (url.pathname === '/status' && request.method === 'GET') return this.host.status();
     if (url.pathname === '/stop' && request.method === 'POST') return this.host.stop();
     if (url.pathname === '/forget' && request.method === 'POST') return this.host.forget();
     return new Response('{"ok":false,"error":"NOT_FOUND"}', { status: 404 });
