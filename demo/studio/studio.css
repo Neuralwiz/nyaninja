@@ -2481,3 +2481,7 @@ a.rail-action { text-decoration: none; }
     height: calc(100dvh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
   }
 }
+
+.chat-only.preview-expanded .studio-header,
+.chat-only.preview-expanded .studio-menu-backdrop { opacity: 0; pointer-events: none; }
+.chat-only .chat-message .project-preview.preview-expanded .preview-state { display: none !important; }
