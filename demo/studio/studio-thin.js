@@ -6,6 +6,7 @@ import { startVoiceSession } from "./chat/webrtc.js";
 import { attachAssetCard } from "./chat/assets.js";
 import { attachFilePreview } from "./chat/preview.js";
 import { createMissionStatus } from "./chat/mission.js";
+import { attachSuggestions, attachCodeCopy, defaultSuggestions } from "./chat/suggestions.js";
 
 const $ = s => document.querySelector(s);
 document.documentElement.classList.add("chat-only");
@@ -64,9 +65,11 @@ function endStreaming(finalText, sources) {
   if (!currentStreaming) return;
   const body = currentStreaming.querySelector(".message-body");
   if (body && finalText) renderChatMarkdown(body, finalText, sources);
+  attachCodeCopy(currentStreaming);
   finishTurn(currentStreaming, {state: "done"});
   if (sources) attachSources(currentStreaming, sources);
   addRegenerate(currentStreaming, () => sendMessage(lastUserText));
+  attachSuggestions(currentStreaming, defaultSuggestions(lastUserText));
   currentStreaming = null;
   setStatus("Redo");
   showStop(false);
