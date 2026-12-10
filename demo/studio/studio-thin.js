@@ -219,12 +219,19 @@ async function stopActiveTurn() {
   }
 }
 
+function supersedePendingApprovals() {
+  for (const card of ensureLog()?.querySelectorAll(".approval-card") || []) {
+    if (["pending", "loading"].includes(card.dataset.state)) card._supersede?.();
+  }
+}
+
 async function sendMessage(rawText, { resume = false } = {}) {
   const text = String(rawText ?? "").trim().slice(0, 6000);
   if (!text || activeController) return;
   lastUserText = text;
   const history = (resume ? chatHistory.slice(0, -1) : chatHistory).slice(-8);
   if (!resume) {
+    supersedePendingApprovals();
     addChatMessage("user", text);
     chatHistory.push({ role: "user", content: text });
     while (chatHistory.length > 8) chatHistory.shift();
@@ -366,6 +373,15 @@ async function restoreChatSession() {
       const item = addChatMessage(message.role, message.content);
       if (message.role === "assistant") {
         if (Array.isArray(message.sources)) attachSources(item, message.sources);
+        if (Array.isArray(message.ownerApprovals)) {
+          for (const approval of message.ownerApprovals) {
+            const card = attachApprovalCard(item, approval, {
+              projectId, missionId: activeMissionId, projectKey,
+              onContinue: prompt => sendMessage(prompt)
+            });
+            if (card && message !== payload.messages[payload.messages.length - 1]) card._supersede?.();
+          }
+        }
       }
       chatHistory.push({ role: message.role, content: message.content });
     }
