@@ -2418,3 +2418,11 @@ a.rail-action { text-decoration: none; }
   .mission-proof-card { margin-top:10px; padding:10px 11px; }
   .mission-proof-list li { align-items:flex-start; }
 }
+
+/* Chat code syntax tokens — low-contrast, accessible, and independent of a third-party CDN. */
+.tok-keyword { color: #d98b52; font-weight: 600; }
+.tok-string { color: #8fd6ad; }
+.tok-comment { color: #8793a5; font-style: italic; }
+.tok-number { color: #e8ad79; }
+.tok-tag { color: #e2a36f; }
+.tok-attr { color: #b7c8e0; }
