@@ -51,7 +51,7 @@ export function createMissionStatus(mount) {
   function update(event) {
     if (!event) return;
     state.lastEvent = event;
-    const type = String(event.type || event.event || "").toLowerCase();
+    const type = String(event.phase || event.type || event.event || "").toLowerCase();
     if (type.includes("model") || type.includes("thinking") || event.reasoning) {
       state.phase = "thinking";
       state.detail = "Modellen arbetar";
