@@ -1,4 +1,4 @@
-// Sophisticated turn lifecycle + activity + sources + plan
+// State-of-the-art turns: reasoning, tool cards, sources, plan
 export function createTurn(item, {live = true} = {}) {
   if (!item) return;
   item.classList.add("turn", "message");
@@ -33,18 +33,32 @@ export function attachSources(item, sources) {
   item.appendChild(details);
 }
 
-export function attachActivity(item, activity) {
-  if (!item || !activity) return;
-  let group = item.querySelector(".activity-group");
+export function attachReasoning(item, text) {
+  if (!item || !text) return;
+  let details = item.querySelector(".reasoning");
+  if (!details) {
+    details = document.createElement("details");
+    details.className = "reasoning";
+    details.innerHTML = `<summary>Tänker</summary><div class="reasoning-body"></div>`;
+    item.insertBefore(details, item.querySelector(".message-body"));
+  }
+  const body = details.querySelector(".reasoning-body");
+  if (body) body.textContent = text;
+}
+
+export function attachToolCard(item, tool) {
+  if (!item || !tool) return;
+  let group = item.querySelector(".tool-cards");
   if (!group) {
     group = document.createElement("div");
-    group.className = "activity-group";
+    group.className = "tool-cards";
     item.insertBefore(group, item.querySelector(".message-body"));
   }
-  const line = document.createElement("div");
-  line.className = "activity-line";
-  line.textContent = activity.label || activity.tool || activity.type || activity.plan || "Aktivitet";
-  group.appendChild(line);
+  const card = document.createElement("div");
+  card.className = "tool-card";
+  card.dataset.status = tool.status || "running";
+  card.innerHTML = `<div class="tool-name">${esc(tool.name || tool.tool || "Verktyg")}</div><div class="tool-detail">${esc(tool.detail || tool.label || "")}</div>`;
+  group.appendChild(card);
 }
 
 export function attachPlan(item, plan) {
