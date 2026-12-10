@@ -108,3 +108,12 @@ test('generic asset-pack errors do not recommend slot-only planning', async () =
   assert.match(result.hint, /game_asset_generate_set/);
   assert.doesNotMatch(result.hint, /slot_asset_plan/i);
 });
+
+
+test('asset-pack guidance adapts cut-out treatment to the asset role', async () => {
+  const { createAssetPackTool } = await import('../src/runner/asset-pack-integration.mjs');
+  const tool = createAssetPackTool({});
+  assert.match(tool.description, /asset roles that need a clean cut-out/);
+  assert.match(tool.description, /preserve full scenes, backgrounds and environment plates/);
+  assert.doesNotMatch(tool.description, /Generate symbols isolated/);
+});
