@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { verifyCompiledMissionPlan } from './mission-task-graph.mjs';
 import { canonicalJson } from './journal.mjs';
+import { validateGameDesignContract } from './game-requirement-contract.mjs';
 
 const TERMINAL = new Set(['completed', 'cancelled', 'failed']);
 const ACTIVE = new Set(['accepted', 'understanding', 'planned', 'executing', 'verifying']);
@@ -445,7 +446,7 @@ export function reduceMission(current, event) {
           } else if (key === 'requirementContract') {
             const validId = item => typeof item === 'string' && /^[a-z][a-z0-9._-]{1,63}$/.test(item);
             if (!isRecord(value) || !['nyaninja/game-requirement-contract/v1', 'nyaninja/requirement-contract/v1'].includes(value.schema) ||
-                Object.keys(value).some(field => !['schema', 'digest', 'sourceDigest', 'intent', 'objectives'].includes(field)) ||
+                Object.keys(value).some(field => !['schema', 'digest', 'sourceDigest', 'intent', 'objectives', 'gameDesign'].includes(field)) ||
                 typeof value.intent !== 'string' || !value.intent.trim() || value.intent.length > 12000 ||
                 !/^[a-f0-9]{64}$/.test(value.digest ?? '') || !/^[a-f0-9]{64}$/.test(value.sourceDigest ?? '') ||
                 createHash('sha256').update(value.intent).digest('hex') !== value.sourceDigest ||
@@ -464,12 +465,23 @@ export function reduceMission(current, event) {
               }
               ids.add(objective.id); sources.add(objective.sourceText);
             }
-            const body = { schema: value.schema, intent: value.intent, objectives: value.objectives, sourceDigest: value.sourceDigest };
+            let gameDesign = null;
+            if (value.gameDesign !== undefined) {
+              if (value.schema !== 'nyaninja/game-requirement-contract/v1') fail('MISSION_ACTIVITY_DETAIL_INVALID');
+              try { gameDesign = validateGameDesignContract(value.gameDesign, value.intent); }
+              catch { fail('MISSION_ACTIVITY_DETAIL_INVALID'); }
+            }
+            const body = {
+              schema: value.schema,
+              ...(gameDesign ? { gameDesign } : {}),
+              intent: value.intent, objectives: value.objectives, sourceDigest: value.sourceDigest
+            };
             if (createHash('sha256').update(JSON.stringify(body)).digest('hex') !== value.digest) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');
             }
             requirementContract = Object.freeze({
               schema: value.schema, intent: value.intent, digest: value.digest, sourceDigest: value.sourceDigest,
+              ...(gameDesign ? { gameDesign: Object.freeze(gameDesign) } : {}),
               objectives: Object.freeze(value.objectives.map(objective => Object.freeze({ ...objective })))
             });
           } else if (key === 'assetAudit') {
