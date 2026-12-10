@@ -5,7 +5,7 @@ import {
 } from "./chat/turns.js";
 import { streamChat, stopChatRun } from "./chat/stream.js";
 import { attachAssetCard } from "./chat/assets.js";
-import { attachFilePreview } from "./chat/preview.js";
+import { attachFilePreview, attachProjectPreview } from "./chat/preview.js";
 import { createMissionStatus } from "./chat/mission.js";
 import { attachApprovalCard } from "./chat/approval.js";
 import { attachSuggestions, attachCodeCopy, defaultSuggestions } from "./chat/suggestions.js";
@@ -167,6 +167,13 @@ function finishAssistantTurn(item, mission, finalText, sources, metadata = {}, s
   item.dataset.finalized = "true";
   if (finalText !== undefined) renderTurnText(item, finalText);
   if (sources) attachSources(item, sources);
+  const outcome = metadata?.projectOutcome || null;
+  if (Number.isSafeInteger(metadata?.workspaceRevision) && typeof outcome?.artifactPreviewUrl === "string") {
+    attachProjectPreview(item, { projectId, revision: metadata.workspaceRevision, artifactUrl: outcome.artifactPreviewUrl });
+  } else if (metadata?.hasPreview === true && Number.isSafeInteger(metadata?.workspaceRevision) &&
+      (!outcome || outcome.status === "passed" || outcome.reason === "PROJECT_PREVIEW_DELIVERY_FAILED")) {
+    attachProjectPreview(item, { projectId, revision: metadata.workspaceRevision });
+  }
   attachCodeCopy(item);
   finishTurn(item, { state });
   if (state === "done") {
