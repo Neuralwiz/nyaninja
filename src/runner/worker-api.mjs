@@ -6297,10 +6297,10 @@ export async function handleRepairControlRequest(request, env) {
     }
     // Follow (or stop) the mission's live run from where this browser left it.
     // Follow, stop, or inspect a mission's live run. Status is a read-only host query.
-    const liveRunRoute = /^\\/v1\\/projects\\/[^/]+\\/missions\\/([^/]+)\\/live(?:\\/(stop|status))?$/.exec(url.pathname);
+    const liveRunRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/live(?:\/(stop|status))?$/.exec(url.pathname);
     if (liveRunRoute && ((liveRunRoute[2] === 'stop' && request.method === 'POST') ||
         (liveRunRoute[2] === 'status' && request.method === 'GET') ||
-        (!liveRunRoute[2] && request.method === 'GET'))) {
+        (!liveRunRoute[2] && request.method === 'GET')) {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       let missionId;
