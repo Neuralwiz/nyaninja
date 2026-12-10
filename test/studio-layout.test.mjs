@@ -163,10 +163,10 @@ test("Studio navigation is a deliberate overlay drawer at every viewport size", 
 });
 
 test("The conversation is the only primary surface; preview and build output live in assistant turns", () => {
-  assert.equal(decl(".chat-only .operator", "left"), "0 !important");
-  assert.equal(decl(".chat-only .operator", "right"), "0 !important");
-  assert.equal(decl(".chat-only .scene", "display"), "none !important");
-  assert.equal(decl(".chat-only .studio-toggle", "display"), "none !important");
+  assert.equal(decl(".chat-only .operator", "left"), "0");
+  assert.equal(decl(".chat-only .operator", "right"), "0");
+  assert.equal(decl(".chat-only .scene", "display"), "none");
+  assert.equal(decl(".chat-only .studio-toggle", "display"), "none");
   assert.equal(decl(".chat-only .chat-message .project-preview", "position"), "relative");
   assert.equal(decl(".chat-only .chat-message .project-preview.preview-expanded", "position"), "fixed");
   assert.match(appScript, /const assistant=\[\.\.\.\$\("#chatLog"\)\.children\]\.reverse\(\)\.find/);
