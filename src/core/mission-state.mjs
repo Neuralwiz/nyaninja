@@ -479,9 +479,14 @@ export function reduceMission(current, event) {
             if (createHash('sha256').update(JSON.stringify(body)).digest('hex') !== value.digest) {
               fail('MISSION_ACTIVITY_DETAIL_INVALID');
             }
+            const frozenGameDesign = gameDesign ? Object.freeze({
+              ...gameDesign,
+              constraints: Object.freeze([...gameDesign.constraints]),
+              forbiddenPatterns: Object.freeze([...gameDesign.forbiddenPatterns])
+            }) : null;
             requirementContract = Object.freeze({
               schema: value.schema, intent: value.intent, digest: value.digest, sourceDigest: value.sourceDigest,
-              ...(gameDesign ? { gameDesign: Object.freeze(gameDesign) } : {}),
+              ...(frozenGameDesign ? { gameDesign: frozenGameDesign } : {}),
               objectives: Object.freeze(value.objectives.map(objective => Object.freeze({ ...objective })))
             });
           } else if (key === 'assetAudit') {
