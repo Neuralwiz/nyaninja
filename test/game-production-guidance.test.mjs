@@ -104,7 +104,7 @@ test('asset production guidance prefers cohesive asset sets and checks every par
 
 
 test('slot production guidance protects canonical math, deterministic replay and original art', () => {
-  const guidance = gameProductionGuidance();
+  const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'SLOT DOMAIN SPECIALIZATION',
     'empty workspace where no existing slot code can yet be detected',
@@ -123,7 +123,7 @@ test('slot production guidance protects canonical math, deterministic replay and
 
 
 test('slot art production is routed through the existing Asset Studio set pipeline', () => {
-  const guidance = gameProductionGuidance();
+  const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'SLOT ASSET STUDIO BRIDGE',
     'call slot_asset_plan',
@@ -136,7 +136,7 @@ test('slot art production is routed through the existing Asset Studio set pipeli
 });
 
 test('slot guidance coordinates premium-studio disciplines without a fixed slot template', () => {
-  const guidance = gameProductionGuidance();
+  const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'SLOT STUDIO TEAM STANDARD',
     'creative direction, game design, mathematics, art direction, animation/motion, sound, UX, engineering and QA',
@@ -151,7 +151,7 @@ test('slot guidance coordinates premium-studio disciplines without a fixed slot 
 
 
 test('slot quality expectations are derived per game instead of fixed studio thresholds', () => {
-  const guidance = gameProductionGuidance();
+  const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'game-specific math quality profile',
     'actual creative contract',
@@ -300,4 +300,20 @@ test('guides animation production toward coherent strip generation and shared-sc
  assert.match(guidance,/complete action as one coherent strip/);
  assert.match(guidance,/slice\.normalize/);
  assert.match(guidance,/semantic foot detection/);
+});
+
+
+test('non-slot game requests do not receive slot or casino production guidance', () => {
+  const guidance = gameProductionGuidance();
+  assert.ok(!guidance.includes('SLOT DOMAIN SPECIALIZATION'));
+  assert.ok(!guidance.includes('SLOT ASSET STUDIO BRIDGE'));
+  assert.ok(!guidance.includes('NyaSlot'));
+  assert.ok(!guidance.includes('casino motifs'));
+});
+
+test('slot production guidance is selected only by explicit positive slot intent', () => {
+  assert.equal(isExplicitSlotRequest('Create a Diablo-like action RPG, no casino images'), false);
+  assert.equal(isExplicitSlotRequest('Remove the slot symbols from this RPG'), false);
+  assert.equal(isExplicitSlotRequest('Create a video slot game with original symbols'), true);
+  assert.equal(isExplicitSlotRequest('Improve this casino game'), true);
 });
