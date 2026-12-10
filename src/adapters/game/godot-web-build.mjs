@@ -242,6 +242,10 @@ export function createGodotWebArtifactManifest({
       fail('GODOT_EXPORT_FILE_BYTES_INVALID');
     }
     const extension = /\.[a-z0-9]+$/i.exec(file.path)?.[0].toLowerCase() ?? '';
+    if (extension === '.wasm' && (file.bytes.byteLength < 8 ||
+        file.bytes[0] !== 0 || file.bytes[1] !== 97 || file.bytes[2] !== 115 || file.bytes[3] !== 109)) {
+      fail('GODOT_EXPORT_WASM_MAGIC_INVALID');
+    }
     const mimeType = ({ '.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm',
       '.pck': 'application/octet-stream', '.png': 'image/png', '.json': 'application/json' })[extension] ?? 'application/octet-stream';
     return {
