@@ -112,7 +112,7 @@
   --safe-top: env(safe-area-inset-top, 0px);
   --studio-header-base: 60px;
   --studio-header-height: calc(var(--studio-header-base) + var(--safe-top));
-  --studio-panel-width: clamp(420px, 48vw, 900px);
+  --studio-panel-width: clamp(440px, 50vw, 920px);
   --chat-max: 820px;
   /* The chat column sits between the menu and Studio; these move with what is open. */
   --rail-offset: 0px;
