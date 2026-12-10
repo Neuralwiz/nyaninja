@@ -125,6 +125,7 @@ test('slot production guidance protects canonical math, deterministic replay and
 test('slot art production is routed through the existing Asset Studio set pipeline', () => {
   const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
+    'SLOT ASSET PACK DELIVERABLE',
     'SLOT ASSET STUDIO BRIDGE',
     'call slot_asset_plan',
     'game_asset_generate_set',
