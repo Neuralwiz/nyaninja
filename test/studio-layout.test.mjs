@@ -191,6 +191,10 @@ test("Game and build activity no longer opens a separate Studio surface", () => 
   assert.match(inspection, /if\(activeChatController&&!activeChatController\.signal\.aborted\)/);
   assert.doesNotMatch(inspection, /form\.classList\.contains\("busy"\)/);
   assert.match(preview, /preview\.parentElement!==assistant/);
+  const newsStart = appScript.indexOf("function studioHasNews()");
+  const newsEnd = appScript.indexOf("function studioHasQuietNews()", newsStart);
+  assert.ok(newsStart >= 0 && newsEnd > newsStart);
+  assert.doesNotMatch(appScript.slice(newsStart, newsEnd), /setStudioOpen\(true\)/);
 });
 
 test("Each assistant turn reads like a conversation: text, then quiet step groups that fold into one-line summaries", () => {
