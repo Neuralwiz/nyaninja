@@ -141,7 +141,8 @@ export function createGodotWebBuildPlan({
     : null;
   if (renderer !== 'gl_compatibility') fail('GODOT_WEB_RENDERER_UNSUPPORTED');
 
-  const featureValue = projectRoot.get('config/features') ?? '';
+  const application = projectSections.get('application');
+  const featureValue = application?.get('config/features') ?? projectRoot.get('config/features') ?? '';
   const requiredVersion = [...featureValue.matchAll(/"(\d+\.\d+)"/g)]
     .map(match => match[1]).map(value => {
       const [major, minor] = value.split('.').map(Number);
