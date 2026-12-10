@@ -39,12 +39,17 @@ test('replaying the recorded Chrome run through the orchestrator yields the same
     const item = run.scenarios[id];
     return { status: 'completed', result: { type: 'playtest_scenario', scenario: id, contract: true, pageLoaded: true, snaps: item.snaps, shots: item.shots.map(shot => shot.label), arranged: item.arranged, arrangeResults: item.arrangeResults, trace: item.trace, page: { pageErrors: [] } } };
   };
-  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims, emit: event => events.push(event.type) });
+  const result = await runArtifactPlaytest({ executeBrowser, artifactUrl: URL_, artifactDigest: digest, claims, emit: event => events.push(event) });
   assert.equal(result.ledger.verdict, 'proven');
   assert.ok(result.frames.length >= 10 && result.frames.every(frame => /^[a-f0-9]{64}$/.test(frame.sha256)));
   assert.ok(result.frames.some(frame => frame.label === 'contact-sheet'));
-  assert.equal(events[0], 'gameplay.playtest_started');
-  assert.equal(events.at(-1), 'gameplay.playtest_completed');
+  assert.equal(events[0].type, 'gameplay.playtest_started');
+  assert.equal(events.at(-1).type, 'gameplay.playtest_completed');
+  assert.ok(events.some(event => event.type === 'gameplay.playtest_scenario_started'));
+  assert.ok(events.some(event => event.type === 'gameplay.playtest_scenario_completed'));
+  const streamedFrames = events.filter(event => event.type === 'gameplay.playtest_frame');
+  assert.equal(streamedFrames.length, 6, 'the first six key frames stream live without duplicating the full evidence bundle');
+  assert.ok(streamedFrames.every(frame => frame.mediaType === 'image/jpeg' && /^[a-f0-9]{64}$/.test(frame.sha256)));
 });
 
 test('a game without the contract stops after boot instead of burning the browser budget', async () => {
