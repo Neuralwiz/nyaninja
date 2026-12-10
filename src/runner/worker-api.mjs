@@ -1817,19 +1817,17 @@ function chatAgentActivityFromEvent(event) {
           outcome: row.outcome.slice(0, 600), importance: row.importance })),
       ...(event.requirementContract?.gameDesign && typeof event.requirementContract.gameDesign === 'object'
         ? { gameDesign: {
-            genre: safeChatActivityText(event.requirementContract.gameDesign.genre, 100),
-            genreEvidence: event.requirementContract.gameDesign.genreEvidence == null
-              ? null : safeChatActivityText(event.requirementContract.gameDesign.genreEvidence, 500),
+            genre: event.requirementContract.gameDesign.genre,
+            genreEvidence: event.requirementContract.gameDesign.genreEvidence ?? null,
             certainty: ['explicit','inferred','open'].includes(event.requirementContract.gameDesign.certainty)
               ? event.requirementContract.gameDesign.certainty : 'inferred',
-            coreLoop: safeChatActivityText(event.requirementContract.gameDesign.coreLoop, 600),
-            coreLoopEvidence: safeChatActivityText(event.requirementContract.gameDesign.coreLoopEvidence, 500),
-            visualDirection: event.requirementContract.gameDesign.visualDirection == null
-              ? null : safeChatActivityText(event.requirementContract.gameDesign.visualDirection, 500),
+            coreLoop: event.requirementContract.gameDesign.coreLoop,
+            coreLoopEvidence: event.requirementContract.gameDesign.coreLoopEvidence,
+            visualDirection: event.requirementContract.gameDesign.visualDirection ?? null,
             constraints: Array.isArray(event.requirementContract.gameDesign.constraints)
-              ? event.requirementContract.gameDesign.constraints.slice(0, 12).map(value => safeChatActivityText(value, 240)).filter(Boolean) : [],
+              ? event.requirementContract.gameDesign.constraints.slice(0, 12) : [],
             forbiddenPatterns: Array.isArray(event.requirementContract.gameDesign.forbiddenPatterns)
-              ? event.requirementContract.gameDesign.forbiddenPatterns.slice(0, 12).map(value => safeChatActivityText(value, 240)).filter(Boolean) : [],
+              ? event.requirementContract.gameDesign.forbiddenPatterns.slice(0, 12) : [],
             readiness: ['ready','needs_clarification'].includes(event.requirementContract.gameDesign.readiness)
               ? event.requirementContract.gameDesign.readiness : 'needs_clarification',
             blockingQuestion: event.requirementContract.gameDesign.blockingQuestion == null
