@@ -23,6 +23,7 @@ function setOperatorState(label,tone="working"){
 }
 function setPreviewExpanded(expanded){
  const button=$("#expandProjectPreview");
+ $("#studio").classList.toggle("preview-expanded",expanded);
  $("#projectPreview").classList.toggle("preview-expanded",expanded);
  button.setAttribute("aria-pressed",expanded?"true":"false");
  button.setAttribute("aria-label",expanded?"Återställ förhandsvisningen":"Utöka förhandsvisningen");
@@ -51,7 +52,10 @@ function showProjectPreview(revision,artifactUrl=null){
  if(!target)target=new URL("/v1/projects/"+encodeURIComponent(projectId)+"/preview?revision="+revision,location.origin).href;
  const preview=$("#projectPreview");
  const assistant=[...$("#chatLog").children].reverse().find(node=>node.classList.contains("chat-message")&&node.classList.contains("assistant"));
- if(assistant&&preview.parentElement!==assistant)assistant.append(preview);
+ if(assistant&&preview.parentElement!==assistant){
+  const footer=assistant.querySelector(":scope > .turn-footer");
+  if(footer)assistant.insertBefore(preview,footer);else assistant.append(preview);
+ }
  const frame=$("#projectPreviewFrame");
  if(previewRevision===revision&&frame.src===target&&preview.classList.contains("active"))return;
  previewRevision=revision;preview.classList.add("active");
