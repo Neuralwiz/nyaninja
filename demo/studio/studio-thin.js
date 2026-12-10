@@ -7,6 +7,7 @@ import { attachAssetCard } from "./chat/assets.js";
 import { attachFilePreview } from "./chat/preview.js";
 import { createMissionStatus } from "./chat/mission.js";
 import { attachSuggestions, attachCodeCopy, defaultSuggestions } from "./chat/suggestions.js";
+import { updateGameLoop } from "./chat/game-loop.js";
 
 const $ = s => document.querySelector(s);
 document.documentElement.classList.add("chat-only");
@@ -92,6 +93,7 @@ async function sendMessage(text) {
     onDelta: updateStreaming,
     onActivity: (evt) => {
       mission?.update(evt);
+      updateGameLoop(currentStreaming, evt);
       if (!currentStreaming) return;
       if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
       else if (evt.plan) attachPlan(currentStreaming, evt.plan);
