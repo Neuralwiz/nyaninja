@@ -167,3 +167,13 @@ test('a failed build is diagnosed once instead of being mistaken for a build tha
   assert.equal(rebuild.reason, 'GAME_SOURCE_CHANGED_AFTER_FAILED_BUILD');
   assert.match(rebuild.message, /Run project_build once now/);
 });
+
+
+test('chat playtest intent is game-specific and supports a short follow-up after game inspection', () => {
+  assert.equal(isGamePlaytestRequest('testa spelet själv'), true);
+  assert.equal(isGamePlaytestRequest('spela igenom'), true);
+  assert.equal(isGamePlaytestRequest('playtest'), true);
+  assert.equal(isGamePlaytestRequest('testa webbappen'), false);
+  assert.equal(isGamePlaytestRequest('testa själv'), false);
+  assert.equal(isGamePlaytestRequest('testa själv', { gameProjectInspected: true }), true);
+});
