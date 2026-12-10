@@ -372,10 +372,10 @@ test('game library UI deduplicates projects and exposes an owner-confirmed clear
   const ui = await read('../demo/studio/studio.js');
   const html = await read('../demo/studio/index.html');
   const css = await read('../demo/studio/studio.css');
-  assert.match(ui, /const currentByProject = new Map\(\)/);
+  assert.match(ui, /const currentByProject\s*=\s*new Map\(\)/);
   assert.match(ui, /async function clearGameLibrary\(\)/);
   assert.match(ui, /window\.confirm\(/);
-  assert.match(ui, /method:\\s*"DELETE"/);
+  assert.match(ui, /method:\s*"DELETE"/);
   assert.match(ui, /projectKeyFor\(item\.id\)/);
   assert.match(html, /id="gameLibraryClear"/);
   assert.match(css, /\.game-library-clear/);
