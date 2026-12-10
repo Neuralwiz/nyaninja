@@ -638,8 +638,8 @@ export class NyaNinjaExecutionAgent extends Agent {
   }
 
   /**
-   * Keep a built game: register it in the saved-games list (newest first, max 60) so its artifact is
-   * never pruned, with an optional JPEG thumbnail from the playtest. Re-saving the same digest updates it.
+   * Keep the latest built version of this project's game in the library.
+   * Older artifacts remain governed by the bounded build-artifact retention index.
    */
   async saveBuildArtifactGame({ artifactDigest, title, kind, verdict, proven, total, rtp, workspaceRevision, thumbnail } = {}) {
     const manifest = await this.getBuildArtifactManifest({ artifactDigest });
@@ -674,10 +674,7 @@ export class NyaNinjaExecutionAgent extends Agent {
     // current-game pointer here; build history remains in the bounded artifact index.
     const next = [entry];
     await this.ctx.storage.put(SAVED_GAMES_KEY, next);
-    if (previousCurrent?.artifactDigest && previousCurrent.artifactDigest !== artifactDigest) {
-      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + previousCurrent.artifactDigest);
-    }
-    const dropped = list.slice(1);
+    const dropped = list;
     // A game pushed out of the list loses its pin; its artifact is removed unless the build index still holds it.
     const index = (await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY)) ?? [];
     for (const old of dropped) {
