@@ -1893,6 +1893,7 @@ async function loadGameLibrary(){
 }
 async function clearGameLibrary(){
  if(gameLibraryClearing)return;
+ if(gameLibraryLoading){toast("Vänta tills spelbiblioteket har laddats innan du rensar.");return;}
  if(activeChatController&&!activeChatController.signal.aborted){toast("Vänta tills den aktiva körningen är klar innan du rensar.");return;}
  const projects=knownProjects().map(item=>({id:item.id,key:projectKeyFor(item.id)}))
   .filter(item=>item.key&&/^[a-f0-9]{64}$/.test(item.key));
