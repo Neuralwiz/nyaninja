@@ -54,12 +54,28 @@ function updateStreaming(text) {
 function endStreaming(finalText, sources) {
   if (!currentStreaming) return;
   const body = currentStreaming.querySelector(".message-body");
-  if (body && finalText) renderChatMarkdown(body, finalText);
+  if (body && finalText) renderChatMarkdown(body, finalText, sources);
   finishTurn(currentStreaming, {state: "done"});
   if (sources) attachSources(currentStreaming, sources);
   addRegenerate(currentStreaming, () => sendMessage(lastUserText));
   currentStreaming = null;
   setStatus("Redo");
+  showStop(false);
+}
+
+let stopBtn = null;
+function showStop(show) {
+  if (!form) return;
+  if (show && !stopBtn) {
+    stopBtn = document.createElement("button");
+    stopBtn.type = "button";
+    stopBtn.className = "suggestion stop-btn";
+    stopBtn.textContent = "Stoppa";
+    stopBtn.style.marginLeft = "8px";
+    stopBtn.onclick = () => abortCtrl?.abort();
+    form.appendChild(stopBtn);
+  }
+  if (stopBtn) stopBtn.style.display = show ? "" : "none";
 }
 
 async function sendMessage(text) {
@@ -69,6 +85,7 @@ async function sendMessage(text) {
   abortCtrl?.abort();
   abortCtrl = new AbortController();
   setStatus("Tänker…", "working");
+  showStop(true);
   addChatMessage("assistant", "", {streaming: true});
   await streamChat({
     message: text,
@@ -85,6 +102,7 @@ async function sendMessage(text) {
     onError: (err) => {
       endStreaming(`Något gick fel: ${err.message}`);
       setStatus("Fel", "error");
+      showStop(false);
     }
   });
 }
