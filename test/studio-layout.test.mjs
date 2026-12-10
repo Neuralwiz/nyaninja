@@ -74,11 +74,11 @@ test("Studio SSE framing preserves multi-line data and ignores comments", () => 
   assert.ok(start >= 0 && end > start, "the browser stream parser is present");
   const sandbox = {};
   new Script(appScript.slice(start, end) + "\nglobalThis.parseSseFrame = parseSseFrame;").runInNewContext(sandbox);
-  const parsed = sandbox.parseSseFrame(": keepalive\\r\\n\\r\\nevent: delta\\r\\ndata: {\"text\":\"chunked\",\\r\\ndata: \"seq\":7}\\r\\n\\r\\n");
+  const parsed = sandbox.parseSseFrame(": keepalive\r\n\r\nevent: delta\r\ndata: {\"text\":\"chunked\",\r\ndata: \"seq\":7}\r\n\r\n");
   assert.equal(parsed.event, "delta");
   assert.deepEqual(JSON.parse(parsed.data), { text: "chunked", seq: 7 });
-  assert.deepEqual(sandbox.parseSseFrame("data: first\\ndata: second").data, "first\\nsecond");
-  assert.deepEqual(sandbox.parseSseFrame(": heartbeat\\r\\rdata: value").data, "value");
+  assert.deepEqual(sandbox.parseSseFrame("data: first\ndata: second").data, "first\nsecond");
+  assert.deepEqual(sandbox.parseSseFrame(": heartbeat\r\rdata: value").data, "value");
   assert.match(appScript, /if\(payload\.seq<=lastSequence\)return/);
   assert.match(appScript, /if\(payload\.seq!==lastSequence\+1\)throw new Error\("XAI_STREAM_SEQUENCE_GAP"\)/);
 });
