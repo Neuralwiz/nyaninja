@@ -181,10 +181,10 @@ svg { display: block; }
   gap: 10px;
   padding: var(--safe-top) max(var(--studio-gutter), env(safe-area-inset-right, 0px)) 0 max(calc(var(--studio-gutter) - 8px), env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
-  background: rgba(8, 9, 12, .62);
+  background: rgba(7, 8, 11, .78);
   backdrop-filter: blur(18px) saturate(150%);
   -webkit-backdrop-filter: blur(18px) saturate(150%);
-  border-bottom-color: var(--line-1);
+  border-bottom-color: rgba(220, 229, 244, .085);
 }
 .studio-brand { flex: 0 1 auto; display: flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden; color: var(--text-1); }
 .studio-brand-mark { width: 22px; height: 22px; flex: 0 0 22px; filter: drop-shadow(0 0 10px var(--accent-glow)); }
@@ -343,7 +343,7 @@ svg { display: block; }
   place-items: center;
   overflow: hidden;
   border-left: 1px solid var(--line-1);
-  background: radial-gradient(100% 70% at 50% 0%, rgba(217, 139, 82, .07), transparent 68%), var(--ink-1);
+  background: radial-gradient(80% 45% at 50% 0%, rgba(217, 139, 82, .055), transparent 78%), linear-gradient(180deg, rgba(18, 21, 28, .96), rgba(10, 12, 16, .98));
   border-left-color: var(--line-2);
   box-shadow: -30px 0 60px -40px rgba(0, 0, 0, .9);
 }
@@ -355,12 +355,12 @@ svg { display: block; }
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 44px;
-  padding: 0 8px 0 16px;
+  height: 48px;
+  padding: 0 12px 0 18px;
   color: var(--text-4);
   font-size: var(--fs-xs);
   font-weight: 600;
-  letter-spacing: .06em;
+  letter-spacing: .045em;
   text-transform: uppercase;
 }
 .studio-panel-close { width: 32px; height: 32px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-3); font-size: 20px; line-height: 1; }
@@ -480,18 +480,19 @@ svg { display: block; }
   max-height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding: 56px 24px 28px;
+  gap: clamp(16px, 2.2vh, 24px);
+  padding: 62px clamp(18px, 2.2vw, 30px) max(24px, env(safe-area-inset-bottom));
+  scrollbar-gutter: stable;
   overflow-y: auto;
   overscroll-behavior: contain;
   animation: rise .4s var(--ease) both;
 }
-.bb-head { display: flex; flex-direction: column; gap: 4px; }
-.bb-kicker { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-sm); font-weight: 550; }
+.bb-head { display: flex; flex-direction: column; gap: 7px; }
+.bb-kicker { display: inline-flex; align-items: center; gap: 8px; color: var(--text-3); font-size: var(--fs-sm); font-weight: 550; letter-spacing: .035em; }
 .bb-kicker::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); animation: pulse 1.4s var(--ease) infinite; }
 .build-board.finished .bb-kicker::before { background: var(--text-4); box-shadow: none; animation: none; }
-.bb-title { color: var(--text-1); font-size: clamp(24px, 2.4vw, 32px); font-weight: 620; line-height: 1.15; letter-spacing: -.03em; }
-.bb-now { min-height: 1.4em; color: var(--text-3); font-size: var(--fs-sm); }
+.bb-title { max-width: 20ch; color: var(--text-1); font-size: clamp(24px, 2.4vw, 32px); font-weight: 620; line-height: 1.15; letter-spacing: -.03em; text-wrap: balance; }
+.bb-now { max-width: 54ch; min-height: 1.4em; color: var(--text-3); font-size: var(--fs-sm); line-height: 1.55; }
 /* The production steps are a real sequence, so they read as one connected track. */
 .bb-stages { display: flex; flex-wrap: wrap; gap: 0; margin: 0; padding: 0; list-style: none; counter-reset: stage; }
 .bb-stage {
@@ -676,8 +677,9 @@ svg { display: block; }
   max-width: 100%;
   color: var(--text-1);
   font-size: 15px;
-  line-height: 1.7;
+  line-height: 1.72;
   overflow-wrap: anywhere;
+  text-wrap: pretty;
   animation: rise .24s var(--ease) both;
 }
 .chat-message .speaker {
@@ -1556,7 +1558,7 @@ a.rail-action { text-decoration: none; }
 .memory-forget[data-confirm="true"] { background: var(--bad-soft); color: var(--bad); }
 
 /* 10. Preview, toast, utilities -------------------------------------------- */
-.project-preview { position: absolute; z-index: 3; inset: 0; display: none; background: var(--ink-0); }
+.project-preview { position: absolute; z-index: 3; inset: 0; display: none; background: radial-gradient(80% 60% at 50% 0%, rgba(217, 139, 82, .045), transparent 72%), #07080b; }
 .project-preview iframe { display: block; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--ink-0); pointer-events: auto; touch-action: auto; }
 .studio.preview-expanded .scene { z-index: 35; inset: var(--studio-header-height) 0 0; width: auto; border-left: 0; box-shadow: 0 24px 80px rgba(0,0,0,.42); }
 .studio.preview-expanded .project-preview { background: #05070b; }
@@ -1597,8 +1599,8 @@ a.rail-action { text-decoration: none; }
   overflow: hidden;
   padding: 0 12px;
   border-radius: var(--radius-pill);
-  background: rgba(13, 17, 24, .9);
-  box-shadow: 0 0 0 1px var(--line-2);
+  background: rgba(8, 10, 14, .82);
+  box-shadow: 0 0 0 1px rgba(220, 229, 244, .1);
   color: var(--text-2);
   font-size: var(--fs-xs);
   font-weight: 600;
@@ -2124,10 +2126,10 @@ a.rail-action { text-decoration: none; }
 .studio .chat-message.user {
   max-width: min(76%, 620px);
   padding: 11px 15px;
-  border: 1px solid rgba(232,226,214,.075);
+  border: 1px solid rgba(220, 229, 244, .085);
   border-radius: 17px 17px 5px 17px;
-  background: #191b1d;
-  box-shadow: none;
+  background: linear-gradient(145deg, rgba(34, 39, 50, .78), rgba(21, 24, 31, .88));
+  box-shadow: 0 8px 26px -22px rgba(0, 0, 0, .9);
 }
 .studio .chat-message.assistant { max-width: min(100%, 84ch); padding-left: 36px; }
 .chat-message.assistant::before {
@@ -2155,16 +2157,16 @@ a.rail-action { text-decoration: none; }
   min-height: 62px;
   margin: auto auto max(8px, var(--studio-safe-bottom));
   padding: 10px 10px 10px 18px;
-  border: 1px solid rgba(232,226,214,.11);
+  border: 1px solid rgba(220, 229, 244, .12);
   border-radius: 19px;
-  background: #151718;
-  box-shadow: 0 12px 38px -28px rgba(0,0,0,.8);
+  background: rgba(17, 20, 27, .94);
+  box-shadow: 0 22px 64px -34px rgba(0, 0, 0, .98);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
 .prompt-row:focus-within {
   border-color: var(--accent-line);
-  box-shadow: 0 0 0 3px rgba(217,139,82,.055), 0 12px 38px -28px rgba(0,0,0,.8);
+  box-shadow: 0 0 0 3px rgba(217, 139, 82, .075), 0 20px 58px -34px rgba(0, 0, 0, .98);
 }
 #commandInput { font-size: 15px; line-height: 1.5; }
 .studio .send {
