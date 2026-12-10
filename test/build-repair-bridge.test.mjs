@@ -234,6 +234,7 @@ test('artifact-bound exploration hints inform an existing repair without becomin
   const context = createBuildRepairContext({
     buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', workspaceRevision: 11, artifactDigest, stages: [] },
     workspaceFiles,
+    sandboxBoundary: { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } },
     browserObservations: { status: 'failed', artifactDigest, consoleErrors: ['TypeError'], pageErrors: [], resourceErrors: [], failedImages: [] },
     explorationEvidence
   });
