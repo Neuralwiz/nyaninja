@@ -25,10 +25,7 @@ function setPreviewExpanded(expanded){
  const button=$("#expandProjectPreview"),preview=$("#projectPreview");
  $("#studio").classList.toggle("preview-expanded",expanded);
  const header=$("#studioHeader");
- if(header){
-  if(expanded){header.style.setProperty("opacity","0","important");header.style.setProperty("pointer-events","none","important");}
-  else{header.style.removeProperty("opacity");header.style.removeProperty("pointer-events");}
- }
+ if(header)header.hidden=expanded;
  if(expanded&&!previewHomeMarker&&preview.parentNode){
   previewHomeMarker=document.createComment("inline-preview-home");
   preview.parentNode.insertBefore(previewHomeMarker,preview);
