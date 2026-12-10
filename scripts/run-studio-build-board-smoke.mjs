@@ -28,6 +28,7 @@ const frameB64 = thumb.toString('base64');
 
 let scenario = 'slot';
 let release = null;
+const chatPosts = [];
 function slotRun(res, projectId) {
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
   let seq = 0;
@@ -72,8 +73,9 @@ const server = createServer(async (req, res) => {
   const path = url.pathname;
   if (path === '/api/chat') {
     let body = ''; for await (const chunk of req) body += chunk;
+    const payload = JSON.parse(body || '{}'); chatPosts.push(payload);
     if (scenario === 'pack') {
-      const pid = JSON.parse(body || '{}').projectId;
+      const pid = payload.projectId;
       const base = '/v1/projects/' + pid + '/asset-packs/tide-pack-0123456789/';
       const items = ['koi', 'lantern', 'pearl', 'orb'].map((id, i) => ({ assetId: id, role: i < 2 ? 'slot-symbol-high' : i === 2 ? 'slot-symbol-low' : 'slot-symbol-scatter', url: base + 'symbols/' + id + '.png', width: 512, height: 512, transparent: true }));
       res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -90,7 +92,7 @@ const server = createServer(async (req, res) => {
       let seq = 0; const w = (e, d) => res.write('event: ' + e + '\ndata: ' + JSON.stringify({ ...d, seq: ++seq }) + '\n\n');
       w('status', { phase: 'tool', toolName: 'search_web', label: 'Söker på webben' }); w('delta', { text: 'Svar.' }); w('done', { status: 'completed', answer: 'Svar.', missionId: 'm-r' }); return res.end();
     }
-    return slotRun(res, JSON.parse(body || '{}').projectId);
+    return slotRun(res, payload.projectId);
   }
   if (path.startsWith('/v1/')) {
     const pid = path.split('/')[3];
@@ -139,6 +141,7 @@ try {
     check(label + ': a slot card carries its RTP', /96 %/.test(await page.locator('#recentGames .game-badge.slot').first().textContent().catch(() => '')));
     await page.screenshot({ path: OUTPUT + '/' + label + '-home.png' });
     const send = async text => { await page.fill('#commandInput', text); await page.press('#commandInput', 'Enter'); };
+    const chatPostOffset = chatPosts.length;
     await send('Vad är huvudstaden i Peru?');
     await page.waitForTimeout(700);
     check(label + ': a research answer does not open the build board', !(await page.locator('#gameRoom.building').count()));
@@ -170,9 +173,10 @@ try {
     check(label + ': every stage that ran is done, and the game is named', ['Stil', 'Grafik', 'Matematik', 'Bygge', 'Speltest', 'Sparat'].every(s => done.stages[s] === 'done') && done.title === 'Lantern Tide', JSON.stringify(done.stages));
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
     await page.click('.bb-rerun');
-    for (let attempt = 0; attempt < 80 && state.chatPosts.length < 3; attempt++) await new Promise(resolve => setTimeout(resolve, 100));
-    const rerunRequest = state.chatPosts[2] || {};
-    check(label + ': rerun button starts a second chat request for the same project', state.chatPosts.length === 3 && rerunRequest.projectId === projectId && /speltest/i.test(rerunRequest.message || ''), JSON.stringify({ count: state.chatPosts.length, project: rerunRequest.projectId === projectId, message: String(rerunRequest.message || '').slice(0, 100) }));
+    for (let attempt = 0; attempt < 80 && chatPosts.length < chatPostOffset + 3; attempt++) await new Promise(resolve => setTimeout(resolve, 100));
+    const gameRequest = chatPosts[chatPostOffset + 1] || {};
+    const rerunRequest = chatPosts[chatPostOffset + 2] || {};
+    check(label + ': rerun button starts a second chat request for the same project', chatPosts.length === chatPostOffset + 3 && rerunRequest.projectId === gameRequest.projectId && /speltest/i.test(rerunRequest.message || ''), JSON.stringify({ count: chatPosts.length - chatPostOffset, project: rerunRequest.projectId === gameRequest.projectId, message: String(rerunRequest.message || '').slice(0, 100) }));
     const secondPlaytest = release?.(); release = null;
     if (secondPlaytest) await secondPlaytest;
     await page.waitForFunction(() => {
