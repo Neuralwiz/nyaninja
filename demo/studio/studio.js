@@ -1033,12 +1033,16 @@ function renderComposer(){
 window.addEventListener("nyaninja:stop",()=>stopActiveRun());
 function setComposerBusy(on){const form=$("#commandForm");form.classList.toggle("busy",on);if(!on)delete form.dataset.stopping;renderComposer();}
 window.addEventListener("pagehide",()=>{
- if(!activeChatController||!liveCursor||liveCursor.missionId!==activeMissionId)return;
+ const missionId=activeMissionId;
+ if(!missionId)return;
+ const activeHere=Boolean(activeChatController&&liveCursor&&liveCursor.missionId===missionId);
+ const detectedHere=liveRunDetectedMissionId===missionId;
+ if(!activeHere&&!detectedHere)return;
  let keepRunning=false;
- try{keepRunning=localStorage.getItem("nyaninja.background.v1:"+activeMissionId)==="true";}catch{}
+ try{keepRunning=localStorage.getItem("nyaninja.background.v1:"+missionId)==="true";}catch{}
  if(keepRunning)return;
  // Default is no hidden background work. keepalive lets the owner stop reach the Durable Object during navigation.
- fetch(liveRunPath(activeMissionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
+ fetch(liveRunPath(missionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
 });
 function stopActiveRun(){
  if(!activeChatController)return;
@@ -1183,6 +1187,7 @@ function chatHttpFailureCopy(code){
  */
 let liveCursor=null;
 let liveStream=null;
+let liveRunDetectedMissionId=null;
 /** What a model call or an image cost, handed to the credits widget (credits.js), which keeps the per-mission total. */
 function reportCost(event,payload,missionId,epoch){
  let costUsd=null,kind=null,estimated=false;
@@ -1659,6 +1664,7 @@ async function attachIfLive(pendingRun,assistant){
   if(!response.ok)return;
  }catch{return;}
  if($("#commandForm").classList.contains("busy"))return;
+ liveRunDetectedMissionId=activeMissionId;
  showLiveRun(pendingRun,assistant);
 }
 function showLiveRun(pendingRun,assistant){
