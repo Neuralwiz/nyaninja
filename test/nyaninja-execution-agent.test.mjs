@@ -251,10 +251,10 @@ test('terminal export failure cannot throw on an out-of-scope collector variable
 
 test('chat agent has a larger bounded action horizon and outcome-driven tool recovery guidance', async () => {
   const api = await read('../src/runner/worker-api.mjs');
-  assert.match(api, /maxSteps:\s*quickArcade \? 36 : 100,[\s\S]*maxToolCalls:\s*quickArcade \? 56 : 300,[\s\S]*maxCallsPerStep:\s*6/);
-  assert.match(api, /maxRunMs:\s*quickArcade \? 300_000 : 1_200_000/);
-  assert.match(api, /toolTimeoutMs:\s*quickArcade \? 180_000 : 360_000/);
-  assert.match(api, /modelTimeoutMs:\s*quickArcade \? 240_000 : 300_000/);
+  assert.match(api, /maxSteps:\s*quickGame \? 36 : 100,[\s\S]*maxToolCalls:\s*quickGame \? 56 : 300,[\s\S]*maxCallsPerStep:\s*6/);
+  assert.match(api, /maxRunMs:\s*quickGame \? 300_000 : 1_200_000/);
+  assert.match(api, /toolTimeoutMs:\s*quickGame \? 180_000 : 360_000/);
+  assert.match(api, /modelTimeoutMs:\s*quickGame \? 240_000 : 300_000/);
   assert.match(api, /observe → decide → act → inspect → adapt/);
   assert.match(api, /Do not blindly repeat the same failed action/);
   assert.match(api, /Stop for owner approval at external, irreversible, financial, account-security or production-publication boundaries/);
