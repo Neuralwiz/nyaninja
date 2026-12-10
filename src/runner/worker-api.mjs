@@ -38,7 +38,7 @@ import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
-import { gameProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
+import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
 import { createSlotAssetPlanTool } from '../adapters/slots/slot-asset-plan.mjs';
@@ -3884,7 +3884,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           inspectProjectIntelligence({ files, readFile }),
           inspectSlotProject({ files, readFile })
         ]);
-        return { ...game, projectIntelligence, slotDomain };
+        const slotConfirmed = slotDomain?.detection?.status === 'slot_domain_detected';
+        return {
+          ...game, projectIntelligence, slotDomain,
+          ...(slotConfirmed ? { specializedProductionGuidance: slotProductionGuidance() } : {})
+        };
       }
     });
     registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
