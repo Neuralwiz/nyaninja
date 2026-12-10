@@ -9,9 +9,9 @@
 .message-body.is-draft::after,
 .message-body.streaming::after {
   content: "▮";
-  animation: blink 1s steps(1) infinite;
+  animation: blink 1.1s steps(1) infinite;
   color: var(--accent);
-  margin-left: 2px;
+  margin-left: 1px;
 }
 @keyframes blink { 50% { opacity: 0; } }
 
@@ -54,3 +54,21 @@
 
 .chat-only .scene { display: none !important; }
 .chat-only .studio-panel-head { display: none !important; }
+
+.activity-group {
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--ink-3);
+  border: 1px solid var(--line-1);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.activity-line {
+  padding: 2px 0;
+  opacity: 0.85;
+}
+.activity-line:before {
+  content: "· ";
+  color: var(--accent);
+}
