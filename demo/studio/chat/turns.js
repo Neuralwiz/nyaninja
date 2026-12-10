@@ -1,36 +1,68 @@
-// State-of-the-art turns: reasoning chains with error handling
-export function createTurn(item, {live = true} = {}) {
+import { safeHttpUrl } from "./safe-html.js";
+
+export function createTurn(item, { live = true } = {}) {
   if (!item) return;
   item.classList.add("turn", "message");
   if (live) {
     item.classList.add("live");
-    const body = item.querySelector(".message-body") || item;
-    body.classList.add("streaming");
+    (item.querySelector(".message-body") || item).classList.add("streaming");
   }
 }
 
-export function finishTurn(item, {state = "done"} = {}) {
+export function finishTurn(item, { state = "done" } = {}) {
   if (!item) return;
-  const body = item.querySelector(".message-body");
-  if (body) body.classList.remove("streaming", "is-draft");
+  item.querySelector(".message-body")?.classList.remove("streaming", "is-draft");
   item.classList.remove("live");
   item.dataset.state = state;
 }
 
 export function attachSources(item, sources) {
-  if (!item || !sources?.length) return;
+  if (!item || !Array.isArray(sources) || !sources.length || item.querySelector(".sources-read")) return;
   const details = document.createElement("details");
   details.className = "sources-read";
   details.open = sources.length <= 3;
-  details.innerHTML = `<summary>Lästa källor (${sources.length})</summary><ol></ol>`;
-  const ol = details.querySelector("ol");
-  sources.forEach(s => {
+  const summary = document.createElement("summary");
+  summary.textContent = `Lästa källor (${sources.length})`;
+  const list = document.createElement("ol");
+  for (const source of sources) {
+    const url = safeHttpUrl(source?.url);
+    if (!url) continue;
     const li = document.createElement("li");
-    const title = s.title || s.url || "Källa";
-    li.innerHTML = `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(title)}</a><span>${esc(s.site || "")}</span>`;
-    ol.appendChild(li);
-  });
-  item.appendChild(details);
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = String(source.title || source.url || "Källa");
+    const site = document.createElement("span");
+    site.textContent = String(source.site || "");
+    li.append(link, site);
+    list.append(li);
+  }
+  if (!list.childElementCount) return;
+  details.append(summary, list);
+  item.append(details);
+}
+
+export function attachActivity(item, activity) {
+  if (!item || !activity) return;
+  let group = item.querySelector(".activity-group");
+  if (!group) {
+    group = document.createElement("div");
+    group.className = "activity-group";
+    group.setAttribute("aria-label", "Agentens aktivitet");
+    item.insertBefore(group, item.querySelector(".message-body"));
+  }
+  const key = String(activity.id ?? activity.seq ?? [
+    activity.type || activity.event || "activity",
+    activity.label || activity.message || activity.detail || activity.name || ""
+  ].join(":"));
+  if ([...group.children].some(node => node.dataset.activityKey === key)) return;
+  const line = document.createElement("div");
+  line.className = "activity-line";
+  line.dataset.activityKey = key;
+  line.textContent = String(activity.label || activity.message || activity.detail || activity.name || activity.type || "Arbetar");
+  group.append(line);
+  while (group.children.length > 8) group.firstElementChild.remove();
 }
 
 export function attachReasoning(item, textOrChain) {
@@ -39,41 +71,24 @@ export function attachReasoning(item, textOrChain) {
   if (!details) {
     details = document.createElement("details");
     details.className = "reasoning";
-    details.open = true;
-    details.innerHTML = `<summary>Tänker</summary><div class="reasoning-chain"></div>`;
+    const summary = document.createElement("summary");
+    summary.textContent = "Arbetssteg";
+    const chain = document.createElement("div");
+    chain.className = "reasoning-chain";
+    details.append(summary, chain);
     item.insertBefore(details, item.querySelector(".message-body"));
   }
   const chain = details.querySelector(".reasoning-chain");
-  if (!chain) return;
-
-  try {
-    if (Array.isArray(textOrChain)) {
-      chain.innerHTML = "";
-      textOrChain.forEach((step, i) => addReasoningStep(chain, step, i + 1));
-    } else {
-      const existing = chain.querySelectorAll(".reasoning-step").length;
-      addReasoningStep(chain, textOrChain, existing + 1);
-    }
-  } catch (err) {
-    console.error("Reasoning chain error:", err);
-    addReasoningStep(chain, { text: "Kunde inte visa steget", error: true }, chain.querySelectorAll(".reasoning-step").length + 1);
+  if (Array.isArray(textOrChain)) chain.replaceChildren();
+  const steps = Array.isArray(textOrChain) ? textOrChain : [textOrChain];
+  for (const step of steps) {
+    const div = document.createElement("div");
+    div.className = "reasoning-step";
+    const label = typeof step === "string" ? step : (step?.text || step?.label || "Arbetssteg");
+    div.textContent = String(label);
+    if (step?.error || step?.status === "error") div.classList.add("error");
+    chain.append(div);
   }
-}
-
-function addReasoningStep(chain, step, num) {
-  const div = document.createElement("div");
-  div.className = "reasoning-step";
-  const isError = step?.error || step?.status === "error" || String(step?.text || step).toLowerCase().includes("fel");
-  if (isError) div.classList.add("error");
-  const text = typeof step === "string" ? step : (step.text || step.label || "Steg");
-  div.innerHTML = `<span class="step-num">${num}</span><span class="step-text">${esc(text)}</span>`;
-  if (isError) {
-    const badge = document.createElement("span");
-    badge.className = "step-error";
-    badge.textContent = "fel";
-    div.appendChild(badge);
-  }
-  chain.appendChild(div);
 }
 
 export function attachToolCard(item, tool) {
@@ -84,41 +99,48 @@ export function attachToolCard(item, tool) {
     group.className = "tool-cards";
     item.insertBefore(group, item.querySelector(".message-body"));
   }
-  const card = document.createElement("div");
-  card.className = "tool-card";
-  card.dataset.status = tool.status || "running";
-  card.innerHTML = `<div class="tool-name">${esc(tool.name || tool.tool || "Verktyg")}</div><div class="tool-detail">${esc(tool.detail || tool.label || "")}</div>`;
-  group.appendChild(card);
+  const key = String(tool.id || tool.callId || tool.name || tool.tool || "tool");
+  let card = [...group.children].find(node => node.dataset.toolKey === key);
+  if (!card) {
+    card = document.createElement("div");
+    card.className = "tool-card";
+    card.dataset.toolKey = key;
+    const name = document.createElement("div");
+    name.className = "tool-name";
+    const detail = document.createElement("div");
+    detail.className = "tool-detail";
+    card.append(name, detail);
+    group.append(card);
+  }
+  card.dataset.status = String(tool.status || "running");
+  card.querySelector(".tool-name").textContent = String(tool.name || tool.tool || "Verktyg");
+  card.querySelector(".tool-detail").textContent = String(tool.detail || tool.label || "");
 }
 
 export function attachPlan(item, plan) {
-  if (!item || !plan?.length) return;
-  let ol = item.querySelector(".turn-plan");
-  if (!ol) {
-    ol = document.createElement("ol");
-    ol.className = "turn-plan";
-    item.insertBefore(ol, item.querySelector(".message-body"));
+  if (!item || !Array.isArray(plan) || !plan.length) return;
+  let list = item.querySelector(".turn-plan");
+  if (!list) {
+    list = document.createElement("ol");
+    list.className = "turn-plan";
+    item.insertBefore(list, item.querySelector(".message-body"));
   }
-  ol.innerHTML = "";
-  plan.forEach(step => {
+  list.replaceChildren();
+  for (const step of plan) {
     const li = document.createElement("li");
-    li.textContent = step.text || step;
-    li.dataset.status = step.status || "pending";
-    ol.appendChild(li);
-  });
+    li.textContent = String(step?.text || step?.label || step || "Steg");
+    li.dataset.status = String(step?.status || "pending");
+    list.append(li);
+  }
 }
 
 export function addRegenerate(item, onRegenerate) {
   if (!item || item.querySelector(".regenerate")) return;
-  const btn = document.createElement("button");
-  btn.type = "button";
-  btn.className = "suggestion regenerate";
-  btn.textContent = "Gör om";
-  btn.style.marginTop = "8px";
-  btn.onclick = onRegenerate;
-  item.appendChild(btn);
-}
-
-function esc(s) {
-  return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&", "<": "<", ">": ">", '"': """, "'": "&#39;" }[c]));
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "suggestion regenerate";
+  button.textContent = "Gör om";
+  button.style.marginTop = "8px";
+  button.addEventListener("click", onRegenerate);
+  item.append(button);
 }
