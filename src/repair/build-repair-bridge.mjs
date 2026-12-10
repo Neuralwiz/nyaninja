@@ -264,10 +264,13 @@ export function decideRepairAction(context) {
       context.failureEvidence.artifactDigest !== context.artifactDigest)) {
     return { action: 'none', reason: 'GAMEPLAY_ARTIFACT_IDENTITY_UNVERIFIED' };
   }
-  const hasArtifactBoundExperienceIssue = context.diagnostics.some(d =>
-    ['responsive', 'accessibility'].includes(d.source)
+  const artifactBoundBrowserDiagnostics = context.diagnostics.filter(d =>
+    ['browser', 'responsive', 'accessibility'].includes(d.source)
   );
-  if (hasArtifactBoundExperienceIssue && !/^[a-f0-9]{64}$/.test(context.artifactDigest ?? '')) {
+  if (artifactBoundBrowserDiagnostics.length && (
+    !/^[a-f0-9]{64}$/.test(context.artifactDigest ?? '') ||
+    artifactBoundBrowserDiagnostics.some(d => d.artifactDigest !== context.artifactDigest)
+  )) {
     return { action: 'none', reason: 'BROWSER_ARTIFACT_IDENTITY_UNVERIFIED' };
   }
   const hasBrowserIssue = context.diagnostics.some(d =>
