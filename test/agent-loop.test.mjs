@@ -876,3 +876,18 @@ test('the owner voice note rides along with every call after the first and is ne
  assert.equal(seen[1].at(-1),'OWNER VOICE: svenska','later calls end with the note');
  assert.equal(seen[1].filter(content=>content==='OWNER VOICE: svenska').length,1,'the note is not accumulated in the transcript');
 });
+
+
+test('tool availability can be enabled after project inspection without rebuilding the registry', () => {
+ const registry = new ToolRegistry().register({
+  name: 'slot_specialist', description: 'Specialized slot-only tool.', risk: 'read',
+  availability: false, execute: async () => ({ ok: true })
+ });
+ assert.equal(registry.listForModel().some(tool => tool.name === 'slot_specialist'), false);
+ assert.ok(registry.get('slot_specialist'));
+ registry.setAvailability('slot_specialist', true);
+ assert.equal(registry.listForModel().some(tool => tool.name === 'slot_specialist'), true);
+ registry.setAvailability('slot_specialist', false);
+ assert.equal(registry.listForModel().some(tool => tool.name === 'slot_specialist'), false);
+ assert.throws(() => registry.setAvailability('missing_tool', true), /TOOL_NOT_FOUND/);
+});
