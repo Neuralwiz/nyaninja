@@ -698,33 +698,17 @@ export class NyaNinjaExecutionAgent extends Agent {
       ? stored.filter(game => game && /^[a-f0-9]{64}$/.test(game.artifactDigest ?? ""))
       : [];
     if (list.length <= 1) return list;
-    const [current, ...duplicates] = [...list].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
-    await this.ctx.storage.put(SAVED_GAMES_KEY, [current]);
-    const indexValue = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
-    const retainedDigests = Array.isArray(indexValue) ? indexValue : [];
-    const retainedBlobs = new Set();
-    for (const digest of [...retainedDigests, current.artifactDigest]) {
-      const manifest = await this.ctx.storage.get(BUILD_ARTIFACT_PREFIX + "manifest:" + digest);
-      for (const file of manifest?.files ?? []) retainedBlobs.add(file.sha256);
-    }
-    for (const old of duplicates) {
-      if (old.artifactDigest === current.artifactDigest) continue;
-      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + old.artifactDigest);
-      if (retainedDigests.includes(old.artifactDigest)) continue;
-      const key = BUILD_ARTIFACT_PREFIX + "manifest:" + old.artifactDigest;
-      const manifest = await this.ctx.storage.get(key);
-      await this.ctx.storage.delete(key);
-      for (const file of manifest?.files ?? []) {
-        if (/^[a-f0-9]{64}$/.test(file?.sha256 ?? "") && !retainedBlobs.has(file.sha256)) {
-          await this.ctx.storage.delete(BUILD_ARTIFACT_PREFIX + "blob:" + file.sha256);
-        }
-      }
-    }
-    return [current];
+    // Reads stay side-effect free: expose only the newest logical game card.
+    // The next save or an explicit owner clear performs the durable legacy cleanup.
+    const [current] = [...list].sort((a, b) => (b.savedAt ?? 0) - (a.savedAt ?? 0));
+    return current ? [current] : [];
   }
 
   async clearSavedGames() {
-    const list = await this.listSavedGames();
+    const stored = await this.ctx.storage.get(SAVED_GAMES_KEY);
+    const list = Array.isArray(stored)
+      ? stored.filter(game => game && /^[a-f0-9]{64}$/.test(game.artifactDigest ?? ""))
+      : [];
     await this.ctx.storage.delete(SAVED_GAMES_KEY);
     await this.ctx.storage.put(SAVED_GAMES_CLEARED_KEY, true);
     const indexValue = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
