@@ -296,3 +296,64 @@
   cursor: pointer;
 }
 .copy-btn:hover { border-color: var(--accent-line); color: var(--text-1); }
+/* Inline project preview: the build stays inside the conversation, never in a side stage. */
+.inline-project-preview {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  margin: 22px 0 8px;
+  padding: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-lg);
+  background: linear-gradient(180deg, var(--ink-2), var(--ink-1));
+}
+.inline-preview-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-width: 0;
+}
+.inline-preview-header strong {
+  color: var(--text-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.inline-preview-status {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  text-align: right;
+}
+.inline-preview-frame {
+  display: block;
+  width: 100%;
+  height: clamp(280px, 42vw, 480px);
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: #090a0b;
+}
+.inline-preview-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.inline-preview-actions .button-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
+}
+.inline-project-preview.is-expanded .inline-preview-frame {
+  height: min(72vh, 760px);
+}
+.approval-card { max-width: 100%; }
+.approval-technical pre { max-width: 100%; overflow: auto; }
+@media (max-width: 600px) {
+  .inline-project-preview { padding: 8px; border-radius: 14px; }
+  .inline-preview-frame { height: 280px; }
+  .inline-project-preview.is-expanded .inline-preview-frame { height: 68vh; }
+  .inline-preview-header { align-items: flex-start; flex-direction: column; gap: 3px; }
+  .inline-preview-status { text-align: left; }
+}
