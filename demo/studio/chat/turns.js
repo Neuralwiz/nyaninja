@@ -19,6 +19,7 @@ export function finishTurn(item, {state = "done"} = {}) {
 
 export function attachSources(item, sources) {
   if (!item || !sources?.length) return;
+  if (item.querySelector(".sources-read")) return;
   const details = document.createElement("details");
   details.className = "sources-read";
   details.open = sources.length <= 3;
