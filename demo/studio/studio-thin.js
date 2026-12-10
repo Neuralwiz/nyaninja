@@ -189,6 +189,7 @@ function finishAssistantTurn(item, mission, finalText, sources, metadata = {}, s
     activeMission = null;
     liveReady = false;
     setComposerMode("idle");
+if (activeMissionId) restoreChatSession();
     setStatus(state === "done" ? "Redo" : state === "waiting" ? "Väntar på godkännande" :
       state === "error" ? "Fel" : "Avbruten",
       state === "done" ? "success" : state === "error" ? "error" : "warning");
@@ -219,14 +220,16 @@ async function stopActiveTurn() {
   }
 }
 
-async function sendMessage(rawText) {
+async function sendMessage(rawText, { resume = false } = {}) {
   const text = String(rawText ?? "").trim().slice(0, 6000);
   if (!text || activeController) return;
   lastUserText = text;
-  const history = chatHistory.slice(-8);
-  addChatMessage("user", text);
-  chatHistory.push({ role: "user", content: text });
-  while (chatHistory.length > 8) chatHistory.shift();
+  const history = (resume ? chatHistory.slice(0, -1) : chatHistory).slice(-8);
+  if (!resume) {
+    addChatMessage("user", text);
+    chatHistory.push({ role: "user", content: text });
+    while (chatHistory.length > 8) chatHistory.shift();
+  }
 
   const item = addChatMessage("assistant", "", { streaming: true });
   if (!item) {
@@ -332,6 +335,77 @@ async function sendMessage(rawText) {
     finishAssistantTurn(item, mission, "Anslutningen stängdes. Körningens slutstatus är inte bekräftad.", null, {}, "interrupted");
   } else if (result.status === "error") {
     finishAssistantTurn(item, mission, "Körningen avslutades utan ett bekräftat slutresultat.", null, {}, "error");
+  }
+}
+
+
+async function restoreChatSession() {
+  if (!activeMissionId) return;
+  if (input) input.disabled = true;
+  setStatus("Hämtar chatten…", "working");
+  try {
+    const path = "/v1/projects/" + encodeURIComponent(projectId) +
+      "/missions/" + encodeURIComponent(activeMissionId) + "/chat";
+    const response = await fetch(path, {
+      headers: { Accept: "application/json", "x-nyaninja-project-key": projectKey },
+      credentials: "same-origin",
+      cache: "no-store"
+    });
+    if (response.status === 404) return;
+    if (!response.ok) throw new Error("Chatthistoriken kunde inte hämtas.");
+    const payload = await response.json();
+    if (payload?.ok !== true || !Array.isArray(payload.messages)) throw new Error("Chatthistoriken hade ett ogiltigt format.");
+
+    const log = ensureLog();
+    log.replaceChildren();
+    chatHistory.length = 0;
+    for (const message of payload.messages) {
+      if (!["user", "assistant"].includes(message?.role) || typeof message.content !== "string") continue;
+      const item = addChatMessage(message.role, message.content);
+      if (message.role === "assistant") {
+        if (Array.isArray(message.sources)) attachSources(item, message.sources);
+      }
+      chatHistory.push({ role: message.role, content: message.content });
+    }
+    while (chatHistory.length > 8) chatHistory.shift();
+    lastUserText = [...chatHistory].reverse().find(message => message.role === "user")?.content || "";
+    const title = lastUserText.replace(/\s+/g, " ").slice(0, 90);
+    if (title) {
+      const titleNode = $("#chatTitle");
+      if (titleNode) titleNode.textContent = title;
+      const projectNode = $("#projectTitle");
+      if (projectNode) projectNode.textContent = title.slice(0, 60);
+    }
+
+    const pending = payload.pendingRun;
+    if (pending?.status === "resume" && lastUserText) {
+      const recovery = addChatMessage("assistant", "");
+      recovery.dataset.state = "interrupted";
+      const body = recovery.querySelector(".message-body");
+      body.textContent = "Det tidigare uppdraget avbröts innan ett slutresultat kunde bekräftas. Sparade arbetsresultat finns kvar. NyaNinja startar ingenting automatiskt.";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "suggestion resume-mission";
+      button.textContent = "Fortsätt samma uppdrag";
+      button.addEventListener("click", () => {
+        button.disabled = true;
+        sendMessage(lastUserText, { resume: true });
+      });
+      recovery.append(button);
+    } else if (pending?.status === "blocked") {
+      const recovery = addChatMessage("assistant", "");
+      recovery.dataset.state = "warning";
+      recovery.querySelector(".message-body").textContent =
+        "Flera eller motstridiga avbrutna körningar hittades. För att undvika dubbelarbete startar NyaNinja ingenting automatiskt. Historiken är bevarad.";
+    }
+    setStatus("Redo", "success");
+  } catch (error) {
+    setStatus("Historiken kunde inte läsas", "warning");
+    const notice = addChatMessage("assistant", "");
+    notice.querySelector(".message-body").textContent =
+      String(error.message || "Chatthistoriken kunde inte hämtas. Projektfilerna är oförändrade.");
+  } finally {
+    if (input) input.disabled = false;
   }
 }
 
