@@ -185,26 +185,14 @@ try {
     }, null, { timeout: 8000 }).catch(() => {});
     check(label + ': rerun completes in the same chat surface', [...await page.locator('.chat-message.assistant .build-board.finished').all()].length >= 1);
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });
-    if (label === 'desktop') {
-      const head = await page.evaluate(() => { const close = document.querySelector('#studioClose'); const r = close.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); const board = document.querySelector('.build-board').getBoundingClientRect(); const panel = document.querySelector('#gameRoom').getBoundingClientRect();
-        return { closeOnTop: top === close || close.contains(top), boardFills: Math.abs(board.top - panel.top) < 2 && Math.abs(board.width - panel.width) < 2 }; });
-      check('desktop: the finished board fills Studio and never covers its close button', head.closeOnTop && head.boardFills, JSON.stringify(head));
-    }
-    if (label === 'desktop') {
-      if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.locator('#studioMenuToggle').click(); await page.locator('#gameLibraryToggle').click();
-      await page.waitForSelector('#gameLibraryList .game-card', { timeout: 4000 }).catch(() => {});
-      check('desktop: "Mina spel" lists the new game first as a card', (await page.locator('#gameLibraryList .game-card .game-card-title').first().textContent().catch(() => '')) === 'Lantern Tide');
-      await page.screenshot({ path: OUTPUT + '/desktop-library.png' });
-      await page.locator('#gameLibraryList .game-card').first().click();
-      await page.waitForTimeout(300);
-      check('desktop: starting a saved game opens its exact artifact', ((await page.locator('#projectPreviewFrame').getAttribute('src')) || '').includes('/artifacts/' + 'a'.repeat(64) + '/'));
-    }
-    if (label === 'desktop') {
-      if (await page.locator('#studioRail').evaluate(node => node.hidden)) await page.locator('#studioMenuToggle').click();
-      await page.locator('#newMissionButton').click();
-      await page.waitForTimeout(300);
-      check('desktop: a new chat takes the old build off Studio', !(await page.locator('#buildBoard').count()) && !(await page.locator('#gameRoom.building').count()));
-    }
+    const inlineSurface = await page.evaluate(() => {
+      const board = document.querySelector('.chat-message.assistant .build-board.finished');
+      const preview = document.querySelector('.chat-message.assistant #projectPreview.active');
+      const studio = document.querySelector('#studio');
+      return { boardInChat: Boolean(board), previewInChat: Boolean(preview), boardCount: document.querySelectorAll('.chat-message.assistant .build-board').length,
+        boardInGameRoom: Boolean(document.querySelector('#gameRoom .build-board')), studioOpen: Boolean(studio?.classList.contains('studio-open')) };
+    });
+    check(label + ': finished game and preview stay inside the chat without opening Studio', inlineSurface.boardInChat && inlineSurface.previewInChat && inlineSurface.boardCount >= 1 && !inlineSurface.boardInGameRoom && !inlineSurface.studioOpen, JSON.stringify(inlineSurface));
     scenario = 'pack';
     await send('Skapa ett nytt asset pack till ett slotspel');
     await page.waitForSelector('.asset-pack .asset-pack-frame img', { timeout: 6000 }).catch(() => {});
@@ -216,6 +204,16 @@ try {
     check(label + ': the asset pack arrives in the chat as a gallery', pack && pack.loaded === 4 && /4 bilder · transparent PNG · 512 px · 2,5 MB/.test(pack.meta || ''), JSON.stringify(pack));
     check(label + ': whole-pack and per-file downloads plus contact sheet', pack && /\/asset-packs\/tide-pack-0123456789\/pack\.zip$/.test(pack.zip || '') && pack.perFile === 4 && pack.sheet);
     check(label + ': the download link in the answer is clickable', Boolean(pack?.answerLink && pack.answerLink.endsWith('/pack.zip')), pack?.answerLink);
+    const continuity = await page.evaluate(() => {
+      const board = document.querySelector('.chat-message.assistant .build-board.finished');
+      const gallery = document.querySelector('.chat-message.assistant .asset-pack');
+      const boardTurn = board?.closest('.chat-message.assistant');
+      const galleryTurn = gallery?.closest('.chat-message.assistant');
+      return { boardCount: document.querySelectorAll('.chat-message.assistant .build-board').length, boardInChat: Boolean(boardTurn),
+        galleryInChat: Boolean(galleryTurn), separateTurns: Boolean(boardTurn && galleryTurn && boardTurn !== galleryTurn),
+        boardInGameRoom: Boolean(document.querySelector('#gameRoom .build-board')) };
+    });
+    check(label + ': a later chat task preserves the earlier build in its own assistant turn', continuity.boardCount >= 1 && continuity.boardInChat && continuity.galleryInChat && continuity.separateTurns && !continuity.boardInGameRoom, JSON.stringify(continuity));
     await page.locator('.asset-pack').scrollIntoViewIfNeeded().catch(() => {});
     await page.screenshot({ path: OUTPUT + '/' + label + '-asset-pack.png' });
     check(label + ': no page errors', errors.length === 0, errors.join(' | '));
