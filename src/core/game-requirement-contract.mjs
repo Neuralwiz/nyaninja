@@ -101,5 +101,5 @@ export function assertGameDesignReady(contract) {
 
 export function isGameWorkIntent(value) {
   if (typeof value !== 'string') return false;
-  return /\\b(?:game|games|gameplay|game world|video game|spel|spela|spelvärld|spelmekanik|spelgenerering|platformer|action[- ]?rpg|racing game|strategy game)\\b/i.test(value);
+  return /\b(?:game|games|gameplay|game world|video game|spel|spela|spelvärld|spelmekanik|spelgenerering|platformer|action[- ]?rpg|racing game|strategy game)\b/i.test(value);
 }
