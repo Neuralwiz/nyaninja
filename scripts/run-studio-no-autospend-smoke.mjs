@@ -122,7 +122,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   check('composer is idle and there is no Stoppa (nothing is running)', view.mode === 'idle' && !view.stopVisible, view.mode);
   await page.screenshot({ path: resolve(OUTPUT, 'paused-run.png') });
   await page.click('.paused-run button');
-  await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Klart efter ditt klick'), null, { timeout: 10000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-message.assistant .message-body')].some(node => node.textContent.includes('Klart efter ditt klick')), null, { timeout: 10000 });
   check('clicking Fortsätt sends exactly one request', state.chatPosts.length === 1, String(state.chatPosts.length));
   const post = state.chatPosts[0] ?? {};
   check('that request carries project, mission and its own message id', post.projectId === projectId && post.missionId === 'm-ashen' && /^[A-Za-z0-9_-]{16,80}$/.test(post.clientMessageId || ''), JSON.stringify({ p: post.projectId?.slice(0, 4), m: post.missionId, c: post.clientMessageId?.slice(0, 6) }));
@@ -176,7 +176,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   check('the error is shown with a labelled button', /körfel/i.test(state1.preview) && /använder krediter/.test(state1.button), JSON.stringify(state1));
   await page.screenshot({ path: resolve(OUTPUT, 'preview-error.png') });
   await page.click('#previewInspect');
-  await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Klart efter ditt klick'), null, { timeout: 10000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('.chat-message.assistant')].some(node => node.textContent.includes('Klart efter ditt klick')), null, { timeout: 10000 });
   check('clicking it sends exactly one request, with a message id', state.chatPosts.length === 1 && Boolean(state.chatPosts[0].clientMessageId), String(state.chatPosts.length));
   check('no page errors (preview)', errors.length === 0, errors.join(' | '));
   await context.close();
