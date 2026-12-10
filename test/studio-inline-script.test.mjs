@@ -44,7 +44,10 @@ test('background execution is opt-in per mission and page exit stops the active 
   assert.match(credits, /Fortsätt efter att jag lämnat sidan/);
   assert.match(credits, /background\.addEventListener\("change"/);
   assert.match(source, /window\.addEventListener\("pagehide"/);
+  assert.match(source, /const activeHere=Boolean\(activeChatController\)/, 'page exit must stop a run even before the SSE cursor is assigned');
   assert.match(source, /localStorage\.getItem\("nyaninja\.background\.v1:"\+missionId\)==="true"/);
+  assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
+  assert.match(source, /Stop by Mission identity even before the SSE response supplies its cursor/);
   assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
 });
 
