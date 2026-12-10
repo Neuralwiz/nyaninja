@@ -17,7 +17,6 @@
 <!-- Studio panel removed from chat-first flow -->
 
 <header class="studio-header" id="studioHeader">
-  <button type="button" class="studio-menu-toggle" id="studioMenuToggle" aria-expanded="false" aria-controls="studioRail" aria-label="Visa chattar och projekt"><span></span><span></span></button>
   <div class="studio-brand">
     <span class="studio-brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.5 20.5 6.2 19.6 14.8Q18.6 19 12 21.5 5.4 19 4.4 14.8L3.5 6.2Z"/><path class="studio-brand-band" d="M5.8 9.6Q8.6 7.6 12 8.8 15.4 7.6 18.2 9.6L17.3 13Q14.7 11.9 12 12.7 9.3 11.9 6.7 13Z"/></svg></span>
     <span class="studio-brand-name">NyaNinja</span>
@@ -31,13 +30,12 @@
   <div class="prompt-shell">
     <div class="prompt-meta"><span class="prompt-title" id="chatTitle">Ny chatt</span></div>
     <div class="chat-log" id="chatLog" role="log" aria-live="polite" aria-label="Konversation med NyaNinja"></div>
-    <form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga NyaNinja…"></textarea><button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka</span></button></form>
+    <form class="prompt-row" id="commandForm" data-mode="idle"><textarea id="commandInput" rows="1" aria-label="Beskriv vad du vill bygga, ändra eller undersöka" autocomplete="off" enterkeyhint="send" placeholder="Fråga NyaNinja…"></textarea><button class="send" type="submit" aria-label="Skicka"><svg class="send-icon send-icon-send" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg><svg class="send-icon send-icon-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg><span class="send-label">Skicka</span></button></form>
   </div>
 </div>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </main>
 <script type="module" src="./studio-thin.js"></script>
-<script src="./credits.js" defer></script>
 </body>
 </html>
