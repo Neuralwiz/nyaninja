@@ -76,7 +76,7 @@ test("Visual assets are delivered as content inside the ordinary chat turn", () 
   const end = appScript.indexOf("\nfunction openLedgerFrame(", start);
   assert.ok(start >= 0 && end > start, "chat asset renderer exists");
   const renderer = appScript.slice(start, end);
-  assert.match(renderer, /card\.className="asset-pack"/);
+  assert.match(renderer, /card\.className="asset-pack"\+\(items\.length===1\?" single":""\)/);
   assert.match(renderer, /if\(!items\.length\)return/, "a visual result is not hidden just because a ZIP download is unavailable");
   assert.match(renderer, /items\.length===1\?" single":""/, "a single created visual receives a larger preview");
   assert.match(renderer, /if\(zip\)\{const main=/, "package download is optional");
