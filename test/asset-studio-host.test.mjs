@@ -20,3 +20,14 @@ test('static path mapping rejects traversal and backslash paths', () => {
   assert.throws(() => assetStudioStaticPath('/../worker.mjs'), /ASSET_STUDIO_PATH_INVALID/);
   assert.throws(() => assetStudioStaticPath('/..\\worker.mjs'), /ASSET_STUDIO_PATH_INVALID/);
 });
+
+test('FORGE application shell and browser module are present and parse cleanly', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const html = await readFile(new URL('../demo/studio/asset-studio/index.html', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../demo/studio/asset-studio/app.js', import.meta.url), 'utf8');
+  const css = await readFile(new URL('../demo/studio/asset-studio/studio.css', import.meta.url), 'utf8');
+  assert.match(html, /<title>FORGE — Asset Studio<\/title>/);
+  assert.match(html, /src="\.\/app\.js"/);
+  assert.match(css, /@font-face/);
+  assert.doesNotThrow(() => new Function(app));
+});
