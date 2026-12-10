@@ -327,25 +327,26 @@ test('one Worker: production config pins the custom domain, has no staging env a
   assert.equal(new Set(ids).size, ids.length);
 });
 
-test('saved games pin their build artifacts against pruning and carry a JPEG thumbnail', async () => {
+test('the current saved game pins its artifact and carries a validated JPEG thumbnail', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
-  assert.match(agent, /SAVED_GAMES_KEY = BUILD_ARTIFACT_PREFIX \+ "saved-games"/);
-  assert.match(agent, /MAX_SAVED_GAMES = 60/);
-  // pruning keeps every saved game's manifest and blobs
-  assert.match(agent, /for \(const digest of \[\.\.\.retainedDigests, \.\.\.savedDigests\]\)/);
-  assert.match(agent, /if \(retainedDigests\.includes\(digest\) \|\| savedDigests\.has\(digest\)\) continue;/);
-  assert.match(agent, /async saveBuildArtifactGame\(/);
-  assert.match(agent, /if \(!manifest\) throw new Error\("SAVED_GAME_ARTIFACT_NOT_FOUND"\)/);
-  assert.match(agent, /bytes\[0\] === 0xff && bytes\[1\] === 0xd8/);
-  assert.match(agent, /async listSavedGames\(\)/);
-  assert.match(agent, /async getSavedGameThumbnail\(/);
+  assert.match(agent, /SAVED_GAMES_KEY = BUILD_ARTIFACT_PREFIX \\+ "saved-games"/);
+  assert.match(agent, /const next = \\[entry\\]/);
+  assert.match(agent, /const dropped = list/);
+  assert.match(agent, /await this\\.ctx\\.storage\\.delete\\(SAVED_GAMES_CLEARED_KEY\\)/);
+  assert.match(agent, /if \\(retainedDigests\\.includes\\(old\\.artifactDigest\\)\\) continue;/);
+  assert.match(agent, /retainedBlobs/);
+  assert.match(agent, /async saveBuildArtifactGame\\(/);
+  assert.match(agent, /if \\(!manifest\\) throw new Error\\("SAVED_GAME_ARTIFACT_NOT_FOUND"\\)/);
+  assert.match(agent, /bytes\\[0\\] === 0xff && bytes\\[1\\] === 0xd8/);
+  assert.match(agent, /async listSavedGames\\(\\)/);
+  assert.match(agent, /async getSavedGameThumbnail\\(/);
   const api = await read('../src/runner/worker-api.mjs');
-  assert.match(api, /parts\[3\] === 'games' && parts\[5\] === 'thumbnail'/);
-  assert.match(api, /parts\[3\] === 'asset' && request\.method === 'GET'/);
-  assert.match(api, /createBuildArtifactPreviewCapability\(\{ projectId, executionNamespaceId, artifactDigest: game\.artifactDigest \}\)/);
-  assert.match(api, /executionAgent\.saveBuildArtifactGame\(\{/);
-  assert.match(api, /emit\(\{ type: 'game\.saved'/);
-});
+  assert.match(api, /parts\\[3\\] === 'games' && parts\\[5\\] === 'thumbnail'/);
+  assert.match(api, /parts\\[3\\] === 'asset' && request\\.method === 'GET'/);
+  assert.match(api, /createBuildArtifactPreviewCapability\\(\\{ projectId, executionNamespaceId, artifactDigest: game\\.artifactDigest \\}\\)/);
+  assert.match(api, /executionAgent\\.saveBuildArtifactGame\\(\\{/);
+  assert.match(api, /emit\\(\\{ type: 'game\\.saved'/);
+});;
 
 
 test('game library keeps one current artifact per project and clears legacy duplicates safely', async () => {
