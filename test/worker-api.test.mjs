@@ -1953,6 +1953,25 @@ test('artifact Browser Run evidence distinguishes inspected, failed and inconclu
   assert.equal(failed.status, 'failed');
   const unknown = summarizeBuildArtifactBrowserRun({ status: 'error', error: 'BROWSER_UNAVAILABLE' }, digest, 125);
   assert.equal(unknown.status, 'inconclusive');
+  const expectedUrl = 'https://studio.example/v1/projects/' + 'a'.repeat(32) +
+    '/artifacts/' + digest + '/signed-capability/dist/index.html';
+  const wrongArtifact = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: { type: 'build_artifact_browser_run', inspection: {
+      url: 'https://studio.example/v1/projects/' + 'a'.repeat(32) +
+        '/preview/index.html',
+      readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: []
+    }, screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' } }
+  }, digest, 126, expectedUrl);
+  assert.equal(wrongArtifact.status, 'inconclusive');
+  assert.equal(wrongArtifact.reason, 'BROWSER_ARTIFACT_URL_MISMATCH');
+  const exactArtifact = summarizeBuildArtifactBrowserRun({
+    status: 'completed',
+    result: { type: 'build_artifact_browser_run', inspection: {
+      url: expectedUrl, readyState: 'complete', pageErrors: [], consoleErrors: [], resourceErrors: [], failedImages: []
+    }, screenshot: { type: 'browser_screenshot', mediaType: 'image/jpeg', data: 'aGVsbG8=' } }
+  }, digest, 127, expectedUrl);
+  assert.equal(exactArtifact.status, 'inspected');
 });
 
 
