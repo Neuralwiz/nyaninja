@@ -24,7 +24,7 @@ async function readRequest(request) {
 
 const server = createServer(async (request, response) => {
   const url = new URL(request.url || "/", "http://127.0.0.1");
-  if (url.pathname === "/api/chat" && request.method === "POST") {
+  if (url.pathname.endsWith("/live/stop") && request.method === "POST") {\n    response.writeHead(200, { "content-type": "application/json" });\n    response.end(JSON.stringify({ ok: true, status: "stopped" }));\n    return;\n  }\n  if (url.pathname === "/api/chat" && request.method === "POST") {
     const payload = await readRequest(request);
     response.writeHead(200, {
       "content-type": "text/event-stream; charset=utf-8",
