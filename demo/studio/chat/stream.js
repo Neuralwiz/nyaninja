@@ -44,12 +44,14 @@ export async function streamChat({ message, onDelta, onActivity, onDone, onError
             full += evt.delta || evt.text || "";
             onDelta?.(full, evt);
           }
-          // Forward all structured activity including game-loop events
+          // Forward structured activity, including anything that may carry a playable URL
           if (evt.activity || evt.tool || evt.plan || evt.reasoning ||
               evt.asset || evt.file || evt.diff ||
               evt.artifact || evt.artifactUrl || evt.artifactDigest ||
+              evt.previewUrl || evt.signedUrl || evt.capabilityUrl ||
               evt.verification || evt.type?.includes("build") ||
-              evt.type?.includes("probe") || evt.type?.includes("requirement")) {
+              evt.type?.includes("probe") || evt.type?.includes("requirement") ||
+              evt.type?.includes("artifact") || evt.type?.includes("preview")) {
             onActivity?.(evt);
           }
           if (evt.sourcesRead) sources = evt.sourcesRead;
