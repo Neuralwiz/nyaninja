@@ -75,7 +75,7 @@ test("an abruptly closed stream is not reported as a successful answer", async (
     });
     assert.equal(result.status, "error");
     assert.equal(completed.length, 0);
-    assert.match(errors[0], /innan agenten skickade ett färdigt svar/);
+    assert.match(errors[0], /innan en återanslutningsbar körning bekräftades/);
   } finally {
     globalThis.fetch = originalFetch;
   }
