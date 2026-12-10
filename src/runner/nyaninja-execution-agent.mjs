@@ -709,8 +709,8 @@ export class NyaNinjaExecutionAgent extends Agent {
     const list = Array.isArray(stored)
       ? stored.filter(game => game && /^[a-f0-9]{64}$/.test(game.artifactDigest ?? ""))
       : [];
-    await this.ctx.storage.delete(SAVED_GAMES_KEY);
     await this.ctx.storage.put(SAVED_GAMES_CLEARED_KEY, true);
+    await this.ctx.storage.delete(SAVED_GAMES_KEY);
     const indexValue = await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY);
     const retainedDigests = Array.isArray(indexValue)
       ? indexValue.filter(value => /^[a-f0-9]{64}$/.test(value))
