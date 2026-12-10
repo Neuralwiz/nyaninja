@@ -6015,9 +6015,13 @@ export async function handleRepairControlRequest(request, env) {
       if (access.response) return access.response;
       // Saved games (pinned build artifacts) with fresh, short-lived launch links and thumbnails.
       let saved = [];
+      let libraryCleared = false;
       const agent = executionAgentForProject(env, projectId, access.projectKey);
       if (agent && typeof agent.listSavedGames === 'function') {
         try {
+          libraryCleared = typeof agent.isGameLibraryCleared === 'function'
+            ? await agent.isGameLibraryCleared() === true
+            : false;
           const executionNamespaceId = executionNamespaceFor(projectId, access.projectKey);
           const list = (await agent.listSavedGames()).slice(0, 60);
           saved = (await Promise.all(list.map(async game => {
@@ -6039,7 +6043,10 @@ export async function handleRepairControlRequest(request, env) {
         const entry = Array.isArray(snapshot?.files)
           ? snapshot.files.find(file => file?.path === 'index.html' && file.deleted !== true)
           : null;
-        if (!entry) return response(200, {
+        // A saved artifact is the project's canonical game card. Never append a second
+        // live-workspace card for the same project; an explicit owner clear also suppresses
+        // this fallback until a subsequent successful build is saved.
+        if (saved.length > 0 || libraryCleared || !entry) return response(200, {
           ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const html = await readCompleteWorkspaceText(access.project, 'index.html');
@@ -6053,7 +6060,7 @@ export async function handleRepairControlRequest(request, env) {
         return response(200, {
           ok: true,
           workspaceRevision: snapshot.revision,
-          games: [...saved, {
+          games: [{
             gameId: 'current-workspace',
             title: title || 'Namnlöst spel',
             entrypoint: 'index.html',
