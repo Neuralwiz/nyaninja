@@ -94,7 +94,7 @@ test("a dropped socket reattaches to the same Mission after the last applied seq
     assert.equal(result.status, "completed");
     assert.equal(calls.length, 2);
     assert.equal(calls[0].url, "/api/chat");
-    assert.match(calls[1].url, /\\/missions\\/mission-test\\/live\\?after=2&epoch=epoch-test/);
+    assert.ok(calls[1].url.includes("/missions/mission-test/live?after=2&epoch=epoch-test"));
     assert.deepEqual(sessions, ["mission-test"]);
     assert.deepEqual(deltas, ["Hello", "Hello there"]);
     assert.deepEqual(finals, ["Hello there"]);
