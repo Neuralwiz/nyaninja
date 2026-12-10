@@ -766,3 +766,61 @@ test('durable Mission accepts project-agnostic requirement contracts and mapped 
   }));
   assert.equal(planned.state, 'planned');
 });
+
+
+test('durable Mission preserves owner game design and binds it into the requirement digest', () => {
+  let m = start();
+  m = apply(m, 'mission.understanding_started');
+  m = apply(m, 'mission.agent_run_started', { runId: 'game-design-run', attemptId: 'game-design-attempt' });
+  const intent = 'Build a platformer where the player wall-jumps between moving towers, with no casino imagery.';
+  const gameDesign = {
+    genre: 'precision movement platformer',
+    genreEvidence: 'platformer',
+    certainty: 'explicit',
+    coreLoop: 'Chain wall-jumps between moving towers while avoiding hazards.',
+    coreLoopEvidence: 'wall-jumps between moving towers',
+    visualDirection: 'Ancient vertical city, hand-painted stone and warm dusk light.',
+    constraints: ['No casino imagery'],
+    forbiddenPatterns: ['Slot symbols or payout overlays'],
+    readiness: 'ready',
+    blockingQuestion: null
+  };
+  const objectives = [{
+    id: 'wall-jump', sourceText: 'wall-jumps between moving towers',
+    outcome: 'The player can chain wall jumps between moving towers.', importance: 1
+  }];
+  const body = {
+    schema: 'nyaninja/game-requirement-contract/v1',
+    gameDesign, intent, objectives,
+    sourceDigest: createHash('sha256').update(intent).digest('hex')
+  };
+  const requirementContract = { ...body, digest: createHash('sha256').update(JSON.stringify(body)).digest('hex') };
+  const accepted = apply(m, 'mission.agent_activity', {
+    runId: 'game-design-run', attemptId: 'game-design-attempt',
+    firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{
+      index: 1, activityType: 'gameplay.requirements_contract_registered',
+      label: 'Spelriktningen är registrerad', tone: 'success',
+      details: { requirementContract }
+    }]
+  });
+  assert.equal(accepted.requirementContract.gameDesign.genre, 'precision movement platformer');
+  assert.equal(accepted.requirementContract.gameDesign.forbiddenPatterns[0], 'Slot symbols or payout overlays');
+  const plan = compiledPlanFor(accepted.missionId, accepted.projectId, ['wall-jump']);
+  const committed = reduceMission(accepted, event(accepted, 'mission.plan_committed', {
+    compiledPlan: plan, planDigest: plan.planDigest, capabilityProfileDigest: 'a'.repeat(64)
+  }));
+  assert.equal(committed.state, 'planned');
+  assert.throws(() => apply(m, 'mission.agent_activity', {
+    runId: 'game-design-run', attemptId: 'game-design-attempt',
+    firstActivityIndex: 1, lastActivityIndex: 1,
+    items: [{
+      index: 1, activityType: 'gameplay.requirements_contract_registered',
+      label: 'Tampered design', tone: 'success',
+      details: { requirementContract: {
+        ...requirementContract,
+        gameDesign: { ...gameDesign, visualDirection: 'Casino neon and slot reels' }
+      } }
+    }]
+  }), /MISSION_ACTIVITY_DETAIL_INVALID/);
+});
