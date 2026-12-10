@@ -52,8 +52,11 @@ export function gameProductionGuidance({ slotRequested = false } = {}) {
 /** Genre-specific rules are injected only for an explicit slot request. */
 export function isExplicitSlotRequest(value) {
   const goal = String(value ?? '');
+  const slotTerms = /\b(?:slot game|casino game|slot machine|video slot|reel game)\b/i;
+  const negatedSlotIntent = /\b(?:do not|don't|dont|never|no|remove|exclude|not)\b[\s\S]{0,80}\b(?:slot game|casino game|slot machine|video slot|reel game)\b/i.test(goal);
+  if (negatedSlotIntent) return false;
   const explicitSlotWork = /\b(?:create|build|make|design|generate|implement|develop|fix|repair|improve)\b[\s\S]{0,80}\b(?:slot game|casino game|slot machine|video slot|reel game)\b/i.test(goal);
-  const slotProjectMention = /\b(?:slot game|casino game|slot machine|video slot|reel game)\b/i.test(goal) &&
+  const slotProjectMention = slotTerms.test(goal) &&
     !/\b(?:not|no|never|remove|exclude|unrelated|wrong|irrelevant|doesn['’]?t belong)\b/i.test(goal);
   return explicitSlotWork || slotProjectMention;
 }
