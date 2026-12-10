@@ -114,3 +114,10 @@ test('generic moment defaults do not inject slot-only labels', () => {
   assert.equal(labels.tapToStart, 'TAP TO CONTINUE');
   assert.ok(!JSON.stringify(labels).match(/FREE SPINS|TAP TO START|BIG WIN|MEGA WIN/i));
 });
+
+
+test('generic NyaMoments tool description does not prime unrelated slot vocabulary', () => {
+  const tool = createGameMomentsTool({});
+  assert.doesNotMatch(tool.description, /slot|casino|reel|payout/i);
+  assert.match(tool.description, /owner-defined game/);
+});
