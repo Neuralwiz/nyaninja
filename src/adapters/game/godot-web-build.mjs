@@ -219,7 +219,7 @@ export function createGodotWebBuildPlan({
 }
 
 /**
- * Builds a byte-verified, immutable export manifest. The caller retains the
+ * Builds a byte-verified export manifest. The caller retains the
  * bytes for upload; this function returns only bounded metadata and digests.
  */
 export function createGodotWebArtifactManifest({
