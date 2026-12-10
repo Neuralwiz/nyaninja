@@ -5300,7 +5300,7 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
               artifactUrl: event.status === 'available' && typeof event.artifactUrl === 'string' ? event.artifactUrl : null,
               revision: Number.isSafeInteger(event.workspaceRevision) ? event.workspaceRevision : null
             });
-            else if (event.type === 'gameplay.ledger') send('ledger', { ledger: event.ledger, frames: Array.isArray(event.frames) ? event.frames.slice(0, 14) : [] });
+            else if (event.type === 'gameplay.ledger') send('ledger', { ledger: event.ledger, frames: Array.isArray(event.frames) ? event.frames.slice(0, 4) : [] });
             else if (event.type === 'gameplay.playtest_frame') {
               const frame = event;
               if (frame.mediaType === 'image/jpeg' && typeof frame.data === 'string' && frame.data.length <= 1_600_000 &&
