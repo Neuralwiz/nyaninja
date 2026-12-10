@@ -1185,6 +1185,19 @@ function reportCost(event,payload,missionId,epoch){
 }
 const STREAM_STALL_MS=40_000;
 function liveRunPath(missionId){return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/live";}
+function parseSseFrame(frame){
+ let event="message";const data=[];
+ for(const line of frame.split(/\r\n|\r|\n/)){
+  if(!line||line.startsWith(":"))continue;
+  const colon=line.indexOf(":");
+  const field=colon<0?line:line.slice(0,colon);
+  let value=colon<0?"":line.slice(colon+1);
+  if(value.startsWith(" "))value=value.slice(1);
+  if(field==="event")event=value;
+  else if(field==="data")data.push(value);
+ }
+ return {event,data:data.join("\n")};
+}
 async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
@@ -1212,8 +1225,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  const stallTimer=setInterval(()=>{if(Date.now()-watch.lastByteAt>STREAM_STALL_MS)watch.cancel();},5_000);
  const handle=frame=>{
   if(finished)return;
-  let event="message",data="";
-  for(const line of frame.split(/\r?\n/)){if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim();}
+  const parsed=parseSseFrame(frame),event=parsed.event,data=parsed.data;
   if(!data)return;let payload;try{payload=JSON.parse(data)}catch{return}
   if(event==="live_reset"){
    // The host started a new attempt (or this browser had nothing yet): numbering restarts and the draft is rebuilt.
@@ -1222,6 +1234,9 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   }
   if(event==="live_end"){ended=payload.status||"ended";return;}
   if(Number.isSafeInteger(payload.seq)){
+   // Replay delivery may repeat an event already applied by this browser.
+   // Ignore duplicates, but fail closed on a forward gap.
+   if(payload.seq<=lastSequence)return;
    if(payload.seq!==lastSequence+1)throw new Error("XAI_STREAM_SEQUENCE_GAP");
    lastSequence=payload.seq;if(liveCursor&&liveCursor.missionId===missionId)liveCursor.seq=payload.seq;
   }
@@ -1259,7 +1274,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
    let chunk;
    try{chunk=await reader.read();}catch(error){if(watch.stalled)throw new Error("STREAM_STALLED");throw error;}
    const {value,done}=chunk;if(done)break;watch.lastByteAt=Date.now();
-   buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
+   buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/(?:\r\n|\r|\n){2}/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
    // The answer is final once done arrives: release the connection now instead of waiting for the server to close it.
    if(finished){reader.cancel().catch(()=>{});return;}
   }
