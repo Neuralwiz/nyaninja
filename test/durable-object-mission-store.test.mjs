@@ -199,7 +199,7 @@ test('mission store journals idempotent agent activity batches without advancing
       firstActivityIndex: 1,
       lastActivityIndex: 2,
       items: [
-        { index: 1, activityType: 'agent.model_started', label: 'Grok analyserar', tone: 'working', details: { step: 1 } },
+        { index: 1, activityType: 'agent.model_started', label: 'Grok analyserar', tone: 'working', details: { step: 1, revision: '42', planDigest: 'a'.repeat(64), artifactDigest: 'b'.repeat(64), artifactEvidenceDigest: 'c'.repeat(64), artifactStatus: 'captured', browserStatus: 'inspected', status: 'commands_passed' } },
         { index: 2, activityType: 'agent.tool_started', label: 'Startar search_web', tone: 'working', details: { toolName: 'search_web' } }
       ]
     }
@@ -216,6 +216,8 @@ test('mission store journals idempotent agent activity batches without advancing
   const events = await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' });
   assert.equal(events.length, 4);
   assert.equal(events[3].type, 'mission.agent_activity');
+  assert.equal(events[3].payload.items[0].details.planDigest, 'a'.repeat(64));
+  assert.equal(events[3].payload.items[0].details.artifactEvidenceDigest, 'c'.repeat(64));
 });
 
 test('reducer failure rolls back the event, projection and idempotency write together', async () => {
