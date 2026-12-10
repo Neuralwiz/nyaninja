@@ -3153,7 +3153,9 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           reason: artifactPreviewReason,
           entrypoint: artifactPreview?.entrypoint ?? null,
           filePaths: artifactCapture.manifest?.files?.map(file => file.path).slice(0, 10) ?? [],
-          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null
+          artifactDigest: artifactCapture.manifest?.artifactDigest ?? null,
+          workspaceRevision: snapshot.revision,
+          artifactUrl: artifactPreview?.url ?? null
         });
         let browserRun = null;
         let browserEvidence = {
