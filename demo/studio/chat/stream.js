@@ -10,8 +10,9 @@ export function parseSseFrame(frame) {
     if (value.startsWith(" ")) value = value.slice(1);
     if (field === "event") event = value || "message";
     else if (field === "data") data.push(value);
+    else if (field === "id" && !value.includes("\0")) id = value;
   }
-  return data.length ? { event, data: data.join("\n") } : null;
+  return data.length ? { event, data: data.join("\n"), id } : null;
 }
 
 function wait(ms, signal) {
