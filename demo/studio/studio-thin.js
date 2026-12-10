@@ -18,8 +18,10 @@ const sendButton = form?.querySelector('button[type="submit"]');
 let chatLog = $("#chatLog");
 let activeController = null;
 let activeTurn = null;
+let activeMission = null;
 let lastUserText = "";
 let turnCounter = 0;
+chatLog?.classList.add("active");
 
 function setStatus(label, tone = "success") {
   const state = $("#headerOperatorState");
@@ -38,7 +40,7 @@ function addChatMessage(role, content, { streaming = false } = {}) {
   const log = ensureLog();
   if (!log) return null;
   const item = document.createElement("article");
-  item.className = `message message-${role}`;
+  item.className = `message chat-message ${role} message-${role}`;
   const body = document.createElement("div");
   body.className = "message-body";
   if (content) renderChatMarkdown(body, content);
@@ -74,10 +76,11 @@ function finishAssistantTurn(item, mission, finalText, sources, state = "done") 
     addRegenerate(item, () => sendMessage(lastUserText));
     attachSuggestions(item, defaultSuggestions(lastUserText));
   }
-  mission?.update({ type: state === "done" ? "done" : state === "error" ? "error" : "unknown" });
+  mission?.update({ type: state === "done" ? "done" : state === "error" ? "error" : "interrupted" });
   if (activeTurn === item) {
     activeTurn = null;
     activeController = null;
+    activeMission = null;
     setComposerMode("idle");
     setStatus(state === "done" ? "Redo" : state === "error" ? "Fel" : "Avbruten",
       state === "done" ? "success" : state === "error" ? "error" : "warning");
@@ -104,6 +107,7 @@ async function sendMessage(rawText) {
     const previous = activeTurn;
     activeController.abort();
     if (previous) {
+      activeMission?.update({ type: "interrupted" });
       finishTurn(previous, { state: "interrupted" });
       previous.dataset.finalized = "true";
     }
@@ -122,6 +126,7 @@ async function sendMessage(rawText) {
   activeController = controller;
   activeTurn = item;
   const mission = createMissionStatus(item);
+  activeMission = mission;
   mission.update({ type: "thinking" });
   setComposerMode("running");
   setStatus("Arbetar…", "working");
