@@ -5,7 +5,8 @@ import { assetStudioStaticPath, isAssetStudioHostRequest } from '../src/runner/a
 test('Asset Studio host serves its own root from the static asset directory', () => {
   assert.equal(isAssetStudioHostRequest(new Request('https://asset.cryptchat.chat/')), true);
   assert.equal(assetStudioStaticPath('/'), '/asset-studio/index.html');
-  assert.equal(assetStudioStaticPath('/app.js'), '/asset-studio/app.js');\n  assert.equal(assetStudioStaticPath('/fonts/geist.woff2'), '/fonts/geist.woff2');
+  assert.equal(assetStudioStaticPath('/app.js'), '/asset-studio/app.js');
+  assert.equal(assetStudioStaticPath('/fonts/geist.woff2'), '/fonts/geist.woff2');
 });
 
 test('API and health routes stay on the Worker API, not the static app', () => {

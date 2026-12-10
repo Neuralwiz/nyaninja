@@ -13,7 +13,8 @@ export function assetStudioStaticPath(pathname) {
       pathname.includes('\\') || pathname.split('/').some(part => part === '..')) {
     throw new Error('ASSET_STUDIO_PATH_INVALID');
   }
-  if (pathname.startsWith('/fonts/')) return pathname;\n  return pathname === '/' ? '/asset-studio/index.html' : '/asset-studio' + pathname;
+  if (pathname.startsWith('/fonts/')) return pathname;
+  return pathname === '/' ? '/asset-studio/index.html' : '/asset-studio' + pathname;
 }
 
 export async function serveAssetStudioStaticRequest(request, env) {
