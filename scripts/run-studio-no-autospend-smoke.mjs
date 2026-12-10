@@ -152,7 +152,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
 // 2. A run that is still live on the server is detected without auto-attaching; owner can stop it.
 {
   const { page, context, errors } = await open('live');
-  await page.waitForSelector('.paused-run button', { timeout: 10000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('.paused-run button')].some(button => button.textContent.trim() === 'Anslut till körningen'), null, { timeout: 10000 });
   check('opening a project with a live run sends no chat request', state.chatPosts.length === 0, String(state.chatPosts.length));
   const view = await page.evaluate(() => ({
     buttons: [...document.querySelectorAll('.paused-run button')].map(button => button.textContent.trim()),
