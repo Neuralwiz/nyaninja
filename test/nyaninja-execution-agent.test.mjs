@@ -347,14 +347,13 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
   assert.match(api, /emit\(\{ type: 'game\.saved'/);
 });
 
-test('game library keeps one current artifact per project, migrates legacy duplicates and supports owner clear', async () => {
+test('game library keeps one current artifact per project and clears legacy duplicates safely', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   const api = await read('../src/runner/worker-api.mjs');
   assert.match(agent, /SAVED_GAMES_CLEARED_KEY/);
-  assert.match(agent, /const next = \[entry\]/);
-  assert.match(agent, /async listSavedGames\(\)/);
-  assert.match(agent, /const \[current, \.\.\.duplicates\]/);
-  assert.match(agent, /await this\.ctx\.storage\.put\(SAVED_GAMES_KEY, \[current\]\)/);
+  assert.match(agent, /const \[current\] = \[\.\.\.list\]\.sort/);
+  assert.match(agent, /return current/);
+  assert.match(agent, /const stored = await this\.ctx\.storage\.get\(SAVED_GAMES_KEY\)/);
   assert.match(agent, /async clearSavedGames\(\)/);
   assert.match(agent, /async isGameLibraryCleared\(\)/);
   assert.match(agent, /retainedBlobs/);
