@@ -124,6 +124,22 @@
 }
 .step-text { flex: 1; line-height: 1.4; }
 
+.reasoning-step.error {
+  background: var(--danger-soft);
+  border-color: var(--danger-line);
+}
+.reasoning-step.error .step-num {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.step-error {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--danger);
+  font-weight: 650;
+  text-transform: uppercase;
+}
+
 .tool-cards {
   display: flex;
   flex-direction: column;
