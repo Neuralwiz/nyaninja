@@ -26,7 +26,6 @@ const BUILD_ARTIFACT_INDEX_KEY = BUILD_ARTIFACT_PREFIX + "index";
 const SAVED_GAMES_KEY = BUILD_ARTIFACT_PREFIX + "saved-games";
 const SAVED_GAMES_CLEARED_KEY = BUILD_ARTIFACT_PREFIX + "saved-games-cleared";
 const SAVED_GAME_THUMB_PREFIX = BUILD_ARTIFACT_PREFIX + "thumb:";
-const MAX_SAVED_GAMES = 60;
 const MAX_SAVED_GAME_THUMB_BYTES = 400_000;
 const savedGameText = (value, max) => typeof value === "string" ? value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max) : "";
 const MAX_BUILD_ARTIFACT_TRANSFER_BYTES = 12 * 1024 * 1024;
@@ -709,6 +708,7 @@ export class NyaNinjaExecutionAgent extends Agent {
       for (const file of manifest?.files ?? []) retainedBlobs.add(file.sha256);
     }
     for (const old of duplicates) {
+      if (old.artifactDigest === current.artifactDigest) continue;
       await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + old.artifactDigest);
       if (retainedDigests.includes(old.artifactDigest)) continue;
       const key = BUILD_ARTIFACT_PREFIX + "manifest:" + old.artifactDigest;
