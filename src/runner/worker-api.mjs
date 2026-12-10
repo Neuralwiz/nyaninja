@@ -6018,6 +6018,7 @@ export async function handleRepairControlRequest(request, env) {
       if (access.response) return access.response;
       // Saved games (pinned build artifacts) with fresh, short-lived launch links and thumbnails.
       let saved = [];
+      let hasSavedArtifact = false;
       let libraryCleared = false;
       const agent = executionAgentForProject(env, projectId, access.projectKey);
       if (agent && typeof agent.listSavedGames === 'function') {
@@ -6027,6 +6028,7 @@ export async function handleRepairControlRequest(request, env) {
             : false;
           const executionNamespaceId = executionNamespaceFor(projectId, access.projectKey);
           const list = (await agent.listSavedGames()).slice(0, 60);
+          hasSavedArtifact = list.length > 0;
           saved = (await Promise.all(list.map(async game => {
             if (!game.entrypoint) return null;
             const capability = await agent.createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest: game.artifactDigest }).catch(() => null);
@@ -6046,7 +6048,7 @@ export async function handleRepairControlRequest(request, env) {
         const entry = Array.isArray(snapshot?.files)
           ? snapshot.files.find(file => file?.path === 'index.html' && file.deleted !== true)
           : null;
-        if (saved.length > 0 || libraryCleared || !entry) return response(200, {
+        if (hasSavedArtifact || libraryCleared || !entry) return response(200, {
           ok: true, games: saved, workspaceRevision: snapshot?.revision ?? 0
         });
         const html = await readCompleteWorkspaceText(access.project, 'index.html');
