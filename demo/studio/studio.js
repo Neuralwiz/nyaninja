@@ -1572,9 +1572,10 @@ function renderTurnActions(assistant,body,meta){
  footer.querySelector(".turn-actions")?.remove();
  const actions=document.createElement("div");actions.className="turn-actions";
  const gamePreviewUrl=typeof assistant._gameArtifactUrl==="string"?assistant._gameArtifactUrl:(typeof meta.projectOutcome?.artifactPreviewUrl==="string"?meta.projectOutcome.artifactPreviewUrl:null);
- if(meta.projectOutcome?.gameRequired===true&&Number.isSafeInteger(meta.workspaceRevision)&&(meta.hasPreview===true||gamePreviewUrl)){
+ const canPlayBuiltGame=Boolean(gamePreviewUrl)||(meta.projectOutcome?.gameRequired===true&&Number.isSafeInteger(meta.workspaceRevision)&&meta.hasPreview===true);
+ if(canPlayBuiltGame){
   const play=document.createElement("button");play.type="button";play.className="suggestion turn-play";play.dataset.action="play";
-  play.textContent="Spela spelet";play.addEventListener("click",()=>showProjectPreview(meta.workspaceRevision,gamePreviewUrl));
+  play.textContent="Spela spelet";play.addEventListener("click",()=>showProjectPreview(Number.isSafeInteger(meta.workspaceRevision)?meta.workspaceRevision:null,gamePreviewUrl));
   actions.append(play);
  }
  const copy=iconButton("turn-action","Kopiera svaret","copy",()=>copyText(chatBodyText(body),copy));copy.append(chatIcon(ICONS.check));
