@@ -375,7 +375,7 @@ test('game library UI deduplicates projects and exposes an owner-confirmed clear
   assert.match(ui, /const currentByProject = new Map\(\)/);
   assert.match(ui, /async function clearGameLibrary\(\)/);
   assert.match(ui, /window\.confirm\(/);
-  assert.match(ui, /method: "DELETE"/);
+  assert.match(ui, /method:\\s*"DELETE"/);
   assert.match(ui, /projectKeyFor\(item\.id\)/);
   assert.match(html, /id="gameLibraryClear"/);
   assert.match(css, /\.game-library-clear/);
