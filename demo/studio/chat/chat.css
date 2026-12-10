@@ -296,3 +296,46 @@
   cursor: pointer;
 }
 .copy-btn:hover { border-color: var(--accent-line); color: var(--text-1); }
+
+/* Game production loop evidence */
+.game-loop {
+  margin-bottom: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--ink-3);
+  overflow: hidden;
+}
+.game-loop-head {
+  padding: 6px 12px;
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--line-1);
+}
+.game-loop-steps {
+  display: flex;
+  margin: 0;
+  padding: 8px 12px;
+  list-style: none;
+  gap: 8px;
+  font-size: var(--fs-xs);
+}
+.game-loop-steps li {
+  flex: 1;
+  text-align: center;
+  padding: 4px 0;
+  border-radius: 4px;
+  background: var(--ink-4);
+  color: var(--text-4);
+}
+.game-loop-steps li[data-status="running"] { background: var(--accent-soft); color: var(--accent-strong); }
+.game-loop-steps li[data-status="done"] { background: var(--ok-soft); color: var(--ok); }
+.game-loop-steps li[data-status="failed"] { background: var(--danger-soft); color: var(--danger); }
+.game-loop-detail {
+  padding: 0 12px 8px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.game-loop-detail a { color: var(--accent-strong); }
