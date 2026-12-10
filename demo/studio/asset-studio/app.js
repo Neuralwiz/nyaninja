@@ -105,7 +105,7 @@ async function streamMessage(message, mode="create") {
         if(!data||data==="[DONE]")continue;
         let evt;try{evt=JSON.parse(data)}catch{continue}
         if(evt.seq&&evt.seq<=lastSeq)continue; if(evt.seq)lastSeq=evt.seq;
-        if(evt.delta||evt.text){assistantText+=evt.delta||evt.text; log((evt.delta||evt.text).slice(0,260),"AGENT");}
+        if(evt.delta||evt.text){assistantText+=evt.delta||evt.text;}
         if(evt.tool||evt.activity||evt.reasoning||evt.plan||evt.asset||evt.type?.includes("asset")||evt.type?.includes("build")) {
           const label=evt.tool?.name||evt.activity?.type||evt.type||"WORK";
           const detail=evt.tool?.label||evt.activity?.message||evt.message||evt.asset?.role||evt.asset?.kind||"Agent activity";

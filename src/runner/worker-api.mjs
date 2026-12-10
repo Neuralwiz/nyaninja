@@ -5845,7 +5845,7 @@ export async function handleRepairControlRequest(request, env) {
         if (typeof access.project.getGameAssetBudget === 'function') {
           const value = await access.project.getGameAssetBudget();
           budget = {
-            limitUsd: value.limitUsd ?? null, spentUsd: value.spentUsd ?? null,
+            budgetUsd: value.budgetUsd ?? null, spentUsd: value.spentUsd ?? null,
             reservedUsd: value.reservedUsd ?? null, remainingUsd: value.remainingUsd ?? null
           };
         }
