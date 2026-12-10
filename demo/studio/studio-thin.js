@@ -1,6 +1,6 @@
-// State-of-the-art chat-first orchestrator
+// State-of-the-art chat-first orchestrator – plan, regenerate, status
 import { renderChatMarkdown } from "./chat/markdown.js";
-import { createTurn, finishTurn, attachSources, attachActivity } from "./chat/turns.js";
+import { createTurn, finishTurn, attachSources, attachActivity, attachPlan, addRegenerate } from "./chat/turns.js";
 import { streamChat } from "./chat/stream.js";
 import { startVoiceSession } from "./chat/webrtc.js";
 
@@ -10,10 +10,19 @@ document.documentElement.classList.add("chat-only");
 let chatLog = $("#chatLog");
 let currentStreaming = null;
 let abortCtrl = null;
+let lastUserText = "";
 
 function ensureLog() {
   if (!chatLog) chatLog = $("#chatLog");
   return chatLog;
+}
+
+function setStatus(text, tone = "success") {
+  const el = $("#headerOperatorState");
+  if (!el) return;
+  el.dataset.tone = tone;
+  const span = el.querySelector("span");
+  if (span) span.textContent = text;
 }
 
 function addChatMessage(role, content, {streaming = false, sources = null} = {}) {
@@ -48,29 +57,38 @@ function endStreaming(finalText, sources) {
   if (body && finalText) renderChatMarkdown(body, finalText);
   finishTurn(currentStreaming, {state: "done"});
   if (sources) attachSources(currentStreaming, sources);
+  addRegenerate(currentStreaming, () => sendMessage(lastUserText));
   currentStreaming = null;
+  setStatus("Redo");
 }
 
 async function sendMessage(text) {
   if (!text?.trim()) return;
+  lastUserText = text;
   addChatMessage("user", text);
   abortCtrl?.abort();
   abortCtrl = new AbortController();
+  setStatus("Tänker…", "working");
   addChatMessage("assistant", "", {streaming: true});
   await streamChat({
     message: text,
     signal: abortCtrl.signal,
     onDelta: updateStreaming,
     onActivity: (evt) => {
-      if (currentStreaming) attachActivity(currentStreaming, evt);
+      if (!currentStreaming) return;
+      if (evt.plan) attachPlan(currentStreaming, evt.plan);
+      else attachActivity(currentStreaming, evt);
     },
     onDone: (full, sources) => endStreaming(full, sources),
-    onError: (err) => endStreaming(`Något gick fel: ${err.message}`)
+    onError: (err) => {
+      endStreaming(`Något gick fel: ${err.message}`);
+      setStatus("Fel", "error");
+    }
   });
 }
 
 window.NyaNinjaChat = {
-  renderChatMarkdown, createTurn, finishTurn, attachSources, attachActivity,
+  renderChatMarkdown, createTurn, finishTurn, attachSources, attachActivity, attachPlan,
   addChatMessage, updateStreaming, endStreaming, sendMessage, startVoiceSession
 };
 
@@ -111,10 +129,7 @@ if (form && !form.querySelector(".voice-btn")) {
       voiceBtn.textContent = "Röst";
       return;
     }
-    session = await startVoiceSession({
-      onTranscript: (t) => console.log("transcript", t),
-      onAgentAudio: (a) => console.log("agent audio", a)
-    });
+    session = await startVoiceSession({});
     voiceBtn.textContent = "Stoppa";
   };
   form.appendChild(voiceBtn);
