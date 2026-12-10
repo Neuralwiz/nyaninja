@@ -221,6 +221,8 @@ test("My Games launches its exact saved artifact as an inline preview in the con
   assert.match(html, /function loadGameLibrary/);
   assert.match(html, /function startSavedGame/);
   assert.match(html, /game\.launchable===true/);
+  assert.match(appScript, /if\(!assistant\)assistant=addChatMessage\("assistant","Startar spelet…"/);
+  assert.match(appScript, /addChatMessage\("assistant","Startar "\+String\(game\.title/);
   assert.match(html, /showProjectPreview\(revision,game\.saved\?game\.artifactUrl:null\)/);
   const start = appScript.indexOf("function showProjectPreview(");
   const end = appScript.indexOf("\nwindow.addEventListener(\"message\"", start);
