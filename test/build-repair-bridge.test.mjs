@@ -213,3 +213,62 @@ test('browser failure diagnostics carry exact artifact and workspace identity in
   assert.equal(context.artifactDigest, artifactDigest);
   assert.equal(decideRepairAction(context).action, 'chat_agent_repair');
 });
+
+
+test('artifact-bound exploration hints inform an existing repair without becoming proof', () => {
+  const artifactDigest = 'e'.repeat(64);
+  const explorationEvidence = {
+    schema: 'nyaninja/artifact-exploration/v1',
+    status: 'measured',
+    verification: 'not_run',
+    verdict: 'exploration_only',
+    artifactDigest,
+    inputsExecuted: 2,
+    observedChanges: 1,
+    reason: null,
+    steps: [
+      { index: 0, action: { kind: 'key', key: 'ArrowRight' }, changed: true },
+      { index: 1, action: { kind: 'key', key: 'Space' }, changed: false }
+    ]
+  };
+  const context = createBuildRepairContext({
+    buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', workspaceRevision: 11, artifactDigest, stages: [] },
+    workspaceFiles,
+    browserObservations: { status: 'failed', artifactDigest, consoleErrors: ['TypeError'], pageErrors: [], resourceErrors: [], failedImages: [] },
+    explorationEvidence
+  });
+  const hint = context.diagnostics.find(item => item.source === 'exploration_advisory');
+  assert.ok(hint);
+  assert.equal(hint.artifactDigest, artifactDigest);
+  assert.equal(hint.inputsExecuted, 2);
+  assert.equal(hint.observedChanges, 1);
+  assert.deepEqual(hint.actions, [
+    { index: 0, kind: 'key', action: 'ArrowRight', changed: true },
+    { index: 1, kind: 'key', action: 'Space', changed: false }
+  ]);
+  assert.equal(decideRepairAction(context).action, 'chat_agent_repair');
+  assert.equal(hint.status, 'measured');
+});
+
+test('exploration alone or evidence for another artifact never creates a repair', () => {
+  const artifactDigest = 'f'.repeat(64);
+  const explorationEvidence = {
+    schema: 'nyaninja/artifact-exploration/v1',
+    status: 'measured', verification: 'not_run', verdict: 'exploration_only',
+    artifactDigest, inputsExecuted: 1, observedChanges: 0,
+    steps: [{ index: 0, action: { kind: 'key', key: 'ArrowRight' }, changed: false }]
+  };
+  const common = {
+    buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactDigest, stages: [] },
+    workspaceFiles
+  };
+  assert.equal(createBuildRepairContext({ ...common, explorationEvidence }), null);
+  const unbound = createBuildRepairContext({
+    ...common,
+    browserObservations: { status: 'failed', artifactDigest: 'a'.repeat(64), consoleErrors: ['TypeError'], pageErrors: [], resourceErrors: [], failedImages: [] },
+    explorationEvidence
+  });
+  assert.equal(unbound.diagnostics.some(item => item.source === 'exploration_advisory'), false);
+  assert.equal(decideRepairAction(unbound).action, 'none');
+  assert.equal(decideRepairAction(unbound).reason, 'BROWSER_ARTIFACT_IDENTITY_UNVERIFIED');
+});
