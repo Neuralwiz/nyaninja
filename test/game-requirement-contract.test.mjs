@@ -31,6 +31,8 @@ test('game intent detection is genre-agnostic and does not depend on a fixed gen
   for (const request of [
     'Create a cozy fishing simulator game',
     'Build a turn-based tactics game',
+    'Create a roguelike',
+    'Build a standalone RPG',
     'Skapa en liten spelvärld med utforskning',
     'Make a playable metroidvania prototype'
   ]) assert.equal(isGameWorkIntent(request), true, request);
