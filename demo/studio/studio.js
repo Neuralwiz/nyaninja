@@ -901,7 +901,7 @@ function openLedgerFrame(src,alt){
 const BOARD_STAGES=[["style","Stil"],["art","Grafik"],["math","Matematik"],["code","Kod"],["build","Bygge"],["test","Speltest"],["saved","Sparat"]];
 const BOARD_TOOL_STAGE={web_scaffold_app:"style",game_generate_asset_set:"art",game_generate_asset:"art",game_edit_asset:"art",slot_design_math:"math",project_build:"build",game_install_runtime_kit:"code",game_install_moments:"code",workspace_write_file:"code",workspace_edit_file:"code",workspace_append_file:"code"};
 const buildBoard=(()=>{
- let turn=null,el=null,stages={},assets=new Map(),files=new Set(),playtestFrames=new Map(),seenMath=false;
+ let turn=null,el=null,ownerProjectId=null,stages={},assets=new Map(),files=new Set(),playtestFrames=new Map(),seenMath=false;
  const ensure=()=>{
   if(el)return el;
   el=document.createElement("section");el.className="build-board";el.id="buildBoard";el.setAttribute("aria-label","Spelbygget live");
@@ -910,7 +910,10 @@ const buildBoard=(()=>{
    '<div class="bb-col bb-math" hidden><h3>Matematik</h3><dl class="bb-math-grid"></dl></div>'+
    '<div class="bb-col bb-test" hidden><h3>Speltest</h3><p class="bb-progress" aria-live="polite"></p><div class="bb-progress-track" aria-hidden="true"><i></i></div><div class="bb-frames"></div><p class="bb-verdict"></p><button class="bb-rerun" type="button" hidden>Testa senaste versionen igen</button></div>'+
    '<div class="bb-col bb-code" hidden><h3>Kod</h3><ul class="bb-files"></ul></div></div>';
-  el.querySelector(".bb-rerun").addEventListener("click",()=>sendChatMessage("Kör ett nytt fullständigt speltest av den senaste spelversionen. Bygg en ny signerad artefakt från nuvarande källkod och låt NyaNinja spela igenom spelet med riktiga tangent- och musklick via Browser Run. Visa förlopp och skärmbilder direkt i chatten. Ändra inte spelet om inte testet hittar ett konkret fel; rapportera även sådant som inte gick att testa."));
+  el.querySelector(".bb-rerun").addEventListener("click",()=>{
+   if(ownerProjectId!==projectId){el.querySelector(".bb-rerun").textContent="Öppna samma projekt för att testa igen";return;}
+   sendChatMessage("Kör ett nytt fullständigt speltest av den senaste spelversionen. Bygg en ny signerad artefakt från nuvarande källkod och låt NyaNinja spela igenom spelet med riktiga tangent- och musklick via Browser Run. Visa förlopp och skärmbilder direkt i chatten. Ändra inte spelet om inte testet hittar ett konkret fel; rapportera även sådant som inte gick att testa.");
+  });
   const host=turn||$("#chatLog").lastElementChild||$("#chatLog");
   const body=host.querySelector?.(".message-body");
   if(body)host.insertBefore(el,body);else host.append(el);
@@ -933,7 +936,7 @@ const buildBoard=(()=>{
   stages[id]=state;renderStages();
  };
  const reset=assistant=>{
-  turn=assistant;stages={};assets=new Map();files=new Set();playtestFrames=new Map();seenMath=false;ensure();
+  turn=assistant;ownerProjectId=projectId;stages={};assets=new Map();files=new Set();playtestFrames=new Map();seenMath=false;ensure();
   if(assistant&&el.parentElement!==assistant){
    const body=assistant.querySelector(".message-body");
    if(body)assistant.insertBefore(el,body);else assistant.append(el);
