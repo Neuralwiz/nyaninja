@@ -275,7 +275,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
           await setAlarm(paused.finishedAt + rules.retainMs);
           return json(409, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Den tidigare körningen avbröts när servern startades om. Hämta uppdragshistoriken och fortsätt uttryckligen i stället för att skicka samma startförfrågan igen.' });
         }
-        if (['completed', 'failed', 'stopped', 'abandoned'].includes(record.status)) {
+        if (['completed', 'failed', 'stopped', 'abandoned', 'timed_out'].includes(record.status)) {
           return json(409, { ok: false, error: 'LIVE_RUN_RESULT_NOT_REPLAYABLE', message: 'Det här uppdraget är redan avslutat. Hämta resultatet från uppdragshistoriken i stället för att starta om det.' });
         }
       }
