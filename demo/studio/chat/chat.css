@@ -125,3 +125,17 @@
 .tool-card[data-status="done"] { border-color: var(--ok-line); }
 .tool-name { color: var(--text-1); font-weight: 550; }
 .tool-detail { color: var(--text-3); margin-top: 2px; }
+
+.cite {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 11px;
+  font-weight: 600;
+  text-decoration: none;
+  vertical-align: super;
+}
+.cite:hover { background: var(--accent); color: var(--on-primary); }
