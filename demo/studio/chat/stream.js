@@ -149,6 +149,20 @@ export async function streamChat({
     if (payload.type && payload.type !== "heartbeat") onActivity?.(payload);
   };
 
+  async function readWithTimeout(reader) {
+    let timer;
+    try {
+      return await Promise.race([
+        reader.read(),
+        new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Strömmen har varit tyst för länge. Återansluter till samma körning.")), 40_000);
+        })
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function readResponse(currentResponse) {
     if (!currentResponse.ok || !currentResponse.body) {
       let detail = {};
@@ -168,7 +182,7 @@ export async function streamChat({
     let buffer = "";
     try {
       while (!completed) {
-        const { done, value } = await reader.read();
+        const { done, value } = await readWithTimeout(reader);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
@@ -185,6 +199,9 @@ export async function streamChat({
         buffer = buffer.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
         if (buffer.trim()) dispatch(buffer);
       }
+    } catch (error) {
+      try { await reader.cancel(); } catch {}
+      throw error;
     } finally {
       try { reader.releaseLock(); } catch {}
     }
