@@ -1,5 +1,5 @@
 /**
- * NyaMoments: the big, memorable moments of a slot or arcade game as one
+ * NyaMoments: memorable, game-specific reward and action moments as one
  * self-contained runtime that NyaNinja installs into a project
  * (nyaninja-moments.js, window.NyaMoments).
  *
@@ -15,7 +15,7 @@
  * latency, frame times, smallest title size, shown vs. expected amount), which
  * the playtester measures against MOMENT_RULES below.
  *
- * Moments: bigWin (tiered big/mega/epic/legendary), bonusIntro, clusterBurst,
+ * Moments: bigWin (configurable reward tiers), bonusIntro, clusterBurst,
  * scatterTease, multiplier, symbolLand, winCountUp; living symbols: liven, celebrate, still, pose.
  */
 export function installNyaMoments(root) {
@@ -47,10 +47,10 @@ export function installNyaMoments(root) {
     font: '"Arial Black", "Segoe UI Black", Impact, system-ui, sans-serif',
     stage: null,             // optional element to shake together with the overlay
     tiers: [
-      { id: 'big', label: 'BIG WIN', x: 10, color: '#ffcf3f', glow: '#ff9d00' },
-      { id: 'mega', label: 'MEGA WIN', x: 25, color: '#ff8a3d', glow: '#ff3d1f' },
-      { id: 'epic', label: 'EPIC WIN', x: 50, color: '#e36bff', glow: '#8a2bff' },
-      { id: 'legendary', label: 'LEGENDARY WIN', x: 100, color: '#7ff6ff', glow: '#2b9bff' }
+      { id: 'big', label: 'GREAT!', x: 10, color: '#ffcf3f', glow: '#ff9d00' },
+      { id: 'mega', label: 'EPIC!', x: 25, color: '#ff8a3d', glow: '#ff3d1f' },
+      { id: 'epic', label: 'LEGENDARY!', x: 50, color: '#e36bff', glow: '#8a2bff' },
+      { id: 'legendary', label: 'MYTHIC!', x: 100, color: '#7ff6ff', glow: '#2b9bff' }
     ],
     labels: { freeSpins: 'FREE SPINS', tapToStart: 'TAP TO START', tapToSkip: '' }
   };
@@ -63,7 +63,7 @@ export function installNyaMoments(root) {
     if (o.stage && typeof o.stage.animate === 'function') cfg.stage = o.stage;
     if (Array.isArray(o.tiers) && o.tiers.length) {
       cfg.tiers = o.tiers.filter(t => t && Number.isFinite(t.x) && t.x > 0).slice(0, 6)
-        .map((t, i) => ({ id: String(t.id || 'tier' + i), label: String(t.label || 'BIG WIN').slice(0, 24), x: t.x, color: t.color || '#ffcf3f', glow: t.glow || t.color || '#ff9d00' }))
+        .map((t, i) => ({ id: String(t.id || 'tier' + i), label: String(t.label || 'GREAT!').slice(0, 24), x: t.x, color: t.color || '#ffcf3f', glow: t.glow || t.color || '#ff9d00' }))
         .sort((a, b) => a.x - b.x);
     }
     if (o.labels && typeof o.labels === 'object') for (const k of Object.keys(cfg.labels)) if (typeof o.labels[k] === 'string') cfg.labels[k] = o.labels[k].slice(0, 32);
@@ -788,14 +788,14 @@ export function installNyaMoments(root) {
     version: '1.1.0', configure, bigWin, bonusIntro, clusterBurst, scatterTease, multiplier, symbolLand, winCountUp, rehearse, liven, celebrate, still, pose,
     tierFor: (amount, bet) => { const i = tierIndex(Number(amount) / Number(bet)); return i < 0 ? null : cfg.tiers[i].id; },
     get busy() { return blocking > 0; },
-    report: () => ({ kit: 'nyamoments/1', moments: log.map(r => ({ ...r })), sounds: soundsPlayed, config: { turbo: cfg.turbo, reducedMotion: cfg.reducedMotion, tiers: cfg.tiers.map(t => ({ id: t.id, x: t.x })) } })
+    report: () => ({ kit: 'nyamoments/1', moments: log.map(r => ({ ...r })), sounds: soundsPlayed, config: { turbo: cfg.turbo, reducedMotion: cfg.reducedMotion, tiers: cfg.tiers.map(t => ({ id: t.id, label: t.label, x: t.x })) } })
   };
   root.NyaMoments = api;
   root.__NYANINJA_MOMENTS__ = { report: api.report, rehearse };
   return api;
 }
 
-export const GAME_MOMENTS_VERSION = 'nyamoments/1.1.0';
+export const GAME_MOMENTS_VERSION = 'nyamoments/1.2.0';
 export const GAME_MOMENTS_PATH = 'nyaninja-moments.js';
 export function gameMomentsSource() {
   return '/* NyaMoments ' + GAME_MOMENTS_VERSION + ' — installed by NyaNinja. Do not edit; reinstall with game_install_moments. */\n' +
