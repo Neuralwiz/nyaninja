@@ -1,6 +1,7 @@
 export function parseSseFrame(frame) {
   let event = "message";
   const data = [];
+  let id = null;
   for (const line of String(frame).split(/\r\n|\r|\n/)) {
     if (!line || line.startsWith(":")) continue;
     const colon = line.indexOf(":");
