@@ -318,6 +318,8 @@ test('slot production guidance is selected only by explicit positive slot intent
   assert.equal(isExplicitSlotRequest('Improve this casino game'), true);
   assert.equal(isExplicitSlotRequest("Don't create a slot game"), false);
   assert.equal(isExplicitSlotRequest('Create a slot game with no real-money mode'), true);
+  assert.equal(isExplicitSlotRequest('Skapa ett slotspel med egna symboler'), true);
+  assert.equal(isExplicitSlotRequest('Ta bort slotspelsymbolerna från mitt RPG'), false);
 });
 
 
