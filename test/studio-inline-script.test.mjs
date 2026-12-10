@@ -57,7 +57,7 @@ test('other project chat lists expose a direct stop action for journal-marked ac
   assert.match(source, /mission\.lastAgentRun\?\.status==="running"/);
   assert.match(source, /\/missions\/"\+encodeURIComponent\(mission\.missionId\)\+"\/live\/stop/);
   assert.match(source, /Körningen stoppades\. Projektfiler och chatthistorik finns kvar/);
-  assert.match(source, /const checked=await fetch\(base\+"\\/status"/);
+  assert.ok(source.includes('const checked=await fetch(base+"/status"'));
 });
 
 test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {
