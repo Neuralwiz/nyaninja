@@ -578,6 +578,24 @@ export function summarizeBuildArtifactBrowserRun(result, artifactDigest, inspect
 }
 
 
+/** Owner-facing launch event for the exact signed build artifact. Never expose an arbitrary external URL. */
+export function buildPlayableArtifactEvent(build, requestUrl) {
+  const preview = build?.artifactPreview;
+  const digest = build?.artifactManifest?.artifactDigest ?? build?.artifactDigest;
+  if (preview?.status !== 'available' || typeof preview.url !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(digest ?? '')) return null;
+  let base, target;
+  try { base = new URL(requestUrl); target = new URL(preview.url, base); }
+  catch { return null; }
+  if (target.origin !== base.origin || target.username || target.password ||
+      !target.pathname.startsWith('/v1/projects/') || !target.pathname.includes('/artifacts/')) return null;
+  return {
+    artifactUrl: target.toString(), artifactDigest: digest,
+    entrypoint: typeof preview.entrypoint === 'string' ? preview.entrypoint.slice(0, 180) : null,
+    expiresAt: Number.isSafeInteger(preview.expiresAt) ? preview.expiresAt : null
+  };
+}
+
 export function buildArtifactStreamEvents(event) {
   if (!event || typeof event.type !== 'string') return [];
   const status = (phase, tone, label, extra = {}) => ({
@@ -5363,6 +5381,8 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
             else if (event.type === 'agent.tool_completed') {
               if (event.name === 'project_build') {
                 const build = event.output ?? {};
+                const playableArtifact = buildPlayableArtifactEvent(build, request.url);
+                if (playableArtifact) send('artifact', playableArtifact);
                 const deliveryPassed = build.status === 'commands_passed' &&
                   build.workspaceIntegrityStatus === 'verified' &&
                   build.artifactStatus === 'captured' &&
