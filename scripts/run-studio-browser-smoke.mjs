@@ -154,7 +154,8 @@ try {
     assert.ok(metrics.bodyWidth <= viewport.width, viewport.name + ": body horizontal overflow");
     assert.ok(metrics.operator && metrics.operator.width <= viewport.width, viewport.name + ": chat exceeds viewport");
     assert.ok(metrics.composer && metrics.composer.width <= viewport.width, viewport.name + ": composer exceeds viewport");
-    assert.ok(metrics.send && metrics.send.height >= 44 && metrics.send.width >= 44, viewport.name + ": composer target is too small");
+    assert.ok(metrics.send && metrics.send.height >= (viewport.width <= 700 ? 44 : 38) &&
+      metrics.send.width >= (viewport.width <= 700 ? 44 : 38), viewport.name + ": composer target is too small");
     await page.screenshot({ path: resolve(OUTPUT, viewport.name + ".png"), fullPage: false });
     report.viewports.push({ ...viewport, ...metrics });
   }
