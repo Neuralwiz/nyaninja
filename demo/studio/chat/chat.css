@@ -1,0 +1,56 @@
+/* Chat-first polish – syntax highlighting + streaming cursor */
+.kw { color: #d98b52; font-weight: 550; }
+.str { color: #4fd6a0; }
+.cm { color: #758194; font-style: italic; }
+.num { color: #ff9f66; }
+.tag { color: #f0b27d; }
+.attr { color: #c6ceda; }
+
+.message-body.is-draft::after,
+.message-body.streaming::after {
+  content: "▮";
+  animation: blink 1s steps(1) infinite;
+  color: var(--accent);
+  margin-left: 2px;
+}
+@keyframes blink { 50% { opacity: 0; } }
+
+.sources-read {
+  margin-top: 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-md);
+  background: var(--ink-2);
+  overflow: hidden;
+}
+.sources-read summary {
+  padding: 8px 12px;
+  cursor: pointer;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  list-style: none;
+}
+.sources-read summary::-webkit-details-marker { display: none; }
+.sources-read ol { margin: 0; padding: 0 12px 8px; list-style: none; }
+.sources-read li {
+  padding: 6px 0;
+  border-top: 1px solid var(--line-1);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sources-read a { color: var(--accent-strong); text-decoration: none; font-weight: 520; }
+.sources-read a:hover { text-decoration: underline; }
+.sources-read span { color: var(--text-4); font-size: var(--fs-xs); }
+
+.suggestion {
+  border-radius: var(--radius-pill);
+  background: var(--ink-3);
+  border: 1px solid var(--line-2);
+  padding: 6px 12px;
+  font-size: var(--fs-sm);
+  transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+}
+.suggestion:hover { background: var(--accent-soft); border-color: var(--accent-line); }
+
+.chat-only .scene { display: none !important; }
+.chat-only .studio-panel-head { display: none !important; }
