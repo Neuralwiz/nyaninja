@@ -63,7 +63,7 @@ import { readerReceipt } from '../adapters/browser/browser-tools.mjs';
 import { deriveTaskReadiness } from '../core/mission-task-graph.mjs';
 import { canonicalJson, RunJournal } from '../core/journal.mjs';
 import { collectMissionEvidenceEntries, projectRequirementCoverage } from '../core/requirement-coverage.mjs';
-import { readMissionRequirementControl } from '../core/mission-requirement-control.mjs';
+import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../core/mission-requirement-control.mjs';
 import { commitCommanderMissionPlan, createCommanderMissionBridge, createCommanderMissionTaskAdapters, createRegistryMissionVerifier } from '../core/mission-commander-bridge.mjs';
 import { createRepairVerificationOrchestrator } from '../core/repair-verification-orchestrator.mjs';
 
@@ -4642,23 +4642,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               missionId
             };
           }
-          // The only non-execution state allowed through is the durable approval
-          // pause: CommanderBridge validates the exact owner permit before resuming.
-          if (requirementControl.status === 'waiting_for_approval') {
-            // Continue into CommanderBridge's action-bound approval recovery.
-          } else if (requirementControl.status !== 'evaluated') {
+          // The only lifecycle exception is durable approval recovery; CommanderBridge
+          // still validates the exact owner permit before resuming the action.
+          const dispatchGate = evaluateMissionExecutionGate(requirementControl);
+          if (!dispatchGate.allowed) {
             return {
               status: 'blocked',
-              reason: requirementControl.reason ?? 'MISSION_REQUIREMENT_CONTROL_NOT_READY',
-              recommendation: requirementControl.recommendation ?? null,
-              missionId,
-              planDigest: requirementControl.planDigest ?? null
-            };
-          } else if (requirementControl.recommendation !== 'execute_committed_mission') {
-            return {
-              status: 'blocked',
-              reason: requirementControl.reason ?? 'MISSION_REQUIREMENT_WORK_NOT_DISPATCHABLE',
-              recommendation: requirementControl.recommendation,
+              reason: dispatchGate.reason,
+              recommendation: dispatchGate.recommendation,
               missionId,
               planDigest: requirementControl.planDigest ?? null
             };
