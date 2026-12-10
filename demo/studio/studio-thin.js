@@ -78,7 +78,7 @@ function endStreaming(finalText, sources) {
   showStop(false);
 }
 
-// Workspace / live game preview with live-reload
+// Workspace / live game preview with live-reload + CSS hot-reload
 const workspacePanel = $("#workspacePanel");
 const workspaceToggle = $("#workspaceToggle");
 const workspaceClose = $("#workspaceClose");
@@ -86,6 +86,7 @@ const workspacePreview = $("#workspacePreview");
 const workspaceEmpty = document.querySelector(".workspace-empty");
 let currentPreviewUrl = null;
 let liveReloadTimer = null;
+let cssHotTimer = null;
 
 function setWorkspaceOpen(open) {
   if (!workspacePanel || !workspaceToggle) return;
@@ -99,7 +100,6 @@ function showGamePreview(url) {
   if (!workspacePreview || !url) return;
   if (workspaceEmpty) workspaceEmpty.hidden = true;
   workspacePreview.hidden = false;
-  // Cache-bust so the browser actually reloads the same URL
   const bust = url.includes("?") ? `&_=${Date.now()}` : `?_=${Date.now()}`;
   currentPreviewUrl = url;
   workspacePreview.src = url + bust;
@@ -112,6 +112,20 @@ function reloadPreview() {
   workspacePreview.src = currentPreviewUrl + bust;
 }
 
+function hotReloadCSS() {
+  if (!workspacePreview || workspacePreview.hidden) return;
+  try {
+    // Ask the preview (if it listens) to hot-reload its stylesheets without full page reload.
+    workspacePreview.contentWindow?.postMessage({
+      type: "nyaninja:css-hot-reload",
+      timestamp: Date.now()
+    }, "*");
+  } catch {}
+  // Also flash a subtle indicator on the panel
+  workspacePanel?.classList.add("is-css-updating");
+  setTimeout(() => workspacePanel?.classList.remove("is-css-updating"), 600);
+}
+
 function scheduleLiveReload() {
   if (liveReloadTimer) clearTimeout(liveReloadTimer);
   liveReloadTimer = setTimeout(() => {
@@ -120,14 +134,39 @@ function scheduleLiveReload() {
   }, 400);
 }
 
+function scheduleCssHotReload() {
+  if (cssHotTimer) clearTimeout(cssHotTimer);
+  cssHotTimer = setTimeout(() => {
+    hotReloadCSS();
+    cssHotTimer = null;
+  }, 180);
+}
+
 function clearGamePreview() {
   if (liveReloadTimer) { clearTimeout(liveReloadTimer); liveReloadTimer = null; }
+  if (cssHotTimer) { clearTimeout(cssHotTimer); cssHotTimer = null; }
   currentPreviewUrl = null;
   if (workspacePreview) {
     workspacePreview.hidden = true;
     workspacePreview.src = "";
   }
   if (workspaceEmpty) workspaceEmpty.hidden = false;
+}
+
+function isCssChange(evt) {
+  if (!evt) return false;
+  const path = String(evt.path || evt.file?.path || evt.file?.name || "").toLowerCase();
+  const type = String(evt.type || evt.event || evt.tool || evt.name || "").toLowerCase();
+  return path.endsWith(".css") || path.endsWith(".scss") || path.endsWith(".less") ||
+         type.includes("css") || type.includes("style") || type.includes("stylesheet");
+}
+
+function shouldLiveReload(evt) {
+  if (!evt) return false;
+  const type = String(evt.type || evt.event || evt.tool || evt.name || "").toLowerCase();
+  return type.includes("file") || type.includes("write") || type.includes("build") ||
+         type.includes("artifact") || type.includes("compile") || type.includes("update") ||
+         evt.file || evt.diff || evt.path || evt.artifactDigest;
 }
 
 workspaceToggle?.addEventListener("click", () => setWorkspaceOpen(workspacePanel.hidden));
@@ -153,9 +192,11 @@ async function sendMessage(text) {
       updateGameLoop(currentStreaming, evt);
       attachProjectIntel(currentStreaming, evt);
 
-      // Live preview + live-reload
+      // Live preview + live-reload / CSS hot-reload
       if (evt.artifactUrl || evt.previewUrl || evt.url) {
         showGamePreview(evt.artifactUrl || evt.previewUrl || evt.url);
+      } else if (currentPreviewUrl && isCssChange(evt)) {
+        scheduleCssHotReload();
       } else if (currentPreviewUrl && shouldLiveReload(evt)) {
         scheduleLiveReload();
       }
@@ -177,18 +218,10 @@ async function sendMessage(text) {
   });
 }
 
-function shouldLiveReload(evt) {
-  if (!evt) return false;
-  const type = String(evt.type || evt.event || evt.tool || evt.name || "").toLowerCase();
-  return type.includes("file") || type.includes("write") || type.includes("build") ||
-         type.includes("artifact") || type.includes("compile") || type.includes("update") ||
-         evt.file || evt.diff || evt.path || evt.artifactDigest;
-}
-
 window.NyaNinjaChat = {
   renderChatMarkdown, createTurn, finishTurn, attachSources, attachActivity, attachPlan,
   addChatMessage, updateStreaming, endStreaming, sendMessage, startVoiceSession,
-  showGamePreview, clearGamePreview, setWorkspaceOpen, reloadPreview
+  showGamePreview, clearGamePreview, setWorkspaceOpen, reloadPreview, hotReloadCSS
 };
 
 const form = $("#commandForm");
