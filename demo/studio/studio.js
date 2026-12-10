@@ -1035,7 +1035,7 @@ function setComposerBusy(on){const form=$("#commandForm");form.classList.toggle(
 window.addEventListener("pagehide",()=>{
  const missionId=activeMissionId;
  if(!missionId)return;
- const activeHere=Boolean(activeChatController&&liveCursor&&liveCursor.missionId===missionId);
+ const activeHere=Boolean(activeChatController);
  const detectedHere=liveRunDetectedMissionId===missionId;
  if(!activeHere&&!detectedHere)return;
  let keepRunning=false;
@@ -1046,9 +1046,11 @@ window.addEventListener("pagehide",()=>{
 });
 function stopActiveRun(){
  if(!activeChatController)return;
- // The run lives on the server now; closing this connection alone would only stop listening.
- if(liveCursor&&liveCursor.missionId===activeMissionId){
-  fetch(liveRunPath(liveCursor.missionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
+ // Stop by Mission identity even before the SSE response supplies its cursor.
+ // Aborting the browser request alone would only stop listening, not server work.
+ const missionId=activeMissionId;
+ if(missionId){
+  fetch(liveRunPath(missionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
   liveCursor=null;
  }
  $("#commandForm").dataset.stopping="true";renderComposer();activeChatController.abort();
