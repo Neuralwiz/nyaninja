@@ -1148,10 +1148,14 @@ export function swedishToolLabel(name) {
     : tool.startsWith('browser_') ? 'Arbetar i webbläsaren' : 'Arbetar');
 }
 
-export function isQuickArcadeRequest(message = '') {
-  return /\b(?:snake|pong|breakout|tetris|flappy\s*bird|pac[- ]?man)\b/i.test(String(message)) &&
-    /(?<![\p{L}])(?:create|make|build|generate|skapa|bygg|gör|programmera)(?![\p{L}])/iu.test(String(message));
+export function isQuickBoundedGameRequest(message = '') {
+  const value = String(message ?? '').trim();
+  const explicitlySmall = /\b(?:simple|tiny|quick|basic|minimal|one[- ]screen|single[- ]file|one[- ]file|enkelt|enkel|snabbt|en enda skärm)\b/i.test(value);
+  const scopeExpansion = /\b(?:multiplayer|co[- ]?op|open[- ]world|persistent|campaign|quests?|boss(?:es)?|inventory|progression|procedural|3d|online|networked|multiple levels|save system|berättelse|flerspelar|öppen värld)\b/i.test(value);
+  return value.length <= 240 && explicitlySmall && !scopeExpansion && isGameTaskRequest(value);
 }
+// Retain the old export name for callers while removing its title-specific heuristic.
+export const isQuickArcadeRequest = isQuickBoundedGameRequest;
 /** Paid asset tools are available whenever the provider is configured; the Operator decides whether art is actually needed. */
 export function shouldOfferGameAssetTools(apiKey) {
   return typeof apiKey === 'string' && apiKey.trim().length > 0;
@@ -1167,26 +1171,26 @@ export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
 }
 /** Keep simple arcade work fast and substantial game work deliberate without the default high-effort delay. */
 export function chatReasoningEffort({ message = '' } = {}) {
-  if (isQuickArcadeRequest(message)) return 'low';
+  if (isQuickBoundedGameRequest(message)) return 'low';
   if (isGameTaskRequest(message)) return 'medium';
   return null;
 }
 export function chatAgentPolicy({ message = '' } = {}) {
-  const quickArcade = isQuickArcadeRequest(message);
+  const quickGame = isQuickBoundedGameRequest(message);
   return runPolicy({
     // Long missions (80–100 steps) are held together by mission working memory: plan,
     // findings, stall and early-quit guards and context rebase (src/core/mission-memory.mjs).
-    maxSteps: quickArcade ? 36 : 100,
-    maxToolCalls: quickArcade ? 56 : 300,
+    maxSteps: quickGame ? 36 : 100,
+    maxToolCalls: quickGame ? 56 : 300,
     maxCallsPerStep: 6,
-    maxRunMs: quickArcade ? 300_000 : 1_200_000,
+    maxRunMs: quickGame ? 300_000 : 1_200_000,
     // Short arcade requests should not inherit the long-form agent's retry budget.
     // Hard cap per model call; a silent stream is cut after the idle limit instead.
-    modelTimeoutMs: quickArcade ? 240_000 : 300_000,
+    modelTimeoutMs: quickGame ? 240_000 : 300_000,
     modelIdleTimeoutMs: 75_000,
-    maxModelRetries: quickArcade ? 1 : 2,
-    maxModelTimeoutRetries: quickArcade ? 0 : 1,
-    toolTimeoutMs: quickArcade ? 180_000 : 360_000,
+    maxModelRetries: quickGame ? 1 : 2,
+    maxModelTimeoutRetries: quickGame ? 0 : 1,
+    toolTimeoutMs: quickGame ? 180_000 : 360_000,
     maxToolInputChars: 56_000
   });
 }
