@@ -1,4 +1,5 @@
-// Premium asset cards for chat
+import { safeHttpUrl } from "./safe-html.js";
+
 export function attachAssetCard(item, asset) {
   if (!item || !asset) return;
   let group = item.querySelector(".asset-cards");
@@ -7,25 +8,54 @@ export function attachAssetCard(item, asset) {
     group.className = "asset-cards";
     item.insertBefore(group, item.querySelector(".message-body"));
   }
-  const card = document.createElement("div");
+  const key = String(asset.id || asset.sha || asset.name || "");
+  if (key && [...group.children].some(node => node.dataset.assetKey === key)) return;
+  const card = document.createElement("article");
   card.className = "asset-card";
-  card.dataset.status = asset.status || "ready";
-  const preview = asset.preview || asset.url || asset.thumbnail;
-  card.innerHTML = `
-    <div class="asset-preview">${preview ? `<img src="${esc(preview)}" alt="" loading="lazy">` : `<div class="asset-placeholder">${esc(asset.kind || "asset")}</div>`}</div>
-    <div class="asset-meta">
-      <div class="asset-name">${esc(asset.name || asset.id || "Asset")}</div>
-      <div class="asset-kind">${esc(asset.kind || asset.type || "")}</div>
-      ${asset.sha ? `<div class="asset-sha">${esc(asset.sha.slice(0, 12))}</div>` : ""}
-    </div>
-  `;
-  if (asset.url) {
-    card.onclick = () => window.open(asset.url, "_blank");
-    card.style.cursor = "pointer";
+  card.dataset.status = String(asset.status || "ready");
+  if (key) card.dataset.assetKey = key;
+  const previewUrl = safeHttpUrl(asset.preview || asset.url || asset.thumbnail, { allowRelative: true });
+  const preview = document.createElement("div");
+  preview.className = "asset-preview";
+  if (previewUrl) {
+    const image = document.createElement("img");
+    image.src = previewUrl;
+    image.alt = "";
+    image.loading = "lazy";
+    image.referrerPolicy = "no-referrer";
+    preview.append(image);
+  } else {
+    const placeholder = document.createElement("div");
+    placeholder.className = "asset-placeholder";
+    placeholder.textContent = String(asset.kind || "asset");
+    preview.append(placeholder);
   }
-  group.appendChild(card);
-}
-
-function esc(s) {
-  return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&", "<": "<", ">": ">", '"': """, "'": "&#39;" }[c]));
+  const meta = document.createElement("div");
+  meta.className = "asset-meta";
+  const name = document.createElement("div");
+  name.className = "asset-name";
+  name.textContent = String(asset.name || asset.id || "Asset");
+  const kind = document.createElement("div");
+  kind.className = "asset-kind";
+  kind.textContent = String(asset.kind || asset.type || "");
+  meta.append(name, kind);
+  if (asset.sha) {
+    const hash = document.createElement("div");
+    hash.className = "asset-sha";
+    hash.textContent = String(asset.sha).slice(0, 12);
+    meta.append(hash);
+  }
+  card.append(preview, meta);
+  if (previewUrl) {
+    card.tabIndex = 0;
+    card.setAttribute("role", "link");
+    card.addEventListener("click", () => window.open(previewUrl, "_blank", "noopener,noreferrer"));
+    card.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        window.open(previewUrl, "_blank", "noopener,noreferrer");
+      }
+    });
+  }
+  group.append(card);
 }
