@@ -65,7 +65,7 @@ function validateToolchain(toolchain, selection) {
   if (!isRecord(toolchain) || toolchain.schema !== 'nyaninja/runtime-toolchain-profile/v1' ||
       typeof toolchain.toolchainId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchain.toolchainId) ||
       toolchain.engine !== 'godot' || !parseVersion(toolchain.version) ||
-      !/^\\d+\\.\\d+\\.\\d+$/.test(toolchain.adapterVersion ?? '') ||
+      !/^\d+\.\d+\.\d+$/.test(toolchain.adapterVersion ?? '') ||
       !/^\/[A-Za-z0-9._/-]{1,240}$/.test(toolchain.executable ?? '') ||
       !SHA256.test(toolchain.binarySha256 ?? '') || !SHA256.test(toolchain.exportTemplateSha256 ?? '') ||
       !SHA256.test(toolchain.conformanceReceiptSha256 ?? '') ||
@@ -283,7 +283,7 @@ export function createGodotWebArtifactManifest({
 export function createGodotWebAdapter({ toolchainProfile } = {}) {
   if (!isRecord(toolchainProfile) || typeof toolchainProfile.adapterId !== 'string' ||
       !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchainProfile.adapterId) ||
-      !/^\\d+\\.\\d+\\.\\d+$/.test(toolchainProfile.adapterVersion ?? '')) {
+      !/^\d+\.\d+\.\d+$/.test(toolchainProfile.adapterVersion ?? '')) {
     fail('GODOT_ADAPTER_PROFILE_INVALID');
   }
   const limitations = [
