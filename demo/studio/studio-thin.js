@@ -1,6 +1,6 @@
 // State-of-the-art chat-first orchestrator – plan, regenerate, status
 import { renderChatMarkdown } from "./chat/markdown.js";
-import { createTurn, finishTurn, attachSources, attachActivity, attachPlan, addRegenerate } from "./chat/turns.js";
+import { createTurn, finishTurn, attachSources, attachActivity, attachPlan, addRegenerate, attachReasoning, attachToolCard } from "./chat/turns.js";
 import { streamChat } from "./chat/stream.js";
 import { startVoiceSession } from "./chat/webrtc.js";
 
@@ -76,7 +76,9 @@ async function sendMessage(text) {
     onDelta: updateStreaming,
     onActivity: (evt) => {
       if (!currentStreaming) return;
-      if (evt.plan) attachPlan(currentStreaming, evt.plan);
+      if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
+      else if (evt.plan) attachPlan(currentStreaming, evt.plan);
+      else if (evt.tool || evt.name) attachToolCard(currentStreaming, evt);
       else attachActivity(currentStreaming, evt);
     },
     onDone: (full, sources) => endStreaming(full, sources),
