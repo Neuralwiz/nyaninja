@@ -1891,6 +1891,7 @@ async function loadGameLibrary(){
 }
 async function clearGameLibrary(){
  if(gameLibraryClearing)return;
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar innan du rensar.");return;}
  const projects=knownProjects().map(item=>({id:item.id,key:projectKeyFor(item.id)}))
   .filter(item=>item.key&&/^[a-f0-9]{64}$/.test(item.key));
  if(projectId&&projectAccessKey&&!projects.some(item=>item.id===projectId))projects.push({id:projectId,key:projectAccessKey});
@@ -1912,8 +1913,8 @@ async function clearGameLibrary(){
   $("#gameLibraryStatus").textContent="Spelbiblioteket är rensat. Nästa bygge lägger till spelet igen.";
   toast("Spelbiblioteket är rensat");
  }catch{
-  $("#gameLibraryStatus").textContent="Alla projekt kunde inte rensas. Uppdatera listan och försök igen.";
   await loadGameLibrary();
+  $("#gameLibraryStatus").textContent="Alla projekt kunde inte rensas. Kontrollera listan och försök igen.";
  }finally{
   gameLibraryClearing=false;
   if(button){button.disabled=false;button.textContent="Rensa alla spel";}
