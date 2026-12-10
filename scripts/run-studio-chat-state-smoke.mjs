@@ -239,8 +239,17 @@ await page.screenshot({ path: resolve(OUTPUT, 'research-done.png') });
 
 // 2. SSE framing: chunk boundaries, CRLF, multi-line data and duplicate replay stay lossless.
 scenario = 'framing';
-await page.evaluate(() => startNewMission());
 await send('Testa strömmande återkoppling');
+await new Promise((resolveRequest, rejectRequest) => {
+  const deadline = Date.now() + 10000;
+  const poll = () => {
+    if (chatRequestIdentities.length === 2) return resolveRequest();
+    if (Date.now() >= deadline) return rejectRequest(new Error('FRAMING_CHAT_REQUEST_NOT_OBSERVED'));
+    setTimeout(poll, 10);
+  };
+  poll();
+});
+check('the split-frame scenario reached the real Studio chat endpoint', chatRequestIdentities[1]?.message === 'Testa strömmande återkoppling', JSON.stringify(chatRequestIdentities[1]));
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant:last-child .message-body')?.textContent.includes('SSE stream'), null, { timeout: 10000 });
 await page.waitForTimeout(70);
 const framedDraft = await page.locator('.chat-message.assistant:last-child .message-body').textContent();
