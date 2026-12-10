@@ -40,4 +40,6 @@ test('game intent detection is genre-agnostic and does not depend on a fixed gen
   assert.equal(isGameWorkIntent('Build a website for the game studio'), false);
   assert.equal(isGameWorkIntent('Build a web app for managing game projects'), false);
   assert.equal(isGameWorkIntent('Build a website with a playable game demo'), true);
+  assert.equal(isGameWorkIntent('Bygg ett slotspel i premiumklass'), true);
+  assert.equal(isGameWorkIntent('Skapa ett plattformsspel'), true);
 });
