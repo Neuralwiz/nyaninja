@@ -4771,7 +4771,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'mission_commit_plan',
-        description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
+        description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.plan.commit'],
@@ -4783,6 +4783,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           additionalProperties: false
         },
         execute: async ({ plan }) => {
+          if (isGameWorkIntent(ownerGoal)) {
+            const designGate = assertGameDesignReady(gameRequirementContract);
+            if (designGate.status !== 'ready') {
+              return { status: 'blocked', reason: designGate.reason,
+                question: designGate.question ?? null, recommendation: 'register_game_requirements', missionId };
+            }
+          }
           emit({ type: 'mission.plan_commit_started' });
           const committed = await commitCommanderMissionPlan({
             coordinator: projectCoordinator,
@@ -4821,6 +4828,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               status: 'blocked',
               reason: 'MISSION_REQUIREMENT_CONTROL_UNAVAILABLE',
               detail: typeof error?.message === 'string' ? error.message.slice(0, 120) : null,
+              missionId
+            };
+          }
+          if (isGameWorkIntent(ownerGoal) && requirementControl?.gameDesign?.readiness !== 'ready') {
+            return {
+              status: 'blocked',
+              reason: requirementControl?.gameDesign?.readiness === 'needs_clarification'
+                ? 'GAME_DESIGN_REQUIRES_CLARIFICATION' : 'GAME_DESIGN_CONTRACT_REQUIRED',
+              question: requirementControl?.gameDesign?.blockingQuestion ?? null,
+              recommendation: 'register_game_requirements',
               missionId
             };
           }
