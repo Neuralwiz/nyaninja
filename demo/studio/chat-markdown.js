@@ -1,4 +1,36 @@
-/** Safe, DOM-only Markdown renderer for Studio chat messages and inline HTML previews. */
+
+/* A dependency-free, DOM-safe highlighter. Unknown languages remain readable plain text. */
+const LANGUAGE_KEYWORDS = {
+ javascript: new Set("async await break case catch class const continue debugger default delete do else export extends finally for from function get if import in instanceof let new of return set static super switch this throw try typeof var void while with yield true false null undefined NaN Infinity".split(" ")),
+ typescript: new Set("abstract any as asserts bigint boolean break case catch class const constructor continue debugger declare default delete do else enum export extends finally for from function get if implements import in infer instanceof interface is keyof let module namespace never new number object of package private protected public readonly require return set static string super switch symbol this throw try type typeof undefined unique unknown var void while with yield".split(" ")),
+ python: new Set("and as assert async await break class continue def del elif else except False finally for from global if import in is lambda None nonlocal not or pass raise return True try while with yield".split(" ")),
+ json: new Set("true false null".split(" ")),
+ bash: new Set("if then else elif fi for while do done case esac function in export local readonly return exit set unset".split(" "))
+};
+function highlightCode(code, source, language) {
+ const lang=String(language||"").toLowerCase();
+ const family=/^(js|jsx|mjs|cjs)$/.test(lang)?"javascript":/^(ts|tsx)$/.test(lang)? "typescript":/^(py|python)$/.test(lang)?"python":/^(sh|bash|shell|zsh)$/.test(lang)?"bash":lang;
+ const keywords=LANGUAGE_KEYWORDS[family];
+ if(!keywords && !["html","htm","xml","css","scss","json","yaml","yml"].includes(family))return;
+ const tokenPattern=/(\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60(?:\\.|[^\x60\\])*\x60|\b(?:\d+(?:\.\d+)?|0x[\da-f]+)\b|\b[a-z_$][\w$]*\b|<\/?[a-z][\w:-]*|\/?\s*>|\b[a-z_:][-\w:.]*(?=\s*=))/gi;
+ const fragment=document.createDocumentFragment();let last=0;
+ for(const match of source.matchAll(tokenPattern)){
+  if(match.index>last)fragment.append(document.createTextNode(source.slice(last,match.index)));
+  const value=match[0];let kind="";
+  if(/^\/\*|^\/\/|^#/.test(value))kind="comment";
+  else if(/^(["'\x60])/.test(value))kind="string";
+  else if(/^\d/.test(value))kind="number";
+  else if(/^<\/?|^\/?\s*>$/.test(value))kind="tag";
+  else if(/^[a-z_:][-\w:.]*$/i.test(value)&&source.slice(match.index+value.length).trimStart().startsWith("="))kind="attr";
+  else if(keywords?.has(value))kind="keyword";
+  if(kind){const span=document.createElement("span");span.className="tok-"+kind;span.textContent=value;fragment.append(span);}
+  else fragment.append(document.createTextNode(value));
+  last=match.index+value.length;
+ }
+ if(last<source.length)fragment.append(document.createTextNode(source.slice(last)));
+ code.replaceChildren(fragment);
+}
+\n/** Safe, DOM-only Markdown renderer for Studio chat messages and inline HTML previews. */
 export function createChatMarkdown({ projectId, copyText }) {
 function safeChatHref(raw){
  const text=String(raw||"").trim();
@@ -49,7 +81,7 @@ function renderChatMarkdown(container,text){
    const source=body.join("\n"),language=String(fence[2]||"").toLowerCase();
    if(closed&&["html","htm","html-preview"].includes(language)&&source.length<=48000){createHtmlPreview(container,source,{draft:container.classList.contains("is-draft")});continue;}
    const pre=document.createElement("pre"),code=document.createElement("code");
-   if(fence[2])code.dataset.language=fence[2];code.textContent=source;pre.append(code);
+   if(fence[2])code.dataset.language=fence[2];code.textContent=source;highlightCode(code,source,language);pre.append(code);
    const copy=document.createElement("button");copy.type="button";copy.className="code-copy";copy.textContent="Kopiera";
    copy.addEventListener("click",()=>copyText(code.textContent,copy));pre.append(copy);
    container.append(pre);continue;
