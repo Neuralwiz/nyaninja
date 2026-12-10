@@ -2403,7 +2403,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (priorRequirementActivity?.details?.requirementContract) {
     try {
       const saved = priorRequirementActivity.details.requirementContract;
-      const restored = validateGameRequirementContract({ objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) }, ownerGoal);
+      const restored = validateGameRequirementContract({ objectives: saved.objectives, ...(saved.gameDesign ? { gameDesign: saved.gameDesign } : {}) }, saved.intent ?? ownerGoal);
       if (restored.digest === saved.digest && restored.sourceDigest === saved.sourceDigest) gameRequirementContract = restored;
     } catch {}
   }
@@ -3738,7 +3738,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (expectedActivityIndex <= beforeActivity || activityPersistError || activityPersistedCount < expectedActivityIndex) {
           throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
         }
-        return { status: 'registered', schema: contract.schema, digest: contract.digest,
+        return { status: 'registered', schema: contract.schema, digest: contract.digest, gameDesign: contract.gameDesign,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })),
           caveat: 'Requirements are owner-grounded and durably registered, not implemented or proven. Each objective must be mapped to Mission tasks and exact-artifact evidence.' };
@@ -3796,7 +3796,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         gameRequirementContract = contract;
         const beforeActivity = activityIndex;
         emit({ type: 'gameplay.requirements_contract_registered', intent: contract.intent,
-          contractDigest: contract.digest, sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
+          requirementContract: contract, contractDigest: contract.digest, sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })) });
         const expectedActivityIndex = activityIndex;
         await flushAgentActivity();
