@@ -311,6 +311,40 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
       return { settled };
     },
+    /**
+     * Alarm-driven lease reconciliation. Expired claims become UNKNOWN, never queued
+     * for replay: the task may have committed an external side effect before its worker died.
+     * A durable cursor bounds each pass while ensuring large project histories are fully scanned.
+     */
+    async reconcileExpiredLeases({ now = Date.now(), limit = 1000 } = {}) {
+      if (!Number.isFinite(now) || !Number.isInteger(limit) || limit < 1 || limit > 5000) {
+        fail('MISSION_TASK_RECONCILIATION_INPUT_INVALID');
+      }
+      const cursorKey = 'nyaninja:mission-task-reconcile:' + digest(prefix);
+      const cursor = storage.kv.get(cursorKey) ?? null;
+      const rows = [...storage.kv.list({ prefix, ...(cursor ? { startAfter: cursor } : {}), limit })]
+        .filter(([key]) => key !== cursorKey);
+      let expired = 0;
+      let nextLeaseExpiresAt = null;
+      storage.transactionSync(() => {
+        for (const [key, row] of rows) {
+          if (row?.state?.status !== 'running') continue;
+          const expiresAt = Date.parse(row.state.leaseExpiresAt);
+          if (!Number.isFinite(expiresAt) || expiresAt <= now) {
+            storage.kv.put(key, { ...row, state: {
+              status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN',
+              observedAt: new Date(now).toISOString()
+            } });
+            expired++;
+          } else if (nextLeaseExpiresAt === null || expiresAt < Date.parse(nextLeaseExpiresAt)) {
+            nextLeaseExpiresAt = new Date(expiresAt).toISOString();
+          }
+        }
+        if (rows.length >= limit) storage.kv.put(cursorKey, rows.at(-1)[0]);
+        else storage.kv.delete(cursorKey);
+      });
+      return { expired, pendingScan: rows.length >= limit, nextLeaseExpiresAt };
+    },
     /** Owner erasure: every task row of one Mission, for every plan it ever committed. */
     async eraseMission({ projectId, missionId } = {}) {
       const missionPrefix = prefix + safePart(projectId) + ':' + safePart(missionId) + ':';

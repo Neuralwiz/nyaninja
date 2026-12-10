@@ -202,7 +202,12 @@ function fakeStorage() {
     kv: {
       get(key) { return data.get(key); },
       put(key, value) { data.set(key, structuredClone(value)); },
-      list({ prefix }) { return [...data.entries()].filter(([key]) => key.startsWith(prefix)); }
+      delete(key) { return data.delete(key); },
+      list({ prefix, startAfter = null, limit = null }) {
+        let rows = [...data.entries()].filter(([key]) => key.startsWith(prefix) && (startAfter === null || key > startAfter)).sort(([a], [b]) => a.localeCompare(b));
+        if (Number.isSafeInteger(limit)) rows = rows.slice(0, limit);
+        return rows;
+      }
     }
   };
 }
@@ -217,6 +222,42 @@ test('Durable Object task store enforces claim ownership and refuses expired-lea
   const states = await store.getTaskStates(base);
   assert.equal(states.build.status, 'unknown');
   assert.equal(states.build.reason, 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN');
+});
+
+test('alarm reconciliation quarantines expired task leases and never replays their work', async () => {
+  const storage = fakeStorage();
+  const store = createDurableObjectMissionTaskStore({ storage });
+  const base = { projectId: 'p1', missionId: 'm1', planDigest: 'a'.repeat(64), ownerId: 'operator', maxParallelism: 2 };
+  await store.claimTask({ ...base, taskId: 'expired', claimId: 'claim-expired', leaseExpiresAt: new Date(2000).toISOString(), now: 1000 });
+  await store.claimTask({ ...base, taskId: 'active', claimId: 'claim-active', leaseExpiresAt: new Date(9000).toISOString(), now: 1000 });
+  const result = await store.reconcileExpiredLeases({ now: 3000, limit: 100 });
+  assert.equal(result.expired, 1);
+  assert.equal(result.pendingScan, false);
+  assert.equal(result.nextLeaseExpiresAt, new Date(9000).toISOString());
+  const states = await store.getTaskStates(base);
+  assert.equal(states.expired.status, 'unknown');
+  assert.equal(states.expired.reason, 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN');
+  assert.equal(states.active.status, 'running');
+  assert.deepEqual(await store.reconcileExpiredLeases({ now: 10000 }), {
+    expired: 1, pendingScan: false, nextLeaseExpiresAt: null
+  });
+  assert.equal((await store.getTaskStates(base)).active.status, 'unknown');
+});
+
+test('alarm reconciliation paginates large task histories with a durable cursor', async () => {
+  const storage = fakeStorage();
+  const store = createDurableObjectMissionTaskStore({ storage });
+  const base = { projectId: 'p1', missionId: 'm1', planDigest: 'b'.repeat(64), ownerId: 'operator', maxParallelism: 4 };
+  for (let index = 0; index < 3; index++) {
+    await store.claimTask({ ...base, taskId: 'task-' + index, claimId: 'claim-' + index, leaseExpiresAt: new Date(2000).toISOString(), now: 1000 });
+  }
+  const first = await store.reconcileExpiredLeases({ now: 3000, limit: 2 });
+  assert.equal(first.expired, 2);
+  assert.equal(first.pendingScan, true);
+  const second = await store.reconcileExpiredLeases({ now: 3000, limit: 2 });
+  assert.equal(second.expired, 1);
+  assert.equal(second.pendingScan, false);
+  assert.deepEqual(Object.values(await store.getTaskStates(base)).map(state => state.status), ['unknown', 'unknown', 'unknown']);
 });
 
 test('approval-required tasks are held before a lease or execution is created', async () => {
