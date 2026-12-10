@@ -364,3 +364,17 @@
   border-top: 1px solid var(--line-1);
 }
 .project-intel-line:first-child { border-top: 0; }
+
+/* Empty state */
+.empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 40vh;
+  text-align: center;
+  gap: 16px;
+  color: var(--text-3);
+}
+.empty-title { font-size: var(--fs-lg); font-weight: 550; color: var(--text-1); }
+.empty-suggestions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
