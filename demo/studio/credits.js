@@ -110,7 +110,8 @@ async function refresh(){
 }
 
 /* ── Wiring ────────────────────────────────────────────────────────────────── */
-background.addEventListener("change",()=>{const id=currentMissionId();if(!id){background.checked=false;return;}try{if(background.checked)localStorage.setItem(BACKGROUND_PREFIX+id,"true");else localStorage.removeItem(BACKGROUND_PREFIX+id);}catch{background.checked=false;} });\nchip.addEventListener("click",()=>{
+background.addEventListener("change",()=>{const id=currentMissionId();if(!id){background.checked=false;return;}try{if(background.checked)localStorage.setItem(BACKGROUND_PREFIX+id,"true");else localStorage.removeItem(BACKGROUND_PREFIX+id);}catch{background.checked=false;} });
+chip.addEventListener("click",()=>{
  const open=panel.hidden;panel.hidden=!open;chip.setAttribute("aria-expanded",open?"true":"false");
  if(open){render();refresh();}
 });
