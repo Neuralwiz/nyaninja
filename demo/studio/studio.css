@@ -541,6 +541,15 @@ svg { display: block; }
 .bb-math-grid dd { margin: 0; color: var(--text-1); font-size: var(--fs-md); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
 .bb-frames { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .bb-frames img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: var(--radius-sm); box-shadow: 0 0 0 1px var(--line-2); animation: rise .35s var(--ease) both; }
+.bb-progress { margin: -5px 0 0; color: var(--text-3); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.bb-progress-track { height: 3px; overflow: hidden; border-radius: 99px; background: var(--ink-4); }
+.bb-progress-track i { display: block; width: 0; height: 100%; border-radius: inherit; background: var(--accent); transition: width .22s var(--ease); }
+.bb-playtest-frame { min-width: 0; margin: 0; }
+.bb-playtest-frame img { display: block; cursor: zoom-in; }
+.bb-playtest-frame figcaption { margin-top: 5px; overflow: hidden; color: var(--text-3); font-size: var(--fs-xs); text-transform: capitalize; text-overflow: ellipsis; white-space: nowrap; }
+.bb-rerun { justify-self: start; min-height: 36px; margin-top: 12px; padding: 8px 12px; border: 1px solid var(--accent-line); border-radius: var(--radius-md); background: var(--accent-soft); color: var(--text-1); font: 600 var(--fs-sm)/1.2 var(--font-sans); cursor: pointer; }
+.bb-rerun:hover { border-color: var(--accent); background: var(--ink-4); }
+.bb-rerun[hidden] { display: none; }
 .bb-verdict { margin: 10px 0 0; color: var(--text-2); font-size: var(--fs-sm); font-weight: 600; }
 .bb-verdict[data-verdict="proven"] { color: var(--ok); }
 .bb-verdict[data-verdict="partial"], .bb-verdict[data-verdict="unplayable"] { color: var(--warn); }
