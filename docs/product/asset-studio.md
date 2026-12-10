@@ -15,7 +15,7 @@ FORGE is a standalone asset-production application served at `asset.cryptchat.ch
 
 The initial vertical slice includes a dedicated responsive production workspace, natural-language asset requests, set/animation/refine modes, streamed agent activity, project asset gallery, previews, budget visibility, and hash/version inspector.
 
-Generation, storage, and source integrity are distinct from aesthetic approval, animation playback, or proof that an asset is used by a game build. The first UI slice exposes raster 2D production; it does not yet expose a complete 3D model authoring/import/preview workflow. Existing NyaNinja build hydration understands GLB, but that is not the same as a user-facing 3D asset pipeline. The inspector intentionally reports game usage as not proven until the build/browser audit establishes it.
+Generation, storage, and source integrity are distinct from aesthetic approval, animation playback, or proof that an asset is used by a game build. The first UI slice exposes 2D raster production through both Grok Imagine and NyaNinja's deterministic procedural pixel-sprite atlas factory. The procedural route creates real RGBA sprite sheets with named animation frames and frame-level QA without a paid image-model call. It does not yet expose a complete 3D model authoring/import/preview workflow. Existing NyaNinja build hydration understands GLB, but that is not the same as a user-facing 3D asset pipeline. The inspector intentionally reports game usage as not proven until the build/browser audit establishes it.
 
 ## Important boundaries
 
