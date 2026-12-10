@@ -317,6 +317,55 @@ export function slice(img,{cols=4,rows=4}={}){
  return frames;
 }
 
+/**
+ * Normalize a sprite strip without changing the source: crop visible alpha bounds per
+ * frame, compute one shared scale from the largest pose, then align every pose to the
+ * same bottom-centre canvas. This stabilizes geometric size/placement; it cannot infer
+ * semantic foot contact, identity, or whether the motion is aesthetically correct.
+ */
+export function normalizeSpriteFrames(frames,{padding=2,pixelArt=false,alphaThreshold=12}={}){
+ if(!Array.isArray(frames)||frames.length<2||frames.length>64)throw fail('RASTER_SPRITE_FRAME_COUNT_INVALID');
+ const width=frames[0]?.width,height=frames[0]?.height,pad=padding,threshold=alphaThreshold;
+ if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<1||height<1||
+    !Number.isSafeInteger(pad)||pad<0||pad>64||!Number.isSafeInteger(threshold)||threshold<1||threshold>255||
+    typeof pixelArt!=='boolean'||width<=pad*2||height<=pad*2)throw fail('RASTER_SPRITE_NORMALIZE_OPTIONS_INVALID');
+ const bounds=frames.map(frame=>{
+  if(frame?.width!==width||frame?.height!==height||!(frame.data instanceof Uint8Array||frame.data instanceof Uint8ClampedArray)||
+     frame.data.length!==width*height*4)throw fail('RASTER_SPRITE_FRAME_SHAPE_INVALID');
+  let x0=width,y0=height,x1=-1,y1=-1,hasTransparent=false;
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+   const alpha=frame.data[(y*width+x)*4+3];
+   if(alpha<threshold){hasTransparent=true;continue;}
+   if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+  }
+  if(!hasTransparent)throw fail('RASTER_SPRITE_FRAME_TRANSPARENCY_REQUIRED');
+  if(x1<0)throw fail('RASTER_SPRITE_FRAME_EMPTY');
+  return {x:x0,y:y0,width:x1-x0+1,height:y1-y0+1};
+ });
+ const maxWidth=Math.max(...bounds.map(row=>row.width)),maxHeight=Math.max(...bounds.map(row=>row.height));
+ const sharedScale=Math.min(1,(width-pad*2)/maxWidth,(height-pad*2)/maxHeight);
+ if(!Number.isFinite(sharedScale)||sharedScale<=0)throw fail('RASTER_SPRITE_NORMALIZE_SCALE_INVALID');
+ const normalized=frames.map((frame,index)=>{
+  const box=bounds[index],content=crop(frame,box);
+  const outWidth=Math.max(1,Math.round(box.width*sharedScale)),outHeight=Math.max(1,Math.round(box.height*sharedScale));
+  const resized=resize(content,{width:outWidth,height:outHeight,fit:'stretch',pixelArt});
+  const out=blank(width,height),x=Math.floor((width-outWidth)/2),y=height-pad-outHeight;
+  for(let row=0;row<outHeight;row++)out.data.set(resized.data.subarray(row*outWidth*4,(row+1)*outWidth*4),((y+row)*width+x)*4);
+  return {image:out,bounds:{x,y,width:outWidth,height:outHeight},sourceBounds:box,opaquePixels:box.width*box.height};
+ });
+ const areas=normalized.map(row=>row.bounds.width*row.bounds.height);
+ return {
+  frames:normalized.map(row=>row.image),
+  report:{
+   mode:'shared-scale-bottom-center',frameCount:frames.length,frameWidth:width,frameHeight:height,
+   sharedScale:Number(sharedScale.toFixed(6)),padding:pad,pixelArt,
+   sourceBounds:bounds,normalizedBounds:normalized.map(row=>row.bounds),
+   contentArea:{min:Math.min(...areas),max:Math.max(...areas),ratio:Number((Math.min(...areas)/Math.max(...areas)).toFixed(4))},
+   geometricAnchor:'bottom-center-of-visible-alpha-bounds',semanticFootContact:'not_inferred'
+  }
+ };
+}
+
 /** Validate an op list from chat/UI/network into bounded parameters. */
 export function normalizeOps(list){
  if(!Array.isArray(list)||!list.length||list.length>12)throw fail('RASTER_OPS_INVALID');
@@ -366,7 +415,11 @@ export async function runRasterOps(bytes, ops = []) {
   const out = normalized.length ? applyOps(img, normalized) : img;
   return { png:await encodePng(out), width:out.width, height:out.height, ops:normalized };
 }
-export async function runRasterSlice(bytes, { cols, rows } = {}) {
-  const frames = slice(await decodeRaster(bytes), { cols, rows });
-  return Promise.all(frames.map(async frame => ({ png:await encodePng(frame), width:frame.width, height:frame.height })));
+export async function runRasterSlice(bytes, { cols, rows, normalize = null } = {}) {
+  const sourceFrames = slice(await decodeRaster(bytes), { cols, rows });
+  const result = normalize ? normalizeSpriteFrames(sourceFrames, normalize) : { frames: sourceFrames, report: null };
+  return {
+    frames: await Promise.all(result.frames.map(async frame => ({ png:await encodePng(frame), width:frame.width, height:frame.height }))),
+    normalization: result.report
+  };
 }

@@ -25,6 +25,7 @@ export const GAME_ASSET_PROCESS_INPUT_SCHEMA=Object.freeze({
    outputAssetIds:{type:'array',minItems:2,maxItems:64,items:{type:'string',pattern:'^[a-z0-9][a-z0-9._-]{1,63}$'}},
    outputPathBase:{type:'string',minLength:16,maxLength:210},animationState:{type:'string',pattern:'^[a-z][a-z0-9_-]{0,31}$'},
    sequenceId:{type:'string',minLength:2,maxLength:64},fps:{type:'integer',minimum:1,maximum:24},loop:{type:'boolean'},
+   normalize:{type:'object',properties:{padding:{type:'integer',minimum:0,maximum:64},pixelArt:{type:'boolean'},alphaThreshold:{type:'integer',minimum:1,maximum:255}},additionalProperties:false},
    pivot:{type:'object',properties:{x:{type:'number',minimum:0,maximum:1},y:{type:'number',minimum:0,maximum:1}},required:['x','y'],additionalProperties:false}
   },required:['cols','rows','outputAssetIds','outputPathBase','animationState','sequenceId'],additionalProperties:false}
  },required:['sourceAssetId','expectedSha256','operations'],additionalProperties:false
@@ -33,7 +34,7 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
  if(typeof projectId!=='string'||!projectId||typeof projectCoordinator?.getProjectAsset!=='function'||typeof projectCoordinator?.putProjectAsset!=='function'||typeof bucket?.get!=='function')fail('GAME_ASSET_PROCESS_ADAPTERS_REQUIRED');
  return {
   name:'game_asset_process',
-  description:'Inspect and non-destructively process an existing project-owned PNG/JPEG game asset using deterministic crop, alpha trim, background cutout, resize, padding, flip, rotate, colour adjustment, outline and seamless-texture operations. Can also slice an exact grid sheet into separately stored PNG frames with stable game-object, animation-state, sequence and frame-index bindings. Reuses the existing private R2 asset inventory, immutable source hashes and CAS; no new registry or paid image generation. For animation, call game_asset_sequence with the returned frame IDs and hashes. Does not claim visual quality or runtime integration.',
+  description:'Inspect and non-destructively process an existing project-owned PNG/JPEG game asset using deterministic crop, alpha trim, background cutout, resize, padding, flip, rotate, colour adjustment, outline and seamless-texture operations. Can slice an exact grid sheet into separately stored PNG frames with stable bindings. Optional slice.normalize trims visible alpha bounds per frame, computes one shared scale from the largest pose and bottom-centre aligns every frame; it requires transparent/cutout artwork and does not infer semantic foot contact or judge motion quality. Reuses the existing private R2 inventory, hashes and CAS. For animation, call game_asset_sequence with returned IDs and hashes.',
   risk:'write',version:'1.0.0',capabilities:['workspace.read','workspace.write'],effects:['workspace.read','workspace.write'],
   inputSchema:GAME_ASSET_PROCESS_INPUT_SCHEMA,
   execute:async({sourceAssetId,expectedSha256,operations=[],outputAssetId,outputPath,outputRole,slice:sliceSpec}={})=>{
@@ -46,6 +47,11 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
     !/^[a-z][a-z0-9_-]{0,31}$/.test(sliceSpec.animationState??'')||!ID.test(sliceSpec.sequenceId??'')||
     (sliceSpec.fps!==undefined&&(!Number.isSafeInteger(sliceSpec.fps)||sliceSpec.fps<1||sliceSpec.fps>24))||
     (sliceSpec.loop!==undefined&&typeof sliceSpec.loop!=='boolean')||
+    (sliceSpec.normalize!==undefined&&(!sliceSpec.normalize||typeof sliceSpec.normalize!=='object'||Array.isArray(sliceSpec.normalize)||
+     Object.keys(sliceSpec.normalize).some(key=>!['padding','pixelArt','alphaThreshold'].includes(key))||
+     (sliceSpec.normalize.padding!==undefined&&(!Number.isSafeInteger(sliceSpec.normalize.padding)||sliceSpec.normalize.padding<0||sliceSpec.normalize.padding>64))||
+     (sliceSpec.normalize.pixelArt!==undefined&&typeof sliceSpec.normalize.pixelArt!=='boolean')||
+     (sliceSpec.normalize.alphaThreshold!==undefined&&(!Number.isSafeInteger(sliceSpec.normalize.alphaThreshold)||sliceSpec.normalize.alphaThreshold<1||sliceSpec.normalize.alphaThreshold>255))))||
     (sliceSpec.pivot!==undefined&&(!sliceSpec.pivot||typeof sliceSpec.pivot!=='object'||Array.isArray(sliceSpec.pivot)||
      Object.keys(sliceSpec.pivot).some(key=>!['x','y'].includes(key))||!Number.isFinite(sliceSpec.pivot.x)||!Number.isFinite(sliceSpec.pivot.y)||
      sliceSpec.pivot.x<0||sliceSpec.pivot.x>1||sliceSpec.pivot.y<0||sliceSpec.pivot.y>1))))fail('GAME_ASSET_SLICE_INPUT_INVALID');
@@ -74,7 +80,7 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
     sliceSpec.cols>16||sliceSpec.rows>16||dimensions.width%sliceSpec.cols!==0||dimensions.height%sliceSpec.rows!==0)fail('GAME_ASSET_SPRITE_SHEET_GRID_NOT_EXACT');
    const transformed=await runRasterOps(bytes,normalizedOps);
    if(transformed.width%sliceSpec.cols!==0||transformed.height%sliceSpec.rows!==0)fail('GAME_ASSET_SPRITE_SHEET_GRID_NOT_EXACT');
-   const frames=await runRasterSlice(transformed.png,{cols:sliceSpec.cols,rows:sliceSpec.rows}),created=[];
+   const sliced=await runRasterSlice(transformed.png,{cols:sliceSpec.cols,rows:sliceSpec.rows,normalize:sliceSpec.normalize??null}),frames=sliced.frames,created=[];
    for(let index=0;index<frames.length;index++){
     const frame=frames[index],framePath=sliceSpec.outputPathBase+'-'+String(index).padStart(3,'0')+'.png';
     if(frame.png.byteLength>MAX_OUTPUT_BYTES||!safePath(framePath))return {schema:'nyaninja/game-asset-process/v1',status:'partial',created,failedFrameIndex:index,reason:'GAME_ASSET_PROCESS_OUTPUT_TOO_LARGE_OR_PATH_INVALID'};
@@ -89,7 +95,7 @@ export function createGameAssetRasterTool({projectCoordinator,bucket,projectId}=
    }
    return {schema:'nyaninja/game-asset-process/v1',status:'created',source:{assetId:source.assetId,sha256:source.sha256,dimensions},
     spriteSheet:{width:transformed.width,height:transformed.height,cols:sliceSpec.cols,rows:sliceSpec.rows,frameCount:frames.length,
-     frameWidth:frames[0]?.width??0,frameHeight:frames[0]?.height??0,operations:transformed.ops},
+     frameWidth:frames[0]?.width??0,frameHeight:frames[0]?.height??0,operations:transformed.ops,...(sliced.normalization?{normalization:sliced.normalization}:{})},
     animation:{name:sliceSpec.sequenceId,state:sliceSpec.animationState,fps:sliceSpec.fps??8,loop:sliceSpec.loop!==false,...(sliceSpec.pivot?{pivot:sliceSpec.pivot}:{}),
      frames:created.map(frame=>({assetId:frame.assetId,expectedSha256:frame.sha256}))},
     frames,nextAction:'Call game_asset_sequence with animation.name, the same gameObjectId and animationState, and animation.frames in this exact order. Only that sequence tool verifies stored frame bytes and emits the runtime descriptor.',
