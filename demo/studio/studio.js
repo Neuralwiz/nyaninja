@@ -1003,9 +1003,10 @@ const buildBoard=(()=>{
   const host=el.querySelector(".bb-frames"),key=String(payload.scenario||"final")+":"+payload.label;
   const prior=playtestFrames.get(key);if(prior)prior.remove();
   const figure=document.createElement("figure");figure.className="bb-playtest-frame";figure.dataset.live=live?"true":"false";
-  const image=document.createElement("img");image.alt="NyaNinja speltest · "+payload.label;image.src="data:image/jpeg;base64,"+payload.data;
+  const scenario=String(payload.scenario||"");
+  const image=document.createElement("img");image.alt="NyaNinja speltest · "+(scenario?scenario+" · ":"")+payload.label;image.src="data:image/jpeg;base64,"+payload.data;
   image.addEventListener("click",()=>openLedgerFrame(image.src,image.alt));
-  const caption=document.createElement("figcaption");caption.textContent=String(payload.label).replace(/[-_]+/g," ");
+  const caption=document.createElement("figcaption");caption.textContent=(scenario?scenario.replace(/[-_]+/g," ")+" · ":"")+String(payload.label).replace(/[-_]+/g," ");
   figure.append(image,caption);host.append(figure);playtestFrames.set(key,figure);
   while(playtestFrames.size>6){const [oldKey,oldNode]=playtestFrames.entries().next().value;oldNode.remove();playtestFrames.delete(oldKey);}
  };
