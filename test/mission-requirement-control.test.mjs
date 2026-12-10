@@ -223,7 +223,6 @@ test('execution gate allows only evaluated committed work or durable approval re
 });
 
 test('execution gate fails closed for unregistered, missing-plan, blocked, reconciliation and completed work', () => {
-  const { evaluateMissionExecutionGate } = requireMissionControlGate();
   for (const control of [
     { status: 'not_registered', recommendation: 'register_requirements', reason: 'OWNER_REQUIREMENT_CONTRACT_NOT_REGISTERED' },
     { status: 'plan_missing', recommendation: 'commit_requirement_mapped_plan', reason: 'MISSION_PLAN_NOT_COMMITTED' },
