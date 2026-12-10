@@ -20,9 +20,9 @@ The missing cross-check was that a build's embedded claim ledger had to identify
 
 Ninja's browser game agent contributes the next invariant: a bounded allowlisted input sequence can look for a reaction, and that look can never become a pass.
 
-`src/adapters/game/artifact-exploration.mjs` derives a fixed play profile from the owner goal, rotates keys when the page fingerprint does not change, and refuses any action outside the key and control allowlist. The owner's raw sentence is not copied into the plan or the receipt. `explore_signed_artifact` runs the resulting press sequence through the existing signed-artifact probe. `sealExplorationObservation` always returns `verdict: exploration_only` and `verification: not_run`, even when the underlying probe summary says passed. `summarizeProjectOutcome` and the "speltestat" answer check ignore that evidence, so it cannot satisfy or cancel the gameplay contract.
+`src/adapters/game/artifact-exploration.mjs` derives a fixed play profile from the owner goal, rotates keys when the page fingerprint does not change, and refuses any action outside the key and control allowlist. The owner's raw sentence is not copied into the plan or the receipt. `runArtifactExploration` opens the signed artifact in the existing Browser Run session, reads the live page, clicks one visible start control when the page shows one, then sends one allowlisted key at a time. A later step does not click that control again. `project_build` runs that lane for a game artifact, and `explore_signed_artifact` can run it again. The receipt stays `verdict: exploration_only` and `verification: not_run`. `summarizeProjectOutcome` and the "speltestat" answer check ignore it, so it cannot satisfy or cancel the gameplay contract. Studio shows the reaction count on the playtest board without marking the game proven.
 
-The one-shot probe still cannot click an arbitrary on-screen control. Control choice exists in `chooseExplorationAction` for a caller that can see the page; the executable plan emits allowlisted key presses only. This lane does not replace `gameplay_probe_artifact` or the claim ledger.
+This lane does not replace `gameplay_probe_artifact` or the claim ledger.
 
 Regression coverage lives in `test/artifact-exploration.test.mjs` and `test/worker-api.test.mjs`.
 

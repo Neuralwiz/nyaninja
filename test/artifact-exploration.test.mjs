@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { buildArtifactGameplayProbeCode } from '../src/adapters/game/artifact-gameplay-probe.mjs';
 import {
-  chooseExplorationAction, deriveExplorationIntent, explorationActions, isExplorationOnlyEvidence,
-  planExplorationProbeSteps, sealExplorationObservation, validExplorationAction
+  buildExplorationStepCode, chooseExplorationAction, deriveExplorationIntent, explorationActions,
+  explorationStatusLabel, isExplorationOnlyEvidence, planExplorationProbeSteps, runArtifactExploration,
+  sealExplorationObservation, validExplorationAction
 } from '../src/adapters/game/artifact-exploration.mjs';
 
 const SECRET = 'UNIQUE_OWNER_SENTENCE_9f3a';
@@ -39,11 +40,14 @@ test('an unchanged page rotates away from the last allowlisted key', () => {
   assert.equal(validExplorationAction({ kind: 'navigate', url: 'https://evil.example' }, offered), false);
 });
 
-test('a visible start control is chosen before movement keys', () => {
+test('a visible start control is chosen once, then movement keys take over', () => {
   const observation = { text: '', canvas: true, controls: [{ id: 'c0', label: 'Start game', visible: true, disabled: false }] };
   const offered = explorationActions(observation);
-  const action = chooseExplorationAction(observation, [], offered, deriveExplorationIntent('ett spel'));
+  const intent = deriveExplorationIntent('ett spel');
+  const action = chooseExplorationAction(observation, [], offered, intent);
   assert.deepEqual(action, { kind: 'control', id: 'c0' });
+  const next = chooseExplorationAction(observation, [{ action, changed: true, beforeFingerprint: 'a', afterFingerprint: 'b' }], offered, intent);
+  assert.equal(next.kind, 'key');
 });
 
 test('the executable plan is a short allowlisted press sequence and never a pass', () => {
@@ -75,6 +79,131 @@ test('a contract-green probe is sealed as measured exploration and cannot author
   assert.equal(Object.hasOwn(sealed, 'gameplayContract'), false);
   assert.equal(isExplorationOnlyEvidence(sealed), true);
   assert.equal(JSON.stringify(sealed).includes('passed'), false);
+});
+
+test('the signed artifact is opened, a start control is clicked, and a still page rotates keys', async () => {
+  const url = 'https://preview.example/game/index.html';
+  let text = 'Start game';
+  let controls = [{ id: 'c0', label: 'Start game', x: 40, y: 50, visible: true, disabled: false }];
+  const calls = [];
+  const executeBrowser = async code => {
+    const browser = { cdp: async ({ method, params = {} }) => {
+      calls.push({ method, type: params.type ?? null, url: params.url ?? null, x: params.x, key: params.key });
+      if (method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed') { text = 'Playing'; controls = []; }
+      if (method === 'Runtime.evaluate') {
+        return { result: { value: JSON.stringify({ ready: true, canvas: true, text, controls, origin: 'https://preview.example', pathname: '/game/index.html' }) } };
+      }
+      return {};
+    } };
+    return { status: 'completed', result: await new Function('browser', 'return (' + code + ')')(browser)() };
+  };
+  const events = [];
+  const receipt = await runArtifactExploration({
+    executeBrowser, artifactUrl: url, artifactDigest: digest, goal: 'ett spel ' + SECRET, maxActions: 3, emit: event => events.push(event.type)
+  });
+  assert.deepEqual(events, ['gameplay.exploration_started', 'gameplay.exploration_completed']);
+  assert.equal(receipt.status, 'measured');
+  assert.equal(receipt.verification, 'not_run');
+  assert.equal(receipt.verdict, 'exploration_only');
+  assert.deepEqual(receipt.steps[0].action, { kind: 'control', id: 'c0' });
+  assert.equal(receipt.steps[0].changed, true);
+  const keys = receipt.steps.filter(step => step.action.kind === 'key').map(step => step.action.key);
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(JSON.stringify(receipt).includes(SECRET), false);
+  assert.equal(calls.some(call => call.method === 'Page.navigate' && call.url === url), true);
+  assert.equal(calls.some(call => call.method === 'Input.dispatchMouseEvent' && call.type === 'mousePressed' && call.x === 40), true);
+  assert.match(explorationStatusLabel({ type: 'gameplay.exploration_completed', status: 'measured', observedChanges: 1, inputsExecuted: 3 }), /inte ett godkänt speltest/);
+});
+
+test('a start control that stays on screen is clicked once and a still page rotates keys', async () => {
+  const url = 'https://preview.example/game/index.html';
+  const controls = [{ id: 'c0', label: 'Start game', x: 40, y: 50, visible: true, disabled: false }];
+  const programs = [];
+  const executeBrowser = async code => {
+    programs.push(code);
+    const browser = { cdp: async ({ method }) => {
+      if (method === 'Runtime.evaluate') {
+        return { result: { value: JSON.stringify({ ready: true, canvas: true, text: 'Start game', controls, origin: 'https://preview.example', pathname: '/game/index.html' }) } };
+      }
+      return {};
+    } };
+    return { status: 'completed', result: await new Function('browser', 'return (' + code + ')')(browser)() };
+  };
+  const receipt = await runArtifactExploration({
+    executeBrowser, artifactUrl: url, artifactDigest: digest, goal: 'ett spel ' + SECRET, maxActions: 3
+  });
+  assert.equal(receipt.status, 'measured');
+  assert.equal(receipt.verification, 'not_run');
+  assert.deepEqual(receipt.steps[0].action, { kind: 'control', id: 'c0' });
+  assert.equal(receipt.steps.filter(step => step.action.kind === 'control').length, 1);
+  const keys = receipt.steps.filter(step => step.action.kind === 'key').map(step => step.action.key);
+  assert.equal(keys.length, 2);
+  assert.notEqual(keys[0], keys[1]);
+  assert.equal(programs.join('\n').includes(SECRET), false);
+  assert.equal(JSON.stringify(receipt).includes(SECRET), false);
+});
+
+test('the observer is JSON text and a returnByValue object is still read', async () => {
+  const opened = buildExplorationStepCode('https://preview.example/game/index.html', null, { navigate: true });
+  assert.match(opened, /JSON\.stringify\(\(\(\) =>/);
+  const receipt = await runArtifactExploration({
+    executeBrowser: async code => {
+      assert.equal(code.includes(SECRET), false);
+      const browser = { cdp: async ({ method }) => method === 'Runtime.evaluate'
+        ? { result: { result: { value: { ready: true, canvas: true, text: 'play', controls: [], origin: 'https://preview.example', pathname: '/game/index.html' } } } }
+        : {} };
+      return { status: 'completed', result: await new Function('browser', 'return (' + code + ')')(browser)() };
+    },
+    artifactUrl: 'https://preview.example/game/index.html', artifactDigest: digest, goal: 'ett spel ' + SECRET, maxActions: 1
+  });
+  assert.equal(receipt.status, 'measured');
+  assert.equal(receipt.steps.length, 1);
+  assert.equal(receipt.steps[0].action.kind, 'key');
+  assert.equal(receipt.verification, 'not_run');
+  assert.equal(receipt.verdict, 'exploration_only');
+  assert.equal(JSON.stringify(receipt).includes(SECRET), false);
+});
+
+test('an artifact that leaves its own address stops the exploration', async () => {
+  let calls = 0;
+  const executeBrowser = async code => {
+    calls += 1;
+    const browser = { cdp: async ({ method }) => {
+      if (method === 'Runtime.evaluate') {
+        const origin = calls > 1 ? 'https://elsewhere.example' : 'https://preview.example';
+        return { result: { value: JSON.stringify({ ready: true, canvas: true, text: 'play', controls: [], origin, pathname: '/game/index.html' }) } };
+      }
+      return {};
+    } };
+    try { return { status: 'completed', result: await new Function('browser', 'return (' + code + ')')(browser)() }; }
+    catch (error) { return { status: 'error', error: error.message }; }
+  };
+  const receipt = await runArtifactExploration({
+    executeBrowser, artifactUrl: 'https://preview.example/game/index.html', artifactDigest: digest, goal: 'ett spel', maxActions: 3
+  });
+  assert.equal(receipt.status, 'not_run');
+  assert.equal(receipt.reason, 'EXPLORATION_ORIGIN_CHANGED');
+  assert.equal(receipt.verdict, 'exploration_only');
+});
+
+test('a page without a game surface is not measured and a foreign address is refused', async () => {
+  let used = false;
+  const receipt = await runArtifactExploration({
+    executeBrowser: async code => {
+      used = true;
+      const browser = { cdp: async ({ method }) => method === 'Runtime.evaluate'
+        ? { result: { value: JSON.stringify({ ready: true, canvas: false, text: '', controls: [], origin: 'https://preview.example', pathname: '/game/index.html' }) } }
+        : {} };
+      return { status: 'completed', result: await new Function('browser', 'return (' + code + ')')(browser)() };
+    },
+    artifactUrl: 'https://preview.example/game/index.html', artifactDigest: digest, goal: 'ett spel', maxActions: 4
+  });
+  assert.equal(used, true);
+  assert.equal(receipt.status, 'not_run');
+  assert.equal(receipt.reason, 'NO_OBSERVABLE_GAME_SURFACE');
+  assert.throws(() => buildExplorationStepCode('javascript:alert(1)', null, { navigate: true }), /EXPLORATION_URL_INVALID/);
+  assert.throws(() => buildExplorationStepCode('https://preview.example/game/index.html', { kind: 'key', key: 'KeyP' }), /EXPLORATION_ACTION_NOT_ALLOWLISTED/);
 });
 
 test('exploration evidence bound to another artifact or a foreign key fails closed', () => {

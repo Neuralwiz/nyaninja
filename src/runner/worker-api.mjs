@@ -20,7 +20,7 @@ import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as art
 import { createGameSpriteAnimator } from '../core/game-asset-animation-runtime.mjs';
 import { createProjectNyaNinjaRuntime } from './runtime-factory.mjs';
 import { GAMEPLAY_KEYS, buildArtifactGameplayProbeCode, isProjectResourceError, summarizeArtifactGameplayProbe } from '../adapters/game/artifact-gameplay-probe.mjs';
-import { EXPLORATION_SCHEMA, isExplorationOnlyEvidence, planExplorationProbeSteps, sealExplorationObservation } from '../adapters/game/artifact-exploration.mjs';
+import { explorationNotRun, explorationStatusLabel, isExplorationOnlyEvidence, runArtifactExploration } from '../adapters/game/artifact-exploration.mjs';
 import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract } from '../core/game-requirement-contract.mjs';
@@ -1670,7 +1670,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'build.plan_completed', 'build.artifact_capture_started', 'build.artifact_capture_completed',
   'build.artifact_preview_completed', 'build.project_build_completed',
   'build.browser_started', 'build.browser_completed', 'build.project_asset_audit_completed',
-  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded', 'gameplay.requirements_contract_registered', 'project.requirements_contract_registered',
+  'gameplay.probe_started', 'gameplay.probe_completed', 'gameplay.exploration_started', 'gameplay.exploration_completed', 'gameplay.playtest_started', 'gameplay.playtest_completed', 'gameplay.quality_decision_recorded', 'gameplay.requirements_contract_registered', 'project.requirements_contract_registered',
   'repair.context_ready', 'repair.action_decided', 'repair.agent_started', 'repair.agent_completed', 'repair.agent_failed', 'repair.agent_skipped',
   'repair.snapshot_started', 'repair.snapshot_ready',
   'repair.attempt_started', 'repair.attempt_failed', 'repair.progress_classified', 'repair.retry_scheduled',
@@ -1705,7 +1705,7 @@ function chatAgentActivityFromEvent(event) {
     ? stageCandidate : null;
   const details = {};
   const numericFields = ['step', 'attempt', 'maxAttempts', 'maxRetries', 'nextAttempt', 'index', 'total', 'hypothesisCount', 'fileCount', 'revision',
-    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'generationNumber', 'generationLimit', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics', 'candidateCount'];
+    'exitCode', 'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'elapsedMs', 'stepCount', 'actionsExecuted', 'inputsExecuted', 'observedChanges', 'generationNumber', 'generationLimit', 'frameIndex', 'missingReferenceCount', 'passedMechanics', 'failedMechanics', 'notRunMechanics', 'candidateCount'];
   for (const key of ['budgetUsd', 'spentUsd', 'reservedUsd', 'remainingUsd', 'costUsd', 'budgetReservationUsd']) {
     if (typeof event[key] === 'number' && Number.isFinite(event[key]) && event[key] >= 0) details[key] = Math.round(event[key] * 1e6) / 1e6;
   }
@@ -1928,6 +1928,11 @@ function chatAgentActivityFromEvent(event) {
     case 'build.browser_started': label = 'Öppnar spelet i webbläsaren'; break;
     case 'build.browser_completed': label = 'Spelet är öppnat och kontrollerat i webbläsaren'; tone = event.status === 'inspected' ? 'success' : event.status === 'failed' ? 'error' : 'warning'; break;
     case 'gameplay.probe_started': label = 'Testar spelets kontroller'; break;
+    case 'gameplay.exploration_started':
+    case 'gameplay.exploration_completed':
+      label = explorationStatusLabel(event) ?? 'Provar spelet utan att godkänna det';
+      tone = event.type === 'gameplay.exploration_completed' ? 'warning' : 'working';
+      break;
     case 'gameplay.playtest_started': case 'gameplay.playtest_completed': label = playtestStatusLabel(event) ?? 'Speltest'; tone = event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning') : 'working'; break;
     case 'gameplay.probe_completed':
       label = event.status === 'passed' ? 'Kontrollerna fungerar · ' + String(event.passedMechanics ?? 0) + ' bevisade'
@@ -3279,6 +3284,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               reason: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? error.message : 'PLAYTEST_FAILED' });
           }
         }
+        let exploration = null;
+        if (artifactPreview && browserEvidence.status !== 'failed' && (gameClaims.length || gameRequirementContract?.objectives?.length)) {
+          try {
+            exploration = await runArtifactExploration({
+              executeBrowser: code => executionAgent.executeBrowser({ code }),
+              artifactUrl: artifactPreview.url,
+              artifactDigest: artifactCapture.manifest.artifactDigest,
+              goal: ownerGoal,
+              maxActions: 4,
+              maxMs: 8_000,
+              signal,
+              emit
+            });
+          } catch (error) {
+            exploration = explorationNotRun(/^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'EXPLORATION_BROWSER_FAILED', ownerGoal, artifactCapture.manifest?.artifactDigest);
+          }
+        }
         let assetAudit = { status: 'not_run', checked: 0, items: [], reason: 'PROJECT_ASSET_AUDIT_NOT_RUN' };
         try {
           const projectAssets = await projectCoordinator.listProjectAssets({ projectId: requestedProjectId });
@@ -3394,6 +3416,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           browserEvidence,
           assetAudit,
           ...(claimLedger ? { claimLedger, playtestRepairBrief: ledgerRepairBrief(claimLedger) } : {}),
+          ...(exploration ? { exploration } : {}),
           browserRun,
           preview: {
             status: 'available',
@@ -3437,7 +3460,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         const ledgerText = output?.claimLedger
           ? '\nAUTHORITATIVE PLAYTEST LEDGER (claims derived from the owner prompt; you cannot change them): ' + output.playtestRepairBrief + '\n'
           : '';
-        const text = ledgerText + repairGuidance + JSON.stringify({ ...modelOutput, claimLedger: output?.claimLedger ? compactLedger(output.claimLedger) : undefined, playtestRepairBrief: undefined }).slice(0, 12_000);
+        const explorationText = output?.exploration?.verdict === 'exploration_only'
+          ? '\nEXPLORATION ONLY, NOT A GAMEPLAY PASS: ' + JSON.stringify({
+            status: output.exploration.status, verification: output.exploration.verification, verdict: output.exploration.verdict,
+            reason: output.exploration.reason, observedChanges: output.exploration.observedChanges,
+            inputsExecuted: output.exploration.inputsExecuted, steps: output.exploration.steps
+          }) + '\n'
+          : '';
+        const text = explorationText + ledgerText + repairGuidance + JSON.stringify({ ...modelOutput, claimLedger: output?.claimLedger ? compactLedger(output.claimLedger) : undefined, playtestRepairBrief: undefined }).slice(0, 12_000);
         const screenshotUrl = screenshotDataUrl(screenshot);
         if (screenshotUrl) {
           return [
@@ -3568,34 +3598,24 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'explore_signed_artifact',
-      description: 'Play the exact latest signed build with a short allowlisted key sequence derived from the owner goal. This lane is exploration_only: it can show whether the page reacts to real input, and it can never pass, fail a gameplay contract, replace the claim ledger, or replace gameplay_probe_artifact. Do not describe its result as tested, proven, or approved.',
+      description: 'Open the exact latest signed build, click one visible start control when the page shows one, then send a short allowlisted key sequence. Keys rotate when the page stops changing. This lane is exploration_only: it can show whether the page reacts to real input, and it can never pass, fail a gameplay contract, replace the claim ledger, or replace gameplay_probe_artifact. Do not describe its result as tested, proven, or approved.',
       risk: 'write', version: '1.0.0',
       capabilities: ['browser.inspect', 'browser.interact'], effects: ['browser', 'network'],
       inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-      execute: async () => {
-        const plan = planExplorationProbeSteps({ goal: ownerGoal });
+      execute: async (_input, context = {}) => {
         if (!activeGameArtifact || activeGameArtifact.expiresAt <= Date.now()) {
-          return {
-            schema: EXPLORATION_SCHEMA, status: 'not_run', verification: 'not_run', verdict: 'exploration_only',
-            reason: 'LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE', artifactDigest: null, intent: plan.intent, steps: [],
-            inputsExecuted: 0, visualFrameChanged: false, scope: 'bounded-exploration-not-gameplay-proof'
-          };
+          return explorationNotRun('LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE', ownerGoal);
         }
-        emit({ type: 'gameplay.exploration_started', artifactDigest: activeGameArtifact.artifactDigest, stepCount: plan.steps.length, profile: plan.intent.profile, objective: plan.intent.objective });
-        let browserRun;
-        try {
-          browserRun = await executionAgent.executeBrowser({ code: buildArtifactGameplayProbeCode(activeGameArtifact.url, plan.steps) });
-          if (browserRun?.status === 'completed' && browserRun.result && typeof browserRun.result === 'object') {
-            browserRun.result.initialScreenshot = activeGameArtifact.loadedScreenshot ?? null;
-            browserRun.result.finalScreenshot = await captureActivePageScreenshot(code => executionAgent.executeBrowser({ code }));
-          }
-        } catch (error) {
-          browserRun = { status: 'error', error: /^[A-Z0-9_:-]{1,120}$/.test(String(error?.message ?? '')) ? String(error.message) : 'EXPLORATION_BROWSER_FAILED' };
-        }
-        const observation = summarizeArtifactGameplayProbe(browserRun, activeGameArtifact.artifactDigest, Date.now(), null);
-        const sealed = sealExplorationObservation(observation, { artifactDigest: activeGameArtifact.artifactDigest, intent: plan.intent, steps: plan.steps });
-        emit({ type: 'gameplay.exploration_completed', status: sealed.status, verdict: sealed.verdict, artifactDigest: sealed.artifactDigest, inputsExecuted: sealed.inputsExecuted, visualFrameChanged: sealed.visualFrameChanged === true, reason: sealed.reason ?? null });
-        return sealed;
+        return runArtifactExploration({
+          executeBrowser: code => executionAgent.executeBrowser({ code }),
+          artifactUrl: activeGameArtifact.url,
+          artifactDigest: activeGameArtifact.artifactDigest,
+          goal: ownerGoal,
+          maxActions: 6,
+          maxMs: 12_000,
+          signal: context.signal,
+          emit
+        });
       },
       toModelOutput: ({ output }) => [{ type: 'input_text', text: 'Exploration-only observation of the signed artifact. verdict is always exploration_only. status measured means allowlisted inputs ran; it is not a gameplay pass, claim-ledger result, or release approval. not_run is never a pass.\n' + JSON.stringify(output ?? {}).slice(0, 4000) }],
       toReceiptOutput: ({ output }) => output ?? null
@@ -5357,6 +5377,10 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
             else if (event.type === 'web_search_progress') send('status', { phase: 'web_search', tone: 'working', label: event.phase === 'response.web_search_call.in_progress' ? 'Söker på webben · live' : 'Webbsökningen bearbetas' });
             else if (event.type === 'agent.step_started') send('status', { phase: 'thinking', tone: 'working', label: 'Tänker igenom nästa steg' });
             else if (event.type === 'gameplay.ledger') send('ledger', { ledger: event.ledger, frames: Array.isArray(event.frames) ? event.frames.slice(0, 14) : [] });
+            else if (event.type === 'gameplay.exploration_started' || event.type === 'gameplay.exploration_completed') {
+              const label = explorationStatusLabel(event);
+              if (label) send('status', { phase: 'exploration', tone: event.type === 'gameplay.exploration_completed' ? 'warning' : 'working', label });
+            }
             else if (typeof event.type === 'string' && event.type.startsWith('gameplay.playtest_')) {
               const label = playtestStatusLabel(event);
               if (label) send('status', { phase: 'playtest', tone: event.type === 'gameplay.playtest_completed' ? (event.verdict === 'proven' ? 'success' : 'warning') : 'working', label,

@@ -916,12 +916,12 @@ const buildBoard=(()=>{
   turn=assistant;stages={};assets=new Map();files=new Set();seenMath=false;ensure();
   el.querySelector(".bb-title").textContent="Nytt spel";el.querySelector(".bb-now").textContent="";
   for(const sel of [".bb-assets",".bb-math-grid",".bb-frames",".bb-files"])el.querySelector(sel).replaceChildren();
-  el.querySelector(".bb-verdict").textContent="";
+  const verdict=el.querySelector(".bb-verdict");verdict.textContent="";delete verdict.dataset.verdict;
   for(const col of el.querySelectorAll(".bb-col"))col.hidden=true;
   renderStages();
   $("#gameRoom").classList.add("building");studioHasNews();
  };
- const isGameEvent=p=>Boolean(BOARD_TOOL_STAGE[p?.toolName])||/^(asset_item_|art_bible_|slot_math|playtest|game_saved|closing_build|closing_retest)/.test(String(p?.phase||""));
+ const isGameEvent=p=>Boolean(BOARD_TOOL_STAGE[p?.toolName])||/^(asset_item_|art_bible_|slot_math|playtest|exploration|game_saved|closing_build|closing_retest)/.test(String(p?.phase||""));
  const assetTile=(id,state,path)=>{
   const host=el.querySelector(".bb-assets");el.querySelector(".bb-art").hidden=false;
   let tile=assets.get(id);
@@ -959,6 +959,15 @@ const buildBoard=(()=>{
   }
   if(phase==="closing_build")mark("build","active");
   if(phase==="playtest"){mark("test",p.tone==="working"?"active":p.tone==="success"?"done":"warn");el.querySelector(".bb-test").hidden=false;}
+  if(phase==="exploration"){
+   el.querySelector(".bb-test").hidden=false;
+   const verdict=el.querySelector(".bb-verdict");
+   if(!verdict.dataset.verdict||verdict.dataset.verdict==="exploration_only"){
+    verdict.dataset.verdict="exploration_only";
+    verdict.textContent=String(p.label||"Provar spelet · detta är inte ett godkänt speltest").slice(0,180);
+    mark("test",p.tone==="working"?"active":"warn");
+   }
+  }
   if(phase==="game_saved"){mark("saved","done");if(p.title){el.querySelector(".bb-title").textContent=p.title;titleCurrentProject(p.title);}gameLibraryItems=[];loadGameLibrary();}
  };
  const ledger=(assistant,payload)=>{

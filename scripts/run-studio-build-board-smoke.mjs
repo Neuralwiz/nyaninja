@@ -54,6 +54,8 @@ function slotRun(res) {
       { id: 'game_starts', label: 'Spelet startar', status: 'proven' }, { id: 'slot_rounds', label: 'Varje runda är motorns resultat', status: 'proven' }, { id: 'big_moments', label: 'De stora stunderna', status: 'proven' }] },
       frames: [{ label: 'start', mediaType: 'image/jpeg', data: frameB64 }, { label: 'moment-phone', mediaType: 'image/jpeg', data: frameB64 }] });
     write('status', { phase: 'playtest', tone: 'success', label: 'Speltestet klart · 3 av 3 bevisade' });
+    write('status', { phase: 'exploration', tone: 'working', label: 'Provar om spelet reagerar på riktiga tryck' });
+    write('status', { phase: 'exploration', tone: 'warning', label: 'Sidan reagerade på 1 av 3 tryck · detta är inte ett godkänt speltest' });
     write('status', { phase: 'game_saved', tone: 'success', label: 'Slotspelet sparat i Mina spel', title: 'Lantern Tide', kind: 'slot' });
     saved = true;
     write('delta', { text: 'Lantern Tide är klart och sparat.' });
@@ -149,10 +151,10 @@ try {
     await page.evaluate(() => 0); release?.(); release = null;
     await page.waitForSelector('.build-board.finished', { timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(600);
-    const done = await page.evaluate(() => ({ title: document.querySelector('.bb-title')?.textContent, rtp: [...document.querySelectorAll('.bb-math-grid dd')].map(n => n.textContent), verdict: document.querySelector('.bb-verdict')?.textContent,
+    const done = await page.evaluate(() => ({ title: document.querySelector('.bb-title')?.textContent, rtp: [...document.querySelectorAll('.bb-math-grid dd')].map(n => n.textContent), verdict: document.querySelector('.bb-verdict')?.textContent, verdictKind: document.querySelector('.bb-verdict')?.dataset.verdict,
       frames: document.querySelectorAll('.bb-frames img').length, files: [...document.querySelectorAll('.bb-files li')].map(n => n.textContent), stages: Object.fromEntries([...document.querySelectorAll('.bb-stage')].map(n => [n.textContent, n.dataset.state])) }));
     check(label + ': the maths card shows the streamed numbers', done.rtp[0] === '96,5 %' && done.rtp.includes('1 på 338') && done.rtp.includes('Hög'), JSON.stringify(done.rtp));
-    check(label + ': playtest frames and verdict are shown', done.frames === 2 && /Allt bevisat · 3 av 3/.test(done.verdict || ''), done.verdict);
+    check(label + ': playtest frames and verdict are shown', done.frames === 2 && done.verdictKind === 'proven' && /Allt bevisat · 3 av 3/.test(done.verdict || ''), done.verdict);
     check(label + ': every stage that ran is done, and the game is named', ['Stil', 'Grafik', 'Matematik', 'Bygge', 'Speltest', 'Sparat'].every(s => done.stages[s] === 'done') && done.title === 'Lantern Tide', JSON.stringify(done.stages));
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });

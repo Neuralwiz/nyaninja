@@ -3006,6 +3006,27 @@ test('exploration of a signed artifact cannot satisfy or cancel the gameplay con
   assert.equal(kept.gameplayStatus, 'passed');
 });
 
+test('project_build and explore_signed_artifact run the live lane, and Studio cannot treat it as proof', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const build = source.slice(source.indexOf("name: 'project_build'"), source.indexOf("name: 'explore_signed_artifact'"));
+  assert.match(build, /runArtifactExploration\(/);
+  assert.match(build, /maxActions: 4/);
+  assert.match(build, /signal,/);
+  assert.match(build, /EXPLORATION ONLY, NOT A GAMEPLAY PASS/);
+  const tool = source.slice(source.indexOf("name: 'explore_signed_artifact'"), source.indexOf("name: 'browser_handoff'"));
+  assert.match(tool, /runArtifactExploration\(/);
+  assert.match(tool, /LATEST_SIGNED_BUILD_ARTIFACT_UNAVAILABLE/);
+  assert.match(source, /phase: 'exploration'/);
+  assert.match(source, /'gameplay\.exploration_started', 'gameplay\.exploration_completed'/);
+  const studio = await readFile(new URL('../demo/studio/studio.js', import.meta.url), 'utf8');
+  const board = studio.slice(studio.indexOf('const buildBoard='), studio.indexOf('return {status,ledger,finish,clear}'));
+  assert.match(board, /phase==="exploration"/);
+  assert.match(board, /verdict\.dataset\.verdict==="exploration_only"/);
+  assert.match(board, /delete verdict\.dataset\.verdict/);
+  const exploration = board.slice(board.indexOf('phase==="exploration"'), board.indexOf('phase==="game_saved"'));
+  assert.doesNotMatch(exploration, /mark\("test","done"\)/);
+});
+
 
 test('artifact gameplay probe orders restart snapshots around the real restart click', () => {
   const artifactDigest='e'.repeat(64);
