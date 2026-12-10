@@ -338,9 +338,14 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
   assert.match(agent, /if \(!manifest\) throw new Error\("SAVED_GAME_ARTIFACT_NOT_FOUND"\)/);
   assert.match(agent, /bytes\[0\] === 0xff && bytes\[1\] === 0xd8/);
   assert.match(agent, /async listSavedGames\(\)/);
+  assert.match(agent, /const next = \[entry\]/, 'one project keeps one current game card across builds');
+  assert.match(agent, /async clearSavedGames\(\)/);
+  assert.match(agent, /SAVED_GAME_THUMB_PREFIX \+ game\.artifactDigest/);
   assert.match(agent, /async getSavedGameThumbnail\(/);
   const api = await read('../src/runner/worker-api.mjs');
   assert.match(api, /parts\[3\] === 'games' && parts\[5\] === 'thumbnail'/);
+  assert.match(api, /parts\[3\] === 'games' && request\.method === 'DELETE'/);
+  assert.match(api, /agent\.clearSavedGames\(\)/);
   assert.match(api, /parts\[3\] === 'asset' && request\.method === 'GET'/);
   assert.match(api, /createBuildArtifactPreviewCapability\(\{ projectId, executionNamespaceId, artifactDigest: game\.artifactDigest \}\)/);
   assert.match(api, /executionAgent\.saveBuildArtifactGame\(\{/);
