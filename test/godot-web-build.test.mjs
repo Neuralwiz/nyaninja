@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { canonicalJson } from '../src/core/journal.mjs';
+import { validateAdapterDeclaration } from '../src/core/adapter-contract.mjs';
 import {
-  createGodotWebArtifactManifest, createGodotWebBuildPlan
+  createGodotWebAdapter, createGodotWebArtifactManifest, createGodotWebBuildPlan
 } from '../src/adapters/game/godot-web-build.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -13,6 +14,7 @@ const toolchain = {
   toolchainId: 'ci/godot-web-4-7',
   engine: 'godot',
   adapterId: 'nyaninja/godot-web',
+  adapterVersion: '1.0.0',
   version: '4.7.0',
   executable: '/opt/runtime/godot',
   binarySha256: 'a'.repeat(64),
@@ -211,4 +213,14 @@ test('export manifest rejects incomplete inventories, duplicate paths, unsafe by
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, sourceRevision: 'not-a-digest'
   }), /GODOT_ARTIFACT_BINDING_INVALID/);
+});
+
+test('exposes Godot as an explicit adapter with honest production limitations', () => {
+  const adapter = createGodotWebAdapter({ toolchainProfile: toolchain });
+  const declaration = validateAdapterDeclaration(adapter);
+  assert.equal(declaration.adapterId, toolchain.adapterId);
+  assert.ok(declaration.operations.some(item => item.id === 'runtime.plan_web_export'));
+  assert.equal(declaration.capabilities.find(item => item.id === 'runtime.web_export_execution').status, 'unsupported');
+  assert.equal(declaration.capabilities.find(item => item.id === 'runtime.immutable_artifact_publish').status, 'unsupported');
+  assert.equal(declaration.capabilities.find(item => item.id === 'runtime.browser_startup_probe').status, 'best_effort');
 });
