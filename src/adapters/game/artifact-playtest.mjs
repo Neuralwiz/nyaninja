@@ -334,7 +334,9 @@ export async function runArtifactPlaytest({ executeBrowser, artifactUrl, artifac
         const sha256 = frameDigest(fetched?.status === 'completed' ? fetched.result : null);
         if (!sha256) continue;
         item.sha256 = sha256;
-        frames.push({ label: item.label, mediaType: 'image/jpeg', data: fetched.result.data, sha256 });
+        const frame = { label: item.label, mediaType: 'image/jpeg', data: fetched.result.data, sha256 };
+        frames.push(frame);
+        emit({ type: 'gameplay.playtest_frame', scenario: id, ...frame });
       } catch {}
     }
     emit({ type: 'gameplay.playtest_scenario_completed', scenario: id, index: index + 1, count: plan.length, ok: !run.scenarios[id].error });
