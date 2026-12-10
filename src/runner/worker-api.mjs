@@ -24,7 +24,7 @@ import { runArtifactPlaytest } from '../adapters/game/artifact-playtest.mjs';
 import { extractGameClaims, compactLedger, ledgerRepairBrief } from '../core/game-claim-ledger.mjs';
 import { validateGameRequirementContract } from '../core/game-requirement-contract.mjs';
 import { validateRequirementContract } from '../core/requirement-contract.mjs';
-import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
+import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, isGamePlaytestRequest, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
@@ -3230,9 +3230,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         let playtestFrames = [];
         let renderedAnimationAssets = [];
         const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
-        const explicitGamePlaytest = /\b(?:testa\s+(?:spelet(?:\s+själv)?|själv\s+med\s+spelet)|speltest|spela\s+själv|spela\s+igenom|playtest|play\s+through|test\s+the\s+game)\b/i.test(ownerGoal);
-        const contextualSelfPlaytest = gameProjectInspected && /\btesta\s+själv\b/i.test(ownerGoal);
-        const playtestRequested = explicitGamePlaytest || contextualSelfPlaytest;
+        const playtestRequested = isGamePlaytestRequest(ownerGoal, { gameProjectInspected });
         if ((gameClaims.length || gameRequirementContract?.objectives?.length || playtestRequested) && artifactPreview && browserEvidence.status !== 'failed') {
           try {
             const playtest = await runArtifactPlaytest({
