@@ -58,6 +58,7 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
       schema: 'nyaninja/mission-requirement-control/v1',
       status: 'waiting_for_input',
       missionId, projectId, missionState: mission.state,
+      gameDesign: mission.requirementContract?.gameDesign ?? null,
       recommendation: 'await_owner_input',
       reason: 'OWNER_INPUT_REQUIRED',
       requirements: []
@@ -68,6 +69,7 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
       schema: 'nyaninja/mission-requirement-control/v1',
       status: 'waiting_for_approval',
       missionId, projectId, missionState: mission.state,
+      gameDesign: mission.requirementContract?.gameDesign ?? null,
       recommendation: 'await_owner_approval',
       reason: 'OWNER_APPROVAL_REQUIRED',
       approval: mission.pendingApproval ?? null,
@@ -94,6 +96,7 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
       status: 'plan_missing',
       missionId, projectId, missionState: mission.state,
       contractDigest: contract.digest ?? null,
+      gameDesign: contract.gameDesign ?? null,
       planStatus: 'not_committed',
       recommendation: 'commit_requirement_mapped_plan',
       reason: 'MISSION_PLAN_NOT_COMMITTED',
@@ -183,6 +186,7 @@ export async function readMissionRequirementControl({ coordinator, projectId, mi
     planDigest: mission.planDigest,
     contractDigest: coverage.contractDigest,
     sourceDigest: coverage.sourceDigest,
+    gameDesign: contract.gameDesign ?? null,
     // An empty run set means execution has not emitted a journal yet; it is not proof of journal integrity.
     journalIntegrity: journals.length > 0 ? coverage.journalIntegrity : 'not_started',
     summary: coverage.summary,
