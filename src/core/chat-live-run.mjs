@@ -13,6 +13,7 @@
 
 export const LIVE_RUN_RULES = Object.freeze({
   watchdogMs: 30_000,          // how often a running host checks that its run is still alive
+  maxWallClockMs: 10 * 60_000, // absolute lifetime; independent of subscriber presence or active-time accounting
   retainMs: 15 * 60_000,       // how long a finished run's events stay replayable
   heartbeatMs: 15_000,         // keep-alive for subscribers while the agent is quiet
   maxFrames: 20_000,           // replay window; older frames make a late subscriber fall back to the journal
@@ -168,11 +169,13 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     } catch {}
     if (pump?.epoch !== runEpoch) return;
     const stopped = pump.stopped;
+    const stopReason = pump.stopReason;
     pump = null;
     const record = await storage.get(LIVE_RUN_RECORD_KEY);
     if (!record || record.epoch !== runEpoch) return;
     if (stopped || terminal === 'done' || terminal === 'error') {
-      finished = { status: stopped ? 'stopped' : terminal === 'done' ? 'completed' : 'failed', at: now() };
+      const status = stopped ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
+      finished = { status, at: now() };
       await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at });
       await setAlarm(finished.at + rules.retainMs);
       endAll(finished.status);
@@ -189,9 +192,12 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
   async function launch({ url, headers, requestBody, message, clientMessageId, requestFingerprint }) {
     const runEpoch = randomId();
     // Only metadata is kept: no project key and no request body outlive the request they belong to.
-    const next = { epoch: runEpoch, status: 'running', startedAt: now(), message, clientMessageId, requestFingerprint };
+    const startedAt = now();
+    const maxWallClockMs = Number.isSafeInteger(rules.maxWallClockMs) && rules.maxWallClockMs > 0
+      ? rules.maxWallClockMs : LIVE_RUN_RULES.maxWallClockMs;
+    const next = { epoch: runEpoch, status: 'running', startedAt, deadlineAt: startedAt + maxWallClockMs, message, clientMessageId, requestFingerprint };
     await storage.put(LIVE_RUN_RECORD_KEY, next);
-    await setAlarm(now() + rules.watchdogMs);
+    await setAlarm(Math.min(now() + rules.watchdogMs, next.deadlineAt));
     let response;
     try { response = await runChat({ url, headers, body: requestBody }); }
     catch (error) { response = json(503, { ok: false, error: 'LIVE_RUN_START_FAILED', message: String(error?.message ?? error).slice(0, 160) }); }
@@ -205,8 +211,9 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       epoch = runEpoch; seq = 0; frames = []; replayBytes = 0; replayFloor = 0; finished = null;
       for (const subscriber of [...subscribers]) send(subscriber, formatSseFrame('live_reset', { epoch }));
     }
-    pump = { epoch: runEpoch, message, clientMessageId: clientMessageId ?? null, requestFingerprint: requestFingerprint ?? null, reader: response.body.getReader(), stopped: false };
-    waitUntil(drain(pump.reader, runEpoch));
+    pump = { epoch: runEpoch, message, clientMessageId: clientMessageId ?? null, requestFingerprint: requestFingerprint ?? null, reader: response.body.getReader(), stopped: false, stopReason: null, drainPromise: null };
+    pump.drainPromise = drain(pump.reader, runEpoch);
+    waitUntil(pump.drainPromise);
     return { response: null };
   }
 
@@ -268,7 +275,7 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
           await setAlarm(paused.finishedAt + rules.retainMs);
           return json(409, { ok: false, error: 'LIVE_RUN_PAUSED', message: 'Den tidigare körningen avbröts när servern startades om. Hämta uppdragshistoriken och fortsätt uttryckligen i stället för att skicka samma startförfrågan igen.' });
         }
-        if (['completed', 'failed', 'stopped', 'abandoned'].includes(record.status)) {
+        if (['completed', 'failed', 'stopped', 'abandoned', 'timed_out'].includes(record.status)) {
           return json(409, { ok: false, error: 'LIVE_RUN_RESULT_NOT_REPLAYABLE', message: 'Det här uppdraget är redan avslutat. Hämta resultatet från uppdragshistoriken i stället för att starta om det.' });
         }
       }
@@ -336,7 +343,23 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       const record = await storage.get(LIVE_RUN_RECORD_KEY);
       if (!record) return;
       if (['running', 'interrupted'].includes(record.status)) {
-        if (pump) { await setAlarm(now() + rules.watchdogMs); return; }
+        if (Number.isFinite(record.deadlineAt) && now() >= record.deadlineAt) {
+          if (pump && pump.epoch === record.epoch) {
+            const activePump = pump;
+            activePump.stopped = true;
+            activePump.stopReason = 'wall_clock_limit';
+            publish('limit', { reason: 'MAX_WALL_CLOCK_EXCEEDED', deadlineAt: record.deadlineAt });
+            try { await activePump.reader.cancel('absolute run wall-clock limit exceeded'); } catch {}
+            try { await activePump.drainPromise; } catch {}
+          } else {
+            finished = { status: 'timed_out', at: now() };
+            await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'timed_out', finishedAt: finished.at });
+            endAll('timed_out');
+            await setAlarm(finished.at + rules.retainMs);
+          }
+          return;
+        }
+        if (pump) { await setAlarm(Math.min(now() + rules.watchdogMs, Number.isFinite(record.deadlineAt) ? record.deadlineAt : Infinity)); return; }
         finished = { status: 'paused', at: now() };
         await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'paused', finishedAt: finished.at });
         endAll('paused');
