@@ -925,6 +925,10 @@ const buildBoard=(()=>{
  };
  const reset=assistant=>{
   turn=assistant;stages={};assets=new Map();files=new Set();seenMath=false;ensure();
+  if(assistant&&el.parentElement!==assistant){
+   const body=assistant.querySelector(".message-body");
+   if(body)assistant.insertBefore(el,body);else assistant.append(el);
+  }
   el.querySelector(".bb-title").textContent="Nytt spel";el.querySelector(".bb-now").textContent="";
   for(const sel of [".bb-assets",".bb-math-grid",".bb-frames",".bb-files"])el.querySelector(sel).replaceChildren();
   el.querySelector(".bb-verdict").textContent="";
