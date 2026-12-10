@@ -312,6 +312,7 @@ test('non-slot game requests do not receive slot or casino production guidance',
   assert.ok(!guidance.includes('NyaSlot'));
   assert.ok(!guidance.includes('casino motifs'));
   assert.doesNotMatch(guidance, /\b(?:slots?|casino|reels?|free spins|scatter(?: symbols)?|payout|jackpots?)\b/i, 'generic game guidance must not contain slot-domain vocabulary');
+  assert.doesNotMatch(guidance, /\b(?:platformer|racing game|tactics game|survival game|tower defense game|action RPG|2D arcade game)\b/i, 'generic game guidance must not present a fixed genre catalogue');
   for (const phrase of ['SLOT DOMAIN SPECIALIZATION', 'STUDIO-LEVEL BIG MOMENTS', 'FREE SPINS', 'MEGA WIN', 'scatterTease', 'NyaSlot']) {
     assert.ok(!guidance.includes(phrase), 'slot-specific language leaked into generic guidance: ' + phrase);
   }
