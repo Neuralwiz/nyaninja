@@ -6296,8 +6296,11 @@ export async function handleRepairControlRequest(request, env) {
       }
     }
     // Follow (or stop) the mission's live run from where this browser left it.
-    const liveRunRoute = /^\/v1\/projects\/[^/]+\/missions\/([^/]+)\/live(\/stop)?$/.exec(url.pathname);
-    if (liveRunRoute && ((liveRunRoute[2] && request.method === 'POST') || (!liveRunRoute[2] && request.method === 'GET'))) {
+    // Follow, stop, or inspect a mission's live run. Status is a read-only host query.
+    const liveRunRoute = /^\\/v1\\/projects\\/[^/]+\\/missions\\/([^/]+)\\/live(?:\\/(stop|status))?$/.exec(url.pathname);
+    if (liveRunRoute && ((liveRunRoute[2] === 'stop' && request.method === 'POST') ||
+        (liveRunRoute[2] === 'status' && request.method === 'GET') ||
+        (!liveRunRoute[2] && request.method === 'GET'))) {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       let missionId;
@@ -6305,7 +6308,8 @@ export async function handleRepairControlRequest(request, env) {
       if (!LIVE_MISSION_ID.test(missionId)) return response(400, { ok: false, error: 'CHAT_MISSION_ID_INVALID' });
       const host = liveRunHost(env, projectId, missionId);
       if (!host) return response(404, { ok: false, error: 'LIVE_RUN_NOT_FOUND' });
-      if (liveRunRoute[2]) return host.fetch('https://live-run/stop', { method: 'POST' });
+      if (liveRunRoute[2] === 'stop') return host.fetch('https://live-run/stop', { method: 'POST' });
+      if (liveRunRoute[2] === 'status') return host.fetch('https://live-run/status', { method: 'GET' });
       const after = Number(url.searchParams.get('after') ?? 0);
       const epoch = url.searchParams.get('epoch') ?? '';
       if (!Number.isSafeInteger(after) || after < 0 || !/^[A-Za-z0-9-]{0,64}$/.test(epoch)) return response(400, { ok: false, error: 'LIVE_RUN_CURSOR_INVALID' });
