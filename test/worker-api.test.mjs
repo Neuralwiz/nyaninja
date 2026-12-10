@@ -3393,3 +3393,69 @@ test('R2 binary hydration accepts .jpeg and imports only source-referenced game 
   assert.deepEqual(fetched, [jpeg.objectKey]);
   assert.deepEqual(result.map(asset => asset.path), [jpeg.path]);
 });
+
+
+test('Creative Studio composition is stored in the authenticated project workspace with CAS history', async () => {
+  let stored = null;
+  const creativeCoordinator = {
+    ...stub,
+    async authorizeProjectAccess({ projectKey }) { return { authorized: projectKey === projectAccessKey }; },
+    async readWorkspaceFile(input) {
+      calls.push(['creativeReadWorkspaceFile', input]);
+      if (!stored) return null;
+      return { path: input.path, content: stored.content, sha256: stored.sha256, version: stored.version, nextOffset: null };
+    },
+    async writeWorkspaceFile(input) {
+      calls.push(['creativeWriteWorkspaceFile', input]);
+      if ((stored?.sha256 ?? null) !== input.expectedSha256) throw new Error('PROJECT_WORKSPACE_CONCURRENT_MODIFICATION');
+      stored = { content: input.content, sha256: 'd'.repeat(64), version: (stored?.version ?? 0) + 1 };
+      return { sha256: stored.sha256, version: stored.version, revision: stored.version };
+    }
+  };
+  const creativeEnv = { ...env, REPAIR_COORDINATOR: { getByName() { return creativeCoordinator; } } };
+  const path = '/v1/projects/' + previewProjectId + '/creative-studio/composition';
+  const cookie = projectAccessCookieHeader(previewProjectId, projectAccessKey);
+  const denied = await handleRepairControlRequest(new Request('https://repair.example' + path), creativeEnv);
+  assert.equal(denied.status, 401);
+
+  const initial = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    headers: { cookie }
+  }), creativeEnv));
+  assert.equal(initial.status, 200);
+  assert.equal(initial.body.composition, null);
+  assert.equal(initial.body.sha256, null);
+
+  const composition = {
+    name: 'Portal', width: 960, height: 600, duration: 2400, loop: true,
+    layers: [{ id: 'layer-one', type: 'circle', name: 'Glow', x: 480, y: 300, size: 1,
+      color: '#d98b52', text: '', rotation: 0, opacity: 1, animation: 'float' }],
+    libraryAssets: []
+  };
+  const created = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'PUT', headers: { cookie, origin: 'https://repair.example', 'content-type': 'application/json' },
+    body: JSON.stringify({ composition, expectedSha256: null })
+  }), creativeEnv));
+  assert.equal(created.status, 200);
+  assert.equal(created.body.version, 1);
+  assert.equal(stored.content.includes('nyaninja/creative-studio-composition/v1'), true);
+  assert.ok(calls.some(([name, input]) => name === 'creativeWriteWorkspaceFile' && input.path === 'data/creative-studio/composition.json'));
+
+  const loaded = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    headers: { cookie }
+  }), creativeEnv));
+  assert.equal(loaded.body.composition.name, 'Portal');
+  assert.equal(loaded.body.sha256, 'd'.repeat(64));
+
+  const conflict = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'PUT', headers: { cookie, origin: 'https://repair.example', 'content-type': 'application/json' },
+    body: JSON.stringify({ composition, expectedSha256: '0'.repeat(64) })
+  }), creativeEnv));
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.body.error, 'CREATIVE_STUDIO_VERSION_CONFLICT');
+
+  const csrf = await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'PUT', headers: { cookie, origin: 'https://evil.example', 'content-type': 'application/json' },
+    body: JSON.stringify({ composition, expectedSha256: 'd'.repeat(64) })
+  }), creativeEnv);
+  assert.equal(csrf.status, 403);
+});

@@ -1,4 +1,5 @@
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
+import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
 import { webProductionGuidance } from '../core/web-production-guidance.mjs';
 import { WEB_DESIGN_AUDIT_EXPRESSION, WEB_PERF_PROBE, webDesignFindings } from '../core/web-design-audit.mjs';
@@ -939,7 +940,7 @@ function statusFor(code) {
   if (code === 'REPAIR_CONTROL_INTERNAL_ERROR' || code === 'RUNNER_CAS_RETRY_EXHAUSTED') return 500;
   if (code === 'RUNNER_JOB_NOT_FOUND' || code === 'MISSION_NOT_FOUND') return 404;
   if (code.startsWith('RUNNER_') || code.startsWith('MISSION_') ||
-      code.startsWith('PROJECT_WORKSPACE_') || code.startsWith('REPAIR_CONTROL_')) return 400;
+      code.startsWith('PROJECT_WORKSPACE_') || code.startsWith('CREATIVE_STUDIO_') || code.startsWith('REPAIR_CONTROL_')) return 400;
   return 500;
 }
 
@@ -5677,6 +5678,53 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    const creativeStudioCompositionRoute = parts.length === 5 &&
+      parts[3] === 'creative-studio' && parts[4] === 'composition';
+    if (creativeStudioCompositionRoute && ['GET', 'PUT'].includes(request.method)) {
+      if (request.method === 'PUT') {
+        const origin = request.headers.get('origin');
+        if (origin && origin !== url.origin) return response(403, { ok: false, error: 'CREATIVE_STUDIO_ORIGIN_REJECTED' });
+      }
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const path = 'data/creative-studio/composition.json';
+      if (request.method === 'GET') {
+        try {
+          const saved = await access.project.readWorkspaceFile({ path, offset: 0, maxChars: 48 * 1024 });
+          if (!saved) return response(200, { ok: true, composition: null, sha256: null, version: null });
+          if (saved.nextOffset !== null) return response(503, { ok: false, error: 'CREATIVE_STUDIO_DOCUMENT_TOO_LARGE' });
+          const composition = JSON.parse(saved.content);
+          const normalized = normalizeCreativeStudioComposition(composition, projectId);
+          if (normalized.content !== saved.content) return response(503, { ok: false, error: 'CREATIVE_STUDIO_DOCUMENT_CORRUPT' });
+          return response(200, { ok: true, composition: normalized.document, sha256: saved.sha256, version: saved.version });
+        } catch { return response(503, { ok: false, error: 'CREATIVE_STUDIO_READ_FAILED' }); }
+      }
+      let body;
+      try { body = await readJson(request, 56 * 1024); }
+      catch (error) { return errorResponse(error); }
+      if (body.expectedSha256 !== null &&
+          (typeof body.expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(body.expectedSha256))) {
+        return response(400, { ok: false, error: 'CREATIVE_STUDIO_EXPECTED_HASH_INVALID' });
+      }
+      let normalized;
+      try { normalized = normalizeCreativeStudioComposition(body.composition, projectId); }
+      catch (error) { return errorResponse(error); }
+      try {
+        const saved = await access.project.writeWorkspaceFile({
+          path, content: normalized.content,
+          mode: body.expectedSha256 === null ? 'create' : 'replace',
+          expectedSha256: body.expectedSha256
+        });
+        return response(200, { ok: true, sha256: saved.sha256, version: saved.version, revision: saved.revision });
+      } catch (error) {
+        if (error?.message === 'PROJECT_WORKSPACE_CONCURRENT_MODIFICATION' ||
+            error?.message === 'PROJECT_WORKSPACE_FILE_ALREADY_EXISTS' ||
+            error?.message === 'PROJECT_WORKSPACE_FILE_NOT_FOUND') {
+          return response(409, { ok: false, error: 'CREATIVE_STUDIO_VERSION_CONFLICT' });
+        }
+        return errorResponse(error);
+      }
+    }
     // The room state lives in the same project Durable Object as the owner, workspace and mission journal.
     // Joining is invite-capability based; gameplay actions require the per-player bearer token.
     if (parts.length === 5 && parts[3] === 'world' && parts[4] === 'rooms' && request.method === 'POST') {
