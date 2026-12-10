@@ -176,7 +176,7 @@ try {
     for (let attempt = 0; attempt < 80 && chatPosts.length < chatPostOffset + 3; attempt++) await new Promise(resolve => setTimeout(resolve, 100));
     const gameRequest = chatPosts[chatPostOffset + 1] || {};
     const rerunRequest = chatPosts[chatPostOffset + 2] || {};
-    check(label + ': rerun button starts a second chat request for the same project', chatPosts.length === chatPostOffset + 3 && rerunRequest.projectId === gameRequest.projectId && /speltest/i.test(rerunRequest.message || ''), JSON.stringify({ count: chatPosts.length - chatPostOffset, project: rerunRequest.projectId === gameRequest.projectId, message: String(rerunRequest.message || '').slice(0, 100) }));
+    check(label + ': rerun button starts a second chat request for the same project', chatPosts.length === chatPostOffset + 3 && typeof gameRequest.projectId === 'string' && gameRequest.projectId.length > 0 && rerunRequest.projectId === gameRequest.projectId && /speltest/i.test(rerunRequest.message || ''), JSON.stringify({ count: chatPosts.length - chatPostOffset, project: rerunRequest.projectId === gameRequest.projectId, message: String(rerunRequest.message || '').slice(0, 100) }));
     const secondPlaytest = release?.(); release = null;
     if (secondPlaytest) await secondPlaytest;
     await page.waitForFunction(() => {
