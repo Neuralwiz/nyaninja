@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { evaluateClaimLedger } from '../src/core/game-claim-ledger.mjs';
 import {
   createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, latestBuildLedger,
-  playtestStatusLabel, isGamePlaytestRequest, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt
+  playtestStatusLabel, isGamePlaytestRequest, isGameProjectInspection, createGameRuntimeKitTool, needsClosingRetest, closingRetestReceipt
 } from '../src/runner/game-proof-integration.mjs';
 import { GAME_RUNTIME_KIT_PATH } from '../src/core/game-runtime-kit.mjs';
 
@@ -176,4 +176,14 @@ test('chat playtest intent is game-specific and supports a short follow-up after
   assert.equal(isGamePlaytestRequest('testa webbappen'), false);
   assert.equal(isGamePlaytestRequest('testa själv'), false);
   assert.equal(isGamePlaytestRequest('testa själv', { gameProjectInspected: true }), true);
+});
+
+
+test('game inspection does not mistake a generic canvas app for a game', () => {
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'phaser' }] } }), true);
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'custom-canvas' }] }, gameplaySignals: [{ status: 'source_signal_found' }] }), false);
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'custom-canvas' }] }, gameplaySignals: [{ status: 'source_signal_found' }, { status: 'source_signal_found' }] }), true);
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'unknown' }] }, gameplaySignals: [{ status: 'source_signal_found' }, { status: 'source_signal_found' }] }), false);
+  assert.equal(isGameProjectInspection({ project: { engines: [{ id: 'unknown' }] }, gameplaySignals: [{ status: 'source_signal_found' }, { status: 'source_signal_found' }, { status: 'source_signal_found' }] }), true);
+  assert.equal(isGameProjectInspection({ entrypoints: ['index.html:canvas'] }), false);
 });
