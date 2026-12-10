@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gameProductionGuidance } from '../src/core/game-production-guidance.mjs';
+import { gameProductionGuidance, isExplicitSlotRequest } from '../src/core/game-production-guidance.mjs';
 
 test('game production guidance registers complete owner-grounded requirements before implementation', () => {
   const guidance = gameProductionGuidance();
