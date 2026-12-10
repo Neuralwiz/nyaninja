@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import {
   createGodotWebArtifactManifest, createGodotWebBuildPlan
 } from '../src/adapters/game/godot-web-build.mjs';
@@ -31,7 +32,12 @@ const runtimeSelection = {
       capabilityId: 'runtime.web_export',
       probeId: 'godot/toolchain-integrity',
       status: 'conformance_verified',
-      evidenceSha256: 'e'.repeat(64),
+      evidenceSha256: sha256(canonicalJson({
+        version: toolchain.version,
+        executable: toolchain.executable,
+        binarySha256: toolchain.binarySha256,
+        exportTemplateSha256: toolchain.exportTemplateSha256
+      })),
       evidence: {
         version: toolchain.version,
         executable: toolchain.executable,
@@ -81,11 +87,12 @@ test('plan digest is deterministic and binds source, toolchain, and export prese
   const first = build(source);
   const second = build(source);
   assert.equal(first.digest, second.digest);
-  const changedToolchain = build({
+  const changedRevision = build({ ...source, workspaceDigest: 'e'.repeat(64) });
+  assert.notEqual(first.digest, changedRevision.digest);
+  assert.throws(() => build({
     ...source,
     toolchain: { ...toolchain, binarySha256: 'e'.repeat(64) }
-  });
-  assert.notEqual(first.digest, changedToolchain.digest);
+  }), /GODOT_TOOLCHAIN_SELECTION_MISMATCH/);
 });
 
 test('does not guess between multiple Web presets and supports an explicit owner choice', async () => {
