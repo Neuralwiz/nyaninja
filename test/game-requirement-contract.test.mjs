@@ -34,6 +34,7 @@ test('game intent detection is genre-agnostic and does not depend on a fixed gen
     'Create a roguelike',
     'Build a standalone RPG',
     'Skapa en liten spelvärld med utforskning',
+    'Skapa ett actionspel med bossar',
     'Make a playable metroidvania prototype'
   ]) assert.equal(isGameWorkIntent(request), true, request);
   assert.equal(isGameWorkIntent('Explain how a database index works'), false);
