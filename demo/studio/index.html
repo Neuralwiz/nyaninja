@@ -37,10 +37,11 @@
 <aside class="workspace-panel" id="workspacePanel" hidden>
   <div class="workspace-head">
     <span>Arbetsyta</span>
+    <span class="workspace-status" id="workspaceStatus" data-state="idle">Redo</span>
     <button type="button" class="workspace-close" id="workspaceClose" aria-label="Dölj arbetsyta">×</button>
   </div>
   <div class="workspace-body" id="workspaceBody">
-    <div class="workspace-empty">Spelet visas här medan det skapas.</div>
+    <div class="workspace-empty">Spelet visas här medan det skapas.<br><small>CSS uppdateras mjukt när möjligt.</small></div>
     <iframe id="workspacePreview" class="workspace-frame" sandbox="allow-scripts allow-forms allow-modals" title="Live förhandsvisning av spelet" hidden></iframe>
   </div>
 </aside>
