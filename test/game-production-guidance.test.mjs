@@ -317,3 +317,11 @@ test('slot production guidance is selected only by explicit positive slot intent
   assert.equal(isExplicitSlotRequest('Create a video slot game with original symbols'), true);
   assert.equal(isExplicitSlotRequest('Improve this casino game'), true);
 });
+
+
+test('game production guidance requires an open-vocabulary owner design contract', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of ['OPEN-VOCABULARY GAME DESIGN CONTRACT', 'Genre is free text', 'forbidden patterns', 'semantic conformance unverified']) {
+    assert.ok(guidance.includes(phrase), 'missing owner design rule: ' + phrase);
+  }
+});
