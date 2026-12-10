@@ -1516,6 +1516,14 @@ a.rail-action { text-decoration: none; }
 .mission-library[hidden] { display: none !important; }
 .prompt-shell:has(.mission-library:not([hidden])) .chat-log { display: none; }
 .mission-library-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.mission-library-heading > .game-library-actions { display: flex; flex-direction: row; align-items: center; gap: 8px; flex: 0 0 auto; }
+.game-library-clear {
+  min-height: 34px; padding: 0 10px; border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm); background: transparent; color: var(--text-3);
+  font: inherit; font-size: var(--fs-xs); font-weight: 550; cursor: pointer;
+}
+.game-library-clear:hover:not(:disabled) { background: var(--ink-3); color: var(--text-1); }
+.game-library-clear:disabled { opacity: .55; cursor: wait; }
 .mission-library-heading > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .mission-library-heading strong { color: var(--text-1); font-size: var(--fs-lg); font-weight: 600; letter-spacing: -.01em; }
 .mission-library-heading span { color: var(--text-3); font-size: var(--fs-sm); line-height: 1.5; }
