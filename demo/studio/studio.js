@@ -901,15 +901,16 @@ function openLedgerFrame(src,alt){
 const BOARD_STAGES=[["style","Stil"],["art","Grafik"],["math","Matematik"],["code","Kod"],["build","Bygge"],["test","Speltest"],["saved","Sparat"]];
 const BOARD_TOOL_STAGE={web_scaffold_app:"style",game_generate_asset_set:"art",game_generate_asset:"art",game_edit_asset:"art",slot_design_math:"math",project_build:"build",game_install_runtime_kit:"code",game_install_moments:"code",workspace_write_file:"code",workspace_edit_file:"code",workspace_append_file:"code"};
 const buildBoard=(()=>{
- let turn=null,el=null,stages={},assets=new Map(),files=new Set(),seenMath=false;
+ let turn=null,el=null,stages={},assets=new Map(),files=new Set(),playtestFrames=new Map(),seenMath=false;
  const ensure=()=>{
   if(el)return el;
   el=document.createElement("section");el.className="build-board";el.id="buildBoard";el.setAttribute("aria-label","Spelbygget live");
   el.innerHTML='<header class="bb-head"><span class="bb-kicker">Bygger live</span><strong class="bb-title">Nytt spel</strong><span class="bb-now" role="status" aria-live="polite"></span></header>'+
    '<ol class="bb-stages"></ol><div class="bb-body"><div class="bb-col bb-art" hidden><h3>Grafik</h3><div class="bb-assets"></div></div>'+
    '<div class="bb-col bb-math" hidden><h3>Matematik</h3><dl class="bb-math-grid"></dl></div>'+
-   '<div class="bb-col bb-test" hidden><h3>Speltest</h3><div class="bb-frames"></div><p class="bb-verdict"></p></div>'+
+   '<div class="bb-col bb-test" hidden><h3>Speltest</h3><p class="bb-progress" aria-live="polite"></p><div class="bb-progress-track" aria-hidden="true"><i></i></div><div class="bb-frames"></div><p class="bb-verdict"></p><button class="bb-rerun" type="button" hidden>Testa senaste versionen igen</button></div>'+
    '<div class="bb-col bb-code" hidden><h3>Kod</h3><ul class="bb-files"></ul></div></div>';
+  el.querySelector(".bb-rerun").addEventListener("click",()=>sendChatMessage("Kör ett nytt fullständigt speltest av den senaste spelversionen. Bygg en ny signerad artefakt från nuvarande källkod och låt NyaNinja spela igenom spelet med riktiga tangent- och musklick via Browser Run. Visa förlopp och skärmbilder direkt i chatten. Ändra inte spelet om inte testet hittar ett konkret fel; rapportera även sådant som inte gick att testa."));
   const host=turn||$("#chatLog").lastElementChild||$("#chatLog");
   const body=host.querySelector?.(".message-body");
   if(body)host.insertBefore(el,body);else host.append(el);
@@ -932,14 +933,14 @@ const buildBoard=(()=>{
   stages[id]=state;renderStages();
  };
  const reset=assistant=>{
-  turn=assistant;stages={};assets=new Map();files=new Set();seenMath=false;ensure();
+  turn=assistant;stages={};assets=new Map();files=new Set();playtestFrames=new Map();seenMath=false;ensure();
   if(assistant&&el.parentElement!==assistant){
    const body=assistant.querySelector(".message-body");
    if(body)assistant.insertBefore(el,body);else assistant.append(el);
   }
   el.querySelector(".bb-title").textContent="Nytt spel";el.querySelector(".bb-now").textContent="";
   for(const sel of [".bb-assets",".bb-math-grid",".bb-frames",".bb-files"])el.querySelector(sel).replaceChildren();
-  el.querySelector(".bb-verdict").textContent="";
+  el.querySelector(".bb-verdict").textContent="";el.querySelector(".bb-progress").textContent="";el.querySelector(".bb-progress-track i").style.width="0%";el.querySelector(".bb-rerun").hidden=true;
   for(const col of el.querySelectorAll(".bb-col"))col.hidden=true;
   renderStages();
   $("#gameRoom").classList.add("building");studioHasNews();
@@ -981,8 +982,28 @@ const buildBoard=(()=>{
    const ul=el.querySelector(".bb-files");ul.replaceChildren(...[...files].slice(-8).map(path=>{const li=document.createElement("li");li.textContent=path;return li;}));
   }
   if(phase==="closing_build")mark("build","active");
-  if(phase==="playtest"){mark("test",p.tone==="working"?"active":p.tone==="success"?"done":"warn");el.querySelector(".bb-test").hidden=false;}
+  if(phase==="playtest"){
+   mark("test",p.tone==="working"?"active":p.tone==="success"?"done":"warn");
+   el.querySelector(".bb-test").hidden=false;
+   if(p.progress&&Number.isSafeInteger(p.progress.index)&&Number.isSafeInteger(p.progress.count)&&p.progress.count>0){
+    const done=Math.max(0,Math.min(p.progress.count,p.progress.index-(p.progress.completed?0:1)));
+    el.querySelector(".bb-progress").textContent=(p.progress.completed?"Scenariot klart":"Spelar scenariot")+" · "+p.progress.index+" av "+p.progress.count;
+    el.querySelector(".bb-progress-track i").style.width=Math.round(done/p.progress.count*100)+"%";
+   }else if(p.label)el.querySelector(".bb-progress").textContent=String(p.label).slice(0,140);
+  }
   if(phase==="game_saved"){mark("saved","done");if(p.title){el.querySelector(".bb-title").textContent=p.title;titleCurrentProject(p.title);}gameLibraryItems=[];loadGameLibrary();}
+ };
+ const frame=(assistant,payload,{live=true}={})=>{
+  if(turn!==assistant||!el||!payload||payload.mediaType!=="image/jpeg"||typeof payload.data!=="string"||
+     payload.data.length>1_600_000||!/^[A-Za-z0-9+/]+={0,2}$/.test(payload.data)||!/^[a-f0-9]{64}$/.test(payload.sha256||"")||
+     !/^[a-z0-9-]{1,32}$/.test(payload.label||""))return;
+  const host=el.querySelector(".bb-frames"),key=String(payload.scenario||"final")+":"+payload.label;
+  const prior=playtestFrames.get(key);if(prior)prior.remove();
+  const figure=document.createElement("figure");figure.className="bb-playtest-frame";figure.dataset.live=live?"true":"false";
+  const image=document.createElement("img");image.alt="NyaNinja speltest · "+payload.label;image.src="data:image/jpeg;base64,"+payload.data;
+  const caption=document.createElement("figcaption");caption.textContent=String(payload.label).replace(/[-_]+/g," ");
+  figure.append(image,caption);host.append(figure);playtestFrames.set(key,figure);
+  while(playtestFrames.size>6){const [oldKey,oldNode]=playtestFrames.entries().next().value;oldNode.remove();playtestFrames.delete(oldKey);}
  };
  const ledger=(assistant,payload)=>{
   if(turn!==assistant||!el)return;
@@ -992,19 +1013,27 @@ const buildBoard=(()=>{
   el.querySelector(".bb-verdict").textContent=(led.verdict==="proven"?"Allt bevisat":led.verdict==="partial"?"Delvis bevisat":led.verdict==="unplayable"?"Inte spelbart än":"Ej testat")+(Number.isSafeInteger(sum.total)?" · "+(sum.proven??0)+" av "+sum.total:"");
   el.querySelector(".bb-verdict").dataset.verdict=String(led.verdict||"");
   mark("test",led.verdict==="proven"?"done":"warn");
-  const frames=(Array.isArray(payload.frames)?payload.frames:[]).filter(f=>f&&f.mediaType==="image/jpeg"&&typeof f.data==="string"&&/^[A-Za-z0-9+/]+=*$/.test(f.data)).slice(0,4);
-  el.querySelector(".bb-frames").replaceChildren(...frames.map(f=>{const img=document.createElement("img");img.alt="Speltestbild "+String(f.label||"");img.src="data:image/jpeg;base64,"+f.data;return img;}));
+  el.querySelector(".bb-progress").textContent="Speltestprotokollet är klart";
+  el.querySelector(".bb-progress-track i").style.width="100%";
+  el.querySelector(".bb-frames").replaceChildren();playtestFrames=new Map();
+  const frames=(Array.isArray(payload.frames)?payload.frames:[]).filter(f=>f&&f.mediaType==="image/jpeg"&&typeof f.data==="string"&&/^[A-Za-z0-9+/]+=*$/.test(f.data)&&/^[a-f0-9]{64}$/.test(f.sha256||"")).slice(0,6);
+  for(const f of frames)frame(assistant,{...f,scenario:"final"},{live:false});
+  el.querySelector(".bb-rerun").hidden=false;
  };
  const finish=assistant=>{if(turn!==assistant||!el)return;for(const key of Object.keys(stages))if(stages[key]==="active")stages[key]=key==="code"&&files.size?"done":"paused";renderStages();el.classList.add("finished");el.querySelector(".bb-kicker").textContent="Senaste bygget";};
  /** A build belongs to its conversation: switching chats takes it off Studio. */
  const clear=()=>{el?.remove();el=null;turn=null;$("#gameRoom").classList.remove("building");$("#studioEmpty").hidden=studioHasContent();};
- return {status,ledger,finish,clear};
+ return {status,ledger,frame,finish,clear};
 })();
 /** The same handlers for every stream: a new message, a resumed run and a recovered one. */
 function turnStreamHandlers(assistant,body,onDone){
  return {
   onDelta:text=>appendDraft(body,text),
-  onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
+  onStatus:(label,state={})=>{
+   turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});
+   if(state.phase==="artifact_preview_completed"&&state.artifactUrl&&Number.isSafeInteger(state.revision))showProjectPreview(state.revision,state.artifactUrl);
+  },
+  onPlaytestFrame:payload=>{buildBoard.frame(assistant,payload);followChat();},
   onHeartbeat:()=>noteTurnSignal(assistant),
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
@@ -1223,7 +1252,7 @@ function parseSseFrame(frame){
  }
  return {event,data:data.join("\n")};
 }
-async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
+async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onPlaytestFrame,onTerminalOutput,onLedger,onAssetPack}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
  if(!attach)ensureActiveMissionId();
@@ -1283,6 +1312,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   else if(event==="handoff")onHandoff?.(payload);
   else if(event==="handoff_released")onHandoff?.({...payload,released:true});
   else if(event==="screenshot")onScreenshot?.(payload);
+  else if(event==="playtest_frame")onPlaytestFrame?.(payload);
   else if(event==="ledger")onLedger?.(payload);
   else if(event==="asset_pack")onAssetPack?.(payload);
   else if(event==="terminal_output")onTerminalOutput?.(payload);
