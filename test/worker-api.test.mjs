@@ -3295,6 +3295,22 @@ test('game outcome follows the playtest claim ledger and goes stale after edits'
   assert.equal(malformedDigest.gameplayStatus, 'not_run');
   assert.equal(malformedDigest.artifactPreviewUrl, null);
 
+  const malformedClaimsLedger = { ...ledger('ok'), claims: { not: 'an array' } };
+  const malformedClaims = summarize([build(malformedClaimsLedger)], goal);
+  assert.equal(malformedClaims.status, 'incomplete');
+  assert.equal(malformedClaims.reason, 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH');
+  assert.equal(malformedClaims.gameplayStatus, 'not_run');
+  assert.equal(malformedClaims.artifactPreviewUrl, null);
+  assert.equal(malformedClaims.claimLedgerArtifactMismatch, true);
+
+  const malformedFrameLedger = { ...ledger('ok'), claims: ledger('ok').claims.map((row, index) =>
+    index === 0 ? { ...row, frames: { broken: true } } : row) };
+  const malformedFrame = summarize([build(malformedFrameLedger)], goal);
+  assert.equal(malformedFrame.status, 'incomplete');
+  assert.equal(malformedFrame.reason, 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH');
+  assert.equal(malformedFrame.gameplayStatus, 'not_run');
+  assert.equal(malformedFrame.artifactPreviewUrl, null);
+
   assert.equal(repairWouldRun(null), false);
 });
 
