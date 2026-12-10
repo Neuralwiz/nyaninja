@@ -237,3 +237,27 @@ test('execution gate fails closed for unregistered, missing-plan, blocked, recon
     status: 'evaluated', recommendation: 'no_requirement_work_remaining', reason: 'ALL_REQUIREMENTS_VERIFIED'
   }).reason, 'ALL_REQUIREMENTS_VERIFIED');
 });
+
+
+test('Mission requirement status carries the authoritative game design into continuation', async () => {
+  const gameDesign = {
+    genre: 'precision movement platformer',
+    genreEvidence: 'platformer',
+    certainty: 'explicit',
+    coreLoop: 'Chain wall-jumps between moving towers.',
+    coreLoopEvidence: 'wall-jumps between moving towers',
+    visualDirection: 'Hand-painted stone towers at dusk.',
+    constraints: ['No casino imagery'],
+    forbiddenPatterns: ['Slot symbols and payout overlays'],
+    readiness: 'ready',
+    blockingQuestion: null
+  };
+  const gameContract = { ...contract, schema: 'nyaninja/game-requirement-contract/v1', gameDesign };
+  const result = await readMissionRequirementControl({
+    coordinator: coordinator({ requirementContract: gameContract, plan: null }),
+    projectId: 'project-1', missionId: 'mission-1'
+  });
+  assert.equal(result.status, 'plan_missing');
+  assert.equal(result.gameDesign.genre, 'precision movement platformer');
+  assert.deepEqual(result.gameDesign.forbiddenPatterns, ['Slot symbols and payout overlays']);
+});
