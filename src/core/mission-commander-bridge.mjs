@@ -418,50 +418,97 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       });
 
       let requirementEvidenceRecorded = 0;
-      if (result?.status === 'completed' && mission.requirementContract?.objectives?.length &&
-          runtime.journal && typeof runtime.journal.append === 'function' && typeof runtime.runId === 'string') {
+      if (result?.status === 'completed' && mission.requirementContract != null) {
+        const blockedForEvidence = reason => ({
+          ...result, status: 'blocked', reason, missionId, projectId,
+          planDigest: compiledPlan.planDigest, requirementEvidenceRecorded
+        });
+        const contract = mission.requirementContract;
+        if (!Array.isArray(contract.objectives) || contract.objectives.length < 1 ||
+            contract.objectives.length > 24 ||
+            !/^[a-f0-9]{64}$/.test(contract.sourceDigest ?? '') ||
+            !/^[a-f0-9]{64}$/.test(contract.digest ?? '') ||
+            !['nyaninja/game-requirement-contract/v1', 'nyaninja/requirement-contract/v1'].includes(contract.schema) ||
+            typeof contract.intent !== 'string' ||
+            createHash('sha256').update(contract.intent).digest('hex') !== contract.sourceDigest ||
+            createHash('sha256').update(JSON.stringify({
+              schema: contract.schema, intent: contract.intent,
+              objectives: contract.objectives, sourceDigest: contract.sourceDigest
+            })).digest('hex') !== contract.digest) {
+          return blockedForEvidence('MISSION_REQUIREMENT_CONTRACT_INVALID');
+        }
+        if (!runtime.journal || typeof runtime.journal.append !== 'function' ||
+            !Array.isArray(runtime.journal.entries) ||
+            typeof runtime.runId !== 'string' || !runtime.runId.trim()) {
+          return blockedForEvidence('MISSION_REQUIREMENT_EVIDENCE_CONTEXT_UNAVAILABLE');
+        }
+        const objectiveIds = contract.objectives.map(objective => objective?.id);
+        if (objectiveIds.some(id => typeof id !== 'string' || !id.trim()) ||
+            new Set(objectiveIds).size !== objectiveIds.length) {
+          return blockedForEvidence('MISSION_REQUIREMENT_CONTRACT_INVALID');
+        }
+        const mappedIds = new Set(compiledPlan.tasks.flatMap(task =>
+          Array.isArray(task.requirementIds) ? task.requirementIds : []));
+        if (objectiveIds.some(id => !mappedIds.has(id)) ||
+            [...mappedIds].some(id => !objectiveIds.includes(id))) {
+          return blockedForEvidence('MISSION_REQUIREMENT_MAPPING_INCOMPLETE');
+        }
         try {
           const ledger = createEvidenceLedger({ journal: runtime.journal });
-          const existingEvidenceIds = new Set(runtime.journal.entries
-            .filter(entry => entry?.kind === 'evidence')
-            .map(entry => entry.input?.evidence?.evidenceId)
-            .filter(value => typeof value === 'string'));
-          const sourceDigest = mission.requirementContract.sourceDigest;
-          if (!/^[a-f0-9]{64}$/.test(sourceDigest ?? '')) throw new Error('MISSION_REQUIREMENT_SOURCE_DIGEST_INVALID');
           for (const task of compiledPlan.tasks) {
+            const requirementIds = task.requirementIds ?? [];
+            if (requirementIds.length === 0) continue;
             const state = result.taskStates?.[task.id];
             const artifactDigest = state?.result?.artifactDigest;
             const evaluatorDigest = state?.verification?.evaluatorDigest;
             if (state?.status !== 'completed' || state.verification?.status !== 'passed' ||
                 !/^[a-f0-9]{64}$/.test(state.resultDigest ?? '') ||
                 !/^[a-f0-9]{64}$/.test(artifactDigest ?? '') ||
-                !/^[a-f0-9]{64}$/.test(evaluatorDigest ?? '')) continue;
-            for (const requirementId of task.requirementIds ?? []) {
+                !/^[a-f0-9]{64}$/.test(evaluatorDigest ?? '')) {
+              return blockedForEvidence('MISSION_REQUIREMENT_TASK_EVIDENCE_INCOMPLETE');
+            }
+            for (const requirementId of requirementIds) {
               const evidenceId = 'ev_' + createHash('sha256').update(canonicalJson({
                 projectId, missionId, planDigest: compiledPlan.planDigest, taskId: task.id,
-                requirementId, sourceDigest, resultDigest: state.resultDigest, artifactDigest, evaluatorDigest
+                requirementId, sourceDigest: contract.sourceDigest, resultDigest: state.resultDigest,
+                artifactDigest, evaluatorDigest
               })).digest('hex').slice(0, 48);
-              if (existingEvidenceIds.has(evidenceId)) continue;
-              await ledger.append({
-                evidenceId, runId: runtime.runId, projectId, missionId,
-                kind: 'test', status: 'passed',
-                subjectType: 'requirement', subjectId: requirementId,
-                sourceDigest, artifactDigest, evaluatorDigest,
-                references: [
-                  { kind: 'mission_plan', id: compiledPlan.planDigest, digest: compiledPlan.planDigest },
-                  { kind: 'mission_task', id: task.id, digest: state.resultDigest }
-                ]
-              });
-              existingEvidenceIds.add(evidenceId);
-              requirementEvidenceRecorded += 1;
+              let entry = runtime.journal.entries.find(candidate =>
+                candidate?.kind === 'evidence' &&
+                candidate.input?.evidence?.evidenceId === evidenceId);
+              if (!entry) {
+                await ledger.append({
+                  evidenceId, runId: runtime.runId, projectId, missionId,
+                  kind: 'test', status: 'passed',
+                  subjectType: 'requirement', subjectId: requirementId,
+                  sourceDigest: contract.sourceDigest, artifactDigest, evaluatorDigest,
+                  references: [
+                    { kind: 'mission_plan', id: compiledPlan.planDigest, digest: compiledPlan.planDigest },
+                    { kind: 'mission_task', id: task.id, digest: state.resultDigest }
+                  ]
+                });
+                requirementEvidenceRecorded += 1;
+                entry = runtime.journal.entries.find(candidate =>
+                  candidate?.kind === 'evidence' &&
+                  candidate.input?.evidence?.evidenceId === evidenceId);
+              }
+              const evidence = entry?.input?.evidence;
+              const refs = evidence?.references ?? [];
+              if (!evidence || evidence.status !== 'passed' ||
+                  evidence.runId !== runtime.runId || evidence.projectId !== projectId ||
+                  evidence.missionId !== missionId ||
+                  evidence.subject?.type !== 'requirement' || evidence.subject?.id !== requirementId ||
+                  evidence.digests?.source !== contract.sourceDigest ||
+                  evidence.digests?.artifact !== artifactDigest ||
+                  evidence.digests?.evaluator !== evaluatorDigest ||
+                  !refs.some(ref => ref.kind === 'mission_plan' && ref.id === compiledPlan.planDigest && ref.digest === compiledPlan.planDigest) ||
+                  !refs.some(ref => ref.kind === 'mission_task' && ref.id === task.id && ref.digest === state.resultDigest)) {
+                return blockedForEvidence('MISSION_REQUIREMENT_EVIDENCE_BINDING_INVALID');
+              }
             }
           }
         } catch {
-          return {
-            ...result, status: 'blocked', reason: 'MISSION_REQUIREMENT_EVIDENCE_PERSISTENCE_FAILED',
-            missionId, projectId, planDigest: compiledPlan.planDigest,
-            requirementEvidenceRecorded
-          };
+          return blockedForEvidence('MISSION_REQUIREMENT_EVIDENCE_PERSISTENCE_FAILED');
         }
       }
 

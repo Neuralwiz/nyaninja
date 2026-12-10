@@ -426,3 +426,114 @@ test('Commander persists bounded task transitions into the canonical Mission eve
   assert.ok(activity.every(event => event.idempotencyKey.length <= 160));
   assert.ok(activity.every(event => !Object.hasOwn(event.payload, 'result')));
 });
+
+
+test('Commander blocks completion when a mapped requirement task has no artifact-bound evidence', async () => {
+  const intent = 'Build a web app with a searchable project list.';
+  const contractBody = {
+    schema: 'nyaninja/requirement-contract/v1', intent,
+    objectives: [{ id: 'search-projects', sourceText: 'searchable project list', outcome: 'Search filters the list', importance: 0.9 }],
+    sourceDigest: createHash('sha256').update(intent).digest('hex')
+  };
+  const requirementContract = {
+    ...contractBody,
+    digest: createHash('sha256').update(JSON.stringify(contractBody)).digest('hex')
+  };
+  const plan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1,
+      tasks: [{ id: 'build-search', goal: 'Build searchable project list', requirementIds: ['search-projects'],
+        capability: { id: 'research', version: '1' }, risk: 'read', permissions: ['web.read'],
+        dependsOn: [], context: { toolArguments: { query: 'build' } }, resultSchema: 'nyaninja/task-result/v1' }]
+    }, capabilityProfiles: profiles
+  });
+  const journal = new RunJournal({ runId: 'run-incomplete', projectId: 'project-1', missionId: 'mission-1' });
+  let mission = { projectId: 'project-1', missionId: 'mission-1', state: 'planned',
+    compiledPlan: plan, planDigest: plan.planDigest, requirementContract };
+  const coordinator = {
+    async getMission() { return structuredClone(mission); },
+    async appendMissionEvent(event) {
+      if (event.type === 'mission.execution_started') mission.state = 'executing';
+      if (event.type === 'mission.verification_started') mission.state = 'verifying';
+      if (event.type === 'mission.completed') mission.state = 'completed';
+      return { created: true, mission: structuredClone(mission) };
+    }
+  };
+  const runtime = {
+    runId: 'run-incomplete', journal,
+    async runMissionTaskGraph() {
+      return { status: 'completed', taskStates: {
+        'build-search': {
+          status: 'completed', result: {},
+          resultDigest: 'b'.repeat(64),
+          verification: { status: 'passed', evaluatorDigest: 'c'.repeat(64) }
+        }
+      } };
+    }
+  };
+  const bridge = createCommanderMissionBridge({
+    coordinator, runtime, registry, bindings,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    verifyTask: async () => ({ status: 'passed' })
+  });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_REQUIREMENT_TASK_EVIDENCE_INCOMPLETE');
+  assert.equal(mission.state, 'executing');
+  assert.equal(journal.entries.filter(entry => entry.kind === 'evidence').length, 0);
+});
+
+test('Commander blocks requirement-bearing completion when the durable evidence journal is unavailable', async () => {
+  const intent = 'Build a web app with a searchable project list.';
+  const contractBody = {
+    schema: 'nyaninja/requirement-contract/v1', intent,
+    objectives: [{ id: 'search-projects', sourceText: 'searchable project list', outcome: 'Search filters the list', importance: 0.9 }],
+    sourceDigest: createHash('sha256').update(intent).digest('hex')
+  };
+  const requirementContract = {
+    ...contractBody,
+    digest: createHash('sha256').update(JSON.stringify(contractBody)).digest('hex')
+  };
+  const plan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1,
+      tasks: [{ id: 'build-search', goal: 'Build searchable project list', requirementIds: ['search-projects'],
+        capability: { id: 'research', version: '1' }, risk: 'read', permissions: ['web.read'],
+        dependsOn: [], context: { toolArguments: { query: 'build' } }, resultSchema: 'nyaninja/task-result/v1' }]
+    }, capabilityProfiles: profiles
+  });
+  let mission = { projectId: 'project-1', missionId: 'mission-1', state: 'planned',
+    compiledPlan: plan, planDigest: plan.planDigest, requirementContract };
+  const coordinator = {
+    async getMission() { return structuredClone(mission); },
+    async appendMissionEvent(event) {
+      if (event.type === 'mission.execution_started') mission.state = 'executing';
+      if (event.type === 'mission.verification_started') mission.state = 'verifying';
+      if (event.type === 'mission.completed') mission.state = 'completed';
+      return { created: true, mission: structuredClone(mission) };
+    }
+  };
+  const runtime = {
+    runId: 'run-no-journal',
+    async runMissionTaskGraph() {
+      return { status: 'completed', taskStates: {
+        'build-search': {
+          status: 'completed', result: { artifactDigest: 'a'.repeat(64) },
+          resultDigest: 'b'.repeat(64),
+          verification: { status: 'passed', evaluatorDigest: 'c'.repeat(64) }
+        }
+      } };
+    }
+  };
+  const bridge = createCommanderMissionBridge({
+    coordinator, runtime, registry, bindings,
+    authorizeTask: async () => ({ allowed: true, approved: true }),
+    verifyTask: async () => ({ status: 'passed' })
+  });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_REQUIREMENT_EVIDENCE_CONTEXT_UNAVAILABLE');
+  assert.equal(mission.state, 'executing');
+});
