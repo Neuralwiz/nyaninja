@@ -98,7 +98,8 @@ function validateToolchain(toolchain, selection) {
     executable: toolchain.executable,
     binarySha256: toolchain.binarySha256,
     exportTemplateSha256: toolchain.exportTemplateSha256,
-    conformanceReceiptSha256: toolchain.conformanceReceiptSha256
+    conformanceReceiptSha256: toolchain.conformanceReceiptSha256,
+    adapterVersion: toolchain.adapterVersion
   });
 }
 
@@ -309,7 +310,7 @@ export function createGodotWebAdapter({ toolchainProfile } = {}) {
       capabilities: Object.freeze([
         Object.freeze({ id: 'runtime.web_export_planning', status: 'supported' }),
         Object.freeze({ id: 'runtime.web_export_inventory_validation', status: 'supported' }),
-        Object.freeze({ id: 'runtime.browser_startup_probe', status: 'supported' }),
+        Object.freeze({ id: 'runtime.browser_startup_probe', status: 'best_effort' }),
         Object.freeze({ id: 'runtime.gameplay_playtest', status: 'best_effort' }),
         Object.freeze({ id: 'runtime.web_export_execution', status: 'unsupported', reason: 'No production Godot export executor is connected to the isolated project container.' }),
         Object.freeze({ id: 'runtime.immutable_artifact_publish', status: 'unsupported', reason: 'The immutable Godot artifact publisher is not implemented.' }),
