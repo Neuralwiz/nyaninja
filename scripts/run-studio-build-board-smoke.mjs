@@ -169,6 +169,17 @@ try {
     check(label + ': chat offers a direct rerun of the latest game test', await page.locator('.bb-rerun').isVisible() && /Testa senaste versionen igen/.test(await page.locator('.bb-rerun').textContent()));
     check(label + ': every stage that ran is done, and the game is named', ['Stil', 'Grafik', 'Matematik', 'Bygge', 'Speltest', 'Sparat'].every(s => done.stages[s] === 'done') && done.title === 'Lantern Tide', JSON.stringify(done.stages));
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
+    await page.click('.bb-rerun');
+    for (let attempt = 0; attempt < 80 && state.chatPosts.length < 2; attempt++) await new Promise(resolve => setTimeout(resolve, 100));
+    const rerunRequest = state.chatPosts[1] || {};
+    check(label + ': rerun button starts a second chat request for the same project', state.chatPosts.length === 2 && rerunRequest.projectId === projectId && /speltest/i.test(rerunRequest.message || ''), JSON.stringify({ count: state.chatPosts.length, project: rerunRequest.projectId === projectId, message: String(rerunRequest.message || '').slice(0, 100) }));
+    const secondPlaytest = release?.(); release = null;
+    if (secondPlaytest) await secondPlaytest;
+    await page.waitForFunction(() => {
+      const assistant = [...document.querySelectorAll('.chat-message.assistant')].at(-1);
+      return assistant?.querySelector('.build-board')?.classList.contains('finished');
+    }, null, { timeout: 8000 }).catch(() => {});
+    check(label + ': rerun completes in the same chat surface', [...await page.locator('.chat-message.assistant .build-board.finished').all()].length >= 1);
     await page.screenshot({ path: OUTPUT + '/' + label + '-built.png' });
     if (label === 'desktop') {
       const head = await page.evaluate(() => { const close = document.querySelector('#studioClose'); const r = close.getBoundingClientRect(); const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); const board = document.querySelector('.build-board').getBoundingClientRect(); const panel = document.querySelector('#gameRoom').getBoundingClientRect();
