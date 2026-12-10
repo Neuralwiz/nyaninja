@@ -261,7 +261,8 @@ test('exploration alone or evidence for another artifact never creates a repair'
   };
   const common = {
     buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactDigest, stages: [] },
-    workspaceFiles
+    workspaceFiles,
+    sandboxBoundary: { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } }
   };
   assert.equal(createBuildRepairContext({ ...common, explorationEvidence }), null);
   const unbound = createBuildRepairContext({
