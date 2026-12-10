@@ -992,7 +992,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onDelta:text=>appendDraft(body,text),
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
-  onArtifact:payload=>{if(typeof payload?.artifactUrl==="string")showProjectPreview(null,payload.artifactUrl);},
+  onArtifact:payload=>{if(typeof payload?.artifactUrl==="string"){assistant._gameArtifactUrl=payload.artifactUrl;showProjectPreview(null,payload.artifactUrl);}},
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
@@ -1570,7 +1570,7 @@ function renderTurnActions(assistant,body,meta){
  if(!footer){footer=document.createElement("div");footer.className="turn-footer";assistant.append(footer);}
  footer.querySelector(".turn-actions")?.remove();
  const actions=document.createElement("div");actions.className="turn-actions";
- const gamePreviewUrl=typeof meta.projectOutcome?.artifactPreviewUrl==="string"?meta.projectOutcome.artifactPreviewUrl:null;
+ const gamePreviewUrl=typeof assistant._gameArtifactUrl==="string"?assistant._gameArtifactUrl:(typeof meta.projectOutcome?.artifactPreviewUrl==="string"?meta.projectOutcome.artifactPreviewUrl:null);
  if(meta.projectOutcome?.gameRequired===true&&Number.isSafeInteger(meta.workspaceRevision)&&(meta.hasPreview===true||gamePreviewUrl)){
   const play=document.createElement("button");play.type="button";play.className="suggestion turn-play";play.dataset.action="play";
   play.textContent="Spela spelet";play.addEventListener("click",()=>showProjectPreview(meta.workspaceRevision,gamePreviewUrl));
