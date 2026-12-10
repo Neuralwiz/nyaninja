@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { validateGodotWebExport } from './godot-web-runtime.mjs';
+import { canonicalJson } from '../../core/journal.mjs';
 
 const SHA256 = /^[a-f0-9]{64}$/;
 const SAFE_FILE = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]{1,240}$/;
@@ -72,12 +73,13 @@ function validateToolchain(toolchain, selection) {
   }
   const selected = selection?.selected;
   const integrityEvidence = Array.isArray(selected?.verifiedEvidence)
-    ? selected.verifiedEvidence.find(item => item?.status !== 'conformance_failed' &&
-      SHA256.test(item?.evidenceSha256 ?? '') &&
-      item?.evidence?.version === toolchain.version &&
-      item?.evidence?.executable === toolchain.executable &&
-      item?.evidence?.binarySha256 === toolchain.binarySha256 &&
-      item?.evidence?.exportTemplateSha256 === toolchain.exportTemplateSha256)
+    ? selected.verifiedEvidence.find(item => item?.status === 'conformance_verified' &&
+      SHA256.test(item?.evidenceSha256 ?? '') && isRecord(item?.evidence) &&
+      sha256(canonicalJson(item.evidence)) === item.evidenceSha256 &&
+      item.evidence.version === toolchain.version &&
+      item.evidence.executable === toolchain.executable &&
+      item.evidence.binarySha256 === toolchain.binarySha256 &&
+      item.evidence.exportTemplateSha256 === toolchain.exportTemplateSha256)
     : null;
   if (selection?.schema !== 'nyaninja/runtime-target-selection/v1' || selection.status !== 'selected' ||
       selected?.adapterId !== toolchain.adapterId ||
