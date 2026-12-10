@@ -4,21 +4,59 @@
   const projectId = (() => { try { return localStorage.getItem("nyaninja.project.v1") || "default"; } catch { return "default"; } })();
   const storageKey = "nyaninja.creative.v1:" + projectId;
   const compositionApi = /^[a-f0-9]{32}$/.test(projectId) ? "/v1/projects/"+encodeURIComponent(projectId)+"/creative-studio/composition" : null;
-  let persistenceReady=false, persistenceAvailable=false, persistenceSha=null, persistenceTimer=0, persistenceQueue=Promise.resolve(), persistenceStatus=null;
+  let persistenceReady=false, persistenceAvailable=false, persistenceSha=null, persistenceTimer=0, persistenceQueue=Promise.resolve(), persistenceStatus=null, restoreNeedsSync=false, compositionLoaded=false;
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches === true;
   const palette = ["#d98b52", "#f0b27d", "#8ca4ff", "#78d6b0", "#f1e7d5", "#c5a5ef"];
   const state = { name:"Ny komposition", width:960, height:600, duration:2400, loop:true, playing:!reducedMotion, selected:null, layers:[], libraryAssets:[], tick:0 };
   let root, stage, timeline, layerList, titleInput, raf=0, last=0;
   const uid=()=> "layer-"+Math.random().toString(36).slice(2,10);
-  const safeAssetUrl=value=>typeof value==="string"&&value.startsWith("/v1/projects/"+encodeURIComponent(projectId)+"/asset-packs/")&&!value.includes("..")?value:null;
+  const safeAssetUrl=value=>{
+    const prefix="/v1/projects/"+projectId+"/asset-packs/";
+    if(typeof value!=="string"||!value.startsWith(prefix)||value.length>500||value.includes("%")||value.includes("\\")||/[\u0000-\u0020\u007f?#]/.test(value))return null;
+    const segments=value.slice(prefix.length).split("/");
+    return segments.length>=2&&segments.every(segment=>/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(segment)&&segment!=="."&&segment!=="..")?value:null;
+  };
   const esc=value=>String(value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&apos;"}[ch]));
   function applyComposition(saved){
-    if(!saved||saved.width!==960||saved.height!==600||!Array.isArray(saved.layers)||saved.layers.length>40)return false;
-    state.name=String(saved.name||state.name).slice(0,80);
-    state.duration=Math.max(500,Math.min(10000,Number(saved.duration)||2400));
+    if(!saved||typeof saved!=="object"||saved.width!==960||saved.height!==600||
+       !Array.isArray(saved.layers)||saved.layers.length>40||
+       !Array.isArray(saved.libraryAssets)||saved.libraryAssets.length>48||
+       typeof saved.name!=="string"||saved.name.length>80||
+       !Number.isFinite(saved.duration)||saved.duration<500||saved.duration>10000)return false;
+    const idPattern=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+    const libraryIds=new Set(),layerIds=new Set(),libraryById=new Map();
+    const libraryAssets=[];
+    for(const item of saved.libraryAssets){
+      if(!item||typeof item!=="object"||!idPattern.test(item.assetId||"")||
+         libraryIds.has(item.assetId)||!safeAssetUrl(item.url)||
+         typeof (item.role??"")!=="string"||(item.role??"").length>80)return false;
+      libraryIds.add(item.assetId);libraryById.set(item.assetId,item.url);
+      libraryAssets.push({assetId:item.assetId,url:item.url,role:item.role||""});
+    }
+    const layers=[];
+    for(const layer of saved.layers){
+      if(!layer||typeof layer!=="object"||!idPattern.test(layer.id||"")||layerIds.has(layer.id)||
+         !["circle","rect","star","text","image"].includes(layer.type)||
+         !["float","spin","pulse","fade","none"].includes(layer.animation??"none")||
+         typeof layer.color!=="string"||!/^#[0-9a-f]{6}$/i.test(layer.color)||
+         typeof (layer.name??"")!=="string"||(layer.name??"").length>80||
+         typeof (layer.text??"")!=="string"||(layer.text??"").length>500||
+         !Number.isFinite(layer.x)||layer.x< -1920||layer.x>2880||
+         !Number.isFinite(layer.y)||layer.y< -1200||layer.y>1800||
+         !Number.isFinite(layer.size)||layer.size<0.05||layer.size>8||
+         !Number.isFinite(layer.rotation??0)||(layer.rotation??0)< -3600||(layer.rotation??0)>3600||
+         !Number.isFinite(layer.opacity??1)||(layer.opacity??1)<0||(layer.opacity??1)>1)return false;
+      if(layer.type==="image"&&(!idPattern.test(layer.assetId||"")||
+         !safeAssetUrl(layer.url)||libraryById.get(layer.assetId)!==layer.url||
+         typeof (layer.role??"")!=="string"||(layer.role??"").length>80))return false;
+      layerIds.add(layer.id);
+      layers.push({...layer,animation:layer.animation??"none",rotation:layer.rotation??0,opacity:layer.opacity??1,text:layer.text??"",name:layer.name??""});
+    }
+    state.name=saved.name.trim()||"Ny komposition";
+    state.duration=saved.duration;
     state.loop=saved.loop!==false;
-    state.layers=saved.layers.filter(x=>x&&typeof x.id==="string"&&(["circle","rect","star","text"].includes(x.type)||(x.type==="image"&&safeAssetUrl(x.url)))).slice(0,40);
-    state.libraryAssets=Array.isArray(saved.libraryAssets)?saved.libraryAssets.filter(x=>x&&typeof x.assetId==="string"&&safeAssetUrl(x.url)).slice(-48):[];
+    state.layers=layers;
+    state.libraryAssets=libraryAssets;
     return true;
   }
   function setPersistenceStatus(value){if(persistenceStatus)persistenceStatus.textContent=value;}
@@ -45,17 +83,24 @@
   }
   async function load(){
     let cached=null;try{cached=JSON.parse(localStorage.getItem(storageKey)||"null");}catch{}
-    if(!compositionApi){applyComposition(cached);setPersistenceStatus("Projektkoppling saknas");return;}
+    if(!compositionApi){compositionLoaded=applyComposition(cached);setPersistenceStatus("Projektkoppling saknas");return;}
     try{
       const response=await fetch(compositionApi,{method:"GET",credentials:"same-origin",headers:{accept:"application/json"}});
       const result=await response.json();
       if(!response.ok||result.ok!==true)throw new Error(result.error||"CREATIVE_STUDIO_LOAD_FAILED");
-      if(result.composition)applyComposition(result.composition);
+      if(result.composition){
+        if(!applyComposition(result.composition))throw new Error("CREATIVE_STUDIO_REMOTE_DOCUMENT_INVALID");
+        compositionLoaded=true;
+      }else if(cached&&applyComposition(cached)){
+        compositionLoaded=true;
+        // Recover a valid offline draft only when the authoritative project has no composition yet.
+        restoreNeedsSync=true;
+      }
       persistenceSha=result.sha256;
       persistenceAvailable=true;
-      setPersistenceStatus(result.composition?"Sparat i projektet":"Nytt projekt · ännu inte sparat");
+      setPersistenceStatus(result.composition?"Sparat i projektet":restoreNeedsSync?"Lokal version · synkar…":"Nytt projekt · ännu inte sparat");
     }catch{
-      applyComposition(cached);
+      compositionLoaded=applyComposition(cached);
       persistenceAvailable=false;
       setPersistenceStatus("Offline · lokal återställning, ej synkad");
     }
@@ -173,9 +218,11 @@
     root.querySelectorAll("[data-export]").forEach(b=>b.addEventListener("click",()=>b.dataset.export==="svg"?download("nyaninja-creative.svg",new Blob([exportSvg(true)],{type:"image/svg+xml"})):exportPng()));
     root.querySelector(".creative-send").addEventListener("click",()=>{const input=document.getElementById("commandInput");if(input){const prompt=root.querySelector(".creative-prompt")?.value.trim()||"";input.value=(prompt?"Skapa detta visuella innehåll: "+prompt+"\n\n":"")+"PRODUKTIONSUPPDRAG – använd NyaNinjas riktiga projekt-assetflöde, inte bara en textbeskrivning eller SVG. Börja med game_asset_budget och game_asset_list för att kontrollera budget, befintliga tillgångar och återanvändbar stil. Bevara projektets befintliga art direction och objektidentiteter. Om briefen behöver flera relaterade visuella delar, använd game_asset_generate_set med en gemensam art bible och tydliga roller/bindningar. Om det är en animerad spelkaraktär eller effekt: skapa 3–4 verkliga bildrutor med samma gameObjectId, animationState, sequenceId och sammanhängande frameIndex; använd en referensbaserad edit för att bevara identiteten när det passar, och kompilera därefter med game_asset_sequence. Håll dig inom projektets godkända budget och verktygens körgränser; avbryt tydligt om budget eller lagring saknas. Spara tillgångarna i den befintliga projektinventeringen, koppla in dem i den faktiska spelkoden och kör project_build samt Browser Run. Visa resultatet i chatten med asset_pack_publish när det är relevant. Rapportera asset-ID/hash, faktisk kostnad och exakt vad som byggts/testats; kalla inte en asset integrerad förrän spelet faktiskt laddar och använder den.\n\nKompositionsbrief: "+state.layers.length+" redigerbara SVG-lager, "+(state.duration/1000).toFixed(1)+" sekunders loop, "+(state.loop?"loopad":"enkel")+". Använd SVG:n nedan som visuell riktning och behåll dess färg-/rörelseidé där det passar.\n\nHär är den redigerbara SVG-källan:\n```svg\n"+exportSvg(true)+"\n```";input.dispatchEvent(new Event("input",{bubbles:true}));input.focus();}root.hidden=true;});
     load().finally(()=>{
-      persistenceReady=true;button.disabled=false;
+      persistenceReady=true;
+      if(restoreNeedsSync){restoreNeedsSync=false;persist();}
+      button.disabled=false;
       timeline.max=String(state.duration);root.querySelector(".creative-duration").value=String(state.duration);root.querySelector(".creative-loop").checked=state.loop;
-      if(!state.layers.length){addLayer("circle");addLayer("star");addLayer("text");const text=state.layers.find(x=>x.type==="text");text.text="Din idé";text.color="#f1e7d5";state.selected=text.id;}
+      if(!compositionLoaded&&!state.layers.length){addLayer("circle");addLayer("star");addLayer("text");const text=state.layers.find(x=>x.type==="text");text.text="Din idé";text.color="#f1e7d5";state.selected=text.id;}
       render();updatePlay();
     });
   }

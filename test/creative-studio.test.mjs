@@ -68,3 +68,32 @@ test('Creative Studio loads and saves its composition through the authenticated 
   assert.match(source, /Sparat i projektet/);
   assert.match(source, /Offline · lokal återställning, ej synkad/);
 });
+
+test('Creative Studio offline recovery validates canonical asset paths, unique IDs and matching image references', () => {
+  assert.match(source, /segments\.length>=2/);
+  assert.match(source, /value\.includes\("%"\)/);
+  assert.match(source, /libraryIds\.has\(item\.assetId\)/);
+  assert.match(source, /layerIds\.has\(layer\.id\)/);
+  assert.match(source, /libraryById\.get\(layer\.assetId\)!==layer\.url/);
+  assert.match(source, /Number\.isFinite\(layer\.x\)/);
+});
+
+
+test('Creative Studio restores a valid offline draft when the project has no server composition', () => {
+  assert.match(source, /else if\(cached&&applyComposition\(cached\)\)/);
+  assert.match(source, /restoreNeedsSync=true/);
+  assert.match(source, /if\(restoreNeedsSync\)\{restoreNeedsSync=false;persist\(\);\}/);
+});
+
+test('Creative Studio never silently replaces an unreadable server composition with local defaults', () => {
+  assert.match(source, /if\(!applyComposition\(result\.composition\)\)throw new Error\("CREATIVE_STUDIO_REMOTE_DOCUMENT_INVALID"\)/);
+  assert.match(source, /catch\{\s*compositionLoaded=applyComposition\(cached\);\s*persistenceAvailable=false;/);
+});
+
+
+test('Creative Studio preserves an intentionally empty saved composition instead of inserting starter layers', () => {
+  assert.match(source, /compositionLoaded=false/);
+  assert.match(source, /compositionLoaded=true/);
+  assert.match(source, /if\(!compositionLoaded&&!state\.layers\.length\)/);
+  assert.match(source, /compositionLoaded=applyComposition\(cached\)/);
+});
