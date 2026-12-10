@@ -1031,11 +1031,24 @@ function renderComposer(){
 }
 window.addEventListener("nyaninja:stop",()=>stopActiveRun());
 function setComposerBusy(on){const form=$("#commandForm");form.classList.toggle("busy",on);if(!on)delete form.dataset.stopping;renderComposer();}
+window.addEventListener("pagehide",()=>{
+ const missionId=activeMissionId;
+ if(!missionId)return;
+ const activeHere=Boolean(activeChatController&&$("#commandForm").classList.contains("busy"));
+ const detectedHere=liveRunDetectedMissionId===missionId;
+ if(!activeHere&&!detectedHere)return;
+ let keepRunning=false;
+ try{keepRunning=localStorage.getItem("nyaninja.background.v1:"+missionId)==="true";}catch{}
+ if(keepRunning)return;
+ fetch(liveRunPath(missionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
+});
 function stopActiveRun(){
  if(!activeChatController)return;
- // The run lives on the server now; closing this connection alone would only stop listening.
- if(liveCursor&&liveCursor.missionId===activeMissionId){
-  fetch(liveRunPath(liveCursor.missionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
+ // Stop by Mission identity even before the SSE response supplies its cursor.
+ // Aborting the browser request alone would only stop listening, not server work.
+ const missionId=activeMissionId;
+ if(missionId){
+  fetch(liveRunPath(missionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true}).catch(()=>{});
   liveCursor=null;
  }
  $("#commandForm").dataset.stopping="true";renderComposer();activeChatController.abort();
@@ -1174,6 +1187,7 @@ function chatHttpFailureCopy(code){
  */
 let liveCursor=null;
 let liveStream=null;
+let liveRunDetectedMissionId=null;
 /** What a model call or an image cost, handed to the credits widget (credits.js), which keeps the per-mission total. */
 function reportCost(event,payload,missionId,epoch){
  let costUsd=null,kind=null,estimated=false;
@@ -1657,6 +1671,7 @@ function showPausedRun(assistant,pendingRun,failure=null){
  actions.append(resumeButton);assistant.append(actions);followChat();
 }
 /** On load: if the server is still running this very mission, show it live (and stoppable). Looking never starts anything. */
+/** On load: detect a live run without attaching to it. The owner chooses whether to follow or stop it. */
 async function attachIfLive(pendingRun,assistant){
  const probe=new AbortController();
  try{
@@ -1665,8 +1680,32 @@ async function attachIfLive(pendingRun,assistant){
   if(!response.ok)return;
  }catch{return;}
  if($("#commandForm").classList.contains("busy"))return;
- assistant.querySelector(".approval-actions.paused-run")?.remove();assistant.querySelector(".turn-work")?.remove();assistant._turn=null;
- resumeInterruptedChat(pendingRun,assistant,0,{explicit:false});
+ liveRunDetectedMissionId=activeMissionId;
+ showLiveRun(pendingRun,assistant);
+}
+function showLiveRun(pendingRun,assistant){
+ const body=assistant.querySelector(".message-body");
+ finishTurn(assistant,{state:"warning",text:"Pågår på servern · väntar på ditt val"});
+ setPlainBody(body,"Det här uppdraget kör fortfarande på servern. NyaNinja ansluter inte automatiskt och startar ingen ny körning. Välj Anslut för att följa det som redan körs, eller Stoppa för att avbryta arbetet.");
+ assistant.querySelector(".approval-actions.paused-run")?.remove();
+ const actions=document.createElement("div");actions.className="approval-actions paused-run";
+ const follow=document.createElement("button");follow.type="button";follow.className="button-primary";follow.textContent="Anslut till körningen";
+ follow.addEventListener("click",()=>{
+  if($("#commandForm").classList.contains("busy"))return;
+  actions.remove();assistant.querySelector(".turn-work")?.remove();assistant._turn=null;
+  resumeInterruptedChat(pendingRun,assistant,0,{explicit:false});
+ },{once:true});
+ const stop=document.createElement("button");stop.type="button";stop.className="button-secondary";stop.textContent="Stoppa körningen";
+ stop.addEventListener("click",async()=>{
+  stop.disabled=true;follow.disabled=true;stop.textContent="Stoppar…";
+  try{
+   const response=await fetch(liveRunPath(activeMissionId)+"/stop",{method:"POST",headers:{"x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",keepalive:true});
+   if(!response.ok)throw new Error("STOP_FAILED");
+   actions.remove();finishTurn(assistant,{state:"warning",text:"Stoppad av dig"});
+   setPlainBody(body,"Körningen har stoppats. Sparade filer och tidigare resultat finns kvar.");
+  }catch{stop.disabled=false;follow.disabled=false;stop.textContent="Stoppa körningen";toast("Kunde inte stoppa körningen. Försök igen.");}
+ },{once:true});
+ actions.append(follow,stop);assistant.append(actions);followChat();
 }
 async function resumeInterruptedChat(pendingRun,assistant,attempt=0,{explicit=false}={}){
  const body=assistant.querySelector(".message-body");
@@ -1926,7 +1965,34 @@ function chatRow(mission,ownerProjectId=projectId){
  open.append(title,when);
  open.addEventListener("click",()=>ownerProjectId===projectId?openSavedMission(mission.missionId):openOtherProjectChat(ownerProjectId,mission.missionId));
  const remove=iconButton("rail-chat-delete","Radera chatten "+missionTitle(mission),"trash",()=>confirmChatErase(li,mission,ownerProjectId));
- li.append(open,remove);
+ li.append(open);
+ if(mission.lastAgentRun?.status==="running"){
+  const stop=document.createElement("button");stop.type="button";stop.className="rail-chat-stop";stop.textContent="Stoppa";stop.setAttribute("aria-label","Kontrollera och stoppa körningen i "+missionTitle(mission));
+  stop.addEventListener("click",async()=>{
+   stop.disabled=true;stop.textContent="Kontrollerar…";
+   const base="/v1/projects/"+encodeURIComponent(ownerProjectId)+"/missions/"+encodeURIComponent(mission.missionId)+"/live";
+   const headers={"x-nyaninja-project-key":projectKeyFor(ownerProjectId)||""};
+   try{
+    const checked=await fetch(base+"/status",{headers,credentials:"same-origin",cache:"no-store"});
+    if(!checked.ok)throw new Error("LIVE_RUN_STATUS_FAILED");
+    const status=await checked.json();
+    if(status?.live!==true||status?.status!=="running"){
+     mission.lastAgentRun={...mission.lastAgentRun,status:status?.status==="interrupted"?"paused":status?.status||"unknown"};
+     renderMissionLibrary({force:true});
+     toast(status?.status==="interrupted"?"Körningen är avbruten och behöver återupptas uttryckligen.":"Ingen aktiv körning hittades. Historiken finns kvar.");
+     return;
+    }
+    stop.textContent="Stoppar…";
+    const response=await fetch(base+"/stop",{method:"POST",headers,credentials:"same-origin",keepalive:true});
+    if(!response.ok)throw new Error("LIVE_RUN_STOP_FAILED");
+    mission.lastAgentRun={...mission.lastAgentRun,status:"stopped"};
+    renderMissionLibrary({force:true});
+    toast("Körningen stoppades. Projektfiler och chatthistorik finns kvar.");
+   }catch{stop.disabled=false;stop.textContent="Stoppa";toast("Kunde inte kontrollera eller stoppa körningen. Försök igen.");}
+  });
+  li.append(stop);
+ }
+ li.append(remove);
  return li;
 }
 /** Deleting asks once, in place, and says plainly that it cannot be undone. */
