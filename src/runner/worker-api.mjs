@@ -3902,7 +3902,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           objectives: {
             type: 'array', minItems: 1, maxItems: 24,
             items: { type: 'object', properties: {
-              id: { type: 'string', pattern: '^[a-z][a-z0-9._-]{1,63}
+              id: { type: 'string', pattern: '^[a-z][a-z0-9._-]{1,63}$' },
+              sourceText: { type: 'string', minLength: 4, maxLength: 500 },
+              outcome: { type: 'string', minLength: 1, maxLength: 600 },
+              importance: { type: 'number', minimum: 0, maximum: 1 }
+            }, required: ['id','sourceText','outcome','importance'], additionalProperties: false }
+          }
+        },
+        required: ['objectives','gameDesign'], additionalProperties: false
       },
       execute: async input => {
         const contract = validateGameRequirementContract(input, ownerGoal);
@@ -3917,7 +3924,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         if (expectedActivityIndex <= beforeActivity || activityPersistError || activityPersistedCount < expectedActivityIndex) {
           throw new Error(activityPersistError ?? 'MISSION_REQUIREMENT_CONTRACT_NOT_PERSISTED');
         }
-        return { status: 'registered', schema: contract.schema, digest: contract.digest,
+        return { status: 'registered', schema: contract.schema, digest: contract.digest, gameDesign: contract.gameDesign,
           sourceDigest: contract.sourceDigest, objectiveCount: contract.objectives.length,
           objectives: contract.objectives.map(({ id, sourceText, outcome, importance }) => ({ id, sourceText, outcome, importance })),
           caveat: 'Requirements are owner-grounded and registered, not implemented or proven. Each objective must be connected to source and exact-artifact test evidence.' };
