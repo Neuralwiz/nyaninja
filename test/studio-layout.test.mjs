@@ -61,7 +61,9 @@ function decl(selector, property, media = null) {
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 3, 'application, credits and Creative Studio scripts');
+  assert.equal(scripts.length, 2, 'only the application and credits scripts are loaded');
+  assert.doesNotMatch(markup, /creative-studio\\.js|creativeStudio|Skapa visuellt/);
+  assert.doesNotMatch(cssSource, /\\.creative-studio|\\.creative-open|\\.creative-workspace/);
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
   assert.match(markup, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[1])).length, 0);
@@ -426,7 +428,7 @@ test("Studio uses a restrained graphite and warm-lantern product visual system",
   assert.match(cssSource, /--ink-0: #090a0b/);
   assert.match(cssSource, /--accent: #d98b52/);
   assert.match(cssSource, /--chat-max: 860px/);
-  assert.match(cssSource, /\.studio \.prompt-row \{[\s\S]*?background: #151718;[\s\S]*?backdrop-filter: blur\(16px\)/, "a quiet, stable composer surface");
+  assert.match(cssSource, /\.studio \.prompt-row \{[\s\S]*?background: rgba\\\(17, 20, 27, \\\.94\\\);[\\s\\S]*?backdrop-filter: blur\\\(16px\\\)/, "a quiet, stable composer surface");
   assert.match(cssSource, /\.studio \.send \{[\s\S]*?background: var\(--accent\)/, "the one warm primary control");
   assert.match(cssSource, /#commandForm\[data-mode="idle"\]\[data-empty="true"\] \.send \{ background: var\(--ink-3\)/, "quiet until there is something to send");
   assert.match(cssSource, /\.starters \{ display: flex; flex-wrap: wrap; justify-content: center/);
