@@ -39,7 +39,7 @@ const server = createServer(async (request, response) => {
       "x-nyaninja-live-epoch": "smoke-epoch"
     });
     const slow = payload.message === "slow";
-    response.write("event: message\ndata: " + JSON.stringify({ seq: 1, delta: slow ? "Arbetar…" : "Svar från testagent." }) + "\n\n");
+    response.write("event: delta\ndata: " + JSON.stringify({ seq: 1, text: slow ? "Arbetar…" : "Svar från testagent." }) + "\n\n");
     if (slow) {
       const timer = setTimeout(() => {
         if (!response.destroyed) {
