@@ -223,20 +223,16 @@ export function createGodotWebBuildPlan({
  * bytes for upload; this function returns only bounded metadata and digests.
  */
 export function createGodotWebArtifactManifest({
-  files, projectId, sourceRevision, buildAttemptId, toolchain, renderer = 'gl_compatibility',
-  threaded = false, maxTotalBytes = 256 * 1024 * 1024
+  files, projectId, sourceRevision, buildAttemptId, toolchain, runtimeSelection,
+  renderer = 'gl_compatibility', threaded = false, maxTotalBytes = 256 * 1024 * 1024
 } = {}) {
   if (typeof projectId !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/.test(projectId) ||
       !SHA256.test(sourceRevision ?? '') ||
       typeof buildAttemptId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(buildAttemptId) ||
-      !isRecord(toolchain) || toolchain.engine !== 'godot' || !parseVersion(toolchain.version) ||
-      typeof toolchain.toolchainId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchain.toolchainId) ||
-      typeof toolchain.adapterId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchain.adapterId) ||
-      !/^\\d+\\.\\d+\\.\\d+$/.test(toolchain.adapterVersion ?? '') ||
-      !SHA256.test(toolchain.binarySha256 ?? '') || !SHA256.test(toolchain.exportTemplateSha256 ?? '') ||
-      !SHA256.test(toolchain.conformanceReceiptSha256 ?? '') || threaded !== false) {
+      threaded !== false) {
     fail('GODOT_ARTIFACT_BINDING_INVALID');
   }
+  const pinnedToolchain = validateToolchain(toolchain, runtimeSelection);
   if (!Array.isArray(files) || files.length < 1 || files.length > 2000) fail('GODOT_EXPORT_FILES_INVALID');
   const normalized = files.map(file => {
     if (!isRecord(file) || typeof file.path !== 'string' || !SAFE_FILE.test(file.path) ||
@@ -266,14 +262,7 @@ export function createGodotWebArtifactManifest({
     buildAttemptId,
     engine: 'godot',
     engineVersion: toolchain.version,
-    toolchain: {
-      toolchainId: toolchain.toolchainId,
-      adapterId: toolchain.adapterId,
-      adapterVersion: toolchain.adapterVersion,
-      binarySha256: toolchain.binarySha256,
-      exportTemplateSha256: toolchain.exportTemplateSha256,
-      conformanceReceiptSha256: toolchain.conformanceReceiptSha256
-    },
+    toolchain: pinnedToolchain,
     renderer,
     threaded,
     entrypoint: inventory.entrypoint,
