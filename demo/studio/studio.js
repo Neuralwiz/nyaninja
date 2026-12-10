@@ -837,9 +837,9 @@ const PACK_ROLE_LABEL=[[/high/,"Hög symbol"],[/low/,"Låg symbol"],[/wild/,"Wil
 /** The asset pack, delivered in the chat: a gallery on a transparency grid, per-file and whole-pack downloads. */
 function renderAssetPack(assistant,payload){
  const zip=packUrl(payload?.downloadUrl);const items=Array.isArray(payload?.items)?payload.items.filter(item=>packUrl(item?.url)):[];
- if(!zip||!items.length)return;
+ if(!items.length)return;
  assistant.querySelector('.asset-pack[data-pack="'+CSS.escape(String(payload.packId||""))+'"]')?.remove();
- const card=document.createElement("section");card.className="asset-pack";card.dataset.pack=String(payload.packId||"");
+ const card=document.createElement("section");card.className="asset-pack"+(items.length===1?" single":"");card.dataset.pack=String(payload.packId||"");card.setAttribute("aria-label","Visuellt resultat: "+String(payload.title||"Asset-paket").slice(0,100));
  const head=document.createElement("header");
  const kicker=document.createElement("span");kicker.className="asset-pack-kicker";kicker.textContent="Asset-paket";
  const title=document.createElement("strong");title.textContent=String(payload.title||"Asset-paket").slice(0,100);
@@ -861,8 +861,7 @@ function renderAssetPack(assistant,payload){
   fig.append(frame,cap);grid.append(fig);
  }
  const actions=document.createElement("div");actions.className="asset-pack-actions";
- const main=document.createElement("a");main.className="asset-pack-download";main.href=zip;main.download="";main.textContent="Ladda ner paketet (.zip)";
- actions.append(main);
+ if(zip){const main=document.createElement("a");main.className="asset-pack-download";main.href=zip;main.download="";main.textContent="Ladda ner paketet (.zip)";actions.append(main);}
  const sheet=packUrl(payload.contactSheetUrl);
  if(sheet){const b=document.createElement("button");b.type="button";b.className="asset-pack-secondary";b.textContent="Kontaktark";b.addEventListener("click",()=>openLedgerFrame(sheet,"Kontaktark"));actions.append(b);}
  card.append(head,grid,actions);
@@ -1185,6 +1184,19 @@ function reportCost(event,payload,missionId,epoch){
 }
 const STREAM_STALL_MS=40_000;
 function liveRunPath(missionId){return "/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/live";}
+function parseSseFrame(frame){
+ let event="message";const data=[];
+ for(const line of frame.split(/\r\n|\r|\n/)){
+  if(!line||line.startsWith(":"))continue;
+  const colon=line.indexOf(":");
+  const field=colon<0?line:line.slice(0,colon);
+  let value=colon<0?"":line.slice(colon+1);
+  if(value.startsWith(" "))value=value.slice(1);
+  if(field==="event")event=value;
+  else if(field==="data")data.push(value);
+ }
+ return {event,data:data.join("\n")};
+}
 async function streamChat({message,history,image,webSearch,clientMessageId,signal,attach=null,onDelta,onStatus,onHeartbeat,onActivity,onPlan,onApprovalRequired,onReset,onDone,onHandoff,onScreenshot,onTerminalOutput,onLedger,onAssetPack}){
  // Only an initial owner-triggered run may create a Mission. A reconnect must retain
  // the exact Mission identity it is attaching to and must never manufacture a new one.
@@ -1212,8 +1224,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  const stallTimer=setInterval(()=>{if(Date.now()-watch.lastByteAt>STREAM_STALL_MS)watch.cancel();},5_000);
  const handle=frame=>{
   if(finished)return;
-  let event="message",data="";
-  for(const line of frame.split(/\r?\n/)){if(line.startsWith("event:"))event=line.slice(6).trim();else if(line.startsWith("data:"))data+=line.slice(5).trim();}
+  const parsed=parseSseFrame(frame),event=parsed.event,data=parsed.data;
   if(!data)return;let payload;try{payload=JSON.parse(data)}catch{return}
   if(event==="live_reset"){
    // The host started a new attempt (or this browser had nothing yet): numbering restarts and the draft is rebuilt.
@@ -1222,6 +1233,9 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   }
   if(event==="live_end"){ended=payload.status||"ended";return;}
   if(Number.isSafeInteger(payload.seq)){
+   // Replay delivery may repeat an event already applied by this browser.
+   // Ignore duplicates, but fail closed on a forward gap.
+   if(payload.seq<=lastSequence)return;
    if(payload.seq!==lastSequence+1)throw new Error("XAI_STREAM_SEQUENCE_GAP");
    lastSequence=payload.seq;if(liveCursor&&liveCursor.missionId===missionId)liveCursor.seq=payload.seq;
   }

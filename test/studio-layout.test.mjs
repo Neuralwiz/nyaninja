@@ -61,11 +61,42 @@ function decl(selector, property, media = null) {
 
 test("Studio loads its deferred application script as a separate asset", () => {
   const scripts = [...markup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-  assert.equal(scripts.length, 3, 'application, credits and Creative Studio scripts');
+  assert.equal(scripts.length, 2, 'only the application and credits scripts are loaded');
+  assert.doesNotMatch(markup, /creative-studio\.js|creativeStudio|Skapa visuellt/);
+  assert.doesNotMatch(cssSource, /\.creative-studio|\.creative-open|\.creative-workspace/);
   assert.match(markup, /<script src="\.\/studio\.js" defer><\/script>/);
   assert.match(markup, /<script src="\.\/credits\.js" defer><\/script>/);
   assert.equal(scripts.filter(match => !/\bsrc\s*=/.test(match[1])).length, 0);
   assert.doesNotThrow(() => new Script(appScript, { filename: "demo/studio/studio.js" }));
+});
+
+test("Visual assets are delivered inside chat with a larger single-image preview", () => {
+  const start = appScript.indexOf("function renderAssetPack(");
+  const end = appScript.indexOf("\nfunction openLedgerFrame(", start);
+  assert.ok(start >= 0 && end > start, "chat asset renderer exists");
+  const renderer = appScript.slice(start, end);
+  assert.match(renderer, /assistant\.querySelector\("\.message-body"\)/, "visuals attach to the assistant message");
+  assert.match(renderer, /if\(!items\.length\)return/, "a visual does not depend on a ZIP bundle");
+  assert.match(renderer, /items\.length===1\?" single":""/, "a single image receives the large preview class");
+  assert.match(renderer, /if\(zip\)\{const main=/, "ZIP download is optional");
+  assert.match(cssSource, /\.asset-pack-grid \{[\s\S]*minmax\(112px/);
+  assert.match(cssSource, /\.asset-pack\.single \.asset-pack-grid/);
+  assert.match(cssSource, /\.asset-pack\.single \.asset-pack-frame/);
+});
+
+test("Studio SSE framing preserves multi-line data and ignores comments", () => {
+  const start = appScript.indexOf("function parseSseFrame(");
+  const end = appScript.indexOf("\nasync function streamChat(", start);
+  assert.ok(start >= 0 && end > start, "the browser stream parser is present");
+  const sandbox = {};
+  new Script(appScript.slice(start, end) + "\nglobalThis.parseSseFrame = parseSseFrame;").runInNewContext(sandbox);
+  const parsed = sandbox.parseSseFrame(": keepalive\r\n\r\nevent: delta\r\ndata: {\"text\":\"chunked\",\r\ndata: \"seq\":7}\r\n\r\n");
+  assert.equal(parsed.event, "delta");
+  assert.deepEqual(JSON.parse(parsed.data), { text: "chunked", seq: 7 });
+  assert.equal(sandbox.parseSseFrame("data: first\ndata: second").data, "first\nsecond");
+  assert.equal(sandbox.parseSseFrame(": heartbeat\r\rdata: value").data, "value");
+  assert.match(appScript, /if\(payload\.seq<=lastSequence\)return/);
+  assert.match(appScript, /if\(payload\.seq!==lastSequence\+1\)throw new Error\("XAI_STREAM_SEQUENCE_GAP"\)/);
 });
 
 test("Studio has one token-driven design system and responsive layout contract", () => {
