@@ -24,3 +24,15 @@ test('rejects invented, duplicated, oversized and malformed requirements', () =>
   ] }, goal), /GAME_REQUIREMENT_OBJECTIVE_DUPLICATE/);
   assert.throws(() => validateGameRequirementContract({ objectives: [] }, goal), /GAME_REQUIREMENT_OBJECTIVES_INVALID/);
 });
+
+
+test('game intent detection is genre-agnostic and does not depend on a fixed genre catalogue', async () => {
+  const { isGameWorkIntent } = await import('../src/core/game-requirement-contract.mjs');
+  for (const request of [
+    'Create a cozy fishing simulator game',
+    'Build a turn-based tactics game',
+    'Skapa en liten spelvärld med utforskning',
+    'Make a playable metroidvania prototype'
+  ]) assert.equal(isGameWorkIntent(request), true, request);
+  assert.equal(isGameWorkIntent('Explain how a database index works'), false);
+});
