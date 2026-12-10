@@ -153,7 +153,7 @@ try {
     check(label + ': no maths step before any maths happened', !live.stages.includes('Matematik'));
     await page.screenshot({ path: OUTPUT + '/' + label + '-building.png' });
     const pendingPlaytest = release?.(); release = null;
-    await page.waitForFunction(() => document.querySelector('#projectPreviewFrame')?.src.includes('/artifacts/'), { timeout: 4000 }).catch(() => {});
+    await page.waitForFunction(() => document.querySelector('#projectPreviewFrame')?.src.includes('/artifacts/'), null, { timeout: 4000 }).catch(() => {});
     const previewLive = await page.evaluate(() => ({ active: document.querySelector('#projectPreview')?.classList.contains('active'), src: document.querySelector('#projectPreviewFrame')?.getAttribute('src') || '', parentIsAssistant: document.querySelector('#projectPreview')?.parentElement?.classList.contains('assistant') }));
     check(label + ': compiled game preview opens before the playtest finishes', previewLive.active && previewLive.src.includes('/artifacts/') && previewLive.parentIsAssistant, JSON.stringify(previewLive));
     await page.waitForSelector('.bb-playtest-frame[data-live="true"] img', { timeout: 4000 }).catch(() => {});
