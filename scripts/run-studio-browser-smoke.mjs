@@ -164,6 +164,10 @@ try {
   await page.goto(baseUrl, { waitUntil: "load" });
   await page.locator("#studioMenuToggle").click();
   assert.equal(await page.locator("#studioRail").evaluate(node => node.hidden), false, "chat drawer did not open");
+  await page.waitForFunction(() => {
+    const node = document.querySelector("#studioRail");
+    return node && node.getBoundingClientRect().left >= 0;
+  });
   const drawer = await page.locator("#studioRail").evaluate(node => {
     const box = node.getBoundingClientRect();
     return { left: box.left, right: box.right, height: box.height };
