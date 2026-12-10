@@ -1,4 +1,4 @@
-// State-of-the-art turns: reasoning, tool cards, sources, plan
+// State-of-the-art turns: reasoning chains, tool cards, sources, plan
 export function createTurn(item, {live = true} = {}) {
   if (!item) return;
   item.classList.add("turn", "message");
@@ -33,17 +33,34 @@ export function attachSources(item, sources) {
   item.appendChild(details);
 }
 
-export function attachReasoning(item, text) {
-  if (!item || !text) return;
+export function attachReasoning(item, textOrChain) {
+  if (!item || !textOrChain) return;
   let details = item.querySelector(".reasoning");
   if (!details) {
     details = document.createElement("details");
     details.className = "reasoning";
-    details.innerHTML = `<summary>Tänker</summary><div class="reasoning-body"></div>`;
+    details.open = true;
+    details.innerHTML = `<summary>Tänker</summary><div class="reasoning-chain"></div>`;
     item.insertBefore(details, item.querySelector(".message-body"));
   }
-  const body = details.querySelector(".reasoning-body");
-  if (body) body.textContent = text;
+  const chain = details.querySelector(".reasoning-chain");
+  if (!chain) return;
+
+  if (Array.isArray(textOrChain)) {
+    chain.innerHTML = "";
+    textOrChain.forEach((step, i) => {
+      const div = document.createElement("div");
+      div.className = "reasoning-step";
+      div.innerHTML = `<span class="step-num">${i + 1}</span><span class="step-text">${esc(step.text || step)}</span>`;
+      chain.appendChild(div);
+    });
+  } else {
+    const existing = chain.querySelectorAll(".reasoning-step").length;
+    const div = document.createElement("div");
+    div.className = "reasoning-step";
+    div.innerHTML = `<span class="step-num">${existing + 1}</span><span class="step-text">${esc(textOrChain)}</span>`;
+    chain.appendChild(div);
+  }
 }
 
 export function attachToolCard(item, tool) {
