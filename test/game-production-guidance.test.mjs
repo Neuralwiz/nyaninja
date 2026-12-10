@@ -139,6 +139,7 @@ test('slot guidance coordinates premium-studio disciplines without a fixed slot 
   const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'SLOT STUDIO TEAM STANDARD',
+    'SLOT STUDIO-LEVEL BIG MOMENTS',
     'creative direction, game design, mathematics, art direction, animation/motion, sound, UX, engineering and QA',
     'cluster pays',
     'hold-and-win',
