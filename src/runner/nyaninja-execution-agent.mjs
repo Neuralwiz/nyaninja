@@ -644,7 +644,11 @@ export class NyaNinjaExecutionAgent extends Agent {
   async saveBuildArtifactGame({ artifactDigest, title, kind, verdict, proven, total, rtp, workspaceRevision, thumbnail } = {}) {
     const manifest = await this.getBuildArtifactManifest({ artifactDigest });
     if (!manifest) throw new Error("SAVED_GAME_ARTIFACT_NOT_FOUND");
-    const list = ((await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? []).filter(game => game?.artifactDigest && game.artifactDigest !== artifactDigest);
+    // One project workspace represents one logical game. A new artifact digest is a
+    // new build of that game, not a new game/library card.
+    const list = ((await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? [])
+      .filter(game => game?.artifactDigest && game.artifactDigest !== artifactDigest);
+    const previousCurrent = list[0] ?? null;
     let thumb = null;
     if (typeof thumbnail === "string" && thumbnail.length <= MAX_SAVED_GAME_THUMB_BYTES * 1.4 && /^[A-Za-z0-9+/]+=*$/.test(thumbnail)) {
       const bytes = Buffer.from(thumbnail, "base64");
@@ -666,9 +670,14 @@ export class NyaNinjaExecutionAgent extends Agent {
       fileCount: manifest.files.length, totalBytes: manifest.totalBytes,
       thumbnail: thumb, savedAt: Date.now()
     };
-    const next = [entry, ...list];
-    const dropped = next.splice(MAX_SAVED_GAMES);
+    // The execution Durable Object is already project-scoped. Keep exactly one
+    // current-game pointer here; build history remains in the bounded artifact index.
+    const next = [entry];
     await this.ctx.storage.put(SAVED_GAMES_KEY, next);
+    if (previousCurrent?.artifactDigest && previousCurrent.artifactDigest !== artifactDigest) {
+      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + previousCurrent.artifactDigest);
+    }
+    const dropped = list.slice(1);
     // A game pushed out of the list loses its pin; its artifact is removed unless the build index still holds it.
     const index = (await this.ctx.storage.get(BUILD_ARTIFACT_INDEX_KEY)) ?? [];
     for (const old of dropped) {
@@ -689,6 +698,17 @@ export class NyaNinjaExecutionAgent extends Agent {
   async listSavedGames() {
     const list = (await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? [];
     return Array.isArray(list) ? list.filter(game => game && /^[a-f0-9]{64}$/.test(game.artifactDigest ?? "")) : [];
+  }
+
+  // Clear only the gallery pins and their thumbnails. Project source, missions,
+  // workspace history and build artifacts are deliberately preserved.
+  async clearSavedGames() {
+    const list = await this.listSavedGames();
+    for (const game of list) {
+      await this.ctx.storage.delete(SAVED_GAME_THUMB_PREFIX + game.artifactDigest);
+    }
+    await this.ctx.storage.delete(SAVED_GAMES_KEY);
+    return { deleted: list.length };
   }
 
   async getSavedGameThumbnail({ artifactDigest } = {}) {
