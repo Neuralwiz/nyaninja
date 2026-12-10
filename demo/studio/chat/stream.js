@@ -136,6 +136,7 @@ export async function streamChat({
       const error = new Error(String(payload.message || payload.error || "Agentkörningen rapporterade ett fel."));
       error.code = String(payload.error || "AGENT_RUN_FAILED");
       error.diagnostic = payload.diagnostic || null;
+      error.permanent = true;
       throw error;
     }
     if (event === "done") {
@@ -155,6 +156,7 @@ export async function streamChat({
       const error = new Error(detail.message || `Chatten svarade med HTTP ${currentResponse.status}.`);
       error.code = detail.error || "CHAT_REQUEST_FAILED";
       error.status = currentResponse.status;
+      error.permanent = true;
       throw error;
     }
     const headerEpoch = currentResponse.headers.get("x-nyaninja-live-epoch");
@@ -212,7 +214,14 @@ export async function streamChat({
     });
 
     while (!completed) {
-      await readResponse(response);
+      try {
+        await readResponse(response);
+      } catch (error) {
+        if (signal?.aborted || error?.name === "AbortError") return { status: "aborted", full, lastSeq, epoch };
+        if (error?.permanent) throw error;
+        if (!epoch) throw new Error("Anslutningen bröts innan en återanslutningsbar körning bekräftades. Slutstatusen är osäker.");
+        response = null;
+      }
       if (completed) break;
       if (signal?.aborted) return { status: "aborted", full, lastSeq, epoch };
       if (!epoch) throw new Error("Anslutningen bröts innan en återanslutningsbar körning bekräftades. Slutstatusen är osäker.");
@@ -220,13 +229,19 @@ export async function streamChat({
       if (reconnects >= maxReconnects) throw new Error("Anslutningen kunde inte återställas. Arbetet startades inte om och slutstatusen är osäker.");
       reconnects += 1;
       await wait(Math.min(250 * (2 ** (reconnects - 1)), 2000), signal);
-      response = await fetch(liveRunPath(projectId, missionId) +
-        "?after=" + lastSeq + "&epoch=" + encodeURIComponent(epoch), {
-          headers: { Accept: "text/event-stream", "x-nyaninja-project-key": projectKey },
-          credentials: "same-origin",
-          cache: "no-store",
-          signal
-        });
+      try {
+        response = await fetch(liveRunPath(projectId, missionId) +
+          "?after=" + lastSeq + "&epoch=" + encodeURIComponent(epoch), {
+            headers: { Accept: "text/event-stream", "x-nyaninja-project-key": projectKey },
+            credentials: "same-origin",
+            cache: "no-store",
+            signal
+          });
+      } catch (error) {
+        if (signal?.aborted || error?.name === "AbortError") return { status: "aborted", full, lastSeq, epoch };
+        response = null;
+      }
+      if (!response) continue;
     }
     return { status: "completed", full, lastSeq, epoch, reconnects };
   } catch (error) {
