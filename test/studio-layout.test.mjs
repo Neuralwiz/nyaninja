@@ -183,7 +183,8 @@ test("Game and build activity no longer opens a separate Studio surface", () => 
   const previewEnd = appScript.indexOf("\nwindow.addEventListener(\"message\"", previewStart);
   const preview = appScript.slice(previewStart, previewEnd);
   assert.ok(previewStart >= 0 && previewEnd > previewStart);
-  assert.doesNotMatch(preview, /setStudioOpen\(true\)/);
+  assert.match(preview, /studioDismissed=false;setStudioOpen\(true\)/);
+  assert.match(preview, /\$\("#chatLog"\)\.classList\.add\("active"\)/);
   assert.match(preview, /preview\.parentElement!==assistant/);
 });
 
@@ -227,7 +228,7 @@ test("My Games launches its exact saved artifact as an inline preview in the con
   const end = appScript.indexOf("\nwindow.addEventListener(\"message\"", start);
   const preview = appScript.slice(start, end);
   assert.match(preview, /preview\.parentElement!==assistant/);
-  assert.doesNotMatch(preview, /setStudioOpen\(true\)/);
+  assert.match(preview, /studioDismissed=false;setStudioOpen\(true\)/);
   assert.match(html, /id="closeProjectPreview"/);
   assert.match(html, /function closeProjectPreview/);
   assert.match(html, /about:blank/);
@@ -285,7 +286,7 @@ test("Launching a saved game inserts its preview into the same conversation and 
   const end = appScript.indexOf("\nwindow.addEventListener(\"message\"", start);
   const preview = appScript.slice(start, end);
   assert.match(preview, /preview\.parentElement!==assistant/);
-  assert.doesNotMatch(preview, /setStudioOpen\(true\)/);
+  assert.match(preview, /studioDismissed=false;setStudioOpen\(true\)/);
   assert.match(appScript, /\$\("#projectPreview"\)\.classList\.remove\("active"\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });
 
