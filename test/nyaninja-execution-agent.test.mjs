@@ -361,7 +361,7 @@ test('game library keeps one current artifact per project and clears legacy dupl
   assert.match(api, /parts\[3\] === 'games' && request\.method === 'DELETE'/);
   assert.match(api, /agent\.clearSavedGames\(\)/);
   assert.match(api, /libraryCleared = typeof agent\.isGameLibraryCleared/);
-  assert.match(api, /saved\.length > 0 \|\| libraryCleared \|\| !entry/);
+  assert.match(api, /hasSavedArtifact || libraryCleared || !entry/);
   assert.doesNotMatch(
     api.slice(api.indexOf("if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET')"), api.indexOf("if (parts.length === 4 && parts[3] === 'missions'")),
     /games: \[\.\.\.saved/
