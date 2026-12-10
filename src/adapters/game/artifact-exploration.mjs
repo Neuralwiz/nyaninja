@@ -254,7 +254,7 @@ export function buildExplorationStepCode(artifactUrl, action = null, { navigate 
     'const DEADLINE = Date.now() + ' + budgetMs + ';',
     'const remaining = () => Math.max(0, DEADLINE - Date.now());',
     'const call = (method, params = {}) => { const left = remaining(); if (left < 100) throw new Error("EXPLORATION_TIME_BUDGET_EXHAUSTED"); return browser.cdp({ method, params, sessionId: "active", timeoutMs: Math.max(100, Math.min(10000, left - 50)) }); };',
-    'const delay = ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, remaining())));'
+    'const delay = ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, remaining())));',
     'const KEYS = ' + JSON.stringify(explorationKeys()) + ';',
     'const ACTION = ' + JSON.stringify(encoded) + ';',
     'const read = async () => { const response = await call("Runtime.evaluate", { expression: ' + JSON.stringify(OBSERVE_EXPRESSION) + ', returnByValue: true }); const value = response?.result?.result?.value ?? response?.result?.value ?? null; if (typeof value === "string") { try { return JSON.parse(value); } catch { throw new Error("EXPLORATION_OBSERVATION_INVALID"); } } if (value && typeof value === "object") return value; throw new Error("EXPLORATION_OBSERVATION_UNAVAILABLE"); };',
@@ -262,7 +262,7 @@ export function buildExplorationStepCode(artifactUrl, action = null, { navigate 
     navigate ? [
       'await call("Page.enable"); await call("Runtime.enable");',
       'await call("Page.navigate", { url: ' + JSON.stringify(target.toString()) + ' });',
-      'const deadline = Math.min(DEADLINE, Date.now() + 8000); let opened = null; let readyAt = 0;'
+      'const deadline = Math.min(DEADLINE, Date.now() + 8000); let opened = null; let readyAt = 0;',
       'while (Date.now() < deadline) { try { const snapshot = await read(); if (samePage(snapshot) && snapshot.ready === true) { if (!readyAt) readyAt = Date.now(); const surface = snapshot.canvas === true || (Array.isArray(snapshot.controls) && snapshot.controls.length > 0); if (surface || Date.now() - readyAt >= 1200) { opened = snapshot; break; } } } catch {} await delay(150); }',
       'if (!opened) throw new Error("EXPLORATION_PAGE_NOT_READY");'
     ].join('\n') : '',
