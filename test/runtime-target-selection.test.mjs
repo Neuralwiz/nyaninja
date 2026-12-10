@@ -65,6 +65,8 @@ test('selects by requested capability coverage and owner-supplied preference wei
   assert.equal(result.selected.adapterId, 'fixture/scene-runtime');
   assert.equal(result.selected.preferenceScore, 1);
   assert.deepEqual(result.selected.satisfiedCapabilities, ['runtime.web_export', 'runtime.input']);
+  assert.equal(result.selected.verifiedEvidence.length, 2);
+  assert.ok(result.selected.verifiedEvidence.every(item => item.status === 'conformance_verified'));
 });
 
 test('self-declaration and missing conformance evidence never authorize a runtime', async () => {
