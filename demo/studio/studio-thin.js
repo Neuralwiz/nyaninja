@@ -5,6 +5,7 @@ import { streamChat } from "./chat/stream.js";
 import { startVoiceSession } from "./chat/webrtc.js";
 import { attachAssetCard } from "./chat/assets.js";
 import { attachFilePreview } from "./chat/preview.js";
+import { createMissionStatus } from "./chat/mission.js";
 
 const $ = s => document.querySelector(s);
 document.documentElement.classList.add("chat-only");
@@ -13,7 +14,13 @@ let chatLog = $("#chatLog");
 let currentStreaming = null;
 let abortCtrl = null;
 let lastUserText = "";
+let mission = null;
 
+function initMission() {
+  if (mission) return;
+  const mount = document.querySelector(".command-form") || document.body;
+  mission = createMissionStatus(mount);
+}
 function ensureLog() {
   if (!chatLog) chatLog = $("#chatLog");
   return chatLog;
@@ -65,6 +72,48 @@ function endStreaming(finalText, sources) {
   showStop(false);
 }
 
+async function sendMessage(text) {
+  if (!text?.trim()) return;
+  lastUserText = text;
+  addChatMessage("user", text);
+  abortCtrl?.abort();
+  abortCtrl = new AbortController();
+  setStatus("Tänker…", "working");
+  initMission();
+  mission?.update({ type: "thinking" });
+  showStop(true);
+  addChatMessage("assistant", "", {streaming: true});
+  await streamChat({
+    message: text,
+    signal: abortCtrl.signal,
+    onDelta: updateStreaming,
+    onActivity: (evt) => {
+      mission?.update(evt);
+      if (!currentStreaming) return;
+      if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
+      else if (evt.plan) attachPlan(currentStreaming, evt.plan);
+      else if (evt.asset) attachAssetCard(currentStreaming, evt.asset);
+      else if (evt.file || evt.diff) attachFilePreview(currentStreaming, evt.file || evt);
+      else if (evt.tool || evt.name) attachToolCard(currentStreaming, evt);
+      else attachActivity(currentStreaming, evt);
+    },
+    onDone: (full, sources) => { mission?.update({ type: "done" }); endStreaming(full, sources); },
+    onError: (err) => {
+      mission?.update({ type: "error", detail: err.message });
+      endStreaming(`Något gick fel: ${err.message}`);
+      setStatus("Fel", "error");
+    }
+  });
+}
+
+window.NyaNinjaChat = {
+  renderChatMarkdown, createTurn, finishTurn, attachSources, attachActivity, attachPlan,
+  addChatMessage, updateStreaming, endStreaming, sendMessage, startVoiceSession
+};
+
+const form = $("#commandForm");
+const input = $("#commandInput");
+// Stop button
 let stopBtn = null;
 function showStop(show) {
   if (!form) return;
@@ -80,44 +129,6 @@ function showStop(show) {
   if (stopBtn) stopBtn.style.display = show ? "" : "none";
 }
 
-async function sendMessage(text) {
-  if (!text?.trim()) return;
-  lastUserText = text;
-  addChatMessage("user", text);
-  abortCtrl?.abort();
-  abortCtrl = new AbortController();
-  setStatus("Tänker…", "working");
-  showStop(true);
-  addChatMessage("assistant", "", {streaming: true});
-  await streamChat({
-    message: text,
-    signal: abortCtrl.signal,
-    onDelta: updateStreaming,
-    onActivity: (evt) => {
-      if (!currentStreaming) return;
-      if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
-      else if (evt.plan) attachPlan(currentStreaming, evt.plan);
-      else if (evt.asset) attachAssetCard(currentStreaming, evt.asset);
-      else if (evt.file || evt.diff) attachFilePreview(currentStreaming, evt.file || evt);
-      else if (evt.tool || evt.name) attachToolCard(currentStreaming, evt);
-      else attachActivity(currentStreaming, evt);
-    },
-    onDone: (full, sources) => endStreaming(full, sources),
-    onError: (err) => {
-      endStreaming(`Något gick fel: ${err.message}`);
-      setStatus("Fel", "error");
-      showStop(false);
-    }
-  });
-}
-
-window.NyaNinjaChat = {
-  renderChatMarkdown, createTurn, finishTurn, attachSources, attachActivity, attachPlan,
-  addChatMessage, updateStreaming, endStreaming, sendMessage, startVoiceSession
-};
-
-const form = $("#commandForm");
-const input = $("#commandInput");
 if (form && input) {
   form.addEventListener("submit", (e) => {
     e.preventDefault();
