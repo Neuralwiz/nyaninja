@@ -151,9 +151,27 @@ test('requires a selected, source-conformant toolchain and a compatible project 
     ...source,
     runtimeSelection: { ...runtimeSelection, selected: { ...runtimeSelection.selected, adapterId: 'fixture/other' } }
   }), /GODOT_TOOLCHAIN_SELECTION_MISMATCH/);
+  const olderToolchain = { ...toolchain, version: '4.6.0', conformanceReceiptSha256: 'f'.repeat(64) };
+  const olderEvidence = {
+    version: olderToolchain.version,
+    executable: olderToolchain.executable,
+    binarySha256: olderToolchain.binarySha256,
+    exportTemplateSha256: olderToolchain.exportTemplateSha256
+  };
+  const olderSelection = {
+    ...runtimeSelection,
+    selected: {
+      ...runtimeSelection.selected,
+      conformanceReceiptSha256: olderToolchain.conformanceReceiptSha256,
+      verifiedEvidence: [{
+        ...runtimeSelection.selected.verifiedEvidence[0],
+        evidence: olderEvidence,
+        evidenceSha256: sha256(canonicalJson(olderEvidence))
+      }]
+    }
+  };
   assert.throws(() => build({
-    ...source,
-    toolchain: { ...toolchain, version: '4.6.0' }
+    ...source, toolchain: olderToolchain, runtimeSelection: olderSelection
   }), /GODOT_TOOLCHAIN_VERSION_INCOMPATIBLE/);
   assert.throws(() => build({
     ...source,
