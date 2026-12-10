@@ -1421,6 +1421,9 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 }
 .rail-chat:is(:hover, :focus-within) .rail-chat-delete { opacity: 1; }
 .rail-chat-delete:hover { background: var(--bad-soft); color: var(--bad); }
+.rail-chat-stop { grid-column: 1 / -1; justify-self: end; min-height: 26px; margin: -2px 6px 6px 0; padding: 0 10px; border: 1px solid var(--bad-line); border-radius: var(--radius-pill); background: var(--bad-soft); color: var(--bad); font-size: var(--fs-xs); font-weight: 600; }
+.rail-chat-stop:hover:not(:disabled) { background: var(--bad); color: var(--on-primary); }
+.rail-chat-stop:disabled { opacity: .6; }
 .rail-chat-delete svg { width: 15px; height: 15px; stroke-width: 1.4; }
 .rail-confirm { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 8px 8px 10px; animation: rise var(--fast) var(--ease) both; }
 .rail-confirm-text { flex: 1 1 100%; color: var(--bad); font-size: var(--fs-xs); font-weight: 550; }
