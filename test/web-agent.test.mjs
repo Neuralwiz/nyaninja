@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, snapshotModelText,
+  classifyBrowserActionRisk, claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, snapshotModelText, WEB_AGENT_CREDENTIAL_GUIDANCE,
   toolOutcomeTone, validateBrowserAction, verifyBrowserAct
 } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
@@ -21,6 +21,15 @@ const permitsFor = () => {
   const store = createDurableObjectOwnerPermitStore({ storage: memoryStorage() });
   return { store, permits: { createOwnerPermit: input => store.create(input), consumeOwnerPermit: input => store.consume(input) } };
 };
+
+test('credential guidance routes sensitive dashboard setup through owner handoff without exposing values', () => {
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /distinguish revealing a secret from configuring a service/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /browser_handoff/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /Do not type the secret with browser_act/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /Secrets Store/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /cannot read Worker environment bindings/i);
+  assert.match(WEB_AGENT_CREDENTIAL_GUIDANCE, /never returning the value|never returning/i);
+});
 
 test('action contract accepts only typed actions with refs and http(s) navigation', () => {
   assert.deepEqual(validateBrowserAction({ type: 'click', ref: 'e12' }), { type: 'click', ref: 'e12' });
