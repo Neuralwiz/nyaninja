@@ -899,8 +899,9 @@ const buildBoard=(()=>{
  const renderStages=()=>{
   const list=el.querySelector(".bb-stages");list.replaceChildren();
   for(const [id,label] of BOARD_STAGES){
-   if(id==="math"&&!seenMath)continue;
-   const li=document.createElement("li");li.className="bb-stage";li.dataset.state=stages[id]||"pending";
+   // Render only stages that the stream has actually observed; do not imply a fixed pipeline.
+   if(!stages[id]||(id==="math"&&!seenMath))continue;
+   const li=document.createElement("li");li.className="bb-stage";li.dataset.state=stages[id];
    li.innerHTML='<i aria-hidden="true"></i><span></span>';li.querySelector("span").textContent=label;
    list.append(li);
   }
