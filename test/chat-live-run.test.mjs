@@ -317,7 +317,7 @@ test('a host reset never restarts the run: viewers and the watchdog only mark it
 test('an absolute wall-clock deadline stops a live run even when the owner is disconnected', async () => {
   let clock = 1_000;
   const run = fakeRun();
-  const { host, storage, alarms } = harness({ runs: [run], now: () => clock });
+  const { host, storage, alarms, calls } = harness({ runs: [run], now: () => clock });
   const live = reader(await start(host));
   run.emit('status', { label: 'arbetar' });
   await settle();
@@ -335,8 +335,9 @@ test('an absolute wall-clock deadline stops a live run even when the owner is di
   assert.equal(record.status, 'timed_out');
   assert.equal(record.finishedAt, clock);
   const duplicate = await start(host);
-  assert.equal(duplicate.status, 409, 'an exact retry of an expired client message cannot start another paid run');
-  assert.equal((await duplicate.json()).error, 'LIVE_RUN_RESULT_NOT_REPLAYABLE');
+  assert.equal(duplicate.status, 200, 'an exact retry replays the terminal result instead of starting another paid run');
+  await duplicate.body.cancel();
+  assert.equal(calls.length, 1, 'replaying the expired run never launches another paid execution');
   const replay = reader(await host.subscribe({ after: 0, epoch: 'epoch-1' }));
   await settle();
   assert.ok(replay.frames.some(frame => frame.event === 'limit' && frame.data.reason === 'MAX_WALL_CLOCK_EXCEEDED'));
