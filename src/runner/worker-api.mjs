@@ -6027,8 +6027,7 @@ export async function handleRepairControlRequest(request, env) {
             ? await agent.isGameLibraryCleared() === true
             : false;
           const executionNamespaceId = executionNamespaceFor(projectId, access.projectKey);
-          const list = (await agent.listSavedGames()).slice(0, 60);
-          hasSavedArtifact = list.length > 0;
+          const list = await agent.listSavedGames();
           saved = (await Promise.all(list.map(async game => {
             if (!game.entrypoint) return null;
             const capability = await agent.createBuildArtifactPreviewCapability({ projectId, executionNamespaceId, artifactDigest: game.artifactDigest }).catch(() => null);
@@ -6041,7 +6040,10 @@ export async function handleRepairControlRequest(request, env) {
               thumbnailUrl: game.thumbnail ? base + '/games/' + game.artifactDigest + '/thumbnail' : null
             };
           }))).filter(Boolean);
-        } catch { saved = []; }
+          // A saved pointer is only authoritative for the library when it can actually
+          // produce a launchable card. Otherwise allow the current workspace fallback.
+          hasSavedArtifact = saved.length > 0;
+        } catch { saved = []; hasSavedArtifact = false; }
       }
       try {
         const snapshot = await access.project.getWorkspaceSnapshot();
