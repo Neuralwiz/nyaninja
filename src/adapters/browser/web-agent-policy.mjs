@@ -1,5 +1,14 @@
 import { BROWSER_KEYS, BROWSER_MODIFIERS } from './page-agent.mjs';
 
+/** Secret-handling contract for browser-agent missions. Values must stay outside model-visible channels. */
+export const WEB_AGENT_CREDENTIAL_GUIDANCE = [
+  'Credential tasks: distinguish revealing a secret from configuring a service with it. Never print, quote, summarize, request in chat, or place secret values in model/tool arguments, browser actions, terminal commands, screenshots, logs, receipts, journals, project files or page-derived text.',
+  'A Worker binding is available only to trusted code running in that Worker. The browser and isolated execution container cannot read Worker environment bindings. Do not claim you can retrieve or export a secret from another Worker.',
+  'When the owner asks to configure a secret in an authenticated dashboard, do not blanket-refuse because the form is sensitive. Use browser_handoff so the owner enters or selects the value directly in the trusted dashboard UI; wait for their confirmation, then resume with browser_snapshot and verify only the secret name/binding/status, never its value. Do not type the secret with browser_act.',
+  'For cross-Worker reuse, use an already-configured account-level Secrets Store binding or a dedicated least-privilege server-side Cloudflare API integration that writes the value without exposing it to the model. If neither exists, explain the exact missing capability and offer the secure dashboard handoff; do not imply that a Worker secret can be read back or copied by the browser.',
+  'After configuration, verify the destination binding and deployment state using non-secret metadata. Never claim the secret is usable until the destination Worker has the correct binding and a runtime check confirms it without returning the value.'
+].join(' ');
+
 /** Pure contract for NyaNinja's web agent: validation, risk, verification, evidence and fencing. */
 export const BROWSER_ACTION_TYPES = Object.freeze(['navigate', 'click', 'type', 'press', 'select', 'scroll', 'hover', 'drag', 'wait', 'back', 'forward', 'reload']);
 // e12 in the top document; f3a9c1de12 inside a cross-origin frame.
