@@ -133,6 +133,13 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
     return rail && !rail.hidden && credits.width > 0 && credits.height > 0;
   });
   await page.click('#creditsChip');
+  check('background continuation is off by default', !(await page.isChecked('#creditsBackground')));
+  await page.check('#creditsBackground');
+  const optedIn = await page.evaluate(() => localStorage.getItem('nyaninja.background.v1:m-ashen'));
+  check('the owner can explicitly enable background continuation for this mission', optedIn === 'true', String(optedIn));
+  await page.uncheck('#creditsBackground');
+  const optedOut = await page.evaluate(() => localStorage.getItem('nyaninja.background.v1:m-ashen'));
+  check('turning it off removes the background permission', optedOut === null, String(optedOut));
   const money = await page.evaluate(() => ({ chip: document.querySelector('#creditsValue').textContent, mission: document.querySelector('#creditsMission').textContent, remaining: document.querySelector('#creditsRemaining').textContent, today: document.querySelector('#creditsToday').textContent }));
   check('the project drawer shows the real remaining credits', /\$12,50/.test(money.chip), money.chip);
   check('panel shows remaining and today', /\$12,50/.test(money.remaining) && /\$0,43/.test(money.today), JSON.stringify(money));
@@ -149,18 +156,23 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   await context.close();
 }
 
-// 2. A run that is still live on the server is followed, visibly, and Stoppa really stops it.
+// 2. A run that is still live on the server is detected without auto-attaching; owner can stop it.
 {
   const { page, context, errors } = await open('live');
-  await page.waitForSelector('#creditsStop:not([hidden])', { timeout: 10000 });
-  check('following a live run sends no chat request', state.chatPosts.length === 0, String(state.chatPosts.length));
-  const view = await page.evaluate(() => ({ stop: document.querySelector('#creditsStop').textContent.trim(), mode: document.querySelector('#commandForm').dataset.mode, run: document.querySelector('#creditsRun').textContent }));
-  check('a visible Stoppa is in the header while it runs', view.stop === 'Stoppa' && view.mode === 'stop', JSON.stringify(view));
-  check('what the run has cost so far sits next to the balance', /\$0,20/.test(view.run), view.run);
-  await page.screenshot({ path: resolve(OUTPUT, 'live-run.png') });
-  await page.click('#creditsStop');
-  await page.waitForFunction(() => document.querySelector('#creditsStop').hidden, null, { timeout: 10000 });
-  check('Stoppa asks the server to stop the run', state.stops === 1, String(state.stops));
+  await page.waitForFunction(() => [...document.querySelectorAll('.paused-run button')].some(button => button.textContent.trim() === 'Anslut till körningen'), null, { timeout: 10000 });
+  check('opening a project with a live run sends no chat request', state.chatPosts.length === 0, String(state.chatPosts.length));
+  const view = await page.evaluate(() => ({
+    buttons: [...document.querySelectorAll('.paused-run button')].map(button => button.textContent.trim()),
+    mode: document.querySelector('#commandForm').dataset.mode,
+    headerStop: !document.querySelector('#creditsStop').hidden,
+    body: document.querySelector('.chat-message.assistant .message-body')?.textContent
+  }));
+  check('a live run is shown without auto-attaching or locking the composer', view.buttons.includes('Anslut till körningen') && view.mode === 'idle' && !view.headerStop, JSON.stringify(view));
+  check('the owner is told the server run is still active', /kör fortfarande på servern/.test(view.body), view.body);
+  await page.screenshot({ path: resolve(OUTPUT, 'live-run-owner-choice.png') });
+  await page.click('.paused-run button:has-text("Stoppa körningen")');
+  await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Körningen har stoppats.'), null, { timeout: 10000 });
+  check('the explicit stop button asks the server to stop the run', state.stops === 1, String(state.stops));
   for (const open of state.openLive) open.end();
   check('no page errors (live)', errors.length === 0, errors.join(' | '));
   await context.close();
