@@ -14,7 +14,7 @@
   <header class="topbar">
     <a class="brand" href="/" aria-label="Forge startsida"><span class="brand-mark">F</span><span class="brand-copy"><b>FORGE</b><small>ASSET STUDIO</small></span></a>
     <div class="project-switch"><span class="live-dot"></span><span id="project-label">Ny produktionsyta</span><button id="new-project" class="icon-button" title="Skapa ny produktionsyta" aria-label="Skapa ny produktionsyta">＋</button></div>
-    <div class="top-actions"><span class="engine-label">POWERED BY <b>NYANINJA ENGINE</b></span><button id="refresh" class="icon-button" title="Uppdatera bibliotek" aria-label="Uppdatera bibliotek">↻</button></div>
+    <div class="top-actions"><span class="engine-label">POWERED BY <b>NYANINJA ENGINE</b></span><button id="import-asset" class="text-button import-button">Import asset +</button><input id="asset-file" type="file" accept=".png,.jpg,.jpeg,.webp,.avif,.glb,.mp3,.ogg,.wav,.mp4,.woff2" hidden><button id="refresh" class="icon-button" title="Uppdatera bibliotek" aria-label="Uppdatera bibliotek">↻</button></div>
   </header>
 
   <div class="workspace">
@@ -34,11 +34,11 @@
 
       <section class="studio-grid">
         <div class="stage-column">
-          <div class="section-head"><div><span class="eyebrow">CANVAS / 01</span><h2 id="stage-title">Creative stage</h2></div><div class="stage-tools"><span id="stage-status" class="status-pill">READY</span><button id="clear-stage" class="text-button">Rensa vy</button></div></div>
+          <div class="section-head"><div><span class="eyebrow">CANVAS / 01</span><h2 id="stage-title">Creative stage</h2></div><div class="stage-tools"><span id="stage-status" class="status-pill">READY</span><button id="download-selected" class="text-button" disabled>Export ↧</button><button id="clear-stage" class="text-button">Rensa vy</button></div></div>
           <div class="stage" id="stage">
             <div class="stage-grid"></div><div class="stage-glow"></div>
             <div class="stage-empty" id="stage-empty"><div class="sigil">✳</div><span class="eyebrow">YOUR NEXT CREATION STARTS HERE</span><h3>Give an idea<br>its first form.</h3><p>Skapa en karaktär, bygg ett visuellt universum eller låt Forge utveckla en befintlig asset.</p><div class="stage-tags"><span>2D RASTER</span><span>STYLE CONSISTENCY</span><span>ANIMATION FRAMES</span></div></div>
-            <div class="stage-preview" id="stage-preview" hidden></div>
+            <div class="stage-preview" id="stage-preview" hidden></div><div class="motion-timeline" id="motion-timeline" hidden></div>
             <div class="stage-caption"><span id="preview-name">NO SELECTION</span><span id="preview-meta">SELECT AN ASSET</span></div>
           </div>
           <div class="library-strip"><div class="strip-head"><div><span class="eyebrow">PROJECT INVENTORY</span><h3>Senaste assets</h3></div><button class="text-button" id="view-library">Visa alla ↗</button></div><div class="asset-strip" id="asset-strip"><div class="strip-empty">Ditt bibliotek fylls när du skapar och sparar assets.</div></div></div>

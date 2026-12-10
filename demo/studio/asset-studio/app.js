@@ -1,6 +1,6 @@
 const $ = (s) => document.querySelector(s);
 const STORAGE_KEY = "forge.asset-studio.project.v1";
-const state = { project: null, missionId: null, assets: [], selected: null, mode: "create", busy: false, urls: new Map() };
+const state = { project: null, missionId: null, assets: [], selected: null, mode: "create", busy: false, urls: new Map(), motion: null, motionRaf: 0 };
 const hex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => b.toString(16).padStart(2,"0")).join("");
 function projectIdentity() {
   let saved = null;
@@ -35,7 +35,7 @@ async function refreshInventory() {
 }
 async function assetUrl(asset) {
   if(state.urls.has(asset.assetId)) return state.urls.get(asset.assetId);
-  if(!["image/png","image/jpeg","image/webp","image/avif"].includes(asset.contentType)) return null;
+  if(!["image/png","image/jpeg","image/webp","image/avif","model/gltf-binary","audio/mpeg","audio/ogg","audio/wav","video/mp4","font/woff2"].includes(asset.contentType)) return null;
   const res=await fetch("/v1/projects/"+state.project.projectId+"/asset?path="+encodeURIComponent(asset.path),{headers:apiHeaders(),cache:"no-store"});
   if(!res.ok) return null;
   const url=URL.createObjectURL(await res.blob()); state.urls.set(asset.assetId,url); return url;
@@ -49,13 +49,58 @@ function renderAssets() {
     const name=document.createElement("b"); name.textContent=safeText(asset.role,asset.assetId);
     const kind=document.createElement("small"); kind.textContent=(asset.kind||"ASSET")+" · v"+(asset.version||1);
     meta.append(name,kind); button.append(thumb,meta);
-    assetUrl(asset).then(src=>{if(src){const img=document.createElement("img");img.src=src;img.alt="";thumb.replaceChildren(img);}});
+    if(["image/png","image/jpeg","image/webp","image/avif"].includes(asset.contentType)) assetUrl(asset).then(src=>{if(src){const img=document.createElement("img");img.src=src;img.alt="";thumb.replaceChildren(img);}}); else {thumb.textContent=asset.contentType==="model/gltf-binary"?"3D":asset.contentType?.startsWith("audio/")?"AUDIO":asset.contentType==="video/mp4"?"VIDEO":asset.contentType==="font/woff2"?"FONT":"FILE";thumb.classList.add("file-thumb");}
     button.addEventListener("click",()=>selectAsset(asset)); strip.append(button);
   }
   if(state.selected) selectAsset(state.selected,false);
 }
+function stopMotion() {
+  if(state.motionRaf) cancelAnimationFrame(state.motionRaf);
+  state.motionRaf=0;
+  if(state.motion) state.motion.playing=false;
+}
+function imageType(type) { return ["image/png","image/jpeg","image/webp","image/avif"].includes(type); }
+async function renderPreview(asset) {
+  const stage=$("#stage-preview"); stage.replaceChildren();
+  const src=await assetUrl(asset);
+  if(!src) { const fallback=document.createElement("div"); fallback.textContent="Preview unavailable"; fallback.className="strip-empty"; stage.append(fallback); return; }
+  if(imageType(asset.contentType)) { const img=document.createElement("img"); img.src=src; img.alt=asset.role||"Selected asset"; stage.append(img); return; }
+  if(asset.contentType==="video/mp4") { const video=document.createElement("video"); video.src=src; video.controls=true; video.playsInline=true; stage.append(video); return; }
+  if(asset.contentType.startsWith("audio/")) { const wrap=document.createElement("div"); wrap.className="binary-preview"; const label=document.createElement("b"); label.textContent="AUDIO ASSET"; const audio=document.createElement("audio"); audio.src=src; audio.controls=true; wrap.append(label,audio); stage.append(wrap); return; }
+  const wrap=document.createElement("div"); wrap.className="binary-preview";
+  const label=document.createElement("b"); label.textContent=asset.contentType==="model/gltf-binary"?"3D MODEL · GLB":asset.contentType==="font/woff2"?"FONT · WOFF2":"BINARY ASSET";
+  const detail=document.createElement("span"); detail.textContent=(asset.size||0).toLocaleString("sv-SE")+" bytes · SHA-256 "+(asset.sha256||"").slice(0,12);
+  wrap.append(label,detail);
+  if(asset.contentType==="model/gltf-binary") { const note=document.createElement("p"); note.textContent="Modellen är importerad och hash-verifierad. Interaktiv 3D-visning kräver en separat modellrenderer; exportera originalfilen här."; wrap.append(note); }
+  stage.append(wrap);
+}
+async function renderMotion(asset) {
+  stopMotion();
+  const host=$("#motion-timeline"); host.replaceChildren(); host.hidden=true; state.motion=null;
+  const binding=asset.binding;
+  if(!binding?.gameObjectId||!binding?.sequenceId||!binding?.animationState||!imageType(asset.contentType)) return;
+  const frames=state.assets.filter(item=>item.binding?.gameObjectId===binding.gameObjectId&&item.binding?.sequenceId===binding.sequenceId&&item.binding?.animationState===binding.animationState&&imageType(item.contentType)&&Number.isSafeInteger(item.binding?.frameIndex)).sort((a,b)=>a.binding.frameIndex-b.binding.frameIndex);
+  if(frames.length<2||frames.some((frame,index)=>index>0&&frame.binding.frameIndex===frames[index-1].binding.frameIndex)) return;
+  const urls=await Promise.all(frames.map(assetUrl));
+  if(state.selected?.assetId!==asset.assetId||urls.some(url=>!url)) return;
+  state.motion={frames,urls,index:0,playing:false,lastAt:0,fps:8};
+  host.hidden=false;
+  const head=document.createElement("div"); head.className="motion-head";
+  const title=document.createElement("b"); title.textContent="ANIMATION SEQUENCE";
+  const count=document.createElement("span"); count.textContent=frames.length+" FRAMES · "+state.motion.fps+" FPS";
+  head.append(title,count);
+  const controls=document.createElement("div"); controls.className="motion-controls";
+  const play=document.createElement("button"); play.type="button"; play.className="motion-play"; play.textContent="▶ Play";
+  const scrub=document.createElement("input"); scrub.type="range"; scrub.min="0"; scrub.max=String(frames.length-1); scrub.step="1"; scrub.value="0"; scrub.setAttribute("aria-label","Scrubba animationsrutor");
+  const frameLabel=document.createElement("span"); frameLabel.className="motion-frame"; frameLabel.textContent="01 / "+String(frames.length).padStart(2,"0");
+  controls.append(play,scrub,frameLabel); host.append(head,controls);
+  const showFrame=()=>{state.motion.index=Number(scrub.value); const image=$("#stage-preview img"); if(image) image.src=state.motion.urls[state.motion.index]; frameLabel.textContent=String(state.motion.index+1).padStart(2,"0")+" / "+String(frames.length).padStart(2,"0");};
+  scrub.addEventListener("input",()=>{if(state.motion?.playing){state.motion.playing=false;play.textContent="▶ Play";}showFrame();});
+  const tick=now=>{if(!state.motion?.playing)return;if(!state.motion.lastAt)state.motion.lastAt=now;if(now-state.motion.lastAt>=1000/state.motion.fps){state.motion.index=(state.motion.index+1)%frames.length;scrub.value=String(state.motion.index);showFrame();state.motion.lastAt=now;}state.motionRaf=requestAnimationFrame(tick);};
+  play.addEventListener("click",()=>{if(!state.motion)return;state.motion.playing=!state.motion.playing;play.textContent=state.motion.playing?"Ⅱ Pause":"▶ Play";state.motion.lastAt=0;if(state.motion.playing)state.motionRaf=requestAnimationFrame(tick);else stopMotion();});
+}
 async function selectAsset(asset, refresh=true) {
-  state.selected=asset; $("#stage-empty").hidden=true; $("#stage-preview").hidden=false;
+  stopMotion(); state.selected=asset; $("#stage-empty").hidden=true; $("#stage-preview").hidden=false;
   $("#preview-name").textContent=safeText(asset.role,asset.assetId).toUpperCase();
   $("#preview-meta").textContent=(asset.contentType||"ASSET")+" · "+(asset.size||0)+" BYTES";
   $("#inspector-name").textContent=safeText(asset.role,asset.assetId);
@@ -65,9 +110,9 @@ async function selectAsset(asset, refresh=true) {
   $("#integrity-version").textContent=String(asset.version||1);
   $("#pipe-generation").textContent="RECORDED"; $("#pipe-storage").textContent="STORED";
   $("#pipe-validation").textContent="HASH BOUND"; $("#pipe-usage").textContent="NOT PROVEN";
-  const src=await assetUrl(asset); const stage=$("#stage-preview"); stage.replaceChildren();
-  if(src){const img=document.createElement("img");img.src=src;img.alt=asset.role||"Selected asset";stage.append(img);}
-  else {const fallback=document.createElement("div");fallback.textContent=asset.contentType||"Preview unavailable";fallback.className="strip-empty";stage.append(fallback);}
+  $("#download-selected").disabled=false;
+  await renderPreview(asset);
+  await renderMotion(asset);
   if(refresh) log("Valde "+(asset.role||asset.assetId)+" · SHA-256 "+(asset.sha256||"").slice(0,12),"INSPECT");
 }
 function setMode(mode) {
@@ -125,12 +170,52 @@ async function streamMessage(message, mode="create") {
   } catch(error) { log(error.message||"Okänt fel","ERROR"); toast("Produktionen kunde inte slutföras."); }
   finally {setBusy(false);}
 }
+
+function bytesToBase64(bytes) {
+  let binary=""; const chunk=0x8000;
+  for(let i=0;i<bytes.length;i+=chunk) binary+=String.fromCharCode(...bytes.subarray(i,i+chunk));
+  return btoa(binary);
+}
+const IMPORT_TYPES={
+  png:["image/png","environment"],jpg:["image/jpeg","environment"],jpeg:["image/jpeg","environment"],
+  webp:["image/webp","environment"],avif:["image/avif","environment"],glb:["model/gltf-binary","model"],
+  mp3:["audio/mpeg","audio"],ogg:["audio/ogg","audio"],wav:["audio/wav","audio"],
+  mp4:["video/mp4","video"],woff2:["font/woff2","font"]
+};
+async function importAsset(file) {
+  if(!file)return;
+  if(file.size<1||file.size>8*1024*1024){toast("Maximal storlek är 8 MB.");return;}
+  const ext=file.name.split(".").pop().toLowerCase(),meta=IMPORT_TYPES[ext];
+  if(!meta){toast("Filformatet stöds inte.");return;}
+  const [contentType,kind]=meta,slug=file.name.replace(/\.[^.]+$/,"").toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"").slice(0,34)||"asset";
+  const assetId="import-"+slug+"-"+hex(3),gameObjectId="import-"+slug.slice(0,48);
+  setBusy(true);log("Importerar "+file.name+" · "+file.size.toLocaleString("sv-SE")+" bytes","IMPORT");
+  try{
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    const response=await fetch("/v1/projects/"+state.project.projectId+"/assets",{method:"POST",headers:{"Content-Type":"application/json",...apiHeaders()},body:JSON.stringify({
+      assetId,kind,role:"Imported · "+file.name.slice(0,140),binding:{gameObjectId},path:"public/assets/forge-imports/"+assetId+"."+ext,
+      contentType,contentBase64:bytesToBase64(bytes),expectedSha256:null
+    })});
+    const result=await response.json().catch(()=>({}));
+    if(!response.ok)throw new Error(result.error||"UPLOAD_FAILED_"+response.status);
+    log("Importerad och lagrad · SHA-256 "+(result.asset?.sha256||"").slice(0,16),"STORED");
+    await refreshInventory();
+    const saved=state.assets.find(item=>item.assetId===assetId);
+    if(saved)await selectAsset(saved);
+    toast("Asset importerad och hash-verifierad.");
+  }catch(error){log(error.message||"Import misslyckades","ERROR");toast("Importen misslyckades.");}
+  finally{setBusy(false);$("#asset-file").value="";}
+}
+
+$("#import-asset").addEventListener("click",()=>$("#asset-file").click());
+$("#asset-file").addEventListener("change",event=>importAsset(event.target.files?.[0]));
+$("#download-selected").addEventListener("click",async()=>{if(!state.selected)return;const url=await assetUrl(state.selected);if(!url){toast("Exportfilen kunde inte hämtas.");return;}const link=document.createElement("a");link.href=url;link.download=state.selected.path.split("/").pop()||state.selected.assetId;document.body.append(link);link.click();link.remove();});
 $("#create-form").addEventListener("submit",e=>{e.preventDefault();const text=$("#prompt").value.trim();const mode=state.mode;streamMessage(buildPrompt(mode,text),mode);});
 $("#chat-form").addEventListener("submit",e=>{e.preventDefault();const input=$("#chat-input");const text=input.value.trim();input.value="";streamMessage("Fortsätt arbetet i samma asset-projekt och behåll befintlig stil, identitet och historik. "+text,"edit");});
 document.querySelectorAll(".mode-tab,.rail-item").forEach(el=>el.addEventListener("click",()=>setMode(el.dataset.mode)));
 $("#view-library").addEventListener("click",()=>{setMode("library");refreshInventory();});
 $("#refresh").addEventListener("click",refreshInventory);
-$("#clear-stage").addEventListener("click",()=>{state.selected=null;$("#stage-empty").hidden=false;$("#stage-preview").hidden=true;$("#preview-name").textContent="NO SELECTION";$("#preview-meta").textContent="SELECT AN ASSET";$("#inspector-name").textContent="Nothing selected";$("#inspector-description").textContent="Välj en asset i biblioteket för att se dess metadata och integritet.";});
+$("#clear-stage").addEventListener("click",()=>{stopMotion();state.selected=null;$("#download-selected").disabled=true;$("#motion-timeline").hidden=true;$("#stage-empty").hidden=false;$("#stage-preview").hidden=true;$("#preview-name").textContent="NO SELECTION";$("#preview-meta").textContent="SELECT AN ASSET";$("#inspector-name").textContent="Nothing selected";$("#inspector-description").textContent="Välj en asset i biblioteket för att se dess metadata och integritet.";});
 $("#new-project").addEventListener("click",()=>{if(!confirm("Skapa en ny separat produktionsyta? Den nuvarande ytan finns kvar i den här webbläsaren."))return;for(const url of state.urls.values())URL.revokeObjectURL(url);localStorage.removeItem(STORAGE_KEY);location.reload();});
 $("#project-label").textContent="Forge Project · "+state.project.projectId.slice(0,8).toUpperCase();
 refreshInventory();

@@ -956,7 +956,7 @@ function statusFor(code) {
   if (code === 'REPAIR_CONTROL_INTERNAL_ERROR' || code === 'RUNNER_CAS_RETRY_EXHAUSTED') return 500;
   if (code === 'RUNNER_JOB_NOT_FOUND' || code === 'MISSION_NOT_FOUND') return 404;
   if (code.startsWith('RUNNER_') || code.startsWith('MISSION_') ||
-      code.startsWith('PROJECT_WORKSPACE_') || code.startsWith('CREATIVE_STUDIO_') || code.startsWith('REPAIR_CONTROL_')) return 400;
+      code.startsWith('PROJECT_WORKSPACE_') || code.startsWith('PROJECT_ASSET_') || code.startsWith('CREATIVE_STUDIO_') || code.startsWith('REPAIR_CONTROL_')) return 400;
   return 500;
 }
 
@@ -6004,20 +6004,58 @@ export async function handleRepairControlRequest(request, env) {
         return new Response(bytes, { status: 200, headers: { 'content-type': 'image/jpeg', 'cache-control': 'private, max-age=86400, immutable', 'x-content-type-options': 'nosniff' } });
       } catch { return response(503, { ok: false, error: 'GAME_THUMBNAIL_UNAVAILABLE' }); }
     }
-    // The owner's own generated art (public/assets/…) for the live build view; same project access as the preview.
+    if (parts.length === 4 && parts[3] === 'assets' && request.method === 'POST') {
+      const origin = request.headers.get('origin');
+      if (origin && origin !== url.origin) return response(403, { ok: false, error: 'PROJECT_ASSET_ORIGIN_REJECTED' });
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      let body;
+      try { body = await readJson(request, 11_300_000); }
+      catch (error) { return errorResponse(error); }
+      const allowed = ['assetId','kind','role','binding','path','contentType','contentBase64','expectedSha256'];
+      if (Object.keys(body).some(key => !allowed.includes(key)) || allowed.some(key => !Object.hasOwn(body, key)) ||
+          typeof body.expectedSha256 !== 'string' && body.expectedSha256 !== null ||
+          typeof body.expectedSha256 === 'string' && !/^[a-f0-9]{64}$/.test(body.expectedSha256) ||
+          !body.binding || typeof body.binding !== 'object' || Array.isArray(body.binding) ||
+          typeof body.binding.gameObjectId !== 'string') {
+        return response(400, { ok: false, error: 'PROJECT_ASSET_UPLOAD_INPUT_INVALID' });
+      }
+      const decoded = decodeCanonicalBase64(body.contentBase64, 8 * 1024 * 1024);
+      if (!decoded.ok) return response(400, { ok: false, error: decoded.reason === 'too_large' ? 'PROJECT_ASSET_SIZE_OR_ENCODING_INVALID' : 'PROJECT_ASSET_BASE64_INVALID' });
+      try {
+        const textFiles = await access.project.listWorkspaceFiles();
+        if (Array.isArray(textFiles) && textFiles.some(file => file?.path === body.path)) {
+          return response(409, { ok: false, error: 'PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE' });
+        }
+        const saved = await access.project.putProjectAsset({
+          projectId, scope: 'game', assetId: body.assetId, kind: body.kind, role: body.role,
+          binding: body.binding, path: body.path, contentType: body.contentType,
+          bytes: new Uint8Array(decoded.bytes), expectedSha256: body.expectedSha256
+        });
+        return response(201, { ok: true, asset: {
+          assetId: saved.assetId, path: saved.path, contentType: saved.contentType,
+          sha256: saved.sha256, size: saved.size, version: saved.version, binding: saved.binding
+        } });
+      } catch (error) { return errorResponse(error); }
+    }
+    // Private project asset bytes: exact R2 object integrity is checked before any browser preview/download.
     if (parts.length === 4 && parts[3] === 'asset' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
       const raw = url.searchParams.get('path') ?? '';
       const assetPath = raw.startsWith('assets/') ? 'public/' + raw : raw;
-      if (!/^public\/assets\/[A-Za-z0-9_./-]{1,200}\.(?:png|webp|jpe?g)$/i.test(assetPath) || assetPath.includes('..')) return response(400, { ok: false, error: 'PROJECT_ASSET_PATH_INVALID' });
+      if (!/^public\/assets\/[A-Za-z0-9_./-]{1,200}\.(?:png|webp|jpe?g|avif|glb|mp3|ogg|wav|mp4|woff2)$/i.test(assetPath) || assetPath.includes('..')) return response(400, { ok: false, error: 'PROJECT_ASSET_PATH_INVALID' });
       if (typeof env.GAME_ASSETS?.get !== 'function') return response(503, { ok: false, error: 'PROJECT_ASSET_BUCKET_NOT_CONFIGURED' });
       try {
         const asset = await access.project.getProjectAssetByPath({ projectId, path: assetPath });
         if (!asset) return response(404, { ok: false, error: 'PROJECT_ASSET_NOT_FOUND' });
         const object = await env.GAME_ASSETS.get(asset.objectKey);
         if (!object || object.size !== asset.size || object.customMetadata?.sha256 !== asset.sha256 || object.customMetadata?.projectId !== projectId) return response(503, { ok: false, error: 'PROJECT_ASSET_OBJECT_INTEGRITY_FAILED' });
-        return new Response(object.body, { status: 200, headers: { 'content-type': asset.contentType, 'content-length': String(asset.size), 'cache-control': 'private, max-age=300', etag: '"' + asset.sha256 + '"', 'x-content-type-options': 'nosniff' } });
+        return new Response(object.body, { status: 200, headers: {
+          'content-type': asset.contentType, 'content-length': String(asset.size),
+          'cache-control': 'private, max-age=300', etag: '"' + asset.sha256 + '"',
+          'x-content-type-options': 'nosniff', 'content-disposition': 'inline'
+        } });
       } catch { return response(503, { ok: false, error: 'PROJECT_ASSET_READ_FAILED' }); }
     }
     if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET') {

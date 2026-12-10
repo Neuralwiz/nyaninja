@@ -31,3 +31,16 @@ test('FORGE application shell and browser module are present and parse cleanly',
   assert.match(css, /@font-face/);
   assert.doesNotThrow(() => new Function(app));
 });
+
+test('Asset Studio documents and routes authenticated binary imports and model/audio/video assets', async () => {
+  const { readFile } = await import('node:fs/promises');
+  const api = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const app = await readFile(new URL('../demo/studio/asset-studio/app.js', import.meta.url), 'utf8');
+  assert.match(api, /parts\[3\] === 'assets' && request\.method === 'POST'/);
+  assert.match(api, /model\/gltf-binary/);
+  assert.match(api, /PROJECT_ASSET_ORIGIN_REJECTED/);
+  assert.match(app, /function importAsset\(file\)/);
+  assert.match(app, /model\/gltf-binary/);
+  assert.match(app, /requestAnimationFrame/);
+  assert.doesNotThrow(() => new Function(app));
+});
