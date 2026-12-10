@@ -1273,7 +1273,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
    let chunk;
    try{chunk=await reader.read();}catch(error){if(watch.stalled)throw new Error("STREAM_STALLED");throw error;}
    const {value,done}=chunk;if(done)break;watch.lastByteAt=Date.now();
-   buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/(?:\r\n|\r|\n){2}/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
+   buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
    // The answer is final once done arrives: release the connection now instead of waiting for the server to close it.
    if(finished){reader.cancel().catch(()=>{});return;}
   }
