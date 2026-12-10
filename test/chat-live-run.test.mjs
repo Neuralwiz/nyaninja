@@ -313,6 +313,55 @@ test('a host reset never restarts the run: viewers and the watchdog only mark it
   assert.equal(record.body, undefined);
 });
 
+
+
+test('an absolute wall-clock deadline stops a live run even when the owner is disconnected', async () => {
+  let clock = 1_000;
+  const run = fakeRun();
+  const { host, storage, alarms, calls } = harness({ runs: [run], now: () => clock });
+  const live = reader(await start(host));
+  run.emit('status', { label: 'arbetar' });
+  await settle();
+  const started = await storage.get(LIVE_RUN_RECORD_KEY);
+  assert.equal(started.deadlineAt, 1_000 + LIVE_RUN_RULES.maxWallClockMs);
+  assert.equal(alarms[0], Math.min(1_000 + LIVE_RUN_RULES.watchdogMs, started.deadlineAt));
+
+  await live.cancel(); // the browser disconnects; the server-owned run must still obey its deadline
+  clock = started.deadlineAt;
+  await host.alarm();
+  await settle(12);
+
+  assert.equal(run.cancelled, true, 'the host cancels the upstream model stream at the absolute deadline');
+  const record = await storage.get(LIVE_RUN_RECORD_KEY);
+  assert.equal(record.status, 'timed_out');
+  assert.equal(record.finishedAt, clock);
+  const duplicate = await start(host);
+  assert.equal(duplicate.status, 200, 'an exact retry replays the terminal result instead of starting another paid run');
+  await duplicate.body.cancel();
+  assert.equal(calls.length, 1, 'replaying the expired run never launches another paid execution');
+  const replay = reader(await host.subscribe({ after: 0, epoch: 'epoch-1' }));
+  await settle();
+  assert.ok(replay.frames.some(frame => frame.event === 'limit' && frame.data.reason === 'MAX_WALL_CLOCK_EXCEEDED'));
+  assert.equal(replay.frames.at(-1).data.status, 'timed_out');
+});
+
+test('the watchdog marks an expired run timed out after a host reset instead of pausing it for manual recovery', async () => {
+  const storage = memoryStorage();
+  await storage.put(LIVE_RUN_RECORD_KEY, {
+    epoch: 'epoch-expired', status: 'running', startedAt: 1_000, deadlineAt: 2_000,
+    message: 'redacted', clientMessageId: 'old-message', requestFingerprint: 'a'.repeat(64)
+  });
+  const host = createChatLiveRunHost({
+    storage, runChat: async () => { throw new Error('must not launch'); },
+    setAlarm: () => {}, waitUntil: () => {}, now: () => 2_000
+  });
+  await host.alarm();
+  const record = await storage.get(LIVE_RUN_RECORD_KEY);
+  assert.equal(record.status, 'timed_out');
+  assert.equal(record.finishedAt, 2_000);
+  assert.equal(host.state().live, false);
+});
+
 test('the watchdog alarm of a live run only re-arms itself; a run that is cut stays paused', async () => {
   const run = fakeRun();
   const { host, storage, alarms, calls } = harness({ runs: [run] });
