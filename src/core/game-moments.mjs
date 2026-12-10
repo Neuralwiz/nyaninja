@@ -52,7 +52,7 @@ export function installNyaMoments(root) {
       { id: 'epic', label: 'LEGENDARY!', x: 50, color: '#e36bff', glow: '#8a2bff' },
       { id: 'legendary', label: 'MYTHIC!', x: 100, color: '#7ff6ff', glow: '#2b9bff' }
     ],
-    labels: { freeSpins: 'FREE SPINS', tapToStart: 'TAP TO START', tapToSkip: '' }
+    labels: { freeSpins: 'BONUS ROUND', tapToStart: 'TAP TO CONTINUE', tapToSkip: '' }
   };
   function configure(o = {}) {
     if (!o || typeof o !== 'object') return api;
