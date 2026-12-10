@@ -1187,7 +1187,11 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
 .asset-pack-kicker { color: var(--text-3); font-size: var(--fs-sm); font-weight: 500; }
 .asset-pack header strong { color: var(--text-1); font-size: var(--fs-lg); font-weight: 650; }
 .asset-pack-meta { color: var(--text-3); font-size: var(--fs-xs); }
-.asset-pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 10px; }
+.asset-pack-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px; }
+.asset-pack.single .asset-pack-grid { grid-template-columns: minmax(0, min(100%, 520px)); }
+.asset-pack.single .asset-pack-frame,
+.asset-pack.single .asset-pack-item.full .asset-pack-frame { aspect-ratio: 4 / 3; padding: 3%; }
+.asset-pack.single .asset-pack-item.full .asset-pack-frame img { object-fit: contain; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, .45)); }
 .asset-pack-item { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 0; }
 .asset-pack-item.full { grid-column: span 2; }
 .asset-pack-frame { display: grid; place-items: center; aspect-ratio: 1; padding: 8%; border: 0; border-radius: var(--radius-md); background: repeating-conic-gradient(var(--ink-3) 0% 25%, var(--ink-2) 0% 50%) 50% / 16px 16px; box-shadow: 0 0 0 1px var(--line-2); cursor: zoom-in; transition: box-shadow var(--fast) var(--ease); }
