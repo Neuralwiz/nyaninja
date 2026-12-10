@@ -5263,7 +5263,7 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
               const phase = event.type.startsWith('workspace.art_bible_') ? event.type.slice('workspace.'.length)
                 : 'asset_item_' + event.type.slice('workspace.asset_set_item_'.length);
               if (item) send('status', { phase, tone: item.tone, label: item.label, subject: typeof event.assetId === 'string' ? event.assetId.slice(0, 64) : null,
-                ...(typeof event.path === 'string' && /^(?:public\/)?assets\/[A-Za-z0-9_./-]{1,200}\.(?:png|webp|jpe?g)$/i.test(event.path) && !event.path.includes('..') ? { path: event.path } : {}) });
+                ...(typeof event.path === 'string' && /^(?:public\/)?assets\/[A-Za-z0-9_./-]{1,200}\.(?:png|webp|avif|jpe?g)$/i.test(event.path) && !event.path.includes('..') ? { path: event.path } : {}) });
             }
             else if (event.type === 'slot.math_completed') send('status', { phase: 'slot_math', tone: event.ok ? 'success' : 'warning',
               label: 'Matematiken klar' + (Number.isFinite(event.rtp) ? ' · RTP ' + (Math.round(event.rtp * 1000) / 10) + ' %' : ''),
@@ -5830,6 +5830,30 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    if (parts.length === 4 && parts[3] === 'assets' && request.method === 'GET') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      try {
+        const listed = await access.project.listProjectAssets({ projectId });
+        const assets = (Array.isArray(listed) ? listed : []).map(asset => ({
+          assetId: asset.assetId, scope: asset.scope ?? 'game', kind: asset.kind,
+          role: asset.role, path: asset.path, contentType: asset.contentType,
+          sha256: asset.sha256, size: asset.size, version: asset.version,
+          binding: asset.binding ?? null
+        }));
+        let budget = null;
+        if (typeof access.project.getGameAssetBudget === 'function') {
+          const value = await access.project.getGameAssetBudget();
+          budget = {
+            limitUsd: value.limitUsd ?? null, spentUsd: value.spentUsd ?? null,
+            reservedUsd: value.reservedUsd ?? null, remainingUsd: value.remainingUsd ?? null
+          };
+        }
+        return response(200, { ok: true, projectId, assets, budget });
+      } catch {
+        return response(503, { ok: false, error: 'PROJECT_ASSET_INVENTORY_UNAVAILABLE' });
+      }
+    }
     const creativeStudioCompositionRoute = parts.length === 5 &&
       parts[3] === 'creative-studio' && parts[4] === 'composition';
     if (creativeStudioCompositionRoute && ['GET', 'PUT'].includes(request.method)) {

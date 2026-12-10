@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#090a0d">
+<title>FORGE — Asset Studio</title>
+<meta name="description" content="En fristående AI-driven produktionsstudio för spelvärldar, karaktärer, animationer och visuella tillgångar.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="./studio.css">
+</head>
+<body>
+<div class="app-shell">
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Forge startsida"><span class="brand-mark">F</span><span class="brand-copy"><b>FORGE</b><small>ASSET STUDIO</small></span></a>
+    <div class="project-switch"><span class="live-dot"></span><span id="project-label">Ny produktionsyta</span><button id="new-project" class="icon-button" title="Skapa ny produktionsyta" aria-label="Skapa ny produktionsyta">＋</button></div>
+    <div class="top-actions"><span class="engine-label">POWERED BY <b>NYANINJA ENGINE</b></span><button id="refresh" class="icon-button" title="Uppdatera bibliotek" aria-label="Uppdatera bibliotek">↻</button></div>
+  </header>
+
+  <div class="workspace">
+    <aside class="rail" aria-label="Verktyg">
+      <button class="rail-item active" data-mode="create"><span>✳</span><small>Skapa</small></button>
+      <button class="rail-item" data-mode="library"><span>▦</span><small>Bibliotek</small></button>
+      <button class="rail-item" data-mode="animate"><span>◷</span><small>Motion</small></button>
+      <button class="rail-item" data-mode="world"><span>◇</span><small>Värld</small></button>
+      <div class="rail-bottom"><span class="rail-orb">✦</span><small>AI CORE</small></div>
+    </aside>
+
+    <main class="main">
+      <section class="intro">
+        <div><div class="eyebrow"><span class="eyebrow-line"></span> AUTONOMOUS ART PIPELINE</div><h1>Build worlds.<br><em>Make them real.</em></h1><p>Från första idé till färdig, versionshanterad spelgrafik. En stil. Ett sammanhängande universum.</p></div>
+        <div class="intro-stats"><div><b id="asset-count">—</b><span>ASSETS</span></div><div><b id="budget-left">—</b><span>BUDGET KVAR</span></div><div><b id="project-state">LOCAL</b><span>PROJECT</span></div></div>
+      </section>
+
+      <section class="studio-grid">
+        <div class="stage-column">
+          <div class="section-head"><div><span class="eyebrow">CANVAS / 01</span><h2 id="stage-title">Creative stage</h2></div><div class="stage-tools"><span id="stage-status" class="status-pill">READY</span><button id="clear-stage" class="text-button">Rensa vy</button></div></div>
+          <div class="stage" id="stage">
+            <div class="stage-grid"></div><div class="stage-glow"></div>
+            <div class="stage-empty" id="stage-empty"><div class="sigil">✳</div><span class="eyebrow">YOUR NEXT CREATION STARTS HERE</span><h3>Give an idea<br>its first form.</h3><p>Skapa en karaktär, bygg ett visuellt universum eller låt Forge utveckla en befintlig asset.</p><div class="stage-tags"><span>2D / 3D READY</span><span>STYLE CONSISTENCY</span><span>ANIMATION</span></div></div>
+            <div class="stage-preview" id="stage-preview" hidden></div>
+            <div class="stage-caption"><span id="preview-name">NO SELECTION</span><span id="preview-meta">SELECT AN ASSET</span></div>
+          </div>
+          <div class="library-strip"><div class="strip-head"><div><span class="eyebrow">PROJECT INVENTORY</span><h3>Senaste assets</h3></div><button class="text-button" id="view-library">Visa alla ↗</button></div><div class="asset-strip" id="asset-strip"><div class="strip-empty">Ditt bibliotek fylls när du skapar och sparar assets.</div></div></div>
+        </div>
+
+        <aside class="control-column">
+          <div class="control-head"><div><span class="eyebrow">CREATION ENGINE / 02</span><h2 id="control-title">Create something</h2></div><span class="spark">✦</span></div>
+          <div class="mode-tabs" role="tablist" aria-label="Skapandeläge">
+            <button class="mode-tab selected" data-mode="create">Asset</button><button class="mode-tab" data-mode="set">Asset set</button><button class="mode-tab" data-mode="animate">Animation</button><button class="mode-tab" data-mode="edit">Refine</button>
+          </div>
+          <form id="create-form">
+            <label for="asset-kind">ASSET TYPE</label>
+            <select id="asset-kind"><option value="character">Character / Hero</option><option value="enemy">Enemy / Creature</option><option value="environment">Environment</option><option value="tileset">Tileset / Terrain</option><option value="prop">Prop / Object</option><option value="vfx">Visual effect</option><option value="portrait">Portrait</option><option value="icon">Icon / UI</option></select>
+            <label for="style">ART DIRECTION</label>
+            <input id="style" maxlength="160" value="Dark fantasy, painterly detail, cinematic lighting, premium game art" placeholder="Beskriv stil och visuellt språk">
+            <label for="prompt">WHAT SHOULD WE CREATE?</label>
+            <textarea id="prompt" rows="4" maxlength="2600" placeholder="Beskriv motivet, silhuetten, material, färg, känsla och vad som gör det unikt…"></textarea>
+            <div class="prompt-hint"><span>✦</span> Forge håller ihop stil, identitet och projektets asset-historik.</div>
+            <div class="advanced-row"><label for="quality">QUALITY</label><select id="quality"><option value="2k">2K / HIGH DETAIL</option><option value="1k">1K / BALANCED</option></select></div>
+            <button class="primary-button" id="generate" type="submit"><span>✳</span> <b>Generate asset</b><span class="button-arrow">↗</span></button>
+          </form>
+          <div class="control-foot"><span class="secure-mark">◈</span><span>Project-owned storage · SHA-256 integrity · Budget protected</span></div>
+        </aside>
+      </section>
+
+      <section class="activity-panel">
+        <div class="activity-head"><div><span class="eyebrow">LIVE PRODUCTION / 03</span><h2>Production stream</h2></div><span id="connection-state" class="connection-state"><i></i> READY</span></div>
+        <div id="activity-log" class="activity-log"><div class="log-empty">När du startar en produktion visas agentens faktiska arbete här.</div></div>
+        <div class="composer-wrap"><form id="chat-form" class="composer"><span class="composer-spark">✦</span><input id="chat-input" maxlength="4000" autocomplete="off" placeholder="Be Forge fortsätta, ändra eller utveckla din asset…"><button type="submit" aria-label="Skicka">↑</button></form><small>Enter för att skicka · Dina instruktioner startar produktionen och eventuell bildgenerering.</small></div>
+      </section>
+    </main>
+
+    <aside class="inspector">
+      <div class="inspector-head"><span class="eyebrow">INSPECTOR / 04</span><span class="inspector-dot"></span></div>
+      <div class="inspector-section"><span class="eyebrow">SELECTED ASSET</span><h3 id="inspector-name">Nothing selected</h3><p id="inspector-description">Välj en asset i biblioteket för att se dess metadata och integritet.</p></div>
+      <div class="inspector-section"><span class="eyebrow">INTEGRITY</span><div class="integrity-row"><span>Stored</span><b id="integrity-stored">—</b></div><div class="integrity-row"><span>SHA-256</span><b id="integrity-hash">—</b></div><div class="integrity-row"><span>Version</span><b id="integrity-version">—</b></div></div>
+      <div class="inspector-section"><span class="eyebrow">PIPELINE STATUS</span><div class="pipeline-step"><i></i><span>Generation</span><b id="pipe-generation">NOT RUN</b></div><div class="pipeline-step"><i></i><span>Storage</span><b id="pipe-storage">NOT RUN</b></div><div class="pipeline-step"><i></i><span>Validation</span><b id="pipe-validation">NOT RUN</b></div><div class="pipeline-step"><i></i><span>Game usage</span><b id="pipe-usage">NOT PROVEN</b></div><p class="inspector-note">En lagrad asset är inte automatiskt bevisad i en spelbuild. Verifiering visas först när rätt pipeline har körts.</p></div>
+      <div class="inspector-bottom"><span class="engine-seal">F</span><div><b>FORGE CORE</b><small>NYANINJA PROJECT ENGINE</small></div></div>
+    </aside>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="./app.js"></script>
+</body></html>
