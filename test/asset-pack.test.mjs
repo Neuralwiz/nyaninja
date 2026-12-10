@@ -94,3 +94,11 @@ test('asset_pack_publish reads verified project art, stores the pack and announc
   assert.equal((await malformedTool.execute({ title: 'Missing hash' })).error, 'ASSET_PACK_METADATA_INVALID');
   assert.match(gameProductionGuidance(), /create brand-new original art/);
 });
+
+
+test('generic asset-pack errors do not recommend slot-only planning', async () => {
+  const { createAssetPackTool } = await import('../src/runner/asset-pack-integration.mjs');
+  const tool = createAssetPackTool({});
+  const result = await tool.execute({ assets: [] }).catch(error => ({ error: error.message }));
+  assert.ok(!JSON.stringify(result).match(/slot_asset_plan/i));
+});
