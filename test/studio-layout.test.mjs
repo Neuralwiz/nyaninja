@@ -162,37 +162,30 @@ test("Studio navigation is a deliberate overlay drawer at every viewport size", 
   assert.equal(decl(".chat-log", "max-height"), "none");
 });
 
-test("The chat is the main surface between the menu and Studio, at a reading width", () => {
-  assert.equal(decl(".operator", "left"), "var(--rail-offset)");
-  assert.equal(decl(".operator", "right"), "var(--studio-offset)");
-  assert.equal(decl(".operator", "--chat-gutter"), "max(var(--panel-pad), calc((100% - var(--chat-max)) / 2))");
-  for (const [selector, property] of [[".chat-log", "padding"], [".prompt-meta", "padding"], [".prompt-row", "margin"], [".operator-empty", "padding"]]) {
-    assert.match(decl(selector, property), /var\(--chat-gutter\)/, selector + " keeps the reading width");
-  }
-  assert.equal(decl(".studio.studio-open", "--studio-offset"), "var(--studio-panel-width)");
-  assert.equal(decl(".scene", "inset"), "var(--studio-header-height) 0 0 auto");
-  assert.equal(decl(".scene", "width"), "var(--studio-panel-width)");
-  assert.equal(decl(".scene", "display"), "none", "Studio is closed until there is something to show");
-  assert.equal(decl(".studio.studio-open .scene", "display"), "grid");
+test("The conversation is the only primary surface; preview and build output live in assistant turns", () => {
+  assert.equal(decl(".chat-only .operator", "left"), "0 !important");
+  assert.equal(decl(".chat-only .operator", "right"), "0 !important");
+  assert.equal(decl(".chat-only .scene", "display"), "none !important");
+  assert.equal(decl(".chat-only .studio-toggle", "display"), "none !important");
+  assert.equal(decl(".chat-only .chat-message .project-preview", "position"), "relative");
+  assert.equal(decl(".chat-only .chat-message .project-preview.preview-expanded", "position"), "fixed");
+  assert.match(appScript, /const assistant=\[\.\.\.\$\("#chatLog"\)\.children\]\.reverse\(\)\.find/);
+  assert.match(appScript, /if\(assistant&&preview\.parentElement!==assistant\)/);
+  assert.match(appScript, /const host=turn\|\|\$\("#chatLog"\)\.lastElementChild\|\|\$\("#chatLog"\)/);
   assert.doesNotMatch(html, /\.room-view/);
 });
 
-test("Studio opens by itself for a game, a build or a plan, and stays closed once you close it", () => {
-  assert.match(decl(":root", "--studio-panel-width"), /^clamp\(/);
-  assert.equal(decl(".studio", "width"), "100%");
-  assert.equal(decl(".studio", "max-width"), "100%");
-  assert.equal(decl(".studio", "min-width"), "0");
-  assert.equal(decl(".operator", "position"), "absolute");
-  assert.equal(decl(".operator", "z-index"), "12");
-  assert.match(html, /id="studioToggle" aria-expanded="false" aria-controls="gameRoom"/);
-  assert.match(html, /function setStudioOpen\(open,\{auto=false\}=\{\}\)/);
-  assert.match(html, /if\(auto&&open&&\(studioDismissed\|\|mobileChatQuery\.matches\)\)return/, "auto-open respects a close and never takes over a phone");
-  assert.match(html, /\$\("#gameRoom"\)\.classList\.add\("building"\);studioHasNews\(\)/);
-  assert.match(html, /if\(hasPlan\)studioHasQuietNews\(\)/, "a plan marks Studio but never moves the chat by itself");
-  assert.match(html, /studioDismissed=false;setStudioOpen\(true\)/, "starting a game always shows it");
-  assert.match(html, /\$\("#studioToggle"\)\.dataset\.attention="true"/, "on a phone, news marks the button instead");
-  assert.equal(decl(".scene", "inset", "(max-width: 700px)"), "var(--studio-header-height) 0 0 0");
-  assert.match(html, /class="operator-empty">\s*<div class="identity">/, "a new chat opens on the hero");
+test("Game and build activity no longer opens a separate Studio surface", () => {
+  assert.match(html, /<main class="studio chat-only" id="studio">/);
+  assert.equal(decl(".chat-only .scene", "display"), "none !important");
+  assert.equal(decl(".chat-only .studio-toggle", "display"), "none !important");
+  const previewStart = appScript.indexOf("function showProjectPreview(");
+  const previewEnd = appScript.indexOf("\nwindow.addEventListener(\"message\"", previewStart);
+  const preview = appScript.slice(previewStart, previewEnd);
+  assert.ok(previewStart >= 0 && previewEnd > previewStart);
+  assert.doesNotMatch(preview, /setStudioOpen\(true\)/);
+  assert.match(preview, /preview\.parentElement!==assistant/);
+  assert.match(appScript, /studioDismissed=false;setStudioOpen\(true\)/, "legacy stage state remains internal only");
 });
 
 test("Each assistant turn reads like a conversation: text, then quiet step groups that fold into one-line summaries", () => {
@@ -222,31 +215,33 @@ test("Chat stays screenshot-capable without a dedicated screenshot button", () =
 });
 
 
-test("Studio exposes an owner-scoped My Games shelf with a real preview launch and exit", () => {
+test("My Games launches its exact saved artifact as an inline preview in the conversation", () => {
   assert.match(html, /id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"/);
   assert.match(html, /id="gameLibrary" hidden/);
-  assert.match(html, /\/games/);
   assert.match(html, /function loadGameLibrary/);
   assert.match(html, /function startSavedGame/);
   assert.match(html, /game\.launchable===true/);
-  // Saved games launch their exact pinned artifact; the bare working copy launches by revision.
   assert.match(html, /showProjectPreview\(revision,game\.saved\?game\.artifactUrl:null\)/);
-  assert.match(html, /id="recentGames" hidden/);
-  assert.match(html, /function renderRecentGames/);
+  const start = appScript.indexOf("function showProjectPreview(");
+  const end = appScript.indexOf("\nwindow.addEventListener(\"message\"", start);
+  const preview = appScript.slice(start, end);
+  assert.match(preview, /preview\.parentElement!==assistant/);
+  assert.doesNotMatch(preview, /setStudioOpen\(true\)/);
   assert.match(html, /id="closeProjectPreview"/);
   assert.match(html, /function closeProjectPreview/);
   assert.match(html, /about:blank/);
 });
 
-test("Studio turns the stage into a live build board only for game work, from streamed events", () => {
+test("The live build board is created only for game work and is owned by its assistant turn", () => {
   assert.match(html, /const buildBoard=/);
   assert.match(html, /isGameEvent=p=>Boolean\(BOARD_TOOL_STAGE\[p\?\.toolName\]\)/);
   assert.match(html, /buildBoard\.status\(assistant,\{\.\.\.state,label\}\)/);
   assert.match(html, /buildBoard\.ledger\(assistant,payload\)/);
   assert.match(html, /"\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/asset\?path="/);
   assert.doesNotMatch(html.slice(html.indexOf('const buildBoard='), html.indexOf('return {status,ledger,finish,clear}')), /setInterval|Math\.random|progress\s*\+=/);
-  assert.match(html, /resetProgress\(\);buildBoard\.clear\(\);studioDismissed=false;/, "a new chat takes the old build off Studio");
-  assert.match(html, /setGameLibraryOpen\(false\);resetProgress\(\);buildBoard\.clear\(\);/, "so does opening another chat");
+  assert.match(html, /const host=turn\|\|\$\("#chatLog"\)\.lastElementChild\|\|\$\("#chatLog"\)/);
+  assert.match(html, /if\(assistant&&el\.parentElement!==assistant\)/);
+  assert.doesNotMatch(html, /\$\("#gameRoom"\)\.append\(el\)/);
 });
 
 test("Studio Escape handling closes the topmost surface, Studio included", () => {
@@ -284,9 +279,13 @@ test("Studio restores menu focus and accounts for mobile safe-area insets", () =
   assert.ok(cssMedia.has("(prefers-reduced-motion: reduce)"));
 });
 
-test("Launching a saved game opens Studio, and closing it gives a phone its chat back", () => {
-  assert.match(html, /function showProjectPreview\(revision,artifactUrl=null\)\{\s*if\(!Number\.isSafeInteger\(revision\)\|\|revision<1\)return;\s*studioDismissed=false;setStudioOpen\(true\)/);
-  assert.match(html, /\$\("#projectPreview"\)\.classList\.remove\("active"\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
+test("Launching a saved game inserts its preview into the same conversation and closing it returns to chat", () => {
+  const start = appScript.indexOf("function showProjectPreview(");
+  const end = appScript.indexOf("\nwindow.addEventListener(\"message\"", start);
+  const preview = appScript.slice(start, end);
+  assert.match(preview, /preview\.parentElement!==assistant/);
+  assert.doesNotMatch(preview, /setStudioOpen\(true\)/);
+  assert.match(appScript, /\$\("#projectPreview"\)\.classList\.remove\("active"\);\$\("#studioEmpty"\)\.hidden=studioHasContent\(\);showChatSurface\(\)/);
 });
 
 test("Studio reveals both project libraries on mobile and keeps game launch controls horizontal", () => {
@@ -485,9 +484,12 @@ test("The project WebView is directly interactive and supports common login flow
   assert.match(appScript, /setPreviewExpanded\(false\);\$\("#projectPreview"\)\.classList\.remove\("active"\)/);
 });
 
-test("The project stage is substantially larger and can expand over the chat without hiding the global header", () => {
-  assert.equal(decl(":root", "--studio-panel-width"), "clamp(440px, 50vw, 920px)");
-  assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: var(--studio-header-height) 0 0; width: auto;"));
+test("The inline project preview expands over the conversation only when the owner asks", () => {
+  assert.equal(decl(".chat-only .chat-message .project-preview", "position"), "relative");
+  assert.equal(decl(".chat-only .chat-message .project-preview.preview-expanded", "position"), "fixed");
+  assert.match(appScript, /\$\("#projectPreview"\)\.classList\.toggle\("preview-expanded",expanded\)/);
+  assert.match(appScript, /\$\("#studio"\)\.classList\.toggle\("preview-expanded",expanded\)/);
+  assert.match(appScript, /event\.key==="Escape"&&\$\("#projectPreview"\)\.classList\.contains\("preview-expanded"\)/);
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
 });
 
