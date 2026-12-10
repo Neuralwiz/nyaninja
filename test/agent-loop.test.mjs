@@ -891,3 +891,34 @@ test('tool availability can be enabled after project inspection without rebuildi
  assert.equal(registry.listForModel().some(tool => tool.name === 'slot_specialist'), false);
  assert.throws(() => registry.setAvailability('missing_tool', true), /TOOL_NOT_FOUND/);
 });
+
+
+test('project inspection can reveal a specialized tool for the next model step', async () => {
+ const events=[]; let modelStep=0; let specialistRuns=0;
+ const registry=new ToolRegistry();
+ registry.register({
+  name:'slot_specialist', description:'Use only after project inspection confirms this domain.',
+  risk:'read', availability:false, execute:async()=>{specialistRuns++;return {ok:true};}
+ });
+ registry.register({
+  name:'inspect_project', description:'Inspect project files and identify the project domain.',
+  risk:'read', execute:async()=>{registry.setAvailability('slot_specialist',true);return {domain:'confirmed'};}
+ });
+ const model={complete:async({tools})=>{
+  modelStep++;
+  const names=tools.map(tool=>tool.name);
+  if(modelStep===1){
+   assert.ok(names.includes('inspect_project'));
+   assert.ok(!names.includes('slot_specialist'));
+   return {kind:'tool_calls',calls:[{id:'inspect-domain',name:'inspect_project',arguments:{}}]};
+  }
+  if(modelStep===2){
+   assert.ok(names.includes('slot_specialist'));
+   return {kind:'tool_calls',calls:[{id:'use-specialist',name:'slot_specialist',arguments:{}}]};
+  }
+  return {kind:'final',text:'Specialist used after confirmed inspection.'};
+ }};
+ const result=await runAgent({runId:'inspection-specialist',goal:'Inspect then use a domain specialist',model,registry,authorizeTool:allow,answerPolicy,onEvent:event=>events.push(event)});
+ assert.equal(result.status,'completed');
+ assert.equal(specialistRuns,1);
+});
