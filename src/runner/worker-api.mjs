@@ -5996,6 +5996,20 @@ export async function handleRepairControlRequest(request, env) {
         return new Response(object.body, { status: 200, headers: { 'content-type': asset.contentType, 'content-length': String(asset.size), 'cache-control': 'private, max-age=300', etag: '"' + asset.sha256 + '"', 'x-content-type-options': 'nosniff' } });
       } catch { return response(503, { ok: false, error: 'PROJECT_ASSET_READ_FAILED' }); }
     }
+    if (parts.length === 4 && parts[3] === 'games' && request.method === 'DELETE') {
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const agent = executionAgentForProject(env, projectId, access.projectKey);
+      if (!agent || typeof agent.clearSavedGames !== 'function') {
+        return response(503, { ok: false, error: 'GAME_LIBRARY_UNAVAILABLE' });
+      }
+      try {
+        const result = await agent.clearSavedGames();
+        return response(200, { ok: true, deleted: result.deleted, preserved: ['project_workspace', 'missions', 'build_history'] });
+      } catch {
+        return response(503, { ok: false, error: 'GAME_LIBRARY_CLEAR_FAILED' });
+      }
+    }
     if (parts.length === 4 && parts[3] === 'games' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
