@@ -12,7 +12,6 @@ import { attachProjectIntel } from "./chat/project-intel.js";
 
 const $ = s => document.querySelector(s);
 document.documentElement.classList.add("chat-only");
-// Always start fresh – do not restore previous conversation on load
 
 let chatLog = $("#chatLog");
 let currentStreaming = null;
@@ -78,15 +77,28 @@ function endStreaming(finalText, sources) {
   showStop(false);
 }
 
-// Workspace / live game preview with live-reload + CSS hot-reload
+// ——— Workspace / live preview (state-of-the-art) ———
 const workspacePanel = $("#workspacePanel");
 const workspaceToggle = $("#workspaceToggle");
 const workspaceClose = $("#workspaceClose");
 const workspacePreview = $("#workspacePreview");
 const workspaceEmpty = document.querySelector(".workspace-empty");
+const workspaceStatus = $("#workspaceStatus");
+
 let currentPreviewUrl = null;
 let liveReloadTimer = null;
 let cssHotTimer = null;
+let statusTimer = null;
+
+function setWorkspaceStatus(text, state = "idle") {
+  if (!workspaceStatus) return;
+  workspaceStatus.textContent = text;
+  workspaceStatus.dataset.state = state;
+  if (statusTimer) clearTimeout(statusTimer);
+  if (state !== "idle") {
+    statusTimer = setTimeout(() => setWorkspaceStatus("Live", "live"), 1400);
+  }
+}
 
 function setWorkspaceOpen(open) {
   if (!workspacePanel || !workspaceToggle) return;
@@ -94,6 +106,7 @@ function setWorkspaceOpen(open) {
   workspaceToggle.setAttribute("aria-pressed", String(open));
   workspaceToggle.textContent = open ? "Dölj arbetsyta" : "Visa arbetsyta";
   document.body.classList.toggle("workspace-open", open);
+  if (open && currentPreviewUrl) setWorkspaceStatus("Live", "live");
 }
 
 function showGamePreview(url) {
@@ -104,26 +117,27 @@ function showGamePreview(url) {
   currentPreviewUrl = url;
   workspacePreview.src = url + bust;
   setWorkspaceOpen(true);
+  setWorkspaceStatus("Laddar spelet…", "loading");
 }
 
 function reloadPreview() {
   if (!currentPreviewUrl || !workspacePreview || workspacePreview.hidden) return;
+  setWorkspaceStatus("Laddar om…", "reloading");
   const bust = currentPreviewUrl.includes("?") ? `&_=${Date.now()}` : `?_=${Date.now()}`;
   workspacePreview.src = currentPreviewUrl + bust;
 }
 
 function hotReloadCSS() {
   if (!workspacePreview || workspacePreview.hidden) return;
+  setWorkspaceStatus("CSS uppdateras", "css");
   try {
-    // Ask the preview (if it listens) to hot-reload its stylesheets without full page reload.
     workspacePreview.contentWindow?.postMessage({
       type: "nyaninja:css-hot-reload",
       timestamp: Date.now()
     }, "*");
   } catch {}
-  // Also flash a subtle indicator on the panel
   workspacePanel?.classList.add("is-css-updating");
-  setTimeout(() => workspacePanel?.classList.remove("is-css-updating"), 600);
+  setTimeout(() => workspacePanel?.classList.remove("is-css-updating"), 700);
 }
 
 function scheduleLiveReload() {
@@ -131,7 +145,7 @@ function scheduleLiveReload() {
   liveReloadTimer = setTimeout(() => {
     reloadPreview();
     liveReloadTimer = null;
-  }, 400);
+  }, 380);
 }
 
 function scheduleCssHotReload() {
@@ -139,18 +153,20 @@ function scheduleCssHotReload() {
   cssHotTimer = setTimeout(() => {
     hotReloadCSS();
     cssHotTimer = null;
-  }, 180);
+  }, 160);
 }
 
 function clearGamePreview() {
   if (liveReloadTimer) { clearTimeout(liveReloadTimer); liveReloadTimer = null; }
   if (cssHotTimer) { clearTimeout(cssHotTimer); cssHotTimer = null; }
+  if (statusTimer) { clearTimeout(statusTimer); statusTimer = null; }
   currentPreviewUrl = null;
   if (workspacePreview) {
     workspacePreview.hidden = true;
     workspacePreview.src = "";
   }
   if (workspaceEmpty) workspaceEmpty.hidden = false;
+  setWorkspaceStatus("Redo", "idle");
 }
 
 function isCssChange(evt) {
@@ -172,6 +188,10 @@ function shouldLiveReload(evt) {
 workspaceToggle?.addEventListener("click", () => setWorkspaceOpen(workspacePanel.hidden));
 workspaceClose?.addEventListener("click", () => setWorkspaceOpen(false));
 
+workspacePreview?.addEventListener("load", () => {
+  if (currentPreviewUrl) setWorkspaceStatus("Live", "live");
+});
+
 async function sendMessage(text) {
   if (!text?.trim()) return;
   lastUserText = text;
@@ -192,7 +212,6 @@ async function sendMessage(text) {
       updateGameLoop(currentStreaming, evt);
       attachProjectIntel(currentStreaming, evt);
 
-      // Live preview + live-reload / CSS hot-reload
       if (evt.artifactUrl || evt.previewUrl || evt.url) {
         showGamePreview(evt.artifactUrl || evt.previewUrl || evt.url);
       } else if (currentPreviewUrl && isCssChange(evt)) {
@@ -226,7 +245,6 @@ window.NyaNinjaChat = {
 
 const form = $("#commandForm");
 const input = $("#commandInput");
-// Stop button
 let stopBtn = null;
 function showStop(show) {
   if (!form) return;
