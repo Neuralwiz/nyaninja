@@ -104,7 +104,7 @@ test('asset production guidance prefers cohesive asset sets and checks every par
 
 
 test('slot production guidance protects canonical math, deterministic replay and original art', () => {
-  const guidance = gameProductionGuidance();
+  const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'SLOT DOMAIN SPECIALIZATION',
     'empty workspace where no existing slot code can yet be detected',
@@ -123,7 +123,7 @@ test('slot production guidance protects canonical math, deterministic replay and
 
 
 test('slot art production is routed through the existing Asset Studio set pipeline', () => {
-  const guidance = gameProductionGuidance();
+  const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'SLOT ASSET STUDIO BRIDGE',
     'call slot_asset_plan',
@@ -136,7 +136,7 @@ test('slot art production is routed through the existing Asset Studio set pipeli
 });
 
 test('slot guidance coordinates premium-studio disciplines without a fixed slot template', () => {
-  const guidance = gameProductionGuidance();
+  const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'SLOT STUDIO TEAM STANDARD',
     'creative direction, game design, mathematics, art direction, animation/motion, sound, UX, engineering and QA',
@@ -151,7 +151,7 @@ test('slot guidance coordinates premium-studio disciplines without a fixed slot 
 
 
 test('slot quality expectations are derived per game instead of fixed studio thresholds', () => {
-  const guidance = gameProductionGuidance();
+  const guidance = gameProductionGuidance({ slotRequested: true });
   for (const phrase of [
     'game-specific math quality profile',
     'actual creative contract',
@@ -300,4 +300,40 @@ test('guides animation production toward coherent strip generation and shared-sc
  assert.match(guidance,/complete action as one coherent strip/);
  assert.match(guidance,/slice\.normalize/);
  assert.match(guidance,/semantic foot detection/);
+});
+
+test('ordinary game guidance excludes slot, casino, payout and MEGA WIN art direction', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of ['slot symbol', 'wild/scatter', 'NyaSlot', 'premium slot symbol', 'MEGA → EPIC']) {
+    assert.ok(!guidance.toLowerCase().includes(phrase.toLowerCase()), 'generic game guidance leaked: ' + phrase);
+  }
+  assert.ok(guidance.includes('Never assume a slot, casino, reel, payout, reward or symbol vocabulary for a non-slot game.'));
+});
+
+test('slot specialization is opt-in and remains available when the game is actually a slot', () => {
+  const guidance = gameProductionGuidance({ slotRequested: true });
+  for (const phrase of ['SLOT DOMAIN SPECIALIZATION', 'SLOT ASSET STUDIO BRIDGE', 'NyaSlot', 'premium slot symbol']) {
+    assert.ok(guidance.includes(phrase), 'missing slot-only guidance: ' + phrase);
+  }
+});
+
+test('game generation avoids duplicate gameplay probes and stale art-bible identity across games', () => {
+  const guidance = gameProductionGuidance();
+  for (const phrase of [
+    'artifact-bound ledger as the primary gameplay proof',
+    'Do not call gameplay_probe_artifact again for mechanics the ledger already covers',
+    'another game in the same project',
+    'restyle: true',
+    'clears the old anchor before any single-image generation'
+  ]) assert.ok(guidance.includes(phrase), 'missing generation-chain isolation rule: ' + phrase);
+});
+
+test('slot routing ignores negative mentions of unwanted casino or slot imagery', async () => {
+  const { isExplicitSlotRequest } = await import('../src/core/game-production-guidance.mjs');
+  assert.equal(isExplicitSlotRequest('Create a slot game with original reels and bonus rounds'), true);
+  assert.equal(isExplicitSlotRequest('Fix the existing casino game math and visuals'), true);
+  assert.equal(isExplicitSlotRequest('Remove casino images and MEGA WIN overlays from this platformer'), false);
+  assert.equal(isExplicitSlotRequest('This game keeps showing slot pictures; stop using them'), false);
+  assert.equal(isExplicitSlotRequest('Do not turn this into a slot game'), false);
+  assert.equal(isExplicitSlotRequest('Build a Diablo-like game with no casino elements'), false);
 });

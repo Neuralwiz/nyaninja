@@ -37,7 +37,7 @@ import { runNinjaBuildPlan } from '../build/ninja-build-plan.mjs';
 import { resolveChatMissionRecovery } from '../core/chat-mission-recovery.mjs';
 import { chatConversationGuidance, chatFailureMessage, ownerVoiceNote, splitAnswerSuggestions } from '../core/chat-experience.mjs';
 import { createProjectMemoryTools, renderProjectMemoryRecords, PROJECT_MEMORY_KINDS } from '../core/project-memory.mjs';
-import { gameProductionGuidance } from '../core/game-production-guidance.mjs';
+import { gameProductionGuidance, slotProductionGuidance, isExplicitSlotRequest } from '../core/game-production-guidance.mjs';
 import { inspectGameProject } from '../core/game-project-inspector.mjs';
 import { inspectSlotProject } from '../adapters/slots/slot-project-inspector.mjs';
 import { createSlotAssetPlanTool } from '../adapters/slots/slot-asset-plan.mjs';
@@ -359,7 +359,7 @@ export function buildArtifactBrowserRunCode(artifactUrl) {
         const visit = rules => {
           for (const rule of rules || []) {
             if (rule.type === 4 && typeof rule.conditionText === 'string') {
-              const matches = rule.conditionText.matchAll(/(?:min|max)-width\\s*:\\s*([\\d.]+)(px|rem|em)\\b/gi);
+              const matches = rule.conditionText.matchAll(/(?:min|max)-width\\s*:\\s*([\\d.]+)(px|rem|em)\b/gi);
               for (const match of matches) {
                 const amount = Number(match[1]);
                 const width = Math.round(amount * (match[2].toLowerCase() === 'px' ? 1 : 16));
@@ -1085,7 +1085,7 @@ async function searchWebWithXai(apiKey, query, signal, { tool = 'web_search' } =
 // Owner-facing Swedish names for tools; the English tool descriptions are for the model only.
 const TOOL_LABELS = Object.freeze({
   search_web: 'Söker på webben', x_search: 'Söker på X', web_read: 'Läser en webbsida', browser_read: 'Läser sidan i webbläsaren', terminal_exec: 'Arbetar i den isolerade Linux-miljön',
-  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar de stora stunderna (stor vinst, bonus)', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
+  project_build: 'Bygger och speltestar', game_inspect_project: 'Undersöker spelprojektet', game_quality_director: 'Väljer nästa kvalitetsförbättring', project_register_requirements: 'Bryter ned projektkraven', game_register_requirements: 'Bryter ned spelkraven', game_install_runtime_kit: 'Installerar spelmotorns grafik-, effekt- och ljudstöd', game_install_moments: 'Installerar spelets belönings- och effektögonblick', slot_design_math: 'Räknar och ställer in slotmatematiken', asset_pack_publish: 'Färdigställer och levererar asset-paketet', web_scaffold_app: 'Lägger designgrunden för sajten', slot_asset_plan: 'Planerar slotgrafiken',
   game_asset_list: 'Går igenom projektets grafik', game_asset_budget: 'Kontrollerar bildbudgeten', game_validate_assets: 'Kontrollerar grafiken', game_asset_generate: 'Skapar en bild', game_asset_edit: 'Gör en variant av en bild', game_asset_sequence: 'Sätter ihop en animation', game_asset_process: 'Bearbetar och förbereder grafik', update_plan: 'Uppdaterar planen',
   browser_snapshot: 'Läser av webbsidan', browser_act: 'Utför ett webbsteg', browser_act_sequence: 'Utför flera webbsteg', browser_tabs: 'Hanterar webbläsarflikar', browser_download: 'Laddar ned en fil', browser_upload: 'Laddar upp en fil', browser_find: 'Söker på sidan', browser_extract: 'Hämtar data från sidan', browser_devtools: 'Läser sidans fel och anrop', terminal_job: 'Hanterar en bakgrundsprocess', browser_handoff: 'Förbereder mänsklig övertagning',
   gameplay_probe_artifact: 'Speltestar funktioner och kontroller', game_asset_generate_set: 'Skapar bilder i samma stil',
@@ -3766,7 +3766,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           inspectProjectIntelligence({ files, readFile }),
           inspectSlotProject({ files, readFile })
         ]);
-        return { ...game, projectIntelligence, slotDomain };
+        const slotConfirmed = slotDomain?.detection?.status === 'slot_domain_detected';
+        return {
+          ...game, projectIntelligence, slotDomain,
+          ...(slotConfirmed ? { specializedProductionGuidance: slotProductionGuidance() } : {})
+        };
       }
     });
     registry.register(createGameRuntimeKitTool({ projectCoordinator, emit }));
@@ -4738,7 +4742,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       'For every substantial non-game creation or substantial change in a persistent project, call project_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives using exact contiguous sourceText excerpts, describe measurable outcomes without inventing scope, and include explicit behaviour, integration, quality and delivery constraints. Map every objective to one or more Mission tasks using requirementIds; no objective may silently disappear. Design a real verifier for each objective and bind resulting evidence to the exact task result, plan digest, source digest, artifact digest and evaluator. If trustworthy verification is unavailable, preserve not_run or awaiting_evidence rather than claiming success.',
       'For every substantial game creation request in a persistent project, call game_register_requirements before editing. Decompose the complete owner request into distinct, observable objectives: quote exact contiguous sourceText spans from the original request, describe the intended outcome without inventing features, and include all explicit mechanics, content, constraints and acceptance conditions. Do not rely on the fixed compatibility claim catalogue as the complete requirement set. After inspecting the project and before implementation, design how each objective will be implemented and how it can be observed and tested. Ensure the project testPlan covers every registered objective; if an objective cannot be tested with trustworthy source-owned state and real input, report it as not_run rather than omitting it or inventing a pass.',
       'When a user names an existing game as a reference, use your general learned knowledge to infer its genre, camera, core loop, combat, progression, pacing, mood, visual language and player feedback. Do not rely on a growing list of hardcoded game-name rules. If the reference is ambiguous or genuinely unfamiliar, ask one focused question or use web search when enabled. Translate the reference into a short internal design brief and create an original playable vertical slice; do not copy protected characters, maps, names, art, music or story text.',
-      gameProductionGuidance(),
+      gameProductionGuidance({ slotRequested: isExplicitSlotRequest(ownerGoal) }),
       webProductionGuidance(),
       'When a game needs multiple related visual assets, prefer game_asset_generate_set over a long chain of isolated image calls. Each set contains two or three items and applies one deliberate shared art direction plus specific per-asset subject prompts. Use referenceAssetId only when a new asset should preserve the identity or visual construction of an earlier character/creature/prop; use independent generation for unrelated environments and objects. Keep the set purposeful, inspect returned asset hashes and bindings, wire the actual game code to generated paths, create verified animation sequences where needed, then rebuild and inspect the exact artifact. The set tool creates real images; it does not automatically wire gameplay, synthesize motion, or prove artistic quality.',
       'Create files incrementally so completed work is durable even if a later model call or network request fails. Prefer a small cohesive implementation over scaffolding many empty files. Inspect existing files first and preserve unrelated user work. The live preview serves index.html plus text-based local project files through relative paths; prefer local CSS and JavaScript modules or a self-contained Canvas implementation. Do not depend on external CDNs or network APIs because preview network access is deliberately disabled.',

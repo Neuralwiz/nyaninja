@@ -15,8 +15,14 @@ test('the moments source is self-contained and installs NyaMoments without a doc
   assert.equal(typeof root.NyaMoments.bigWin, 'function');
   assert.equal(typeof root.__NYANINJA_MOMENTS__.rehearse, 'function');
   assert.equal(root.NyaMoments.bigWin({ amount: 50, bet: 10 }), null, 'below the first tier is not a big win');
-  assert.equal(root.NyaMoments.tierFor(623.5, 10), 'epic');
-  assert.equal(root.NyaMoments.tierFor(300, 10), 'mega');
+  assert.equal(root.NyaMoments.tierFor(623.5, 10), 'legendary');
+  assert.equal(root.NyaMoments.tierFor(300, 10), 'epic');
+  assert.deepEqual(root.NyaMoments.report().config.tiers.map(t => t.label), ['GREAT!', 'EPIC!', 'LEGENDARY!', 'MYTHIC!']);
+  root.NyaMoments.configure({ tiers: [
+    { id: 'big', label: 'BIG WIN', x: 10 }, { id: 'mega', label: 'MEGA WIN', x: 25 },
+    { id: 'epic', label: 'EPIC WIN', x: 50 }, { id: 'legendary', label: 'LEGENDARY WIN', x: 100 }
+  ] });
+  assert.deepEqual(root.NyaMoments.report().config.tiers.map(t => t.label), ['BIG WIN', 'MEGA WIN', 'EPIC WIN', 'LEGENDARY WIN']);
   assert.equal(GAME_MOMENTS_PATH, 'nyaninja-moments.js');
   assert.equal(installNyaMoments(root), root.NyaMoments, 'idempotent');
 });

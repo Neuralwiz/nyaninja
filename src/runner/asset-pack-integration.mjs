@@ -16,7 +16,7 @@ export const assetPackUrl = (projectId, packId, file) => '/v1/projects/' + encod
 export function createAssetPackTool({ env, projectId, projectCoordinator, emit = () => {} }) {
   return {
     name: 'asset_pack_publish',
-    description: 'Deliver generated art as a finished asset pack in the chat. Takes project assets (by assetId, or all game assets when omitted), finishes each the same way — background removed when it sits on a plain backdrop, trimmed, centred in a square with an even margin, resized (256/512/1024) — keeps full scenes whole, adds a contact sheet, manifest (roles, sizes, SHA-256), README, the untouched sources and a ZIP, and shows the pack to the owner as a gallery with downloads. Generate symbols isolated on a plain flat background so the cut-out is clean. Include the returned downloadUrl in your answer.',
+    description: 'Deliver generated art as a finished asset pack in the chat. Takes project assets (by assetId, or all game assets when omitted), finishes each the same way — background removed when it sits on a plain backdrop, trimmed, centred in a square with an even margin, resized (256/512/1024) — keeps full scenes whole, adds a contact sheet, manifest (roles, sizes, SHA-256), README, the untouched sources and a ZIP, and shows the pack to the owner as a gallery with downloads. For standalone sprites and icons that need cut-out, use a plain flat background; keep environments and full-scene artwork intact. Include the returned downloadUrl in your answer.',
     risk: 'write', version: '1.0.0',
     capabilities: ['workspace.write'], effects: ['workspace.write'],
     inputSchema: {
@@ -36,7 +36,7 @@ export function createAssetPackTool({ env, projectId, projectCoordinator, emit =
       const wanted = assetIds ? assetIds.map(id => all.find(asset => asset.assetId === id) ?? { assetId: id, missing: true }) : all.filter(asset => asset.scope !== 'product').slice(0, 40);
       const missing = wanted.filter(asset => asset.missing).map(asset => asset.assetId);
       if (missing.length) return { ok: false, error: 'ASSET_PACK_ASSETS_NOT_FOUND', missing, hint: 'Use game_asset_list for the exact asset ids.' };
-      if (!wanted.length) return { ok: false, error: 'ASSET_PACK_EMPTY', hint: 'Generate the art first (game_asset_generate_set / slot_asset_plan), then publish the pack.' };
+      if (!wanted.length) return { ok: false, error: 'ASSET_PACK_EMPTY', hint: 'Generate the game-specific art first with game_asset_generate_set; use slot_asset_plan only after slot math and slot-domain intent are confirmed, then publish the pack.' };
       emit({ type: 'asset_pack.started', title, count: wanted.length });
       const items = [];
       for (const asset of wanted) {

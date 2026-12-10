@@ -67,6 +67,8 @@ test('asset_pack_publish reads verified project art, stores the pack and announc
   const events = [];
   const pc = { listProjectAssets: async () => [{ assetId: 'koi', role: 'slot-symbol-high', kind: 'icon', contentType: 'image/png', objectKey, sha256: sha, size: a.length, scope: 'game' }] };
   const tool = createAssetPackTool({ env, projectId: 'p'.repeat(32), projectCoordinator: pc, emit: e => events.push(e) });
+  assert.match(tool.description, /standalone sprites and icons/);
+  assert.doesNotMatch(tool.description, /Generate symbols isolated/);
   const res = await tool.execute({ title: 'Koi pack', size: 256 });
   assert.equal(res.ok, true); assert.equal(res.count, 1);
   assert.match(res.downloadUrl, /^\/v1\/projects\/p{32}\/asset-packs\/koi-pack-[a-f0-9]{10}\/pack\.zip$/);

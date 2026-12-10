@@ -287,11 +287,11 @@ export function createSlotDesignMathTool({ projectCoordinator, emit = () => {} }
   };
 }
 
-/** Install NyaMoments (big win, bonus intro, cluster, tease, multiplier, count-up) through the same hashed write path. */
+/** Install NyaMoments (reward, action, cluster, tease and count-up moments) through the same hashed write path. */
 export function createGameMomentsTool({ projectCoordinator, emit = () => {} }) {
   return {
     name: 'game_install_moments',
-    description: 'Install or update NyaMoments (' + GAME_MOMENTS_VERSION + ') as ' + GAME_MOMENTS_PATH + ' (or a given folder). NyaMoments draws the memorable moments of a slot or arcade game on its own overlay, with studio timing built in: tiered big win (BIG → MEGA → EPIC → LEGENDARY) that counts to the exact amount, free-spins intro, cluster burst, scatter tease, flying multiplier, symbol land and win count-up; tap always skips, turbo halves, reduced motion is respected, and every moment records telemetry the playtester measures. Required for every slot game and for any game with big reward moments.',
+    description: 'Install or update NyaMoments (' + GAME_MOMENTS_VERSION + ') as ' + GAME_MOMENTS_PATH + ' (or a given folder). NyaMoments provides a game-neutral overlay for meaningful reward and action moments, with pacing, tap-to-skip, turbo, reduced-motion support and telemetry. Its default tier labels are neutral (GREAT / EPIC / LEGENDARY / MYTHIC); slot-specific labels and reel effects must be configured only for a confirmed slot game. Install only when the inspected game contract calls for these moments.',
     risk: 'write', version: '1.0.0',
     capabilities: ['workspace.write'], effects: ['workspace.write'],
     inputSchema: { type: 'object', properties: { directory: { type: 'string', pattern: '^(?:[A-Za-z0-9_-]+/){0,3}$', maxLength: 80 } }, additionalProperties: false },
@@ -313,7 +313,7 @@ export function createGameMomentsTool({ projectCoordinator, emit = () => {} }) {
 function momentsUsage(path) {
   return {
     load: '<script src="' + path + '"></script> after nyaninja-kit.js and before the game script.',
-    configure: "NyaMoments.configure({ locale: 'sv-SE', currency: 'kr', stage: boardElement, tiers: [{ id: 'big', label: 'BIG WIN', x: 10, color: '#ffcf3f' }, ...], labels: { freeSpins: 'FREE SPINS', tapToStart: 'TAP TO START' } }) — set turbo: true when the player turns turbo on. Keep tier labels short (phone titles must stay ≥ 34 px).",
+    configure: "NyaMoments.configure({ locale: 'sv-SE', currency: 'kr', stage: boardElement, tiers: [{ id: 'great', label: 'GREAT!', x: 10, color: '#ffcf3f' }, { id: 'epic', label: 'EPIC!', x: 25, color: '#ff8a3d' }, ...], labels: { freeSpins: 'FREE SPINS', tapToStart: 'TAP TO START' } }) — set turbo: true when the player turns turbo on. Keep tier labels short (phone titles must stay ≥ 34 px).",
     moments: "await NyaMoments.bigWin({ amount: settledWin, bet }) when settledWin/bet reaches the first tier (returns null below it; then use NyaMoments.winCountUp(el, { to: settledWin, bet })). await NyaMoments.bonusIntro({ count: spins }). NyaMoments.clusterBurst(cellsOrRects), NyaMoments.scatterTease(reelOrRect) while the last reel lingers, NyaMoments.multiplier(fromEl, toEl, { value }), NyaMoments.symbolLand(cells, { heavy }). Targets may be DOM elements or viewport rects.",
     rules: 'Always pass the exact settled win from the round result (never an animation-side value). Do not start the next spin while NyaMoments.busy is true. Never block pointer events above the overlay. The playtester rehearses the moments at desktop and 390 × 844 and checks pacing, skip latency, title size, frame times and that the final amount equals the win.'
   };
