@@ -170,9 +170,9 @@ try {
     check(label + ': every stage that ran is done, and the game is named', ['Stil', 'Grafik', 'Matematik', 'Bygge', 'Speltest', 'Sparat'].every(s => done.stages[s] === 'done') && done.title === 'Lantern Tide', JSON.stringify(done.stages));
     check(label + ': saved code files are listed', done.files.includes('slot-math.json'));
     await page.click('.bb-rerun');
-    for (let attempt = 0; attempt < 80 && state.chatPosts.length < 2; attempt++) await new Promise(resolve => setTimeout(resolve, 100));
-    const rerunRequest = state.chatPosts[1] || {};
-    check(label + ': rerun button starts a second chat request for the same project', state.chatPosts.length === 2 && rerunRequest.projectId === projectId && /speltest/i.test(rerunRequest.message || ''), JSON.stringify({ count: state.chatPosts.length, project: rerunRequest.projectId === projectId, message: String(rerunRequest.message || '').slice(0, 100) }));
+    for (let attempt = 0; attempt < 80 && state.chatPosts.length < 3; attempt++) await new Promise(resolve => setTimeout(resolve, 100));
+    const rerunRequest = state.chatPosts[2] || {};
+    check(label + ': rerun button starts a second chat request for the same project', state.chatPosts.length === 3 && rerunRequest.projectId === projectId && /speltest/i.test(rerunRequest.message || ''), JSON.stringify({ count: state.chatPosts.length, project: rerunRequest.projectId === projectId, message: String(rerunRequest.message || '').slice(0, 100) }));
     const secondPlaytest = release?.(); release = null;
     if (secondPlaytest) await secondPlaytest;
     await page.waitForFunction(() => {
