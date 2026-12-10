@@ -1,4 +1,3 @@
-// Inline file and code previews
 import { highlightCode } from "./highlight.js";
 
 export function attachFilePreview(item, file) {
@@ -9,29 +8,32 @@ export function attachFilePreview(item, file) {
     group.className = "file-previews";
     item.insertBefore(group, item.querySelector(".message-body"));
   }
-  const card = document.createElement("div");
+  const card = document.createElement("section");
   card.className = "file-preview";
-  const isDiff = file.diff || file.type === "diff";
-  card.innerHTML = `
-    <div class="file-head">
-      <span class="file-name">${esc(file.path || file.name || "fil")}</span>
-      <span class="file-lang">${esc(file.language || file.lang || "")}</span>
-    </div>
-    <pre class="file-body"><code>${isDiff ? renderDiff(file.diff || file.content) : highlightCode(file.content || "", file.language)}</code></pre>
-  `;
-  group.appendChild(card);
-}
-
-function renderDiff(diff) {
-  if (!diff) return "";
-  return String(diff).split("\n").map(line => {
-    const escLine = line.replace(/&/g, "&").replace(/</g, "<");
-    if (line.startsWith("+")) return `<span class="diff-add">${escLine}</span>`;
-    if (line.startsWith("-")) return `<span class="diff-del">${escLine}</span>`;
-    return escLine;
-  }).join("\n");
-}
-
-function esc(s) {
-  return String(s || "").replace(/[&<>"']/g, c => ({ "&": "&", "<": "<", ">": ">", '"': """, "'": "&#39;" }[c]));
+  const head = document.createElement("div");
+  head.className = "file-head";
+  const name = document.createElement("span");
+  name.className = "file-name";
+  name.textContent = String(file.path || file.name || "fil");
+  const language = document.createElement("span");
+  language.className = "file-lang";
+  language.textContent = String(file.language || file.lang || "");
+  head.append(name, language);
+  const pre = document.createElement("pre");
+  pre.className = "file-body";
+  const code = document.createElement("code");
+  const diff = file.diff || (file.type === "diff" ? file.content : null);
+  if (diff) {
+    for (const line of String(diff).split("\n")) {
+      const span = document.createElement("span");
+      span.className = line.startsWith("+") ? "diff-add" : line.startsWith("-") ? "diff-del" : "";
+      span.textContent = line + "\n";
+      code.append(span);
+    }
+  } else {
+    code.innerHTML = highlightCode(file.content || "", file.language || file.lang || "");
+  }
+  pre.append(code);
+  card.append(head, pre);
+  group.append(card);
 }
