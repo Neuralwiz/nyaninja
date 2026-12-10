@@ -108,5 +108,5 @@ export function isGameWorkIntent(value) {
   if (productIntent && !playableGameIntent) return false;
   // Detect the work domain, not a closed list of genres or game templates.
   // Genre names remain owner-defined and are validated separately in gameDesign.
-  return /\b(?:games?|gameplay|game world|video games?|playable|rpg|roguelikes?|roguelites?|metroidvania|platformers?|racing|racer|simulator|strategy|tactics|tower\s*defen[cs]e|survival|adventure|puzzle|shooter|arcade|horror|rhythm|sports|fighting|battle royale|spel(?:et|en|ar|a|värld|mekanik|generering)?|\p{L}*spel(?:et|en|ar|a)?|spela)\b/iu.test(value);
+  return /\b(?:games?|gameplay|game world|video games?|playable|rpg|roguelikes?|roguelites?|metroidvania|platformers?|racing|racer|simulator|strategy|tactics|tower\s*defen[cs]e|survival|adventure|puzzle|shooter|arcade|horror|rhythm|sports|fighting|battle royale|\p{L}*spel(?:et|en|ar|a|värld|mekanik|generering|utveckling|projekt|studio)?|spela)\b/iu.test(value);
 }
