@@ -1249,10 +1249,32 @@ export function summarizeProjectOutcome(receipts, goal = '') {
     return false;
   });
   const rawClaimLedger = build.claimLedger;
-  const ledgerShapeValid = rawClaimLedger && Array.isArray(rawClaimLedger.claims) &&
-    rawClaimLedger.claims.every(row => row && typeof row === 'object' && !Array.isArray(row) &&
-      (row.frames == null || (Array.isArray(row.frames) && row.frames.every(frame => frame && typeof frame === 'object' && !Array.isArray(frame))))) &&
-    rawClaimLedger.summary && typeof rawClaimLedger.summary === 'object' && !Array.isArray(rawClaimLedger.summary);
+  const ledgerRows = rawClaimLedger?.claims;
+  const ledgerSummary = rawClaimLedger?.summary;
+  const ledgerStatuses = new Set(['proven', 'failed', 'not_implemented', 'not_run']);
+  const ledgerCounts = Array.isArray(ledgerRows) ? {
+    total: ledgerRows.length,
+    proven: ledgerRows.filter(row => row?.status === 'proven').length,
+    failed: ledgerRows.filter(row => row?.status === 'failed').length,
+    notImplemented: ledgerRows.filter(row => row?.status === 'not_implemented').length,
+    notRun: ledgerRows.filter(row => row?.status === 'not_run').length
+  } : null;
+  const ledgerShapeValid = rawClaimLedger && Array.isArray(ledgerRows) && ledgerRows.length <= 64 &&
+    ledgerRows.every(row => row && typeof row === 'object' && !Array.isArray(row) &&
+      typeof row.id === 'string' && /^[a-z0-9:_-]{1,80}$/i.test(row.id) &&
+      typeof row.label === 'string' && row.label.length <= 240 &&
+      ledgerStatuses.has(row.status) &&
+      (row.frames == null || (Array.isArray(row.frames) && row.frames.length <= 14 &&
+        row.frames.every(frame => frame && typeof frame === 'object' && !Array.isArray(frame) &&
+          typeof frame.label === 'string' && frame.label.length <= 48)))) &&
+    ledgerSummary && typeof ledgerSummary === 'object' && !Array.isArray(ledgerSummary) &&
+    ledgerCounts && Object.entries(ledgerCounts).every(([key, value]) =>
+      Number.isSafeInteger(ledgerSummary[key]) && ledgerSummary[key] === value) &&
+    rawClaimLedger.verdict === (ledgerRows.length === 0 ? 'not_applicable'
+      : ledgerCounts.notRun === ledgerRows.length ? 'not_run'
+      : ledgerCounts.proven === ledgerRows.length ? 'proven'
+      : ledgerRows.find(row => row.id === 'game_starts')?.status === 'failed' ? 'unplayable' : 'partial') &&
+    typeof rawClaimLedger.contractPresent === 'boolean';
   const ledgerBindingValid = ledgerShapeValid &&
     rawClaimLedger.schema === 'nyaninja/game-claim-ledger/v1' &&
     /^[a-f0-9]{64}$/.test(artifactDigest ?? '') &&
