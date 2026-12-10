@@ -202,9 +202,11 @@ test("Each assistant turn reads like a conversation: text, then quiet step group
   assert.match(html, /function createTurn\(item,\{live=true\}=\{\}\)/);
   assert.match(html, /function turnEvent\(item,payload,\{replay=false\}=\{\}\)/);
   assert.match(html, /function newTurnGroup\(turn/);
-  assert.match(html, /function freezeNarration\(turn\)/);
+  assert.match(html, /function discardIntermediateNarration\(turn\)/);
   assert.match(html, /function groupSummary\(work\)/);
-  assert.match(html, /if\(!replay\)freezeNarration\(turn\)/, "a replayed history never reorders the saved answer");
+  assert.match(html, /if\(!replay\)discardIntermediateNarration\(turn\)/, "a replayed history never reorders the saved answer");
+  assert.match(html, /body\._raw="";body\._shown=0;body\._markdown=undefined/);
+  assert.match(html, /body\.classList\.remove\("is-draft","markdown"\);body\.replaceChildren\(\)/);
   assert.match(html, /summary\.setAttribute\("aria-live","off"\)/);
   assert.match(html, /while\(turn\.steps\.children\.length>80\)/);
   assert.match(html, /for\(const item of activity\)turnEvent\(lastAssistant,item,\{replay:true\}\)/);
