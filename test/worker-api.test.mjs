@@ -2958,7 +2958,8 @@ test('non-game project builds do not require a gameplay probe, but still require
 test('game requests use calibrated reasoning effort instead of default high deliberation', async () => {
   const { chatReasoningEffort } = await import('../src/runner/worker-api.mjs');
   assert.equal(chatReasoningEffort({ message: 'Skapa ett enkelt Snake-spel med poängräknare och restart-knapp' }), 'low');
-  assert.equal(chatReasoningEffort({ message: 'Gör ett pong-spel' }), 'low');
+  assert.equal(chatReasoningEffort({ message: 'Gör ett pong-spel' }), 'medium');
+  assert.equal(chatReasoningEffort({ message: 'Gör ett enkelt Pong-spel på en skärm' }), 'low');
   assert.equal(chatReasoningEffort({ message: 'Bygg ett stort RPG med berättelse' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'fortsätt göra klart spelet' }), 'medium');
   assert.equal(chatReasoningEffort({ message: 'Build a standalone action-RPG' }), 'medium');
@@ -2968,6 +2969,9 @@ test('game requests use calibrated reasoning effort instead of default high deli
 test('paid game asset tools are available to the Operator without a user art request', async () => {
   const { isQuickArcadeRequest, shouldOfferGameAssetTools } = await import('../src/runner/worker-api.mjs');
   assert.equal(isQuickArcadeRequest('Skapa ett enkelt Snake-spel med poängräknare och restart-knapp'), true);
+  assert.equal(isQuickArcadeRequest('Build a one-screen word game'), true);
+  assert.equal(isQuickArcadeRequest('Build a multiplayer open-world game'), false);
+  assert.equal(isQuickArcadeRequest('Build a Pong game'), false);
   assert.equal(shouldOfferGameAssetTools('configured-provider-key'), true);
   assert.equal(shouldOfferGameAssetTools('   '), false);
   assert.equal(shouldOfferGameAssetTools(undefined), false);
