@@ -345,11 +345,12 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
       if (['running', 'interrupted'].includes(record.status)) {
         if (Number.isFinite(record.deadlineAt) && now() >= record.deadlineAt) {
           if (pump && pump.epoch === record.epoch) {
-            pump.stopped = true;
-            pump.stopReason = 'wall_clock_limit';
+            const activePump = pump;
+            activePump.stopped = true;
+            activePump.stopReason = 'wall_clock_limit';
             publish('limit', { reason: 'MAX_WALL_CLOCK_EXCEEDED', deadlineAt: record.deadlineAt });
-            try { await pump.reader.cancel('absolute run wall-clock limit exceeded'); } catch {}
-            try { await pump.drainPromise; } catch {}
+            try { await activePump.reader.cancel('absolute run wall-clock limit exceeded'); } catch {}
+            try { await activePump.drainPromise; } catch {}
           } else {
             finished = { status: 'timed_out', at: now() };
             await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: 'timed_out', finishedAt: finished.at });
