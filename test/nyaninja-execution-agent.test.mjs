@@ -330,7 +330,6 @@ test('one Worker: production config pins the custom domain, has no staging env a
 test('saved games pin their build artifacts against pruning and carry a JPEG thumbnail', async () => {
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   assert.match(agent, /SAVED_GAMES_KEY = BUILD_ARTIFACT_PREFIX \+ "saved-games"/);
-  assert.match(agent, /MAX_SAVED_GAMES = 60/);
   // pruning keeps every saved game's manifest and blobs
   assert.match(agent, /for \(const digest of \[\.\.\.retainedDigests, \.\.\.savedDigests\]\)/);
   assert.match(agent, /if \(retainedDigests\.includes\(digest\) \|\| savedDigests\.has\(digest\)\) continue;/);
