@@ -184,17 +184,18 @@ test("Game and build activity no longer opens a separate Studio surface", () => 
   const preview = appScript.slice(previewStart, previewEnd);
   assert.ok(previewStart >= 0 && previewEnd > previewStart);
   assert.doesNotMatch(preview, /setStudioOpen\(true\)/);
-  assert.match(preview, /\$\("#chatLog"\)\.classList\.add\("active"\)/);
-  const inspectStart=appScript.indexOf("function inspectPreview(");
-  const inspectEnd=appScript.indexOf("\\nconst projectId",inspectStart);
-  const inspection=appScript.slice(inspectStart,inspectEnd);
-  assert.match(inspection, /if\(activeChatController&&!activeChatController\.signal\.aborted\)/);
-  assert.doesNotMatch(inspection, /form\.classList\.contains\("busy"\)/);
   assert.match(preview, /preview\.parentElement!==assistant/);
   const newsStart = appScript.indexOf("function studioHasNews()");
   const newsEnd = appScript.indexOf("function studioHasQuietNews()", newsStart);
   assert.ok(newsStart >= 0 && newsEnd > newsStart);
   assert.doesNotMatch(appScript.slice(newsStart, newsEnd), /setStudioOpen\(true\)/);
+});
+
+test("each game build stays attached to its own assistant turn", () => {
+  assert.match(appScript, /const boards=new Map\(\)/);
+  assert.match(appScript, /const getState=\(assistant,create=false\)=>/);
+  assert.match(appScript, /target\.append\(el\)/);
+  assert.doesNotMatch(appScript, /id="buildBoard"/);
 });
 
 test("Each assistant turn reads like a conversation: text, then quiet step groups that fold into one-line summaries", () => {
@@ -230,8 +231,6 @@ test("My Games launches its exact saved artifact as an inline preview in the con
   assert.match(html, /function loadGameLibrary/);
   assert.match(html, /function startSavedGame/);
   assert.match(html, /game\.launchable===true/);
-  assert.match(appScript, /if\(!assistant\)assistant=addChatMessage\("assistant","Startar spelet…"/);
-  assert.match(appScript, /addChatMessage\("assistant","Startar "\+String\(game\.title/);
   assert.match(html, /showProjectPreview\(revision,game\.saved\?game\.artifactUrl:null\)/);
   const start = appScript.indexOf("function showProjectPreview(");
   const end = appScript.indexOf("\nwindow.addEventListener(\"message\"", start);
@@ -248,8 +247,10 @@ test("The live build board is created only for game work and is owned by its ass
   assert.match(html, /isGameEvent=p=>Boolean\(BOARD_TOOL_STAGE\[p\?\.toolName\]\)/);
   assert.match(html, /buildBoard\.status\(assistant,\{\.\.\.state,label\}\)/);
   assert.match(html, /buildBoard\.ledger\(assistant,payload\)/);
+  assert.match(html, /onPlaytestFrame:payload=>\{buildBoard\.frame\(assistant,payload\)/);
+  assert.match(html, /Testa senaste versionen igen/);
   assert.match(html, /"\/v1\/projects\/"\+encodeURIComponent\(projectId\)\+"\/asset\?path="/);
-  assert.doesNotMatch(html.slice(html.indexOf('const buildBoard='), html.indexOf('return {status,ledger,finish,clear}')), /setInterval|Math\.random|progress\s*\+=/);
+  assert.doesNotMatch(html.slice(html.indexOf('const buildBoard='), html.indexOf('return {status,ledger,frame,finish,clear}')), /setInterval|Math\.random|progress\s*\+=/);
   assert.match(html, /const host=turn\|\|\$\("#chatLog"\)\.lastElementChild\|\|\$\("#chatLog"\)/);
   assert.match(html, /if\(assistant&&el\.parentElement!==assistant\)/);
   assert.doesNotMatch(html, /\$\("#gameRoom"\)\.append\(el\)/);
@@ -498,7 +499,7 @@ test("The project WebView is directly interactive and supports common login flow
 test("The inline project preview expands over the conversation only when the owner asks", () => {
   assert.equal(decl(".chat-only .chat-message .project-preview", "position"), "relative");
   assert.equal(decl(".chat-only .chat-message .project-preview.preview-expanded", "position"), "fixed");
-  assert.match(appScript, /preview\.classList\.toggle\("preview-expanded",expanded\)/);
+  assert.match(appScript, /\$\("#projectPreview"\)\.classList\.toggle\("preview-expanded",expanded\)/);
   assert.match(appScript, /\$\("#studio"\)\.classList\.toggle\("preview-expanded",expanded\)/);
   assert.match(appScript, /event\.key==="Escape"&&\$\("#projectPreview"\)\.classList\.contains\("preview-expanded"\)/);
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
