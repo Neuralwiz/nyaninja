@@ -165,6 +165,7 @@ export function createBuildRepairContext({
     explorationEvidence?.verdict === 'exploration_only' &&
     explorationEvidence?.verification === 'not_run' &&
     explorationEvidence?.artifactDigest === buildArtifactDigest &&
+    observedArtifactDigest === buildArtifactDigest &&
     /^[a-f0-9]{64}$/.test(buildArtifactDigest ?? '') &&
     explorationSteps.length <= 8 &&
     explorationSteps.every(step => step && typeof step === 'object' &&
