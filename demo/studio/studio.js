@@ -1903,20 +1903,31 @@ async function clearGameLibrary(){
  const button=$("#gameLibraryClear");if(button){button.disabled=true;button.textContent="Rensar…";}
  $("#gameLibraryStatus").textContent="Rensar spelbiblioteket…";
  try{
-  await Promise.all(projects.map(async item=>{
-   const response=await fetch("/v1/projects/"+encodeURIComponent(item.id)+"/games",{
-    method:"DELETE",headers:{accept:"application/json","x-nyaninja-project-key":item.key},
-    credentials:"same-origin",cache:"no-store"
-   });
-   const payload=await response.json().catch(()=>({}));
-   if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||"GAME_LIBRARY_CLEAR_FAILED");
+  // Wait for every project deletion to settle. Promise.all rejects early and can unlock
+  // the UI while sibling DELETE requests are still mutating other project libraries.
+  const results=await Promise.all(projects.map(async item=>{
+   try{
+    const response=await fetch("/v1/projects/"+encodeURIComponent(item.id)+"/games",{
+     method:"DELETE",headers:{accept:"application/json","x-nyaninja-project-key":item.key},
+     credentials:"same-origin",cache:"no-store"
+    });
+    const payload=await response.json().catch(()=>({}));
+    if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||"GAME_LIBRARY_CLEAR_FAILED");
+    return {id:item.id,ok:true};
+   }catch(error){return {id:item.id,ok:false,error:String(error?.message||error)};}
   }));
-  gameLibraryItems=[];renderGameLibrary();
-  $("#gameLibraryStatus").textContent="Spelbiblioteket är rensat. Nästa bygge lägger till spelet igen.";
-  toast("Spelbiblioteket är rensat");
- }catch{
+  const cleared=results.filter(item=>item.ok).length;
+  const failed=results.length-cleared;
+  // Refresh only after all DELETE requests have completed, so the displayed list is a
+  // consistent post-operation snapshot rather than a race with in-flight deletions.
   await loadGameLibrary();
-  $("#gameLibraryStatus").textContent="Alla projekt kunde inte rensas. Kontrollera listan och försök igen.";
+  if(failed===0){
+   $("#gameLibraryStatus").textContent="Spelbiblioteket är rensat i "+cleared+" projekt. Nästa bygge lägger till spelet igen.";
+   toast("Spelbiblioteket är rensat");
+  }else{
+   $("#gameLibraryStatus").textContent=cleared+" av "+results.length+" projekt rensades. "+failed+" kunde inte rensas. Kvarvarande spel visas nedan.";
+   toast("Delvis rensat: "+cleared+" av "+results.length+" projekt");
+  }
  }finally{
   gameLibraryClearing=false;
   if(button){button.disabled=false;button.textContent="Rensa alla spel";}
