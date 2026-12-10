@@ -837,9 +837,9 @@ const PACK_ROLE_LABEL=[[/high/,"Hög symbol"],[/low/,"Låg symbol"],[/wild/,"Wil
 /** The asset pack, delivered in the chat: a gallery on a transparency grid, per-file and whole-pack downloads. */
 function renderAssetPack(assistant,payload){
  const zip=packUrl(payload?.downloadUrl);const items=Array.isArray(payload?.items)?payload.items.filter(item=>packUrl(item?.url)):[];
- if(!zip||!items.length)return;
+ if(!items.length)return;
  assistant.querySelector('.asset-pack[data-pack="'+CSS.escape(String(payload.packId||""))+'"]')?.remove();
- const card=document.createElement("section");card.className="asset-pack";card.dataset.pack=String(payload.packId||"");
+ const card=document.createElement("section");card.className="asset-pack"+(items.length===1?" single":"");card.dataset.pack=String(payload.packId||"");card.setAttribute("aria-label","Visuellt resultat: "+String(payload.title||"Asset-paket").slice(0,100));
  const head=document.createElement("header");
  const kicker=document.createElement("span");kicker.className="asset-pack-kicker";kicker.textContent="Asset-paket";
  const title=document.createElement("strong");title.textContent=String(payload.title||"Asset-paket").slice(0,100);
@@ -861,8 +861,7 @@ function renderAssetPack(assistant,payload){
   fig.append(frame,cap);grid.append(fig);
  }
  const actions=document.createElement("div");actions.className="asset-pack-actions";
- const main=document.createElement("a");main.className="asset-pack-download";main.href=zip;main.download="";main.textContent="Ladda ner paketet (.zip)";
- actions.append(main);
+ if(zip){const main=document.createElement("a");main.className="asset-pack-download";main.href=zip;main.download="";main.textContent="Ladda ner paketet (.zip)";actions.append(main);}
  const sheet=packUrl(payload.contactSheetUrl);
  if(sheet){const b=document.createElement("button");b.type="button";b.className="asset-pack-secondary";b.textContent="Kontaktark";b.addEventListener("click",()=>openLedgerFrame(sheet,"Kontaktark"));actions.append(b);}
  card.append(head,grid,actions);
