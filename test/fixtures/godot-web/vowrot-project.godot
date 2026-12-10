@@ -1,0 +1,34 @@
+; VOWROT — greybox milestone
+; Combat feel only. No HUD, no corruption, no shrine, no voices.
+
+config_version=5
+
+[application]
+
+config/name="VOWROT Greybox"
+config/description="Milestone 1: one room, four Kneelers, Scripture Strike + Mercy Dash."
+run/main_scene="res://scenes/main.tscn"
+config/features=PackedStringArray("4.7", "GL Compatibility")
+
+[autoload]
+
+Controls="*res://scripts/controls.gd"
+Corruption="*res://scripts/corruption.gd"
+Hitstop="*res://scripts/hitstop.gd"
+Sfx="*res://scripts/sfx.gd"
+
+[display]
+
+window/size/viewport_width=1600
+window/size/viewport_height=900
+window/stretch/mode="canvas_items"
+
+[physics]
+
+common/physics_ticks_per_second=60
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+renderer/rendering_method.mobile="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.055, 0.063, 0.071, 1)

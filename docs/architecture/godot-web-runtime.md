@@ -1,6 +1,6 @@
 # Godot Web Runtime — export and browser boundary
 
-Status: the first fail-closed export contract and browser isolation profile are implemented. A production exporter, object-storage publisher, iframe host and live Godot browser proof are not yet wired or verified.
+Status: the fail-closed export contract, engine-neutral adapter selection, Godot Web build planner and byte-verified export manifest are implemented with tests. The production exporter, object-storage publisher, iframe host and live Godot browser proof are not yet wired or verified.
 
 ## Supported first target
 
@@ -59,3 +59,38 @@ only a ready, digest-bound Godot runtime is handed to the shared gameplay playte
 its existing claim ledger. A failed startup explicitly records gameplay as `not_run`;
 it is never reported as a successful playtest. This adapter does not publish artifacts
 or promote builds.
+
+
+## Evidence-gated build planning and byte manifest
+
+The Godot adapter now exposes a pure build planner in
+src/adapters/game/godot-web-build.mjs. It reads the exact project.godot and
+export_presets.cfg snapshot, verifies their hashes, checks the project's minimum
+Godot feature version and Web-compatible renderer, and selects a Web export
+preset only when it is unique or explicitly named. Multiple presets are never
+silently guessed. Output paths are restricted to the project's dist/ or build/
+tree, and the plan contains argv arrays rather than model-authored shell strings.
+
+The plan requires a runtime target selected by Core and verified probe evidence
+that matches the exact Godot executable path, binary digest, export-template
+digest and engine version. A different binary or template cannot reuse the old
+selection proof.
+
+The byte-manifest builder accepts the actual exported file bytes, calculates
+each SHA-256 and MIME type, validates the HTML/JavaScript/WASM/PCK inventory,
+and binds the manifest to project ID, source revision, build attempt and
+toolchain pins. It returns metadata only; the caller retains bytes for a future
+immutable upload. This is separate from the existing small npm artifact bundle,
+whose per-file and total size limits are not suitable for Godot exports.
+
+The explicit Godot adapter currently declares planning and inventory validation
+as supported; browser startup probing and gameplay playtesting remain
+best-effort; export execution, immutable publication and isolated preview
+hosting are explicitly unsupported. No production Godot binary has yet been
+run by this planner, no artifact has been uploaded, and no live Godot browser
+or gameplay proof is claimed.
+
+The regression fixture uses VOWROT's real project.godot from commit
+0b19795a14debd1e4a47ce83d4ee1ee480e5807a. Its export preset is synthetic:
+VOWROT does not currently contain export_presets.cfg. The fixture proves
+configuration compatibility only, not a successful export.

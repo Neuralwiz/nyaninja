@@ -142,6 +142,16 @@ function evaluateCandidate(candidate, requirements) {
     preferenceScore,
     satisfiedCapabilities: requirements.required,
     satisfiedPreferences: satisfiedPreferences.map(item => item.id),
+    verifiedEvidence: Object.freeze((receipt.probes ?? [])
+      .filter(probe => requirements.required.includes(probe.capabilityId) &&
+        probe.status === 'conformance_verified')
+      .map(probe => Object.freeze({
+        capabilityId: probe.capabilityId,
+        probeId: probe.probeId,
+        status: probe.status,
+        evidenceSha256: probe.evidenceSha256,
+        evidence: probe.evidence
+      }))),
     conformanceReceiptSha256: receipt.receiptSha256
   };
 }
