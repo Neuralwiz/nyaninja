@@ -1280,7 +1280,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   if(watch.stalled)throw new Error("STREAM_STALLED");
   buffer+=decoder.decode();if(buffer.trim())handle(buffer);
   if(!finished){
-   if(ended){liveCursor=null;const failure=new Error("LIVE_RUN_ENDED");failure.code="LIVE_RUN_NOT_FOUND";failure.status=ended;throw failure;}
+   if(ended){liveCursor=null;const timedOut=ended==="timed_out";const failure=new Error(timedOut?"Körningen nådde sin serverstyrda tidsgräns. Du kan fortsätta uttryckligen.":"LIVE_RUN_ENDED");failure.code=timedOut?"LIVE_RUN_TIMED_OUT":"LIVE_RUN_NOT_FOUND";failure.status=ended;throw failure;}
    throw new Error("XAI_STREAM_INCOMPLETE");
   }
  }finally{clearInterval(stallTimer);if(liveStream===watch)liveStream=null;}
@@ -1625,6 +1625,7 @@ const RESUME_FAILURE_TEXT={
  MISSION_RUN_ALREADY_ACTIVE:"Den avbrutna körningen höll fortfarande sitt lås en kort stund. Försök igen.",
  MISSION_RECOVERY_REQUIRED:"Ett tidigare meddelande i uppdraget avbröts och måste fortsätta först.",
  LIVE_RUN_START_FAILED:"Servern kunde inte starta körningen just nu.",
+ LIVE_RUN_TIMED_OUT:"Körningen stoppades automatiskt när den nådde den serverstyrda tidsgränsen. Inget fortsätter i bakgrunden. Granska sparade steg och välj Fortsätt uppdraget om du vill fortsätta.",
  CHAT_BUSY:"Servern har för många körningar igång just nu. Försök igen om en liten stund.",
  CHAT_RATE_LIMITED:"För många försök på kort tid. Vänta en minut och försök igen.",
  XAI_CREDITS_EXHAUSTED:"xAI-krediterna är slut eller utgiftsgränsen är nådd."
