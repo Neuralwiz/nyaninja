@@ -23,6 +23,14 @@ A requirement is verified only when every mapped task is completed, its independ
 
 The journal chain is verified before any evidence is counted. An evidence entry with a failed, unknown or not-run status never satisfies a requirement. A task completion receipt alone is not proof of the requirement.
 
+## Operational artifact trace versus requirement proof
+
+The chat-run Mission activity stream also records a compact, hash-bound build provenance item when a completed build can be bound to an exact workspace revision, compiled plan digest and content-addressed artifact digest. It carries the build-integrity, preview, Browser Run and asset-audit outcomes into the same Mission run history. This is operational traceability: it helps explain which artifact a chat build inspected, but it is not itself requirement proof and does not change a requirement's coverage status.
+
+If any required provenance binding is absent, or the bounded activity batch cannot retain every build record, the Mission journal records an explicit inconclusive activity with a reason and count. Missing provenance is never silently upgraded to a successful artifact record. A persistence failure remains a Mission audit-persistence failure.
+
+Requirement proof continues to use the RunJournal/Evidence Ledger rule above: every mapped task must be completed and independently verified, and its passed evidence must bind the owner source digest, exact plan, task result, artifact and evaluator. A build activity, Browser Run screenshot, task completion event or chat response cannot substitute for that journal-verified proof path. Evidence authenticity remains separately reported as unsigned, unverified or cryptographically verified according to the configured key.
+
 ## Projection statuses
 
 - not_planned: no Mission task is mapped to the requirement.
