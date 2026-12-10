@@ -1700,10 +1700,6 @@ function chatAgentActivityFromEvent(event) {
     if (scenario && /^[a-z][a-z0-9_-]{1,31}$/.test(scenario)) details.scenario = scenario;
     if (typeof event.ok === 'boolean') details.ok = event.ok;
   }
-  if (type === 'build.artifact_preview_completed') {
-    if (event.status === 'available' && typeof event.artifactUrl === 'string' && event.artifactUrl.length <= 2048) details.artifactUrl = event.artifactUrl;
-    if (Number.isSafeInteger(event.workspaceRevision)) details.workspaceRevision = event.workspaceRevision;
-  }
   if (typeof event.verification === 'string') details.verification = safeChatActivityText(event.verification, 48);
   if (['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(event.transition)) details.transition = event.transition;
   if (typeof event.progressed === 'boolean') details.progressed = event.progressed;
