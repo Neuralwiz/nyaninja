@@ -164,7 +164,7 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
   check('the owner is told the server run is still active', /kör fortfarande på servern/.test(view.body), view.body);
   await page.screenshot({ path: resolve(OUTPUT, 'live-run-owner-choice.png') });
   await page.click('.paused-run button:has-text("Stoppa körningen")');
-  await page.waitForFunction(() => state.stops === 1, null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body')?.textContent.includes('Körningen har stoppats.'), null, { timeout: 10000 });
   check('the explicit stop button asks the server to stop the run', state.stops === 1, String(state.stops));
   for (const open of state.openLive) open.end();
   check('no page errors (live)', errors.length === 0, errors.join(' | '));
