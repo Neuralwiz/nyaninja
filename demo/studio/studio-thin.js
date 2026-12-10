@@ -4,6 +4,7 @@ import { createTurn, finishTurn, attachSources, attachActivity, attachPlan, addR
 import { streamChat } from "./chat/stream.js";
 import { startVoiceSession } from "./chat/webrtc.js";
 import { attachAssetCard } from "./chat/assets.js";
+import { attachFilePreview } from "./chat/preview.js";
 
 const $ = s => document.querySelector(s);
 document.documentElement.classList.add("chat-only");
@@ -97,6 +98,7 @@ async function sendMessage(text) {
       if (evt.reasoning) attachReasoning(currentStreaming, evt.reasoning);
       else if (evt.plan) attachPlan(currentStreaming, evt.plan);
       else if (evt.asset) attachAssetCard(currentStreaming, evt.asset);
+      else if (evt.file || evt.diff) attachFilePreview(currentStreaming, evt.file || evt);
       else if (evt.tool || evt.name) attachToolCard(currentStreaming, evt);
       else attachActivity(currentStreaming, evt);
     },
