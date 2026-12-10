@@ -81,17 +81,17 @@ const server = createServer(async (req, res) => {
     if (scenario === 'research') return researchRun(res);
     if (scenario === 'framing') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-      res.write(': keepalive\\r\\n\\r\\n');
-      res.write('event: session\\r\\ndata: {"missionId":"m-framing","seq":1}\\r\\n\\r\\n');
+      res.write(': keepalive\r\n\r\n');
+      res.write('event: session\r\ndata: {"missionId":"m-framing","seq":1}\r\n\r\n');
       // Deliberately split a single SSE event across network chunks and data fields.
-      res.write('event: delta\\r\\ndata: {"text":"SSE stream",\\r\\n');
+      res.write('event: delta\r\ndata: {"text":"SSE stream",\r\n');
       setTimeout(() => {
-        res.write('data: "seq":2}\\r\\n\\r\\n');
+        res.write('data: "seq":2}\r\n\r\n');
         // At-least-once replay of the same sequence must not append the text twice.
-        res.write('event: delta\\r\\ndata: {"text":" DUPLICATE","seq":2}\\r\\n\\r\\n');
+        res.write('event: delta\r\ndata: {"text":" DUPLICATE","seq":2}\r\n\r\n');
         setTimeout(() => {
-          res.write('event: heartbeat\\r\\ndata: {"seq":3}\\r\\n\\r\\n');
-          res.end('event: done\\r\\ndata: {"status":"completed","answer":"SSE stream","missionId":"m-framing","seq":4}\\r\\n\\r\\n');
+          res.write('event: heartbeat\r\ndata: {"seq":3}\r\n\r\n');
+          res.end('event: done\r\ndata: {"status":"completed","answer":"SSE stream","missionId":"m-framing","seq":4}\r\n\r\n');
         }, 120);
       }, 20);
       return;
