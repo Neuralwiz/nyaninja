@@ -33,11 +33,12 @@ test('failed build produces hash-bound repair context and actionable source hint
 
 test('browser failed images are retained as repair evidence even without console errors', () => {
   const context = createBuildRepairContext({
-    buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', stages: [] },
+    buildResult: { status: 'commands_passed', workspaceIntegrityStatus: 'verified', artifactDigest: 'f'.repeat(64), stages: [] },
     workspaceFiles,
     sandboxBoundary: { status: 'verified', boundaryProbe: { hostHidden: true, workspaceReadOnly: true, networkBlocked: true } },
     browserObservations: {
       status: 'failed',
+      artifactDigest: 'f'.repeat(64),
       consoleErrors: [],
       pageErrors: [],
       resourceErrors: [],
