@@ -3272,6 +3272,14 @@ test('game outcome follows the playtest claim ledger and goes stale after edits'
   const stale = summarize([build(ledger('ok')), { kind: 'tool', name: 'game_install_runtime_kit', status: 'ok', output: {} }], goal);
   assert.equal(stale.reason, 'PROJECT_CHANGED_AFTER_BUILD');
   assert.equal(stale.claimLedgerStale, true);
+
+  const wrongArtifactLedger = { ...ledger('ok'), artifactDigest: 'e'.repeat(64) };
+  const mismatched = summarize([build(wrongArtifactLedger)], goal);
+  assert.equal(mismatched.status, 'incomplete');
+  assert.equal(mismatched.reason, 'GAMEPLAY_EVIDENCE_ARTIFACT_MISMATCH');
+  assert.equal(mismatched.gameplayStatus, 'not_run');
+  assert.equal(mismatched.claimLedgerArtifactMismatch, true);
+  assert.equal(mismatched.artifactPreviewUrl, null);
   assert.equal(repairWouldRun(null), false);
 });
 
