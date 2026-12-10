@@ -42,7 +42,7 @@ test('background execution is opt-in per mission and page exit stops the active 
   assert.match(credits, /Fortsätt efter att jag lämnat sidan/);
   assert.match(credits, /background\.addEventListener\("change"/);
   assert.match(source, /window\.addEventListener\("pagehide"/);
-  assert.match(source, /localStorage\.getItem\("nyaninja\.background\.v1:"\+activeMissionId\)==="true"/);
+  assert.match(source, /localStorage\.getItem\("nyaninja\.background\.v1:"\+missionId\)==="true"/);
   assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
 });
 
