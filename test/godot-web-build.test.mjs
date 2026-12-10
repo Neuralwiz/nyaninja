@@ -202,14 +202,14 @@ test('export manifest rejects incomplete inventories, duplicate paths, unsafe by
   };
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, files: files.slice(0, 3)
-  }), /GODOT_EXPORT_RUNTIME_FILES_INVALID/);
+  }), /GODOT_EXPORT_WASM_MAGIC_INVALID/);
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, files: [...files, files[0]]
   }), /GODOT_EXPORT_PATH_DUPLICATE/);
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, files: files.map(file => file.path === 'game.wasm'
       ? { ...file, bytes: new Uint8Array([1, 2, 3]) } : file)
-  }), /GODOT_EXPORT_WASM_MIME_INVALID|GODOT_EXPORT_RUNTIME_FILES_INVALID/);
+  }), /GODOT_EXPORT_WASM_MIME_INVALID|GODOT_EXPORT_WASM_MAGIC_INVALID/);
   assert.throws(() => createGodotWebArtifactManifest({
     ...input, sourceRevision: 'not-a-digest'
   }), /GODOT_ARTIFACT_BINDING_INVALID/);
