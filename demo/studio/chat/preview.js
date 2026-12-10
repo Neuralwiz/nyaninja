@@ -1,4 +1,6 @@
 // Inline file and code previews
+import { highlightCode } from "./highlight.js";
+
 export function attachFilePreview(item, file) {
   if (!item || !file) return;
   let group = item.querySelector(".file-previews");
@@ -15,19 +17,9 @@ export function attachFilePreview(item, file) {
       <span class="file-name">${esc(file.path || file.name || "fil")}</span>
       <span class="file-lang">${esc(file.language || file.lang || "")}</span>
     </div>
-    <pre class="file-body"><code>${isDiff ? renderDiff(file.diff || file.content) : highlight(file.content || "", file.language)}</code></pre>
+    <pre class="file-body"><code>${isDiff ? renderDiff(file.diff || file.content) : highlightCode(file.content || "", file.language)}</code></pre>
   `;
   group.appendChild(card);
-}
-
-function highlight(src, lang) {
-  if (!src) return "";
-  let html = String(src).replace(/&/g, "&").replace(/</g, "<").replace(/>/g, ">");
-  const l = (lang || "").toLowerCase();
-  if (["js", "ts", "jsx", "tsx"].includes(l)) {
-    html = html.replace(/\b(const|let|function|return|if|else|import|export|from|async|await)\b/g, '<span class="kw">$1</span>');
-  }
-  return html;
 }
 
 function renderDiff(diff) {
