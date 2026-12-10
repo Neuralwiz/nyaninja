@@ -26,7 +26,19 @@ const runtimeSelection = {
   status: 'selected',
   selected: {
     adapterId: toolchain.adapterId,
-    conformanceReceiptSha256: toolchain.conformanceReceiptSha256
+    conformanceReceiptSha256: toolchain.conformanceReceiptSha256,
+    verifiedEvidence: [{
+      capabilityId: 'runtime.web_export',
+      probeId: 'godot/toolchain-integrity',
+      status: 'conformance_verified',
+      evidenceSha256: 'e'.repeat(64),
+      evidence: {
+        version: toolchain.version,
+        executable: toolchain.executable,
+        binarySha256: toolchain.binarySha256,
+        exportTemplateSha256: toolchain.exportTemplateSha256
+      }
+    }]
   }
 };
 
