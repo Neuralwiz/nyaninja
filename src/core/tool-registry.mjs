@@ -131,6 +131,13 @@ export class ToolRegistry {
   return this;
  }
  get(name) { return this.#tools.get(name)||null; }
+ setAvailability(name, availability) {
+  if(typeof availability!=='boolean')throw new Error('TOOL_AVAILABILITY_INVALID');
+  const tool=this.#tools.get(name);
+  if(!tool)throw new Error('TOOL_NOT_FOUND:'+String(name));
+  this.#tools.set(name,Object.freeze({...tool,availability}));
+  return this;
+ }
  listForModel({capabilities=null,includeUnavailable=false}={}) {
   const allowed=capabilities===null?null:new Set(stringList(capabilities,{field:'enabledCapabilities',max:128}));
   return [...this.#tools.values()]
