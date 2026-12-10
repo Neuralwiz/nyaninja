@@ -228,6 +228,12 @@ test("My Games launches its exact saved artifact as an inline preview in the con
   assert.match(html, /id="gameLibraryToggle" aria-expanded="false" aria-controls="gameLibrary"/);
   assert.match(html, /id="gameLibrary" hidden/);
   assert.match(html, /function loadGameLibrary/);
+  const clearStart = appScript.indexOf("async function clearGameLibrary(");
+  const clearEnd = appScript.indexOf("function setGameLibraryOpen", clearStart);
+  const clear = appScript.slice(clearStart, clearEnd);
+  assert.match(clear, /activeChatController&&!activeChatController\.signal\.aborted/);
+  assert.match(clear, /window\.confirm\(/);
+  assert.match(clear, /method:"DELETE"/);
   assert.match(html, /function startSavedGame/);
   assert.match(html, /game\.launchable===true/);
   assert.match(appScript, /if\(!assistant\)assistant=addChatMessage\("assistant","Startar spelet…"/);
