@@ -167,8 +167,11 @@ const SCENARIO_TEXT = {
   pause: 'pausar spelet', assets: 'granskar grafiken', readability: 'mäter grafiken på dator och mobil', moments: 'spelar upp de stora stunderna', slotplay: 'snurrar och räknar om varje runda', death: 'låter spelaren dö', restart: 'startar om'
 };
 export function playtestStatusLabel(event) {
-  if (event?.type === 'gameplay.playtest_started') return 'Speltestaren spelar bygget · ' + (event.claimCount ?? 0) + ' funktioner att bevisa';
-  if (event?.type === 'gameplay.playtest_scenario_started') return 'Speltestaren ' + (SCENARIO_TEXT[event.scenario] ?? 'spelar') + ' · ' + event.index + '/' + event.count;
+  if (event?.type === 'gameplay.playtest_started') return event.claimCount > 0
+    ? 'NyaNinja spelar bygget · ' + event.claimCount + ' funktioner att bevisa'
+    : 'NyaNinja öppnar spelet och letar efter projektets egna testscenarier';
+  if (event?.type === 'gameplay.playtest_scenario_started') return 'NyaNinja spelar: ' + (SCENARIO_TEXT[event.scenario] ?? 'spelar') + ' · ' + event.index + '/' + event.count;
+  if (event?.type === 'gameplay.playtest_scenario_completed') return 'NyaNinja har testat: ' + (SCENARIO_TEXT[event.scenario] ?? 'scenariot') + ' · ' + event.index + '/' + event.count;
   if (event?.type === 'gameplay.playtest_budget_exhausted') return 'Speltest pausat · tidsbudgeten tog slut, återstående funktioner är ej testade';
   if (event?.type === 'gameplay.playtest_completed') return 'Speltest klart · ' + (event.summary?.proven ?? 0) + ' av ' + (event.summary?.total ?? 0) + ' funktioner bevisade';
   return null;
@@ -327,4 +330,26 @@ function kitUsage(path) {
           effects: 'NyaKit.particles.emit/update/draw, NyaKit.lighting(ctx,w,h,lights), NyaKit.fog(ctx,w,h), NyaKit.juice.shake/number/update/draw/applyShake, NyaKit.sfx("swing"|"hit"|"kill"|"pickup"|"levelup"|"hurt"|"death"|"step"|"boss"|"door"|"ui"), NyaKit.pattern(ctx, tileId).',
           contract: 'NyaKit.contract({ seed, canvas, worldToCanvas: (x,y)=>({x,y}), controls: { attack: "mouse"|"Space", interact: "KeyE", inventory: "KeyI", pause: "Escape", restart: "KeyR" }, snapshot: () => state, arrange: name => bool }) — see game production guidance for the state shape and arrange names.'
         };
+}
+
+
+/** Recognize explicit game playtest requests without treating generic app tests as gameplay. */
+export function isGamePlaytestRequest(text, { gameProjectInspected = false } = {}) {
+  const goal = typeof text === 'string' ? text : '';
+  const explicitGamePlaytest = /\b(?:testa\s+(?:spelet(?:\s+själv)?|själv\s+med\s+spelet)|speltest|spela\s+själv|spela\s+igenom|playtest|play\s+through|test\s+the\s+game)\b/i.test(goal);
+  const contextualSelfPlaytest = gameProjectInspected && /\btesta\s+själv\b/i.test(goal);
+  return explicitGamePlaytest || contextualSelfPlaytest;
+}
+
+
+/** Conservative project classification for short-form self-play requests. */
+export function isGameProjectInspection(game) {
+  const engines = Array.isArray(game?.project?.engines) ? game.project.engines : [];
+  const engineIds = engines.map(engine => engine?.id).filter(id => typeof id === 'string');
+  const signalCount = Array.isArray(game?.gameplaySignals)
+    ? game.gameplaySignals.filter(signal => signal?.status === 'source_signal_found').length : 0;
+  const knownEngine = engineIds.some(id => id !== 'unknown' && id !== 'custom-canvas');
+  const customCanvasGame = engineIds.includes('custom-canvas') && signalCount >= 2;
+  const canvasGame = Array.isArray(game?.entrypoints) && game.entrypoints.some(entry => /canvas/i.test(entry)) && signalCount >= 2;
+  return knownEngine || signalCount >= 3 || customCanvasGame || canvasGame;
 }
