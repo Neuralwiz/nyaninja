@@ -1,4 +1,4 @@
-function parseFrame(frame) {
+export function parseSseFrame(frame) {
   let event = "message";
   let data = [];
   let id = null;
@@ -50,7 +50,7 @@ export async function streamChat({ message, onDelta, onActivity, onDone, onError
   let lastEventId = null;
 
   const dispatch = frame => {
-    const parsed = parseFrame(frame);
+    const parsed = parseSseFrame(frame);
     if (!parsed || parsed.data === "[DONE]") {
       if (parsed?.data === "[DONE]") {
         completed = true;
@@ -85,7 +85,7 @@ export async function streamChat({ message, onDelta, onActivity, onDone, onError
       if (Array.isArray(incoming)) sources = incoming;
     }
 
-    if (evt.activity || evt.tool || evt.plan || evt.asset || evt.file || evt.diff || evt.reasoning ||
+    if (evt.activity || evt.tool || evt.plan || evt.asset || evt.file || evt.diff || evt.reasoning || evt.type ||
         /^(activity|tool|plan|asset|file|diff|reasoning|step)$/.test(parsed.event)) {
       onActivity?.({ ...evt, event: evt.event || parsed.event });
     }
