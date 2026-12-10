@@ -126,7 +126,9 @@ test('live-run status route is owner-authorized and does not dispatch work', asy
   const end = source.indexOf('// Project memory, owned and curated', start);
   const route = source.slice(start, end);
   assert.ok(start >= 0 && end > start);
-  assert.ok(route.includes("liveRunAction === 'status' && request.method === 'GET'"));
+  assert.ok(route.includes("const liveRunAction = liveRunRoute?.[2] ?? null;"));
+  assert.ok(route.includes("const liveRunMethodAllowed = liveRunAction === 'stop' ? request.method === 'POST' : request.method === 'GET';"));
+  assert.ok(route.includes("if (liveRunAction === 'status')"));
   assert.ok(route.includes('authorizeProjectPreview(request, projectId, env)'));
   assert.ok(route.includes("host.fetch('https://live-run/status', { method: 'GET' })"));
   assert.ok(!route.includes('host.start('), 'status inspection cannot start an agent run');
