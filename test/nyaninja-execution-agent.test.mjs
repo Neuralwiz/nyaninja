@@ -331,6 +331,7 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
   const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
   assert.match(agent, /SAVED_GAMES_KEY = BUILD_ARTIFACT_PREFIX \+ "saved-games"/);
   assert.match(agent, /const next = \[entry\]/);
+  assert.match(agent, /const list = Array\.isArray\(stored\) \? stored\.filter/);
   assert.ok(agent.indexOf('await this.ctx.storage.put(SAVED_GAMES_KEY, next)') < agent.indexOf('await this.ctx.storage.delete(SAVED_GAMES_CLEARED_KEY)'), 'publish the replacement before clearing the tombstone');
   assert.doesNotMatch(agent, /MAX_SAVED_GAMES/);
   // pruning keeps every saved game's manifest and blobs
