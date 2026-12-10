@@ -644,7 +644,8 @@ export class NyaNinjaExecutionAgent extends Agent {
   async saveBuildArtifactGame({ artifactDigest, title, kind, verdict, proven, total, rtp, workspaceRevision, thumbnail } = {}) {
     const manifest = await this.getBuildArtifactManifest({ artifactDigest });
     if (!manifest) throw new Error("SAVED_GAME_ARTIFACT_NOT_FOUND");
-    const list = ((await this.ctx.storage.get(SAVED_GAMES_KEY)) ?? []).filter(game => game?.artifactDigest && game.artifactDigest !== artifactDigest);
+    const stored = await this.ctx.storage.get(SAVED_GAMES_KEY);
+    const list = Array.isArray(stored) ? stored.filter(game => game?.artifactDigest && game.artifactDigest !== artifactDigest) : [];
     let thumb = null;
     if (typeof thumbnail === "string" && thumbnail.length <= MAX_SAVED_GAME_THUMB_BYTES * 1.4 && /^[A-Za-z0-9+/]+=*$/.test(thumbnail)) {
       const bytes = Buffer.from(thumbnail, "base64");
