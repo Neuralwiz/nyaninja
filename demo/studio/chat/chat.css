@@ -339,3 +339,28 @@
   color: var(--text-3);
 }
 .game-loop-detail a { color: var(--accent-strong); }
+
+/* Project intelligence */
+.project-intel {
+  margin-bottom: 10px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--radius-sm);
+  background: var(--ink-3);
+  overflow: hidden;
+}
+.project-intel-head {
+  padding: 5px 12px;
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+  border-bottom: 1px solid var(--line-1);
+}
+.project-intel-line {
+  padding: 4px 12px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  border-top: 1px solid var(--line-1);
+}
+.project-intel-line:first-child { border-top: 0; }
