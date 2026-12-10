@@ -85,7 +85,7 @@ async function renderPreview(asset) {
       if(view.byteLength<20||view.getUint32(0,true)!==0x46546c67||view.getUint32(4,true)!==2||view.getUint32(8,true)!==view.byteLength)throw new Error("GLB_HEADER_INVALID");
       const jsonLength=view.getUint32(12,true),jsonType=view.getUint32(16,true);
       if(jsonType!==0x4e4f534a||jsonLength<2||jsonLength>view.byteLength-20)throw new Error("GLB_JSON_CHUNK_INVALID");
-      const model=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,jsonLength)).replace(/[\\u0000\\s]+$/g,""));
+      const model=JSON.parse(new TextDecoder().decode(new Uint8Array(buffer,20,jsonLength)).replace(/[\u0000\s]+$/g,""));
       const rows=[["Meshes",model.meshes?.length||0],["Nodes",model.nodes?.length||0],["Materials",model.materials?.length||0],["Textures",model.textures?.length||0],["Animations",model.animations?.length||0]];
       report.replaceChildren();for(const [name,value] of rows){const row=document.createElement("div");row.className="model-stat";const k=document.createElement("span");k.textContent=name;const v=document.createElement("b");v.textContent=String(value);row.append(k,v);report.append(row);}
       const anims=(model.animations||[]).map(item=>item.name).filter(Boolean);
