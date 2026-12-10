@@ -3756,7 +3756,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
     registry.register({
       name: 'game_register_requirements',
-      description: 'Before implementing a requested game, decompose the owner request into a complete, concise set of observable game requirements. Include every explicit requested mechanic, content item, interaction, progression rule and important delivery constraint; do not add genre defaults or features the owner did not request. Each sourceText must be an exact contiguous excerpt copied from the owner request. This registers requirements, it does not claim implementation or proof. Use after understanding the request and before editing/building.',
+      description: 'Before implementing a requested game, register both observable requirements and a gameDesign contract. gameDesign must preserve the owner’s own genre language (free text, no fixed genre enum), quote exact owner-request evidence for the genre and core loop, describe the core loop and visual direction, record constraints and forbidden patterns, and mark readiness as ready or needs_clarification with one blocking question when needed. Never infer a requested content type from a negative instruction. Include every explicit mechanic, content item, interaction, progression rule and delivery constraint; do not add genre defaults. Each objective sourceText and design evidence must be exact excerpts from the owner request. Registration is traceability, not implementation or proof. Use before editing/building.',
       risk: 'write', version: '1.0.0',
       capabilities: ["workspace.write"], effects: ["workspace.write"],
       inputSchema: {
