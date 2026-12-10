@@ -256,3 +256,12 @@ test('an exploration step that finishes after its wall-clock budget is explicitl
   assert.equal(receipt.verification, 'not_run');
   assert.equal(receipt.verdict, 'exploration_only');
 });
+
+
+test('exploration always releases held keys and mouse buttons even after its deadline', () => {
+  const keyCode = buildExplorationStepCode('https://preview.example/game/index.html', { kind: 'key', key: 'ArrowRight' }, { timeoutMs: 300 });
+  const clickCode = buildExplorationStepCode('https://preview.example/game/index.html', { kind: 'control', id: 'c0' }, { timeoutMs: 300 });
+  assert.match(keyCode, /const release = async \(method, params\) => \{ try \{ await browser\.cdp\([\s\S]*timeoutMs: 500[\s\S]*catch \{\} \};/);
+  assert.match(keyCode, /finally \{ await release\("Input\.dispatchKeyEvent", \{ type: "keyUp"/);
+  assert.match(clickCode, /finally \{ await release\("Input\.dispatchMouseEvent", \{ type: "mouseReleased"/);
+});
