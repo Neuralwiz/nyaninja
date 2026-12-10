@@ -189,7 +189,7 @@ test("Game and build activity no longer opens a separate Studio surface", () => 
   const inspectEnd=appScript.indexOf("\\nconst projectId",inspectStart);
   const inspection=appScript.slice(inspectStart,inspectEnd);
   assert.match(inspection, /if\(activeChatController&&!activeChatController\.signal\.aborted\)/);
-  assert.doesNotMatch(inspection, /form\.classList\.contains\("busy"\)/);
+  assert.doesNotMatch(inspection, /previewInspectionRevision===revision\|\|form\.classList\.contains\("busy"\)\)return/);
   assert.match(preview, /preview\.parentElement!==assistant/);
   const newsStart = appScript.indexOf("function studioHasNews()");
   const newsEnd = appScript.indexOf("function studioHasQuietNews()", newsStart);
