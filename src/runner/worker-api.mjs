@@ -1157,7 +1157,7 @@ export function shouldOfferGameAssetTools(apiKey) {
   return typeof apiKey === 'string' && apiKey.trim().length > 0;
 }
 function isGameTaskRequest(message = '') {
-  return /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|rpg|rollspel|spel(?:et|en|ar|a)?|plattformsspel|action[-\s]*rpg)\b/i.test(String(message));
+  return isGameWorkIntent(String(message));
 }
 export function projectAssetScopeForGoal(goal = '', currentMessage = '') {
   const isProductIntent = value => /\b(?:website|web\s*app|webapp|landing\s*page|dashboard|hemsida|webbsida|webbplats|webbapp|landningssida)\b/i.test(String(value ?? ''));
@@ -1192,7 +1192,7 @@ export function chatAgentPolicy({ message = '' } = {}) {
 }
 export function summarizeProjectOutcome(receipts, goal = '') {
   const rows = Array.isArray(receipts) ? receipts : [];
-  const gameRequired = /\b(?:game|gameplay|snake|platformer|racing|roguelike|tower\s*defen[cs]e|rpg|rollspel|spel(?:et|en|ar|a)?|plattformsspel|action[-\s]*rpg)\b/i.test(String(goal));
+  const gameRequired = isGameWorkIntent(String(goal));
   const buildIndexes = rows.map((receipt,index) => receipt?.kind === 'tool' && receipt.name === 'project_build' ? index : -1).filter(index => index >= 0);
   if (!buildIndexes.length) return {
     status: gameRequired ? 'not_run' : 'not_applicable',
