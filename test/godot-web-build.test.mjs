@@ -170,7 +170,7 @@ test('export manifest hashes actual WASM/PCK bytes and binds project, source, at
   ];
   const input = {
     files, projectId: 'project-123', sourceRevision: 'd'.repeat(64),
-    buildAttemptId: 'mission/build-1', toolchain
+    buildAttemptId: 'mission/build-1', toolchain, runtimeSelection
   };
   const manifest = createGodotWebArtifactManifest(input);
   assert.equal(manifest.schema, 'nyaninja/godot-web-artifact/v1');
