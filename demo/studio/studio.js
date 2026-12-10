@@ -2405,29 +2405,32 @@ document.querySelectorAll(".starter").forEach(button=>button.addEventListener("c
 const mobileChatQuery=window.matchMedia("(max-width: 700px)");
 let studioDismissed=false;
 function studioHasContent(){
- return $("#projectPreview").classList.contains("active")||$("#gameRoom").classList.contains("building")||!$("#progressPanel").hidden;
+ const preview=$("#projectPreview"),game=$("#gameRoom"),progress=$("#progressPanel");
+ return Boolean(preview?.classList.contains("active")||game?.classList.contains("building")||(progress&&!progress.hidden));
 }
 function setStudioOpen(open,{auto=false}={}){
  if(auto&&open&&(studioDismissed||mobileChatQuery.matches))return;
- const toggle=$("#studioToggle");
- $("#studio").classList.toggle("studio-open",open);
+ const studio=$("#studio"),toggle=$("#studioToggle");
+ if(!studio||!toggle)return;
+ studio.classList.toggle("studio-open",open);
  toggle.setAttribute("aria-expanded",open?"true":"false");
  toggle.setAttribute("aria-label",open?"Dölj arbetsyta":"Visa arbetsyta");
- $("#studioEmpty").hidden=studioHasContent();
+ const empty=$("#studioEmpty");if(empty)empty.hidden=studioHasContent();
  if(open)delete toggle.dataset.attention;
  else if(!auto)studioDismissed=true;
 }
-/** Something new is on the stage: open it on wide screens, mark the button on phones. */
+/** The conversation is the primary surface; new work never opens a separate Studio panel. */
 function studioHasNews(){
- $("#studioEmpty").hidden=studioHasContent();
- if(mobileChatQuery.matches){if(!studioOpen())$("#studioToggle").dataset.attention="true";return;}
- setStudioOpen(true,{auto:true});
+ const empty=$("#studioEmpty");if(empty)empty.hidden=studioHasContent();
 }
-function studioHasQuietNews(){$("#studioEmpty").hidden=studioHasContent();if(!studioOpen())$("#studioToggle").dataset.attention="true";}
-function studioOpen(){return $("#studio").classList.contains("studio-open");}
-/** On a phone, going back to the conversation closes the full-screen Studio. */
+function studioHasQuietNews(){
+ const empty=$("#studioEmpty");if(empty)empty.hidden=studioHasContent();
+ const toggle=$("#studioToggle");if(toggle&&!studioOpen())toggle.dataset.attention="true";
+}
+function studioOpen(){const studio=$("#studio");return Boolean(studio?.classList.contains("studio-open"));}
+/** On a phone, going back to the conversation closes the optional workspace. */
 function showChatSurface(){if(mobileChatQuery.matches&&studioOpen())setStudioOpen(false,{auto:true});}
-$("#studioToggle").addEventListener("click",()=>{if(studioOpen())setStudioOpen(false);else{studioDismissed=false;setStudioOpen(true);}});
+$("#studioToggle")?.addEventListener("click",()=>{if(studioOpen())setStudioOpen(false);else{studioDismissed=false;setStudioOpen(true);}});
 $("#studioClose").addEventListener("click",()=>{setStudioOpen(false);$("#studioToggle").focus();});
 // iOS Safari keeps the layout behind the on-screen keyboard and pans the page to the focused field.
 // Follow the visual viewport instead: the chat sits on the keyboard, the studio never scrolls.
