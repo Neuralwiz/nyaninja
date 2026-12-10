@@ -48,6 +48,12 @@ test('background execution is opt-in per mission and page exit stops the active 
   assert.match(source, /fetch\(liveRunPath\(missionId\)\+"\/stop".*keepalive:true/);
 });
 
+test('other project chat lists expose a direct stop action for journal-marked active missions', () => {
+  assert.match(source, /mission\.lastAgentRun\?\.status==="running"/);
+  assert.match(source, /\/missions\/"\+encodeURIComponent\(mission\.missionId\)\+"\/live\/stop/);
+  assert.match(source, /Körningen stoppades\. Projektfiler och chatthistorik finns kvar/);
+});
+
 test('interrupted missions reuse private image attachments and only ask again for legacy images without a stored reference', () => {
   assert.match(studio, /pendingRun\?\.imageAttached===true&&pendingRun\.imageAvailable!==true/);
   assert.match(studio, /Skärmbild sparad privat · kan användas vid återupptagning/);
