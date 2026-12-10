@@ -169,11 +169,12 @@ export function createChatLiveRunHost({ storage, runChat, setAlarm, waitUntil, n
     } catch {}
     if (pump?.epoch !== runEpoch) return;
     const stopped = pump.stopped;
+    const stopReason = pump.stopReason;
     pump = null;
     const record = await storage.get(LIVE_RUN_RECORD_KEY);
     if (!record || record.epoch !== runEpoch) return;
     if (stopped || terminal === 'done' || terminal === 'error') {
-      const status = stopped ? (pump?.stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
+      const status = stopped ? (stopReason === 'wall_clock_limit' ? 'timed_out' : 'stopped') : terminal === 'done' ? 'completed' : 'failed';
       finished = { status, at: now() };
       await storage.put(LIVE_RUN_RECORD_KEY, { ...record, status: finished.status, finishedAt: finished.at });
       await setAlarm(finished.at + rules.retainMs);
