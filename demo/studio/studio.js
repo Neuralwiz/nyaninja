@@ -1819,6 +1819,7 @@ let missionLibraryMissions=[];
 let missionLibraryLoading=false;
 let missionLibraryError=false;
 let gameLibraryLoading=false;
+let gameLibraryClearing=false;
 let gameLibraryItems=[];
 const GAME_VERDICT_LABEL={proven:"Bevisat",partial:"Delvis bevisat",unplayable:"Ospelbart",not_run:"Ej testat"};
 function gameCard(game,{compact=false}={}){
@@ -1844,7 +1845,7 @@ function gameCard(game,{compact=false}={}){
 function renderGameLibrary(){
  const list=$("#gameLibraryList");list.replaceChildren();
  if(!gameLibraryItems.length){
-  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga spel ännu. Varje spel NyaNinja bygger och testar sparas här automatiskt.";list.append(empty);return;
+  const empty=document.createElement("div");empty.className="mission-library-empty";empty.textContent="Inga spel ännu. Nästa bygge i ett projekt skapar dess aktuella spel.";list.append(empty);renderRecentGames();return;
  }
  for(const game of gameLibraryItems)list.append(gameCard(game));
  renderRecentGames();
@@ -1872,7 +1873,13 @@ async function loadGameLibrary(){
     return games.filter(game=>game.saved||!hasSaved).map(game=>({...game,projectId:item.id,projectTitle:item.title||"",current:item.id===projectId}));
    }catch(error){if(item.id===projectId)throw error;return [];}
   }));
-  gameLibraryItems=results.flat().sort((a,b)=>(b.savedAt||Date.parse(b.updatedAt||"")||0)-(a.savedAt||Date.parse(a.updatedAt||"")||0));
+  const currentByProject=new Map();
+  for(const game of results.flat()){
+   const previous=currentByProject.get(game.projectId);
+   const stamp=item=>item.savedAt||Date.parse(item.updatedAt||"")||0;
+   if(!previous||stamp(game)>stamp(previous))currentByProject.set(game.projectId,game);
+  }
+  gameLibraryItems=[...currentByProject.values()].sort((a,b)=>(b.savedAt||Date.parse(b.updatedAt||"")||0)-(a.savedAt||Date.parse(a.updatedAt||"")||0));
   $("#gameLibraryStatus").textContent=gameLibraryItems.length
    ?gameLibraryItems.length+" spel · "+projects.length+" projekt"
    :"Inga startbara spel ännu";
@@ -1882,6 +1889,37 @@ async function loadGameLibrary(){
   $("#gameLibraryList").replaceChildren();
   const note=document.createElement("div");note.className="mission-library-empty";note.textContent="Projektägarskapet kunde inte verifieras eller spelbiblioteket är tillfälligt otillgängligt.";$("#gameLibraryList").append(note);
  }finally{gameLibraryLoading=false;}
+}
+async function clearGameLibrary(){
+ if(gameLibraryClearing)return;
+ if($("#commandForm").classList.contains("busy")){toast("Vänta tills den aktiva körningen är klar innan du rensar.");return;}
+ const projects=knownProjects().map(item=>({id:item.id,key:projectKeyFor(item.id)}))
+  .filter(item=>item.key&&/^[a-f0-9]{64}$/.test(item.key));
+ if(projectId&&projectAccessKey&&!projects.some(item=>item.id===projectId))projects.push({id:projectId,key:projectAccessKey});
+ if(!projects.length){toast("Inga åtkomliga projekt att rensa.");return;}
+ if(!window.confirm("Rensa alla sparade spel i "+projects.length+" projekt? Projektfiler, chattar och projektminne bevaras. Spelkorten kan inte återställas."))return;
+ gameLibraryClearing=true;
+ const button=$("#gameLibraryClear");if(button){button.disabled=true;button.textContent="Rensar…";}
+ $("#gameLibraryStatus").textContent="Rensar spelbiblioteket…";
+ try{
+  await Promise.all(projects.map(async item=>{
+   const response=await fetch("/v1/projects/"+encodeURIComponent(item.id)+"/games",{
+    method:"DELETE",headers:{accept:"application/json","x-nyaninja-project-key":item.key},
+    credentials:"same-origin",cache:"no-store"
+   });
+   const payload=await response.json().catch(()=>({}));
+   if(!response.ok||payload?.ok!==true)throw new Error(payload?.error||"GAME_LIBRARY_CLEAR_FAILED");
+  }));
+  gameLibraryItems=[];renderGameLibrary();
+  $("#gameLibraryStatus").textContent="Spelbiblioteket är rensat. Nästa bygge lägger till spelet igen.";
+  toast("Spelbiblioteket är rensat");
+ }catch{
+  await loadGameLibrary();
+  $("#gameLibraryStatus").textContent="Alla projekt kunde inte rensas. Kontrollera listan och försök igen.";
+ }finally{
+  gameLibraryClearing=false;
+  if(button){button.disabled=false;button.textContent="Rensa alla spel";}
+ }
 }
 function setGameLibraryOpen(open){
  const panel=$("#gameLibrary"),toggle=$("#gameLibraryToggle");
@@ -2173,6 +2211,7 @@ $("#memoryForm").addEventListener("submit",async event=>{
  finally{save.disabled=false;}
 });
 $("#gameLibraryToggle").addEventListener("click",()=>setGameLibraryOpen($("#gameLibrary").hidden));
+$("#gameLibraryClear").addEventListener("click",clearGameLibrary);
 $("#recentGamesAll")?.addEventListener("click",()=>{setGameLibraryOpen(true);$("#gameLibraryClose").focus();});
 $("#gameLibraryClose").addEventListener("click",()=>{setGameLibraryOpen(false);$("#commandInput").focus();});
 $("#missionLibrarySearch").addEventListener("input",()=>renderMissionLibrary({force:true}));
