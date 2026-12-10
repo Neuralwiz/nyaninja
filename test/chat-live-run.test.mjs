@@ -334,6 +334,9 @@ test('an absolute wall-clock deadline stops a live run even when the owner is di
   const record = await storage.get(LIVE_RUN_RECORD_KEY);
   assert.equal(record.status, 'timed_out');
   assert.equal(record.finishedAt, clock);
+  const duplicate = await start(host);
+  assert.equal(duplicate.status, 409, 'an exact retry of an expired client message cannot start another paid run');
+  assert.equal((await duplicate.json()).error, 'LIVE_RUN_RESULT_NOT_REPLAYABLE');
   const replay = reader(await host.subscribe({ after: 0, epoch: 'epoch-1' }));
   await settle();
   assert.ok(replay.frames.some(frame => frame.event === 'limit' && frame.data.reason === 'MAX_WALL_CLOCK_EXCEEDED'));
