@@ -71,10 +71,19 @@ function validateToolchain(toolchain, selection) {
     fail('GODOT_TOOLCHAIN_PROFILE_INVALID');
   }
   const selected = selection?.selected;
+  const integrityEvidence = Array.isArray(selected?.verifiedEvidence)
+    ? selected.verifiedEvidence.find(item => item?.status !== 'conformance_failed' &&
+      SHA256.test(item?.evidenceSha256 ?? '') &&
+      item?.evidence?.version === toolchain.version &&
+      item?.evidence?.executable === toolchain.executable &&
+      item?.evidence?.binarySha256 === toolchain.binarySha256 &&
+      item?.evidence?.exportTemplateSha256 === toolchain.exportTemplateSha256)
+    : null;
   if (selection?.schema !== 'nyaninja/runtime-target-selection/v1' || selection.status !== 'selected' ||
       selected?.adapterId !== toolchain.adapterId ||
       selected?.conformanceReceiptSha256 !== toolchain.conformanceReceiptSha256 ||
-      typeof toolchain.adapterId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchain.adapterId)) {
+      typeof toolchain.adapterId !== 'string' || !/^[a-z][a-z0-9._/-]{1,119}$/.test(toolchain.adapterId) ||
+      !integrityEvidence) {
     fail('GODOT_TOOLCHAIN_SELECTION_MISMATCH');
   }
   return Object.freeze({
