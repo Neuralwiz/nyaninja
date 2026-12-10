@@ -331,3 +331,12 @@ function kitUsage(path) {
           contract: 'NyaKit.contract({ seed, canvas, worldToCanvas: (x,y)=>({x,y}), controls: { attack: "mouse"|"Space", interact: "KeyE", inventory: "KeyI", pause: "Escape", restart: "KeyR" }, snapshot: () => state, arrange: name => bool }) — see game production guidance for the state shape and arrange names.'
         };
 }
+
+
+/** Recognize explicit game playtest requests without treating generic app tests as gameplay. */
+export function isGamePlaytestRequest(text, { gameProjectInspected = false } = {}) {
+  const goal = typeof text === 'string' ? text : '';
+  const explicitGamePlaytest = /\b(?:testa\s+(?:spelet(?:\s+själv)?|själv\s+med\s+spelet)|speltest|spela\s+själv|spela\s+igenom|playtest|play\s+through|test\s+the\s+game)\b/i.test(goal);
+  const contextualSelfPlaytest = gameProjectInspected && /\btesta\s+själv\b/i.test(goal);
+  return explicitGamePlaytest || contextualSelfPlaytest;
+}
