@@ -189,7 +189,6 @@ function finishAssistantTurn(item, mission, finalText, sources, metadata = {}, s
     activeMission = null;
     liveReady = false;
     setComposerMode("idle");
-if (activeMissionId) restoreChatSession();
     setStatus(state === "done" ? "Redo" : state === "waiting" ? "Väntar på godkännande" :
       state === "error" ? "Fel" : "Avbruten",
       state === "done" ? "success" : state === "error" ? "error" : "warning");
@@ -451,3 +450,4 @@ window.NyaNinjaChat = {
 };
 
 setComposerMode("idle");
+if (activeMissionId) restoreChatSession();
