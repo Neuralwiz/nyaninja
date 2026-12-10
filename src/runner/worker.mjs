@@ -1,6 +1,11 @@
 import { handleRepairControlRequest, publicRepairControlEnvironment } from './worker-api.mjs';
+import { enforceRateLimit } from './request-rate-limit.mjs';
 import { serveAssetStudioStaticRequest } from './asset-studio-host.mjs';
 
+export { RepairCoordinator } from './repair-coordinator.mjs';
+export { NyaNinjaExecutionAgent } from './nyaninja-execution-agent.mjs';
+export { NyaNinjaRepairSandbox } from './repair-sandbox-agent.mjs';
+export { NyaNinjaChatRunHost } from './chat-run-host.mjs';
 // Browser Run reaches the agent's internal hostnames (http://preview.internal/ → its container's dev server) through this entrypoint.
 export { InternalHostRouter } from 'agents/browser';
 
