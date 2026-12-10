@@ -199,6 +199,7 @@ try {
 
   await page.locator("#expandProjectPreview").click();
   await page.waitForFunction(() => document.querySelector("#projectPreview").classList.contains("preview-expanded"));
+  await page.waitForFunction(() => getComputedStyle(document.querySelector("#studioHeader")).opacity === "0");
   const expanded = await page.evaluate(() => {
     const node = document.querySelector("#projectPreview");
     const box = node.getBoundingClientRect();
