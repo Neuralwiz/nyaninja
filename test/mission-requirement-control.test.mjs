@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
-import { readMissionRequirementControl } from '../src/core/mission-requirement-control.mjs';
+import { readMissionRequirementControl, evaluateMissionExecutionGate } from '../src/core/mission-requirement-control.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const intent = 'Build a web app with a searchable project list.';
@@ -210,4 +210,30 @@ test('does not tell the Operator to rerun a terminal Mission when only proof is 
   assert.equal(result.requirements[0].status, 'partial');
   assert.equal(result.recommendation, 'inspect_requirement_proof_gap');
   assert.equal(result.reason, 'MISSION_TERMINAL_WITH_UNVERIFIED_REQUIREMENTS');
+});
+
+
+test('execution gate allows only evaluated committed work or durable approval recovery', () => {
+  assert.deepEqual(evaluateMissionExecutionGate({
+    status: 'evaluated', recommendation: 'execute_committed_mission'
+  }), { allowed: true, approvalRecovery: false, reason: null });
+  assert.deepEqual(evaluateMissionExecutionGate({
+    status: 'waiting_for_approval', recommendation: 'await_owner_approval'
+  }), { allowed: true, approvalRecovery: true, reason: 'OWNER_APPROVAL_REQUIRED' });
+});
+
+test('execution gate fails closed for unregistered, missing-plan, blocked, reconciliation and completed work', () => {
+  for (const control of [
+    { status: 'not_registered', recommendation: 'register_requirements', reason: 'OWNER_REQUIREMENT_CONTRACT_NOT_REGISTERED' },
+    { status: 'plan_missing', recommendation: 'commit_requirement_mapped_plan', reason: 'MISSION_PLAN_NOT_COMMITTED' },
+    { status: 'evaluated', recommendation: 'inspect_blocked_tasks', reason: 'MISSION_TASK_BLOCKED' },
+    { status: 'evaluated', recommendation: 'reconcile_mission_before_execution', reason: 'MISSION_REQUIRES_RECONCILIATION' },
+    { status: 'evaluated', recommendation: 'no_requirement_work_remaining', reason: 'ALL_REQUIREMENTS_VERIFIED' },
+    null
+  ]) {
+    assert.equal(evaluateMissionExecutionGate(control).allowed, false);
+  }
+  assert.equal(evaluateMissionExecutionGate({
+    status: 'evaluated', recommendation: 'no_requirement_work_remaining', reason: 'ALL_REQUIREMENTS_VERIFIED'
+  }).reason, 'ALL_REQUIREMENTS_VERIFIED');
 });
