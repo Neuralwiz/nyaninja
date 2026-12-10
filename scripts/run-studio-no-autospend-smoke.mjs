@@ -169,6 +169,10 @@ async function open(scenario, { viewport = { width: 1280, height: 860 }, seed = 
 // 3. A preview runtime error is offered for inspection and starts nothing until clicked.
 {
   const { page, context, errors } = await open('idle', { autoplay: true });
+  await page.waitForTimeout(1200);
+  const previewDebug = await page.evaluate(() => ({ state: document.querySelector('#previewState')?.textContent, src: document.querySelector('#projectPreviewFrame')?.src, active: document.querySelector('#projectPreview')?.classList.contains('active'), button: document.querySelector('#previewInspect')?.outerHTML, chat: [...document.querySelectorAll('.chat-message')].map(node => ({ className: node.className, text: node.textContent.slice(0, 100) })) }));
+  console.log('PREVIEW_DEBUG ' + JSON.stringify({ ...previewDebug, errors }));
+  await page.screenshot({ path: resolve(OUTPUT, 'preview-error-debug.png') });
   await page.waitForSelector('#previewInspect:not([hidden])', { timeout: 10000 });
   await page.waitForTimeout(2500);
   check('a preview error starts no chat request by itself', state.chatPosts.length === 0, String(state.chatPosts.length));
