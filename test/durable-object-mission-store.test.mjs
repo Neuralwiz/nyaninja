@@ -324,7 +324,7 @@ test('durable Mission commits exact worker profile assignments and profile confi
   assert.deepEqual(committed.mission.compiledPlan.tasks[0].worker, { id: 'researcher', version: '1.0.0' });
   assert.match(committed.mission.botProfileDigest, /^[a-f0-9]{64}$/);
   assert.equal(committed.event.payload.botProfileDigest, committed.mission.botProfileDigest);
-  const currentDigests = store.getCurrentProfileDigests({ workerAssignments: committed.mission.compiledPlan.tasks.filter(task => task.worker).map(task => task.worker) });
+  const currentDigests = store.getCurrentProfileDigests({ workerAssignments: committed.mission.compiledPlan.tasks.filter(task => task.worker).map(task => task.worker), compiledPlan: committed.mission.compiledPlan });
   assert.equal(currentDigests.botProfileDigest, committed.mission.botProfileDigest);
   assert.equal(currentDigests.capabilityProfileDigest, committed.mission.capabilityProfileDigest);
   assert.equal(currentDigests.missionExecutionBindingDigest, committed.mission.missionExecutionBindingDigest);
