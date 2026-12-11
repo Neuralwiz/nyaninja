@@ -875,7 +875,7 @@ function renderWorkspaceReviewCapsule(assistant, payload) {
    panel.append(label,pre);columns.append(panel);
   }
   details.append(summary,columns);item.append(details);
-  const copy= document.createElement("button");copy.type="button";copy.className="workspace-review-copy";copy.textContent="Kopiera filförslag";
+  const copy= document.createElement("button");copy.type="button";copy.className="workspace-review-copy";copy.textContent="Kopiera utdrag";
   copy.addEventListener("click",()=>copyText("# "+file.path+"\nFöre SHA-256: "+(file.old_sha256||"—")+"\nEfter SHA-256: "+(file.new_sha256||"—")+"\n\n--- FÖRE ---\n"+file.preview.before+"\n\n--- EFTER ---\n"+file.preview.after,copy));
   item.append(copy);list.append(item);
  }
@@ -892,7 +892,8 @@ function renderWorkspaceReviewCapsule(assistant, payload) {
  apply.addEventListener("click",()=>{
   const selected=selectedPaths();
   if(!selected.length){toast("Markera minst en fil först.");return;}
-  const prompt="Jag godkänner att du applicerar ENDAST dessa markerade filer från den föregående granskningen. Review capsule digest: "+capsule.digest+". Basrevision: "+capsule.base_revision+". Markerade sökvägar: "+selected.join(", ")+". Återskapa inte förslaget och inkludera inga andra filer. Kontrollera först att arbetsytan fortfarande är på revision "+capsule.base_revision+" och att varje markerad fils gamla SHA-256 fortfarande stämmer. Om något har ändrats: skriv ingenting och skapa en ny granskning. Om allt stämmer: använd workspace_apply_edits med endast markerade filer och deras exakta förhandsgranskade hashvärden. Kör därefter relevanta tester och redovisa verifieringen separat.";
+  const selectedFiles=capsule.files.filter(file=>selected.includes(file.path)).map(file=>({path:file.path,old_sha256:file.old_sha256,new_sha256:file.new_sha256,operation:file.operation}));
+  const prompt="Jag godkänner att du applicerar ENDAST dessa markerade filer från den föregående granskningen. Review capsule digest: "+capsule.digest+". Basrevision: "+capsule.base_revision+". Markerade filers hashkontrakt: "+JSON.stringify(selectedFiles)+". Läs om de markerade filerna och återskapa endast ändringarna som motsvarar de angivna nya SHA-256-värdena. Kör först dry_run och jämför varje nytt filhashvärde exakt med det granskade värdet. Om någon hash inte matchar, om arbetsytans revision har ändrats eller om förslaget inte kan återskapas exakt: skriv ingenting och skapa en ny granskning. Om allt stämmer: använd workspace_apply_edits med endast markerade filer och deras exakta gamla hashvärden. Inkludera aldrig avmarkerade filer. Kör därefter relevanta tester och redovisa verifieringen separat.";
   sendChatMessage(prompt);
  });
  actions.append(copyAll,apply);card.append(actions);
