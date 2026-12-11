@@ -220,6 +220,9 @@ export function createGitHubRepositorySnapshotStore({ storage, now = () => Date.
       if (!['materialized', 'materialized_with_protected_exclusions'].includes(record.materialization?.status)) {
         throw new Error('GITHUB_SNAPSHOT_NOT_MATERIALIZED');
       }
+      if (createHash('sha256').update(canonicalJson(record.manifest)).digest('hex') !== record.manifestSha256) {
+        throw new Error('GITHUB_SNAPSHOT_MANIFEST_CORRUPT');
+      }
       const encoder = new TextEncoder();
       const files = record.manifest.files.map(source => {
         const blob = storage.kv.get(blobKey(projectId, snapshotId, source.sha));
