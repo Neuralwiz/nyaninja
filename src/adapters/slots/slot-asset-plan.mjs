@@ -25,7 +25,7 @@ export const SLOT_ASSET_PLAN_INPUT_SCHEMA = Object.freeze({
     artDirection: { type: 'string', minLength: 12, maxLength: 1000 },
     styleBible: STYLE_BIBLE_SCHEMA,
     offset: { type: 'integer', minimum: 0, maximum: 160 },
-    batchSize: { type: 'integer', minimum: 2, maximum: 6 }
+    batchSize: { type: 'integer', minimum: 2, maximum: 3 }
   },
   required: ['artDirection', 'styleBible'],
   additionalProperties: false
@@ -90,13 +90,13 @@ function requiredAssets(spec) {
  * Compile the validated NyaSlot spec into a batch accepted by game_asset_generate_set.
  * This only plans; generation, immutable storage and runtime integration remain separate steps.
  */
-export function buildSlotAssetBatch({ spec, existingAssets = [], artDirection, styleBible, offset = 0, batchSize = 6 } = {}) {
+export function buildSlotAssetBatch({ spec, existingAssets = [], artDirection, styleBible, offset = 0, batchSize = 3 } = {}) {
   let normalized;
   try { normalized = nyaSlot().validate(spec); }
   catch (error) { throw new Error(error.code || 'SLOT_ASSET_SPEC_INVALID'); }
   if (!SAFE_SLOT_ID.test(normalized.id) || typeof artDirection !== 'string' || artDirection.trim().length < 12 ||
       artDirection.length > 1000 || !Number.isSafeInteger(offset) || offset < 0 ||
-      !Number.isSafeInteger(batchSize) || batchSize < 2 || batchSize > 6) {
+      !Number.isSafeInteger(batchSize) || batchSize < 2 || batchSize > 3) {
     throw new Error('SLOT_ASSET_PLAN_INPUT_INVALID');
   }
   const style = validateStyleBible(styleBible);
