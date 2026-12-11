@@ -54,12 +54,13 @@ test("CI gate fails closed when the check is cancelled or fails", async () => {
 });
 
 test("CI gate ignores similarly named checks from other apps", async () => {
+  let time = 1;
   await assert.rejects(
     waitForGitHubCheck({
       sha: "c".repeat(40),
       fetcher: async () => response({ check_runs: [{ ...check("completed", "success"), app: { slug: "other-app" } }] }),
-      sleep: async () => {},
-      now: () => 1,
+      sleep: async ms => { time += ms; },
+      now: () => time,
       maxWaitMs: 2,
       pollMs: 1,
       log: () => {}
