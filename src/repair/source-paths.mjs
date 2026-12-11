@@ -3,7 +3,7 @@ import { isSensitiveProjectPath, normalizeProjectPath } from '../policy/write-sc
 const GENERATED_PATH = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(\/|$)/i;
 const TEST_DIRECTORY = /^(?:test|tests|__tests__|e2e|playwright)(?:\/|$)/i;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
-const PROTECTED_CONFIG = /(?:^|\\/)(?:package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.yaml|yarn\\.lock|bun\\.lockb?|\\.npmrc|wrangler\\.(?:toml|jsonc?))$/i;
+const PROTECTED_CONFIG = new Set(['package.json', 'package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', '.npmrc', 'wrangler.toml', 'wrangler.json', 'wrangler.jsonc']);
 const REPAIRABLE_SOURCE = /\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx|html|css|scss|sass|less|vue|svelte|astro|json|svg)$/i;
 
 /** True only for bounded, ordinary project source/assets that the repair model may inspect and propose edits for. */
@@ -15,7 +15,7 @@ export function isRepairModelSourcePath(value) {
   if (path !== value || path.split('/').some(part => part.startsWith('.')) ||
       isSensitiveProjectPath(path) || GENERATED_PATH.test(path) ||
       TEST_DIRECTORY.test(path) || TEST_FILE.test(path) ||
-      PROTECTED_CONFIG.test(path)) return false;
+      PROTECTED_CONFIG.has(path.slice(path.lastIndexOf('/') + 1).toLowerCase())) return false;
   return REPAIRABLE_SOURCE.test(path);
 }
 
