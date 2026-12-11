@@ -235,7 +235,8 @@ const done = await page.evaluate(() => {
   return { summaries: groups.map(group => group.querySelector('.turn-label').textContent), meta: groups.at(-1).querySelector('.turn-meta').textContent, steps: item.querySelectorAll('.turn-step').length,
     open: item.querySelectorAll('.turn-step[data-state="working"]').length, closed: groups.every(group => !group.open),
     order: [...item.children].map(node => node.classList.contains('turn-work') ? 'steps' : node.classList.contains('turn-narration') ? 'text:' + node.textContent : node.classList.contains('message-body') ? 'answer' : '').filter(Boolean).join(' > '),
-    progress: { visible: !document.querySelector('#progressPanel').hidden, plan: [...document.querySelectorAll('#progressSteps li')].map(li => li.dataset.status).join(','), used: [...document.querySelectorAll('#progressUsed li')].map(li => li.textContent).join(',') }, footer: item.querySelector('.turn-footer')?.innerText || '',
+    progress: { visible: !document.querySelector('#progressPanel').hidden, plan: [...document.querySelectorAll('#progressSteps li')].map(li => li.dataset.status).join(','), used: [...document.querySelectorAll('#progressUsed li')].map(li => li.textContent).join(',') },
+    planProgress: { max: item.querySelector('.mission-plan-track')?.getAttribute('aria-valuemax'), now: item.querySelector('.mission-plan-track')?.getAttribute('aria-valuenow'), text: item.querySelector('.mission-plan-track')?.getAttribute('aria-valuetext') }, footer: item.querySelector('.turn-footer')?.innerText || '',
     receipts: [...item.querySelectorAll('.chat-receipt')].map(chip => chip.textContent), header: document.querySelector('#headerOperatorState').textContent,
     draft: item.querySelector('.message-body').classList.contains('is-draft'), strong: item.querySelector('.message-body strong')?.textContent,
     suggestions: [...item.querySelectorAll('.suggestion')].map(button => button.textContent), actions: [...item.querySelectorAll('.turn-action')].map(button => button.getAttribute('aria-label')),
@@ -246,6 +247,7 @@ check('finished groups fold into plain summaries', done.summaries.join(' | ') ==
 check('…with the time it took', /^\d+ s$/.test(done.meta), done.meta);
 check('three real steps, nothing else', done.steps === 3, String(done.steps));
 check('Förlopp on the stage shows the finished plan and what was used', done.progress.visible && done.progress.plan === 'done,done,done' && done.progress.used === 'Webbsökning,Webbsidor', JSON.stringify(done.progress));
+check('Mission plan progress bar exposes the real completion state', done.planProgress.max === '3' && done.planProgress.now === '3' && /3 av 3 klara/.test(done.planProgress.text), JSON.stringify(done.planProgress));
 check('footer shows sources and the source check only', /2 lästa källor/.test(done.footer) && done.receipts.length === 1 && /Källgranskat · 1 av 1 uppgifter styrkta/.test(done.receipts[0]), done.footer.replace(/\n/g, ' / '));
 check('answer rendered, not a draft', !done.draft && done.strong === '8 849 meter');
 check('header returns to a single word', done.header.trim() === 'Klart', done.header);
