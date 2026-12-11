@@ -29,3 +29,16 @@ Specialist findings are advisory. They cannot select tools, grant permissions, c
 The existing Mission Task Graph remains the one scheduler. It compiles the plan against operator-owned capability profiles, dispatches tasks according to dependencies and max parallelism, binds dependency outputs by digest, and advances a dependency only after independent verification. Tool bindings and verifier bindings remain explicit configuration; the model cannot create them.
 
 A terminal batch is suitable for parallel inspection inside one Mission task. A write task still uses the serialized persistent terminal or a background job. Do not claim that multiple terminal writes are isolated or conflict-free until separate writable snapshots and a verified merge path exist.
+
+
+## Live computer + WebAgent acceptance
+
+The on-demand `live-e2e.yml` workflow exercises the deployed project-scoped computer, not a mocked shell:
+
+1. Chat creates a temporary web project through `terminal_exec`; source changes must synchronize back to the durable project workspace.
+2. `project_build` performs dependency preparation, build and test, captures the exact compiled artifact and inspects it in Browser Run.
+3. The same mission starts a detached Python preview server with `terminal_job`, checks that `preview.internal` is reachable, navigates the persistent Browser Run to it, and uses a fresh snapshot ref to click a real UI control.
+4. The click must be independently observed through the browser action's `expect.textIncludes` assertion and a subsequent snapshot. The test then stops the process and confirms workspace cleanup.
+5. The script separately probes the repair sandbox boundary and candidate execution. Build, browser interaction and sandbox evidence remain distinct; no single successful step implies the others passed.
+
+This workflow is manual because it makes paid model calls against production. A green local unit suite does not substitute for this live proof, and a pending or failed live run must remain visible as such.

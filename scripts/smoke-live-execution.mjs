@@ -130,18 +130,28 @@ async function runChat(message, turnId) {
 
 const firstMessage = [
   "This is an authorized one-time production integration test. You MUST use the real tools, not simulate them.",
-  "Use terminal_exec exactly once to create a tiny static Canvas project with the command below. It must create package.json with packageManager npm@11.6.2, scripts.build = node scripts/build.mjs and scripts.test = node scripts/test.mjs; create src/index.html with title NyaNinja Artifact E2E, heading Artifact Browser Run OK, a 320x180 canvas with id arena and script src=/app.js; create src/app.js that draws a dark background and one orange square on that canvas; create scripts/build.mjs that copies src/index.html and src/app.js into dist/; create scripts/test.mjs that asserts dist/index.html and dist/app.js exist and contain the expected heading/canvas/draw code.",
+  "Use terminal_exec exactly once to create a tiny static Canvas project with the command below. It must create package.json with packageManager npm@11.6.2, scripts.build = node scripts/build.mjs and scripts.test = node scripts/test.mjs; create src/index.html with title NyaNinja Artifact E2E, heading Artifact Browser Run OK, an Increment button, a visible Clicks: 0 output, a 320x180 canvas with id arena and script src=/app.js; create src/app.js that increments the output when the button is clicked and draws a dark background with one orange square on the canvas; create scripts/build.mjs that copies src/index.html and src/app.js into dist/; create scripts/test.mjs that asserts dist/index.html and dist/app.js exist and contain the expected heading/canvas/draw code.",
   "Exact shell command:",
-  "mkdir -p src scripts && cat > package.json <<'NYA_PACKAGE'\n{\"name\":\"nyaninja-live-artifact-e2e\",\"version\":\"1.0.0\",\"private\":true,\"packageManager\":\"npm@11.6.2\",\"dependencies\":{\"kleur\":\"4.1.5\"},\"scripts\":{\"build\":\"node scripts/build.mjs\",\"test\":\"node scripts/test.mjs\"}}\nNYA_PACKAGE\ncat > src/index.html <<'NYA_HTML'\n<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>NyaNinja Artifact E2E</title></head><body style=\"margin:0;background:#111827;color:#fff;font:16px sans-serif\"><main style=\"padding:24px\"><h1>Artifact Browser Run OK</h1><canvas id=\"arena\" width=\"320\" height=\"180\"></canvas><script src=\"/app.js\"></script></main></body></html>\nNYA_HTML\ncat > src/app.js <<'NYA_APP'\nconst canvas = document.getElementById('arena');\nconst context = canvas.getContext('2d');\ncontext.fillStyle = '#111827'; context.fillRect(0, 0, canvas.width, canvas.height);\ncontext.fillStyle = '#f97316'; context.fillRect(132, 62, 56, 56);\nNYA_APP\ncat > scripts/build.mjs <<'NYA_BUILD'\nimport { mkdirSync, copyFileSync } from 'node:fs';\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nrequire.resolve('kleur');\nconsole.log('NYANINJA_DEPENDENCY_INSTALL_OK');\nmkdirSync('dist', { recursive: true });\ncopyFileSync('src/index.html', 'dist/index.html');\ncopyFileSync('src/app.js', 'dist/app.js');\nNYA_BUILD\ncat > scripts/test.mjs <<'NYA_TEST'\nimport assert from 'node:assert/strict';\nimport { readFileSync, existsSync } from 'node:fs';\nassert.ok(existsSync('dist/index.html'));\nassert.ok(existsSync('dist/app.js'));\nassert.match(readFileSync('dist/index.html', 'utf8'), /Artifact Browser Run OK/);\nassert.match(readFileSync('dist/index.html', 'utf8'), /canvas id=\"arena\"/);\nassert.match(readFileSync('dist/app.js', 'utf8'), /fillRect/);\nconsole.log('NYANINJA_LIVE_ARTIFACT_BUILD_OK');\nNYA_TEST\nprintf 'NYANINJA_LIVE_ARTIFACT_SOURCE_READY\\n' && pwd && node --version && npm --version",
+  "mkdir -p src scripts && cat > package.json <<'NYA_PACKAGE'\n{\"name\":\"nyaninja-live-artifact-e2e\",\"version\":\"1.0.0\",\"private\":true,\"packageManager\":\"npm@11.6.2\",\"dependencies\":{\"kleur\":\"4.1.5\"},\"scripts\":{\"build\":\"node scripts/build.mjs\",\"test\":\"node scripts/test.mjs\"}}\nNYA_PACKAGE\ncat > src/index.html <<'NYA_HTML'\n<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>NyaNinja Artifact E2E</title></head><body style=\"margin:0;background:#111827;color:#fff;font:16px sans-serif\"><main style=\"padding:24px\"><h1>Artifact Browser Run OK</h1><button id=\"increment\" type=\"button\">Increment</button><output id=\"count\" aria-live=\"polite\">Clicks: 0</output><canvas id=\"arena\" width=\"320\" height=\"180\"></canvas><script src=\"/app.js\"></script></main></body></html>\nNYA_HTML\ncat > src/app.js <<'NYA_APP'\nconst button = document.getElementById('increment');\nconst count = document.getElementById('count');\nlet clicks = 0;\nbutton.addEventListener('click', () => { clicks += 1; count.textContent = 'Clicks: ' + clicks; });\nconst canvas = document.getElementById('arena');\nconst context = canvas.getContext('2d');\ncontext.fillStyle = '#111827'; context.fillRect(0, 0, canvas.width, canvas.height);\ncontext.fillStyle = '#f97316'; context.fillRect(132, 62, 56, 56);\nNYA_APP\ncat > scripts/build.mjs <<'NYA_BUILD'\nimport { mkdirSync, copyFileSync } from 'node:fs';\nimport { createRequire } from 'node:module';\nconst require = createRequire(import.meta.url);\nrequire.resolve('kleur');\nconsole.log('NYANINJA_DEPENDENCY_INSTALL_OK');\nmkdirSync('dist', { recursive: true });\ncopyFileSync('src/index.html', 'dist/index.html');\ncopyFileSync('src/app.js', 'dist/app.js');\nNYA_BUILD\ncat > scripts/test.mjs <<'NYA_TEST'\nimport assert from 'node:assert/strict';\nimport { readFileSync, existsSync } from 'node:fs';\nassert.ok(existsSync('dist/index.html'));\nassert.ok(existsSync('dist/app.js'));\nassert.match(readFileSync('dist/index.html', 'utf8'), /Artifact Browser Run OK/);\nassert.match(readFileSync('dist/index.html', 'utf8'), /button id=\"increment\"/);\nassert.match(readFileSync('dist/app.js', 'utf8'), /addEventListener\\('click'/);\nassert.match(readFileSync('dist/app.js', 'utf8'), /fillRect/);\nconsole.log('NYANINJA_LIVE_ARTIFACT_BUILD_OK');\nNYA_TEST\nprintf 'NYANINJA_LIVE_ARTIFACT_SOURCE_READY\\n' && pwd && node --version && npm --version",
   "Wait for terminal_exec to finish and confirm the source files synchronized into the durable project workspace.",
   "Then call project_build with includeTests=true. Wait for its result. It must run build and test, capture the dist/ files into the content-addressed artifact store, open the exact signed dist/index.html in Browser Run automatically, and return browserEvidence plus a screenshot. Do not call browser_snapshot or browser_act; project_build already performs that Browser Run.",
   "Inspect the returned screenshot and DOM/runtime diagnostics. Confirm the title, heading and canvas are visible. Do not claim gameplay is verified; this test proves only build, artifact capture and rendered browser inspection.",
   "Keep the final answer short and report the exact artifact digest and Browser Run status."
 ].join("\n");
 
+const webAgentMessage = [
+  "Continue the same authorized live E2E mission. This turn tests the real terminal_job → preview.internal → Browser Run interaction loop.",
+  "1. Call terminal_job action=start with name=live-e2e-preview, command=python3 -m http.server 8765 --bind 0.0.0.0 --directory dist, port=8765, waitSeconds=10. Confirm job.state=running and preview.reachable=true.",
+  "2. Call browser_act with action navigate to http://preview.internal/. Then call browser_snapshot and inspect the actual page. It must show the title NyaNinja Artifact E2E, the button Increment and output Clicks: 0.",
+  "3. Use the exact ref for the Increment button from that latest browser_snapshot and call browser_act click. Then take another browser_snapshot. It must visibly show Clicks: 1. Do not infer this from source code.",
+  "4. Call terminal_job action=stop with the exact jobId returned in step 1. Confirm the job is stopped.",
+  "Do not use project_build in this turn. Do not claim success if any tool output is failed, no_effect, unreachable or missing. Finish only after the server is stopped."
+].join("\n");
+
 const cleanupMessage = [
   "This is cleanup for the authorized one-time production integration test.",
-  "Use terminal_exec with exactly: rm -rf src scripts dist node_modules package.json package-lock.json",
+  "First call terminal_job action=list. If a job named live-e2e-preview is still running, call terminal_job action=stop with its exact jobId.",
+  "Then use terminal_exec with exactly: rm -rf src scripts dist node_modules package.json package-lock.json",
   "Wait for the result and confirm the durable workspace reports the temporary files as deleted. Do not perform any other action."
 ].join("\n");
 
@@ -165,6 +175,7 @@ function describeChat(summary) {
 
 let primary = null;
 let cleanup = null;
+let webAgent = null;
 let sandboxProbe = null;
 let candidateSandboxProbe = null;
 try {
@@ -248,6 +259,30 @@ try {
     console.error('LIVE_E2E_BROWSER_DIAGNOSTIC ' + JSON.stringify(diagnostic));
     throw new Error("LIVE_E2E_COMPILED_ARTIFACT_BROWSER_RUN_NOT_CONFIRMED:" + JSON.stringify(diagnostic));
   }
+  webAgent = await runChat(webAgentMessage, missionId);
+  const webAgentReceipts = Array.isArray(webAgent.donePayload?.receipts) ? webAgent.donePayload.receipts : [];
+  const terminalJobReceipts = webAgentReceipts.filter(item => item?.name === "terminal_job");
+  const browserActReceipts = webAgentReceipts.filter(item => item?.name === "browser_act");
+  const browserSnapshotReceipts = webAgentReceipts.filter(item => item?.name === "browser_snapshot");
+  const previewStarted = terminalJobReceipts.some(item => item?.output?.status === "ok" &&
+    item.output.job?.state === "running" && item.output.preview?.reachable === true);
+  const previewStopped = terminalJobReceipts.some(item => item?.output?.status === "ok" &&
+    item.output.job?.state === "stopped");
+  const navigated = browserActReceipts.some(item => item?.output?.status === "ok" &&
+    String(item.output.url ?? "").includes("preview.internal"));
+  const clicked = browserActReceipts.some(item => item?.output?.status === "ok" &&
+    item.output.action?.type === "click");
+  const observedClick = browserSnapshotReceipts.length >= 2 &&
+    browserActReceipts.some(item => item?.output?.status === "ok" &&
+      item.output.action?.type === "click" &&
+      item.output.action?.expect?.textIncludes === "Clicks: 1");
+  if (!previewStarted || !navigated || !clicked || !observedClick || !previewStopped) {
+    throw new Error("LIVE_E2E_WEbAGENT_INTERACTION_LOOP_NOT_CONFIRMED:" + JSON.stringify({
+      previewStarted, navigated, clicked, observedClick, previewStopped,
+      receipts: webAgentReceipts.filter(item => ["terminal_job","browser_act","browser_snapshot"].includes(item?.name))
+        .map(item => ({ name:item.name,status:item.status,output:item.output }))
+    }).slice(0, 4000));
+  }
   cleanup = await runChat(cleanupMessage, "live-e2e-cleanup-" + projectId.slice(0, 12));
   if (cleanup.terminalCompleted < 1 ||
       !cleanup.workspaceSynced.some(item => /[1-9][0-9]* borttagna/.test(item.label ?? ""))) {
@@ -268,6 +303,10 @@ console.log(JSON.stringify({
   service: "nyaninja-repair-control",
   projectScopedExecution: true,
   terminalCalls: primary.terminalCompleted,
+  webAgentTerminalJobs: Array.isArray(webAgent?.donePayload?.receipts) ? webAgent.donePayload.receipts.filter(item => item?.name === "terminal_job").length : 0,
+  webAgentBrowserActions: Array.isArray(webAgent?.donePayload?.receipts) ? webAgent.donePayload.receipts.filter(item => item?.name === "browser_act").length : 0,
+  webAgentSnapshots: Array.isArray(webAgent?.donePayload?.receipts) ? webAgent.donePayload.receipts.filter(item => item?.name === "browser_snapshot").length : 0,
+  previewServerStartedAndStopped: Boolean(webAgent),
   workspaceSyncs: primary.workspaceSynced.length,
   buildStarted: primary.buildStarted,
   dependencyInstallMode: primary.dependencyInstallMode,
