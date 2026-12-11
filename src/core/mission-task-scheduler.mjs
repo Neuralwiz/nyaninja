@@ -636,6 +636,8 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         } else {
           storage.kv.put(key, { ...current, state: { ...base, status: 'unknown', reason: 'RECONCILIATION_INCONCLUSIVE' } });
         }
+        const workerKey = workerClaimKeyForRow(current);
+        if (workerKey) storage.kv.delete(workerKey);
         outcome = { reconciled: true, status: proof.outcome === 'not_executed'
           ? ((current.state.recoveryAttempt ?? 0) >= MAX_RECONCILED_RETRIES ? 'failed' : 'pending')
           : proof.outcome };
