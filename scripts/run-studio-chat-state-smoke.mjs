@@ -54,7 +54,11 @@ async function researchRun(res) {
   write('status', { phase: 'tool', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Läser en webbsida' });
   write('delta', { text: 'Jag läser **Wikipedia** först.' });
   write('delta', { text: '\n\n[[förslag: Läck inte' });
+  // Match the production live-run host: a quiet but healthy run keeps its SSE connection alive.
+  // Without heartbeats this deliberately paused fixture trips the client's dead-stream watchdog.
+  const heartbeat = setInterval(() => write('heartbeat', { at: new Date().toISOString() }), 1000);
   await new Promise(resolveRelease => { releaseResearch = resolveRelease; });
+  clearInterval(heartbeat);
   write('status', { phase: 'tool_complete', tone: 'success', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Verktyget klart' });
   write('status', { phase: 'tool', toolName: 'web_read', subject: 'britannica.com/place/Mount-Everest', label: 'Läser en webbsida' });
   write('status', { phase: 'tool_complete', tone: 'success', toolName: 'web_read', subject: 'britannica.com/place/Mount-Everest', label: 'Verktyget klart' });
