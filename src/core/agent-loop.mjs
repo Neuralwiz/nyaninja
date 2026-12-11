@@ -259,6 +259,7 @@ export async function runAgent({
    availableToolCount:systemSelfModel.tools.available.length,
    unavailableToolCount:systemSelfModel.tools.unavailable.length,
    specialistCount:systemSelfModel.specialists.count,
+   botProfileCount:systemSelfModel.bots.configuredCount,
    missionExecutionEnabled:systemSelfModel.missionExecution.enabled,
    observedReceiptCount:systemSelfModel.journal.receiptCount
   }
