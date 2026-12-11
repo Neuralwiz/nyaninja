@@ -95,6 +95,29 @@ The trusted Bot Profile contract is implemented in `src/core/bot-profiles.mjs` a
 - The runtime-derived self-model now reports each Bot Profile as `ready` or `blocked`, lists its exact executor/verifier bindings and versions, and explains missing bindings or disabled Mission execution. It distinguishes configured profiles from executable ones and from read-only SubNinja challenge specialists.
 - The Durable Object stores a digest of only the exact bot-profile versions assigned to that Mission. Unassigned profile edits do not invalidate unrelated missions; changing an assigned profile without a version bump blocks dispatch.
 
+Operator profile configuration is currently supplied as a trusted Worker setting, not created through a durable Bot Studio CRUD API. The profile shape is:
+
+```json
+[
+  {
+    "id": "researcher",
+    "version": "1.0.0",
+    "role": "Research specialist",
+    "description": "Collects source-bound facts for the Operator.",
+    "mode": "mission_worker",
+    "maxRisk": "read",
+    "capabilities": [
+      { "id": "research", "version": "1.0.0" }
+    ],
+    "permissions": ["web.read"],
+    "workspaceScope": "none",
+    "independentReviewRequired": true
+  }
+]
+```
+
+A Mission task opts into that exact profile with `worker: { "id": "researcher", "version": "1.0.0" }`. The capability must also exist at that exact version in `MISSION_CAPABILITY_PROFILES_JSON`, and the matching executor/verifier must exist in `MISSION_TOOL_BINDINGS_JSON` and `MISSION_TASK_VERIFIER_BINDINGS_JSON`. Write-risk profiles must use `workspaceScope: "task_snapshot"`.
+
 This is an executable, code-level Bot Profile → Mission Task → Operator dispatch path. It does not by itself prove that production has `MISSION_BOT_PROFILES_JSON`, tool bindings and verifier bindings configured, or that a live task has completed and passed verification. The current profile source is trusted Worker configuration; a durable owner-facing Bot Profile CRUD/version lifecycle, per-bot cost/token budgets and richer handoff/activity UX remain follow-up work. UI status must therefore distinguish configured, assigned, running, verified, blocked and unknown.
 
 ## Current implementation boundary
