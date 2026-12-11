@@ -10,7 +10,13 @@ const EVENT_LABELS = {
   asset_item_failed: "Asset misslyckades", web_search: "Webbsökning",
   thinking: "Resonemang", stall_detected: "Framsteg stannade", stall_stop: "Stopp",
   handoff_waiting: "Väntar på ditt godkännande", run_budget_exhausted: "Körtid tog slut",
-  model_failed: "Modellfel", tool_blocked: "Verktyg blockerat"
+  model_failed: "Modellfel", tool_blocked: "Verktyg blockerat",
+  "mission.task_workspace_created": "Isolerad arbetsyta skapad",
+  "mission.task_workspace_integration": "Ändringar integrerade",
+  "mission.twin_evaluated": "Mission Twin jämförelse",
+  "cognition.attention_evaluated": "Fokus omprioriterat",
+  "mission.task_started": "Uppgift startad",
+  "mission.task_completed": "Uppgift avslutad"
 };
 
 export function normalizeReplayEvent(detail = {}, fallbackIndex = 0) {
