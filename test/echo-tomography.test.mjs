@@ -49,10 +49,11 @@ test('Echo tomography rejects unverified/tampered DNA, mismatched anchors and we
     await makeRun(13, false, false), await makeRun(14, false, false)
   ];
   const context = { runtimeFamily: 'browser' };
-  const tampered = structuredClone(runs);
+  const evidenceRuns = runs.map(({ snapshot, anchorReceiptHash, cohort }) => ({ snapshot, anchorReceiptHash, cohort }));
+  const tampered = structuredClone(evidenceRuns);
   tampered[0].snapshot.events[0].status = 'failed';
   assert.throws(() => analyzeEchoTomography({ runs: tampered, context }), /ECHO_TOMOGRAPHY_DNA_DIGEST_MISMATCH/);
-  const mismatch = structuredClone(runs);
+  const mismatch = structuredClone(evidenceRuns);
   mismatch[0].anchorReceiptHash = mismatch[0].snapshot.events[0].receiptHash;
   assert.throws(() => analyzeEchoTomography({ runs: mismatch, context }), /ECHO_TOMOGRAPHY_ANCHOR_CONTEXT_MISMATCH/);
   assert.throws(() => analyzeEchoTomography({ runs: runs.slice(0, 3), context }), /ECHO_TOMOGRAPHY_RUN_COUNT_INVALID/);
