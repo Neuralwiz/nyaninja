@@ -293,3 +293,47 @@ test('Mission write tools fail closed instead of mutating the shared workspace w
   assert.equal(result.taskStates['change-file'].reason, 'MISSION_TASK_WORKSPACE_STORE_REQUIRED');
   assert.equal(writes, 0);
 });
+
+
+test('Operator dispatches a task through its exact configured bot profile and exposes the bounded worker identity', async () => {
+  const botProfiles = [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }];
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-1', projectId: 'project-1', maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Inspect the current state',
+        capability: { id: 'research', version: '1' }, risk: 'read',
+        permissions: ['web.read'], dependsOn: [],
+        worker: { id: 'researcher', version: '1.0.0' },
+        context: { toolArguments: { query: 'status' } },
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: profile,
+    botProfiles
+  });
+  const calls = [];
+  const app = runtime({ botProfiles });
+  const result = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: registry({ execute: async (args, context) => {
+      calls.push({ args, context });
+      return { answer: args.query };
+    } }), missionToolBindings: bindings
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(calls[0].context.workerProfile.id, 'researcher');
+  assert.equal(calls[0].context.workerProfile.version, '1.0.0');
+  assert.equal(calls[0].context.workerProfile.role, 'Research specialist');
+  assert.equal(calls[0].context.workerProfile.writeAuthority, undefined);
+  const missing = await runtime().runMissionTaskGraph({
+    compiledPlan, toolRegistry: registry(), missionToolBindings: bindings
+  });
+  assert.equal(missing.status, 'blocked');
+  assert.equal(missing.reason, 'MISSION_BOT_PROFILE_NOT_REGISTERED');
+});
