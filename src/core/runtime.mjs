@@ -239,7 +239,10 @@ export function createNyaNinjaRuntime({
   const getMissionDnaSnapshot = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
     createMissionDnaSnapshot({ journal: sharedJournal, missionId: requestedMissionId, limit });
 
-  const compareMissionDnaSnapshots = (left, right) => compareMissionDna(left, right);\n\n  const getMissionCausalGraph = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>\n    buildMissionCausalGraph(await getMissionDnaSnapshot({ missionId: requestedMissionId, limit }));
+  const compareMissionDnaSnapshots = (left, right) => compareMissionDna(left, right);
+
+  const getMissionCausalGraph = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
+    buildMissionCausalGraph(await getMissionDnaSnapshot({ missionId: requestedMissionId, limit }));
 
   const evaluateJournalAttention = async ({ currentFocusId = null, maxFocus = 5, limit = 48 } = {}) => {
     const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
