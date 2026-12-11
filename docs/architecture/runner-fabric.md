@@ -4,7 +4,7 @@
 
 NyaNinja owns the job contract, authorization, idempotency, durable state, evidence binding and independent verification. Execution providers are replaceable adapters. GitHub Actions is optional CI, not the repair execution control plane.
 
-The first implementation is a provider-neutral Runner Bridge contract with a SQLite-backed Durable Object store. A standalone Linux runner process now claims jobs, retrieves the lease-bound immutable snapshot, materializes it, executes the pinned Node evaluator command inside Bubblewrap, and submits a receipt-bound result. The process is executable but is not yet provisioned or deployed.
+The implementation is a provider-neutral Runner Bridge contract with a SQLite-backed Durable Object store. A standalone Linux runner process can claim jobs, retrieve the lease-bound immutable snapshot, materialize it, execute the pinned Node evaluator command inside Bubblewrap, and submit a receipt-bound result. The process is executable but is not yet provisioned or deployed.
 
 ## Lifecycle
 
@@ -51,7 +51,7 @@ Cloudflare Queues and Workers can coordinate low-volume work on free allowances,
 
 `wrangler.jsonc` now defines a standalone Worker with a SQLite-backed `RepairCoordinator` Durable Object per project. `src/runner/worker-api.mjs` exposes authenticated operator, runner and verifier routes with separate pre-provisioned credentials, bounded JSON bodies, opaque job IDs and `no-store` responses. The Durable Object uses the existing `createRunnerBridge` and `createDurableObjectRunnerStore`; it does not add another job state machine. See [Repair Control Plane](repair-control-plane.md) for the endpoint and secret contract.
 
-This code has not been deployed. No runner process, artifact transport, sandbox execution, independent verifier runtime or real-project repair is implied by the HTTP API.
+The Worker control-plane code and Mission settlement reconciliation are implemented, but deployment is not established by repository tests. No provisioned runner process, artifact transport, independently hosted verifier runtime or real-project repair is implied by the HTTP API.
 
 ## Not yet implemented
 
@@ -60,6 +60,6 @@ This code has not been deployed. No runner process, artifact transport, sandbox 
 - Artifact upload/download service with digest verification.
 - Network-egress enforcement and secret isolation at the compute boundary.
 - Independent verifier service/worker and real end-to-end project repair.
-- Mission/Operator runtime wiring and production deployment.
+- Automatic delegation of arbitrary Commander task capabilities to the Runner Bridge. The Mission scheduler can preserve a deferred Runner claim and reconcile its exact task link, but this requires an explicitly configured executor binding that enqueues a Runner job with the immutable planDigest/taskId/claimId tuple.
 
 Until those exist, this capability must not be reported as production execution or autonomous repair.
