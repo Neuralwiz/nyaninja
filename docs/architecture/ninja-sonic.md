@@ -109,3 +109,6 @@ Phase 2 may compare event-sequence features across verified runs, but similarity
 - Runtime exposes the pure analysis as `analyzeMissionEchoTomography(input)`; snapshots still come from the authoritative journal-backed DNA API.
 
 This creates a first cross-run “echo” lens without prematurely introducing persistent memory. The next safe step is to source cohort labels and context digests from independently verified evaluation receipts, then add held-out validation and multiplicity correction before any candidate signature can be considered for long-term storage.
+
+
+Tomography integrity refinement: each cohort member must be a distinct, single-run Mission DNA snapshot. Duplicate DNA digests and duplicate run IDs are rejected to prevent accidental pseudo-replication from inflating support rates. The output preserves each cohort member's mission/run IDs, DNA digest and anchor receipt hash so every aggregate can be traced back to its exact source evidence.
