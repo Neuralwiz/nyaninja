@@ -499,11 +499,20 @@ test('task activity is append-only Mission evidence and may arrive after termina
   m = apply(m, 'mission.task_activity', {
     taskId: 'research', activity: 'task_completed',
     planDigest: m.planDigest, claimId: 'claim-1',
-    resultDigest: 'a'.repeat(64), verificationStatus: 'passed'
+    resultDigest: 'a'.repeat(64), verificationStatus: 'passed',
+    recoveryEnvelopeDigest: 'c'.repeat(64), idempotencyKey: 'task_' + 'd'.repeat(40)
   });
   assert.equal(m.state, 'completed');
   assert.equal(m.version, terminalVersion + 1);
   assert.equal(m.lastEventType, 'mission.task_activity');
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    taskId: 'research', activity: 'task_completed', planDigest: m.planDigest, claimId: 'claim-1',
+    resultDigest: 'a'.repeat(64), verificationStatus: 'passed', recoveryEnvelopeDigest: 'invalid'
+  }), /MISSION_TASK_ACTIVITY_RECOVERY_DIGEST_INVALID/);
+  assert.throws(() => apply(m, 'mission.task_activity', {
+    taskId: 'research', activity: 'task_completed', planDigest: m.planDigest, claimId: 'claim-1',
+    resultDigest: 'a'.repeat(64), verificationStatus: 'passed', idempotencyKey: 'not-an-idempotency-key'
+  }), /MISSION_TASK_ACTIVITY_IDEMPOTENCY_INVALID/);
   assert.throws(() => apply(m, 'mission.task_activity', {
     taskId: 'research', activity: 'task_completed',
     planDigest: 'b'.repeat(64), claimId: 'claim-1',
