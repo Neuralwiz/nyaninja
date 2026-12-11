@@ -328,6 +328,9 @@ export function createMissionTaskDispatcher({
       missionId: input.missionId ?? input.compiledPlan?.missionId,
       planDigest: input.planDigest ?? input.compiledPlan?.planDigest
     };
+    if (!Array.isArray(input.compiledPlan?.tasks) ||
+        typeof identity.projectId !== 'string' || typeof identity.missionId !== 'string' ||
+        !/^[a-f0-9]{64}$/.test(identity.planDigest ?? '')) return;
     const states = await input.store.getTaskStates(identity);
     for (const task of input.compiledPlan?.tasks ?? []) {
       const current = states?.[task.id];
@@ -369,27 +372,39 @@ export function createMissionTaskDispatcher({
       if (outcome === 'completed') {
         if (evidence.observedStatus !== 'committed' || evidence.authoritative !== true || !isRecord(inspection.result)) outcome = 'unknown';
         else {
-          result = structuredClone(inspection.result);
-          if (new TextEncoder().encode(canonicalJson(result)).byteLength > 48 * 1024) {
-            outcome = 'unknown'; result = undefined;
-          } else resultDigest = digest(canonicalJson(result));
-          if (outcome === 'completed') try {
-            verification = await verifyTask({
-              task: structuredClone(task), result: structuredClone(result), resultDigest,
-              missionId: identity.missionId, projectId: identity.projectId,
-              planDigest: identity.planDigest, recoveryEnvelope: structuredClone(envelope),
-              signal: input.signal ?? null
-            });
-          } catch { verification = null; }
-          if (!isRecord(verification) || verification.status !== 'passed' ||
-              verification.resultDigest !== resultDigest ||
-              verification.evaluatorDigest !== inspection.verifier.evaluatorDigest ||
-              !/^[a-f0-9]{64}$/.test(verification.evaluatorDigest ?? '')) {
-            outcome = 'unknown'; result = undefined; resultDigest = undefined; verification = undefined;
+          try {
+            result = structuredClone(inspection.result);
+            const encodedResult = canonicalJson(result);
+            if (new TextEncoder().encode(encodedResult).byteLength > 48 * 1024) outcome = 'unknown';
+            else resultDigest = digest(encodedResult);
+          } catch { outcome = 'unknown'; }
+          if (outcome === 'completed') {
+            try {
+              verification = await verifyTask({
+                task: structuredClone(task), result: structuredClone(result), resultDigest,
+                missionId: identity.missionId, projectId: identity.projectId,
+                planDigest: identity.planDigest, recoveryEnvelope: structuredClone(envelope),
+                signal: input.signal ?? null
+              });
+            } catch { verification = null; }
+            if (!isRecord(verification) || verification.status !== 'passed' ||
+                verification.resultDigest !== resultDigest ||
+                verification.evaluatorDigest !== inspection.verifier.evaluatorDigest ||
+                !/^[a-f0-9]{64}$/.test(verification.evaluatorDigest ?? '')) {
+              outcome = 'unknown';
+            }
           }
+        }
+        if (outcome !== 'completed') {
+          result = undefined; resultDigest = undefined; verification = undefined;
         }
       } else if (outcome === 'not_executed' && (evidence.observedStatus !== 'absent' || evidence.authoritative !== true)) {
         outcome = 'unknown';
+      }
+      let verificationDigest;
+      if (outcome === 'completed') {
+        try { verificationDigest = digest(canonicalJson(verification)); }
+        catch { outcome = 'unknown'; result = undefined; resultDigest = undefined; verification = undefined; }
       }
       const observedAt = new Date(now ? now() : Date.now()).toISOString();
       const proofBody = {
@@ -401,10 +416,7 @@ export function createMissionTaskDispatcher({
           evaluatorDigest: inspection.verifier.evaluatorDigest
         },
         evidence, observedAt,
-        ...(outcome === 'completed' ? {
-          resultDigest,
-          verificationDigest: digest(canonicalJson(verification))
-        } : {})
+        ...(outcome === 'completed' ? { resultDigest, verificationDigest } : {})
       };
       const reconciliation = { ...proofBody, evidenceDigest: digest(canonicalJson(proofBody)) };
       try {
