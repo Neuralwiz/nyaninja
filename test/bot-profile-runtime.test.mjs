@@ -7,17 +7,6 @@ import {
 
 function fixture() {
   let registry = new ToolRegistry();
-  registry.register({
-    name: 'research_pages', version: '2.1.0', description: 'Read public research pages',
-    risk: 'read', capabilities: ['web.read'], effects: [], approvalPolicy: 'never',
-    inputSchema: { type: 'object', required: ['query'], properties: { query: { type: 'string' } }, additionalProperties: false },
-    execute: async () => ({ summary: 'research result' })
-  });
-  registry.register({
-    name: 'verify_research', version: '1.4.0', description: 'Independently verify research output',
-    risk: 'read', capabilities: ['evidence.verify'], effects: [], approvalPolicy: 'never',
-    inputSchema: { type: 'object' }, execute: async () => ({ status: 'passed' })
-  });
   const capabilityProfiles = [{
     id: 'research', version: '1.2.0', permissions: ['web.read', 'web.search'],
     maxRisk: 'read', approvalRequired: false
@@ -66,6 +55,8 @@ test('resolves a Bot Profile only against exact trusted capability, tool and ver
   assert.match(bot.profileDigest, /^[a-f0-9]{64}$/);
   assert.equal(bot.toolBindings[0].toolVersion, '2.1.0');
   assert.equal(bot.verifierBindings[0].toolVersion, '1.4.0');
+  assert.equal(Object.isFrozen(bot.capabilities[0].permissions), true);
+  assert.throws(() => { bot.capabilities[0].permissions.push('repo.write'); }, TypeError);
 });
 
 test('rejects stale tools, untrusted capability versions and a non-independent verifier', () => {
