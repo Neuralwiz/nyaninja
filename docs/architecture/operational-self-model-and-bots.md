@@ -83,8 +83,19 @@ Borrow the engineering invariants, not the whole prompt/rule package:
 
 These rules strengthen NyaNinja's existing Mission/RunJournal model. They do not justify adding a third truth system.
 
+## Executable Bot Profile adapter (implemented core)
+
+`src/core/bot-profile-runtime.mjs` now provides the first executable profile-to-Mission binding:
+
+- `resolveBotProfile` resolves a saved profile only against trusted capability profiles, exact ToolRegistry tool versions and separately bound read-only verifier versions. It rejects missing/stale bindings, unavailable tools, permission expansion, risk expansion and a verifier that is the executor itself.
+- `bindBotMissionTask` stamps a Mission task with the bot ID/version, profile digest and bounded task type. The task still uses the ordinary Mission task schema, exact capability version and declared tool arguments.
+- `createBotMissionDispatcher` routes a mixed-bot Mission DAG through the existing `createMissionTaskDispatcher`. Every task is rechecked against its immutable profile binding at authorization and verification boundaries; the existing scheduler retains leases, dependency verification, result digests and approval behavior. Per-profile run/task time limits are clamped, and Mission parallelism above any participating profile's ceiling is rejected.
+- Inter-bot handoff remains the existing verified Mission dependency mechanism: a downstream task can consume only explicitly bound fields from a completed, independently verified dependency result. There is no unrestricted bot chat channel.
+
+This is a code-level adapter with focused tests, not yet proof that the Bot Studio's saved profiles are loaded from durable storage or that a live Worker/Commander route constructs and invokes this adapter. Persistent collaboration-event projection, cross-process pause/resume/cancel and production bot execution remain separate gaps. Until those connections and live evidence exist, UI state must not claim that a profile is executable merely because it is saved.
+
 ## Current implementation boundary
 
-The operational self-model is now injected into each agent run and journaled by digest. It describes actual registered tools, per-run capability filtering, mission execution readiness, configured read-only SubNinja specialists, budgets and recent receipt outcomes.
+The operational self-model is injected into each agent run and journaled by digest. It describes actual registered tools, per-run capability filtering, mission execution readiness, configured read-only SubNinja specialists, budgets and recent receipt outcomes.
 
-This does **not** yet turn SubNinja reviewers into write-capable autonomous bots, provide persistent bot-to-bot messaging, or run a continuous self-reconstruction loop. Those require the profile-to-capability dispatch vertical slice and durable collaboration events described above.
+The adapter above does **not** by itself turn SubNinja reviewers into write-capable autonomous bots, provide a persistent bot registry or continuous self-reconstruction loop. Those require durable profile loading, Commander/Worker wiring and the collaboration-event lifecycle described above.
