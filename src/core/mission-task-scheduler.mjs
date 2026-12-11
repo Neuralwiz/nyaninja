@@ -150,12 +150,16 @@ export async function runMissionTaskGraph({
           }
         }
       }
+      const effectiveTaskTimeoutMs = Math.min(taskTimeoutMs, task.workerLimits?.maxExecutionMs ?? taskTimeoutMs);
+      const taskStartedAtMs = now();
+      const taskDeadlineMs = taskStartedAtMs + effectiveTaskTimeoutMs;
+      const taskLeaseExpiresAtMs = taskDeadlineMs + leaseGraceMs;
       const claim = await store.claimTask({
         missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
         planDigest: compiledPlan.planDigest, taskId, claimId, ownerId, maxParallelism: compiledPlan.maxParallelism,
         ...(task.worker ? { workerId: task.worker.id, workerVersion: task.worker.version,
           maxWorkerParallelism: task.workerLimits?.maxParallelTasks ?? 1 } : {}),
-        leaseExpiresAt: new Date(now() + Math.min(taskTimeoutMs, task.workerLimits?.maxExecutionMs ?? taskTimeoutMs) + leaseGraceMs).toISOString(), now: now()
+        leaseExpiresAt: new Date(taskLeaseExpiresAtMs).toISOString(), now: taskStartedAtMs
       });
       if (!claim?.claimed) {
         await emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE', worker: task.worker ?? null, capability: task.capability });
@@ -167,9 +171,8 @@ export async function runMissionTaskGraph({
       const abortFromParent = () => controller.abort();
       if (signal?.aborted) controller.abort();
       else signal?.addEventListener('abort', abortFromParent, { once: true });
-      const effectiveTaskTimeoutMs = Math.min(taskTimeoutMs, task.workerLimits?.maxExecutionMs ?? taskTimeoutMs);
       const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(new Error('MISSION_TASK_TIMEOUT')); }, Math.min(effectiveTaskTimeoutMs, remaining()));
+        timer = setTimeout(() => { controller.abort(); reject(new Error('MISSION_TASK_TIMEOUT')); }, Math.min(Math.max(0, taskDeadlineMs - now()), remaining()));
       });
       try {
         const execution = Promise.resolve().then(() => executeTask({
@@ -187,10 +190,12 @@ export async function runMissionTaskGraph({
               typeof store.renewTaskLease !== 'function') fail('MISSION_TASK_DEFERRED_EXECUTION_INVALID');
           const deferredLeaseMs = Number.isSafeInteger(rawResult.leaseMs) ? rawResult.leaseMs : 5 * 60_000;
           if (deferredLeaseMs < 30_000 || deferredLeaseMs > 15 * 60_000) fail('MISSION_TASK_DEFERRED_LEASE_INVALID');
+          const deferredLeaseExpiresAtMs = Math.min(taskLeaseExpiresAtMs, now() + deferredLeaseMs);
+          if (deferredLeaseExpiresAtMs <= now()) fail('MISSION_TASK_DEFERRED_DEADLINE_EXCEEDED');
           await store.renewTaskLease({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
             planDigest: compiledPlan.planDigest, taskId, claimId,
-            leaseExpiresAt: new Date(now() + deferredLeaseMs).toISOString(), now: now()
+            leaseExpiresAt: new Date(deferredLeaseExpiresAtMs).toISOString(), now: now()
           });
           await emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId, worker: task.worker ?? null, capability: task.capability });
           return { taskId, claimed: true, deferred: true, runnerJobId: rawResult.runnerJobId, status: 'in_progress' };
