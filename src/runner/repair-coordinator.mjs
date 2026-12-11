@@ -23,6 +23,7 @@ import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
 import { createGitHubRepositorySnapshotStore } from './github-repository-snapshot-store.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
+import { armRunnerReconciliationAlarm } from './runner-lifecycle-alarm.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -224,12 +225,11 @@ export class RepairCoordinator extends DurableObject {
   }
 
   async withRunnerLifecycle(operation) {
-    // Pre-arm so a crash after a durable state write but before journal delivery
-    // still leaves a wakeup capable of reconciling that write.
-    await this.ctx.storage.setAlarm(Date.now() + 5_000);
-    const result = await operation();
-    await this.reconcileRunnerLifecycle();
-    return result;
+    // Keep recovery durable, but do not scan every job/task/outbox inline on
+    // every heartbeat. The alarm coalesces frequent mutations and performs the
+    // full reconciliation outside the request path.
+    await armRunnerReconciliationAlarm(this.ctx.storage);
+    return operation();
   }
 
   async alarm() {
