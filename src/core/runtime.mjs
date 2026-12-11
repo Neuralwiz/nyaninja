@@ -3,6 +3,7 @@ import { canonicalJson, memoryJournalStore, RunJournal } from './journal.mjs';
 import { createMissionReplaySnapshot } from './mission-replay-projection.mjs';
 import { createMissionDnaSnapshot, compareMissionDna, buildMissionCausalGraph } from './mission-dna.mjs';
 import { projectMissionSignals, backtraceMissionFailure } from './echo-field.mjs';
+import { analyzeEchoTomography } from './echo-tomography.mjs';
 import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
@@ -249,6 +250,8 @@ export function createNyaNinjaRuntime({
   const getMissionEchoSignals = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
     projectMissionSignals(await getMissionDnaSnapshot({ missionId: requestedMissionId, limit }));
 
+  const analyzeMissionEchoTomography = input => analyzeEchoTomography(input);
+
   const backtraceMissionReceipt = async ({ missionId: requestedMissionId = missionId, limit = 600, targetReceiptHash } = {}) => {
     const snapshot = await getMissionDnaSnapshot({ missionId: requestedMissionId, limit });
     const graph = buildMissionCausalGraph(snapshot);
@@ -331,6 +334,7 @@ export function createNyaNinjaRuntime({
     compareMissionDnaSnapshots,
     getMissionCausalGraph,
     getMissionEchoSignals,
+    analyzeMissionEchoTomography,
     backtraceMissionReceipt,
     consolidateMissionExperience,
     patternEngine,
