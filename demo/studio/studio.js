@@ -830,6 +830,77 @@ function renderAgentScreenshot(assistant,payload){
 const LEDGER_STATUS={proven:{icon:"✓",word:"Bevisad"},failed:{icon:"✕",word:"Fungerar inte"},not_implemented:{icon:"–",word:"Saknas"},not_run:{icon:"○",word:"Inte testad"}};
 const LEDGER_FRAME_TEXT={start:"Start",move:"Rörelse",chase:"Fiender jagar","attack-1":"Attack","attack-2":"Träff","attack-3":"Attack",kill:"Besegrad",pickup:"Loot",inventory:"Inventarie",equip:"Utrustning",area:"Nytt område",boss:"Boss",pause:"Paus",death:"Död",restart:"Omstart","contact-sheet":"All grafik",moment:"Stor stund","moment-phone":"Stor stund · mobil","moment-desktop":"Stor stund · dator",spin:"Snurr",win:"Vinst",bonus:"Bonus"};
 const frameText=label=>LEDGER_FRAME_TEXT[label]||(s=>s.charAt(0).toUpperCase()+s.slice(1))(String(label).replace(/[-_]+/g," ").replace(/\bphone\b/g,"· mobil").replace(/\bdesktop\b/g,"· dator").trim());
+/** Owner-facing, read-only review surface for one hash-bound workspace patch capsule. */
+function renderWorkspaceReviewCapsule(assistant, payload) {
+ const capsule=payload?.capsule;
+ if(!assistant||capsule?.schema!=="nyaninja/workspace-review-capsule/v1"||
+    !/^[a-f0-9]{64}$/.test(capsule.digest||"")||!Array.isArray(capsule.files)||
+    capsule.files.length<1||capsule.files.length>24||!Number.isSafeInteger(capsule.base_revision))return;
+ if([...assistant.querySelectorAll(".workspace-review-card")].some(card=>card.dataset.digest===capsule.digest))return;
+ const card=document.createElement("section");card.className="workspace-review-card";card.dataset.digest=capsule.digest;
+ card.setAttribute("aria-label","Granska föreslagna kodändringar");
+ const head=document.createElement("header");head.className="workspace-review-head";
+ const heading=document.createElement("div");
+ const title=document.createElement("strong");title.textContent="Kodförslag · granska före ändring";
+ const subtitle=document.createElement("p");subtitle.textContent=capsule.files.length+" filer · arbetsyterevision "+capsule.base_revision+" · inget är ändrat ännu";
+ heading.append(title,subtitle);
+ const digest=document.createElement("code");digest.className="workspace-review-digest";digest.textContent=capsule.digest.slice(0,16)+"…";
+ head.append(heading,digest);card.append(head);
+ const note=document.createElement("p");note.className="workspace-review-note";
+ note.textContent="Markera filerna du vill behålla. Förhandsvisningen är begränsad; NyaNinja måste kontrollera samma filhashar igen innan något skrivs.";
+ card.append(note);
+ const list=document.createElement("div");list.className="workspace-review-files";
+ const selectedPaths=()=>[...list.querySelectorAll("input[type=checkbox]:checked")].map(input=>input.dataset.path);
+ for(const file of capsule.files){
+  if(typeof file?.path!=="string"||!file.path||!file.preview||typeof file.preview.before!=="string"||typeof file.preview.after!=="string")continue;
+  const item=document.createElement("article");item.className="workspace-review-file";
+  const fileHead=document.createElement("div");fileHead.className="workspace-review-file-head";
+  const label=document.createElement("label");label.className="workspace-review-select";
+  const checkbox=document.createElement("input");checkbox.type="checkbox";checkbox.checked=true;checkbox.dataset.path=file.path;
+  const path=document.createElement("code");path.textContent=file.path;
+  label.append(checkbox,path);
+  const meta=document.createElement("span");meta.className="workspace-review-meta";
+  meta.textContent=(file.operation==="create"?"Ny fil":file.operation==="delete"?"Ta bort":"Ändra")+" · +"+(file.lines_added||0)+" / −"+(file.lines_removed||0);
+  fileHead.append(label,meta);item.append(fileHead);
+  const hashes=document.createElement("div");hashes.className="workspace-review-hashes";
+  hashes.textContent="Före "+String(file.old_sha256||"—").slice(0,12)+"…  →  Efter "+String(file.new_sha256||"—").slice(0,12)+"…";
+  item.append(hashes);
+  const details=document.createElement("details");details.className="workspace-review-diff";
+  const summary=document.createElement("summary");summary.textContent="Visa ändringen";
+  const columns=document.createElement("div");columns.className="workspace-review-diff-columns";
+  for(const [caption,value,kind] of [["Före",file.preview.before,"before"],["Efter",file.preview.after,"after"]]){
+   const panel=document.createElement("div");panel.className="workspace-review-diff-panel "+kind;
+   const label=document.createElement("span");label.textContent=caption;
+   const pre=document.createElement("pre");pre.textContent=value||"(tom fil)";
+   panel.append(label,pre);columns.append(panel);
+  }
+  details.append(summary,columns);item.append(details);
+  const copy= document.createElement("button");copy.type="button";copy.className="workspace-review-copy";copy.textContent="Kopiera filförslag";
+  copy.addEventListener("click",()=>copyText("# "+file.path+"\nFöre SHA-256: "+(file.old_sha256||"—")+"\nEfter SHA-256: "+(file.new_sha256||"—")+"\n\n--- FÖRE ---\n"+file.preview.before+"\n\n--- EFTER ---\n"+file.preview.after,copy));
+  item.append(copy);list.append(item);
+ }
+ card.append(list);
+ const actions=document.createElement("div");actions.className="workspace-review-actions";
+ const copyAll=document.createElement("button");copyAll.type="button";copyAll.className="workspace-review-copy-all";copyAll.textContent="Kopiera granskningen";
+ copyAll.addEventListener("click",()=>copyText([
+  "NyaNinja · kodgranskning",
+  "Revision: "+capsule.base_revision,
+  "Digest: "+capsule.digest,
+  ...capsule.files.map(file=>"\n"+file.path+"\nFöre: "+(file.old_sha256||"—")+"\nEfter: "+(file.new_sha256||"—")+"\n--- FÖRE ---\n"+(file.preview?.before||"")+"\n--- EFTER ---\n"+(file.preview?.after||""))
+ ].join("\n")));
+ const apply=document.createElement("button");apply.type="button";apply.className="workspace-review-apply";apply.textContent="Godkänn & applicera markerade";
+ apply.addEventListener("click",()=>{
+  const selected=selectedPaths();
+  if(!selected.length){toast("Markera minst en fil först.");return;}
+  const prompt="Jag godkänner att du applicerar ENDAST dessa markerade filer från den föregående granskningen. Review capsule digest: "+capsule.digest+". Basrevision: "+capsule.base_revision+". Markerade sökvägar: "+selected.join(", ")+". Återskapa inte förslaget och inkludera inga andra filer. Kontrollera först att arbetsytan fortfarande är på revision "+capsule.base_revision+" och att varje markerad fils gamla SHA-256 fortfarande stämmer. Om något har ändrats: skriv ingenting och skapa en ny granskning. Om allt stämmer: använd workspace_apply_edits med endast markerade filer och deras exakta förhandsgranskade hashvärden. Kör därefter relevanta tester och redovisa verifieringen separat.";
+  sendChatMessage(prompt);
+ });
+ actions.append(copyAll,apply);card.append(actions);
+ const footer=document.createElement("p");footer.className="workspace-review-footer";
+ footer.textContent="Godkännandeklicket skickar en ny instruktion till NyaNinja. Själva filskrivningen sker först genom den befintliga behörighets- och hashkontrollerade verktygskedjan.";
+ card.append(footer);
+ assistant.append(card);followChat();
+}
 /** The autonomous playtester's claim ledger: a checklist with the frames it actually saw. Only proven rows are claimed. */
 function renderClaimLedger(assistant,payload){
  const ledger=payload?.ledger;if(!ledger||!Array.isArray(ledger.claims))return;
@@ -1037,6 +1108,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
   onArtifact:payload=>{if(typeof payload?.artifactUrl==="string"){assistant._gameArtifactUrl=payload.artifactUrl;showProjectPreview(null,payload.artifactUrl);}},
+  onReviewCapsule:payload=>renderWorkspaceReviewCapsule(assistant,payload),
   onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
@@ -1302,6 +1374,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
   else if(event==="status")onStatus(payload.label||payload.phase||"Working",payload);
   else if(event==="heartbeat")onHeartbeat?.(payload);
   else if(event==="artifact")onArtifact?.(payload);
+  else if(event==="review_capsule")onReviewCapsule?.(payload);
   else if(event==="activity")onActivity?.(payload);
   else if(event==="plan")onPlan?.(payload);
   else if(event==="approval_required")onApprovalRequired?.(payload);
