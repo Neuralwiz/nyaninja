@@ -523,6 +523,9 @@ test("The project stage can take over the full viewport and keeps its own return
   assert.ok(cssSource.includes(".studio.preview-expanded .scene { z-index: 35; inset: 0; width: auto; border: 0;"));
   assert.match(html, /id="expandProjectPreview" aria-pressed="false"/);
   assert.match(html, /id="closeProjectPreview"/);
+  assert.match(cssSource, /\.studio\.preview-expanded \.preview-exit \{ left: max\(12px, env\(safe-area-inset-left/);
+  assert.match(cssSource, /\.studio\.preview-expanded \.preview-inspect[\s\S]*?safe-area-inset-bottom/);
+  assert.match(cssSource, /\.studio\.preview-expanded \.preview-expand \{ min-width: 44px; min-height: 44px; \}/);
 });
 
 
