@@ -12,7 +12,9 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
     commands: [
       { id: 'status', command: 'git status --short' },
       { id: 'search', command: 'rg -n TODO src' },
-      { id: 'version', command: 'node --version' }
+      { id: 'version', command: 'node --version' },
+      { id: 'python', command: 'python3 --version' },
+      { id: 'files', command: 'ls src' }
     ]
   });
   let active = 0, maximum = 0;
@@ -33,10 +35,10 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
   const result = await executeReadOnlyTerminalBatch({
     container, commands: request.commands, readHeadTail, terminalText, maxOutputBytes: 40_000
   });
-  assert.equal(maximum, 3);
+  assert.equal(maximum, 4, 'six diagnostics are admitted but container fan-out stays bounded at four');
   assert.equal(result.status, 'completed');
-  assert.equal(result.commandCount, 3);
-  assert.deepEqual(result.commands.map(item => item.id), ['status', 'search', 'version']);
+  assert.equal(result.commandCount, 6);
+  assert.deepEqual(result.commands.map(item => item.id), ['status', 'search', 'version', 'python', 'files']);
   assert.ok(calls.every(call => call.argv[0] === 'timeout' && !call.argv.includes('bash')));
   assert.equal(result.commands[0].success, true);
 });

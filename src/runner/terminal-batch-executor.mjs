@@ -1,4 +1,4 @@
-/** Execute validated, shell-free read-only terminal diagnostics concurrently. */
+/** Execute validated, shell-free read-only diagnostics with bounded fan-out and stable result ordering. */
 const redact = value => String(value ?? '')
   .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
   .replace(/(?:xai-|sk-)[A-Za-z0-9_-]{12,}/gi, '[redacted]')
@@ -6,14 +6,17 @@ const redact = value => String(value ?? '')
   .replace(/((?:api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]');
 
 export async function executeReadOnlyTerminalBatch({
-  container, commands, readHeadTail, terminalText, maxOutputBytes
+  container, commands, readHeadTail, terminalText, maxOutputBytes, maxParallelism = 4
 } = {}) {
   if (typeof container?.exec !== 'function' || !Array.isArray(commands) ||
       typeof readHeadTail !== 'function' || typeof terminalText !== 'function' ||
-      !Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 1024) {
+      !Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 1024 ||
+      !Number.isInteger(maxParallelism) || maxParallelism < 1 || maxParallelism > 4) {
     throw new Error('TERMINAL_BATCH_EXECUTOR_INPUT_INVALID');
   }
-  const results = await Promise.all(commands.map(async item => {
+  const results = new Array(commands.length);
+  let nextIndex = 0;
+  const runOne = async item => {
     try {
       const process = await container.exec([
         'timeout', '--signal=TERM', '--kill-after=2', String(item.timeoutSeconds),
@@ -39,7 +42,15 @@ export async function executeReadOnlyTerminalBatch({
         errorCode: /^[A-Z0-9_:-]{1,120}$/.test(code) ? code : 'TERMINAL_BATCH_COMMAND_FAILED'
       };
     }
-  }));
+  };
+  const worker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= commands.length) return;
+      results[index] = await runOne(commands[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(maxParallelism, commands.length) }, worker));
   return {
     status: results.every(item => item.success) ? 'completed' : 'partial',
     commandCount: results.length,
