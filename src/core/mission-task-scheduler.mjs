@@ -138,18 +138,6 @@ export async function runMissionTaskGraph({
         await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
       }
-      if (requiredDependencyIds.length) {
-        const handoffProjection = await emit({
-          type: 'mission.task_handoff', taskId, worker: task.worker ?? null, capability: task.capability,
-          handoffs: requiredDependencyIds.map(dependencyId => ({ taskId: dependencyId, ...dependencyResults[dependencyId].provenance }))
-        });
-        for (const dependencyId of requiredDependencyIds) {
-          const receiptHash = handoffProjection?.sourceReceiptHashes?.[dependencyId];
-          if (typeof receiptHash === 'string' && /^[a-f0-9]{64}$/.test(receiptHash)) {
-            dependencyResults[dependencyId].provenance.sourceReceiptHash = receiptHash;
-          }
-        }
-      }
       const effectiveTaskTimeoutMs = Math.min(taskTimeoutMs, task.workerLimits?.maxExecutionMs ?? taskTimeoutMs);
       const taskStartedAtMs = now();
       const taskDeadlineMs = taskStartedAtMs + effectiveTaskTimeoutMs;
@@ -166,6 +154,18 @@ export async function runMissionTaskGraph({
         return { taskId, claimed: false };
       }
       await emit({ type: 'mission.task_started', taskId, claimId, worker: task.worker ?? null, capability: task.capability });
+      if (requiredDependencyIds.length) {
+        const handoffProjection = await emit({
+          type: 'mission.task_handoff', taskId, worker: task.worker ?? null, capability: task.capability,
+          handoffs: requiredDependencyIds.map(dependencyId => ({ taskId: dependencyId, ...dependencyResults[dependencyId].provenance }))
+        });
+        for (const dependencyId of requiredDependencyIds) {
+          const receiptHash = handoffProjection?.sourceReceiptHashes?.[dependencyId];
+          if (typeof receiptHash === 'string' && /^[a-f0-9]{64}$/.test(receiptHash)) {
+            dependencyResults[dependencyId].provenance.sourceReceiptHash = receiptHash;
+          }
+        }
+      }
       const controller = new AbortController();
       let timer;
       const abortFromParent = () => controller.abort();
