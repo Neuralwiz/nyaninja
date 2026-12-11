@@ -286,10 +286,14 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
     safePart(input.projectId) + ':' + safePart(input.workerId, 64) + ':' + safePart(input.workerVersion, 64) + ':';
   const workerClaimKey = input => workerClaimsPrefix(input) + safePart(input.missionId) + ':' +
     input.planDigest + ':' + safePart(input.taskId, 64);
-  const workerClaimKeyForRow = row => row?.worker ? workerClaimKey({
-    projectId: row.projectId, missionId: row.missionId, planDigest: row.planDigest,
-    taskId: row.taskId, workerId: row.worker.id, workerVersion: row.worker.version
-  }) : null;
+  const workerClaimKeyForRow = row => row?.worker &&
+    typeof row.projectId === 'string' && typeof row.missionId === 'string' &&
+    typeof row.planDigest === 'string' && typeof row.taskId === 'string'
+      ? workerClaimKey({
+          projectId: row.projectId, missionId: row.missionId, planDigest: row.planDigest,
+          taskId: row.taskId, workerId: row.worker.id, workerVersion: row.worker.version
+        })
+      : null;
   const expireWorkerIndex = (indexKey, index, now) => {
     if (typeof index?.taskKey === 'string') {
       const taskRow = storage.kv.get(index.taskKey);
@@ -344,7 +348,11 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           let workerActive = 0;
           let workerLimit = input.maxWorkerParallelism;
           for (const [indexKey, index] of storage.kv.list({ prefix: workerClaimsPrefix(input) })) {
-            if (index?.status !== 'running') { storage.kv.delete(indexKey); continue; }
+            const indexedTask = typeof index?.taskKey === 'string' ? storage.kv.get(index.taskKey) : null;
+            if (index?.status !== 'running' || indexedTask?.state?.status !== 'running' || indexedTask.claimId !== index.claimId) {
+              storage.kv.delete(indexKey);
+              continue;
+            }
             if (!Number.isFinite(Date.parse(index.leaseExpiresAt)) || Date.parse(index.leaseExpiresAt) <= input.now) {
               expireWorkerIndex(indexKey, index, input.now);
               continue;
