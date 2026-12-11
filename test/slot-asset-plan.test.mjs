@@ -78,7 +78,9 @@ test('slot_asset_plan reads the generated slot-math.json and existing project in
   const calls = [];
   const tool = createSlotAssetPlanTool({
     projectId: 'project-1',
+    getRunBudget: () => ({ imagesLeftThisRun: 6, imagesPerRunLimit: 6 }),
     projectCoordinator: {
+      getGameAssetBudget: async () => ({ budgetUsd: 5, remainingUsd: 4.9 }),
       listWorkspaceFiles: async () => [{ path: 'slot-math.json' }],
       readWorkspaceFile: async input => {
         calls.push(['read', input.path]);
@@ -93,6 +95,7 @@ test('slot_asset_plan reads the generated slot-math.json and existing project in
   const result = await tool.execute({ artDirection: 'Clockwork fantasy with antique gold and deep plum enamel.', styleBible });
   assert.equal(result.slot.id, 'clockwork-vault');
   assert.equal(result.assetSet.assets.length, 6);
+  assert.deepEqual(result.budget, { budgetUsd: 5, remainingUsd: 4.9, imagesLeftThisRun: 6, imagesPerRunLimit: 6 });
   assert.deepEqual(calls, [['read', 'slot-math.json'], ['assets', 'project-1']]);
 });
 
