@@ -38,6 +38,8 @@ function validateTaskReconciliation(input, envelope) {
       !['completed', 'not_executed', 'unknown'].includes(proof.outcome) ||
       proof.recoveryEnvelopeDigest !== envelope.digest ||
       proof.idempotencyKey !== envelope.idempotencyKey ||
+      !isRecord(envelope.executionBinding?.verifierBinding) ||
+      canonicalJson(envelope.executionBinding.verifierBinding) !== canonicalJson(proof.verifier) ||
       !isRecord(proof.verifier) ||
       typeof proof.verifier.id !== 'string' || !proof.verifier.id.trim() || proof.verifier.id.length > 64 ||
       typeof proof.verifier.version !== 'string' || !proof.verifier.version.trim() || proof.verifier.version.length > 64 ||
