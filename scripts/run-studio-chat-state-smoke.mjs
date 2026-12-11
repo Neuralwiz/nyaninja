@@ -32,10 +32,10 @@ function sse(res, events, { close = true, dropAfter = false } = {}) {
   if (close) res.end();
 }
 // A research run as the Worker really streams it, plumbing included, paused halfway for inspection.
-async function researchRun(res) {
+async function researchRun(res, missionId) {
   log.push('research:started');
   res.on('close', () => log.push('research:response-closed'));
-  liveResearch = { epoch: 'smoke-research-epoch', frames: [], subscribers: new Set(), seq: 0, closed: false };
+  liveResearch = { missionId, epoch: 'smoke-research-epoch', frames: [], subscribers: new Set(), seq: 0, closed: false };
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-nyaninja-live-epoch': liveResearch.epoch });
   const write = (event, data) => {
     log.push('research:event:' + event + ':' + (data.phase || data.toolName || ''));
@@ -58,7 +58,7 @@ async function researchRun(res) {
     { title: 'Sök efter höjden', status: done > 0 ? 'done' : 'in_progress' },
     { title: 'Läs två oberoende källor', status: done > 1 ? 'done' : done === 1 ? 'in_progress' : 'pending' },
     { title: 'Jämför och svara', status: done > 2 ? 'done' : 'pending' }], nextStep: done < 3 ? 'Läs Wikipedia och Britannica' : '' });
-  write('session', { missionId: 'm-research' });
+  write('session', { missionId });
   write('status', { phase: 'agent_start', label: 'NyaNinja startar agentkörningen' });
   write('status', { phase: 'project_memory', tone: 'success', label: 'Projektminne laddat · 1 tidigare sessioner · 2 meddelanden' });
   write('status', { phase: 'mission_run_started', label: 'Agentkörningen registrerad i projektjournalen' });
@@ -107,7 +107,7 @@ const server = createServer(async (req, res) => {
     const payload = JSON.parse(body || '{}');
     chatRequestIdentities.push({ projectId: payload.projectId ?? null, missionId: payload.missionId ?? null, clientMessageId: payload.clientMessageId ?? null, message: payload.message ?? null });
     log.push('chat:' + chatCalls + ':' + payload.message);
-    if (scenario === 'research') return researchRun(res);
+    if (scenario === 'research') return researchRun(res, payload.missionId);
     if (scenario === 'framing') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
       res.write(': keepalive\r\n\r\n');
@@ -143,7 +143,7 @@ const server = createServer(async (req, res) => {
     }
   }
   if (path.startsWith('/v1/')) {
-    if (path.endsWith('/missions/m-research/live')) {
+    if (liveResearch && path.endsWith('/missions/' + encodeURIComponent(liveResearch.missionId) + '/live')) {
       const after = Number(url.searchParams.get('after') || 0);
       const epoch = url.searchParams.get('epoch') || '';
       if (!liveResearch || epoch !== liveResearch.epoch || !Number.isSafeInteger(after) || after < 0) {
