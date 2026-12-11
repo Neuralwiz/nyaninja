@@ -916,6 +916,9 @@ const ENGINE = `
       const focused = await safe('active');
       if (focused?.found) target = { ...focused, ctx: TOP };
       if (action.type === 'type' && focused?.sensitive) return { kind: 'act', target: focused, blocked: 'SENSITIVE_FIELD_REQUIRES_HANDOFF', before: null, after: null };
+      // Keyboard text and activation must never fall through to an uninspected focus target.
+      if (action.type === 'type' && !focused?.found) return { kind: 'act', target: { found: false }, blocked: 'FOCUSED_TARGET_UNREADABLE', before: null, after: await safeState({}) };
+      if (action.type === 'press' && ['Enter', 'Space'].includes(action.key) && !focused?.found) return { kind: 'act', target: { found: false }, blocked: 'FOCUSED_TARGET_UNREADABLE', before: null, after: await safeState({}) };
     }
     if (action.type === 'drag') {
       to = await resolvePoint(action.toRef, action.toX, action.toY, false);
