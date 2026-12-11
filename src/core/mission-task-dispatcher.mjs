@@ -361,8 +361,10 @@ export function createMissionTaskDispatcher({
         if (evidence.observedStatus !== 'committed' || !isRecord(inspection.result)) outcome = 'unknown';
         else {
           result = structuredClone(inspection.result);
-          resultDigest = digest(canonicalJson(result));
-          try {
+          if (new TextEncoder().encode(canonicalJson(result)).byteLength > 48 * 1024) {
+            outcome = 'unknown'; result = undefined;
+          } else resultDigest = digest(canonicalJson(result));
+          if (outcome === 'completed') try {
             verification = await verifyTask({
               task: structuredClone(task), result: structuredClone(result), resultDigest,
               missionId: identity.missionId, projectId: identity.projectId,
