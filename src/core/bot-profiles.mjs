@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
 const RISK = Object.freeze({ read: 0, write: 1, external: 2 });
 const fail = code => { throw new Error(code); };
 const PROFILE_ID = /^[a-z][a-z0-9_-]{1,63}$/;
@@ -69,6 +72,35 @@ export function normalizeBotProfiles(profiles = []) {
       independentReviewRequired: true
     });
   });
+}
+
+/**
+ * Digest only the profile versions assigned to one committed Mission.
+ * Unrelated profile edits do not invalidate that mission; edits to an assigned
+ * profile under the same ID/version do.
+ */
+export function botProfileAssignmentsDigest(profiles = [], assignments = []) {
+  const trusted = normalizeBotProfiles(profiles);
+  if (!Array.isArray(assignments) || assignments.length > 24) fail('MISSION_BOT_ASSIGNMENTS_INVALID');
+  const selected = new Map();
+  for (const assignment of assignments) {
+    if (!assignment || typeof assignment !== 'object' || Array.isArray(assignment) ||
+        !PROFILE_ID.test(assignment.id || '') ||
+        typeof assignment.version !== 'string' || !assignment.version.trim()) {
+      fail('MISSION_BOT_ASSIGNMENT_INVALID');
+    }
+    const key = assignment.id + '@' + assignment.version;
+    if (selected.has(key)) continue;
+    const profile = trusted.find(item => item.id === assignment.id && item.version === assignment.version);
+    if (!profile) fail('MISSION_BOT_PROFILE_NOT_REGISTERED');
+    selected.set(key, profile);
+  }
+  const snapshot = [...selected.values()].map(profile => ({
+    ...profile,
+    capabilities: profile.capabilities.map(item => ({ ...item })),
+    permissions: [...profile.permissions]
+  })).sort((left, right) => left.id.localeCompare(right.id) || left.version.localeCompare(right.version));
+  return createHash('sha256').update(canonicalJson(snapshot)).digest('hex');
 }
 
 export function resolveBotProfile(profiles, assignment, task) {
