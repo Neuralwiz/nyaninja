@@ -1,15 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { NyaNinjaExecutionAgent } from '../src/runner/nyaninja-execution-agent.mjs';
+import { executeReadOnlyTerminalBatch } from '../src/runner/terminal-batch-executor.mjs';
+import { validateTerminalBatchInput, readHeadTail, terminalText } from '../src/runner/terminal-session.mjs';
 
 const stream = value => new ReadableStream({
   start(controller) { controller.enqueue(new TextEncoder().encode(value)); controller.close(); }
 });
 
-test('terminal batch runs independent allowlisted diagnostics concurrently on one imported snapshot', async () => {
-  const agent = Object.create(NyaNinjaExecutionAgent.prototype);
-  agent.terminalQueue = Promise.resolve();
-  let imports = 0, active = 0, maximum = 0;
+test('terminal batch runs independent allowlisted diagnostics concurrently on one imported container snapshot', async () => {
+  const request = validateTerminalBatchInput({
+    commands: [
+      { id: 'status', command: 'git status --short' },
+      { id: 'search', command: 'rg -n TODO src' },
+      { id: 'version', command: 'node --version' }
+    ]
+  });
+  let active = 0, maximum = 0;
   const calls = [];
   const container = {
     exec: async (argv, options) => {
@@ -24,48 +30,31 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
       };
     }
   };
-  agent.ensureContainer = async () => container;
-  agent.importWorkspace = async (_container, snapshot) => {
-    imports++;
-    assert.equal(snapshot.revision, 42);
-    return { imported: 2, revision: 42 };
-  };
-  const result = await agent.executeTerminalBatch({
-    commands: [
-      { id: 'status', command: 'git status --short' },
-      { id: 'search', command: 'rg -n TODO src' },
-      { id: 'version', command: 'node --version' }
-    ]
-  }, { revision: 42 }, []);
-  assert.equal(imports, 1);
+  const result = await executeReadOnlyTerminalBatch({
+    container, commands: request.commands, readHeadTail, terminalText, maxOutputBytes: 40_000
+  });
   assert.equal(maximum, 3);
   assert.equal(result.status, 'completed');
-  assert.equal(result.mode, 'parallel_read_only');
-  assert.equal(result.workspaceRevision, 42);
+  assert.equal(result.commandCount, 3);
   assert.deepEqual(result.commands.map(item => item.id), ['status', 'search', 'version']);
-  assert.ok(calls.every(call => call.argv[0] === 'timeout' && call.argv.includes('bash') === false));
+  assert.ok(calls.every(call => call.argv[0] === 'timeout' && !call.argv.includes('bash')));
   assert.equal(result.commands[0].success, true);
 });
 
-test('terminal batch queues behind other terminal work and never exports or synchronizes writes', async () => {
-  const agent = Object.create(NyaNinjaExecutionAgent.prototype);
-  let entered = false, release;
-  agent.terminalQueue = new Promise(resolve => { release = resolve; });
-  agent.ensureContainer = async () => ({
-    exec: async () => {
-      entered = true;
-      return { stdout: stream('ok'), stderr: stream(''), exitCode: Promise.resolve(0) };
-    }
+test('one failed terminal diagnostic remains isolated while sibling diagnostics still settle', async () => {
+  const request = validateTerminalBatchInput({
+    commands: [{ id: 'ok', command: 'pwd' }, { id: 'bad', command: 'ls' }]
   });
-  agent.importWorkspace = async () => ({ imported: 0 });
-  const resultPromise = agent.executeTerminalBatch({
-    commands: [{ id: 'one', command: 'pwd' }, { id: 'two', command: 'ls' }]
-  }, { revision: 1 }, []);
-  await new Promise(resolve => setTimeout(resolve, 10));
-  assert.equal(entered, false);
-  release();
-  const result = await resultPromise;
-  assert.equal(entered, true);
-  assert.equal(result.status, 'completed');
-  assert.equal(Object.hasOwn(result, 'workspaceFiles'), false);
+  const container = {
+    exec: async argv => {
+      if (argv.includes('ls')) throw new Error('CONTAINER_COMMAND_UNAVAILABLE');
+      return { stdout: stream('/workspace'), stderr: stream(''), exitCode: Promise.resolve(0) };
+    }
+  };
+  const result = await executeReadOnlyTerminalBatch({
+    container, commands: request.commands, readHeadTail, terminalText, maxOutputBytes: 40_000
+  });
+  assert.equal(result.status, 'partial');
+  assert.equal(result.commands.find(item => item.id === 'ok').success, true);
+  assert.equal(result.commands.find(item => item.id === 'bad').errorCode, 'CONTAINER_COMMAND_UNAVAILABLE');
 });

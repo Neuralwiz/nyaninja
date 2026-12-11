@@ -7,7 +7,7 @@ import path from 'node:path';
 import net from 'node:net';
 import {
   CONTAINER_FILE_SCRIPT, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER, TERMINAL_SESSION_WRAPPER,
-  readHeadTail, terminalText, validateJobInput
+  readHeadTail, terminalText, validateJobInput, validateTerminalBatchInput
 } from '../src/runner/terminal-session.mjs';
 
 const hasPython = spawnSync('python3', ['--version']).status === 0;
@@ -115,4 +115,49 @@ test('job requests are typed: ids, ports, waits and patterns are bounded', () =>
     { op: 'wait', id: 'ja1b2c3d4', waitSeconds: 999 }, { op: 'start', id: 'ja1b2c3d4', command: 'ls', cwd: '/etc' }, { op: 'kill', id: 'ja1b2c3d4' }, { op: 'preview' }]) {
     assert.throws(() => validateJobInput(bad), undefined, JSON.stringify(bad));
   }
+});
+
+
+test('parallel terminal batches accept only bounded shell-free read diagnostics', () => {
+  const request = validateTerminalBatchInput({
+    commands: [
+      { id: 'status', command: 'git status --short' },
+      { id: 'search', command: 'rg -n TODO src' },
+      { id: 'version', command: 'node --version' }
+    ]
+  });
+  assert.equal(request.commands.length, 3);
+  assert.deepEqual(request.commands[0].argv, ['--no-pager', 'status', '--short']);
+  assert.equal(request.commands[0].cwd, '/workspace');
+  assert.equal(request.commands[2].executable, 'node');
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'git status' }, { id: 'b', command: 'rm -rf src' }]
+  }), /TERMINAL_BATCH_COMMAND_NOT_READ_ONLY/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'git status; touch pwned' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_COMMAND_INVALID/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'find . -exec rm -rf {} ;' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_COMMAND_INVALID/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'node -e process.exit(1)' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_COMMAND_NOT_READ_ONLY/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'same', command: 'pwd' }, { id: 'same', command: 'ls' }]
+  }), /TERMINAL_BATCH_COMMAND_INVALID/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: Array.from({ length: 5 }, (_, i) => ({ id: 'c' + i, command: 'pwd' }))
+  }), /TERMINAL_BATCH_COMMANDS_INVALID/);
+});
+
+test('parallel terminal batches restrict git to observational subcommands and flags', () => {
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'git reset --hard' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_GIT_OPERATION_NOT_READ_ONLY/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'git status --porcelain=v2' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_GIT_ARGUMENT_NOT_READ_ONLY/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'git diff --output=changed.patch' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_GIT_ARGUMENT_NOT_READ_ONLY/);
 });

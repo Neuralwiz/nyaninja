@@ -1,4 +1,4 @@
-const SENSITIVE_KEY = /(?:api.?key|access.?token|refresh.?token|password|passwd|secret|authorization|cookie|private.?key|credential)/i;
+const SENSITIVE_KEY = /(?:api.?key|token|password|passwd|secret|authorization|cookie|private.?key|credential)/i;
 const SECRET_TEXT = /(?:Bearer\s+)[A-Za-z0-9._~+\/-]+=*|(?:xai-|sk-)[A-Za-z0-9_-]{12,}|([?&](?:token|key|secret|signature)=)[^&\s]+/gi;
 
 function boundedContext(value, depth = 0) {

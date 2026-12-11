@@ -77,6 +77,6 @@ test('SubNinja review rejects oversized contexts and redacts sensitive fields be
   assert.equal(received.nested.token, '[redacted]');
   await assert.rejects(runSubNinjaReview({
     patternEngine: engine, subNinja: bridge, runId: 'subninja-redact',
-    goal: 'Oversized context', context: { data: 'x'.repeat(8000) }
+    goal: 'Oversized context', context: { data: Array.from({ length: 10 }, () => 'x'.repeat(2000)) }
   }), /SUBNINJA_REVIEW_CONTEXT_TOO_LARGE/);
 });
