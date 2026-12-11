@@ -153,6 +153,22 @@ export function nyaninjaPage(op, input = {}) {
     }
     return clean(parts.join('\n'), limit);
   };
+  // Explicit expectations search the complete rendered page; the digest and model context stay bounded.
+  const deepIncludesText = query => {
+    const needle = clean(query, 300).toLowerCase();
+    if (!needle) return false;
+    for (const entry of scopes()) {
+      const scope = entry.scope;
+      try {
+        if ('body' in scope) {
+          if (scope.body && scope.body.innerText.toLowerCase().includes(needle)) return true;
+        } else {
+          for (const child of scope.children || []) if (child.innerText && child.innerText.toLowerCase().includes(needle)) return true;
+        }
+      } catch {}
+    }
+    return false;
+  };
   const deepActive = () => {
     let active = document.activeElement;
     for (let depth = 0; active && depth < 12; depth++) {
@@ -503,7 +519,7 @@ export function nyaninjaPage(op, input = {}) {
       activeRef: active && active.getAttribute ? active.getAttribute(ATTR) : null,
       active: active && active !== document.body ? fieldState(active) : null,
       target: input.ref ? fieldState(target ? target.el : null) : null,
-      containsText: input.expectText ? text.toLowerCase().includes(String(input.expectText).toLowerCase()) : null,
+      containsText: input.expectText ? deepIncludesText(input.expectText) : null,
       gameDigest: game ? digest(game) : null,
       dialogs: freshDialogs(diag)
     };
