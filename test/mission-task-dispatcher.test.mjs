@@ -64,8 +64,13 @@ test('runtime dispatches compiled mission tasks through an exact trusted ToolReg
   });
   assert.equal(result.status, 'completed');
   assert.equal(await app.journal.verify(), true);
-  assert.ok(app.journal.entries.some(entry => entry.name === 'mission.task_started'));
-  assert.ok(app.journal.entries.some(entry => entry.name === 'mission.task_completed'));
+  const startedReceipt = app.journal.entries.find(entry => entry.name === 'mission.task_started');
+  const completedReceipt = app.journal.entries.find(entry => entry.name === 'mission.task_completed');
+  assert.ok(startedReceipt);
+  assert.ok(completedReceipt);
+  assert.match(startedReceipt.input.correlationId, /^task:[a-f0-9]{48}$/);
+  assert.equal(completedReceipt.input.correlationId, startedReceipt.input.correlationId);
+  assert.equal(completedReceipt.input.parentReceiptHash, startedReceipt.hash);
   assert.ok(forwarded.includes('mission.task_started'));
   assert.equal(JSON.stringify(app.journal.entries).includes('toolArguments'), false);
   assert.equal(calls.length, 1);
