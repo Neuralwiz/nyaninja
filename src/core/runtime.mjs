@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson, memoryJournalStore, RunJournal } from './journal.mjs';
+import { createMissionReplaySnapshot } from './mission-replay-projection.mjs';
 import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
@@ -219,6 +220,9 @@ export function createNyaNinjaRuntime({
   const consolidateMissionExperience = async ({ limit = 500 } = {}) =>
     consolidateExperience({ journal: sharedJournal, limit });
 
+  const getMissionReplaySnapshot = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
+    createMissionReplaySnapshot({ journal: sharedJournal, missionId: requestedMissionId, limit });
+
   const evaluateJournalAttention = async ({ currentFocusId = null, maxFocus = 5, limit = 48 } = {}) => {
     const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
     return evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
@@ -290,6 +294,7 @@ export function createNyaNinjaRuntime({
     evaluateMissionTwin,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
+    getMissionReplaySnapshot,
     consolidateMissionExperience,
     patternEngine,
     subNinja,
