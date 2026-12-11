@@ -96,7 +96,7 @@ test('asset audit verifies source reference, packaged artifact and successful Br
 
 test('sprite QA is collected from rendered NyaKit snapshots and bound to exact asset hashes', () => {
   const spriteRow = {
-    id: 'hero', kind: 'sprite',
+    id: 'hero', kind: 'sprite', url: '/assets/hero-main.png',
     assetEvidence: { assetId: 'hero-main', sha256: 'a'.repeat(64) },
     keyed: true, hadAlpha: false, edgeOpaqueCoverage: 0, canvasCoverage: 0.42, issues: []
   };
@@ -108,6 +108,7 @@ test('sprite QA is collected from rendered NyaKit snapshots and bound to exact a
   assert.equal(evidence.length, 1);
   assert.equal(evidence[0].assetId, 'hero-main');
   assert.equal(evidence[0].sha256, 'a'.repeat(64));
+  assert.equal(evidence[0].url, '/assets/hero-main.png');
 
   const result = auditProjectAssetUsage({
     assets, workspaceFiles, artifactFiles,
@@ -142,7 +143,7 @@ test('sprite audit fails on retained backgrounds and hash-mismatched sprite prov
   const badBackground = auditProjectAssetUsage({
     assets, workspaceFiles, artifactFiles,
     browserEvidence: { ...base, spriteAssets: [{
-      assetId: 'hero-main', sha256: 'a'.repeat(64), keyed: false, hadAlpha: false,
+      assetId: 'hero-main', sha256: 'a'.repeat(64), url: '/assets/hero-main.png', keyed: false, hadAlpha: false,
       edgeOpaqueCoverage: 1, issues: ['BACKGROUND_NOT_REMOVED']
     }] }
   });
@@ -152,12 +153,22 @@ test('sprite audit fails on retained backgrounds and hash-mismatched sprite prov
   const wrongHash = auditProjectAssetUsage({
     assets, workspaceFiles, artifactFiles,
     browserEvidence: { ...base, spriteAssets: [{
-      assetId: 'hero-main', sha256: 'b'.repeat(64), keyed: true, hadAlpha: false,
+      assetId: 'hero-main', sha256: 'b'.repeat(64), url: '/assets/hero-main.png', keyed: true, hadAlpha: false,
       edgeOpaqueCoverage: 0, issues: []
     }] }
   });
   assert.equal(wrongHash.status, 'failed');
   assert.equal(wrongHash.items[0].status, 'sprite_provenance_mismatch');
+
+  const wrongSource = auditProjectAssetUsage({
+    assets, workspaceFiles, artifactFiles,
+    browserEvidence: { ...base, spriteAssets: [{
+      assetId: 'hero-main', sha256: 'a'.repeat(64), url: '/assets/other-image.png',
+      keyed: true, hadAlpha: false, edgeOpaqueCoverage: 0, issues: []
+    }] }
+  });
+  assert.equal(wrongSource.status, 'failed');
+  assert.equal(wrongSource.items[0].status, 'sprite_provenance_mismatch');
 });
 
 test('asset audit requires exact rendered hash provenance for bound animation frames', () => {
