@@ -190,7 +190,7 @@ const firstIdentity = chatRequestIdentities[0];
 check('the very first chat request creates a real project Mission and unique owner-message identity',
   /^[a-f0-9]{32}$/.test(firstIdentity.projectId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.missionId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.clientMessageId || ''), JSON.stringify(firstIdentity));
 try {
-  await page.waitForFunction(() => /sv\\.wikipedia\\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
+  await page.waitForFunction(() => /sv\.wikipedia\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
 } catch (error) {
   const diagnostics = await page.evaluate(() => ({
     labels: [...document.querySelectorAll('.turn-label')].map(node => node.textContent),
