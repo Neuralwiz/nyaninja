@@ -226,3 +226,32 @@ test('GitHub snapshot materialization rejects a manifest whose stored digest doe
   const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: fixtureFetch(fixture.routes) });
   await assert.rejects(provider.materializeSnapshot({ manifest: fixture.manifest, manifestSha256: 'f'.repeat(64) }), /GITHUB_REPOSITORY_MANIFEST_HASH_MISMATCH/);
 });
+
+
+test('GitHub snapshot materialization enforces file, total-size and path-collision limits before network access', async () => {
+  let calls = 0;
+  const provider = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: async () => { calls += 1; throw new Error('network should not be reached'); }
+  });
+  const oversized = {
+    schema: 'nyaninja/github-repository-manifest/v1', provider: 'github',
+    repository: 'Neuralwiz/NyaNinja', resolvedCommitSha: 'a'.repeat(40),
+    upstreamTreeSha: 'b'.repeat(40), complete: true, fileCount: 1,
+    files: [{ path: 'src/large.txt', sha: 'c'.repeat(40), size: 256 * 1024 + 1, mode: '100644' }]
+  };
+  const oversizedSha = createHash('sha256').update(canonicalJson(oversized)).digest('hex');
+  await assert.rejects(provider.materializeSnapshot({ manifest: oversized, manifestSha256: oversizedSha }),
+    /GITHUB_REPOSITORY_MATERIALIZATION_FILE_SIZE_LIMIT_EXCEEDED/);
+  const collision = {
+    ...oversized, fileCount: 2,
+    files: [
+      { path: 'src/Readme.ts', sha: 'd'.repeat(40), size: 1, mode: '100644' },
+      { path: 'src/readme.ts', sha: 'e'.repeat(40), size: 1, mode: '100644' }
+    ]
+  };
+  const collisionSha = createHash('sha256').update(canonicalJson(collision)).digest('hex');
+  await assert.rejects(provider.materializeSnapshot({ manifest: collision, manifestSha256: collisionSha }),
+    /GITHUB_REPOSITORY_PATH_COLLISION/);
+  assert.equal(calls, 0);
+});
