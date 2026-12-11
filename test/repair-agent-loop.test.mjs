@@ -9,6 +9,7 @@ test('repair loop explicitly binds immutable attempt capsule A to final capsule 
     baseline: { sourceSha256: sha256('baseline'), status: 'captured', files: [] },
     evaluator: { id: 'test-evaluator', sha256: sha256('evaluator') },
     environment: { execution: 'test-sandbox', hostFallback: false },
+    candidates: [{ id: 'candidate-1', eligible: true }],
     decision: { status: 'candidate_selected_pending_review', candidateId: 'candidate-1' }
   });
   const episode = {
@@ -19,7 +20,7 @@ test('repair loop explicitly binds immutable attempt capsule A to final capsule 
   const result = await runRepairAgentLoop(async () => ({
     status: 'candidate_selected_pending_review',
     selectedCandidateId: 'candidate-1',
-    candidates: [],
+    candidates: [{ id: 'candidate-1', eligible: true }],
     capsule: baseCapsule,
     repairEpisode: episode,
     episodeJournal: { status: 'recorded' }
@@ -49,6 +50,23 @@ test('repair loop explicitly binds immutable attempt capsule A to final capsule 
   );
 });
 
+
+test('repair loop fails closed when a selected candidate is absent or ineligible', async () => {
+  const result = await runRepairAgentLoop(async () => ({
+    status: 'candidate_selected_pending_review',
+    selectedCandidateId: 'ghost-candidate',
+    candidates: []
+  }), {
+    goal: 'reject an impossible selection',
+    model: { propose: async () => ({ candidates: [] }) }
+  }, { maxAttempts: 1 });
+
+  assert.equal(result.status, 'repair_loop_exhausted');
+  assert.equal(result.repairLoop.attempts.length, 1);
+  assert.equal(result.repairLoop.attempts[0].status, 'error');
+  assert.equal(result.repairLoop.attempts[0].errorCode, 'REPAIR_SELECTED_CANDIDATE_NOT_ELIGIBLE');
+  assert.equal(result.selectedCandidateId, undefined);
+});
 
 test('repair loop streams attempt lifecycle and forwards repair engine events', async () => {
   const events = [];
@@ -140,6 +158,7 @@ test('initial cross-surface evidence is bound into the first proposal and retain
     baseline: { sourceSha256: sha256('evidence-baseline'), status: 'captured', files: [] },
     evaluator: { id: 'evidence-graph-evaluator', sha256: sha256('evidence-evaluator') },
     environment: { execution: 'test-sandbox' },
+    candidates: [{ id: 'candidate-evidence', eligible: true }],
     decision: { status: 'candidate_selected_pending_review', candidateId: 'candidate-evidence' }
   });
   const result = await runRepairAgentLoop(async input => {
@@ -150,7 +169,7 @@ test('initial cross-surface evidence is bound into the first proposal and retain
     return {
       status: 'candidate_selected_pending_review',
       selectedCandidateId: 'candidate-evidence',
-      candidates: [],
+      candidates: [{ id: 'candidate-evidence', eligible: true }],
       capsule: baseCapsule
     };
   }, {
@@ -181,7 +200,7 @@ test('math lab and browser observations flow into the shared repair evidence gra
   let captured;
   await runRepairAgentLoop(async input => {
     captured = input.repairContext.repairEvidenceGraph;
-    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'evidence-bound', candidates: [] };
+    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'evidence-bound', candidates: [{ id: 'evidence-bound', eligible: true }] };
   }, {
     goal: 'repair based on runtime and math evidence',
     sourceCommitSha: commit,
@@ -257,7 +276,7 @@ test('repair loop preserves diagnostic history when a Mission is resumed', async
   let seen = null;
   const result = await runRepairAgentLoop(async input => {
     seen = input.repairContext.diagnosticHistory;
-    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'candidate-resume', candidates: [] };
+    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'candidate-resume', candidates: [{ id: 'candidate-resume', eligible: true }] };
   }, {
     goal: 'resume repair with existing evidence',
     repairContext: { diagnosticHistory: [prior] },
