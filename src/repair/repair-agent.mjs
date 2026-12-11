@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { authorizeWriteSet, getProtectedPaths, isSensitiveProjectPath, normalizeProjectPath, WRITE_POLICY_SCHEMA } from '../policy/write-scope.mjs';
-import { canonicalJson, createChangeCapsule, sha256 } from './change-capsule.mjs';
+import { canonicalJson, createChangeCapsule, sha256, verifyChangeCapsule } from './change-capsule.mjs';
 import { selectRepairCandidate } from './candidate-selector.mjs';
 import { appendRepairEpisode, createRepairEpisode } from './repair-episode.mjs';
 import { analyzeRepairFailure } from './failure-intelligence.mjs';
@@ -1072,6 +1072,28 @@ function summarizeRepairCandidate(candidate) {
  * runtime callback, policy, baseline project and independent executor contract.
  */
 
+function validateSelectedRepairResult(result) {
+  if (result?.status !== 'candidate_selected_pending_review') return null;
+  const candidateId = typeof result.selectedCandidateId === 'string' ? result.selectedCandidateId : '';
+  const candidates = Array.isArray(result.candidates) ? result.candidates : [];
+  const matches = candidates.filter(candidate => candidate?.id === candidateId);
+  if (!candidateId || matches.length !== 1 || matches[0].eligible !== true) {
+    return 'REPAIR_SELECTED_CANDIDATE_NOT_ELIGIBLE';
+  }
+  if (result.capsule != null) {
+    if (!verifyChangeCapsule(result.capsule) ||
+        result.capsule.decision?.status !== 'candidate_selected_pending_review' ||
+        result.capsule.decision?.candidateId !== candidateId) {
+      return 'REPAIR_SELECTED_CANDIDATE_CAPSULE_MISMATCH';
+    }
+    const capsuleMatches = (result.capsule.candidates ?? []).filter(candidate => candidate?.id === candidateId);
+    if (capsuleMatches.length !== 1 || capsuleMatches[0].eligible !== true) {
+      return 'REPAIR_SELECTED_CANDIDATE_CAPSULE_EVIDENCE_MISSING';
+    }
+  }
+  return null;
+}
+
 export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttempts = 3, onEvent = input.onEvent } = {}) {
   if (typeof runRepairAgent !== 'function') throw new Error('REPAIR_LOOP_RUNNER_REQUIRED');
   if (typeof input.model?.propose !== 'function') throw new Error('REPAIR_LOOP_MODEL_REQUIRED');
@@ -1156,6 +1178,12 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
         } : {})
       };
       result = await runRepairAgent({ ...input, model, repairContext: attemptRepairContext, onEvent: event => emit({ ...event, attempt }) });
+      const selectionErrorCode = validateSelectedRepairResult(result);
+      if (selectionErrorCode) {
+        const error = new Error(selectionErrorCode);
+        error.code = selectionErrorCode;
+        throw error;
+      }
     } catch (error) {
       const errorCode = String(error?.code ?? error?.message ?? error?.name ?? 'REPAIR_AGENT_ATTEMPT_FAILED').slice(0, 240);
       if (input.signal?.aborted || errorCode === 'REPAIR_AGENT_ABORTED' || errorCode === 'ABORT_ERR') {
