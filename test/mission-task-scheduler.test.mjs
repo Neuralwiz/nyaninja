@@ -29,6 +29,18 @@ test('recovery envelope is stable for the same immutable execution identity and 
   assert.equal(first.idempotencyKey, resumed.idempotencyKey);
   assert.notEqual(first.digest, upgraded.digest);
   assert.notEqual(first.idempotencyKey, upgraded.idempotencyKey);
+  const verifierV1 = createMissionRecoveryEnvelope({
+    compiledPlan: compiled, task: buildTask,
+    executionBinding: { ...bindingV1, verifierBinding: { id: 'verify_probe', version: '1.0.0', evaluatorDigest: 'b'.repeat(64) } }
+  });
+  const verifierV2 = createMissionRecoveryEnvelope({
+    compiledPlan: compiled, task: buildTask,
+    executionBinding: { ...bindingV1, verifierBinding: { id: 'verify_probe', version: '2.0.0', evaluatorDigest: 'c'.repeat(64) } }
+  });
+  assert.equal(verifierV1.idempotencyKey, verifierV2.idempotencyKey);
+  assert.notEqual(verifierV1.digest, verifierV2.digest);
+  assert.equal(verifyMissionRecoveryEnvelope(verifierV1), true);
+  assert.equal(verifyMissionRecoveryEnvelope(verifierV2), true);
   assert.equal(verifyMissionRecoveryEnvelope({ ...first, taskId: 'other' }), false);
 });
 
