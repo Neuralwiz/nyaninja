@@ -22,6 +22,7 @@ import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
 import { createGitHubRepositorySnapshotStore } from './github-repository-snapshot-store.mjs';
 import { createGitHubRepositoryWorkspaceSnapshot } from './github-repository-workspace-snapshot.mjs';
+import { verifyRunnerWorkspaceSnapshotProvenance } from './workspace-snapshot-provenance.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
 import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 
@@ -300,13 +301,7 @@ export class RepairCoordinator extends DurableObject {
   async readWorkspaceExecutionSnapshotForRunner(input) {
     const binding = await this.bridge.authorizeWorkspaceSnapshot(input);
     const snapshot = await this.projectWorkspaceStore.readExecutionSnapshot({ snapshotId: binding.snapshotId });
-    if (!snapshot || snapshot.revision !== binding.revision || snapshot.manifestSha256 !== binding.manifestSha256) throw new Error('RUNNER_WORKSPACE_SNAPSHOT_BINDING_MISMATCH');
-    if (snapshot.source && (
-      snapshot.source.provider !== 'github' ||
-      snapshot.source.repository !== binding.source?.repository ||
-      snapshot.source.commitSha !== binding.source?.commitSha
-    )) throw new Error('RUNNER_WORKSPACE_SOURCE_BINDING_MISMATCH');
-    return snapshot;
+    return verifyRunnerWorkspaceSnapshotProvenance(snapshot, binding);
   }
 
   appendJournalEntry({ key, value } = {}) { return this.journalStore.append(key, value); }
