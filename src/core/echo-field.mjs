@@ -6,8 +6,10 @@ function fail(code) { throw new Error(code); }
 function clamp(value) { return Math.max(0, Math.min(1, value)); }
 function eventClass(event) {
   const name = String(event?.name ?? '').toLowerCase();
+  // Preserve the semantic channel before interpreting a failed outcome.
+  // A failed verification is still a verification event, not a generic error.
+  if (/verif/.test(name) || event?.kind === 'verification') return 'verification';
   if (/fail|error|crash|exception/.test(name) || event?.status === 'failed') return 'error';
-  if (/verif/.test(name)) return 'verification';
   if (/workspace|file|asset/.test(name)) return 'workspace';
   if (/tool|browser|terminal|http/.test(name)) return 'tool';
   if (/plan|task|mission/.test(name)) return 'orchestration';
