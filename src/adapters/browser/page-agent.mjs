@@ -447,6 +447,10 @@ export function nyaninjaPage(op, input = {}) {
       if (info.disabled) node.disabled = true;
       if (info.sensitive) node.sensitive = true;
       if (info.href) node.href = info.href.slice(0, 160);
+      if (info.tag) node.tag = info.tag;
+      if (info.type) node.inputType = info.type;
+      if (info.form) node.form = { method: info.form.method, search: info.form.search, password: info.form.password };
+      if (info.submitsForm) node.submitsForm = true;
       if (!item.inView) node.offscreen = true;
       else {
         // On screen but under something else (a cookie banner, a dialog): the model must not aim at it.

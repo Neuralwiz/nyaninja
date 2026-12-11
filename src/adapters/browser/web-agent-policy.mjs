@@ -294,5 +294,6 @@ export function snapshotModelText(snapshot) {
     (view ? '\nViewport: ' + view.width + 'x' + view.height + ' CSS px' + (view.dpr && view.dpr !== 1 ? ' (screenshot pixels = CSS px x ' + view.dpr + ')' : '') + ', scrollY ' + (snapshot.scrollY ?? 0) + ' of ' + (snapshot.scrollHeight ?? 0) : '') +
     '\nElements (in view first, reading order; @x,y,w,h is the box in viewport CSS px):\n' + nodes.join('\n') + truncated + frames +
     (snapshot?.game ? '\nGame state (the page\'s own game contract): ' + snapshot.game : '') +
+    (snapshot?.websiteMap ? '\nWebsite map (deterministic affordance summary):\n' + JSON.stringify(snapshot.websiteMap) : '') +
     '\nVisible text:\n' + (snapshot?.text ?? ''), snapshot?.url ?? '');
 }

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { canonicalJson } from '../../core/journal.mjs';
+import { buildWebsiteMap } from './website-intelligence.mjs';
 import { buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtractProgram, buildFindProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from './page-agent.mjs';
 import { documentFrom, readerModelText, readerResult } from '../web/web-reader.mjs';
 import {
@@ -57,7 +58,7 @@ export function createBrowserTools({ runBrowser, emit = () => {}, onDocument = n
       const evidence = evidenceOf(raw);
       const payload = evidence?.nyaninja;
       const output = payload?.snapshot
-        ? { status: 'ok', snapshot: payload.snapshot, marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
+        ? { status: 'ok', snapshot: { ...payload.snapshot, websiteMap: buildWebsiteMap(payload.snapshot) }, marked: payload.marked === true, notice: noticeOf(raw), screenshot: deliverableScreenshot(evidence) }
         : { status: 'failed', reason: payload?.error ?? safeError(raw), notice: noticeOf(raw), screenshot: null };
       emit({ type: 'execution.browser_completed', tool: 'browser_snapshot', status: output.status, success: output.status === 'ok' });
       return output;

@@ -1,0 +1,36 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { buildWebsiteMap } from '../src/adapters/browser/website-intelligence.mjs';
+
+test('website map turns browser observations into bounded semantic affordances', () => {
+  const map = buildWebsiteMap({
+    title: 'Account checkout',
+    url: 'https://shop.example/checkout?session=private',
+    nodes: [
+      { ref: 'e1', role: 'heading', tag: 'h1', name: 'Checkout' },
+      { ref: 'e2', role: 'searchbox', tag: 'input', name: 'Search products', form: { search: true, method: 'get' } },
+      { ref: 'e3', role: 'textbox', tag: 'input', inputType: 'password', name: 'Password', sensitive: true, form: { password: true, method: 'post' } },
+      { ref: 'e4', role: 'button', name: 'Place order', submitsForm: true },
+      { ref: 'e5', role: 'link', name: 'Returns', href: 'https://shop.example/returns' },
+      { ref: 'e6', role: 'button', name: 'Continue', covered: 'dialog "Consent"' },
+      { ref: 'e7', role: 'button', name: 'Disabled', disabled: true }
+    ],
+    frames: [{ prefix: 'f123', title: 'Payment provider', url: 'https://pay.example/frame', nodes: [{ ref: 'f123e1', role: 'textbox', name: 'Card number', sensitive: true }] }]
+  });
+  assert.equal(map.schema, 'nyaninja/website-map/v1');
+  assert.deepEqual(map.structure.headings.map(item => item.text), ['Checkout']);
+  assert.deepEqual(map.affordances.signals, ['search', 'authentication', 'form_submission', 'commerce']);
+  assert.equal(map.affordances.fields.length, 3);
+  assert.equal(map.affordances.navigation[0].href, 'https://shop.example/returns');
+  assert.equal(map.blockers.length, 4);
+  assert.equal(map.frames[0].nodeCount, 1);
+  assert.equal(map.counts.elements, 8);
+});
+
+test('website map tolerates empty, malformed and oversized observations', () => {
+  assert.deepEqual(buildWebsiteMap({}).counts, { elements: 0, actions: 0, fields: 0, links: 0, blockers: 0, frames: 0 });
+  const nodes = Array.from({ length: 300 }, (_, index) => ({ ref: 'e' + index, role: 'button', name: 'Action ' + index }));
+  const map = buildWebsiteMap({ nodes });
+  assert.equal(map.affordances.actions.length, 24);
+  assert.equal(map.counts.elements, 300);
+});
