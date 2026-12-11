@@ -93,22 +93,56 @@ export async function resolvePrediction({ journal, predictionId, outcomeId, evid
   const correct = predictedOutcomeId === outcomeId;
   const brierScore = outcomes.reduce((sum, item) =>
     sum + (item.probability - (item.id === outcomeId ? 1 : 0)) ** 2, 0);
+  const logLoss = -Math.log(Math.max(probability, Number.EPSILON));
   const receipt = await journal.append({
     kind: 'prediction', name: 'reality.prediction_resolved', status: 'completed',
     input: { predictionId, predictionReceiptHash: forecast.hash },
     output: {
-      outcomeId, predictedOutcomeId, correct, probabilityAssigned: probability, brierScore,
+      outcomeId, predictedOutcomeId, correct, probabilityAssigned: probability, brierScore, logLoss,
       evidence: { kind: 'observed', ref: evidence.ref, digest: evidence.digest, observedAt: evidence.observedAt }
     },
     startedAt: evidence.observedAt, finishedAt: evidence.observedAt
   });
   return Object.freeze({
     status: 'resolved', predictionId, outcomeId, predictedOutcomeId, correct, probabilityAssigned: probability,
-    brierScore, journalReceipt: { id: receipt.id, hash: receipt.hash }
+    brierScore, logLoss, journalReceipt: { id: receipt.id, hash: receipt.hash }
   });
 }
 
-/** Summarize resolved forecasts only; no calibration claim is made for small samples. */
+function buildConfidenceProfile(rows) {
+  const bins = Array.from({ length: 10 }, (_, index) => ({
+    lower: index / 10, upper: (index + 1) / 10, count: 0, confidenceTotal: 0, correct: 0
+  }));
+  for (const row of rows) {
+    const index = Math.min(9, Math.floor(row.confidence * 10));
+    const bin = bins[index];
+    bin.count++;
+    bin.confidenceTotal += row.confidence;
+    if (row.correct) bin.correct++;
+  }
+  const populated = bins.filter(bin => bin.count > 0).map(bin => Object.freeze({
+    lower: bin.lower, upper: bin.upper, count: bin.count,
+    meanConfidence: bin.confidenceTotal / bin.count,
+    accuracy: bin.correct / bin.count
+  }));
+  const sufficientlyPopulated = rows.length >= 20 && populated.every(bin => bin.count >= 5);
+  const expectedCalibrationError = sufficientlyPopulated
+    ? populated.reduce((sum, bin) => sum + bin.count / rows.length *
+      Math.abs(bin.meanConfidence - bin.accuracy), 0)
+    : null;
+  return Object.freeze({
+    bins: Object.freeze(populated),
+    expectedCalibrationError,
+    status: expectedCalibrationError === null ? 'insufficient_sample' : 'diagnostic_available',
+    minimumBinCount: 5,
+    minimumTotalCount: 20
+  });
+}
+
+/**
+ * Summarize forecast accuracy and confidence reliability. This is a diagnostic
+ * self-model only: it never changes policy, memory, strategy or action authority.
+ */
 export async function summarizePredictionCalibration({ journal, projectId = null } = {}) {
   if (!journal || typeof journal.verify !== 'function' || !Array.isArray(journal.entries)) fail('PREDICTION_JOURNAL_REQUIRED');
   if (!await journal.verify()) fail('PREDICTION_JOURNAL_INTEGRITY_INVALID');
@@ -118,15 +152,34 @@ export async function summarizePredictionCalibration({ journal, projectId = null
     .map(entry => [entry.input.predictionId, entry]));
   const resolved = journal.entries.filter(entry => entry.name === 'reality.prediction_resolved' &&
     forecasts.has(entry.input?.predictionId));
-  const scores = resolved.map(entry => entry.output.brierScore).filter(Number.isFinite);
+  const rows = resolved.flatMap(entry => {
+    const forecast = forecasts.get(entry.input.predictionId);
+    const outcomes = forecast?.output?.outcomes;
+    const outcomeId = entry.output?.outcomeId;
+    if (!Array.isArray(outcomes) || !outcomes.some(item => item.id === outcomeId)) return [];
+    const top = [...outcomes].sort((a, b) => b.probability - a.probability || a.id.localeCompare(b.id))[0];
+    const assigned = outcomes.find(item => item.id === outcomeId).probability;
+    return [{
+      confidence: top.probability,
+      correct: top.id === outcomeId,
+      brierScore: Number.isFinite(entry.output?.brierScore) ? entry.output.brierScore : null,
+      logLoss: -Math.log(Math.max(assigned, Number.EPSILON))
+    }];
+  });
+  const scores = rows.map(row => row.brierScore).filter(Number.isFinite);
   const meanBrierScore = scores.length
     ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null;
-  const hitRate = resolved.length
-    ? resolved.filter(entry => entry.output.correct === true).length / resolved.length : null;
+  const meanLogLoss = rows.length
+    ? rows.reduce((sum, row) => sum + row.logLoss, 0) / rows.length : null;
+  const hitRate = rows.length
+    ? rows.filter(row => row.correct).length / rows.length : null;
+  const confidenceProfile = buildConfidenceProfile(rows);
   return Object.freeze({
-    status: scores.length >= 20 ? 'sample_available' : 'insufficient_sample',
-    recorded: forecasts.size, resolved: scores.length, pending: forecasts.size - scores.length,
-    meanBrierScore, hitRate, calibrationClaim: false,
-    note: 'Descriptive scoring only; no automatic policy, memory, or confidence update.'
+    status: rows.length >= 20 ? 'sample_available' : 'insufficient_sample',
+    recorded: forecasts.size, resolved: rows.length, pending: Math.max(0, forecasts.size - rows.length),
+    meanBrierScore, meanLogLoss, hitRate,
+    confidenceProfile,
+    calibrationClaim: false,
+    note: 'Descriptive scoring only; confidence diagnostics never update policy, memory, strategy, or action authority.'
   });
 }

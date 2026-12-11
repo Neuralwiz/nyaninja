@@ -41,13 +41,14 @@ test('rejects malformed probability distributions and duplicate prediction IDs',
   await assert.rejects(recordPrediction({ journal, prediction: forecast() }), /PREDICTION_ID_DUPLICATE/);
 });
 
-test('resolves a forecast only with observed in-horizon evidence and computes Brier score', async () => {
+test('resolves a forecast only with observed in-horizon evidence and computes proper scores', async () => {
   const journal = new RunJournal({ runId: 'prediction-resolve', projectId: 'project-a' });
   await recordPrediction({ journal, prediction: forecast() });
   const result = await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence });
   assert.equal(result.status, 'resolved');
   assert.equal(result.probabilityAssigned, 0.7);
   assert.ok(Math.abs(result.brierScore - 0.18) < 1e-12);
+  assert.ok(Math.abs(result.logLoss - -Math.log(0.7)) < 1e-12);
   assert.equal(await journal.verify(), true);
 });
 
@@ -74,7 +75,30 @@ test('calibration summary scores resolved predictions but avoids small-sample cl
   assert.equal(summary.resolved, 1);
   assert.equal(summary.pending, 0);
   assert.equal(summary.status, 'insufficient_sample');
+  assert.equal(summary.confidenceProfile.status, 'insufficient_sample');
   assert.equal(summary.calibrationClaim, false);
+});
+
+test('confidence reliability is reported only when total and per-bin samples are sufficient', async () => {
+  const journal = new RunJournal({ runId: 'prediction-confidence-profile', projectId: 'project-a' });
+  for (let index = 0; index < 20; index++) {
+    const id = 'forecast-' + index;
+    await recordPrediction({ journal, prediction: forecast(id) });
+    await resolvePrediction({
+      journal, predictionId: id, outcomeId: 'pass',
+      evidence: { ...evidence, ref: 'ci:run-' + index, digest: String(index + 1).padStart(64, '0') }
+    });
+  }
+  const summary = await summarizePredictionCalibration({ journal, projectId: 'project-a' });
+  assert.equal(summary.status, 'sample_available');
+  assert.equal(summary.confidenceProfile.status, 'diagnostic_available');
+  assert.equal(summary.confidenceProfile.bins.length, 1);
+  assert.equal(summary.confidenceProfile.bins[0].count, 20);
+  assert.ok(Math.abs(summary.confidenceProfile.bins[0].meanConfidence - 0.7) < 1e-12);
+  assert.ok(Math.abs(summary.confidenceProfile.bins[0].accuracy - 1) < 1e-12);
+  assert.ok(Math.abs(summary.confidenceProfile.expectedCalibrationError - 0.3) < 1e-12);
+  assert.equal(summary.calibrationClaim, false);
+  assert.equal(await journal.verify(), true);
 });
 
 test('runtime exposes prediction lifecycle through the same authoritative journal', async () => {

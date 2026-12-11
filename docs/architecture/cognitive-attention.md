@@ -38,13 +38,11 @@ The engine only recommends a focus. It does not interrupt an executing mission, 
 - No automatic action is taken from a score.
 - This is not human-like emotion, consciousness or general intelligence.
 
-
 ## Automatic attention and experience consolidation
 
 After a successful agent run or mission task graph execution, the runtime automatically evaluates journal-derived attention and consolidates a bounded episode summary. The summary is idempotent for an unchanged source receipt set and is appended to the same RunJournal.
 
 Consolidation records outcome counts and recurring action signatures with receipt hashes. It deliberately makes no causal claims, promotes no strategies, and writes nothing to Project Memory. Causal learning remains a separate, stricter path requiring matched experiments, independent verification and holdout replication. This separation prevents a descriptive retrospective from silently becoming a learned rule.
-
 
 ## Predictive Reality Loop
 
@@ -53,3 +51,11 @@ The Predictive Reality Loop records bounded forecasts in the same append-only Ru
 Each prediction has a stable ID, project scope, proposition, mutually exclusive outcome IDs with probabilities summing to one, a context digest, and a time horizon. Resolution records the exact prediction receipt hash, observed evidence reference and digest, selected outcome, assigned probability, and multiclass Brier score.
 
 The calibration summary is descriptive. It reports recorded, resolved and pending counts, mean Brier score and a simple hit rate. It deliberately makes no calibration claim below 20 resolved predictions and never automatically changes model confidence, policy, strategy or memory. A future learning controller must use this scored history together with independent evaluation and holdout evidence before changing behavior.
+
+## Metacognitive confidence diagnostics
+
+A correct answer and a well-calibrated confidence estimate are different things. The prediction ledger therefore also records logarithmic loss for the observed outcome and, once enough examples exist, compares the confidence of the most likely outcome with its empirical accuracy.
+
+The confidence profile uses ten fixed probability bins. It is exposed only as a diagnostic when there are at least 20 resolved forecasts and every populated bin contains at least five examples; otherwise the expected calibration error remains unavailable. This prevents a handful of lucky or unlucky predictions from becoming a self-belief.
+
+This is a functional analogue of metacognitive monitoring, not a model of subjective awareness. It does not change policy, memory, strategy, permissions or execution authority. Any future adaptation must be evaluated separately on independent holdout evidence.
