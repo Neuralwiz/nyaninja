@@ -181,10 +181,10 @@ svg { display: block; }
   gap: 10px;
   padding: var(--safe-top) max(var(--studio-gutter), env(safe-area-inset-right, 0px)) 0 max(calc(var(--studio-gutter) - 8px), env(safe-area-inset-left, 0px));
   border-bottom: 1px solid var(--line-1);
-  background: rgba(8, 10, 15, .82);
+  background: rgba(8, 10, 15, .88);
   backdrop-filter: blur(22px) saturate(135%);
   -webkit-backdrop-filter: blur(22px) saturate(135%);
-  border-bottom-color: rgba(220, 229, 244, .085);
+  border-bottom-color: rgba(220, 229, 244, .07);
 }
 .studio-brand { flex: 0 1 auto; display: flex; align-items: center; gap: 9px; min-width: 0; overflow: hidden; color: var(--text-1); }
 .studio-brand-mark { width: 22px; height: 22px; flex: 0 0 22px; filter: drop-shadow(0 0 10px var(--accent-glow)); }
@@ -2168,10 +2168,6 @@ a.rail-action { text-decoration: none; }
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
 }
-.prompt-row:focus-within {
-  border-color: rgba(220,229,244,.22);
-  box-shadow: 0 0 0 3px rgba(220,229,244,.035), 0 18px 42px -28px rgba(0,0,0,.9);
-}
 #commandInput { font-size: 15px; line-height: 1.5; }
 .studio .send {
   width: 40px;
@@ -2535,7 +2531,6 @@ a.rail-action { text-decoration: none; }
   --accent-line: rgba(201,154,120,.25);
   --accent-glow: rgba(201,154,120,.12);
 }
-.studio-header { background: rgba(8,10,15,.88); border-bottom-color: rgba(220,229,244,.07); }
 .studio-brand { gap: 10px; }
 .studio-brand-name { font-size: 14px; letter-spacing: -.025em; }
 .studio-brand-context { max-width: min(30vw, 280px); }
