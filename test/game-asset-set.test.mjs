@@ -132,6 +132,30 @@ test('asset set reuses exact stable identities without another paid image call',
   assert.deepEqual(calls, ['enemy01']);
 });
 
+test('asset set uses one inventory preflight and avoids repeated per-image existence reads', async () => {
+  let preflightCalls = 0, assetReads = 0;
+  const tool = createGameAssetSetTool({
+    async preflightAssets(items) {
+      preflightCalls++;
+      assert.equal(items.length, 2);
+      return { existingAssets: [] };
+    },
+    async generateAsset(input) {
+      assert.equal(input.prevalidated, true);
+      return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 700 };
+    },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset() { assetReads++; return null; }
+  });
+  const result = await tool.execute({
+    artDirection: 'Painterly dark fantasy with a restrained iron and ember palette',
+    assets: [asset('hero01'), asset('enemy01', { kind: 'enemy', binding: { gameObjectId: 'enemy' }, pathBase: 'public/assets/enemies/enemy01' })]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(preflightCalls, 1);
+  assert.equal(assetReads, 0);
+});
+
 test('asset set rejects an existing stable ID with conflicting metadata before spending', async () => {
   let generated = 0;
   const tool = createGameAssetSetTool({
