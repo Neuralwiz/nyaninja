@@ -72,9 +72,15 @@ test('repository snapshot store pins an immutable manifest and lists safe metada
 test('repository snapshot store persists and re-verifies materialized blobs', () => {
   const storage = storageAdapter();
   const store = createGitHubRepositorySnapshotStore({ storage, now: () => 2000 });
-  const result = store.put({ projectId, snapshotId, manifest, manifestSha256, materialization });
+  store.put({ projectId, snapshotId, manifest, manifestSha256 });
+  const result = store.materialize({ projectId, snapshotId, materialization });
+  assert.equal(result.materialized, true);
+  assert.equal(result.idempotent, false);
   assert.equal(result.materialization.status, 'materialized');
   assert.equal(result.materialization.contentDigest, contentDigest);
+  const repeated = store.materialize({ projectId, snapshotId, materialization });
+  assert.equal(repeated.materialized, false);
+  assert.equal(repeated.idempotent, true);
   const restored = store.readMaterializedSnapshot({ projectId, snapshotId });
   assert.equal(restored.contentDigest, contentDigest);
   assert.equal(restored.files[0].content, content);
