@@ -104,7 +104,7 @@ test('asset set reports partial success without discarding successful generated 
 });
 
 test('asset set reuses exact stable identities without another paid image call', async () => {
-  const calls = [];
+  const calls = [], events = [];
   const existing = {
     assetId: 'hero01', path: 'public/assets/characters/hero01.png', sha256: hash('hero01'),
     version: 2, size: 900, scope: 'game', kind: 'character', role: 'hero base sprite',
@@ -116,7 +116,8 @@ test('asset set reuses exact stable identities without another paid image call',
       return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 800 };
     },
     async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
-    async getAsset({ assetId }) { return assetId === 'hero01' ? existing : null; }
+    async getAsset({ assetId }) { return assetId === 'hero01' ? existing : null; },
+    emit: event => events.push(event)
   });
   const result = await tool.execute({
     artDirection: 'Painterly dark fantasy with a restrained iron and ember palette',
@@ -130,6 +131,9 @@ test('asset set reuses exact stable identities without another paid image call',
   assert.equal(result.reused, 1);
   assert.equal(result.assets[0].status, 'reused');
   assert.deepEqual(calls, ['enemy01']);
+  assert.equal(events[0].type, 'workspace.asset_set_started');
+  assert.equal(events[1].type, 'workspace.asset_set_item_reused');
+  assert.equal(events.at(-1).type, 'workspace.asset_set_completed');
 });
 
 test('asset set uses one inventory preflight and avoids repeated per-image existence reads', async () => {
@@ -154,6 +158,25 @@ test('asset set uses one inventory preflight and avoids repeated per-image exist
   assert.equal(result.status, 'completed');
   assert.equal(preflightCalls, 1);
   assert.equal(assetReads, 0);
+});
+
+test('asset inventory conflict does not write the art bible or call the image provider', async () => {
+  let writes = 0, generated = 0;
+  const tool = createGameAssetSetTool({
+    async readArtBible() { return null; },
+    async writeArtBible() { writes++; return { sha256: hash('art-bible') }; },
+    async preflightAssets() { throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED'); },
+    async generateAsset() { generated++; return {}; },
+    async editAsset() {},
+    async getAsset() { return null; }
+  });
+  const styleBible = { styleId: 'ashen-v1', palette: ['#1b1d22', '#8a3b1f', '#d9a441'], camera: '3/4 top-down, subject facing right', lighting: 'warm ember key light from upper left' };
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Painterly dark fantasy, muted iron and ember palette',
+    styleBible, assets: [asset('hero01'), asset('hero02')]
+  }), /PROJECT_ASSET_PATH_ALREADY_CLAIMED/);
+  assert.equal(writes, 0);
+  assert.equal(generated, 0);
 });
 
 test('asset set rejects an existing stable ID with conflicting metadata before spending', async () => {
