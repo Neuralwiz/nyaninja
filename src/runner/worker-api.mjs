@@ -4798,8 +4798,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   let missionRepairVerifierBinding = null;
   const authorizeChatTool = async ({ tool, arguments: args }) => {
     await missionLeaseTail;
-    if (tool.name === 'subninja_review') return subNinjaEnabled ? { allowed: true } : { allowed: false, reason: 'SUBNINJA_SPECIALISTS_UNAVAILABLE' };
     if (missionLeaseLost) return { allowed: false, reason: 'MISSION_RUN_LEASE_LOST' };
+    if (tool.name === 'subninja_review') return subNinjaEnabled ? { allowed: true } : { allowed: false, reason: 'SUBNINJA_SPECIALISTS_UNAVAILABLE' };
     if (tool.name === 'browser_act' || tool.name === 'browser_upload') {
       if (!executionAgent || !projectCoordinator) return { allowed: false, reason: 'TOOL_CAPABILITY_NOT_ENABLED_OR_PERSISTENCE_UNAVAILABLE' };
       try {
