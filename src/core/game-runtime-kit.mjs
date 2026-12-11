@@ -257,7 +257,7 @@ export function installNyaKit(root) {
     }
     const qa = { id, url: String(url).slice(0, 160), kind, ...(evidence ? { assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: String(evidence.sequenceId).slice(0, 64) } : {}), ...(Number.isSafeInteger(evidence.frameIndex) ? { frameIndex: evidence.frameIndex } : {}) } } : {}), sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
     let canvas = work, anchorX = w / 2, anchorY = h;
-    if (kind === 'tile' || kind === 'background' || opts.key === false) {
+    if (kind === 'tile' || kind === 'background' || kind === 'portrait' || opts.key === false) {
       if (kind === 'tile') {
         const seam = tileSeamScore(wctx, w, h);
         qa.seam = Math.round(seam * 1000) / 1000;
