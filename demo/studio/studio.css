@@ -2473,7 +2473,6 @@ a.rail-action { text-decoration: none; }
 .chat-message.assistant .message-body li { margin:5px 0;line-height:1.7; }
 .chat-message.assistant .message-body pre { border:1px solid var(--line-2);border-radius:12px;background:#090b10; }
 .chat-message.user .message-body { line-height:1.68; }
-.chat-message.user { border-radius:14px 14px 4px 14px;background:#171a21;box-shadow:none;border-color:rgba(220,229,244,.09); }
 .chat-message.assistant .message-body pre { box-shadow:0 0 0 1px rgba(220,229,244,.08),0 12px 28px rgba(0,0,0,.16); }
 .chat-message.assistant .message-body :is(h1,h2,h3) { color:#f0f2f6; }
 .chat-message.assistant .message-body hr { border-color:rgba(220,229,244,.08); }
