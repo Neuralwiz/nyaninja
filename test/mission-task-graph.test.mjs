@@ -196,6 +196,7 @@ test('Operator automatically assigns an eligible least-privilege bot and pins it
     maxParallelTasks: 2, maxModelCostMicroUsd: 300_000, maxExecutionMs: 120_000, maxSteps: 10, maxOutputBytes: 16 * 1024
   });
   assert.equal(verifyCompiledMissionPlan(compiled), true);
-  const optedOut = compileMissionPlan({ plan: plan([task('research', { worker: null })]), capabilityProfiles: profiles, botProfiles });
+  const optedOutTask = { ...task('research'), worker: null };
+  const optedOut = compileMissionPlan({ plan: plan([optedOutTask]), capabilityProfiles: profiles, botProfiles });
   assert.equal(optedOut.tasks[0].worker, undefined);
 });
