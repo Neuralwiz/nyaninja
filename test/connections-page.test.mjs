@@ -15,7 +15,7 @@ test("connections page presents GitHub and Cloudflare honestly without user key 
   assert.match(page, /GITHUB ÄR REDO NÄR APPEN ÄR KONFIGURERAD/);
   assert.match(page, /id="githubConnect"/);
   assert.match(page, /id="githubWorkspace"/);
-  assert.match(page, /connections\\.js/);
+  assert.match(page, /connections\.js/);
   assert.doesNotMatch(page, /type=["']password|Personal Access Token/i);
   assert.match(page, /class="provider"/);
   assert.match(css, /@media\(max-width:700px\)/);
@@ -36,7 +36,7 @@ test("integration contract separates project access from account identity and do
   const docs = await readFile(new URL("../docs/architecture/connections-and-identity.md", import.meta.url), "utf8");
   assert.match(docs, /project-owner cookie\/key är projektbehörighet, inte en global användaridentitet/i);
   assert.match(docs, /credential vault/i);
-  assert.match(docs, /engångs-OAuth-state|single-use OAuth state/i);
+  assert.match(docs, /engångsanvänt nonce|single-use OAuth state/i);
   assert.match(docs, /Cloudflare OAuth.*inte aktiverad|Cloudflare OAuth.*separat/i);
   assert.match(docs, /GITHUB_APP_CLIENT_ID/);
   assert.match(docs, /GITHUB_APP_CLIENT_SECRET/);
