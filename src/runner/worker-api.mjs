@@ -6433,6 +6433,70 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    if (parts[3] === 'bots' && (parts.length === 4 || parts.length === 5)) {
+      if (!['GET', 'POST', 'DELETE'].includes(request.method)) {
+        return response(405, { ok: false, error: 'METHOD_NOT_ALLOWED' });
+      }
+      if (request.method !== 'GET') {
+        const origin = request.headers.get('origin');
+        if (origin && origin !== url.origin) return response(403, { ok: false, error: 'BOT_REGISTRY_ORIGIN_REJECTED' });
+      }
+      const access = await authorizeProjectPreview(request, projectId, env);
+      if (access.response) return access.response;
+      const project = access.project;
+      if (typeof project.listBotProfiles !== 'function' ||
+          typeof project.registerBotProfile !== 'function' ||
+          typeof project.retireBotProfile !== 'function') {
+        return response(503, { ok: false, error: 'BOT_REGISTRY_UNAVAILABLE' });
+      }
+      if (request.method === 'GET' && parts.length === 4) {
+        const includeRetired = url.searchParams.get('includeRetired') === 'true';
+        try {
+          const profiles = await project.listBotProfiles({ includeRetired, limit: 100 });
+          return response(200, { ok: true, projectId, profiles });
+        } catch { return response(503, { ok: false, error: 'BOT_REGISTRY_READ_FAILED' }); }
+      }
+      if (request.method === 'POST' && parts.length === 4) {
+        let body;
+        try { body = await readJson(request, 24 * 1024); }
+        catch (error) { return errorResponse(error); }
+        try {
+          const profile = await project.registerBotProfile({
+            profile: body.profile,
+            expectedCurrentVersion: body.expectedCurrentVersion ?? null,
+            actor: { kind: 'owner', id: projectId }
+          });
+          return response(201, { ok: true, profile });
+        } catch (error) {
+          const code = typeof error?.message === 'string' ? error.message : 'BOT_REGISTRY_WRITE_FAILED';
+          const status = code === 'MISSION_BOT_REGISTRY_VERSION_CONFLICT' ? 409 :
+            code === 'MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS' || code === 'MISSION_BOT_PROFILE_VERSION_CONFLICT' ? 409 :
+            code === 'MISSION_BOT_PROFILE_INVALID' || code.startsWith('MISSION_BOT_PROFILE_') ? 400 : 503;
+          return response(status, { ok: false, error: code });
+        }
+      }
+      if (request.method === 'DELETE' && parts.length === 5) {
+        let id;
+        try { id = decodeURIComponent(parts[4]); }
+        catch { return response(400, { ok: false, error: 'MISSION_BOT_REGISTRY_QUERY_INVALID' }); }
+        let body;
+        try { body = await readJson(request, 4 * 1024); }
+        catch (error) { return errorResponse(error); }
+        try {
+          const retired = await project.retireBotProfile({
+            id, expectedCurrentVersion: body.expectedCurrentVersion,
+            actor: { kind: 'owner', id: projectId }
+          });
+          return response(200, { ok: true, profile: retired });
+        } catch (error) {
+          const code = typeof error?.message === 'string' ? error.message : 'BOT_REGISTRY_RETIRE_FAILED';
+          const status = code === 'MISSION_BOT_REGISTRY_VERSION_CONFLICT' ? 409 :
+            code.startsWith('MISSION_BOT_REGISTRY_') ? 400 : 503;
+          return response(status, { ok: false, error: code });
+        }
+      }
+      return response(404, { ok: false, error: 'BOT_REGISTRY_ROUTE_NOT_FOUND' });
+    }
     if (parts[3] === 'connections' && parts[4] === 'github') {
       return await handleGitHubProjectRoutes(request, env, url, parts, projectId);
     }
