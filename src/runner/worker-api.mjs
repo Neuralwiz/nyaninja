@@ -5029,7 +5029,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         );
         const executorTool = registry.get(binding?.toolName);
         const verifierTool = verifierBinding ? registry.get(verifierBinding.toolName) : null;
+        const executorCapabilities = Array.isArray(executorTool?.capabilities) ? executorTool.capabilities : [];
+        const expectedExecutorCapabilities = Array.isArray(binding?.toolCapabilities) ? binding.toolCapabilities : null;
         if (!binding || !verifierBinding || !executorTool || executorTool.availability !== true ||
+            (typeof binding.toolVersion === 'string' && binding.toolVersion.trim() && executorTool.version !== binding.toolVersion) ||
+            (expectedExecutorCapabilities && (
+              executorCapabilities.length !== expectedExecutorCapabilities.length ||
+              executorCapabilities.some(capability => !expectedExecutorCapabilities.includes(capability))
+            )) ||
             !verifierTool || verifierTool.availability !== true ||
             executorTool.name === verifierTool.name || verifierTool.risk !== 'read' ||
             verifierTool.approvalPolicy === 'always' ||
@@ -5050,7 +5057,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           verifierToolVersion: verifierTool.version
         }];
       }).slice(0, 32);
-      missionExecutionReady = true;
+      missionExecutionReady = missionExecutionCatalog.length > 0;
     }
   }
 
