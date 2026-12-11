@@ -119,6 +119,7 @@ export function reduceMission(current, event) {
       compiledPlan: null,
       planDigest: null,
       capabilityProfileDigest: null,
+      botProfileDigest: null,
       requirementContract: null,
       resumeState: null,
       waitingReason: null,
@@ -145,6 +146,7 @@ export function reduceMission(current, event) {
   let compiledPlan = current.compiledPlan ?? null;
   let planDigest = current.planDigest ?? null;
   let capabilityProfileDigest = current.capabilityProfileDigest ?? null;
+  let botProfileDigest = current.botProfileDigest ?? null;
   let requirementContract = current.requirementContract ?? null;
 
   switch (event.type) {
@@ -177,6 +179,11 @@ export function reduceMission(current, event) {
       compiledPlan = payload.compiledPlan;
       planDigest = payload.planDigest;
       capabilityProfileDigest = payload.capabilityProfileDigest;
+      if (payload.botProfileDigest !== undefined && payload.botProfileDigest !== null &&
+          (typeof payload.botProfileDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.botProfileDigest))) {
+        fail('MISSION_BOT_PROFILE_DIGEST_INVALID');
+      }
+      botProfileDigest = payload.botProfileDigest ?? null;
       state = 'planned';
       break;
     }
@@ -717,6 +724,7 @@ export function reduceMission(current, event) {
     compiledPlan,
     planDigest,
     capabilityProfileDigest,
+    botProfileDigest,
     requirementContract,
     resumeState,
     waitingReason,
