@@ -696,9 +696,13 @@ test('Durable Object permits a retry only after authoritative absence evidence a
   await store.claimTask(base);
   await store.reconcileExpiredLeases({ now: 2000 });
   const reconciliation = reconciliationProof(recoveryEnvelope, 'not_executed', 'absent');
-  assert.deepEqual(await store.reconcileTask({
+  const reconciliationInput = {
     ...base, recoveryEnvelopeDigest: recoveryEnvelope.digest, reconciliation, now: 3000
-  }), { reconciled: true, status: 'pending' });
+  };
+  assert.deepEqual(await store.reconcileTask(reconciliationInput), { reconciled: true, status: 'pending' });
+  assert.deepEqual(await store.reconcileTask(reconciliationInput), {
+    reconciled: false, reason: 'ALREADY_RECONCILED', status: 'pending'
+  });
   const retried = await store.claimTask({
     ...base, claimId: 'claim-2', now: 3001, leaseExpiresAt: new Date(9000).toISOString()
   });
