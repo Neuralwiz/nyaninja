@@ -1,6 +1,7 @@
 const WEB_PATH_PREFIX = 'public/';
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
+const SPRITE_KINDS = new Set(['character', 'enemy', 'prop', 'vfx']);
 function assetWebPath(path) {
   return typeof path === 'string' && path.startsWith(WEB_PATH_PREFIX) ? path.slice(WEB_PATH_PREFIX.length) : null;
 }
@@ -124,6 +125,39 @@ export function collectRenderedAnimationAssetEvidence(run) {
 }
 
 /**
+ * Extract only exact, hash-bound sprite QA rows emitted by NyaKit after an image was
+ * loaded, background-processed and normalized. A source URL or successful network
+ * request alone is deliberately not treated as visual sprite evidence.
+ */
+export function collectRenderedSpriteAssetEvidence(run) {
+  const found = new Map();
+  for (const scenario of Object.values(run?.scenarios ?? {}).slice(0, 24)) {
+    for (const snap of (scenario?.snaps ?? []).slice(0, 16)) {
+      const assets = snap?.state?.render?.assets;
+      if (!Array.isArray(assets)) continue;
+      for (const row of assets.slice(0, 40)) {
+        const evidence = row?.assetEvidence;
+        if (!evidence || typeof evidence.assetId !== 'string' || !ID.test(evidence.assetId) ||
+            typeof evidence.sha256 !== 'string' || !HASH.test(evidence.sha256)) continue;
+        const key = evidence.assetId + ':' + evidence.sha256 + ':' + (typeof row.url === 'string' ? row.url.slice(0, 320) : '');
+        if (!found.has(key)) found.set(key, {
+          assetId: evidence.assetId, sha256: evidence.sha256,
+          spriteId: typeof row.id === 'string' ? row.id.slice(0, 80) : null,
+          kind: typeof row.kind === 'string' ? row.kind.slice(0, 32) : null,
+          url: typeof row.url === 'string' ? row.url.slice(0, 320) : null,
+          keyed: row.keyed === true, hadAlpha: row.hadAlpha === true,
+          edgeOpaqueCoverage: Number.isFinite(row.edgeOpaqueCoverage) ? row.edgeOpaqueCoverage : null,
+          canvasCoverage: Number.isFinite(row.canvasCoverage) ? row.canvasCoverage : null,
+          issues: Array.isArray(row.issues) ? row.issues.filter(item => typeof item === 'string').slice(0, 8) : []
+        });
+        if (found.size >= 512) return [...found.values()];
+      }
+    }
+  }
+  return [...found.values()];
+}
+
+/**
  * Cross-checks registered assets, stable game-object/animation bindings, source
  * references, packaged build files and Browser Run resource observations.
  * Unbound, orphaned, missing and unused assets fail closed before delivery.
@@ -139,6 +173,12 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
       typeof row.sequenceId === 'string' && ID.test(row.sequenceId) &&
       typeof row.animationState === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(row.animationState) &&
       Number.isSafeInteger(row.frameIndex) && row.frameIndex >= 0 && row.frameIndex < 64)
+    .slice(0, 512);
+  const observedSpriteAssets = (Array.isArray(browserEvidence?.spriteAssets) ? browserEvidence.spriteAssets : [])
+    .filter(row => row && typeof row.assetId === 'string' && ID.test(row.assetId) &&
+      typeof row.sha256 === 'string' && HASH.test(row.sha256) &&
+      typeof row.keyed === 'boolean' && typeof row.hadAlpha === 'boolean' &&
+      Array.isArray(row.issues) && row.issues.length <= 8 && row.issues.every(issue => typeof issue === 'string'))
     .slice(0, 512);
   const source = workspaceFiles.filter(file=>typeof file?.path==='string' && !/(?:^|\/)(?:asset-manifest|assets\.manifest)\.json$/i.test(file.path) && /\.(?:mjs|cjs|js|ts|tsx|jsx|html|css|json|jsonc)$/i.test(file.path))
     .map(file=>({path:file.path,content:typeof file.content==='string'?file.content:''}));
@@ -186,6 +226,19 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const animationUse = !animationBound ? 'not_required' : sameAssetWrongHash ? 'provenance_mismatch'
       : exactAnimationFrame ? 'rendered'
         : browserEvidence?.animationEvidenceStatus === 'inspected' ? 'not_observed' : 'not_run';
+    const spriteBound = scope === 'game' && SPRITE_KINDS.has(asset.kind);
+    const exactSpriteEvidence = spriteBound && observedSpriteAssets.find(row =>
+      row.assetId === asset.assetId && row.sha256 === asset.sha256 && includesAssetPath(row.url, webPath));
+    const sameSpriteWrongProvenance = spriteBound && observedSpriteAssets.some(row =>
+      row.assetId === asset.assetId && (row.sha256 !== asset.sha256 || !includesAssetPath(row.url, webPath)));
+    const spriteQualityIssues = exactSpriteEvidence?.issues?.some(issue =>
+      ['BACKGROUND_NOT_REMOVED', 'BACKGROUND_REMAINS_AT_EDGE', 'SPRITE_EMPTY_AFTER_KEY',
+        'SPRITE_FILLS_FRAME', 'PIXELS_UNREADABLE'].includes(issue)) === true;
+    const spriteUse = !spriteBound ? 'not_required' : sameSpriteWrongProvenance ? 'provenance_mismatch'
+      : exactSpriteEvidence ? (spriteQualityIssues || (!exactSpriteEvidence.keyed && !exactSpriteEvidence.hadAlpha) ||
+          (Number.isFinite(exactSpriteEvidence.edgeOpaqueCoverage) && exactSpriteEvidence.edgeOpaqueCoverage > 0.08)
+        ? 'quality_failed' : 'verified')
+        : browserEvidence?.spriteEvidenceStatus === 'inspected' ? 'not_observed' : 'not_run';
     const packagedFile = (artifactFiles??[]).find(file=>
       file?.path==='dist/'+webPath||file?.path==='build/'+webPath||
       (typeof file?.path==='string'&&file.path.endsWith('/'+webPath))||
@@ -202,12 +255,16 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     const buildArtifact=artifactFiles===null?'not_run':packagedPath?'present':'missing';
     const status=failed?'browser_load_failed':!sourceReferences.length?'unused':
       scope === 'game' && binding==='unbound'?'unbound':scope === 'game' && binding==='game_object_not_found'?'game_object_not_found':
-      animationUse==='provenance_mismatch'?'animation_provenance_mismatch':artifactFiles!==null&&!packagedPath?'missing_from_build':
+      animationUse==='provenance_mismatch'?'animation_provenance_mismatch':
+      spriteUse==='provenance_mismatch'?'sprite_provenance_mismatch':
+      spriteUse==='quality_failed'?'sprite_quality_failed':
+      artifactFiles!==null&&!packagedPath?'missing_from_build':
       animationUse==='not_observed'||animationUse==='not_run'?'animation_not_observed':
+      spriteUse==='not_observed'?'sprite_not_observed':
       artifactFiles===null?'not_observed':loaded?'verified':'not_observed';
     return {assetId:asset.assetId,path:asset.path,kind:asset.kind,...(scope === 'product' ? { scope } : {}),binding,gameObjectId:asset.binding?.gameObjectId??null,
       animationState:asset.binding?.animationState??null,sequenceId:asset.binding?.sequenceId??null,
-      frameIndex:asset.binding?.frameIndex??null,animationUse,sourceReference,sourceFiles:sourceReferences,
+      frameIndex:asset.binding?.frameIndex??null,animationUse,spriteUse,sourceReference,sourceFiles:sourceReferences,
       buildArtifact,packagedPath,browserLoad,status};
   });
   const workspaceItems = workspaceAssetFiles.map(file => {
@@ -251,12 +308,14 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
     }
   }
   const requiredItems=items.filter(item=>item.status!=='unused');
-  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch'].includes(item.status)).length+missingReferences.length;
+  const hardFailures=requiredItems.filter(item=>['invalid_metadata','unbound','game_object_not_found','missing_from_build','browser_load_failed','invalid_animation_binding','animation_provenance_mismatch','sprite_quality_failed','sprite_provenance_mismatch'].includes(item.status)).length+missingReferences.length;
   const verified=requiredItems.filter(item=>item.status==='verified').length;
   const inconclusive=requiredItems.length-verified-(hardFailures-missingReferences.length);
   const status=hardFailures?'failed':!items.length&&!missingReferences.length?'not_applicable':requiredItems.length>0&&verified===requiredItems.length&&!missingReferences.length?'verified':'inconclusive';
   return {status,checked:items.length,verified,failed:hardFailures,inconclusive:Math.max(0,inconclusive),unused:items.filter(item=>item.status==='unused').length,
     animationEvidenceStatus: browserEvidence?.animationEvidenceStatus === 'inspected' ? 'inspected' : 'not_run',
     animationEvidenceCount: observedAnimationAssets.length, animationEvidence: observedAnimationAssets,
+    spriteEvidenceStatus: browserEvidence?.spriteEvidenceStatus === 'inspected' ? 'inspected' : 'not_run',
+    spriteEvidenceCount: observedSpriteAssets.length, spriteEvidence: observedSpriteAssets,
     items:items.slice(0,100),missingReferences,omittedCount:Math.max(0,items.length-100)};
 }

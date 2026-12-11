@@ -103,7 +103,7 @@ export function resolveArtBible({ stored = null, requested, restyle = false, rea
   const why = String(reason ?? '').trim();
   if (why.length < 8) fail('ART_BIBLE_RESTYLE_REASON_REQUIRED');
   return { action: 'restyled', bible: { ...stored, revision: stored.revision + 1, styleBible: canonicalStyleBible(requested), anchor: null, updatedAt: at,
-    history: [...stored.history, { styleId: requested.styleId, at, reason: why.slice(0, 200) }].slice(-MAX_HISTORY) } };
+    history: [...(Array.isArray(stored.history) ? stored.history : []), { styleId: requested.styleId, at, reason: why.slice(0, 200) }].slice(-MAX_HISTORY) } };
 }
 
 /** After a set: the first created hero-like sprite becomes the anchor when there is none. */

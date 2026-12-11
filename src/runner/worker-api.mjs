@@ -11,9 +11,9 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { Buffer } from 'node:buffer';
 import { generateXaiGameImage, editXaiGameImage } from './xai-image-generation.mjs';
 import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
-import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../core/project-asset-audit.mjs';
 import { inspectRasterImage, buildGameAssetAnimationSequence } from '../core/game-asset-animation-sequence.mjs';
-import { createGameAssetSetTool } from '../core/game-asset-set.mjs';
+import { createGameAssetSetTool, composeAssetPrompt, backgroundDirective } from '../core/game-asset-set.mjs';
 import { createGameAssetRasterTool } from '../core/game-asset-raster-tool.mjs';
 import { createGameAssetProceduralSpriteTool } from '../core/game-asset-procedural-sprite-tool.mjs';
 import { ART_BIBLE_PATH, parseArtBible, serializeArtBible, styleBibleText as artBibleStyleText } from '../core/game-art-bible.mjs';
@@ -736,9 +736,18 @@ export function buildArtifactStreamEvents(event) {
         ? event.auditSummary.animationNotObservedCount : 0;
       const animationProvenanceMismatch = Number.isSafeInteger(event.auditSummary?.animationProvenanceMismatchCount)
         ? event.auditSummary.animationProvenanceMismatchCount : 0;
-      const label = event.status === 'verified' ? 'All grafik och animerade bildrutor verifierade'
-        : event.status === 'failed' ? 'Viss grafik eller animationsidentitet stämmer inte'
+      const spriteNotObserved = Number.isSafeInteger(event.auditSummary?.spriteNotObservedCount)
+        ? event.auditSummary.spriteNotObservedCount : 0;
+      const spriteQualityFailure = Number.isSafeInteger(event.auditSummary?.spriteQualityFailureCount)
+        ? event.auditSummary.spriteQualityFailureCount : 0;
+      const spriteProvenanceMismatch = Number.isSafeInteger(event.auditSummary?.spriteProvenanceMismatchCount)
+        ? event.auditSummary.spriteProvenanceMismatchCount : 0;
+      const label = event.status === 'verified' ? 'Grafik och eventuella spritebakgrunder verifierade'
+        : event.status === 'failed' ? spriteQualityFailure > 0 ? 'En sprite behöll sin bakgrund eller hade ogiltig beskärning'
+          : spriteProvenanceMismatch > 0 ? 'Spritegrafikens hash stämmer inte med projektets asset'
+          : 'Viss grafik eller animationsidentitet stämmer inte'
         : event.status === 'not_applicable' ? 'Ingen grafik att kontrollera'
+        : spriteNotObserved > 0 ? 'Spritebakgrund och skala kunde inte bekräftas i speltestet'
         : animationProvenanceMismatch > 0 ? 'Animationsgrafikens hash stämmer inte med projektets asset'
         : animationNotObserved > 0 ? 'Animationsbildrutor kunde inte bekräftas i speltestet'
         : 'Grafikkontrollen blev inte klar';
@@ -749,6 +758,9 @@ export function buildArtifactStreamEvents(event) {
         failed: Number.isSafeInteger(event.failed) ? event.failed : 0,
         animationNotObservedCount: animationNotObserved,
         animationProvenanceMismatchCount: animationProvenanceMismatch,
+        spriteNotObservedCount: spriteNotObserved,
+        spriteQualityFailureCount: spriteQualityFailure,
+        spriteProvenanceMismatchCount: spriteProvenanceMismatch,
         items: Array.isArray(event.items) ? event.items.slice(0, 12) : []
       })];
     }
@@ -1707,7 +1719,7 @@ const CHAT_AGENT_ACTIVITY_TYPES = new Set([
   'workspace.sync_started', 'workspace.sync_completed', 'workspace.write_started',
   'workspace.asset_generation_started', 'workspace.asset_generation_completed', 'workspace.asset_generation_failed',
   'workspace.asset_edit_started', 'workspace.asset_edit_completed', 'workspace.asset_edit_failed',
-  'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
+  'workspace.asset_set_started', 'workspace.asset_set_item_started', 'workspace.asset_set_item_completed', 'workspace.asset_set_item_reused', 'workspace.asset_set_item_failed', 'workspace.asset_set_item_skipped', 'workspace.asset_set_completed',
   'workspace.asset_budget_reservation_started', 'workspace.asset_budget_updated',
   'workspace.art_bible_created', 'workspace.art_bible_reused', 'workspace.art_bible_restyled', 'workspace.art_bible_anchor_set',
   'slot.math_started', 'slot.math_completed', 'game.saved',
@@ -1920,12 +1932,16 @@ function chatAgentActivityFromEvent(event) {
     case 'workspace.asset_set_started': label = 'Skapar ' + String(Number.isSafeInteger(event.count) ? event.count : 0) + ' bilder i samma stil'; break;
     case 'workspace.asset_set_item_started': label = 'Skapar bild ' + String(Number.isSafeInteger(event.index) ? event.index : '?') + '/' + String(Number.isSafeInteger(event.count) ? event.count : '?') + (safeChatActivityText(event.assetId, 48) ? ' · ' + safeChatActivityText(event.assetId, 48) : ''); break;
     case 'workspace.asset_set_item_completed': label = 'Bild ' + (Number.isSafeInteger(event.index) && Number.isSafeInteger(event.count) ? event.index + '/' + event.count + ' ' : '') + 'klar · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs') + (Number.isFinite(event.elapsedMs) ? ' · ' + Math.max(1, Math.round(event.elapsedMs / 1000)) + ' s' : ''); tone = 'success'; break;
+    case 'workspace.asset_set_item_reused': label = 'Återanvänder bild ' + (Number.isSafeInteger(event.index) && Number.isSafeInteger(event.count) ? event.index + '/' + event.count + ' ' : '') + '· ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs'); tone = 'success'; break;
     case 'workspace.asset_set_item_failed': label = 'Bilden misslyckades · ' + (safeChatActivityText(event.assetId, 48) ?? 'resurs') + (ASSET_FAILURE_TEXT[String(event.reason ?? '').split(':')[0]] ? ' · ' + ASSET_FAILURE_TEXT[String(event.reason).split(':')[0]] : ''); tone = 'error'; break;
     case 'workspace.asset_set_item_skipped': label = 'Bilden hoppades över'; tone = 'warning'; break;
-    case 'workspace.asset_set_completed':
-      label = 'Bilderna klara · ' + String(Number.isSafeInteger(event.created) ? event.created : 0) + ' sparade';
+    case 'workspace.asset_set_completed': {
+      const created = Number.isSafeInteger(event.created) ? event.created : 0;
+      const reused = Number.isSafeInteger(event.reused) ? event.reused : 0;
+      label = 'Bildserien klara · ' + created + ' skapade' + (reused ? ' · ' + reused + ' återanvända' : '');
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
+    }
     case 'game.saved': label = (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel' + (safeChatActivityText(event.title, 60) ? ' · ' + safeChatActivityText(event.title, 60) : ''); tone = 'success'; break;
     case 'gameplay.requirements_contract_registered': label = 'Spelkraven är registrerade'; tone = 'success'; break;
     case 'project.requirements_contract_registered': label = 'Projektkraven är registrerade'; tone = 'success'; break;
@@ -3421,6 +3437,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
         } catch { slotSpec = null; }
         let playtestFrames = [];
         let renderedAnimationAssets = [];
+        let renderedSpriteAssets = [];
+        let renderEvidenceStatus = 'not_run';
         const gameClaims = extractGameClaims(ownerGoal, { hasGeneratedArt, usesMoments, usesNyaSlot: Boolean(slotSpec) });
         if ((gameClaims.length || gameRequirementContract?.objectives?.length) && artifactPreview && browserEvidence.status !== 'failed') {
           try {
@@ -3432,6 +3450,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             });
             claimLedger = playtest.ledger;
             renderedAnimationAssets = collectRenderedAnimationAssetEvidence(playtest.run);
+            renderedSpriteAssets = collectRenderedSpriteAssetEvidence(playtest.run);
+            renderEvidenceStatus = playtest.run?.contract === true ? 'inspected' : 'not_run';
             playtestFrames = playtest.frames;
             emit({ type: 'gameplay.ledger', ledger: compactLedger(playtest.ledger),
               frames: playtest.frames.map(frame => ({ label: frame.label, mediaType: frame.mediaType, data: frame.data, sha256: frame.sha256 })) });
@@ -3470,7 +3490,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             workspaceFiles: snapshot.files,
             artifactFiles: artifactCapture.status === 'captured' ? artifactCapture.manifest?.files ?? [] : null,
             browserEvidence: { ...browserEvidence, animationAssets: renderedAnimationAssets,
-              animationEvidenceStatus: claimLedger ? 'inspected' : 'not_run' }
+              animationEvidenceStatus: renderEvidenceStatus,
+              spriteAssets: renderedSpriteAssets, spriteEvidenceStatus: renderEvidenceStatus }
           });
         } catch (error) {
           assetAudit = {
@@ -3488,7 +3509,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           omittedCount: Number.isSafeInteger(assetAudit.omittedCount) ? assetAudit.omittedCount : 0,
           items: Array.isArray(assetAudit.items) ? assetAudit.items.slice(0, 20).map(item => ({
             assetId: item.assetId, path: item.path, status: item.status,
-            sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad, animationUse: item.animationUse
+            sourceReference: item.sourceReference, buildArtifact: item.buildArtifact, browserLoad: item.browserLoad,
+            animationUse: item.animationUse, spriteUse: item.spriteUse
           })) : [],
           missingReferenceCount: assetAudit.missingReferences?.length ?? 0,
           auditSummary: {
@@ -3499,7 +3521,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             missingFromBuildCount: (assetAudit.items ?? []).filter(item => item.status === 'missing_from_build').length,
             browserLoadFailureCount: (assetAudit.items ?? []).filter(item => item.status === 'browser_load_failed').length,
             animationNotObservedCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_not_observed').length,
-            animationProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_provenance_mismatch').length
+            animationProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.status === 'animation_provenance_mismatch').length,
+            spriteNotObservedCount: (assetAudit.items ?? []).filter(item => item.spriteUse === 'not_observed').length,
+            spriteQualityFailureCount: (assetAudit.items ?? []).filter(item => item.spriteUse === 'quality_failed').length,
+            spriteProvenanceMismatchCount: (assetAudit.items ?? []).filter(item => item.spriteUse === 'provenance_mismatch').length
           }
         });
         // Every game that built and rendered is kept in "Mina spel": its artifact is pinned against pruning,
@@ -4091,6 +4116,32 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (typeof env.GAME_ASSETS?.put === 'function') {
       registry.register(createAssetPackTool({ env, projectId, projectCoordinator, emit }));
       registry.register({
+        name: 'game_asset_inventory',
+        description: 'Read one planning snapshot containing the saved game-asset inventory, durable image budget and remaining paid generation calls in this run. Prefer this single read over separate game_asset_list and game_asset_budget calls when planning image work.',
+        risk: 'read', version: '1.0.0',
+        capabilities: ["workspace.read"], effects: ["workspace.read"],
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: async () => {
+          if (typeof projectCoordinator?.getGameAssetBudget !== 'function') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
+          const [assets, budget] = await Promise.all([
+            projectCoordinator.listProjectAssets({ projectId }),
+            projectCoordinator.getGameAssetBudget()
+          ]);
+          if (!Array.isArray(assets)) throw new Error('PROJECT_ASSET_INVENTORY_UNAVAILABLE');
+          if (!budget || typeof budget !== 'object') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
+          return {
+            assets: assets.filter(asset => asset.scope !== 'product'),
+            budget: {
+              ...budget,
+              imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls),
+              imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
+              failedCallsThisRun: gameAssetFailedCalls,
+              failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN
+            }
+          };
+        }
+      });
+      registry.register({
         name: 'game_asset_list',
         description: 'List this owned project’s game-scoped binary assets stored in the shared project R2 asset store.',
         risk: 'read', version: '1.0.0',
@@ -4328,7 +4379,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             required: ['assetId','kind','role','pathBase','prompt','expectedSha256'],
             additionalProperties: false
           },
-          execute: async ({ assetId, scope = 'game', kind, role, binding, pathBase, prompt, aspectRatio = '1:1', resolution = '1k', quality = 'medium', expectedSha256 }, context) => {
+          execute: async ({ assetId, scope = 'game', kind, role, binding, pathBase, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium', expectedSha256, prevalidated = false }, context) => {
             if (!['game','product'].includes(scope)) throw new Error('PROJECT_ASSET_SCOPE_INVALID');
             if (scope === 'game' && (!binding || typeof binding.gameObjectId !== 'string')) throw new Error('PROJECT_ASSET_BINDING_INVALID');
             if (scope === 'product' && (binding !== undefined || !['ui','icon','background'].includes(kind))) throw new Error('PROJECT_PRODUCT_ASSET_BINDING_INVALID');
@@ -4342,24 +4393,37 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             if (expectedSha256 !== null && (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256))) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
             }
-            const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
-            if (expectedSha256 === null && existing) throw new Error('PROJECT_ASSET_ID_ALREADY_EXISTS');
+            const existing = prevalidated ? null : await projectCoordinator.getProjectAsset({ projectId, assetId });
+            if (!prevalidated && expectedSha256 === null && existing) throw new Error('PROJECT_ASSET_ID_ALREADY_EXISTS');
             if (expectedSha256 !== null && (!existing || existing.sha256 !== expectedSha256)) {
               throw new Error('PROJECT_ASSET_CAS_CONFLICT');
             }
-            const extensions = ['.png','.jpg','.webp','.avif'];
-            const candidatePaths = new Set(extensions.map(extension => pathBase + extension));
-            const [textFiles, projectAssets] = await Promise.all([
-              projectCoordinator.listWorkspaceFiles(),
-              projectCoordinator.listProjectAssets({ projectId })
-            ]);
-            if (Array.isArray(textFiles) && textFiles.some(file => candidatePaths.has(file?.path))) {
-              throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
+            if (!prevalidated) {
+              const extensions = ['.png','.jpg','.jpeg','.webp','.avif'];
+              const candidatePaths = new Set(extensions.map(extension => pathBase + extension));
+              const [textFiles, projectAssets] = await Promise.all([
+                projectCoordinator.listWorkspaceFiles(),
+                projectCoordinator.listProjectAssets({ projectId })
+              ]);
+              if (!Array.isArray(textFiles) || !Array.isArray(projectAssets)) throw new Error('PROJECT_ASSET_PREFLIGHT_INCOMPLETE');
+              if (textFiles.some(file => candidatePaths.has(file?.path))) {
+                throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
+              }
+              if (projectAssets.some(asset =>
+                candidatePaths.has(asset?.path) && asset.assetId !== assetId
+              )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
             }
-            if (Array.isArray(projectAssets) && projectAssets.some(asset =>
-              candidatePaths.has(asset?.path) && asset.assetId !== assetId
-            )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
 
+            // Compose and validate the final prompt before reserving any paid provider spend.
+            let styledPrompt = prompt;
+            if (scope === 'game') {
+              const hasStyle = /STYLE BIBLE /.test(prompt);
+              const stored = hasStyle ? null : await readProjectArtBible().catch(() => null);
+              const styleText = !hasStyle && stored?.bible ? artBibleStyleText(stored.bible.styleBible) : '';
+              const hasImageDirective = /ISOLATED GAME SPRITE|SEAMLESS TILE/.test(prompt);
+              const directive = hasImageDirective ? '' : backgroundDirective(kind);
+              styledPrompt = composeAssetPrompt({ styleText, assetPrompt: prompt, directive });
+            }
             if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN ||
                 gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
@@ -4373,12 +4437,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
               budgetReservationUsd: budgetReservation.amountUsd
             });
-            // A single game asset inherits the project's locked art bible, the same as a set does.
-            let styledPrompt = prompt;
-            if (scope === 'game' && !/STYLE BIBLE /.test(prompt)) {
-              const stored = await readProjectArtBible().catch(() => null);
-              if (stored?.bible) styledPrompt = (artBibleStyleText(stored.bible.styleBible) + '\n\n' + prompt).slice(0, 3000);
-            }
             try {
               const generated = await generateXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal
@@ -4494,6 +4552,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 !Number.isSafeInteger(existing.size) || existing.size < 1 || existing.size > 4 * 1024 * 1024) {
               throw new Error('PROJECT_ASSET_EDIT_SOURCE_UNSUPPORTED');
             }
+            const editKind = createVariant ? (outputKind ?? existing.kind) : existing.kind;
+            const hasImageDirective = /ISOLATED GAME SPRITE|SEAMLESS TILE/.test(prompt);
+            const editPrompt = hasImageDirective ? prompt : composeAssetPrompt({
+              assetPrompt: prompt, directive: backgroundDirective(editKind)
+            });
             if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN ||
                 gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
@@ -4519,7 +4582,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               emit({ type: 'workspace.asset_budget_reservation_started',
                 budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
               const edited = await editXaiGameImage({
-                apiKey: env.XAI_API_KEY, prompt, sourceBytes,
+                apiKey: env.XAI_API_KEY, prompt: editPrompt, sourceBytes,
                 sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal
               });
               providerReturnedImage = true;
@@ -4575,6 +4638,24 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           generateAsset: (args, context) => generateAssetTool.execute(args, context),
           editAsset: (args, context) => editAssetTool.execute(args, context),
           getAsset: ({ assetId }) => projectCoordinator.getProjectAsset({ projectId, assetId }),
+          preflightAssets: async items => {
+            const [textFiles, existingAssets] = await Promise.all([
+              projectCoordinator.listWorkspaceFiles(),
+              projectCoordinator.listProjectAssets({ projectId })
+            ]);
+            if (!Array.isArray(textFiles) || !Array.isArray(existingAssets)) throw new Error('PROJECT_ASSET_PREFLIGHT_INCOMPLETE');
+            const extensions = ['.png', '.jpg', '.jpeg', '.webp', '.avif'];
+            for (const item of items) {
+              const candidatePaths = new Set(extensions.map(extension => item.pathBase + extension));
+              if (textFiles.some(file => candidatePaths.has(file?.path))) {
+                throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
+              }
+              if (existingAssets.some(asset =>
+                candidatePaths.has(asset?.path) && asset.assetId !== item.assetId
+              )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
+            }
+            return { existingAssets: Array.isArray(existingAssets) ? existingAssets : [] };
+          },
           readArtBible: readProjectArtBible,
           writeArtBible: async ({ bible, expectedSha256 }) => {
             const saved = await projectCoordinator.writeWorkspaceFile({
@@ -4585,7 +4666,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           },
           emit
         }));
-        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId }), availability: slotRequested });
+        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls), imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested });
       }
       registry.register({
         name: 'game_asset_upload',
