@@ -212,7 +212,7 @@ test('GitHub snapshot materialization refuses binary source files in the text-on
   const routes = {
     '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
     '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
-      { id: 42, full_name: 'Neuralwiz/NyaNinja', name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+      { id: 42, full_name: 'Neuralwiz/NyaNinja', name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main', permissions: { contents: 'read' } }
     ] },
     '/repos/Neuralwiz/NyaNinja/commits/' + 'a'.repeat(40): { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
     '/repos/Neuralwiz/NyaNinja/git/blobs/' + binary.sha: { sha: binary.sha, size: binary.bytes.length, encoding: 'base64', content: binary.base64 }
