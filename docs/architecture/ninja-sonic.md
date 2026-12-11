@@ -58,3 +58,21 @@ Mission DNA is a deterministic structural fingerprint derived from the verified 
 - Prompts, tool arguments, file contents, credentials and raw journal payloads are excluded. The projection is bounded to 600 events and fails closed if journal integrity cannot be verified.
 
 This is the foundation for Living Mirrors: future synchronized views can align explicitly linked receipts, show unmatched events and expose divergence without manufacturing a shared timeline. A later schema revision can add stronger cross-run identity only when the runtime records stable correlation IDs at the moment work is created.
+
+
+## Mission DNA and explicit causal graph
+
+The unified Operator runtime exposes three read-only projections:
+
+- `getMissionDnaSnapshot({ missionId, limit })` creates a deterministic, bounded fingerprint from a verified RunJournal.
+- `compareMissionDnaSnapshots(left, right)` compares recorded event structure across two verified snapshots. Structural similarity is not quality, equivalence, causality or promotion evidence.
+- `getMissionCausalGraph({ missionId, limit })` projects explicit references into a graph of receipt nodes and relationship edges.
+
+The graph currently admits only two edge types:
+
+1. `explicit_causation`: a recorded event's `causationId` matches another event's recorded `correlationId`.
+2. `parent_receipt`: a recorded `parentReceiptHash` exactly matches another receipt hash in the selected snapshot.
+
+Missing references are retained as unresolved rather than guessed. A bounded snapshot may intentionally omit a referenced parent; the graph reports that as unresolved. No relationship is inferred from timestamps, neighboring events, shared labels or matching task IDs.
+
+The graph is a structural map, not a causal verdict. Both `causalConclusion` and `outcomeConclusion` remain `not_asserted`. The next integration step is to issue stable correlation IDs at task creation and propagate explicit causation references through the scheduler, workspace integration and independent verification receipts.
