@@ -1066,11 +1066,6 @@ function summarizeRepairCandidate(candidate) {
   };
 }
 
-/**
- * Bounded evidence-driven retry loop around the existing Repair Agent.
- * It does not create another agent or executor: every attempt uses the same
- * runtime callback, policy, baseline project and independent executor contract.
- */
 
 function validateSelectedRepairResult(result) {
   if (result?.status !== 'candidate_selected_pending_review') return null;
@@ -1080,20 +1075,23 @@ function validateSelectedRepairResult(result) {
   if (!candidateId || matches.length !== 1 || matches[0].eligible !== true) {
     return 'REPAIR_SELECTED_CANDIDATE_NOT_ELIGIBLE';
   }
-  if (result.capsule != null) {
-    if (!verifyChangeCapsule(result.capsule) ||
-        result.capsule.decision?.status !== 'candidate_selected_pending_review' ||
-        result.capsule.decision?.candidateId !== candidateId) {
-      return 'REPAIR_SELECTED_CANDIDATE_CAPSULE_MISMATCH';
-    }
-    const capsuleMatches = (result.capsule.candidates ?? []).filter(candidate => candidate?.id === candidateId);
-    if (capsuleMatches.length !== 1 || capsuleMatches[0].eligible !== true) {
-      return 'REPAIR_SELECTED_CANDIDATE_CAPSULE_EVIDENCE_MISSING';
-    }
+  if (!verifyChangeCapsule(result.capsule) ||
+      result.capsule.decision?.status !== 'candidate_selected_pending_review' ||
+      result.capsule.decision?.candidateId !== candidateId) {
+    return 'REPAIR_SELECTED_CANDIDATE_CAPSULE_MISMATCH';
+  }
+  const capsuleMatches = (result.capsule.candidates ?? []).filter(candidate => candidate?.id === candidateId);
+  if (capsuleMatches.length !== 1 || capsuleMatches[0].eligible !== true) {
+    return 'REPAIR_SELECTED_CANDIDATE_CAPSULE_EVIDENCE_MISSING';
   }
   return null;
 }
 
+/**
+ * Bounded evidence-driven retry loop around the existing Repair Agent.
+ * It does not create another agent or executor: every attempt uses the same
+ * runtime callback, policy, baseline project and independent executor contract.
+ */
 export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttempts = 3, onEvent = input.onEvent } = {}) {
   if (typeof runRepairAgent !== 'function') throw new Error('REPAIR_LOOP_RUNNER_REQUIRED');
   if (typeof input.model?.propose !== 'function') throw new Error('REPAIR_LOOP_MODEL_REQUIRED');
