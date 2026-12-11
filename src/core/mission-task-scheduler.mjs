@@ -156,7 +156,7 @@ export async function runMissionTaskGraph({
       await emit({ type: 'mission.task_started', taskId, claimId, worker: task.worker ?? null, capability: task.capability });
       if (requiredDependencyIds.length) {
         const handoffProjection = await emit({
-          type: 'mission.task_handoff', taskId, worker: task.worker ?? null, capability: task.capability,
+          type: 'mission.task_handoff', taskId, claimId, worker: task.worker ?? null, capability: task.capability,
           handoffs: requiredDependencyIds.map(dependencyId => ({ taskId: dependencyId, ...dependencyResults[dependencyId].provenance }))
         });
         for (const dependencyId of requiredDependencyIds) {
