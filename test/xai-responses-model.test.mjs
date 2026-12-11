@@ -158,3 +158,86 @@ test('every model call reports what it cost: the provider figure when present, o
   const unknown = await run(undefined);
   assert.deepEqual({ costUsd: unknown.costUsd, costSource: unknown.costSource }, { costUsd: null, costSource: null });
 });
+
+
+test('xAI model reserves mission spend before every provider request and settles actual usage', async () => {
+  const reservations = [], settlements = [];
+  let requests = 0;
+  const costBudget = {
+    async reserve(input) {
+      reservations.push(input);
+      return { reserved: true };
+    },
+    async settle(input) {
+      settlements.push(input);
+      return { settled: true };
+    }
+  };
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    costBudget,
+    costReservationMicroUsd: 150_000,
+    fetchImpl: async () => {
+      requests++;
+      return sse({ type: 'response.completed', response: {
+        usage: { cost_in_usd_ticks: 250_000_000 },
+        output: [{ type: 'message', content: [{ type: 'output_text', text: 'budgeted' }] }]
+      } });
+    }
+  });
+  const result = await model.complete({ messages: [{ role: 'user', content: 'Run' }] });
+  assert.equal(result.text, 'budgeted');
+  assert.equal(requests, 1);
+  assert.equal(reservations.length, 1);
+  assert.equal(reservations[0].amountMicroUsd, 150_000);
+  assert.match(reservations[0].reservationId, /^[a-f0-9-]{36}$/);
+  assert.deepEqual(settlements.map(item => ({
+    actualMicroUsd: item.actualMicroUsd, costSource: item.costSource, outcome: item.outcome
+  })), [{ actualMicroUsd: 25_000, costSource: 'provider', outcome: 'completed' }]);
+});
+
+test('xAI model fails closed before contacting provider when mission ceiling is exhausted', async () => {
+  let requests = 0;
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    costBudget: {
+      async reserve() { return { reserved: false, reason: 'MISSION_COST_CEILING_EXCEEDED' }; },
+      async settle() { throw new Error('must not settle'); }
+    },
+    fetchImpl: async () => { requests++; return sse({ type: 'response.completed', response: { output: [] } }); }
+  });
+  await assert.rejects(
+    model.complete({ messages: [{ role: 'user', content: 'No spend' }] }),
+    error => error.code === 'COST_CEILING_EXCEEDED'
+  );
+  assert.equal(requests, 0);
+});
+
+test('xAI reasoning fallback reserves and conservatively settles each provider attempt', async () => {
+  const reservations = [], settlements = [];
+  let requests = 0;
+  const stream = 'data: ' + JSON.stringify({ type: 'response.completed', response: {
+    usage: { input_tokens: 10, output_tokens: 10 },
+    output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }]
+  } }) + '\\n\\n';
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    reasoningEffort: 'low',
+    costBudget: {
+      async reserve(input) { reservations.push(input); return { reserved: true }; },
+      async settle(input) { settlements.push(input); return { settled: true }; }
+    },
+    fetchImpl: async () => {
+      requests++;
+      return requests === 1
+        ? new Response('{"error":{"code":"invalid_request"}}', { status: 400 })
+        : new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+    }
+  });
+  const result = await model.complete({ messages: [{ role: 'user', content: 'Fallback' }] });
+  assert.equal(result.text, 'ok');
+  assert.equal(reservations.length, 2);
+  assert.equal(settlements.length, 2);
+  assert.deepEqual(settlements.map(item => item.costSource), ['conservative_estimate', 'estimate']);
+  assert.deepEqual(settlements.map(item => item.actualMicroUsd), [150_000, 30]);
+});
