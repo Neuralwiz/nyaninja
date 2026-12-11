@@ -7051,13 +7051,16 @@ export async function handleRepairControlRequest(request, env) {
           .filter(event => event?.type === 'mission.agent_run_started')
           .map(event => event?.payload?.runId)
           .filter(runId => typeof runId === 'string' && /^[A-Za-z0-9_-]{1,160}$/.test(runId)))];
-        if (runIds.length > 64) return response(413, { ok: false, error: 'MISSION_REPLAY_RUN_LIMIT_EXCEEDED' });
+        if (runIds.length > 32) return response(413, { ok: false, error: 'MISSION_REPLAY_RUN_LIMIT_EXCEEDED' });
         const store = { list: prefix => access.project.listJournalEntries({ prefix }) };
         const runSnapshots = [];
         for (const runId of runIds) {
           const journal = new RunJournal({ runId, store, projectId, missionId });
           await journal.hydrate();
           runSnapshots.push(await createMissionReplaySnapshot({ journal, missionId, limit: 600 }));
+          if (runSnapshots.reduce((sum, snapshot) => sum + snapshot.journalEntryCount, 0) > 12_000) {
+            return response(413, { ok: false, error: 'MISSION_REPLAY_ENTRY_LIMIT_EXCEEDED' });
+          }
         }
         const allItems = runSnapshots.flatMap(snapshot => snapshot.items)
           .sort((left, right) => {
