@@ -417,7 +417,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry = 
 
       // Runner bindings are a separate execution plane from ToolRegistry bindings.
       // If they were configured at commit time, they must still match before any task dispatch.
-      if (mission.missionRunnerBindingDigest != null) {
+      if (missionRunnerBindings.length > 0 || mission.missionRunnerBindingDigest != null) {
         if (!/^[a-f0-9]{64}$/.test(mission.missionRunnerBindingDigest)) {
           return { status: 'blocked', reason: 'COMMANDER_RUNNER_BINDING_DIGEST_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
@@ -426,10 +426,10 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry = 
           const current = await coordinator.getMissionExecutionProfileDigests?.({ compiledPlan });
           currentRunnerDigest = current?.missionRunnerBindingDigest ?? null;
         } catch {}
-        if (!/^[a-f0-9]{64}$/.test(currentRunnerDigest ?? '')) {
+        if (currentRunnerDigest !== null && !/^[a-f0-9]{64}$/.test(currentRunnerDigest)) {
           return { status: 'blocked', reason: 'COMMANDER_RUNNER_BINDING_DIGEST_CHECK_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
-        if (currentRunnerDigest !== mission.missionRunnerBindingDigest) {
+        if (currentRunnerDigest !== (mission.missionRunnerBindingDigest ?? null)) {
           return { status: 'blocked', reason: 'COMMANDER_RUNNER_BINDINGS_CHANGED', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
       }
