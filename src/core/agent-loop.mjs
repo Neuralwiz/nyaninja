@@ -112,7 +112,7 @@ export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
- voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[]
+ voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[],workerProfiles=[]
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -204,7 +204,7 @@ export async function runAgent({
  // This is descriptive context only; tool authorization remains enforced at every call.
  const systemSelfModel=buildSystemSelfModel({
   runId,registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
-  journal,policy,specialists:specialistRoster,repository,sourceCommitSha,workspaceRevision
+  journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision
  });
  const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
  const upsertSystemSelfModel=list=>{
