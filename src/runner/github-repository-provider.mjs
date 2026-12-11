@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { decodeCanonicalBase64 } from '../core/base64-validation.mjs';
 
 const API = 'https://api.github.com';
 const API_VERSION = '2022-11-28';
@@ -7,6 +8,10 @@ const MAX_REPOSITORIES = 500;
 const MAX_TREE_ENTRIES = 12_000;
 const MAX_FILES = 1_000;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
+const MAX_MATERIALIZED_FILES = 300;
+const MAX_MATERIALIZED_TOTAL_BYTES = 4 * 1024 * 1024;
+const MAX_MATERIALIZED_FILE_BYTES = 256 * 1024;
+const MAX_BLOB_FETCH_CONCURRENCY = 4;
 const MAX_PATH_BYTES = 512;
 
 function fail(code) { throw new Error(code); }
@@ -184,7 +189,97 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     });
   }
 
-  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot });
+  async function materializeSnapshot({ manifest } = {}) {
+    if (!manifest || manifest.schema !== 'nyaninja/github-repository-manifest/v1' ||
+        manifest.provider !== 'github' || manifest.complete !== true ||
+        !validRepository(manifest.repository) ||
+        !/^[a-f0-9]{40,64}$/i.test(manifest.resolvedCommitSha ?? '') ||
+        !/^[a-f0-9]{40,64}$/i.test(manifest.upstreamTreeSha ?? '') ||
+        !Array.isArray(manifest.files) || manifest.files.length !== manifest.fileCount) {
+      fail('GITHUB_REPOSITORY_MANIFEST_INVALID');
+    }
+    if (manifest.files.length > MAX_MATERIALIZED_FILES) fail('GITHUB_REPOSITORY_MATERIALIZATION_FILE_LIMIT_EXCEEDED');
+
+    const files = [...manifest.files].sort((a, b) => a.path.localeCompare(b.path));
+    let totalBytes = 0;
+    const seenPaths = new Set();
+    const seenFoldedPaths = new Set();
+    for (const file of files) {
+      if (!safePath(file?.path) || !/^[a-f0-9]{40,64}$/i.test(file?.sha ?? '') ||
+          !Number.isSafeInteger(file?.size) || file.size < 0 ||
+          !['100644', '100755'].includes(file.mode ?? '100644')) {
+        fail('GITHUB_REPOSITORY_MANIFEST_FILE_INVALID');
+      }
+      const folded = file.path.normalize('NFC').toLocaleLowerCase('en-US');
+      if (seenPaths.has(file.path) || seenFoldedPaths.has(folded)) fail('GITHUB_REPOSITORY_PATH_COLLISION');
+      seenPaths.add(file.path);
+      seenFoldedPaths.add(folded);
+      if (file.size > MAX_MATERIALIZED_FILE_BYTES) fail('GITHUB_REPOSITORY_MATERIALIZATION_FILE_SIZE_LIMIT_EXCEEDED');
+      totalBytes += file.size;
+      if (totalBytes > MAX_MATERIALIZED_TOTAL_BYTES) fail('GITHUB_REPOSITORY_MATERIALIZATION_SIZE_LIMIT_EXCEEDED');
+    }
+
+    const accessible = await listAccessibleRepositories();
+    const grant = accessible.find(item => item.fullName.toLowerCase() === manifest.repository.toLowerCase());
+    if (!grant || (manifest.repositoryId !== undefined && grant.id !== manifest.repositoryId)) {
+      fail('GITHUB_REPOSITORY_NOT_GRANTED');
+    }
+    const [owner, name] = grant.fullName.split('/');
+    const base = '/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name);
+    const commit = await api(base + '/commits/' + encodeURIComponent(manifest.resolvedCommitSha));
+    if (commit?.sha !== manifest.resolvedCommitSha ||
+        commit?.commit?.tree?.sha !== manifest.upstreamTreeSha) {
+      fail('GITHUB_REPOSITORY_SNAPSHOT_COMMIT_MISMATCH');
+    }
+
+    async function fetchBlob(file) {
+      const blob = await api(base + '/git/blobs/' + encodeURIComponent(file.sha));
+      if (blob?.sha !== file.sha || blob?.size !== file.size || blob?.encoding !== 'base64' ||
+          typeof blob?.content !== 'string') {
+        fail('GITHUB_REPOSITORY_BLOB_RESPONSE_INVALID');
+      }
+      const encoded = blob.content.replace(/\\s+/g, '');
+      const decoded = file.size === 0
+        ? { ok: encoded === '', bytes: new Uint8Array() }
+        : decodeCanonicalBase64(encoded, MAX_MATERIALIZED_FILE_BYTES);
+      if (!decoded.ok || decoded.bytes.byteLength !== file.size) fail('GITHUB_REPOSITORY_BLOB_ENCODING_INVALID');
+      const objectHash = createHash(file.sha.length === 64 ? 'sha256' : 'sha1')
+        .update('blob ' + decoded.bytes.byteLength + '\\0')
+        .update(decoded.bytes)
+        .digest('hex');
+      if (objectHash !== file.sha.toLowerCase()) fail('GITHUB_REPOSITORY_BLOB_HASH_MISMATCH');
+      let content;
+      try { content = new TextDecoder('utf-8', { fatal: true }).decode(decoded.bytes); }
+      catch { fail('GITHUB_REPOSITORY_BINARY_FILE_UNSUPPORTED'); }
+      const sha256 = createHash('sha256').update(decoded.bytes).digest('hex');
+      return { path: file.path, sha: file.sha, sha256, size: file.size, mode: file.mode ?? '100644', content };
+    }
+
+    const materialized = new Array(files.length);
+    let next = 0;
+    async function worker() {
+      while (true) {
+        const index = next++;
+        if (index >= files.length) return;
+        materialized[index] = await fetchBlob(files[index]);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(MAX_BLOB_FETCH_CONCURRENCY, files.length) }, () => worker()));
+    const contentDigest = createHash('sha256').update(canonicalJson(materialized.map(file => ({
+      path: file.path, sha: file.sha, sha256: file.sha256, size: file.size, mode: file.mode
+    })))).digest('hex');
+    const manifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
+    return Object.freeze({
+      schema: 'nyaninja/github-repository-materialization/v1',
+      status: manifest.excludedPaths?.length ? 'materialized_with_protected_exclusions' : 'materialized',
+      repository: grant.fullName, resolvedCommitSha: manifest.resolvedCommitSha,
+      upstreamTreeSha: manifest.upstreamTreeSha, manifestSha256, contentDigest,
+      fileCount: materialized.length, totalBytes,
+      files: Object.freeze(materialized.map(file => Object.freeze(file)))
+    });
+  }
+
+  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot, materializeSnapshot });
 }
 
 async function tokenRequest({ clientId, clientSecret, body, fetchImpl = fetch } = {}) {
