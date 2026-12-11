@@ -545,3 +545,46 @@ test('durable Bot Registry seeds trusted profiles, versions changes with CAS and
   assert.equal((await store.getBotProfile({ id: 'researcher', version: '2.0.0' })).status, 'retired');
 });
 
+test('newly registered durable Bot Profiles can be assigned to subsequent Mission plans', async () => {
+  const executionBindings = [{
+    capabilityId: 'research', capabilityVersion: '1.0.0',
+    toolName: 'read_probe', toolVersion: '1.0.0',
+    permissions: ['web.read'], toolCapabilities: ['web.read']
+  }];
+  const verifierBindings = [{
+    capabilityId: 'research', capabilityVersion: '1.0.0',
+    toolName: 'verify_probe', toolVersion: '1.0.0',
+    toolCapabilities: ['evidence.verify']
+  }];
+  const store = createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles, executionBindings, verifierBindings
+  });
+  const profile = {
+    id: 'researcher', version: '2.0.0', role: 'Research specialist',
+    description: 'Created after deployment from the durable Bot Registry.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1.0.0' }],
+    permissions: ['web.read'], workspaceScope: 'none', independentReviewRequired: true
+  };
+  await store.registerBotProfile({
+    profile, expectedCurrentVersion: null, actor: { kind: 'owner', id: 'project-owner' }
+  });
+  await store.append(command());
+  await store.append(command({
+    type: 'mission.understanding_started', idempotencyKey: 'understanding-durable-bot', payload: {}
+  }));
+  const plan = missionPlan();
+  plan.tasks[0].worker = { id: 'researcher', version: '2.0.0' };
+  const committed = await store.append(command({
+    type: 'mission.plan_committed', idempotencyKey: 'plan-durable-bot', payload: { plan }
+  }));
+  assert.deepEqual(committed.mission.compiledPlan.tasks[0].worker, { id: 'researcher', version: '2.0.0' });
+  assert.match(committed.mission.botProfileDigest, /^[a-f0-9]{64}$/);
+  assert.match(committed.mission.missionExecutionBindingDigest, /^[a-f0-9]{64}$/);
+  const digests = store.getCurrentProfileDigests({
+    workerAssignments: [{ id: 'researcher', version: '2.0.0' }],
+    compiledPlan: committed.mission.compiledPlan
+  });
+  assert.equal(digests.botProfileDigest, committed.mission.botProfileDigest);
+});
+
