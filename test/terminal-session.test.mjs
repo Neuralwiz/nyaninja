@@ -94,6 +94,32 @@ test('background jobs run detached, are waited on by text or port, report state 
   }
 });
 
+test('stale terminal job metadata never signals a recycled process identity', { skip: !hasPython }, () => {
+  const { root, env } = sandbox();
+  const job = input => python(env, TERMINAL_JOB_SCRIPT, { wrapper: TERMINAL_JOB_WRAPPER, maxRunning: 2, ...input });
+  let pid = null;
+  try {
+    const started = job({ op: 'start', id: 'jstale001', command: 'sleep 30', waitSeconds: 0 });
+    assert.equal(started.job.state, 'running');
+    const changed = python(env, [
+      "import json, os, sys",
+      "p = os.path.join(os.environ['NYANINJA_STATE'], 'jobs', 'jstale001.json')",
+      "with open(p) as f: meta = json.load(f)",
+      "pid = meta['pid']",
+      "meta['pidStartTicks'] = 'definitely-not-the-original-process'",
+      "with open(p, 'w') as f: json.dump(meta, f)",
+      "print(json.dumps({'pid': pid}))"
+    ].join('\\n'), {});
+    pid = changed.pid;
+    assert.equal(job({ op: 'status', id: 'jstale001' }).job.state, 'lost');
+    assert.equal(job({ op: 'stop', id: 'jstale001' }).job.state, 'lost');
+    assert.equal(spawnSync('python3', ['-c', 'import os,sys; os.kill(int(sys.argv[1]), 0); print(\"alive\")', String(pid)], { env, encoding: 'utf8' }).stdout.trim(), 'alive');
+  } finally {
+    if (pid) spawnSync('python3', ['-c', 'import os,signal,sys; os.killpg(int(sys.argv[1]), signal.SIGKILL)', String(pid)], { env, stdio: 'ignore' });
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('container file moves write only to downloads or /tmp and read bounded files', { skip: !hasPython }, () => {
   const dir = mkdtempSync(path.join('/tmp', 'nyaninja-files-'));
   try {

@@ -55,7 +55,9 @@ def load(i):
         with open(path(i, '.json')) as f: return json.load(f)
     except Exception: return None
 def save(i, meta):
-    with open(path(i, '.json'), 'w') as f: json.dump(meta, f)
+    temporary = path(i, '.json.tmp')
+    with open(temporary, 'w') as f: json.dump(meta, f)
+    os.replace(temporary, path(i, '.json'))
 def process_start_ticks(pid):
     try:
         with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
