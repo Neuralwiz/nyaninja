@@ -1280,7 +1280,7 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
  const watch={lastByteAt:Date.now(),stalled:false,cancel:()=>{watch.stalled=true;reader.cancel().catch(()=>{});}};
  liveStream=watch;
  const stallTimer=setInterval(()=>{if(Date.now()-watch.lastByteAt>STREAM_STALL_MS)watch.cancel();},5_000);
- const handle=frame=>{
+ const dispatchFrame=frame=>{
   if(finished)return;
   const parsed=parseSseFrame(frame),event=parsed.event,data=parsed.data;
   if(!data)return;let payload;try{payload=JSON.parse(data)}catch{return}
@@ -1326,6 +1326,34 @@ async function streamChat({message,history,image,webSearch,clientMessageId,signa
    liveCursor=null;finished=true;onDone(payload);
   }
   else if(event==="error"){liveCursor=null;const failure=new Error(payload.message||payload.error||"XAI_STREAM_FAILED");failure.code=payload.error||"XAI_STREAM_FAILED";failure.fromServer=true;failure.diagnostic=String(payload.diagnostic?.message||"").slice(0,180);throw failure;}
+ };
+ try{
+  while(true){
+   let chunk;
+   try{chunk=await reader.read();}catch(error){if(watch.stalled)throw new Error("STREAM_STALLED");throw error;}
+   const {value,done}=chunk;if(done)break;watch.lastByteAt=Date.now();
+   buffer+=decoder.decode(value,{stream:true});const frames=buffer.split(/\r?\n\r?\n/);buffer=frames.pop()||"";for(const frame of frames)handle(frame);
+   // The answer is final once done arrives: release the connection now instead of waiting for the server to close it.
+   if(finished){reader.cancel().catch(()=>{});return;}
+  }
+  if(watch.stalled)throw new Error("STREAM_STALLED");
+  buffer+=decoder.decode();if(buffer.trim())handle(buffer);
+  if(!finished){
+   if(ended){liveCursor=null;const timedOut=ended==="timed_out";const failure=new Error(timedOut?"Körningen nådde sin serverstyrda tidsgräns. Du kan fortsätta uttryckligen.":"LIVE_RUN_ENDED");failure.code=timedOut?"LIVE_RUN_TIMED_OUT":"LIVE_RUN_NOT_FOUND";failure.status=ended;throw failure;}
+   throw new Error("XAI_STREAM_INCOMPLETE");
+  }
+ };
+ const handle=frame=>{
+  try{return dispatchFrame(frame);}
+  catch(error){
+   const parsed=parseSseFrame(frame);
+   console.error("NYANINJA_STREAM_EVENT_HANDLER_FAILED",{
+    event:parsed.event,
+    message:String(error?.message||error).slice(0,180),
+    stack:String(error?.stack||"").slice(0,600)
+   });
+   throw error;
+  }
  };
  try{
   while(true){
