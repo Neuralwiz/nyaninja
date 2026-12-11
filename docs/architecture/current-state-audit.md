@@ -124,9 +124,11 @@ The compiled-artifact Browser Run now handles the supported nested CDP screensho
 
 Regression coverage was added for platform telemetry classification and missing screenshot diagnostics. Commit `19341d4213f2b7c2dca7d9f09ff01fbc04971a25` passed the full GitHub CI job, including unit tests, real Bubblewrap integration, repair acceptance, source syntax and Wrangler bundle validation. The production health smoke also confirmed the deployed Worker version tag exactly matched that commit (HTTP 200). The production chat-to-artifact Browser Run E2E is separately gated and must be run before claiming that this particular screenshot repair is live-verified.
 
-## Commander dispatch boundary (still open)
+## Commander dispatch boundary (conditionally connected)
 
-The mission DAG compiler, SQLite task leases, bounded scheduler and project-runtime task-store adapter are implemented. The authenticated mission plan and execution routes currently append mission events; they do not invoke the scheduler. No live task executor and independent verifier are wired into the chat Operator. Do not describe Commander spawn/await/resume/cancel as complete until that dispatch path, Mission event projection and crash-recovery reconciliation are connected to the existing project Durable Object and execution boundary.
+The mission DAG compiler, SQLite task leases, bounded scheduler, project-runtime task-store adapter and authenticated task-state read model are implemented. When a project is durable/owned and the trusted capability-profile, executor-binding and separate read-only verifier-binding configuration is present, the chat Commander can compile and commit a plan, then execute that immutable plan through the same Operator runtime, registry dispatcher, durable task store and verifier. Task lifecycle transitions are projected into the canonical Mission event stream, approval identity is durable, and Runner settlement reconciliation is alarm-driven.
+
+This is a conditional request-scoped execution path, not a general continuously running background dispatcher. It does not prove that a production Runner worker is provisioned, that every task is delegated to Runner, or that the live browser/model process survives Worker termination. The standalone mission execution control route records lifecycle state; it is not itself a dispatcher. Full signed Runner receipt/evidence projection, detached continuation and end-to-end cancellation/resume across active runner processes remain open. Never report a queue acceptance, task status read, or conditional Commander invocation as proof of production execution.
 
 ## Commander task-state read model (2026-12-05)
 
