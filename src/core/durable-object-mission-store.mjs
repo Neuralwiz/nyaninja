@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { compileMissionPlan } from './mission-task-graph.mjs';
-import { normalizeBotProfiles } from './bot-profiles.mjs';
+import { normalizeBotProfiles, botProfileAssignmentsDigest } from './bot-profiles.mjs';
 import { reduceMission, MISSION_EVENT_TYPES } from './mission-state.mjs';
 
 const clone = value => structuredClone(value);
@@ -100,17 +100,12 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
           permissions: Array.isArray(profile?.permissions) ? [...profile.permissions].sort() : profile?.permissions
         })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
           String(left.version).localeCompare(String(right.version)));
-        const botProfileSnapshot = trustedBotProfiles.map(profile => ({
-          ...profile,
-          capabilities: profile.capabilities.map(item => ({ ...item })),
-          permissions: [...profile.permissions]
-        })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
-          String(left.version).localeCompare(String(right.version)));
+        const botAssignments = compiledPlan.tasks.filter(task => task.worker).map(task => task.worker);
         eventPayload = {
           compiledPlan,
           planDigest: compiledPlan.planDigest,
           capabilityProfileDigest: sha256(canonicalJson(profileSnapshot)),
-          botProfileDigest: sha256(canonicalJson(botProfileSnapshot))
+          botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, botAssignments)
         };
       }
       const commandIdentity = canonicalJson({
