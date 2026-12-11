@@ -106,7 +106,7 @@ function journalSnapshot(journal) {
  * infers access to machines, accounts, networks or files outside those adapters.
  */
 export function buildSystemSelfModel({
-  runId, registry, toolCapabilities = null, missionMemory = false,
+  runId, model = null, registry, toolCapabilities = null, missionMemory = false,
   missionIdentity = null, missionExecutionCatalog = [], journal = null,
   policy = {}, specialists = [], workerProfiles = [], repository = null, sourceCommitSha = null,
   workspaceRevision = null
@@ -159,6 +159,10 @@ export function buildSystemSelfModel({
     identity: {
       name: 'NyaNinja',
       role: 'one Operator coordinating policy-governed tools, missions and specialist reviews',
+      activeModel: {
+        provider: safeText(model?.provider, 64) ?? 'unknown',
+        name: safeText(model?.name, 96) ?? 'unknown'
+      },
       awarenessType: 'runtime_derived_operational_model_not_a_claim_of_consciousness'
     },
     run: {
