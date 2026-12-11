@@ -147,6 +147,7 @@ test('mission plans bind worker assignments to trusted bot profile versions and 
   const assigned = task('research', { worker: { id: 'researcher', version: '1.0.0' } });
   const compiled = compileMissionPlan({ plan: plan([assigned]), capabilityProfiles: profiles, botProfiles });
   assert.deepEqual(compiled.tasks[0].worker, { id: 'researcher', version: '1.0.0' });
+  assert.equal(Object.isFrozen(compiled.tasks[0].worker), true);
   assert.match(compiled.planDigest, /^[a-f0-9]{64}$/);
   assert.throws(() => compileMissionPlan({ plan: plan([assigned]), capabilityProfiles: profiles }), /MISSION_BOT_PROFILE_NOT_REGISTERED/);
   assert.throws(() => compileMissionPlan({
