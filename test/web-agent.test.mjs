@@ -259,7 +259,11 @@ test('approval gate inspects the element under a point or the focused element, a
   assert.equal(enter.decision.requiresApproval, true);
   assert.match(programs.at(-1), /"focused":true/);
   const nothingFocused = await authorizeBrowserAct({ args: { type: 'press', key: 'Enter' }, runBrowser: runBrowser({ found: false }), permits, projectId: 'b'.repeat(32), missionId: 'mission-2' });
-  assert.equal(nothingFocused.decision.allowed, true);
+  assert.equal(nothingFocused.decision.allowed, false);
+  assert.equal(nothingFocused.decision.reason, 'FOCUSED_TARGET_UNREADABLE');
+  const typeWithoutFocus = await authorizeBrowserAct({ args: { type: 'type', text: 'hello' }, runBrowser: runBrowser({ found: false }), permits, projectId: 'b'.repeat(32), missionId: 'mission-2' });
+  assert.equal(typeWithoutFocus.decision.allowed, false);
+  assert.equal(typeWithoutFocus.decision.reason, 'FOCUSED_TARGET_UNREADABLE');
   const secret = await authorizeBrowserAct({ args: { type: 'type', text: 'hunter2' }, runBrowser: runBrowser({ found: true, role: 'textbox', sensitive: true }), permits, projectId: 'b'.repeat(32), missionId: 'mission-2' });
   assert.equal(secret.decision.allowed, false);
   const before = programs.length;
@@ -267,6 +271,13 @@ test('approval gate inspects the element under a point or the focused element, a
   assert.equal(programs.length, before, 'hover is never consequential, so the page is not inspected');
   const unreadable = await authorizeBrowserAct({ args: { type: 'click', x: 1, y: 1 }, runBrowser: async () => ({ status: 'error', error: 'gone' }), permits, projectId: 'b'.repeat(32), missionId: 'mission-2' });
   assert.equal(unreadable.decision.allowed, false);
+});
+
+test('uninspected focus cannot receive text or keyboard activation in single actions or sequences', () => {
+  const act = buildActProgram({ type: 'type', text: 'hello' });
+  const sequence = buildSequenceProgram([{ type: 'press', key: 'Enter' }], { classify: classifyBrowserActionRisk, verify: verifyBrowserAct, ...RISK_LABELS });
+  assert.match(act, /FOCUSED_TARGET_UNREADABLE/);
+  assert.match(sequence, /FOCUSED_TARGET_UNREADABLE/);
 });
 
 test('sequences are validated whole, carry the same policy into the browser and report where they stopped', async () => {
