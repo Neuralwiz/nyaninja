@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from '../src/runner/github-repository-provider.mjs';
 
 function response(status, body, headers = {}) {
@@ -130,4 +132,128 @@ test('GitHub provider health-check verifies account identity and installed app v
   assert.deepEqual(await provider.verifyConnection(), {
     accountId: '42', login: 'Neuralwiz', installationCount: 2
   });
+});
+
+
+function canonicalJson(value) {
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  if (value && typeof value === 'object') return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}';
+  return JSON.stringify(value);
+}
+function gitBlob(content) {
+  const bytes = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8');
+  const sha = createHash('sha1').update('blob ' + bytes.byteLength + '\0').update(bytes).digest('hex');
+  return { bytes, sha, sha256: createHash('sha256').update(bytes).digest('hex'), base64: bytes.toString('base64') };
+}
+function materializationFixture(contents = ['{"name":"agent"}', 'export const ready = true;']) {
+  const entries = [
+    { path: 'package.json', ...gitBlob(contents[0]) },
+    { path: 'src/app.ts', ...gitBlob(contents[1]) }
+  ].map(file => ({ path: file.path, sha: file.sha, size: file.bytes.byteLength, mode: '100644', content: contents[file.path === 'package.json' ? 0 : 1], sha256: file.sha256, base64: file.base64 }));
+  const manifest = {
+    schema: 'nyaninja/github-repository-manifest/v1', provider: 'github',
+    repository: 'Neuralwiz/NyaNinja', repositoryId: 42, requestedRef: 'main',
+    resolvedCommitSha: 'a'.repeat(40), upstreamTreeSha: 'b'.repeat(40),
+    defaultBranch: 'main', files: entries.map(({ path, sha, size, mode }) => ({ path, sha, size, mode })),
+    fileCount: entries.length, totalBytes: entries.reduce((sum, file) => sum + file.size, 0),
+    excludedPaths: [], unsupportedPaths: [], complete: true, status: 'ready'
+  };
+  const manifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
+  const routes = {
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: 'Neuralwiz/NyaNinja', name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main', permissions: { contents: 'read' } }
+    ] },
+    '/repos/Neuralwiz/NyaNinja/commits/' + 'a'.repeat(40): { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } }
+  };
+  for (const file of entries) routes['/repos/Neuralwiz/NyaNinja/git/blobs/' + file.sha] = {
+    sha: file.sha, size: file.size, encoding: 'base64', content: file.base64.match(/.{1,16}/g)?.join('\n') ?? ''
+  };
+  return { manifest, manifestSha256, entries, routes };
+}
+
+
+test('GitHub snapshot materialization fetches pinned blobs and verifies Git object hashes', async () => {
+  const fixture = materializationFixture();
+  const seen = [];
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: fixtureFetch(fixture.routes, seen) });
+  const result = await provider.materializeSnapshot({ manifest: fixture.manifest, manifestSha256: fixture.manifestSha256 });
+  assert.equal(result.status, 'materialized');
+  assert.equal(result.resolvedCommitSha, fixture.manifest.resolvedCommitSha);
+  assert.equal(result.fileCount, 2);
+  assert.equal(result.totalBytes, fixture.manifest.totalBytes);
+  assert.deepEqual(result.files.map(file => file.path), ['package.json', 'src/app.ts']);
+  assert.deepEqual(result.files.map(file => file.content), ['{"name":"agent"}', 'export const ready = true;']);
+  assert.match(result.contentDigest, /^[a-f0-9]{64}$/);
+  assert.equal(seen.filter(item => item.url.includes('/git/blobs/')).length, 2);
+});
+
+test('GitHub snapshot materialization rejects blob bytes that do not match the pinned Git SHA', async () => {
+  const fixture = materializationFixture(['{"name":"agent"}', 'export const ready = true;']);
+  const file = fixture.entries[0];
+  fixture.routes['/repos/Neuralwiz/NyaNinja/git/blobs/' + file.sha] = {
+    sha: file.sha, size: file.size, encoding: 'base64', content: Buffer.from('{"name":"other"}').toString('base64')
+  };
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: fixtureFetch(fixture.routes) });
+  await assert.rejects(provider.materializeSnapshot({ manifest: fixture.manifest, manifestSha256: fixture.manifestSha256 }), /GITHUB_REPOSITORY_BLOB_HASH_MISMATCH/);
+});
+
+test('GitHub snapshot materialization refuses binary source files in the text-only repair profile', async () => {
+  const binary = gitBlob(Buffer.from([0, 255, 1, 2]));
+  const manifest = {
+    schema: 'nyaninja/github-repository-manifest/v1', provider: 'github',
+    repository: 'Neuralwiz/NyaNinja', repositoryId: 42, requestedRef: 'main',
+    resolvedCommitSha: 'a'.repeat(40), upstreamTreeSha: 'b'.repeat(40), defaultBranch: 'main',
+    files: [{ path: 'src/image.bin', sha: binary.sha, size: binary.bytes.length, mode: '100644' }],
+    fileCount: 1, totalBytes: binary.bytes.length, excludedPaths: [], unsupportedPaths: [],
+    complete: true, status: 'ready'
+  };
+  const manifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
+  const routes = {
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: 'Neuralwiz/NyaNinja', name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main', permissions: { contents: 'read' } }
+    ] },
+    ['/repos/Neuralwiz/NyaNinja/commits/' + 'a'.repeat(40)]: { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+    ['/repos/Neuralwiz/NyaNinja/git/blobs/' + binary.sha]: { sha: binary.sha, size: binary.bytes.length, encoding: 'base64', content: binary.base64 }
+  };
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: fixtureFetch(routes) });
+  await assert.rejects(provider.materializeSnapshot({ manifest, manifestSha256 }), /GITHUB_REPOSITORY_BINARY_FILE_UNSUPPORTED/);
+});
+
+test('GitHub snapshot materialization rejects a manifest whose stored digest does not match before network access', async () => {
+  const fixture = materializationFixture();
+  const seen = [];
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: fixtureFetch(fixture.routes, seen) });
+  await assert.rejects(provider.materializeSnapshot({ manifest: fixture.manifest, manifestSha256: 'f'.repeat(64) }), /GITHUB_REPOSITORY_MANIFEST_HASH_MISMATCH/);
+  assert.equal(seen.length, 0);
+});
+
+
+test('GitHub snapshot materialization enforces file, total-size and path-collision limits before network access', async () => {
+  let calls = 0;
+  const provider = createGitHubRepositoryProvider({
+    accessToken: 'ghu_test_token_123456',
+    fetchImpl: async () => { calls += 1; throw new Error('network should not be reached'); }
+  });
+  const oversized = {
+    schema: 'nyaninja/github-repository-manifest/v1', provider: 'github',
+    repository: 'Neuralwiz/NyaNinja', resolvedCommitSha: 'a'.repeat(40),
+    upstreamTreeSha: 'b'.repeat(40), complete: true, fileCount: 1,
+    files: [{ path: 'src/large.txt', sha: 'c'.repeat(40), size: 256 * 1024 + 1, mode: '100644' }]
+  };
+  const oversizedSha = createHash('sha256').update(canonicalJson(oversized)).digest('hex');
+  await assert.rejects(provider.materializeSnapshot({ manifest: oversized, manifestSha256: oversizedSha }),
+    /GITHUB_REPOSITORY_MATERIALIZATION_FILE_SIZE_LIMIT_EXCEEDED/);
+  const collision = {
+    ...oversized, fileCount: 2,
+    files: [
+      { path: 'src/Readme.ts', sha: 'd'.repeat(40), size: 1, mode: '100644' },
+      { path: 'src/readme.ts', sha: 'e'.repeat(40), size: 1, mode: '100644' }
+    ]
+  };
+  const collisionSha = createHash('sha256').update(canonicalJson(collision)).digest('hex');
+  await assert.rejects(provider.materializeSnapshot({ manifest: collision, manifestSha256: collisionSha }),
+    /GITHUB_REPOSITORY_PATH_COLLISION/);
+  assert.equal(calls, 0);
 });
