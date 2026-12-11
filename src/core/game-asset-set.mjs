@@ -6,7 +6,7 @@ const ASPECT_RATIOS = new Set(['auto','1:1','16:9','9:16','4:3','3:4','3:2','2:3
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
 const MAX_CONCURRENT_ASSET_GENERATIONS = 3;
-const MAX_SET_ITEMS = 6;
+const MAX_SET_ITEMS = 3;
 // The image provider rejects prompts over 3000 characters (xai-image-generation.mjs). The style
 // bible, background directive and the asset's own subject are kept whole; shared art direction,
 // the avoid list and finally the subject text are shortened to fit, never the other way around.
@@ -116,7 +116,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
   return {
     name: 'game_asset_generate_set',
     version: '1.0.0',
-    description: 'Create a cohesive set of 2–6 original raster game assets in one bounded operation, locked to one style bible. Sprites (character/enemy/prop/vfx/icon) are generated on flat magenta for NyaKit background removal; tilesets are generated seamless. Independent items run three at a time with per-asset progress; identity-preserving references wait for their source asset. One shared art direction is applied to every item; each has its own role, prompt, project binding and path. Optionally reference an earlier asset to preserve character/creature identity or visual construction while creating a new immutable variant. Reuses the existing private R2 inventory, per-project spend budget, CAS and binary hydration. Produces still images, not animation or automatic gameplay wiring.',
+    description: 'Create a cohesive set of 2–3 original raster game assets in one bounded operation, locked to one style bible. Sprites (character/enemy/prop/vfx/icon) are generated on flat magenta for NyaKit background removal; tilesets are generated seamless. Independent items run three at a time with per-asset progress; identity-preserving references wait for their source asset. One shared art direction is applied to every item; each has its own role, prompt, project binding and path. Optionally reference an earlier asset to preserve character/creature identity or visual construction while creating a new immutable variant. Reuses the existing private R2 inventory, per-project spend budget, CAS and binary hydration. Produces still images, not animation or automatic gameplay wiring.',
     risk: 'write',
     capabilities: ['workspace.write'],
     effects: ['workspace.write'],
@@ -224,7 +224,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
             result = await generateAsset({
               assetId: item.assetId, kind: item.kind, role: item.role,
               binding: item.binding, pathBase: item.pathBase, prompt: item.prompt,
-              aspectRatio: item.aspectRatio ?? '1:1', resolution: item.resolution ?? '1k',
+              aspectRatio: item.aspectRatio ?? 'auto', resolution: item.resolution ?? '1k',
               quality: item.quality ?? 'medium', expectedSha256: null
             }, context);
           }
