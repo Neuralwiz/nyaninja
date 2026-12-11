@@ -98,6 +98,6 @@ This is an executable, code-level Bot Profile → Mission Task → Operator disp
 
 ## Current implementation boundary
 
-The operational self-model is injected into each agent run and journaled by digest. It describes actual registered tools, per-run capability filtering, mission execution readiness, configured read-only SubNinja specialists, budgets and recent receipt outcomes.
+The operational self-model is injected into each agent run and journaled by digest. It describes actual registered tools, per-run capability filtering, mission execution readiness, configured read-only SubNinja specialists, configured task-worker profiles, budgets and recent receipt outcomes.
 
-The adapter above does **not** by itself turn SubNinja reviewers into write-capable autonomous bots, provide a persistent bot registry or continuous self-reconstruction loop. Those require durable profile loading, Commander/Worker wiring and the collaboration-event lifecycle described above.
+The first task-worker binding is now executable through the existing Operator and Mission Durable Object. It does **not** yet provide owner-managed Bot Studio CRUD, persistent bot-to-bot messaging, per-bot long-running sessions, independent model loops or the continuous self-reconstruction cycle. Production capability also depends on the matching Worker profile, tool and verifier configuration being present. These remain explicit, observable configuration requirements—not assumptions the UI or model may invent.
