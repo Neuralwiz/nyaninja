@@ -76,3 +76,10 @@ The graph currently admits only two edge types:
 Missing references are retained as unresolved rather than guessed. A bounded snapshot may intentionally omit a referenced parent; the graph reports that as unresolved. No relationship is inferred from timestamps, neighboring events, shared labels or matching task IDs.
 
 The graph is a structural map, not a causal verdict. Both `causalConclusion` and `outcomeConclusion` remain `not_asserted`. The next integration step is to issue stable correlation IDs at task creation and propagate explicit causation references through the scheduler, workspace integration and independent verification receipts.
+
+
+### Runtime-issued task lineage
+
+The Mission task scheduler now receives a stable correlation identity when each task event is journaled. The identity is a bounded SHA-256-derived token over the recorded mission, compiled plan digest and task ID; it contains no prompt or tool arguments. Consecutive journaled events for that same task carry the previous task-event receipt hash as `parentReceiptHash`.
+
+This makes the task lifecycle directly traversable in Mission DNA and the causal graph: task-start, deferred/approval/blocked transitions, and completion can be connected by exact receipt references. The runtime awaits each event write before the scheduler advances, while preserving the existing fail-closed journal-write error handling. Task receipt chains are scoped by the correlation identity, not merely by task ID, so repeated task names across missions or plans cannot be accidentally joined.
