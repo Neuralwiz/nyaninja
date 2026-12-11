@@ -400,7 +400,11 @@ export function createMissionTaskDispatcher({
           version: inspection.verifier.version.slice(0, 64),
           evaluatorDigest: inspection.verifier.evaluatorDigest
         },
-        evidence, observedAt
+        evidence, observedAt,
+        ...(outcome === 'completed' ? {
+          resultDigest,
+          verificationDigest: digest(canonicalJson(verification))
+        } : {})
       };
       const reconciliation = { ...proofBody, evidenceDigest: digest(canonicalJson(proofBody)) };
       try {
