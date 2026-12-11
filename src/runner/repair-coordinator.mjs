@@ -22,6 +22,7 @@ import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
 import { createGitHubRepositorySnapshotStore } from './github-repository-snapshot-store.mjs';
 import { createWorldSessionStore } from './world-session-store.mjs';
+import { parseBotProfilesConfig } from '../core/bot-profiles.mjs';
 
 function missionCapabilityProfilesFromEnvironment(env) {
   const encoded = env.MISSION_CAPABILITY_PROFILES_JSON;
@@ -33,6 +34,11 @@ function missionCapabilityProfilesFromEnvironment(env) {
     throw new Error('MISSION_CAPABILITY_PROFILES_CONFIG_INVALID');
   }
   return profiles;
+}
+
+function missionBotProfilesFromEnvironment(env) {
+  try { return parseBotProfilesConfig(env.MISSION_BOT_PROFILES_JSON); }
+  catch { throw new Error('MISSION_BOT_PROFILES_CONFIG_INVALID'); }
 }
 
 /**
@@ -90,7 +96,8 @@ export class RepairCoordinator extends DurableObject {
     this.missionStore = createDurableObjectMissionStore({
       storage: ctx.storage,
       prefix: 'nyaninja:missions:',
-      capabilityProfiles: missionCapabilityProfilesFromEnvironment(env)
+      capabilityProfiles: missionCapabilityProfilesFromEnvironment(env),
+      botProfiles: missionBotProfilesFromEnvironment(env)
     });
     this.projectMemoryStore = createDurableObjectProjectMemoryStore({ storage: ctx.storage, prefix: 'nyaninja:project-memory:' });
     this.missionTaskStore = createDurableObjectMissionTaskStore({ storage: ctx.storage, prefix: 'nyaninja:mission-tasks:' });
