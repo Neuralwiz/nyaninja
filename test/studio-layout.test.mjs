@@ -591,3 +591,14 @@ test("Chat activity styling inherits the Studio design tokens", () => {
     "chat components must not reintroduce the retired hard-coded palette");
   assert.match(chatCssSource, /@media \\(prefers-reduced-motion: reduce\\)/);
 });
+
+test("Owner-reviewed patch approval unlocks only after a successful proposal run", () => {
+  const handlersStart = appScript.indexOf("function turnStreamHandlers(");
+  const handlersEnd = appScript.indexOf("\nfunction addChatMessage(", handlersStart);
+  assert.ok(handlersStart >= 0 && handlersEnd > handlersStart, "chat stream handlers are present");
+  const handlers = appScript.slice(handlersStart, handlersEnd);
+  assert.match(handlers, /const outcome=args\[0\]\?\.status;const succeeded=outcome==="completed"\|\|outcome==="success"/,
+    "only a successful terminal outcome can authorize the review button");
+  assert.match(handlers, /button\.disabled=!succeeded/,
+    "failed, stopped, timed-out, and unknown outcomes keep approval disabled");
+});
