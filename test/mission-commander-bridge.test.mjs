@@ -6,6 +6,7 @@ import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { RunJournal, canonicalJson } from '../src/core/journal.mjs';
 import { readMissionRequirementControl } from '../src/core/mission-requirement-control.mjs';
+import { botProfileAssignmentsDigest } from '../src/core/bot-profiles.mjs';
 
 const profiles = [{ id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' }];
 const compiledPlan = compileMissionPlan({
@@ -32,11 +33,11 @@ const bindings = [{
   capabilityId: 'research', capabilityVersion: '1', toolName: 'read_probe',
   toolVersion: '1.0.0', permissions: ['web.read'], toolCapabilities: ['web.read']
 }];
-function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'completed' } } = {}) {
+function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'completed' }, botProfileDigest = null } = {}) {
   const events = [];
   let mission = {
     projectId: 'project-1', missionId: 'mission-1', state,
-    compiledPlan: plan, planDigest: plan?.planDigest
+    compiledPlan: plan, planDigest: plan?.planDigest, botProfileDigest
   };
   const permits = new Map();
   const coordinator = {
@@ -759,3 +760,61 @@ test('Commander-to-journal integration verifies an owner requirement only after 
   assert.equal(projection.recommendation, 'no_requirement_work_remaining');
   assert.deepEqual(projection.nextTaskIds, []);
 });
+
+test('Commander rejects a committed bot task when its assigned profile changed under the same version', async () => {
+  const botProfiles = [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.', mode: 'mission_worker',
+    maxRisk: 'read', capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }];
+  const workerPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1,
+      tasks: [{
+        ...compiledPlan.tasks[0],
+        worker: { id: 'researcher', version: '1.0.0' }
+      }]
+    },
+    capabilityProfiles: profiles, botProfiles
+  });
+  const committedDigest = botProfileAssignmentsDigest(botProfiles, [{ id: 'researcher', version: '1.0.0' }]);
+  const changedProfiles = [{ ...botProfiles[0], description: 'Changed without a version bump.' }];
+  const f = fixture({ plan: workerPlan, botProfileDigest: committedDigest });
+  f.runtime.getBotProfileAssignmentsDigest = assignments => botProfileAssignmentsDigest(changedProfiles, assignments);
+  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMMANDER_BOT_PROFILE_CONFIG_CHANGED');
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.events.length, 0);
+});
+
+test('Commander executes a bot task when the exact committed profile snapshot is still present', async () => {
+  const botProfiles = [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.', mode: 'mission_worker',
+    maxRisk: 'read', capabilities: [{ id: 'research', version: '1' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }];
+  const workerPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', projectId: 'project-1', missionId: 'mission-1',
+      maxParallelism: 1,
+      tasks: [{
+        ...compiledPlan.tasks[0],
+        worker: { id: 'researcher', version: '1.0.0' }
+      }]
+    },
+    capabilityProfiles: profiles, botProfiles
+  });
+  const committedDigest = botProfileAssignmentsDigest(botProfiles, [{ id: 'researcher', version: '1.0.0' }]);
+  const f = fixture({ plan: workerPlan, botProfileDigest: committedDigest });
+  f.runtime.getBotProfileAssignmentsDigest = assignments => botProfileAssignmentsDigest(botProfiles, assignments);
+  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'completed');
+  assert.equal(f.calls.length, 1);
+});
+
