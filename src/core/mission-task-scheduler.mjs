@@ -16,6 +16,13 @@ const DEFINITIVE_OWNER_PERMIT_REJECTIONS = new Set([
   'OWNER_PERMIT_EXPIRED',
   'OWNER_PERMIT_NOT_PENDING'
 ]);
+// These failures happen before the bound tool is invoked, so replay is safe and
+// the task must be blocked rather than mislabeled as an ambiguous side effect.
+const DEFINITIVE_PRE_EXECUTION_FAILURES = new Set([
+  'MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE',
+  'MISSION_TASK_WORKSPACE_STORE_REQUIRED',
+  'MISSION_TASK_WORKSPACE_INTEGRATION_ADAPTERS_REQUIRED'
+]);
 
 function boundedRecord(value, code) {
   if (!isRecord(value) || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) fail(code);
@@ -183,20 +190,22 @@ export async function runMissionTaskGraph({
         // record a terminal policy block, not an ambiguous external side effect.
         // Transport/storage failures remain unknown because consumption may have committed.
         const permitRejected = DEFINITIVE_OWNER_PERMIT_REJECTIONS.has(error?.message);
-        const reason = permitRejected ? error.message
+        const preExecutionRejected = DEFINITIVE_PRE_EXECUTION_FAILURES.has(error?.message);
+        const definitiveRejection = permitRejected || preExecutionRejected;
+        const reason = definitiveRejection ? error.message
           : error?.message === 'MISSION_TASK_TIMEOUT' ? 'TASK_TIMEOUT_OUTCOME_UNKNOWN' : 'TASK_EXECUTION_OUTCOME_UNKNOWN';
         try {
           await store.settleTask({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
             planDigest: compiledPlan.planDigest, taskId, claimId,
-            state: permitRejected
+            state: definitiveRejection
               ? { status: 'failed', reason, observedAt: new Date(now()).toISOString() }
               : { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() },
             now: now()
           });
         } catch {}
-        await emit({ type: permitRejected ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
-        return { taskId, claimed: true, status: permitRejected ? 'blocked' : 'unknown', reason };
+        await emit({ type: definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
+        return { taskId, claimed: true, status: definitiveRejection ? 'blocked' : 'unknown', reason };
       } finally {
         clearTimeout(timer);
         signal?.removeEventListener('abort', abortFromParent);

@@ -275,7 +275,9 @@ test('Mission write tools fail closed instead of mutating the shared workspace w
   const result = await runtime().runMissionTaskGraph({
     compiledPlan: compiled, toolRegistry: writeTools, missionToolBindings: writeBindings
   });
-  assert.notEqual(result.status, 'completed');
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'MISSION_TASK_WORKSPACE_STORE_REQUIRED');
+  assert.equal(result.taskStates['change-file'].status, 'failed');
+  assert.equal(result.taskStates['change-file'].reason, 'MISSION_TASK_WORKSPACE_STORE_REQUIRED');
   assert.equal(writes, 0);
-  assert.match(JSON.stringify(result), /MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE/);
 });
