@@ -389,6 +389,8 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
           storage.kv.put(key, { ...current, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+          const workerKey = workerClaimKeyForRow(current);
+          if (workerKey) storage.kv.delete(workerKey);
           leaseExpired = true;
           return;
         }
@@ -419,6 +421,8 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         if (!current || current.state?.status !== 'running' || current.claimId !== input.claimId) fail('MISSION_TASK_CLAIM_MISMATCH');
         if (Date.parse(current.state.leaseExpiresAt) <= input.now) {
           storage.kv.put(key, { ...current, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+          const workerKey = workerClaimKeyForRow(current);
+          if (workerKey) storage.kv.delete(workerKey);
           leaseExpired = true;
           return;
         }
