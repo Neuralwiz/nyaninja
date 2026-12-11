@@ -212,7 +212,13 @@ export function createRepairVerificationOrchestrator({
 
           if (buildPassed && browserPassed && typeof verifier === 'function' &&
               isRecord(verifierBinding) && typeof verifierBinding.capabilityId === 'string') {
-            const resultDigest = evidenceDigest(summary);
+            const verifierInput = {
+              build: summary,
+              browser: buildResult.browserEvidence
+            };
+            // Bind the complete verifier input, not just the build summary: the browser
+            // observation is independently meaningful evidence and must not be swappable.
+            const resultDigest = evidenceDigest(verifierInput);
             const task = {
               id: 'repair-independent-verification',
               capability: { id: verifierBinding.capabilityId, version: verifierBinding.capabilityVersion },
@@ -220,17 +226,23 @@ export function createRepairVerificationOrchestrator({
             };
             try {
               const verified = await verifier({
-                task, result: { build: summary, browser: buildResult.browserEvidence },
+                task, result: verifierInput,
                 resultDigest, missionId, projectId, planDigest: state.actionDigest, signal
               });
-              const valid = verified?.resultDigest === resultDigest;
+              const valid = verified?.resultDigest === resultDigest &&
+                /^[a-f0-9]{64}$/.test(verified?.evaluatorDigest ?? '');
               const status = valid ? checkStatus(verified.status) : 'unknown';
               await record('independent_verifier', status, {
                 ...(status === 'passed' || status === 'failed' ? { evidenceDigest: evidenceDigest({
                   status: verified.status, resultDigest: verified.resultDigest,
+                  evaluatorDigest: verified.evaluatorDigest,
                   reason: verified.reason ?? null, verifierId: verifierBinding.toolName
                 }) } : {}),
-                ...(status === 'passed' ? { verifierId: verifierBinding.toolName } : {}),
+                ...(status === 'passed' ? {
+                  verifierId: verifierBinding.toolName,
+                  verifierDigest: verified.evaluatorDigest,
+                  verifierResultDigest: verified.resultDigest
+                } : {}),
                 ...(status !== 'passed' ? { reason: verified?.reason ?? 'INDEPENDENT_VERIFIER_NOT_PROVEN' } : {})
               });
             } catch {
