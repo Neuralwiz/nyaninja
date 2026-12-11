@@ -86,8 +86,35 @@ export function createNyaNinjaRuntime({
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
-    createMissionTaskWorkspace: input => createMissionTaskWorkspace({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore }),
-    integrateMissionTaskWorkspaceResult: input => integrateMissionTaskWorkspaceResult({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore }),
+    createMissionTaskWorkspace: async input => {
+      const workspace = await createMissionTaskWorkspace({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore });
+      await sharedJournal.append({
+        kind: 'mission', name: 'mission.task_workspace_created', status: 'completed',
+        input: {
+          missionId: workspace.missionId, taskId: workspace.taskId, planDigest: workspace.planDigest,
+          baseRevision: workspace.baseRevision, baseSnapshotDigest: workspace.baseSnapshotDigest
+        },
+        output: { snapshotId: workspace.baseSnapshotId, workspaceDigest: workspace.workspaceDigest }
+      });
+      return workspace;
+    },
+    integrateMissionTaskWorkspaceResult: async input => {
+      const result = await integrateMissionTaskWorkspaceResult({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore });
+      await sharedJournal.append({
+        kind: 'mission', name: 'mission.task_workspace_integration',
+        status: result.status === 'integrated' ? 'completed' : result.status === 'stale' ? 'blocked' : 'blocked',
+        input: {
+          missionId: input.taskWorkspace.missionId, taskId: input.taskWorkspace.taskId,
+          planDigest: input.taskWorkspace.planDigest, baseRevision: input.taskWorkspace.baseRevision
+        },
+        output: {
+          status: result.status, reason: result.reason ?? null,
+          candidateDigest: result.candidateDigest, reviewer: result.reviewer ?? null,
+          revision: result.revision ?? null
+        }
+      });
+      return result;
+    },
     runAgent: input => runAgent({
       ...input,
       runId: input?.runId ?? runId,
