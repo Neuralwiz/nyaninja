@@ -47,7 +47,7 @@ A branch name is not a stable source identity. After checkout, all repair and ve
 
 ## Secure provider boundary
 
-GitHub access must use an installed GitHub App and least-privilege repository permissions. The Worker-side provider adapter obtains a short-lived installation token through the credential broker. Tokens never enter the model prompt, Linux environment, Browser Run, candidate sandbox, build artifact or journal.
+GitHub access must use an installed GitHub App and least-privilege repository permissions. The Worker-side provider adapter obtains a short-lived GitHub App user access token through the OAuth authorization flow and refreshes it server-side. The token can access only resources granted to the App installation and the authorizing user. Tokens never enter the model prompt, Linux environment, Browser Run, candidate sandbox, build artifact or journal.
 
 The provider adapter fetches the pinned repository tree/archive and returns source bytes plus provenance. Before materialization, NyaNinja validates archive paths, file types, symlinks, submodules, case-collisions, file count, per-file size, total size and excluded secret/build paths. It rejects traversal and special files. It does not execute repository scripts during import.
 
