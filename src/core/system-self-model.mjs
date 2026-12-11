@@ -112,6 +112,42 @@ export function buildSystemSelfModel({
   workspaceRevision = null
 } = {}) {
   const toolCatalog = toolSnapshot(registry, toolCapabilities);
+  const missionExecutionState = missionSnapshot({ registry, missionMemory, missionIdentity, missionExecutionCatalog, toolCapabilities });
+  const verifiedBindingByCapability = new Map(missionExecutionState.verifiedBindings.map(binding =>
+    [binding.capability.id + '@' + binding.capability.version, binding]));
+  const botProfileEntries = (Array.isArray(workerProfiles) ? workerProfiles : []).slice(0, 32).map(profile => {
+    const capabilities = Array.isArray(profile?.capabilities) ? profile.capabilities.slice(0, 32)
+      .filter(item => typeof item?.id === 'string' && typeof item?.version === 'string') : [];
+    const toolBindings = capabilities.map(capability =>
+      verifiedBindingByCapability.get(capability.id + '@' + capability.version) ?? null);
+    const missingCapabilities = capabilities.filter((capability, index) => !toolBindings[index])
+      .map(capability => ({ id: safeText(capability.id, 96), version: safeText(capability.version, 64) }));
+    const blockers = [];
+    if (!missionExecutionState.enabled) blockers.push(missionExecutionState.reason ?? 'mission_execution_not_ready');
+    if (!capabilities.length) blockers.push('no_capabilities_configured');
+    if (missingCapabilities.length) blockers.push('capability_executor_verifier_binding_missing');
+    if (profile?.maxRisk === 'write' && profile?.workspaceScope !== 'task_snapshot') blockers.push('write_scope_not_isolated');
+    if (profile?.independentReviewRequired !== true) blockers.push('independent_review_required');
+    return {
+      id: safeText(profile?.id, 64),
+      version: safeText(profile?.version, 64),
+      role: safeText(profile?.role, 80),
+      description: safeText(profile?.description, 400),
+      mode: profile?.mode === 'mission_worker' ? 'mission_worker' : 'unknown',
+      maxRisk: ['read', 'write', 'external'].includes(profile?.maxRisk) ? profile.maxRisk : 'unknown',
+      capabilities: capabilities.map(item => ({ id: safeText(item.id, 96), version: safeText(item.version, 64) })),
+      permissions: safeList(profile?.permissions, 32),
+      workspaceScope: ['none', 'task_snapshot'].includes(profile?.workspaceScope) ? profile.workspaceScope : 'unknown',
+      independentReviewRequired: profile?.independentReviewRequired === true,
+      executionStatus: blockers.length ? 'blocked' : 'ready',
+      blockers,
+      toolBindings: toolBindings.filter(Boolean).map(binding => ({
+        capability: binding.capability,
+        executor: binding.executor,
+        verifier: binding.verifier
+      }))
+    };
+  });
   const model = {
     schema: SCHEMA,
     identity: {
@@ -129,7 +165,7 @@ export function buildSystemSelfModel({
       workspaceRevision: Number.isSafeInteger(workspaceRevision) && workspaceRevision >= 0 ? workspaceRevision : null
     },
     tools: toolCatalog,
-    missionExecution: missionSnapshot({ registry, missionMemory, missionIdentity, missionExecutionCatalog, toolCapabilities }),
+    missionExecution: missionExecutionState,
     specialists: {
       count: Math.min(Array.isArray(specialists) ? specialists.length : 0, MAX_SPECIALISTS),
       entries: (Array.isArray(specialists) ? specialists : []).slice(0, MAX_SPECIALISTS)
@@ -143,21 +179,8 @@ export function buildSystemSelfModel({
         }))
     },
     bots: {
-      configuredCount: Math.min(Array.isArray(workerProfiles) ? workerProfiles.length : 0, 32),
-      profiles: (Array.isArray(workerProfiles) ? workerProfiles : []).slice(0, 32).map(profile => ({
-        id: safeText(profile?.id, 64),
-        version: safeText(profile?.version, 64),
-        role: safeText(profile?.role, 80),
-        description: safeText(profile?.description, 400),
-        mode: profile?.mode === 'mission_worker' ? 'mission_worker' : 'unknown',
-        maxRisk: ['read', 'write', 'external'].includes(profile?.maxRisk) ? profile.maxRisk : 'unknown',
-        capabilities: Array.isArray(profile?.capabilities) ? profile.capabilities.slice(0, 32)
-          .filter(item => typeof item?.id === 'string' && typeof item?.version === 'string')
-          .map(item => ({ id: safeText(item.id, 96), version: safeText(item.version, 64) })) : [],
-        permissions: safeList(profile?.permissions, 32),
-        workspaceScope: ['none', 'task_snapshot'].includes(profile?.workspaceScope) ? profile.workspaceScope : 'unknown',
-        independentReviewRequired: profile?.independentReviewRequired !== false
-      }))
+      configuredCount: botProfileEntries.length,
+      profiles: botProfileEntries
     },
     budgets: {
       maxSteps: Number.isSafeInteger(policy.maxSteps) ? policy.maxSteps : null,
