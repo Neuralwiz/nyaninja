@@ -19,7 +19,7 @@ function canonicalJson(value) {
 }
 function gitBlobSha(bytes, sha) {
   return createHash(sha.length === 64 ? 'sha256' : 'sha1')
-    .update('blob ' + bytes.byteLength + '\\0')
+    .update('blob ' + bytes.byteLength + '\0')
     .update(bytes)
     .digest('hex');
 }
