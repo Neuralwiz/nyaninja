@@ -35,7 +35,7 @@ export function normalizeBotProfiles(profiles = []) {
         profile.permissions.some(value => typeof value !== 'string' || !PERMISSION_ID.test(value)) ||
         new Set(profile.permissions).size !== profile.permissions.length ||
         (profile.workspaceScope !== undefined && !['none', 'task_snapshot'].includes(profile.workspaceScope)) ||
-        (profile.independentReviewRequired !== undefined && typeof profile.independentReviewRequired !== 'boolean')) {
+        (profile.independentReviewRequired !== undefined && profile.independentReviewRequired !== true)) {
       fail('MISSION_BOT_PROFILE_INVALID');
     }
     const key = profile.id + '@' + profile.version;
@@ -66,7 +66,7 @@ export function normalizeBotProfiles(profiles = []) {
       capabilities: Object.freeze(capabilities),
       permissions: Object.freeze([...profile.permissions].sort()),
       workspaceScope,
-      independentReviewRequired: profile.independentReviewRequired !== false
+      independentReviewRequired: true
     });
   });
 }
