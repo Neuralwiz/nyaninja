@@ -108,3 +108,42 @@ test('Mission Replay includes evidence records scoped by the nested evidence mis
   assert.equal(snapshot.items[0].status, 'not_run');
   assert.equal(snapshot.items[0].outcomeVerification, 'not_asserted');
 });
+
+test('nested evidence mission identity takes precedence over a run-scoped mission identity', async () => {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'replay-cross-mission-evidence-run',
+    projectId: 'project-alpha',
+    missionId: 'mission-run-scope'
+  });
+  await runtime.journal.append({
+    kind: 'evidence',
+    name: 'observation',
+    status: 'not_run',
+    input: {
+      evidence: {
+        schema: 'nyaninja/evidence/v1',
+        evidenceId: 'ev_capture_cross_scope',
+        runId: 'replay-cross-mission-evidence-run',
+        projectId: 'project-alpha',
+        missionId: 'mission-evidence-scope',
+        kind: 'observation',
+        status: 'not_run',
+        subject: { type: 'runtime_capture', id: 'capture-cross-scope' },
+        digests: { source: null, artifact: 'b'.repeat(64), evaluator: null, environment: null },
+        references: [],
+        createdAt: '2026-12-11T15:00:00.000Z'
+      }
+    },
+    output: { signature: null, signatureStatus: 'unsigned' }
+  });
+  const evidenceMission = await createMissionReplaySnapshot({
+    journal: runtime.journal,
+    missionId: 'mission-evidence-scope'
+  });
+  const runMission = await createMissionReplaySnapshot({
+    journal: runtime.journal,
+    missionId: 'mission-run-scope'
+  });
+  assert.equal(evidenceMission.journalEntryCount, 1);
+  assert.equal(runMission.journalEntryCount, 0);
+});
