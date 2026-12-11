@@ -71,7 +71,8 @@ export function createMissionRunnerExecutor({
         !/^[a-f0-9]{40,64}$/i.test(jobInput.source.commitSha ?? '') ||
         !jobInput.task || typeof jobInput.task.kind !== 'string' ||
         typeof jobInput.task.instructions !== 'string' ||
-        !Array.isArray(jobInput.task.allowedWritePaths) || jobInput.task.allowedWritePaths.length < 1 ||
+        !Array.isArray(jobInput.task.allowedWritePaths) || jobInput.task.allowedWritePaths.length > 32 ||
+        (jobInput.task.allowedWritePaths.length === 0 && task.risk !== 'read') ||
         !jobInput.evaluator || typeof jobInput.evaluator.id !== 'string' ||
         !DIGEST.test(jobInput.evaluator.sha256 ?? '') || !Array.isArray(jobInput.evaluator.argv) ||
         jobInput.evaluator.argv.length < 1) {
