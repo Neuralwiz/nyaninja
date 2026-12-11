@@ -50,7 +50,10 @@ test('self-model reports actual tool availability separately from authorization'
       { kind: 'tool', name: 'browser_run', status: 'unknown' }
     ] },
     policy: runPolicy({ maxSteps: 7, maxToolCalls: 9, maxRunMs: 12000 }),
-    specialists: [{ id: 'skeptic' }, { id: 'architect' }]
+    specialists: [
+      { id: 'skeptic', role: 'skeptic', focus: 'Challenge assumptions and find counterexamples.', mode: 'read_only_challenge' },
+      { id: 'architect', role: 'architect', focus: 'Review architecture and dependencies.', mode: 'read_only_challenge' }
+    ]
   });
   assert.equal(model.identity.name, 'NyaNinja');
   assert.equal(model.tools.available.length, 1);
@@ -60,6 +63,7 @@ test('self-model reports actual tool availability separately from authorization'
   assert.equal(model.tools.available[0].approval, 'trusted_policy_decides');
   assert.equal(model.missionExecution.enabled, false);
   assert.equal(model.specialists.entries[0].writeAuthority, false);
+  assert.equal(model.specialists.entries[0].focus, 'Challenge assumptions and find counterexamples.');
   assert.equal(model.journal.statusCounts.blocked, 1);
   assert.equal(model.journal.statusCounts.unknown, 1);
   assert.equal(model.budgets.maxSteps, 7);
