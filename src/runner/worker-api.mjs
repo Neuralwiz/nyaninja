@@ -977,8 +977,10 @@ function statusFor(code) {
   if (code === 'REPAIR_CONTROL_UNAUTHORIZED') return 401;
   if (code === 'GITHUB_TOKEN_REAUTH_REQUIRED' || code === 'GITHUB_OAUTH_STATE_INVALID' ||
       code === 'GITHUB_OAUTH_STATE_EXPIRED_OR_UNKNOWN') return 401;
-  if (code === 'GITHUB_REPOSITORY_NOT_GRANTED' || code === 'GITHUB_PERMISSION_DENIED') return 403;
-  if (code === 'GITHUB_RESOURCE_NOT_FOUND') return 404;
+  if (code === 'GITHUB_REPOSITORY_NOT_GRANTED' || code === 'GITHUB_PERMISSION_DENIED' ||
+      code === 'GITHUB_OAUTH_ORIGIN_REJECTED' || code === 'GITHUB_REPOSITORY_ORIGIN_REJECTED') return 403;
+  if (code === 'GITHUB_RESOURCE_NOT_FOUND' || code === 'GITHUB_CONNECTION_NOT_FOUND' ||
+      code === 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' || code === 'GITHUB_CONNECTION_ROUTE_NOT_FOUND') return 404;
   if (code === 'GITHUB_OAUTH_NOT_CONFIGURED' || code === 'GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE' ||
       code === 'PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE') return 503;
   if (code.startsWith('GITHUB_')) return 400;
