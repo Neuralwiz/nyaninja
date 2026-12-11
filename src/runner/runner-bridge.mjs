@@ -71,6 +71,44 @@ export function projectRunnerJobToMissionTaskState(job) {
   return { status: 'unknown', reason };
 }
 
+export function buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState } = {}) {
+  if (!job || !link || !state?.verification ||
+      !taskState || taskState.status !== 'completed' ||
+      taskState.claimId !== link.claimId ||
+      taskState.result?.runnerJobId !== job.jobId ||
+      taskState.result?.resultDigest !== job.resultDigest ||
+      taskState.result?.receiptDigest !== job.receiptDigest ||
+      taskState.verification?.status !== state.verification.status ||
+      taskState.verification?.verifierId !== state.verification.verifierId ||
+      taskState.verification?.evaluatorSha256 !== state.verification.evaluatorSha256 ||
+      taskState.verification?.evidenceDigest !== state.verification.evidenceDigest ||
+      typeof job.projectId !== 'string' || typeof job.missionId !== 'string' ||
+      typeof link.taskId !== 'string' || typeof link.planDigest !== 'string' ||
+      typeof link.claimId !== 'string' || !DIGEST.test(link.planDigest) ||
+      !DIGEST.test(job.resultDigest ?? '') || !DIGEST.test(job.receiptDigest ?? '')) return null;
+  const idempotencyKey = 'mission-runner-settlement:' + sha256(canonicalJson({
+    projectId: job.projectId, missionId: job.missionId,
+    planDigest: link.planDigest, taskId: link.taskId, claimId: link.claimId
+  }));
+  return {
+    type: 'mission.task_activity',
+    idempotencyKey,
+    payload: {
+      activity: 'task_completed',
+      taskId: link.taskId,
+      planDigest: link.planDigest,
+      claimId: link.claimId,
+      runnerJobId: job.jobId,
+      resultDigest: job.resultDigest,
+      receiptDigest: job.receiptDigest,
+      verificationStatus: state.verification.status,
+      verifierId: state.verification.verifierId,
+      evaluatorSha256: state.verification.evaluatorSha256,
+      evidenceDigest: state.verification.evidenceDigest
+    }
+  };
+}
+
 function assertDigest(value, code) {
   if (typeof value !== 'string' || !DIGEST.test(value)) fail(code);
 }
