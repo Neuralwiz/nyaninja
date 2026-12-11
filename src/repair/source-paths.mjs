@@ -3,7 +3,7 @@ import { isSensitiveProjectPath, normalizeProjectPath } from '../policy/write-sc
 const GENERATED_PATH = /(^|\/)(?:node_modules|\.git|\.wrangler|\.next|coverage|dist|build|\.cache)(\/|$)/i;
 const TEST_DIRECTORY = /^(?:test|tests|__tests__|e2e|playwright)(?:\/|$)/i;
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
-const PROTECTED_CONFIG = /^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|wrangler\.(?:toml|jsonc?))$/i;
+const PROTECTED_CONFIG = /(?:^|\\/)(?:package\\.json|package-lock\\.json|npm-shrinkwrap\\.json|pnpm-lock\\.yaml|yarn\\.lock|bun\\.lockb?|\\.npmrc|wrangler\\.(?:toml|jsonc?))$/i;
 const REPAIRABLE_SOURCE = /\.(?:mjs|cjs|js|mts|cts|ts|tsx|jsx|html|css|scss|sass|less|vue|svelte|astro|json|svg)$/i;
 
 /** True only for bounded, ordinary project source/assets that the repair model may inspect and propose edits for. */
@@ -57,4 +57,12 @@ export function selectRepairInspectPaths({ workspaceFiles, suggestedInspectPaths
     inspectPaths: paths,
     writablePaths: paths
   });
+}
+
+/** Browser-observed failures need a fresh observation of the exact candidate artifact. */
+export function hasReproducibleBrowserRepairDiagnostics(diagnostics) {
+  return Array.isArray(diagnostics) && diagnostics.some(item =>
+    (item?.source === 'browser' || item?.source === 'responsive' || item?.source === 'accessibility') &&
+    item?.status === 'failed'
+  );
 }
