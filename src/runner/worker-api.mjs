@@ -4664,7 +4664,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           },
           emit
         }));
-        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId }), availability: slotRequested });
+        registry.register({ ...createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget: () => ({ imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls), imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN, failedCallsThisRun: gameAssetFailedCalls, failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN }) }), availability: slotRequested });
       }
       registry.register({
         name: 'game_asset_upload',
