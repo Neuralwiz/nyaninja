@@ -157,7 +157,7 @@ export function buildSystemSelfModel({
       }))
     };
   });
-  const model = {
+  const snapshot = {
     schema: SCHEMA,
     identity: {
       name: 'NyaNinja',
@@ -216,8 +216,8 @@ export function buildSystemSelfModel({
       'When the current evidence does not establish a fact, say that it is unknown and identify the observation needed.'
     ]
   };
-  const digest = createHash('sha256').update(canonicalJson(model)).digest('hex');
-  return Object.freeze({ ...model, digest });
+  const digest = createHash('sha256').update(canonicalJson(snapshot)).digest('hex');
+  return Object.freeze({ ...snapshot, digest });
 }
 
 export function formatSystemSelfModel(model) {
