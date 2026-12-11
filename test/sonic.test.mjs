@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { classifySonicEvent, createSonicSynth } from "../demo/studio/sonic.js";
+
+test("Sonic is wired into the live Studio event path without exposing prompt or tool payloads", async () => {
+  const html = await readFile(new URL("../demo/studio/index.html", import.meta.url), "utf8");
+  const studio = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+  assert.ok(html.includes('<script type="module" src="./sonic.js"></script>'));
+  assert.ok(studio.includes('window.dispatchEvent(new CustomEvent("nyaninja:sonic-event"'));
+  assert.ok(!studio.includes("detail:{prompt"));
+  assert.ok(!studio.includes("detail:{arguments"));
+  assert.ok(!studio.includes("detail:{fileContents"));
+});
 
 test("Sonic classifies live build and agent events without treating ordinary completion as verification", () => {
   assert.equal(classifySonicEvent({ phase: "tool", tone: "working" }), "activity");

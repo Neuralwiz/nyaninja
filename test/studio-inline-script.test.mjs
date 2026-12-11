@@ -11,7 +11,8 @@ const studio = html + '\n' + source;
 const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)];
 
 test('Studio external application script is deferred and parses as valid JavaScript', () => {
-  assert.equal(scripts.length, 2, 'Studio loads only its application and credits scripts');
+  assert.equal(scripts.length, 3, 'Studio loads its Sonic module, application and credits scripts');
+  assert.match(html, /<script type="module" src="\.\/sonic\.js"><\/script>/);
   assert.doesNotMatch(html, /creative-studio\.js|creativeStudio|Skapa visuellt/);
   assert.doesNotMatch(css, /\.creative-studio|\.creative-open|\.creative-workspace/);
   assert.match(html, /<script src="\.\/studio\.js" defer><\/script>/);
