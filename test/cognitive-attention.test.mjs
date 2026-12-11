@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { rankCognitiveAttention } from '../src/core/cognitive-attention.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import { ToolRegistry } from '../src/core/tool-registry.mjs';
+import { consolidateMissionExperience } from '../src/reality/experience-consolidation.mjs';
 
 const observed = [{ kind: 'observed', ref: 'journal:r7', digest: 'a'.repeat(64) }];
 const signal = (id, overrides = {}) => ({
@@ -129,4 +130,35 @@ test('runtime automatically evaluates journal attention after a completed agent 
   assert.equal(attention[0].status, 'completed');
   assert.equal(attention[0].output.status, 'no_active_signal');
   assert.equal(await runtime.journal.verify(), true);
+});
+
+test('experience consolidation is deterministic, evidence-linked and idempotent', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'cognitive-consolidation-test' });
+  await runtime.journal.append({
+    kind: 'tool', name: 'test_suite', status: 'failed',
+    input: { command: 'npm test' }, output: { exitCode: 1 }
+  });
+  await runtime.journal.append({
+    kind: 'tool', name: 'test_suite', status: 'ok',
+    input: { command: 'npm test' }, output: { exitCode: 0 }
+  });
+  const first = await consolidateMissionExperience({ journal: runtime.journal });
+  assert.equal(first.status, 'consolidated');
+  assert.equal(first.summary.counts.failure, 1);
+  assert.equal(first.summary.counts.success, 1);
+  assert.equal(first.summary.recurringSignatures[0].recovered, true);
+  assert.equal(first.summary.causalClaims.length, 0);
+  assert.equal(first.summary.strategyPromotions, 0);
+  const second = await consolidateMissionExperience({ journal: runtime.journal });
+  assert.equal(second.status, 'already_consolidated');
+  assert.equal(second.receipt.id, first.receipt.id);
+  assert.equal(await runtime.journal.verify(), true);
+});
+
+test('experience consolidation refuses an invalid journal and excessive bounds', async () => {
+  await assert.rejects(consolidateMissionExperience({ journal: { entries: [], verify: async () => false } }),
+    /COGNITIVE_CONSOLIDATION_JOURNAL_INTEGRITY_FAILED/);
+  const runtime = createNyaNinjaRuntime({ runId: 'cognitive-consolidation-bounds-test' });
+  await assert.rejects(consolidateMissionExperience({ journal: runtime.journal, limit: 501 }),
+    /COGNITIVE_CONSOLIDATION_LIMIT_INVALID/);
 });

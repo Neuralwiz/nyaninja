@@ -1,0 +1,99 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../core/journal.mjs';
+
+const fail = code => { throw new Error(code); };
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const SUCCESS = new Set(['ok', 'passed', 'completed', 'succeeded']);
+const FAILURE = new Set(['failed', 'blocked', 'error']);
+const UNKNOWN = new Set(['unknown', 'not_run', 'timed_out', 'cancelled']);
+const MAX_LIMIT = 500;
+
+function classify(status) {
+  if (SUCCESS.has(status)) return 'success';
+  if (FAILURE.has(status)) return 'failure';
+  if (UNKNOWN.has(status)) return 'unknown';
+  return 'other';
+}
+
+/**
+ * Create an evidence-linked, deterministic episode summary from the existing
+ * append-only journal. This is descriptive consolidation, not causal learning:
+ * it never promotes a strategy, invents a lesson, or writes Project Memory.
+ */
+export async function consolidateMissionExperience({ journal, limit = 500 } = {}) {
+  if (!journal || typeof journal.verify !== 'function' || !Array.isArray(journal.entries)) {
+    fail('COGNITIVE_CONSOLIDATION_JOURNAL_INVALID');
+  }
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_LIMIT) {
+    fail('COGNITIVE_CONSOLIDATION_LIMIT_INVALID');
+  }
+  if (!await journal.verify()) fail('COGNITIVE_CONSOLIDATION_JOURNAL_INTEGRITY_FAILED');
+
+  const source = journal.entries
+    .filter(entry => isRecord(entry) && entry.kind !== 'cognition' &&
+      typeof entry.id === 'string' && typeof entry.hash === 'string' &&
+      /^[a-f0-9]{64}$/.test(entry.hash) && typeof entry.status === 'string')
+    .slice(-limit);
+  const sourceRefs = source.map(entry => ({ id: entry.id, hash: entry.hash }));
+  const sourceDigest = digest(sourceRefs);
+  const prior = journal.entries.find(entry =>
+    entry?.kind === 'cognition' && entry?.name === 'cognition.experience_consolidated' &&
+    entry?.output?.sourceDigest === sourceDigest
+  );
+  if (prior) {
+    return Object.freeze({
+      status: 'already_consolidated',
+      sourceDigest,
+      summary: prior.output.summary,
+      receipt: Object.freeze({ id: prior.id, hash: prior.hash })
+    });
+  }
+
+  const counts = { success: 0, failure: 0, unknown: 0, other: 0 };
+  const groups = new Map();
+  for (const entry of source) {
+    const category = classify(entry.status);
+    counts[category]++;
+    const key = digest({ kind: entry.kind, name: entry.name, input: entry.input ?? null });
+    const group = groups.get(key) ?? { signature: key, kind: entry.kind, name: entry.name, attempts: 0, success: 0, failure: 0, unknown: 0, latestStatus: null };
+    group.attempts++;
+    group[category] = (group[category] ?? 0) + 1;
+    group.latestStatus = entry.status;
+    groups.set(key, group);
+  }
+  const recurring = [...groups.values()]
+    .filter(group => group.attempts > 1 && (group.failure > 0 || group.unknown > 0))
+    .sort((a, b) => b.attempts - a.attempts || a.signature.localeCompare(b.signature))
+    .slice(0, 20)
+    .map(group => Object.freeze({
+      signature: group.signature, kind: group.kind, name: group.name,
+      attempts: group.attempts, success: group.success, failure: group.failure,
+      unknown: group.unknown, latestStatus: group.latestStatus,
+      recovered: SUCCESS.has(group.latestStatus) && group.failure + group.unknown > 0
+    }));
+  const summary = Object.freeze({
+    schema: 'nyaninja/experience-summary/v1',
+    sourceCount: source.length,
+    counts: Object.freeze(counts),
+    recurringSignatures: Object.freeze(recurring),
+    evidenceRefs: Object.freeze(sourceRefs.slice(-80)),
+    evidenceRefsTruncated: sourceRefs.length > 80,
+    causalClaims: Object.freeze([]),
+    strategyPromotions: 0,
+    projectMemoryWrites: 0
+  });
+  const receipt = await journal.append({
+    kind: 'cognition',
+    name: 'cognition.experience_consolidated',
+    status: 'completed',
+    input: { sourceCount: source.length, sourceDigest, limit },
+    output: { sourceDigest, summary }
+  });
+  return Object.freeze({
+    status: 'consolidated',
+    sourceDigest,
+    summary,
+    receipt: Object.freeze({ id: receipt.id, hash: receipt.hash })
+  });
+}

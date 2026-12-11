@@ -37,3 +37,10 @@ The engine only recommends a focus. It does not interrupt an executing mission, 
 - No signal producer is presumed; only real caller-supplied observations are ranked.
 - No automatic action is taken from a score.
 - This is not human-like emotion, consciousness or general intelligence.
+
+
+## Automatic attention and experience consolidation
+
+After a successful agent run or mission task graph execution, the runtime automatically evaluates journal-derived attention and consolidates a bounded episode summary. The summary is idempotent for an unchanged source receipt set and is appended to the same RunJournal.
+
+Consolidation records outcome counts and recurring action signatures with receipt hashes. It deliberately makes no causal claims, promotes no strategies, and writes nothing to Project Memory. Causal learning remains a separate, stricter path requiring matched experiments, independent verification and holdout replication. This separation prevents a descriptive retrospective from silently becoming a learned rule.

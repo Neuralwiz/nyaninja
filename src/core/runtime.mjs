@@ -5,6 +5,7 @@ import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-s
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
+import { consolidateMissionExperience as consolidateExperience } from '../reality/experience-consolidation.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
@@ -159,6 +160,7 @@ export function createNyaNinjaRuntime({
     await Promise.all(pendingJournalWrites);
     if (journalWriteError) throw new Error('MISSION_JOURNAL_EVENT_PERSISTENCE_FAILED');
     await evaluateJournalAttention();
+    await consolidateMissionExperience();
     return result;
   };
 
@@ -212,6 +214,9 @@ export function createNyaNinjaRuntime({
       journalReceipt: { id: receipt.id, hash: receipt.hash }
     });
   };
+
+  const consolidateMissionExperience = async ({ limit = 500 } = {}) =>
+    consolidateExperience({ journal: sharedJournal, limit });
 
   const evaluateJournalAttention = async ({ currentFocusId = null, maxFocus = 5, limit = 48 } = {}) => {
     const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
@@ -276,6 +281,7 @@ export function createNyaNinjaRuntime({
     evaluateMissionTwin,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
+    consolidateMissionExperience,
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
@@ -292,6 +298,7 @@ export function createNyaNinjaRuntime({
         patternEngine
       });
       await evaluateJournalAttention();
+      await consolidateMissionExperience();
       return result;
     },
     runRepairAgent: input => runRepairAgent({
