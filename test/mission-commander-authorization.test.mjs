@@ -8,6 +8,7 @@ const planDigest = 'a'.repeat(64);
 const task = {
   id: 'write-source',
   requiresApproval: true,
+  risk: 'write',
   capability: { id: 'workspace', version: '1' },
   context: { toolArguments: { path: 'src/example.mjs', content: 'safe change' } }
 };
@@ -106,4 +107,44 @@ test('mission approval fails closed when the durable permit store returns an unk
   assert.equal(result.allowed, false);
   assert.equal(result.reason, 'OWNER_PERMIT_NOT_PENDING');
   assert.equal(callbackCalls, 0);
+});
+
+
+test('mission executor binding cannot exceed the compiled task risk', async () => {
+  let authorizeCalls = 0;
+  let permitCalls = 0;
+  const adapters = createCommanderMissionTaskAdapters({
+    coordinator: {
+      async createOwnerPermit() { permitCalls++; return { status: 'pending', actionDigest: 'a'.repeat(64) }; },
+      async consumeOwnerPermit() {}
+    },
+    registry: { get: () => tool },
+    bindings: binding,
+    authorizeTool: async () => { authorizeCalls++; return { allowed: true }; }
+  });
+  const result = await adapters.authorizeTask({
+    ...identity,
+    task: { ...task, risk: 'read', requiresApproval: false }
+  });
+  assert.equal(result.allowed, false);
+  assert.equal(result.reason, 'MISSION_TOOL_RISK_EXCEEDS_TASK');
+  assert.equal(authorizeCalls, 0);
+  assert.equal(permitCalls, 0);
+});
+
+test('mission executor binding rejects configured tool version drift before authorization', async () => {
+  let authorizeCalls = 0;
+  const adapters = createCommanderMissionTaskAdapters({
+    coordinator: {
+      async createOwnerPermit() { throw new Error('must not create a permit'); },
+      async consumeOwnerPermit() {}
+    },
+    registry: { get: () => tool },
+    bindings: [{ ...binding[0], toolVersion: '1.0.0' }],
+    authorizeTool: async () => { authorizeCalls++; return { allowed: true }; }
+  });
+  const result = await adapters.authorizeTask({ task, ...identity });
+  assert.equal(result.allowed, false);
+  assert.equal(result.reason, 'MISSION_TOOL_VERSION_MISMATCH');
+  assert.equal(authorizeCalls, 0);
 });
