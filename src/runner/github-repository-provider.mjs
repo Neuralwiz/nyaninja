@@ -178,7 +178,8 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
       status: unsupportedPaths.length ? 'incomplete_unsupported_entries' :
         excludedPaths.length ? 'ready_with_protected_exclusions' : 'ready'
     };
-    const manifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
+    const computedManifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
+    if (computedManifestSha256 !== manifestSha256) fail('GITHUB_REPOSITORY_MANIFEST_HASH_MISMATCH');
     return Object.freeze({
       manifest,
       manifestSha256,
@@ -189,12 +190,13 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     });
   }
 
-  async function materializeSnapshot({ manifest } = {}) {
+  async function materializeSnapshot({ manifest, manifestSha256 } = {}) {
     if (!manifest || manifest.schema !== 'nyaninja/github-repository-manifest/v1' ||
         manifest.provider !== 'github' || manifest.complete !== true ||
         !validRepository(manifest.repository) ||
         !/^[a-f0-9]{40,64}$/i.test(manifest.resolvedCommitSha ?? '') ||
         !/^[a-f0-9]{40,64}$/i.test(manifest.upstreamTreeSha ?? '') ||
+        !/^[a-f0-9]{64}$/.test(manifestSha256 ?? '') ||
         !Array.isArray(manifest.files) || manifest.files.length !== manifest.fileCount) {
       fail('GITHUB_REPOSITORY_MANIFEST_INVALID');
     }
@@ -249,8 +251,13 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
         .digest('hex');
       if (objectHash !== file.sha.toLowerCase()) fail('GITHUB_REPOSITORY_BLOB_HASH_MISMATCH');
       let content;
-      try { content = new TextDecoder('utf-8', { fatal: true }).decode(decoded.bytes); }
-      catch { fail('GITHUB_REPOSITORY_BINARY_FILE_UNSUPPORTED'); }
+      try {
+        if (decoded.bytes.includes(0)) fail('GITHUB_REPOSITORY_BINARY_FILE_UNSUPPORTED');
+        content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(decoded.bytes);
+      } catch (error) {
+        if (String(error?.message ?? '').startsWith('GITHUB_')) throw error;
+        fail('GITHUB_REPOSITORY_BINARY_FILE_UNSUPPORTED');
+      }
       const sha256 = createHash('sha256').update(decoded.bytes).digest('hex');
       return { path: file.path, sha: file.sha, sha256, size: file.size, mode: file.mode ?? '100644', content };
     }
