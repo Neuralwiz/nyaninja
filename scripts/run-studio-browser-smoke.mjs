@@ -12,6 +12,7 @@ const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']],
   ['/index.html', ['index.html', 'text/html; charset=utf-8']],
   ['/studio.css', ['studio.css', 'text/css; charset=utf-8']],
+  ['/chat/chat.css', ['chat/chat.css', 'text/css; charset=utf-8']],
   ['/studio.js', ['studio.js', 'text/javascript; charset=utf-8']],
   ['/credits.js', ['credits.js', 'text/javascript; charset=utf-8']],
   ['/fonts/geist.woff2', ['fonts/geist.woff2', 'font/woff2']],
@@ -194,6 +195,51 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await page.locator('#studioToggle').getAttribute('aria-expanded'), 'false', 'Escape did not give the chat back');
   report.interactions.phoneStudio = 'passed';
+
+  // A review capsule arrives through the real chat SSE path. The owner can unselect a file,
+  // then explicitly ask NyaNinja to apply only the remaining selection.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(baseUrl, { waitUntil: 'load' });
+  const reviewDigest = 'a'.repeat(64);
+  const reviewCapsule = {
+    schema: 'nyaninja/workspace-review-capsule/v1',
+    digest: reviewDigest,
+    base_revision: 7,
+    batch_id: 'b'.repeat(32),
+    files: [
+      { path: 'src/engine.mjs', operation: 'replace', old_sha256: 'b'.repeat(64), new_sha256: 'c'.repeat(64),
+        lines_added: 1, lines_removed: 1, preview: { before: 'const speed = 1;', after: 'const speed = 2;', truncated: false } },
+      { path: 'src/unused.mjs', operation: 'replace', old_sha256: 'd'.repeat(64), new_sha256: 'e'.repeat(64),
+        lines_added: 0, lines_removed: 0, preview: { before: 'const unused = 1;', after: 'const unused = 2;', truncated: false } }
+    ]
+  };
+  const chatRequests = [];
+  await page.route('**/api/chat', async route => {
+    chatRequests.push(route.request().postDataJSON());
+    const body = chatRequests.length === 1
+      ? 'event: review_capsule\ndata: ' + JSON.stringify({ capsule: reviewCapsule }) + '\n\n' +
+        'event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission' }) + '\n\n'
+      : 'event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission' }) + '\n\n';
+    await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' }, body });
+  });
+  await page.locator('#commandInput').fill('Visa ett granskningsförslag');
+  await page.locator('#commandForm').evaluate(form => form.requestSubmit());
+  const reviewCard = page.locator('.workspace-review-card');
+  await reviewCard.waitFor({ state: 'visible', timeout: 5000 });
+  assert.equal(await reviewCard.locator('.workspace-review-file').count(), 2, 'review capsule did not render each file');
+  const applyReview = reviewCard.locator('.workspace-review-apply');
+  assert.equal(await applyReview.isDisabled(), true, 'review can be approved while the proposal run is still active');
+  await page.waitForFunction(() => !document.querySelector('#commandForm').classList.contains('busy'));
+  assert.equal(await applyReview.isDisabled(), false, 'review approval did not unlock after the run completed');
+  await reviewCard.locator('.workspace-review-file').nth(1).locator('input[type=checkbox]').uncheck();
+  await applyReview.click();
+  await page.waitForFunction(() => window.__reviewSmokeRequestCount === 2, null, { timeout: 5000 }).catch(() => {});
+  assert.equal(chatRequests.length, 2, 'approval did not start a new owner-authorized chat turn');
+  assert.match(chatRequests[1].message, new RegExp(reviewDigest));
+  assert.match(chatRequests[1].message, /src\/engine\.mjs/);
+  assert.doesNotMatch(chatRequests[1].message, /src\/unused\.mjs/, 'an unselected file was included in the approval');
+  assert.ok(await reviewCard.locator('.workspace-review-copy-all').isVisible(), 'review copy action is missing');
+  report.interactions.ownerReviewedPatchCapsule = 'passed';
 
   assert.deepEqual(pageErrors, [], 'Studio raised uncaught browser errors');
   report.pageErrors = pageErrors;
