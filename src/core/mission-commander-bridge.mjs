@@ -272,6 +272,23 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
       if (!verifyCompiledMissionPlan(compiledPlan, { projectId, missionId }) ||
           mission.planDigest !== compiledPlan.planDigest) fail('COMMANDER_COMMITTED_PLAN_INVALID');
 
+      const botAssignments = compiledPlan.tasks.filter(task => task.worker).map(task => task.worker);
+      if (botAssignments.length) {
+        if (!/^[a-f0-9]{64}$/.test(mission.botProfileDigest ?? '')) {
+          return { status: 'blocked', reason: 'COMMANDER_BOT_PROFILE_DIGEST_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        let currentBotProfileDigest = null;
+        try {
+          currentBotProfileDigest = runtime.getBotProfileAssignmentsDigest?.(botAssignments) ?? null;
+        } catch {}
+        if (!/^[a-f0-9]{64}$/.test(currentBotProfileDigest ?? '')) {
+          return { status: 'blocked', reason: 'COMMANDER_BOT_PROFILE_BINDING_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        if (currentBotProfileDigest !== mission.botProfileDigest) {
+          return { status: 'blocked', reason: 'COMMANDER_BOT_PROFILE_CONFIG_CHANGED', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+      }
+
       // Approval is a Mission state transition, not merely a transient chat card.
       // Re-entry reads the exact permit recorded for this immutable plan before
       // allowing the same task graph to continue.
