@@ -38,6 +38,78 @@ function validateStore(store) {
   }
 }
 
+const DEFAULT_EXECUTION_BINDING = Object.freeze({
+  schema: 'nyaninja/executor-binding/v1',
+  kind: 'scheduler-adapter',
+  id: 'mission-task-executor',
+  version: '1'
+});
+
+/**
+ * Immutable identity for one logical task operation. A new claim after a process
+ * restart reuses this envelope; a changed plan, worker, capability or executor
+ * binding produces a different idempotency key instead of replaying old effects.
+ */
+export function createMissionRecoveryEnvelope({ compiledPlan, task, executionBinding = DEFAULT_EXECUTION_BINDING } = {}) {
+  if (!verifyCompiledMissionPlan(compiledPlan) || !isRecord(task) ||
+      !compiledPlan.tasks.some(item => item.id === task.id && canonicalJson(item) === canonicalJson(task))) {
+    fail('MISSION_RECOVERY_IDENTITY_INVALID');
+  }
+  const binding = boundedRecord(executionBinding, 'MISSION_RECOVERY_EXECUTOR_BINDING_INVALID', 8 * 1024);
+  if (typeof binding.schema !== 'string' || binding.schema !== 'nyaninja/executor-binding/v1' ||
+      typeof binding.kind !== 'string' || !binding.kind.trim() ||
+      typeof binding.id !== 'string' || !binding.id.trim() ||
+      typeof binding.version !== 'string' || !binding.version.trim()) {
+    fail('MISSION_RECOVERY_EXECUTOR_BINDING_INVALID');
+  }
+  const worker = task.worker ? { id: task.worker.id, version: task.worker.version } : null;
+  const capability = { id: task.capability.id, version: task.capability.version };
+  const executionBindingDigest = digest(canonicalJson(binding));
+  const identity = {
+    schema: 'nyaninja/mission-recovery-identity/v1',
+    missionId: compiledPlan.missionId,
+    projectId: compiledPlan.projectId,
+    planDigest: compiledPlan.planDigest,
+    taskId: task.id,
+    worker,
+    capability,
+    executionBindingDigest
+  };
+  const idempotencyKey = 'task_' + digest(canonicalJson(identity)).slice(0, 40);
+  const envelope = {
+    schema: 'nyaninja/mission-recovery-envelope/v1',
+    ...identity,
+    executionBinding: binding,
+    idempotencyKey
+  };
+  return Object.freeze({ ...envelope, digest: digest(canonicalJson(envelope)) });
+}
+
+export function verifyMissionRecoveryEnvelope(envelope, expected = {}) {
+  if (!isRecord(envelope) || envelope.schema !== 'nyaninja/mission-recovery-envelope/v1' ||
+      envelope.identitySchema !== undefined ||
+      typeof envelope.missionId !== 'string' || typeof envelope.projectId !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(envelope.planDigest ?? '') ||
+      typeof envelope.taskId !== 'string' || !isRecord(envelope.capability) ||
+      typeof envelope.capability.id !== 'string' || typeof envelope.capability.version !== 'string' ||
+      !(envelope.worker === null || (isRecord(envelope.worker) &&
+        typeof envelope.worker.id === 'string' && typeof envelope.worker.version === 'string')) ||
+      !isRecord(envelope.executionBinding) ||
+      digest(canonicalJson(envelope.executionBinding)) !== envelope.executionBindingDigest ||
+      !/^task_[a-f0-9]{40}$/.test(envelope.idempotencyKey ?? '') ||
+      !/^[a-f0-9]{64}$/.test(envelope.digest ?? '')) return false;
+  const { digest: suppliedDigest, ...body } = envelope;
+  const identity = {
+    schema: 'nyaninja/mission-recovery-identity/v1',
+    missionId: body.missionId, projectId: body.projectId, planDigest: body.planDigest,
+    taskId: body.taskId, worker: body.worker, capability: body.capability,
+    executionBindingDigest: body.executionBindingDigest
+  };
+  return suppliedDigest === digest(canonicalJson(body)) &&
+    body.idempotencyKey === 'task_' + digest(canonicalJson(identity)).slice(0, 40) &&
+    Object.entries(expected).every(([key, value]) => canonicalJson(body[key]) === canonicalJson(value));
+}
+
 /**
  * Execute a compiled mission DAG through an atomic task-store adapter.
  * A task becomes a dependency only after its result is independently verified.
@@ -45,12 +117,12 @@ function validateStore(store) {
  */
 export async function runMissionTaskGraph({
   compiledPlan, store, executeTask, verifyTask, signal = null, onEvent = null,
-  authorizeTask, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
+  authorizeTask, resolveExecutionBinding = null, now = () => Date.now(), maxRunMs = 15 * 60_000, taskTimeoutMs = 3 * 60_000,
   leaseGraceMs = 15_000, ownerId = 'operator'
 } = {}) {
   if (!verifyCompiledMissionPlan(compiledPlan)) fail('MISSION_COMPILED_PLAN_INVALID');
   validateStore(store);
-  if (typeof executeTask !== 'function' || typeof verifyTask !== 'function' || typeof authorizeTask !== 'function') fail('MISSION_TASK_ADAPTERS_REQUIRED');
+  if (typeof executeTask !== 'function' || typeof verifyTask !== 'function' || typeof authorizeTask !== 'function' || (resolveExecutionBinding !== null && typeof resolveExecutionBinding !== 'function')) fail('MISSION_TASK_ADAPTERS_REQUIRED');
   if (!Number.isSafeInteger(maxRunMs) || maxRunMs < 1 || maxRunMs > 60 * 60_000 ||
       !Number.isSafeInteger(taskTimeoutMs) || taskTimeoutMs < 1 || taskTimeoutMs > 15 * 60_000 ||
       !Number.isSafeInteger(leaseGraceMs) || leaseGraceMs < 1 || leaseGraceMs > 120_000 ||
@@ -138,6 +210,16 @@ export async function runMissionTaskGraph({
         await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
       }
+      let executionBinding;
+      try {
+        executionBinding = resolveExecutionBinding
+          ? await resolveExecutionBinding({ task: clone(task), missionId: compiledPlan.missionId, projectId: compiledPlan.projectId, planDigest: compiledPlan.planDigest })
+          : DEFAULT_EXECUTION_BINDING;
+      } catch {
+        await emit({ type: 'mission.task_authorization_blocked', taskId, reason: 'MISSION_RECOVERY_EXECUTOR_BINDING_UNAVAILABLE' });
+        return { taskId, claimed: false, status: 'blocked', reason: 'MISSION_RECOVERY_EXECUTOR_BINDING_UNAVAILABLE' };
+      }
+      const recoveryEnvelope = createMissionRecoveryEnvelope({ compiledPlan, task, executionBinding });
       const effectiveTaskTimeoutMs = Math.min(taskTimeoutMs, task.workerLimits?.maxExecutionMs ?? taskTimeoutMs);
       const taskStartedAtMs = now();
       const taskDeadlineMs = taskStartedAtMs + effectiveTaskTimeoutMs;
@@ -147,7 +229,7 @@ export async function runMissionTaskGraph({
         planDigest: compiledPlan.planDigest, taskId, claimId, ownerId, maxParallelism: compiledPlan.maxParallelism,
         ...(task.worker ? { workerId: task.worker.id, workerVersion: task.worker.version,
           maxWorkerParallelism: task.workerLimits?.maxParallelTasks ?? 1 } : {}),
-        leaseExpiresAt: new Date(taskLeaseExpiresAtMs).toISOString(), now: taskStartedAtMs
+        leaseExpiresAt: new Date(taskLeaseExpiresAtMs).toISOString(), recoveryEnvelope, now: taskStartedAtMs
       });
       if (!claim?.claimed) {
         await emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE', worker: task.worker ?? null, capability: task.capability });
@@ -181,7 +263,8 @@ export async function runMissionTaskGraph({
           taskId,
           claimId,
           dependencyResults,
-          idempotencyKey: 'task_' + digest(compiledPlan.missionId + ':' + compiledPlan.planDigest + ':' + taskId).slice(0, 40),
+          idempotencyKey: recoveryEnvelope.idempotencyKey,
+          recoveryEnvelope: clone(recoveryEnvelope),
           signal: controller.signal
         }));
         const rawResult = await Promise.race([execution, timeout]);
@@ -207,7 +290,7 @@ export async function runMissionTaskGraph({
           const rawVerification = await Promise.race([Promise.resolve().then(() => verifyTask({
             task: clone(task), result: clone(result), resultDigest,
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
-            planDigest: compiledPlan.planDigest, signal: controller.signal
+            planDigest: compiledPlan.planDigest, recoveryEnvelope: clone(recoveryEnvelope), signal: controller.signal
           })), timeout]);
           if (!isRecord(rawVerification) || !['passed', 'failed', 'not_run'].includes(rawVerification.status)) {
             verification = { status: 'not_run', reason: 'VERIFIER_CONTRACT_INVALID' };
@@ -222,7 +305,7 @@ export async function runMissionTaskGraph({
         await store.settleTask({
           missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
           planDigest: compiledPlan.planDigest, taskId, claimId,
-          state: { status: 'completed', result, resultDigest, verification, completedAt: new Date(now()).toISOString() }, now: now()
+          state: { status: 'completed', result, resultDigest, verification, recoveryEnvelope: clone(recoveryEnvelope), completedAt: new Date(now()).toISOString() }, now: now()
         });
         await emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: true, status: 'completed', verification: verification.status };
@@ -240,8 +323,8 @@ export async function runMissionTaskGraph({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
             planDigest: compiledPlan.planDigest, taskId, claimId,
             state: definitiveRejection
-              ? { status: 'failed', reason, observedAt: new Date(now()).toISOString() }
-              : { status: 'unknown', reason, observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() },
+              ? { status: 'failed', reason, recoveryEnvelope: clone(recoveryEnvelope), observedAt: new Date(now()).toISOString() }
+              : { status: 'unknown', reason, recoveryEnvelope: clone(recoveryEnvelope), observedError: String(error?.message || 'TASK_FAILED').slice(0, 240), observedAt: new Date(now()).toISOString() },
             now: now()
           });
         } catch {}
