@@ -49,6 +49,10 @@ Refactor by stable responsibility boundaries, not arbitrary line counts:
 
 Each extraction must preserve public exports, route behavior, authorization order, request limits, SSE event shape, idempotency keys and error semantics. Move one seam at a time; keep compatibility re-exports only while callers migrate. Add contract tests at the seam before moving implementation. Avoid a new router, registry, journal, Mission engine or second executor.
 
+## Current modularization progress
+
+The first cohesive extraction is `src/runner/artifact-browser-contract.mjs`: URL construction, browser inspection program generation, artifact inspection summarization, playable-artifact event validation, and build-event-to-SSE status projection now live outside `worker-api.mjs`. Existing imports from `worker-api.mjs` remain compatible through named re-exports. Existing Worker API tests continue to exercise these public contracts. This is intentionally a low-risk first seam; the chat and repair request handlers remain in the monolith and must be decomposed separately behind focused contract tests.
+
 ## Mission / Runner / Verification convergence
 
 The intended lifecycle remains one Mission and one evidence lineage:
