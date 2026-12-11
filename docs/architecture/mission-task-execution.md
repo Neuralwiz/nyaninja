@@ -214,3 +214,20 @@ The Operator now compiles worker assignment into the existing Mission plan rathe
 - The independent verifier remains separate from the executor. Only a completed result with a matching digest and `verification.status === 'passed'` can be handed downstream.
 
 This is a bounded task-worker model, not an independent persistent model loop per bot and not a free-form bot chat bus. The Operator remains the only planner, policy authority, dispatcher, journal owner and final decision-maker. A live production Mission with exact configured bindings is still required before claiming operational proof.
+
+
+## Unknown-task reconciliation contract
+
+A recovery envelope is identity, not permission to replay. The existing Durable Object task store now exposes one atomic reconciliation transition for an unknown row. It compares the exact project/Mission/plan/task identity and the persisted envelope digest inside the storage transaction; a stale plan, changed executor, changed verifier, or competing resolution cannot settle the row.
+
+The verifier binding is pinned in the envelope as an ID, version and evaluator digest. It is deliberately excluded from the logical operation's idempotency-key derivation: upgrading a verifier must not mint a new external operation key. The full envelope digest still includes the verifier binding, so a verifier change cannot silently reconcile an older task.
+
+A trusted read-only verifier tool may register an optional reconcile(input, context) adapter. It receives the exact recovery envelope and the original operation idempotency key, and must inspect the provider/system that owns the side effect. Its bounded evidence contract is:
+
+- outcome completed with observedStatus committed, authoritative true, a provider evidence digest and the recovered result. The ordinary independent verifier is then run again against that result. Only a matching digest and passed verification may atomically settle the task as completed.
+- outcome not_executed with observedStatus absent, authoritative true, the exact original operation key and a provider evidence digest. The Durable Object may move the task to pending; a new claim may execute it only with the same recovery envelope and idempotency key, a distinct claim ID, the same owner and the same worker identity. Reconciled retries are bounded to two.
+- outcome unknown or contradictory/non-authoritative evidence. The task remains unknown; no dependency is released and no execution is authorized.
+
+The proof digest binds the outcome, envelope digest, operation key, verifier identity, provider evidence and observation time. The Durable Object validates that proof and the verifier identity pinned in the envelope before changing state. Reconciliation events are projected into the existing Mission journal/event stream; raw provider evidence is not copied into the chat.
+
+This is the generic safe contract, not a claim that every external tool already has a provider-specific inspector. Tools without an independent reconcile adapter remain quarantined. Legacy envelopes without a pinned verifier also remain quarantined rather than being upgraded by assumption. A deployed crash test must still demonstrate the full executor → provider inspection → independent verification → Durable Object settlement path before production-readiness claims.
