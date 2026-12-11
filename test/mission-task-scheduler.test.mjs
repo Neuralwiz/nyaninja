@@ -633,7 +633,10 @@ test('Durable Object atomically reconciles an unknown task to completed only wit
   const mutate = compiled.tasks[0];
   const recoveryEnvelope = createMissionRecoveryEnvelope({
     compiledPlan: compiled, task: mutate,
-    executionBinding: { schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3' }
+    executionBinding: {
+      schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3',
+      verifierBinding: { id: 'read_probe', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) }
+    }
   });
   const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
   const base = {
@@ -666,7 +669,10 @@ test('Durable Object permits a retry only after authoritative absence evidence a
   const mutate = compiled.tasks[0];
   const recoveryEnvelope = createMissionRecoveryEnvelope({
     compiledPlan: compiled, task: mutate,
-    executionBinding: { schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3' }
+    executionBinding: {
+      schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3',
+      verifierBinding: { id: 'read_probe', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) }
+    }
   });
   const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
   const base = {
@@ -697,7 +703,10 @@ test('reconciliation rejects stale recovery identities and does not change an un
   const mutate = compiled.tasks[0];
   const recoveryEnvelope = createMissionRecoveryEnvelope({
     compiledPlan: compiled, task: mutate,
-    executionBinding: { schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3' }
+    executionBinding: {
+      schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3',
+      verifierBinding: { id: 'read_probe', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) }
+    }
   });
   const store = createMemoryMissionTaskStore();
   const base = {
