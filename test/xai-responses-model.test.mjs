@@ -219,7 +219,7 @@ test('xAI reasoning fallback reserves and conservatively settles each provider a
   const stream = 'data: ' + JSON.stringify({ type: 'response.completed', response: {
     usage: { input_tokens: 10, output_tokens: 10 },
     output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }]
-  } }) + '\\n\\n';
+  } }) + '\n\n';
   const model = createXaiResponsesModel({
     apiKey: 'xai-test-secret',
     reasoningEffort: 'low',
