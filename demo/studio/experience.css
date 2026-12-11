@@ -203,3 +203,97 @@ html, body { background:#090a0b; }
 @media (prefers-reduced-motion:reduce) {
   .starter,.studio-header,.prompt-row { transition:none; }
 }
+
+/* Editorial finish: answers, code and evidence share one calm visual language. */
+.message-body.markdown {
+  color: #e4e8ee;
+  overflow-wrap: anywhere;
+}
+.message-body.markdown a {
+  color: #aab8ff;
+  text-decoration-color: rgba(170,184,255,.38);
+  text-underline-offset: 3px;
+  transition: color .15s ease, text-decoration-color .15s ease;
+}
+.message-body.markdown a:hover {
+  color: #d0d8ff;
+  text-decoration-color: currentColor;
+}
+.message-body.markdown :is(ul,ol) { padding-left: 1.35em; }
+.message-body.markdown li { padding-left: .18em; margin-block: .28em; }
+.message-body.markdown li::marker { color: #7f8ba0; }
+.message-body.markdown pre {
+  margin-block: 14px 18px;
+  padding: 18px 18px 17px;
+  border: 1px solid rgba(235,240,248,.085);
+  border-radius: 14px;
+  background: #0c0f13;
+  box-shadow: 0 12px 32px -28px rgba(0,0,0,.9);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255,255,255,.18) transparent;
+}
+.message-body.markdown pre code {
+  color: #d8dfeb;
+  font-size: 12.5px;
+  line-height: 1.75;
+  tab-size: 2;
+}
+.message-body.markdown :not(pre) > code {
+  padding: .16em .42em;
+  border: 1px solid rgba(235,240,248,.07);
+  border-radius: 6px;
+  background: #1a2028;
+  color: #dce3f2;
+  font-size: .86em;
+}
+.message-body.markdown blockquote {
+  margin-block: 16px;
+  padding: 3px 0 3px 16px;
+  border-left: 2px solid rgba(139,156,255,.52);
+  color: #aeb8c6;
+}
+.message-body.markdown .markdown-table {
+  max-width: 100%;
+  margin-block: 16px 20px;
+  border: 1px solid rgba(235,240,248,.09);
+  border-radius: 12px;
+  background: rgba(255,255,255,.012);
+  box-shadow: none;
+  scrollbar-width: thin;
+}
+.message-body.markdown table { min-width: 440px; font-size: 13px; }
+.message-body.markdown :is(th,td) { padding: 10px 13px; border-bottom-color: rgba(235,240,248,.065); }
+.message-body.markdown th { background: rgba(255,255,255,.035); color: #d5dce7; }
+.message-body.markdown tr:nth-child(even) td { background: rgba(255,255,255,.012); }
+.message-body.markdown img {
+  max-width: 100%;
+  height: auto;
+  border: 1px solid rgba(235,240,248,.09);
+  border-radius: 12px;
+}
+.code-copy {
+  top: 9px;
+  right: 9px;
+  min-height: 30px;
+  padding-inline: 10px;
+  border: 1px solid rgba(235,240,248,.09);
+  border-radius: 8px;
+  background: #1a2028;
+  color: #c3ccd9;
+}
+.code-copy:focus-visible { opacity: 1; }
+.turn-work { color: #aeb8c6; }
+.turn-label { letter-spacing: -.005em; }
+.turn-step { color: #8994a3; }
+.turn-step-time { font-variant-numeric: tabular-nums; }
+.preview-state { max-width: calc(100% - 24px); }
+#commandInput { caret-color: #aab6ff; }
+#commandInput::placeholder { color: #77818e; opacity: 1; }
+::selection { color: #f7f8ff; background: rgba(139,156,255,.32); }
+@media (max-width:700px) {
+  .message-body.markdown pre { padding: 15px 13px; border-radius: 11px; }
+  .message-body.markdown table { min-width: 400px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .message-body.markdown a { transition: none; }
+}
