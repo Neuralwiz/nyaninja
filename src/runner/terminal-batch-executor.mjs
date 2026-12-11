@@ -1,4 +1,10 @@
 /** Execute validated, shell-free read-only terminal diagnostics concurrently. */
+const redact = value => String(value ?? '')
+  .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
+  .replace(/(?:xai-|sk-)[A-Za-z0-9_-]{12,}/gi, '[redacted]')
+  .replace(/([?&](?:token|key|secret|signature)=)[^&\s]+/gi, '$1[redacted]')
+  .replace(/((?:api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]');
+
 export async function executeReadOnlyTerminalBatch({
   container, commands, readHeadTail, terminalText, maxOutputBytes
 } = {}) {
@@ -21,7 +27,7 @@ export async function executeReadOnlyTerminalBatch({
       return {
         id: item.id, command: item.command, cwd: item.cwd,
         exitCode, success: exitCode === 0,
-        stdout: terminalText(stdoutCaptured), stderr: terminalText(stderrCaptured),
+        stdout: redact(terminalText(stdoutCaptured)), stderr: redact(terminalText(stderrCaptured)),
         outputTruncated: stdoutCaptured.truncated || stderrCaptured.truncated,
         ...(exitCode === 124 ? { timedOut: true } : {})
       };

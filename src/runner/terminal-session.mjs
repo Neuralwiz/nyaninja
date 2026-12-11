@@ -275,6 +275,12 @@ export function validateTerminalBatchInput(input = {}) {
             /^-(?:exec|execdir|delete|ok|okdir|fprint|fprintf|fls|pre|command)(?:$|=)/i.test(token))) {
         throw new Error('TERMINAL_BATCH_COMMAND_NOT_READ_ONLY');
       }
+      const pathArguments = tokens.slice(1).filter(token => !token.startsWith('-'));
+      if (pathArguments.some(token =>
+        (token.startsWith('/') && token !== '/workspace' && !token.startsWith('/workspace/')) ||
+        token.split('/').some(part => part.startsWith('.') && part !== '.'))) {
+        throw new Error('TERMINAL_BATCH_PATH_OUTSIDE_PROJECT');
+      }
       if (['node', 'npm', 'python3'].includes(executable) &&
           !(tokens.length === 2 && ['--version', '-v'].includes(tokens[1]))) {
         throw new Error('TERMINAL_BATCH_COMMAND_NOT_READ_ONLY');
@@ -304,8 +310,11 @@ export function validateTerminalBatchInput(input = {}) {
       if (executable === 'find' && tokens.some(token => /^-(?:exec|execdir|delete|ok|okdir|fprint|fprintf|fls)$/i.test(token))) {
         throw new Error('TERMINAL_BATCH_FIND_ACTION_FORBIDDEN');
       }
-      if (executable === 'rg' && tokens.some(token => /^--(?:pre|command|engine)(?:$|=)/i.test(token))) {
+      if (executable === 'rg' && tokens.some(token => /^--(?:pre|command|engine|hidden|no-ignore|follow)(?:$|=)/i.test(token))) {
         throw new Error('TERMINAL_BATCH_RG_EXECUTION_FLAG_FORBIDDEN');
+      }
+      if (executable === 'grep' && tokens.some(token => /^-(?:r|R)$/.test(token))) {
+        throw new Error('TERMINAL_BATCH_GREP_RECURSION_FORBIDDEN');
       }
       const cwd = item.cwd === undefined ? '/workspace' : validateTerminalCwd(item.cwd);
       const timeoutSeconds = item.timeoutSeconds === undefined ? 30 : item.timeoutSeconds;

@@ -41,6 +41,24 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
   assert.equal(result.commands[0].success, true);
 });
 
+test('terminal batch redacts credentials from command output before it reaches the model or journal', async () => {
+  const request = validateTerminalBatchInput({
+    commands: [{ id: 'inspect', command: 'pwd' }, { id: 'list', command: 'ls' }]
+  });
+  const container = {
+    exec: async argv => ({
+      stdout: stream(argv.includes('pwd') ? 'API_KEY=example-secret Bearer abcdef123456 xai-abcdefghijklmnopqrstuvwxyz' : 'ok'),
+      stderr: stream(''),
+      exitCode: Promise.resolve(0)
+    })
+  };
+  const result = await executeReadOnlyTerminalBatch({
+    container, commands: request.commands, readHeadTail, terminalText, maxOutputBytes: 40_000
+  });
+  assert.equal(result.commands[0].stdout, 'API_KEY=[redacted] Bearer [redacted] [redacted]');
+  assert.equal(result.commands[1].stdout, 'ok');
+});
+
 test('one failed terminal diagnostic remains isolated while sibling diagnostics still settle', async () => {
   const request = validateTerminalBatchInput({
     commands: [{ id: 'ok', command: 'pwd' }, { id: 'bad', command: 'ls' }]

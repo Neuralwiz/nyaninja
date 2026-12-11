@@ -160,4 +160,16 @@ test('parallel terminal batches restrict git to observational subcommands and fl
   assert.throws(() => validateTerminalBatchInput({
     commands: [{ id: 'a', command: 'git diff --output=changed.patch' }, { id: 'b', command: 'pwd' }]
   }), /TERMINAL_BATCH_GIT_ARGUMENT_NOT_READ_ONLY/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'cat /etc/passwd' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_PATH_OUTSIDE_PROJECT/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'cat .env' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_PATH_OUTSIDE_PROJECT/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'rg --hidden -n TOKEN .' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_RG_EXECUTION_FLAG_FORBIDDEN/);
+  assert.throws(() => validateTerminalBatchInput({
+    commands: [{ id: 'a', command: 'grep -r TOKEN .' }, { id: 'b', command: 'pwd' }]
+  }), /TERMINAL_BATCH_GREP_RECURSION_FORBIDDEN/);
 });
