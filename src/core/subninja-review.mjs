@@ -22,7 +22,7 @@ const ROLES = Object.freeze([
 export function createSubNinjaSpecialists({ model } = {}) {
   if (typeof model?.complete !== 'function') return [];
   return ROLES.map(({ id, focus }) => Object.freeze({
-    id,
+    id, role: id, focus, mode: 'read_only_challenge',
     async challenge({ pattern, context, signal }) {
       const response = await model.complete({
         messages: [
