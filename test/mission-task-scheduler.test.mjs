@@ -665,7 +665,7 @@ test('Durable Object atomically reconciles an unknown task to completed only wit
     ...base, recoveryEnvelopeDigest: recoveryEnvelope.digest,
     reconciliation: reconciliationProof(recoveryEnvelope, 'completed', 'committed'),
     result, resultDigest,
-    verification: { status: 'passed', resultDigest, evaluatorDigest: 'd'.repeat(64) },
+    verification: { status: 'passed', resultDigest, evaluatorDigest: 'e'.repeat(64) },
     now: 3000
   };
   assert.deepEqual(await store.reconcileTask(input), { reconciled: true, status: 'completed' });
