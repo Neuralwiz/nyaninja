@@ -216,8 +216,6 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
           ...(item.anchored ? { styleAnchored: true } : {})
         };
         resultsById.set(item.assetId, reused);
-        send({ type: 'workspace.asset_set_item_reused', assetId: item.assetId,
-          index: indexById.get(item.assetId) + 1, count: prepared.length, path: existing.path, sha256: existing.sha256 });
       }
       const remaining = prepared.filter(item => !resultsById.has(item.assetId));
       if (artBibleAction === 'created' || artBibleAction === 'restyled') {
@@ -228,6 +226,14 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
         send({ type: 'workspace.art_bible_' + artBibleAction, styleId: artBible.styleBible.styleId });
       }
       send({ type: 'workspace.asset_set_started', count: prepared.length });
+      for (const item of prepared) {
+        const reused = resultsById.get(item.assetId);
+        if (reused?.status === 'reused') send({
+          type: 'workspace.asset_set_item_reused', assetId: item.assetId,
+          index: indexById.get(item.assetId) + 1, count: prepared.length,
+          path: reused.path, sha256: reused.sha256
+        });
+      }
       const executeItem = async (item, index) => {
         const itemStarted = Date.now();
         send({ type: 'workspace.asset_set_item_started', assetId: item.assetId, kind: item.kind, role: item.role.slice(0, 80), index: index + 1, count: prepared.length });
