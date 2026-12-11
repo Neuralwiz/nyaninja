@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, createRemoteDurableObjectMissionTaskStore, runMissionTaskGraph, createMissionRecoveryEnvelope, verifyMissionRecoveryEnvelope } from '../src/core/mission-task-scheduler.mjs';
 
@@ -390,6 +392,7 @@ test('project coordinator remote adapter forwards durable task operations withou
     async getMissionTaskStates(input) { calls.push(['get', input]); return { task: { status: 'running' } }; },
     async claimMissionTask(input) { calls.push(['claim', input]); return { claimed: true }; },
     async settleMissionTask(input) { calls.push(['settle', input]); return { settled: true }; },
+    async reconcileMissionTask(input) { calls.push(['reconcile', input]); return { reconciled: true, status: 'completed' }; },
     async renewMissionTaskLease(input) { calls.push(['renew', input]); return { renewed: true }; }
   };
   const store = createRemoteDurableObjectMissionTaskStore({ coordinator });
@@ -397,8 +400,9 @@ test('project coordinator remote adapter forwards durable task operations withou
   assert.deepEqual(await store.getTaskStates(identity), { task: { status: 'running' } });
   assert.deepEqual(await store.claimTask({ ...identity, taskId: 'task', claimId: 'c' }), { claimed: true });
   assert.deepEqual(await store.settleTask({ ...identity, taskId: 'task', claimId: 'c', state: { status: 'completed' } }), { settled: true });
+  assert.deepEqual(await store.reconcileTask({ ...identity, taskId: 'task', recoveryEnvelopeDigest: 'a'.repeat(64) }), { reconciled: true, status: 'completed' });
   assert.deepEqual(await store.renewTaskLease({ ...identity, taskId: 'task', claimId: 'c' }), { renewed: true });
-  assert.deepEqual(calls.map(call => call[0]), ['get', 'claim', 'settle', 'renew']);
+  assert.deepEqual(calls.map(call => call[0]), ['get', 'claim', 'settle', 'reconcile', 'renew']);
 });
 
 test('authorization denial is reported as blocked instead of generic claim contention', async () => {
@@ -601,4 +605,113 @@ test('memory task store mirrors project-wide bot concurrency across Missions', a
     state: { status: 'completed', result: { ok: true }, resultDigest: 'c'.repeat(64), verification: { status: 'passed' } }
   });
   assert.deepEqual(await store.claimTask({ ...second, now: 2001 }), { claimed: true });
+});
+
+function reconciliationProof(envelope, outcome, observedStatus) {
+  const body = {
+    schema: 'nyaninja/task-reconciliation/v1',
+    outcome,
+    recoveryEnvelopeDigest: envelope.digest,
+    idempotencyKey: envelope.idempotencyKey,
+    verifier: { id: 'read_probe', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) },
+    evidence: {
+      source: 'provider-operation-lookup',
+      operationKey: envelope.idempotencyKey,
+      observedStatus,
+      sourceDigest: 'f'.repeat(64)
+    },
+    observedAt: '2026-12-11T12:00:00.000Z'
+  };
+  return {
+    ...body,
+    evidenceDigest: createHash('sha256').update(canonicalJson(body)).digest('hex')
+  };
+}
+
+test('Durable Object atomically reconciles an unknown task to completed only with bound independent verification', async () => {
+  const compiled = plan([task('mutate')]);
+  const mutate = compiled.tasks[0];
+  const recoveryEnvelope = createMissionRecoveryEnvelope({
+    compiledPlan: compiled, task: mutate,
+    executionBinding: { schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3' }
+  });
+  const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const base = {
+    projectId: compiled.projectId, missionId: compiled.missionId, planDigest: compiled.planDigest,
+    taskId: mutate.id, ownerId: 'operator', maxParallelism: 1, claimId: 'claim-1',
+    leaseExpiresAt: new Date(2000).toISOString(), recoveryEnvelope, now: 1000
+  };
+  assert.deepEqual(await store.claimTask(base), { claimed: true });
+  assert.equal((await store.reconcileExpiredLeases({ now: 2000 })).expired, 1);
+  const result = { committed: true, operationId: 'provider-op-1' };
+  const resultDigest = createHash('sha256').update(canonicalJson(result)).digest('hex');
+  const input = {
+    ...base, recoveryEnvelopeDigest: recoveryEnvelope.digest,
+    reconciliation: reconciliationProof(recoveryEnvelope, 'completed', 'committed'),
+    result, resultDigest,
+    verification: { status: 'passed', resultDigest, evaluatorDigest: 'd'.repeat(64) },
+    now: 3000
+  };
+  assert.deepEqual(await store.reconcileTask(input), { reconciled: true, status: 'completed' });
+  const state = (await store.getTaskStates(base)).mutate;
+  assert.equal(state.status, 'completed');
+  assert.equal(state.resultDigest, resultDigest);
+  assert.equal(state.verification.status, 'passed');
+  assert.equal(state.reconciliation.evidenceDigest, input.reconciliation.evidenceDigest);
+  assert.deepEqual(await store.reconcileTask(input), { reconciled: false, reason: 'ALREADY_RECONCILED', status: 'completed' });
+});
+
+test('Durable Object permits a retry only after authoritative absence evidence and reuses the same idempotency key', async () => {
+  const compiled = plan([task('mutate')]);
+  const mutate = compiled.tasks[0];
+  const recoveryEnvelope = createMissionRecoveryEnvelope({
+    compiledPlan: compiled, task: mutate,
+    executionBinding: { schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3' }
+  });
+  const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const base = {
+    projectId: compiled.projectId, missionId: compiled.missionId, planDigest: compiled.planDigest,
+    taskId: mutate.id, ownerId: 'operator', maxParallelism: 1, claimId: 'claim-1',
+    leaseExpiresAt: new Date(2000).toISOString(), recoveryEnvelope, now: 1000
+  };
+  await store.claimTask(base);
+  await store.reconcileExpiredLeases({ now: 2000 });
+  const reconciliation = reconciliationProof(recoveryEnvelope, 'not_executed', 'absent');
+  assert.deepEqual(await store.reconcileTask({
+    ...base, recoveryEnvelopeDigest: recoveryEnvelope.digest, reconciliation, now: 3000
+  }), { reconciled: true, status: 'pending' });
+  const retried = await store.claimTask({
+    ...base, claimId: 'claim-2', now: 3001, leaseExpiresAt: new Date(9000).toISOString()
+  });
+  assert.deepEqual(retried, { claimed: true });
+  const state = (await store.getTaskStates(base)).mutate;
+  assert.equal(state.status, 'running');
+  assert.equal(state.claimId, 'claim-2');
+  assert.equal(state.recoveryAttempt, 1);
+  assert.equal(state.recoveryEnvelope.idempotencyKey, recoveryEnvelope.idempotencyKey);
+  assert.equal(state.reconciliation.evidenceDigest, reconciliation.evidenceDigest);
+});
+
+test('reconciliation rejects stale recovery identities and does not change an unknown task', async () => {
+  const compiled = plan([task('mutate')]);
+  const mutate = compiled.tasks[0];
+  const recoveryEnvelope = createMissionRecoveryEnvelope({
+    compiledPlan: compiled, task: mutate,
+    executionBinding: { schema: 'nyaninja/executor-binding/v1', kind: 'fixture', id: 'external-write', version: '3' }
+  });
+  const store = createMemoryMissionTaskStore();
+  const base = {
+    projectId: compiled.projectId, missionId: compiled.missionId, planDigest: compiled.planDigest,
+    taskId: mutate.id, ownerId: 'operator', maxParallelism: 1, claimId: 'claim-1',
+    leaseExpiresAt: new Date(2000).toISOString(), recoveryEnvelope, now: 1000
+  };
+  await store.claimTask(base);
+  await assert.rejects(store.settleTask({
+    ...base, now: 2000, state: { status: 'unknown', reason: 'TASK_TIMEOUT_OUTCOME_UNKNOWN' }
+  }), /MISSION_TASK_LEASE_EXPIRED/);
+  const proof = reconciliationProof(recoveryEnvelope, 'not_executed', 'absent');
+  await assert.rejects(store.reconcileTask({
+    ...base, recoveryEnvelopeDigest: '0'.repeat(64), reconciliation: proof, now: 3000
+  }), /MISSION_TASK_RECONCILIATION_IDENTITY_MISMATCH/);
+  assert.equal((await store.getTaskStates(base)).mutate.status, 'unknown');
 });
