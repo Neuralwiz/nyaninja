@@ -70,6 +70,7 @@ test('verification reports ok only for an observable intended effect', () => {
   assert.equal(verifyBrowserAct({ action: click, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ url: 'https://shop.example/checkout' }) } }).status, 'ok');
   assert.equal(verifyBrowserAct({ action: click, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ activeRef: 'e1' }) } }).status, 'no_effect', 'focusing the clicked button is not an effect');
   assert.equal(verifyBrowserAct({ action: click, evidence: { kind: 'act', target: { found: false } } }).status, 'stale_ref');
+  assert.deepEqual(verifyBrowserAct({ action: { type: 'type', text: 'hello' }, evidence: { kind: 'act', target: { found: false }, blocked: 'FOCUSED_TARGET_UNREADABLE' } }), { status: 'blocked', reason: 'FOCUSED_TARGET_UNREADABLE' });
   assert.equal(verifyBrowserAct({ action: { type: 'navigate', url: 'https://nope.invalid/' }, evidence: { kind: 'act', navigation: { errorText: 'net::ERR_NAME_NOT_RESOLVED' }, before: state(), after: state({ url: 'chrome-error://chromewebdata/' }) } }).status, 'failed');
   assert.equal(verifyBrowserAct({ action: { type: 'type', ref: 'e2', text: 'hej' }, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ target: { found: true, value: 'hej' } }) } }).status, 'ok');
   assert.equal(verifyBrowserAct({ action: { ...click, expect: { urlIncludes: '/done' } }, evidence: { kind: 'act', target: { found: true }, before: state(), after: state({ textDigest: 'bb' }) } }).status, 'unexpected');
