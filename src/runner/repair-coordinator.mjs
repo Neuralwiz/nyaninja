@@ -231,6 +231,7 @@ export class RepairCoordinator extends DurableObject {
   putGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.put(input); }
   getGitHubRepositorySnapshot(input) { return this.githubRepositorySnapshotStore.get(input); }
   listGitHubRepositorySnapshots(input) { return this.githubRepositorySnapshotStore.list(input); }
+  projectConnectionVaultAvailable() { return this.projectConnectionVault.available; }
   listProjectConnections(input) { return this.projectConnectionVault.list(input); }
   getProjectConnectionCredential(input) { return this.projectConnectionVault.get(input); }
   putProjectConnectionCredential(input) { return this.projectConnectionVault.put(input); }
