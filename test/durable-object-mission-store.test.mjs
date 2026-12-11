@@ -328,6 +328,29 @@ test('durable Mission commits exact worker profile assignments and profile confi
   assert.equal(currentDigests.botProfileDigest, committed.mission.botProfileDigest);
   assert.equal(currentDigests.capabilityProfileDigest, committed.mission.capabilityProfileDigest);
   assert.equal(currentDigests.missionExecutionBindingDigest, committed.mission.missionExecutionBindingDigest);
+  const withUnrelatedBindings = createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles, botProfiles, executionBindings: [
+      ...executionBindings,
+      { capabilityId: 'other', capabilityVersion: '1', toolName: 'other_probe', toolVersion: '1.0.0', permissions: ['other.read'], toolCapabilities: ['other.read'] }
+    ], verifierBindings: [
+      ...verifierBindings,
+      { capabilityId: 'other', capabilityVersion: '1', toolName: 'verify_other', toolVersion: '1.0.0', toolCapabilities: ['other.verify'] }
+    ]
+  });
+  assert.equal(
+    withUnrelatedBindings.getCurrentProfileDigests({ workerAssignments: [{ id: 'researcher', version: '1.0.0' }], compiledPlan: committed.mission.compiledPlan }).missionExecutionBindingDigest,
+    currentDigests.missionExecutionBindingDigest
+  );
+  const missingBindings = createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles, botProfiles,
+    executionBindings: [], verifierBindings: []
+  });
+  await missingBindings.append(command());
+  await missingBindings.append(command({ type: 'mission.understanding_started', idempotencyKey: 'understanding-1', payload: {} }));
+  await assert.rejects(() => missingBindings.append(command({
+    type: 'mission.plan_committed', idempotencyKey: 'plan-without-bindings',
+    payload: { plan }
+  })), /MISSION_EXECUTION_BINDINGS_NOT_CONFIGURED/);
   assert.match(committed.mission.missionExecutionBindingDigest, /^[a-f0-9]{64}$/);
 });
 
