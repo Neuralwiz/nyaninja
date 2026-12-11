@@ -54,7 +54,7 @@ function validateCommand(command) {
  * Atomic mission event log + projection store for the existing per-project SQLite DO.
  * Sequence allocation, idempotency and reduction happen in one transaction.
  */
-export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null, botProfiles = [], executionBindings = null, verifierBindings = null } = {}) {
+export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null, botProfiles = [], executionBindings = null, verifierBindings = null, missionRunnerBindings = null } = {}) {
   validateStorage(storage);
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 160) fail('MISSION_DURABLE_OBJECT_PREFIX_INVALID');
@@ -154,6 +154,42 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     })).sort((left, right) => String(left.capabilityId).localeCompare(String(right.capabilityId)) ||
       String(left.capabilityVersion).localeCompare(String(right.capabilityVersion)));
   };
+  const normalizeRunnerBindings = bindings => {
+    if (bindings == null) return null;
+    if (!Array.isArray(bindings) || bindings.length < 1 || bindings.length > 64) {
+      fail('MISSION_RUNNER_BINDINGS_CONFIG_INVALID');
+    }
+    const normalized = bindings.map(binding => {
+      if (!isRecord(binding) ||
+          typeof binding.capabilityId !== 'string' || !/^[a-z][a-z0-9._-]{1,63}$/.test(binding.capabilityId) ||
+          typeof binding.capabilityVersion !== 'string' || !binding.capabilityVersion.trim() || binding.capabilityVersion.length > 64 ||
+          typeof binding.id !== 'string' || !binding.id.trim() || binding.id.length > 120 ||
+          typeof binding.version !== 'string' || !binding.version.trim() || binding.version.length > 64 ||
+          !Array.isArray(binding.permissions) || binding.permissions.length > 32 ||
+          binding.permissions.some(permission => typeof permission !== 'string' || !/^[a-z][a-z0-9._:-]{1,95}$/.test(permission)) ||
+          new Set(binding.permissions).size !== binding.permissions.length ||
+          (binding.maxRisk ?? 'read') !== 'read' || binding.requireApproval !== false) {
+        fail('MISSION_RUNNER_BINDING_INVALID');
+      }
+      return {
+        capabilityId: binding.capabilityId,
+        capabilityVersion: binding.capabilityVersion,
+        id: binding.id,
+        version: binding.version,
+        permissions: [...binding.permissions].sort(),
+        maxRisk: 'read',
+        requireApproval: false
+      };
+    }).sort((left, right) =>
+      left.capabilityId.localeCompare(right.capabilityId) ||
+      left.capabilityVersion.localeCompare(right.capabilityVersion));
+    const keys = normalized.map(item => item.capabilityId + '@' + item.capabilityVersion);
+    if (new Set(keys).size !== keys.length) fail('MISSION_RUNNER_BINDING_DUPLICATE');
+    return normalized;
+  };
+  const trustedRunnerBindings = normalizeRunnerBindings(missionRunnerBindings);
+  const currentMissionRunnerBindingDigest = () => trustedRunnerBindings
+    ? sha256(canonicalJson(trustedRunnerBindings)) : null;
   const currentMissionExecutionBindingDigest = compiledPlan => {
     const tasks = compiledPlan?.tasks?.filter(task => task?.worker) ?? [];
     if (!tasks.length) return null;
