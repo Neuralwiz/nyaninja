@@ -51,6 +51,11 @@ test('repair agent turns model hypotheses into scoped patches and selects only i
     assert.equal(result.candidates.find(c => c.id === 'candidate-weak').eligible, false);
     assert.equal(verifyChangeCapsule(result.capsule), true);
     assert.equal(result.capsule.promotion.status, 'not_run');
+    assert.equal(result.evidenceGraph.fingerprint, result.capsule.environment.evidenceGraph.fingerprint);
+    assert.equal(result.evidenceGraph.counts.passed, 1);
+    assert.equal(result.evidenceGraph.counts.failed, 1);
+    assert.equal(result.evidenceGraph.counts.notRun, 2);
+    assert.equal(events.find(event => event.type === 'repair.evidence_graph_completed')?.fingerprint, result.evidenceGraph.fingerprint);
     assert.equal(events.find(event => event.type === 'repair.model_completed')?.telemetry?.costUsd, 0.003);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

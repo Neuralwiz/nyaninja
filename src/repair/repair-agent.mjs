@@ -718,6 +718,73 @@ export async function runRepairAgent({
         ].slice(-8)
       });
     }
+    const candidateEvidenceGraph = buildRepairEvidenceGraph({
+      identity: {
+        sourceDigest: baselineDigest,
+        evaluatorDigest: evaluator.sha256,
+        sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
+        workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null
+      },
+      observations: results.flatMap(candidate => {
+        const evaluation = candidate.evaluation ?? {};
+        const sandbox = evaluation.sandbox ?? {};
+        const common = {
+          sourceDigest: baselineDigest,
+          evaluatorDigest: evaluator.sha256,
+          sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
+          workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null,
+          artifactDigest: evaluation.artifactDigest ?? null
+        };
+        const basePassed = evaluation.status === 'completed' && evaluation.exitCode === 0 &&
+          evaluation.testsPassed === true && evaluation.evaluatorTrusted === true;
+        const observations = [{
+          ...common, source: 'repair-agent', kind: 'candidate_evaluation',
+          status: evaluation.status === 'completed' ? (basePassed ? 'passed' : 'failed') : evaluation.status ?? 'not_run',
+          code: evaluation.errorCode ?? (evaluation.status === 'completed' && !basePassed ? 'CANDIDATE_EVALUATION_FAILED' : null),
+          summary: 'Candidate ' + candidate.id + ' pinned evaluator result'
+        }];
+        if (sandbox.boundaryProbe && typeof sandbox.boundaryProbe === 'object') {
+          const probes = ['hostHidden', 'workspaceReadOnly', 'networkBlocked'];
+          const boundaryStatus = probes.every(key => sandbox.boundaryProbe[key] === true) ? 'passed'
+            : probes.some(key => sandbox.boundaryProbe[key] === false) ? 'failed' : 'unknown';
+          observations.push({
+            ...common, source: 'repair-agent', kind: 'sandbox_boundary', status: boundaryStatus,
+            summary: 'Candidate ' + candidate.id + ' execution boundary probe'
+          });
+        }
+        if (sandbox.stability && typeof sandbox.stability === 'object') {
+          observations.push({
+            ...common, source: 'repair-agent', kind: 'repeatability',
+            status: sandbox.stability.status ?? 'unknown',
+            summary: 'Candidate ' + candidate.id + ' repeated execution stability'
+          });
+        }
+        if (sandbox.testSuite && typeof sandbox.testSuite === 'object') {
+          observations.push({
+            ...common, source: 'repair-agent', kind: 'project_test_suite',
+            status: sandbox.testSuite.passed === true && sandbox.testSuite.exitCode === 0 ? 'passed'
+              : sandbox.testSuite.passed === false || sandbox.testSuite.exitCode !== 0 ? 'failed' : 'unknown',
+            code: sandbox.testSuite.errorCode ?? null,
+            summary: 'Candidate ' + candidate.id + ' project test suite'
+          });
+        }
+        const holdout = evaluation.freshHoldout ?? { status: 'not_run' };
+        observations.push({
+          ...common, source: 'repair-agent', kind: 'fresh_holdout',
+          status: holdout.status === 'completed' ? (holdout.passed === true ? 'passed' : 'failed') : holdout.status ?? 'not_run',
+          code: holdout.reason ?? null,
+          planDigest: holdout.planDigest ?? null,
+          summary: 'Candidate ' + candidate.id + ' fresh isolated holdout'
+        });
+        return observations;
+      })
+    });
+    emit({
+      type: 'repair.evidence_graph_completed',
+      fingerprint: candidateEvidenceGraph.fingerprint,
+      status: candidateEvidenceGraph.status,
+      counts: candidateEvidenceGraph.counts
+    });
     emit({ type: 'repair.capsule_started' });
     const capsule = createChangeCapsule({
       runId: randomUUID(),
@@ -761,7 +828,8 @@ export async function runRepairAgent({
         diagnosticExecution,
         holdoutVerifier: holdoutVerifier ? { id: holdoutVerifier.id, sha256: holdoutVerifier.sha256 } : null,
         failureIntelligenceInput,
-        failureIntelligence
+        failureIntelligence,
+        evidenceGraph: candidateEvidenceGraph
       },
       decision: {
         status: selected ? 'candidate_selected_pending_review' : 'no_candidate',
@@ -923,6 +991,7 @@ export async function runRepairAgent({
       baselineDiagnostic,
       failureIntelligence,
       diagnosticExecution,
+      evidenceGraph: candidateEvidenceGraph,
       repairEpisode,
       capsuleJournal,
       episodeJournal
@@ -1159,7 +1228,7 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
       attempt, status: result.status, failureSignature: signature, failureIntelligence, progress,
       progressTransition,
       diagnosticExecution: result.diagnosticExecution ?? null,
-      evidenceGraph: failureIntelligence?.evidenceGraph ?? initialEvidenceGraph,
+      evidenceGraph: result.evidenceGraph ?? failureIntelligence?.evidenceGraph ?? initialEvidenceGraph,
       selectedCandidateId: result.selectedCandidateId ?? null,
       capsuleSha256: result.capsule?.capsuleSha256 ?? null,
       capsule: result.capsule ?? null,
