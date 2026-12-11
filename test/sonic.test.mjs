@@ -76,6 +76,34 @@ test("Mission Replay normalizes bounded event metadata and keeps mission/receipt
   assert.equal(MAX_REPLAY_EVENTS, 600);
 });
 
+test("Mission Replay keeps durable receipt identity separate from live stream sequence", () => {
+  const receiptHash = "a".repeat(64);
+  const event = normalizeReplayEvent({
+    missionId: "mission-durable", epoch: "journal", phase: "tool_complete",
+    source: "durable_run_journal", journalSeq: 17, receiptHash,
+    label: "mission.task_workspace_integration", runId: "run-durable",
+    chainIntegrity: "verified", outcomeVerification: "not_asserted"
+  });
+  assert.equal(event.id, "mission-durable:journal:" + receiptHash);
+  assert.equal(event.seq, null);
+  assert.equal(event.journalSeq, 17);
+  assert.equal(event.source, "durable_run_journal");
+  assert.equal(event.chainIntegrity, "verified");
+  assert.equal(event.outcomeVerification, "not_asserted");
+  assert.equal(event.turnElement, null);
+});
+
+test("Studio requests durable replay through its authenticated project-key boundary", async () => {
+  const studio = await readFile(new URL("../demo/studio/studio.js", import.meta.url), "utf8");
+  const replay = await readFile(new URL("../demo/studio/mission-replay.js", import.meta.url), "utf8");
+  assert.ok(studio.includes('nyaninja:mission-replay-request'));
+  assert.ok(studio.includes('/replay?limit=600'));
+  assert.ok(studio.includes('"x-nyaninja-project-key":projectAccessKey'));
+  assert.ok(replay.includes('nyaninja:mission-replay-snapshot'));
+  assert.ok(replay.includes('journalens hashkedja verifierad'));
+  assert.ok(replay.includes('utfall ej verifierat'));
+});
+
 test("Mission Replay refreshes detached navigation targets when a receipt is seen again", () => {
   const events = [];
   const oldTarget = { scrollIntoView() {} };
