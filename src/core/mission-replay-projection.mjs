@@ -44,7 +44,10 @@ export async function createMissionReplaySnapshot({ journal, missionId, limit = 
   const matching = journal.entries.filter(entry => resolveMissionId(entry) === missionId);
   const selected = matching.slice(-limit);
   const items = selected.map(entry => {
-    if (!DIGEST.test(entry.hash ?? '') || !DIGEST.test(entry.previousHash ?? '')) {
+    const validPreviousHash = entry.seq === 1
+      ? entry.previousHash === 'GENESIS'
+      : DIGEST.test(entry.previousHash ?? '');
+    if (!DIGEST.test(entry.hash ?? '') || !validPreviousHash) {
       fail('MISSION_REPLAY_RECEIPT_HASH_INVALID');
     }
     return Object.freeze({
