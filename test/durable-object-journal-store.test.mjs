@@ -83,6 +83,13 @@ test('project runtime hydrates and appends the same RunJournal through Durable O
   assert.equal(restartedRuntime.journal.entries[0].attemptId, 'attempt-1');
   assert.equal(await restartedRuntime.journal.verify(), true);
   assert.equal(restartedRuntime.journal.entries.length, 2);
+  const replay = await restartedRuntime.getMissionReplaySnapshot({ missionId: 'mission-42' });
+  assert.equal(replay.source, 'run-journal');
+  assert.equal(replay.chainIntegrity, 'verified');
+  assert.equal(replay.items.length, 2);
+  assert.deepEqual(replay.items.map(item => item.seq), [1, 2]);
+  assert.equal(replay.items[1].receiptHash, secondReceipt.hash);
+  assert.equal(replay.outcomeVerification, 'not_asserted');
   await assert.rejects(
     localStore.append('run:durable-runtime-test:000001', { forged: true }),
     /JOURNAL_APPEND_ONLY/
