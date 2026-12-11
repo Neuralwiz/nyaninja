@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { RunJournal } from '../src/core/journal.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 import {
   CAUSAL_EXPERIMENT_SCHEMA, causalExperimentDigest, evaluateCausalExperiment,
   findCausalLessons, recordCausalExperiment
