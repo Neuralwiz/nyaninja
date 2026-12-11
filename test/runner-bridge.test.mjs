@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createRunnerBridge, memoryRunnerStore, projectRunnerJobToMissionTaskState } from '../src/runner/runner-bridge.mjs';
+import { createRunnerBridge, memoryRunnerStore, projectRunnerJobToMissionTaskState, buildRunnerMissionTaskSettlementEvent } from '../src/runner/runner-bridge.mjs';
 import { createDurableObjectRunnerStore } from '../src/runner/durable-object-store.mjs';
 import { createDurableObjectMissionStore } from '../src/core/durable-object-mission-store.mjs';
 
@@ -430,4 +430,36 @@ test('Runner-to-Mission projection accepts only matching terminal verification p
     assert.equal(typeof quarantined.reason, 'string');
     assert.equal(quarantined.verification, undefined);
   }
+});
+
+
+test('Runner settlement evidence projects only after exact task claim and all proof digests match', () => {
+  const job = {
+    jobId: 'runner-job-2', projectId: 'project-1', missionId: 'mission-1',
+    state: 'completed', resultDigest: digest('result-2'), receiptDigest: digest('receipt-2')
+  };
+  const link = { taskId: 'build', planDigest: digest('plan'), claimId: 'claim-1234567890123456' };
+  const state = {
+    verification: {
+      status: 'passed', verifierId: 'independent-verifier',
+      evaluatorSha256: digest('evaluator'), evidenceDigest: digest('evidence')
+    }
+  };
+  const taskState = {
+    status: 'completed', claimId: link.claimId,
+    result: { runnerJobId: job.jobId, resultDigest: job.resultDigest, receiptDigest: job.receiptDigest },
+    verification: { ...state.verification }
+  };
+  const event = buildRunnerMissionTaskSettlementEvent({ job, link, state, taskState });
+  assert.equal(event.type, 'mission.task_activity');
+  assert.equal(event.payload.activity, 'task_completed');
+  assert.equal(event.payload.runnerJobId, job.jobId);
+  assert.equal(event.payload.receiptDigest, job.receiptDigest);
+  assert.match(event.idempotencyKey, /^mission-runner-settlement:[a-f0-9]{64}$/);
+  assert.equal(buildRunnerMissionTaskSettlementEvent({
+    job, link: { ...link, claimId: 'different-claim-123456' }, state, taskState
+  }), null);
+  assert.equal(buildRunnerMissionTaskSettlementEvent({
+    job, link, state, taskState: { ...taskState, result: { ...taskState.result, receiptDigest: digest('wrong') } }
+  }), null);
 });
