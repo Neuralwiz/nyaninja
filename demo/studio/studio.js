@@ -222,8 +222,26 @@ function ensureActiveMissionId(){
  const bytes=new Uint8Array(16);crypto.getRandomValues(bytes);
  activeMissionId=crypto.randomUUID?crypto.randomUUID():[...bytes].map(value=>value.toString(16).padStart(2,"0")).join("");
  try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.removeItem(missionConfirmationKey);}catch{}
+ announceMissionReplayContext();
  return activeMissionId;
 }
+function announceMissionReplayContext(){
+ window.dispatchEvent(new CustomEvent("nyaninja:mission-replay-context",{detail:{missionId:activeMissionId||null}}));
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",announceMissionReplayContext,{once:true});
+else announceMissionReplayContext();
+window.addEventListener("nyaninja:mission-replay-request",async event=>{
+ const missionId=event.detail?.missionId;
+ if(typeof missionId!=="string"||missionId!==activeMissionId||!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(missionId))return;
+ const path="/v1/projects/"+encodeURIComponent(projectId)+"/missions/"+encodeURIComponent(missionId)+"/replay?limit=600";
+ try{
+  const response=await fetch(path,{headers:{accept:"application/json","x-nyaninja-project-key":projectAccessKey},credentials:"same-origin",cache:"no-store"});
+  const payload=await response.json();
+  window.dispatchEvent(new CustomEvent("nyaninja:mission-replay-snapshot",{detail:{missionId,payload}}));
+ }catch{
+  window.dispatchEvent(new CustomEvent("nyaninja:mission-replay-snapshot",{detail:{missionId,payload:{ok:false,error:"MISSION_REPLAY_NETWORK_FAILED"}}}));
+ }
+});
 function toast(message){const el=$("#toast");el.textContent=message;el.classList.add("show");clearTimeout(timer);timer=setTimeout(()=>el.classList.remove("show"),2400)}
 const chatHistory=[];
 /** Web search is always offered to the model; it decides per turn whether to use it. */
@@ -2092,7 +2110,7 @@ async function openSavedMission(missionId){
  if(missionId===activeMissionId&&$("#chatLog").classList.contains("active")){afterMenuChoice();return;}
  if(typeof missionId!=="string"||!missionLibraryMissions.some(item=>item.missionId===missionId))return;
  const previousMissionId=activeMissionId;
- activeMissionId=missionId;try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
+ activeMissionId=missionId;announceMissionReplayContext();try{localStorage.setItem(missionStorageKey,activeMissionId);localStorage.setItem(missionConfirmationKey,activeMissionId);}catch{}
  chatHistory.length=0;$("#chatLog").replaceChildren();$("#chatLog").classList.remove("active");setGameLibraryOpen(false);resetProgress();buildBoard.clear();
  const restored=await restoreChatSession({showError:true});
  if(!studioHasContent())setStudioOpen(false,{auto:true});
