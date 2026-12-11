@@ -6384,6 +6384,39 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
       materialization: 'not_run',
       materializationPreflight: assessRepositoryWorkspaceManifest(snapshot.manifest) });
   }
+  if (parts.length === 8 && parts[5] === 'snapshots' && parts[7] === 'materialize' && request.method === 'POST') {
+    const origin = request.headers.get('origin');
+    if (origin && origin !== url.origin) return response(403, { ok: false, error: 'GITHUB_REPOSITORY_ORIGIN_REJECTED' });
+    const body = await readJson(request, 4 * 1024);
+    if (Object.keys(body ?? {}).some(key => key !== 'accountId') || typeof body?.accountId !== 'string') {
+      return response(400, { ok: false, error: 'GITHUB_REPOSITORY_MATERIALIZATION_INPUT_INVALID' });
+    }
+    const snapshotId = parts[6];
+    const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId });
+    if (!record) return response(404, { ok: false, error: 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' });
+    if (['materialized', 'materialized_with_protected_exclusions'].includes(record.materialization?.status)) {
+      return response(200, { ok: true, snapshotId, idempotent: true,
+        materialization: record.materialization,
+        materializationPreflight: assessRepositoryWorkspaceManifest(record.manifest) });
+    }
+    const loaded = await loadGitHubConnection(project, projectId, body.accountId, env);
+    const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
+    const materialization = await provider.materializeSnapshot({
+      manifest: record.manifest, manifestSha256: record.manifestSha256
+    });
+    let stored;
+    try {
+      stored = await project.materializeGitHubRepositorySnapshot({ projectId, snapshotId, materialization });
+    } catch (error) {
+      if (String(error?.message ?? '').startsWith('GITHUB_')) throw error;
+      throw new Error('GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE');
+    }
+    return response(stored.idempotent ? 200 : 201, {
+      ok: true, snapshotId, idempotent: stored.idempotent,
+      materialization: stored.materialization,
+      materializationPreflight: assessRepositoryWorkspaceManifest(record.manifest)
+    });
+  }
   if (parts.length === 6 && parts[5] === 'snapshots' && request.method === 'GET') {
     const rawLimit = url.searchParams.get('limit');
     const limit = rawLimit === null ? 20 : Number(rawLimit);
