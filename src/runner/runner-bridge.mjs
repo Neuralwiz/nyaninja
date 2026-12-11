@@ -18,6 +18,56 @@ const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const validTime = value => typeof value === 'string' && Number.isFinite(Date.parse(value));
 
+/**
+ * Project a terminal Runner record into a Mission task settlement.
+ * Only matching terminal state/verifier pairs are definitive; every mismatch
+ * remains unknown so a corrupt or partial record can never unlock dependents.
+ */
+export function projectRunnerJobToMissionTaskState(job) {
+  const verification = job?.verification;
+  const identity = {
+    runnerJobId: typeof job?.jobId === 'string' ? job.jobId : null,
+    resultDigest: typeof job?.resultDigest === 'string' ? job.resultDigest : null,
+    receiptDigest: typeof job?.receiptDigest === 'string' ? job.receiptDigest : null
+  };
+  if (job?.state === 'completed' && verification?.status === 'passed' &&
+      typeof verification.verifierId === 'string' &&
+      typeof verification.evaluatorSha256 === 'string' &&
+      typeof verification.evidenceDigest === 'string') {
+    return {
+      status: 'completed',
+      result: identity,
+      verification: {
+        status: 'passed', verifierId: verification.verifierId,
+        evaluatorSha256: verification.evaluatorSha256,
+        evidenceDigest: verification.evidenceDigest
+      },
+      completedAt: job.updatedAt
+    };
+  }
+  if (job?.state === 'failed' && verification?.status === 'failed' &&
+      typeof verification.verifierId === 'string' &&
+      typeof verification.evaluatorSha256 === 'string' &&
+      typeof verification.evidenceDigest === 'string') {
+    return {
+      status: 'completed',
+      result: identity,
+      verification: {
+        status: 'failed', verifierId: verification.verifierId,
+        evaluatorSha256: verification.evaluatorSha256,
+        evidenceDigest: verification.evidenceDigest
+      },
+      completedAt: job.updatedAt
+    };
+  }
+  const reason = verification?.status === 'needs_human'
+    ? 'RUNNER_VERIFICATION_NEEDS_HUMAN'
+    : job?.state === 'needs_reconciliation'
+      ? 'RUNNER_OUTCOME_REQUIRES_RECONCILIATION'
+      : 'RUNNER_TERMINAL_EVIDENCE_INCONSISTENT';
+  return { status: 'unknown', reason };
+}
+
 function assertDigest(value, code) {
   if (typeof value !== 'string' || !DIGEST.test(value)) fail(code);
 }
