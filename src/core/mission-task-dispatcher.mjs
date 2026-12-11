@@ -136,6 +136,11 @@ export function createMissionTaskDispatcher({
       fail('MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
     }
     const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
+    const writesWorkspace = tool.effects.includes('workspace.write') ||
+      tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
+    if (worker && task.risk === 'write' && !writesWorkspace) {
+      fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
+    }
     return { binding, tool, worker };
   };
 
