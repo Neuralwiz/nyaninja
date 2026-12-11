@@ -1,4 +1,5 @@
 import { BROWSER_KEYS, BROWSER_MODIFIERS } from './page-agent.mjs';
+import { normalizeBrowserNavigationUrl } from './browser-url-policy.mjs';
 
 /** Secret-handling contract for browser-agent missions. Values must stay outside model-visible channels. */
 export const WEB_AGENT_CREDENTIAL_GUIDANCE = [
@@ -76,12 +77,7 @@ export function validateBrowserAction(input = {}) {
     if (![1, 2].includes(input.clicks)) fail('BROWSER_ACTION_CLICKS_INVALID');
     if (input.clicks === 2) action.clicks = 2;
   }
-  if (type === 'navigate') {
-    let url;
-    try { url = new URL(String(input.url)); } catch { fail('BROWSER_ACTION_URL_INVALID'); }
-    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) fail('BROWSER_ACTION_URL_INVALID');
-    action.url = url.toString();
-  }
+  if (type === 'navigate') action.url = normalizeBrowserNavigationUrl(input.url);
   if (type === 'type') {
     if (typeof input.text !== 'string') fail('BROWSER_ACTION_TEXT_REQUIRED');
     action.text = input.text;
