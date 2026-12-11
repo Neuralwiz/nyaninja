@@ -481,3 +481,46 @@ test('memory task store mirrors project-wide bot concurrency across Missions', a
   });
   assert.deepEqual(await store.claimTask({ ...second, now: 2001 }), { claimed: true });
 });
+
+
+test('durable bot concurrency is project-wide across Missions and releases on settlement', async () => {
+  const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const first = {
+    projectId: 'p-global', missionId: 'mission-one', planDigest: 'a'.repeat(64), taskId: 'task-one',
+    claimId: 'claim-one', ownerId: 'operator', maxParallelism: 2,
+    workerId: 'builder', workerVersion: '1.0.0', maxWorkerParallelism: 1,
+    leaseExpiresAt: new Date(5000).toISOString(), now: 1000
+  };
+  const second = {
+    ...first, missionId: 'mission-two', planDigest: 'b'.repeat(64), taskId: 'task-two',
+    claimId: 'claim-two'
+  };
+  assert.deepEqual(await store.claimTask(first), { claimed: true });
+  assert.deepEqual(await store.claimTask(second), { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' });
+  await store.settleTask({
+    ...first, now: 2000,
+    state: { status: 'completed', result: { ok: true }, resultDigest: 'c'.repeat(64), verification: { status: 'passed' } }
+  });
+  assert.deepEqual(await store.claimTask({ ...second, now: 2001, leaseExpiresAt: new Date(6000).toISOString() }), { claimed: true });
+});
+
+test('memory task store mirrors project-wide bot concurrency across Missions', async () => {
+  const store = createMemoryMissionTaskStore();
+  const first = {
+    projectId: 'p-global', missionId: 'mission-one', planDigest: 'a'.repeat(64), taskId: 'task-one',
+    claimId: 'claim-one', ownerId: 'operator', maxParallelism: 2,
+    workerId: 'builder', workerVersion: '1.0.0', maxWorkerParallelism: 1,
+    leaseExpiresAt: new Date(5000).toISOString(), now: 1000
+  };
+  const second = {
+    ...first, missionId: 'mission-two', planDigest: 'b'.repeat(64), taskId: 'task-two',
+    claimId: 'claim-two'
+  };
+  assert.deepEqual(await store.claimTask(first), { claimed: true });
+  assert.deepEqual(await store.claimTask(second), { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' });
+  await store.settleTask({
+    ...first, now: 2000,
+    state: { status: 'completed', result: { ok: true }, resultDigest: 'c'.repeat(64), verification: { status: 'passed' } }
+  });
+  assert.deepEqual(await store.claimTask({ ...second, now: 2001 }), { claimed: true });
+});
