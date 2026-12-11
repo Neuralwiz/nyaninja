@@ -531,9 +531,10 @@ test('handoff verifier recomputes both the source result and evidence digest', (
 
 
 function attachReconciler(verify, reconcile) {
-  verify.bindingFor = () => ({ id: 'read_verifier', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) });
-  verify.reconcile = reconcile;
-  return verify;
+  const wrapped = async input => verify(input);
+  wrapped.bindingFor = () => ({ id: 'read_verifier', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) });
+  wrapped.reconcile = reconcile;
+  return wrapped;
 }
 
 test('dispatcher reconciles a committed side effect and independently verifies its result without re-executing', async () => {
