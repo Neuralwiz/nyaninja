@@ -280,6 +280,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         if (!/^[a-f0-9]{64}$/.test(mission.capabilityProfileDigest ?? '')) {
           return { status: 'blocked', reason: 'COMMANDER_CAPABILITY_PROFILE_DIGEST_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
+        if (!/^[a-f0-9]{64}$/.test(mission.missionExecutionBindingDigest ?? '')) {
+          return { status: 'blocked', reason: 'COMMANDER_EXECUTION_BINDING_DIGEST_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
         let currentProfileDigests = null;
         try {
           currentProfileDigests = await coordinator.getMissionExecutionProfileDigests?.({
@@ -287,7 +290,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
           }) ?? null;
         } catch {}
         if (!/^[a-f0-9]{64}$/.test(currentProfileDigests?.botProfileDigest ?? '') ||
-            !/^[a-f0-9]{64}$/.test(currentProfileDigests?.capabilityProfileDigest ?? '')) {
+            !/^[a-f0-9]{64}$/.test(currentProfileDigests?.capabilityProfileDigest ?? '') ||
+            !/^[a-f0-9]{64}$/.test(currentProfileDigests?.missionExecutionBindingDigest ?? '')) {
           return { status: 'blocked', reason: 'COMMANDER_PROFILE_DIGEST_CHECK_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
         if (currentProfileDigests.capabilityProfileDigest !== mission.capabilityProfileDigest) {
@@ -295,6 +299,9 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         }
         if (currentProfileDigests.botProfileDigest !== mission.botProfileDigest) {
           return { status: 'blocked', reason: 'COMMANDER_BOT_PROFILE_CONFIG_CHANGED', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        if (currentProfileDigests.missionExecutionBindingDigest !== mission.missionExecutionBindingDigest) {
+          return { status: 'blocked', reason: 'COMMANDER_EXECUTION_BINDINGS_CHANGED', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
       }
 
