@@ -358,7 +358,7 @@ export function createMissionTaskDispatcher({
           !/^[a-f0-9]{64}$/.test(inspection.verifier.evaluatorDigest ?? '')) continue;
       let result, resultDigest, verification;
       if (outcome === 'completed') {
-        if (evidence.observedStatus !== 'committed' || !isRecord(inspection.result)) outcome = 'unknown';
+        if (evidence.observedStatus !== 'committed' || evidence.authoritative !== true || !isRecord(inspection.result)) outcome = 'unknown';
         else {
           result = structuredClone(inspection.result);
           if (new TextEncoder().encode(canonicalJson(result)).byteLength > 48 * 1024) {
@@ -378,7 +378,7 @@ export function createMissionTaskDispatcher({
             outcome = 'unknown'; result = undefined; resultDigest = undefined; verification = undefined;
           }
         }
-      } else if (outcome === 'not_executed' && evidence.observedStatus !== 'absent') {
+      } else if (outcome === 'not_executed' && (evidence.observedStatus !== 'absent' || evidence.authoritative !== true)) {
         outcome = 'unknown';
       }
       const observedAt = new Date(now ? now() : Date.now()).toISOString();
