@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 const REPOSITORY = "Neuralwiz/nyaninja";
 const CHECK_NAME = "verify";
 const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
-const DEFAULT_POLL_MS = 45 * 1000;
+const DEFAULT_POLL_MS = 60 * 1000;
 const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 /**
