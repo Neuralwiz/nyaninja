@@ -888,7 +888,7 @@ function renderWorkspaceReviewCapsule(assistant, payload) {
   "Digest: "+capsule.digest,
   ...capsule.files.map(file=>"\n"+file.path+"\nFöre: "+(file.old_sha256||"—")+"\nEfter: "+(file.new_sha256||"—")+"\n--- FÖRE ---\n"+(file.preview?.before||"")+"\n--- EFTER ---\n"+(file.preview?.after||""))
  ].join("\n")));
- const apply=document.createElement("button");apply.type="button";apply.className="workspace-review-apply";apply.textContent="Godkänn & applicera markerade";
+ const apply=document.createElement("button");apply.type="button";apply.className="workspace-review-apply";apply.textContent="Godkänn & applicera markerade";apply.disabled=true;apply.title="Väntar tills NyaNinja har avslutat den här körningen";
  apply.addEventListener("click",()=>{
   const selected=selectedPaths();
   if(!selected.length){toast("Markera minst en fil först.");return;}
@@ -1117,7 +1117,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
   onAssetPack:payload=>{renderAssetPack(assistant,payload);followChat();},
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-  onDone:(...args)=>{buildBoard.finish(assistant);return onDone?.(...args);}
+  onDone:(...args)=>{buildBoard.finish(assistant);const result=onDone?.(...args);assistant.querySelectorAll(".workspace-review-apply").forEach(button=>{button.disabled=false;button.title="Skicka godkännande för markerade filer";});return result;}
  };
 }
 function addChatMessage(role,content,{image=null,streaming=false}={}){
