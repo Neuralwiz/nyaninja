@@ -40,6 +40,7 @@ test('self-model reports actual tool availability separately from authorization'
   const registry = registryFixture();
   const model = buildSystemSelfModel({
     runId: 'run-self-model',
+    model: { provider: 'xai-responses', name: 'grok-4.7' },
     registry,
     toolCapabilities: ['project.read'],
     missionMemory: true,
@@ -62,6 +63,7 @@ test('self-model reports actual tool availability separately from authorization'
     }]
   });
   assert.equal(model.identity.name, 'NyaNinja');
+  assert.deepEqual(model.identity.activeModel, { provider: 'xai-responses', name: 'grok-4.7' });
   assert.equal(model.run.workspaceRevision, null, 'an unobserved workspace revision stays explicitly unknown');
   assert.equal(model.tools.available.length, 1);
   assert.equal(model.tools.available[0].name, 'read_project');
@@ -122,7 +124,7 @@ test('agent receives a refreshed self-model in its actual first model context', 
   const result = await runAgent({
     runId: 'self-model-agent-run',
     goal: 'Explain what tools are available.',
-    model: { complete: async input => {
+    model: { provider: 'xai-responses', model: 'grok-4.7', complete: async input => {
       received = input.messages;
       return { kind: 'final', text: 'I can read project files when the trusted policy authorizes it.' };
     } },
@@ -146,6 +148,7 @@ test('agent receives a refreshed self-model in its actual first model context', 
     item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
   assert.ok(message);
   assert.match(message.content, /read_project/);
+  assert.match(message.content, /\"activeModel\":\{\"provider\":\"xai-responses\",\"name\":\"grok-4.7\"\}/);
   assert.match(message.content, /researcher/);
   assert.match(message.content, /mission_worker/);
   assert.match(message.content, /trusted authorizer/);
