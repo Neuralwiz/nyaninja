@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, referencedProjectAssetPaths } from '../src/core/project-asset-audit.mjs';
+import { auditProjectAssetUsage, collectRenderedAnimationAssetEvidence, collectRenderedSpriteAssetEvidence, referencedProjectAssetPaths } from '../src/core/project-asset-audit.mjs';
 
 const assets = [
   { assetId: 'hero-main', path: 'public/assets/hero-main.png', kind: 'character', sha256: 'a'.repeat(64), binding: { gameObjectId: 'hero' } }
@@ -84,6 +84,7 @@ test('asset audit verifies source reference, packaged artifact and successful Br
     sequenceId: null,
     frameIndex: null,
     animationUse: 'not_required',
+    spriteUse: 'not_run',
     sourceReference: 'referenced',
     sourceFiles: ['src/game.js'],
     buildArtifact: 'present',
@@ -91,6 +92,72 @@ test('asset audit verifies source reference, packaged artifact and successful Br
     browserLoad: 'loaded',
     status: 'verified'
   });
+});
+
+test('sprite QA is collected from rendered NyaKit snapshots and bound to exact asset hashes', () => {
+  const spriteRow = {
+    id: 'hero', kind: 'sprite',
+    assetEvidence: { assetId: 'hero-main', sha256: 'a'.repeat(64) },
+    keyed: true, hadAlpha: false, edgeOpaqueCoverage: 0, canvasCoverage: 0.42, issues: []
+  };
+  const run = { scenarios: { boot: { snaps: [
+    { state: { render: { assets: [spriteRow, spriteRow] } } },
+    { state: { render: { assets: [{ ...spriteRow, assetEvidence: { assetId: 'hero-main', sha256: 'invalid' } }] } } }
+  ] } } };
+  const evidence = collectRenderedSpriteAssetEvidence(run);
+  assert.equal(evidence.length, 1);
+  assert.equal(evidence[0].assetId, 'hero-main');
+  assert.equal(evidence[0].sha256, 'a'.repeat(64));
+
+  const result = auditProjectAssetUsage({
+    assets, workspaceFiles, artifactFiles,
+    browserEvidence: {
+      status: 'inspected', spriteEvidenceStatus: 'inspected', spriteAssets: evidence,
+      assetResources: ['https://preview.example/assets/hero-main.png'], failedImages: [], resourceErrors: []
+    }
+  });
+  assert.equal(result.status, 'verified');
+  assert.equal(result.items[0].spriteUse, 'verified');
+  assert.equal(result.spriteEvidenceCount, 1);
+});
+
+test('sprite audit stays inconclusive when the browser loaded an image but NyaKit did not prove its alpha handling', () => {
+  const result = auditProjectAssetUsage({
+    assets, workspaceFiles, artifactFiles,
+    browserEvidence: {
+      status: 'inspected', spriteEvidenceStatus: 'inspected', spriteAssets: [],
+      assetResources: ['https://preview.example/assets/hero-main.png'], failedImages: [], resourceErrors: []
+    }
+  });
+  assert.equal(result.status, 'inconclusive');
+  assert.equal(result.items[0].status, 'sprite_not_observed');
+  assert.equal(result.items[0].spriteUse, 'not_observed');
+});
+
+test('sprite audit fails on retained backgrounds and hash-mismatched sprite provenance', () => {
+  const base = {
+    status: 'inspected', spriteEvidenceStatus: 'inspected',
+    assetResources: ['https://preview.example/assets/hero-main.png'], failedImages: [], resourceErrors: []
+  };
+  const badBackground = auditProjectAssetUsage({
+    assets, workspaceFiles, artifactFiles,
+    browserEvidence: { ...base, spriteAssets: [{
+      assetId: 'hero-main', sha256: 'a'.repeat(64), keyed: false, hadAlpha: false,
+      edgeOpaqueCoverage: 1, issues: ['BACKGROUND_NOT_REMOVED']
+    }] }
+  });
+  assert.equal(badBackground.status, 'failed');
+  assert.equal(badBackground.items[0].status, 'sprite_quality_failed');
+
+  const wrongHash = auditProjectAssetUsage({
+    assets, workspaceFiles, artifactFiles,
+    browserEvidence: { ...base, spriteAssets: [{
+      assetId: 'hero-main', sha256: 'b'.repeat(64), keyed: true, hadAlpha: false,
+      edgeOpaqueCoverage: 0, issues: []
+    }] }
+  });
+  assert.equal(wrongHash.status, 'failed');
+  assert.equal(wrongHash.items[0].status, 'sprite_provenance_mismatch');
 });
 
 test('asset audit requires exact rendered hash provenance for bound animation frames', () => {
