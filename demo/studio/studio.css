@@ -1760,7 +1760,7 @@ a.rail-action { text-decoration: none; }
   .recent-games-list .game-card:nth-child(n+3) { display: none; }
   .game-card-play { opacity: 1; transform: none; }
 
-  .chat-message.user { max-width: 90%; }
+  .studio .chat-message.user { max-width: 90%; }
   .turn-panel { max-height: 30dvh; }
   .build-board { gap: 16px; padding: 56px 16px 20px; }
   .bb-assets { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); }
