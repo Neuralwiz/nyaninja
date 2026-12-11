@@ -44,6 +44,38 @@ function validateSource({ missionId = null, runId = null } = {}) {
   if (runId !== null && !RUN_ID.test(runId)) fail('PROJECT_MEMORY_SOURCE_INVALID');
   return { missionId, runId };
 }
+
+// Machine-readable causal evidence is written only by the trusted runtime, never by the agent tool.
+function validateMetadata({ projectId, kind, by, metadata }) {
+  if (metadata == null) return null;
+  const lesson = metadata?.lesson;
+  const scope = lesson?.scope;
+  const provenance = lesson?.provenance;
+  const receipt = metadata?.sourceReceipt;
+  const digest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (kind !== 'lesson' || by !== 'agent' ||
+      metadata?.schema !== 'nyaninja/causal-lesson-memory/v1' ||
+      lesson?.schema !== 'nyaninja/causal-lesson/v1' ||
+      lesson?.claim !== 'causal_under_declared_conditions' ||
+      !/^cl_[a-f0-9]{40}$/.test(lesson?.lessonId ?? '') ||
+      scope?.projectId !== projectId ||
+      !validMemoryText(scope?.taskType, 80) ||
+      !validMemoryText(scope?.failureSignature, 160) ||
+      !digest(scope?.environmentDigest) || !digest(scope?.evaluatorDigest) || !digest(scope?.toolchainDigest) ||
+      !digest(provenance?.experimentDigest) || !digest(provenance?.verifierEvidenceDigest) ||
+      !validMemoryText(provenance?.verifierId, 120) ||
+      !Number.isFinite(Date.parse(provenance?.verifiedAt ?? '')) ||
+      receipt?.runId == null || !RUN_ID.test(receipt.runId) ||
+      !/^r[1-9][0-9]*$/.test(receipt?.receiptId ?? '') || !digest(receipt?.receiptHash)) {
+    fail('PROJECT_MEMORY_CAUSAL_METADATA_INVALID');
+  }
+  const serialized = JSON.stringify(metadata);
+  if (serialized.length > 24_000 || SECRET.test(serialized)) fail('PROJECT_MEMORY_CAUSAL_METADATA_INVALID');
+  return clone(metadata);
+}
+function validMemoryText(value, max) {
+  return typeof value === 'string' && value.trim().length > 0 && value.length <= max;
+}
 function sortRecords(records) {
   return records.sort((a, b) => (b.pinned === true) - (a.pinned === true) ||
     (KIND_ORDER[a.kind] ?? 99) - (KIND_ORDER[b.kind] ?? 99) ||
@@ -78,12 +110,13 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
     },
 
     /** Remember something new. An identical active record is refreshed instead of duplicated. */
-    async remember({ projectId, kind, text, by, source = {}, pinned = false, supersedes = null, now = Date.now() } = {}) {
+    async remember({ projectId, kind, text, by, source = {}, pinned = false, supersedes = null, metadata = null, now = Date.now() } = {}) {
       if (!PROJECT_ID.test(projectId || '')) fail('PROJECT_MEMORY_ID_INVALID');
       if (!PROJECT_MEMORY_KINDS.includes(kind)) fail('PROJECT_MEMORY_KIND_INVALID');
       const clean = cleanText(text);
       validateActor(by);
       const origin = validateSource(source);
+      const machineMetadata = validateMetadata({ projectId, kind, by, metadata });
       if (pinned && by !== 'owner') fail('PROJECT_MEMORY_PIN_OWNER_ONLY');
       let result;
       storage.transactionSync(() => {
@@ -91,7 +124,7 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
         const records = all(projectId);
         const duplicate = records.find(record => record.status === 'active' && record.kind === kind && sameText(record.text, clean));
         if (duplicate) {
-          const refreshed = { ...duplicate, updatedAt: at, ...(by === 'owner' ? { by: 'owner' } : {}), ...(pinned ? { pinned: true } : {}) };
+          const refreshed = { ...duplicate, updatedAt: at, ...(by === 'owner' ? { by: 'owner' } : {}), ...(pinned ? { pinned: true } : {}), ...(machineMetadata ? { metadata: machineMetadata } : {}) };
           storage.kv.put(recordKey(duplicate.id), refreshed);
           result = { created: false, record: refreshed };
           return;
@@ -109,6 +142,7 @@ export function createDurableObjectProjectMemoryStore({ storage, prefix = 'nyani
         const record = {
           schema: 'nyaninja/project-memory/v1', id, projectId, kind, text: clean, by, status: 'active',
           pinned: Boolean(pinned), source: origin, createdAt: at, updatedAt: at,
+          ...(machineMetadata ? { metadata: machineMetadata } : {}),
           ...(replaced ? { supersedes: replaced.id } : {})
         };
         if (replaced) storage.kv.put(recordKey(replaced.id), { ...replaced, status: 'superseded', supersededBy: id, updatedAt: at });

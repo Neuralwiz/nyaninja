@@ -19,7 +19,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
@@ -148,11 +148,61 @@ export function createNyaNinjaRuntime({
     return result;
   };
 
+  const recordCausalExperiment = async experiment => {
+    const result = await recordCausalExperimentInJournal({ journal: sharedJournal, experiment });
+    if (result.status !== 'admitted' || typeof projectMemoryStore?.remember !== 'function') {
+      return Object.freeze({ ...result, projectMemoryPersistence: { status: 'not_connected' } });
+    }
+    try {
+      const stored = await projectMemoryStore.remember({
+        projectId: result.lesson.scope.projectId,
+        kind: 'lesson',
+        text: 'Verifierad kausal lärdom: ' + result.lesson.hypothesis.statement,
+        by: 'agent',
+        source: { missionId, runId },
+        metadata: {
+          schema: 'nyaninja/causal-lesson-memory/v1',
+          lesson: result.lesson,
+          sourceReceipt: { runId, receiptId: result.receipt.id, receiptHash: result.receipt.hash }
+        }
+      });
+      return Object.freeze({
+        ...result,
+        projectMemoryPersistence: {
+          status: 'persisted',
+          recordId: stored?.record?.id ?? null
+        }
+      });
+    } catch {
+      return Object.freeze({
+        ...result,
+        projectMemoryPersistence: { status: 'not_run', reason: 'CAUSAL_LESSON_PROJECT_MEMORY_WRITE_FAILED' }
+      });
+    }
+  };
+  const findCausalLessons = async query => {
+    const local = await findCausalLessonsInJournal({ journal: sharedJournal, ...query });
+    if (typeof projectMemoryStore?.list !== 'function') return local;
+    const records = await projectMemoryStore.list({ projectId: query.projectId });
+    const exact = records
+      .filter(record => record?.kind === 'lesson' && record.status === 'active' &&
+        record.metadata?.schema === 'nyaninja/causal-lesson-memory/v1')
+      .map(record => record.metadata.lesson)
+      .filter(lesson => lesson?.scope?.projectId === query.projectId &&
+        lesson.scope.taskType === query.taskType &&
+        lesson.scope.failureSignature === query.failureSignature &&
+        lesson.scope.environmentDigest === query.environmentDigest &&
+        lesson.scope.evaluatorDigest === query.evaluatorDigest &&
+        lesson.scope.toolchainDigest === query.toolchainDigest);
+    const byId = new Map([...exact, ...local].map(lesson => [lesson.lessonId, lesson]));
+    return [...byId.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  };
+
   return Object.freeze({
     runId,
     journal: sharedJournal,
-    recordCausalExperiment: experiment => recordCausalExperimentInJournal({ journal: sharedJournal, experiment }),
-    findCausalLessons: query => findCausalLessonsInJournal({ journal: sharedJournal, ...query }),
+    recordCausalExperiment,
+    findCausalLessons,
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,

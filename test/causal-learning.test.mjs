@@ -137,3 +137,31 @@ test('rejects arms that do not preserve randomization and control-set conditions
   controlMismatch.holdout[0].baseline.controlSetDigest = d('different-controls');
   assert.throws(() => evaluateCausalExperiment(controlMismatch), /CAUSAL_EXPERIMENT_CONDITIONS_MISMATCH/);
 });
+
+test('persists admitted lessons in project memory and makes them available to a later run', async () => {
+  const records = [];
+  const projectMemoryStore = {
+    async remember(input) {
+      const record = { id: 'mem_causal00001', kind: input.kind, text: input.text, status: 'active', metadata: input.metadata };
+      records.push(record);
+      return { created: true, record };
+    },
+    async list() { return structuredClone(records); }
+  };
+  const first = createNyaNinjaRuntime({
+    runId: 'causal-run-one', projectId: 'project-a', missionId: 'mission-one', projectMemoryStore
+  });
+  const recorded = await first.recordCausalExperiment(experiment());
+  assert.equal(recorded.status, 'admitted');
+  assert.equal(recorded.projectMemoryPersistence.status, 'persisted');
+  const second = createNyaNinjaRuntime({
+    runId: 'causal-run-two', projectId: 'project-a', missionId: 'mission-two', projectMemoryStore
+  });
+  const lessons = await second.findCausalLessons({
+    projectId: 'project-a', taskType: 'performance-repair',
+    failureSignature: 'repeated-parse', ...conditions
+  });
+  assert.equal(lessons.length, 1);
+  assert.equal(lessons[0].lessonId, recorded.lesson.lessonId);
+  assert.equal(await second.journal.verify(), true);
+});

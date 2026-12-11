@@ -158,3 +158,38 @@ test('the chat loads curated memory on its own, gives the agent the tool and sho
   assert.match(source, /projectCoordinator && projectOwned && missionId \? MEMORY_TOOL_CAPABILITIES : \[\]/);
   assert.match(source, /event\.type === 'project\.memory_updated'\) send\('status'/);
 });
+
+test('causal lesson metadata is accepted only as trusted, scoped lesson evidence', async () => {
+  const memory = store();
+  const digest = value => 'a'.repeat(64);
+  const metadata = {
+    schema: 'nyaninja/causal-lesson-memory/v1',
+    lesson: {
+      schema: 'nyaninja/causal-lesson/v1',
+      lessonId: 'cl_' + 'b'.repeat(40),
+      claim: 'causal_under_declared_conditions',
+      scope: {
+        projectId, taskType: 'repair', failureSignature: 'missing-route',
+        environmentDigest: digest(), evaluatorDigest: digest(), toolchainDigest: digest()
+      },
+      provenance: {
+        experimentDigest: digest(), verifierId: 'independent-verifier',
+        verifierEvidenceDigest: digest(), verifiedAt: '2026-12-11T00:00:00.000Z'
+      }
+    },
+    sourceReceipt: { runId: 'causal-run-1', receiptId: 'r1', receiptHash: digest() }
+  };
+  const stored = await memory.remember({
+    projectId, kind: 'lesson', text: 'Verifierad kausal lärdom', by: 'agent',
+    source: { missionId: 'mission-1', runId: 'causal-run-1' }, metadata
+  });
+  assert.equal(stored.record.metadata.lesson.lessonId, metadata.lesson.lessonId);
+  await assert.rejects(() => memory.remember({
+    projectId, kind: 'fact', text: 'Inte en lärdom', by: 'agent', source, metadata
+  }), /PROJECT_MEMORY_CAUSAL_METADATA_INVALID/);
+  const corrupted = structuredClone(metadata);
+  corrupted.lesson.scope.projectId = 'another-project';
+  await assert.rejects(() => memory.remember({
+    projectId, kind: 'lesson', text: 'Fel projekt', by: 'agent', source, metadata: corrupted
+  }), /PROJECT_MEMORY_CAUSAL_METADATA_INVALID/);
+});

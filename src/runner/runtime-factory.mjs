@@ -40,6 +40,13 @@ export async function createProjectNyaNinjaRuntime({
     applyEdits: input => coordinator.applyWorkspaceEdits(input),
     getSnapshot: () => coordinator.getWorkspaceSnapshot()
   }) : null;
+  const projectMemoryCoordinatorReady = [
+    'listProjectMemory', 'rememberProjectMemory'
+  ].every(method => typeof coordinator?.[method] === 'function');
+  const projectMemoryStore = projectMemoryCoordinatorReady ? Object.freeze({
+    list: input => coordinator.listProjectMemory(input),
+    remember: input => coordinator.rememberProjectMemory(input)
+  }) : null;
   const journal = new RunJournal({
     runId,
     store,
@@ -56,6 +63,7 @@ export async function createProjectNyaNinjaRuntime({
     idempotency,
     agentCheckpointStore,
     missionTaskStore,
-    projectWorkspaceStore
+    projectWorkspaceStore,
+    projectMemoryStore
   });
 }
