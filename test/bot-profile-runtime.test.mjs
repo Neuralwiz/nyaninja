@@ -6,7 +6,7 @@ import {
 } from '../src/core/bot-profile-runtime.mjs';
 
 function fixture() {
-  const registry = new ToolRegistry();
+  let registry = new ToolRegistry();
   registry.register({
     name: 'research_pages', version: '2.1.0', description: 'Read public research pages',
     risk: 'read', capabilities: ['web.read'], effects: [], approvalPolicy: 'never',
