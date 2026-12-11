@@ -59,3 +59,8 @@ A correct answer and a well-calibrated confidence estimate are different things.
 The confidence profile uses ten fixed probability bins. It is exposed only as a diagnostic when there are at least 20 resolved forecasts and every populated bin contains at least five examples; otherwise the expected calibration error remains unavailable. This prevents a handful of lucky or unlucky predictions from becoming a self-belief.
 
 This is a functional analogue of metacognitive monitoring, not a model of subjective awareness. It does not change policy, memory, strategy, permissions or execution authority. Any future adaptation must be evaluated separately on independent holdout evidence.
+
+ 
+## Calibration integrity and fail-closed summaries
+
+Calibration summaries verify the journal chain, reject duplicate forecast identities, recompute each forecast digest from its immutable recorded payload, reject duplicate resolutions, and require each resolution to reference the exact forecast receipt hash. Observed evidence references and timestamps must remain inside the original forecast horizon. Scores are recomputed from the forecast distribution and resolved outcome rather than trusted from stored summary fields. Ambiguous or detached records invalidate the diagnostic instead of silently improving or degrading the reported metrics.

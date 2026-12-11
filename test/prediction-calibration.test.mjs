@@ -110,3 +110,38 @@ test('runtime exposes prediction lifecycle through the same authoritative journa
   assert.equal((await runtime.summarizePredictionCalibration()).resolved, 1);
   assert.equal(await runtime.journal.verify(), true);
 });
+
+test('calibration summary fails closed on duplicate forecasts and detached resolutions', async () => {
+  const duplicate = new RunJournal({ runId: 'prediction-duplicate-summary', projectId: 'project-a' });
+  await recordPrediction({ journal: duplicate, prediction: forecast() });
+  await duplicate.append({
+    kind: 'prediction', name: 'reality.prediction_recorded', status: 'running',
+    input: { projectId: 'project-a', predictionId: 'forecast-1', predictionDigest: 'c'.repeat(64) },
+    output: { proposition: 'duplicate', outcomes: [{ id: 'a', probability: 0.5 }, { id: 'b', probability: 0.5 }],
+      contextDigest: 'd'.repeat(64), expiresAt: '2026-12-12T00:00:00.000Z' },
+    startedAt: '2026-12-11T00:00:00.000Z', finishedAt: '2026-12-11T00:00:00.000Z'
+  });
+  await assert.rejects(summarizePredictionCalibration({ journal: duplicate }), /PREDICTION_RECORD_AMBIGUOUS/);
+
+  const detached = new RunJournal({ runId: 'prediction-detached-summary', projectId: 'project-a' });
+  await recordPrediction({ journal: detached, prediction: forecast() });
+  await detached.append({
+    kind: 'prediction', name: 'reality.prediction_resolved', status: 'completed',
+    input: { predictionId: 'forecast-1', predictionReceiptHash: 'e'.repeat(64) },
+    output: { outcomeId: 'pass', evidence },
+    startedAt: evidence.observedAt, finishedAt: evidence.observedAt
+  });
+  await assert.rejects(summarizePredictionCalibration({ journal: detached }),
+    /PREDICTION_RESOLUTION_RECEIPT_MISMATCH/);
+});
+
+test('calibration summary recomputes scores from the immutable forecast rather than trusting stored metrics', async () => {
+  const journal = new RunJournal({ runId: 'prediction-score-integrity', projectId: 'project-a' });
+  await recordPrediction({ journal, prediction: forecast() });
+  const result = await resolvePrediction({ journal, predictionId: 'forecast-1', outcomeId: 'pass', evidence });
+  const stored = journal.entries.at(-1);
+  // A journal receipt is immutable; the summary derives its score from the forecast and outcome.
+  assert.equal(stored.output.brierScore, result.brierScore);
+  const summary = await summarizePredictionCalibration({ journal });
+  assert.equal(summary.meanBrierScore, result.brierScore);
+});

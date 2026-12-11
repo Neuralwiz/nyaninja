@@ -146,23 +146,51 @@ function buildConfidenceProfile(rows) {
 export async function summarizePredictionCalibration({ journal, projectId = null } = {}) {
   if (!journal || typeof journal.verify !== 'function' || !Array.isArray(journal.entries)) fail('PREDICTION_JOURNAL_REQUIRED');
   if (!await journal.verify()) fail('PREDICTION_JOURNAL_INTEGRITY_INVALID');
-  const forecasts = new Map(journal.entries
-    .filter(entry => entry.name === 'reality.prediction_recorded' &&
-      (!projectId || entry.input?.projectId === projectId))
-    .map(entry => [entry.input.predictionId, entry]));
-  const resolved = journal.entries.filter(entry => entry.name === 'reality.prediction_resolved' &&
-    forecasts.has(entry.input?.predictionId));
-  const rows = resolved.flatMap(entry => {
-    const forecast = forecasts.get(entry.input.predictionId);
-    const outcomes = forecast?.output?.outcomes;
+  const forecastEntries = journal.entries.filter(entry =>
+    entry.name === 'reality.prediction_recorded' &&
+    (!projectId || entry.input?.projectId === projectId));
+  const forecasts = new Map();
+  for (const entry of forecastEntries) {
+    const id = entry.input?.predictionId;
+    if (!validText(id, 120) || forecasts.has(id)) fail('PREDICTION_RECORD_AMBIGUOUS');
+    if (!Array.isArray(entry.output?.outcomes) ||
+        !isDigest(entry.input?.predictionDigest) ||
+        predictionDigest({
+          schema: PREDICTION_SCHEMA, id, projectId: entry.input.projectId,
+          proposition: entry.output.proposition, outcomes: entry.output.outcomes,
+          contextDigest: entry.output.contextDigest, createdAt: entry.startedAt,
+          expiresAt: entry.output.expiresAt
+        }) !== entry.input.predictionDigest) fail('PREDICTION_RECORD_DIGEST_MISMATCH');
+    forecasts.set(id, entry);
+  }
+  const resolutions = new Map();
+  for (const entry of journal.entries.filter(item => item.name === 'reality.prediction_resolved' &&
+      forecasts.has(item.input?.predictionId))) {
+    const id = entry.input.predictionId;
+    if (resolutions.has(id)) fail('PREDICTION_RESOLUTION_AMBIGUOUS');
+    resolutions.set(id, entry);
+  }
+  const rows = [...resolutions.entries()].flatMap(([id, entry]) => {
+    const forecast = forecasts.get(id);
+    const outcomes = forecast.output.outcomes;
     const outcomeId = entry.output?.outcomeId;
-    if (!Array.isArray(outcomes) || !outcomes.some(item => item.id === outcomeId)) return [];
+    const observed = entry.output?.evidence;
+    if (entry.input?.predictionReceiptHash !== forecast.hash) fail('PREDICTION_RESOLUTION_RECEIPT_MISMATCH');
+    if (!Array.isArray(outcomes) || !outcomes.some(item => item.id === outcomeId) ||
+        observed?.kind !== 'observed' || !validText(observed.ref, 240) ||
+        !isDigest(observed.digest) || !Number.isFinite(Date.parse(observed.observedAt)) ||
+        Date.parse(observed.observedAt) < Date.parse(forecast.startedAt) ||
+        Date.parse(observed.observedAt) > Date.parse(forecast.output.expiresAt)) {
+      fail('PREDICTION_RESOLUTION_EVIDENCE_INVALID');
+    }
     const top = [...outcomes].sort((a, b) => b.probability - a.probability || a.id.localeCompare(b.id))[0];
     const assigned = outcomes.find(item => item.id === outcomeId).probability;
+    const brierScore = outcomes.reduce((sum, item) =>
+      sum + (item.probability - (item.id === outcomeId ? 1 : 0)) ** 2, 0);
     return [{
       confidence: top.probability,
       correct: top.id === outcomeId,
-      brierScore: Number.isFinite(entry.output?.brierScore) ? entry.output.brierScore : null,
+      brierScore,
       logLoss: -Math.log(Math.max(assigned, Number.EPSILON))
     }];
   });
