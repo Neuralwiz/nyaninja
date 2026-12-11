@@ -112,3 +112,6 @@ This creates a first cross-run “echo” lens without prematurely introducing p
 
 
 Tomography integrity refinement: each cohort member must be a distinct, single-run Mission DNA snapshot. Duplicate DNA digests and duplicate run IDs are rejected to prevent accidental pseudo-replication from inflating support rates. The output preserves each cohort member's mission/run IDs, DNA digest and anchor receipt hash so every aggregate can be traced back to its exact source evidence.
+
+
+Statistical guardrail: the tomography engine now applies Benjamini–Hochberg false-discovery-rate adjustment across all observed motifs it tests. The report exposes adjusted q-values, while the returned shortlist is filtered only after correction by the minimum failure-cohort support threshold. This does not cure caller-mislabeled cohorts, confounding, small-sample instability, or context mismatch; no q-value is treated as causal proof or automatic Resonance Memory admission.
