@@ -103,3 +103,8 @@ This makes the core comparison inspectable: unchanged baseline and candidate are
 ### Exact artifact browser proof gate
 
 The repair-verification orchestrator only records the build check as passed when the captured artifact manifest contains a well-formed SHA-256 digest bound to the repair workspace revision. The compiled-artifact Browser Run must then identify that exact digest, report an inspected page in the completed ready state, capture a screenshot, and report zero browser/resource/image errors. A missing screenshot, malformed artifact digest, or incomplete inspection keeps the relevant check `unknown`; the independent verifier is not called until both upstream checks pass. This is intentionally stricter than accepting a generic successful build or a browser status label.
+
+
+### Verifier input and implementation binding
+
+The independent-verifier request digest covers the complete canonical input: both the build summary and the exact compiled-artifact Browser Run evidence. A verifier cannot return a pass by echoing a digest for the build summary while its browser evidence is swapped or changed. A passing verifier receipt also records the digest of the bound verifier implementation (tool name, version and capabilities as resolved by the operator-owned verifier binding) and the exact result digest it examined. Missing or malformed verifier identity evidence remains `unknown`.
