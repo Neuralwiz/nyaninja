@@ -6396,8 +6396,12 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
     const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId });
     if (!record) return response(404, { ok: false, error: 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' });
     if (['materialized', 'materialized_with_protected_exclusions'].includes(record.materialization?.status)) {
-      return response(200, { ok: true, snapshotId, idempotent: true,
-        materialization: record.materialization,
+      const verified = await project.readMaterializedGitHubRepositorySnapshot({ projectId, snapshotId });
+      if (!verified || verified.contentDigest !== record.materialization.contentDigest) {
+        throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_DIGEST_MISMATCH');
+      }
+      return response(200, { ok: true, snapshotId, idempotent: true, verified: true,
+        contentDigest: verified.contentDigest, materialization: record.materialization,
         materializationPreflight: assessRepositoryWorkspaceManifest(record.manifest) });
     }
     const loaded = await loadGitHubConnection(project, projectId, body.accountId, env);
@@ -6412,9 +6416,13 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
       if (String(error?.message ?? '').startsWith('GITHUB_')) throw error;
       throw new Error('GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE');
     }
+    const verified = await project.readMaterializedGitHubRepositorySnapshot({ projectId, snapshotId });
+    if (!verified || verified.contentDigest !== stored.contentDigest) {
+      throw new Error('GITHUB_SNAPSHOT_MATERIALIZATION_DIGEST_MISMATCH');
+    }
     return response(stored.idempotent ? 200 : 201, {
-      ok: true, snapshotId, idempotent: stored.idempotent,
-      materialization: stored.materialization,
+      ok: true, snapshotId, idempotent: stored.idempotent, verified: true,
+      contentDigest: verified.contentDigest, materialization: stored.materialization,
       materializationPreflight: assessRepositoryWorkspaceManifest(record.manifest)
     });
   }
