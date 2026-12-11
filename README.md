@@ -52,7 +52,7 @@ Chat runs enable mission working memory (`src/core/mission-memory.mjs`, opt-in `
 - **Stall guard.** 3 steps in a row without a successful tool result → change-approach notice with the plan; 6 → tools are withdrawn and the agent must answer with what is established and what blocks it.
 - **Context rebase.** When the transcript exceeds `maxContextChars` (240 000 by default) it is replaced by the owner messages, a mission brief (goal, plan, findings, progress and a digest of the last 60 receipts with ids) and the last step's bounded tool results. A `context` receipt records it; tool-call pairing is preserved.
 - **Budget notes** at 10 steps left and under 15% run time; the final step withdraws tools and asks for an honest answer.
-- Chat budget for ordinary requests: 100 steps, 300 tool calls, 20 minutes (quick arcade games keep 36 / 56 / 5 minutes). The Worker CPU limit (`cpu_ms` 30 000) is unchanged; model and network waits do not count against it.
+- Chat budget for ordinary requests: 100 steps, 300 tool calls, 20 minutes (quick arcade games keep 36 / 56 / 5 minutes). The Worker CPU limit (`cpu_ms` 120 000) is configured in `wrangler.jsonc`; model and network waits do not count against it.
 
 Ideas adopted from Serpent's Mission Core: research method, sources-read list, report download, X search, working memory, stall and early-quit guards, context rebase.
 
