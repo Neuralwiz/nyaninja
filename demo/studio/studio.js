@@ -433,7 +433,7 @@ function createTurn(item,{live=true}={}){
  planHead.append(planEyebrow,planCount);planCard.append(planHead,planTrack);
  const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");planCard.append(plan);
  const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;planCard.append(next);
- Object.assign(turn,{plan,planCard,planCount,planFill,next});
+ Object.assign(turn,{plan,planCard,planCount,planFill,planTrack,next});
  item._turn=turn;
  newTurnGroup(turn);
  if(live){
@@ -1037,7 +1037,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onStatus:(label,state={})=>{turnEvent(assistant,{...state,label});buildBoard.status(assistant,{...state,label});},
   onHeartbeat:()=>noteTurnSignal(assistant),
   onArtifact:payload=>{if(typeof payload?.artifactUrl==="string"){assistant._gameArtifactUrl=payload.artifactUrl;showProjectPreview(null,payload.artifactUrl);}},
-  onPlan:payload=>{try{renderMissionPlan(assistant,payload);}catch(error){console.error('MISSION_PLAN_RENDER_ERROR',error?.stack||error);throw error;}},
+  onPlan:payload=>renderMissionPlan(assistant,payload),
   onApprovalRequired:payload=>{renderOwnerApproval(assistant,payload);followChat();},
   onReset:(payload)=>{setPlainBody(body,"");if(payload?.live&&payload.fresh&&assistant._turn){const turn=assistant._turn;turn.steps.replaceChildren();turn.open=[];turn.count=0;}},
   onHandoff:payload=>{renderBrowserHandoff(assistant,payload);followChat();},
