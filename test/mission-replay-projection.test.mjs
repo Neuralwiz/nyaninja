@@ -1,0 +1,74 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { createMissionReplaySnapshot } from '../src/core/mission-replay-projection.mjs';
+
+async function journalWithEntries() {
+  const runtime = createNyaNinjaRuntime({
+    runId: 'replay-projection-run',
+    projectId: 'project-alpha',
+    missionId: 'mission-alpha'
+  });
+  await runtime.journal.append({
+    kind: 'mission', name: 'mission.task_started', status: 'running',
+    input: { missionId: 'mission-alpha', taskId: 'task-1', prompt: 'private prompt' },
+    output: { token: 'must-not-leak' }
+  });
+  await runtime.journal.append({
+    kind: 'verification', name: 'verification.completed', status: 'completed',
+    input: { missionId: 'mission-alpha', checkId: 'browser-1' },
+    output: { claim: 'recorded, not independently asserted' }
+  });
+  await runtime.journal.append({
+    kind: 'mission', name: 'mission.task_started', status: 'running',
+    input: { missionId: 'mission-beta', taskId: 'task-2' }
+  });
+  return runtime;
+}
+
+test('Mission Replay snapshot projects only the selected mission from the verified RunJournal', async () => {
+  const runtime = await journalWithEntries();
+  const snapshot = await runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha' });
+
+  assert.equal(snapshot.schema, 'nyaninja/mission-replay-snapshot/v1');
+  assert.equal(snapshot.source, 'run-journal');
+  assert.equal(snapshot.chainIntegrity, 'verified');
+  assert.equal(snapshot.outcomeVerification, 'not_asserted');
+  assert.equal(snapshot.journalEntryCount, 2);
+  assert.equal(snapshot.returnedEntryCount, 2);
+  assert.deepEqual(snapshot.items.map(item => item.seq), [1, 2]);
+  assert.equal(snapshot.items[0].eventClass, 'activity');
+  assert.equal(snapshot.items[1].eventClass, 'checkpoint');
+  assert.equal(snapshot.items[0].chainIntegrity, 'verified');
+  assert.equal(snapshot.items[1].outcomeVerification, 'not_asserted');
+  assert.match(snapshot.items[0].receiptHash, /^[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(snapshot).includes('private prompt'), false);
+  assert.equal(JSON.stringify(snapshot).includes('must-not-leak'), false);
+  assert.equal(JSON.stringify(snapshot).includes('task-2'), false);
+});
+
+test('Mission Replay snapshot exposes bounded history and honest truncation', async () => {
+  const runtime = await journalWithEntries();
+  const snapshot = await createMissionReplaySnapshot({
+    journal: runtime.journal, missionId: 'mission-alpha', limit: 1
+  });
+  assert.equal(snapshot.journalEntryCount, 2);
+  assert.equal(snapshot.returnedEntryCount, 1);
+  assert.equal(snapshot.truncated, true);
+  assert.equal(snapshot.items[0].seq, 2);
+});
+
+test('Mission Replay fails closed when the journal chain has been tampered with', async () => {
+  const runtime = await journalWithEntries();
+  runtime.journal.entries[0] = { ...runtime.journal.entries[0], status: 'completed' };
+  await assert.rejects(runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha' }),
+    /MISSION_REPLAY_JOURNAL_INTEGRITY_FAILED/);
+});
+
+test('Mission Replay rejects invalid scope and limits', async () => {
+  const runtime = await journalWithEntries();
+  await assert.rejects(runtime.getMissionReplaySnapshot({ missionId: '' }),
+    /MISSION_REPLAY_MISSION_ID_INVALID/);
+  await assert.rejects(runtime.getMissionReplaySnapshot({ missionId: 'mission-alpha', limit: 601 }),
+    /MISSION_REPLAY_LIMIT_INVALID/);
+});
