@@ -4,14 +4,30 @@ import { installNyaKit, gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH } from '../s
 
 const fakeRoot = () => ({ performance: { now: () => 1000 }, addEventListener() {} });
 
-function spriteRoot() {
+function spriteRoot({ busyBackground = false, magentaBackground = false } = {}) {
   const makeCanvas = () => {
     const canvas = { width: 0, height: 0 };
     const context = {
       drawImage() {}, putImageData() {},
       getImageData() {
         const data = new Uint8ClampedArray(canvas.width * canvas.height * 4);
-        for (let y = 4; y < Math.min(18, canvas.height); y++) for (let x = 5; x < Math.min(15, canvas.width); x++) data[(y * canvas.width + x) * 4 + 3] = 255;
+        if (busyBackground) {
+          for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+            const i = (y * canvas.width + x) * 4;
+            data.set([(i * 53) % 256, (i * 97) % 256, (i * 31) % 256, 255], i);
+          }
+        } else if (magentaBackground) {
+          for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+            const i = (y * canvas.width + x) * 4;
+            data.set([255, 0, 255, 255], i);
+          }
+          for (let y = 4; y < Math.min(18, canvas.height); y++) for (let x = 5; x < Math.min(15, canvas.width); x++) {
+            const i = (y * canvas.width + x) * 4;
+            data.set([90, 90, 90, 255], i);
+          }
+        } else {
+          for (let y = 4; y < Math.min(18, canvas.height); y++) for (let x = 5; x < Math.min(15, canvas.width); x++) data[(y * canvas.width + x) * 4 + 3] = 255;
+        }
         return { data };
       }
     };
@@ -61,10 +77,10 @@ test('compiled sequence descriptors feed NyaKit and preserve authored frame pivo
   ], 'rendered frames retain their exact immutable asset identities and hashes');
   assert.equal(render.animationFrames.hero.attack.animated, true, 'looping animation frame changes are visible in the proof contract');
   assert.equal(render.animationFrames.hero.attack.frameCount, 2);
-  await assert.rejects(() => kit.loadAnimation('bad-fps', { walk: { frames: [{ src: 'a.png' }], fps: 40 } }), /NYAKIT_ANIMATION_FPS_INVALID/);
-  await assert.rejects(() => kit.loadSprite('bad-evidence', 'bad.png', { assetEvidence: { assetId: 'hero', sha256: 'not-a-hash' } }), /NYAKIT_ASSET_EVIDENCE_INVALID/);
-  await assert.rejects(() => kit.loadAnimation('bad-loop', { walk: { frames: [{ src: 'a.png' }], loop: 'yes' } }), /NYAKIT_ANIMATION_LOOP_INVALID/);
-  await assert.rejects(() => kit.loadSprite('bad-pivot', 'bad.png', { pivot: { x: 2, y: 0.5 } }), /NYAKIT_SPRITE_PIVOT_INVALID/);
+  await assert.rejects(() => kit.loadAnimation('bad-fps', { walk: { frames: [{ src: 'a.png' }], fps: 40 } }, { height: 14 }), /NYAKIT_ANIMATION_FPS_INVALID/);
+  await assert.rejects(() => kit.loadSprite('bad-evidence', 'bad.png', { height: 14, assetEvidence: { assetId: 'hero', sha256: 'not-a-hash' } }), /NYAKIT_ASSET_EVIDENCE_INVALID/);
+  await assert.rejects(() => kit.loadAnimation('bad-loop', { walk: { frames: [{ src: 'a.png' }], loop: 'yes' } }, { height: 14 }), /NYAKIT_ANIMATION_LOOP_INVALID/);
+  await assert.rejects(() => kit.loadSprite('bad-pivot', 'bad.png', { height: 14, pivot: { x: 2, y: 0.5 } }), /NYAKIT_SPRITE_PIVOT_INVALID/);
 });
 
 test('background removal keys out a flat border colour but keeps same-coloured interior pixels', () => {
@@ -93,6 +109,40 @@ test('a busy background is reported instead of being butchered', () => {
   const res = kit._removeBackground(data, w, h);
   assert.equal(res.keyed, false);
   assert.ok(res.borderUniformity < 0.55);
+});
+
+test('world sprites require a project-derived height and expose hash-bound alpha QA', async () => {
+  const kit = installNyaKit(spriteRoot());
+  await assert.rejects(() => kit.loadSprite('hero', 'hero.png'), /NYAKIT_SPRITE_WORLD_HEIGHT_REQUIRED/);
+  const evidence = { assetId: 'hero-main', sha256: 'a'.repeat(64) };
+  const sprite = await kit.loadSprite('hero', 'hero.png', { height: 12, assetEvidence: evidence });
+  assert.ok(sprite.height < 20, 'the sprite is normalized to its declared world-space height, not its 20px source height');
+  const report = kit.contract({ snapshot: () => ({}) }).snapshot().render.assets[0];
+  assert.deepEqual(report.assetEvidence, evidence);
+  assert.equal(report.hadAlpha, true);
+  assert.deepEqual(report.issues, []);
+});
+
+test('magenta matte is removed before the sprite can be rendered', async () => {
+  const kit = installNyaKit(spriteRoot({ magentaBackground: true }));
+  await kit.loadSprite('hero', 'hero.png', {
+    height: 12, assetEvidence: { assetId: 'hero-main', sha256: 'c'.repeat(64) }
+  });
+  const report = kit.contract({ snapshot: () => ({}) }).snapshot().render.assets[0];
+  assert.equal(report.keyed, true);
+  assert.equal(report.edgeOpaqueCoverage, 0);
+  assert.deepEqual(report.issues, []);
+});
+
+test('sprite loader refuses to render a sprite when its background cannot be removed', async () => {
+  const kit = installNyaKit(spriteRoot({ busyBackground: true }));
+  await assert.rejects(
+    () => kit.loadSprite('hero', 'busy.png', { height: 12, assetEvidence: { assetId: 'hero-main', sha256: 'b'.repeat(64) } }),
+    /NYAKIT_SPRITE_BACKGROUND_NOT_REMOVED/
+  );
+  const report = kit.contract({ snapshot: () => ({}) }).snapshot().render.assets[0];
+  assert.ok(report.issues.includes('BACKGROUND_NOT_REMOVED'));
+  assert.equal(report.assetEvidence.assetId, 'hero-main');
 });
 
 test('contract merges game state with render telemetry the game cannot fake without drawing', () => {
