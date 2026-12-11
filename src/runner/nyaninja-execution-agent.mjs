@@ -8,7 +8,7 @@ import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mj
 import { MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
   CONTAINER_FILE_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
-  TERMINAL_SESSION_WRAPPER, readHeadTail, terminalText, validateJobInput
+  TERMINAL_SESSION_WRAPPER, readHeadTail, terminalText, validateJobInput, validateTerminalBatchInput
 } from "./terminal-session.mjs";
 import { standaloneArtifactBundle, validateNinjaBuildArtifactBundle } from "../build/ninja-build-plan.mjs";
 
@@ -410,6 +410,48 @@ export class NyaNinjaExecutionAgent extends Agent {
     result.rejectedPaths = rejectedPaths;
     if (rejectedPaths.length) result.complete = false;
     return result;
+  }
+
+  /** Run up to four shell-free diagnostics concurrently against one immutable workspace import. */
+  executeTerminalBatch(input = {}, workspaceSnapshot = null, binaryAssets = []) {
+    const request = validateTerminalBatchInput(input);
+    const execution = this.terminalQueue.then(async () => {
+      const container = await this.ensureContainer();
+      const workspaceImport = await this.importWorkspace(container, workspaceSnapshot, binaryAssets);
+      const commands = await Promise.all(request.commands.map(async item => {
+        const process = await container.exec([
+          "timeout", "--signal=TERM", "--kill-after=2", String(item.timeoutSeconds),
+          item.executable, ...item.argv
+        ], { cwd: item.cwd });
+        const [stdoutCaptured, stderrCaptured, exitCode] = await Promise.all([
+          readHeadTail(process.stdout, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+          readHeadTail(process.stderr, MAX_TERMINAL_OUTPUT_BYTES, MAX_TERMINAL_OUTPUT_BYTES * 2),
+          process.exitCode
+        ]);
+        return {
+          id: item.id,
+          command: item.command,
+          cwd: item.cwd,
+          exitCode,
+          success: exitCode === 0,
+          stdout: terminalText(stdoutCaptured),
+          stderr: terminalText(stderrCaptured),
+          outputTruncated: stdoutCaptured.truncated || stderrCaptured.truncated,
+          ...(exitCode === 124 ? { timedOut: true } : {})
+        };
+      }));
+      return {
+        schema: "nyaninja/terminal-batch-result/v1",
+        status: commands.every(item => item.success) ? "completed" : "partial",
+        mode: "parallel_read_only",
+        workspaceRevision: workspaceSnapshot?.revision ?? null,
+        workspaceImport,
+        commandCount: commands.length,
+        commands
+      };
+    });
+    this.terminalQueue = execution.catch(() => undefined);
+    return execution;
   }
 
   async executeTerminalSerial(input = {}, workspaceSnapshot = null, binaryAssets = []) {

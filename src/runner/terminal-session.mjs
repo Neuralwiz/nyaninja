@@ -250,6 +250,77 @@ export function validateTerminalCwd(cwd) {
   return cwd;
 }
 
+/** Validate a small batch of shell-free, read-only diagnostics for parallel execution. */
+export function validateTerminalBatchInput(input = {}) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) ||
+      !Array.isArray(input.commands) || input.commands.length < 2 || input.commands.length > 4) {
+    throw new Error('TERMINAL_BATCH_COMMANDS_INVALID');
+  }
+  const ids = new Set();
+  const allowed = new Set(['pwd', 'ls', 'find', 'rg', 'grep', 'cat', 'head', 'tail', 'wc', 'git', 'node', 'npm', 'python3', 'du', 'file', 'stat']);
+  const gitSubcommands = new Set(['status', 'diff', 'log', 'branch', 'rev-parse', 'ls-files', 'remote', 'tag']);
+  return {
+    commands: input.commands.map(item => {
+      if (!item || typeof item !== 'object' || Array.isArray(item) ||
+          typeof item.id !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(item.id) || ids.has(item.id) ||
+          typeof item.command !== 'string' || !item.command.trim() || item.command.length > 2000 ||
+          /[\u0000-\u001f;&|<>\x60$\\'"(){}\[\]*?!]/.test(item.command)) {
+        throw new Error('TERMINAL_BATCH_COMMAND_INVALID');
+      }
+      ids.add(item.id);
+      const tokens = item.command.trim().split(/\s+/);
+      const executable = tokens[0];
+      if (!allowed.has(executable) || tokens.length > 32 ||
+          tokens.some(token => token === '..' || token.split('/').includes('..') ||
+            /^-(?:exec|execdir|delete|ok|okdir|fprint|fprintf|fls|pre|command)(?:$|=)/i.test(token))) {
+        throw new Error('TERMINAL_BATCH_COMMAND_NOT_READ_ONLY');
+      }
+      if (['node', 'npm', 'python3'].includes(executable) &&
+          !(tokens.length === 2 && ['--version', '-v'].includes(tokens[1]))) {
+        throw new Error('TERMINAL_BATCH_COMMAND_NOT_READ_ONLY');
+      }
+      if (executable === 'git') {
+        if (!gitSubcommands.has(tokens[1])) throw new Error('TERMINAL_BATCH_GIT_OPERATION_NOT_READ_ONLY');
+        const args = tokens.slice(2);
+        const permitted = {
+          status: new Set(['--short', '--branch', '--porcelain', '--untracked-files=no']),
+          diff: new Set(['--stat', '--name-only', '--check', '--cached', '--no-ext-diff', '--no-textconv']),
+          log: new Set(['--oneline', '--decorate', '-n']),
+          branch: new Set(['--show-current', '-a', '--all']),
+          'rev-parse': new Set(['--show-toplevel', '--is-inside-work-tree', 'HEAD', '--short']),
+          'ls-files': new Set(['--cached', '--others', '--exclude-standard', '--stage']),
+          remote: new Set(['-v', '--verbose']),
+          tag: new Set(['--list'])
+        }[tokens[1]];
+        for (let i = 0; i < args.length; i++) {
+          const arg = args[i];
+          if (permitted.has(arg)) continue;
+          if (tokens[1] === 'log' && arg === '-n' && /^\d{1,3}$/.test(args[i + 1] ?? '')) { i++; continue; }
+          if (tokens[1] === 'log' && /^\d{1,3}$/.test(arg) && args[i - 1] === '-n') continue;
+          if (tokens[1] === 'ls-files' && !arg.startsWith('-')) continue;
+          throw new Error('TERMINAL_BATCH_GIT_ARGUMENT_NOT_READ_ONLY');
+        }
+      }
+      if (executable === 'find' && tokens.some(token => /^-(?:exec|execdir|delete|ok|okdir|fprint|fprintf|fls)$/i.test(token))) {
+        throw new Error('TERMINAL_BATCH_FIND_ACTION_FORBIDDEN');
+      }
+      if (executable === 'rg' && tokens.some(token => /^--(?:pre|command|engine)(?:$|=)/i.test(token))) {
+        throw new Error('TERMINAL_BATCH_RG_EXECUTION_FLAG_FORBIDDEN');
+      }
+      const cwd = item.cwd === undefined ? '/workspace' : validateTerminalCwd(item.cwd);
+      const timeoutSeconds = item.timeoutSeconds === undefined ? 30 : item.timeoutSeconds;
+      if (!Number.isInteger(timeoutSeconds) || timeoutSeconds < 1 || timeoutSeconds > 120) {
+        throw new Error('TERMINAL_BATCH_TIMEOUT_INVALID');
+      }
+      const argv = executable === 'git'
+        ? ['--no-pager', ...(tokens.slice(1, 2).concat(tokens.slice(2)))]
+        : tokens.slice(1);
+      if (executable === 'git' && tokens[1] === 'diff') argv.push('--no-ext-diff', '--no-textconv');
+      return { id: item.id, command: item.command.trim(), executable, argv, cwd, timeoutSeconds };
+    })
+  };
+}
+
 /** One typed background-job request; the command is the only free text and runs only in the container. */
 export function validateJobInput(input = {}) {
   const op = input.op;
