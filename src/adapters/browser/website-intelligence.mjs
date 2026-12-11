@@ -8,7 +8,7 @@ const hasAny = (value, terms) => terms.some(term => value.includes(term));
 export function buildWebsiteMap(snapshot = {}) {
   const top = Array.isArray(snapshot.nodes) ? snapshot.nodes : [];
   const frames = Array.isArray(snapshot.frames) ? snapshot.frames : [];
-  const all = [...top, ...frames.flatMap(frame => Array.isArray(frame.nodes) ? frame.nodes : [])];
+  const all = [...top, ...frames.flatMap(frame => Array.isArray(frame?.nodes) ? frame.nodes : [])];
   const seen = new Set();
   const nodes = all.filter(node => {
     if (!node || typeof node !== 'object' || typeof node.ref !== 'string' || seen.has(node.ref)) return false;

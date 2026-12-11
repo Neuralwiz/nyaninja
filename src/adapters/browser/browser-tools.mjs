@@ -29,6 +29,13 @@ function browserReceipt(output) {
   return {
     ...rest,
     ...(snapshot ? { snapshot: { url: snapshot.url, title: snapshot.title, nodeCount: snapshot.nodes?.length ?? 0, totalNodes: snapshot.totalNodes ?? 0 } } : {}),
+    ...(snapshot?.websiteMap ? { websiteMap: {
+      schema: snapshot.websiteMap.schema,
+      digest: createHash('sha256').update(canonicalJson(snapshot.websiteMap)).digest('hex'),
+      counts: snapshot.websiteMap.counts,
+      signals: snapshot.websiteMap.affordances?.signals ?? [],
+      planningHints: snapshot.websiteMap.planningHints ?? []
+    } } : {}),
     screenshot: screenshot ? { mediaType: screenshot.mediaType, bytes: Math.floor(screenshot.data.length * 3 / 4), delivered: true } : { delivered: false }
   };
 }

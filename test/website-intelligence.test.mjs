@@ -15,7 +15,7 @@ test('website map turns browser observations into bounded semantic affordances',
       { ref: 'e6', role: 'button', name: 'Continue', covered: 'dialog "Consent"' },
       { ref: 'e7', role: 'button', name: 'Disabled', disabled: true }
     ],
-    frames: [{ prefix: 'f123', title: 'Payment provider', url: 'https://pay.example/frame', nodes: [{ ref: 'f123e1', role: 'textbox', name: 'Card number', sensitive: true }] }]
+    frames: [{ prefix: 'f123', title: 'Payment provider', url: 'https://user:pass@pay.example/frame?token=private#top', nodes: [{ ref: 'f123e1', role: 'textbox', name: 'Card number', sensitive: true }] }]
   });
   assert.equal(map.schema, 'nyaninja/website-map/v1');
   assert.deepEqual(map.structure.headings.map(item => item.text), ['Checkout']);
@@ -24,6 +24,7 @@ test('website map turns browser observations into bounded semantic affordances',
   assert.equal(map.affordances.navigation[0].href, 'https://shop.example/returns');
   assert.equal(map.blockers.length, 4);
   assert.equal(map.frames[0].nodeCount, 1);
+  assert.equal(map.frames[0].url, 'https://pay.example/frame');
   assert.equal(map.counts.elements, 8);
 });
 

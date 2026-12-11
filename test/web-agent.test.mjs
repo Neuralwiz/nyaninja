@@ -118,6 +118,11 @@ test('browser tools run fixed programs, verify the result and never report a bro
   const observed = await snapshot.execute({});
   assert.equal(observed.status, 'ok');
   assert.equal(snapshot.toReceiptOutput({ output: observed }).screenshot.delivered, true);
+  assert.equal(observed.snapshot.websiteMap.schema, 'nyaninja/website-map/v1');
+  const receipt = snapshot.toReceiptOutput({ output: observed });
+  assert.equal(receipt.websiteMap.schema, 'nyaninja/website-map/v1');
+  assert.match(receipt.websiteMap.digest, /^[a-f0-9]{64}$/);
+  assert.deepEqual(receipt.websiteMap.planningHints, ['refresh_snapshot_after_navigation_or_material_change']);
   assert.equal(JSON.stringify(snapshot.toReceiptOutput({ output: observed })).includes(SHOT), false);
   const model = snapshot.toModelOutput({ output: observed });
   assert.equal(model[1].type, 'input_image');

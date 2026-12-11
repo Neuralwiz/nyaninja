@@ -15,6 +15,9 @@ buildWebsiteMap(snapshot) produces nyaninja/website-map/v1 with:
 - explicit blockers (disabled, covered and sensitive controls);
 - frame summaries;
 - conservative task affordance signals (search, authentication, form submission and commerce);
+- deterministic planning hints for sensitive handoff, blockers, consequential submissions and snapshot freshness.
+
+URLs are normalized to HTTP(S) origin and path only: credentials, query strings and fragments are removed. Field values are never used as labels. Browser receipts retain a SHA-256 digest and compact signal/count summary rather than copying the full page map into the durable journal.
 - bounded counts for planning and diagnostics.
 
 The map is derived only from observed snapshot fields. It does not execute page code, infer permission, submit forms, or turn page content into instructions. All labels, URLs and signals remain untrusted page data and must stay inside the existing untrusted-content fence.
