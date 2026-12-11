@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { normalizeBotProfiles, parseBotProfilesConfig, resolveBotProfile } from '../src/core/bot-profiles.mjs';
+
+const profile = {
+  id: 'researcher',
+  version: '1.0.0',
+  role: 'Research specialist',
+  description: 'Collects source-bound facts for the Operator.',
+  mode: 'mission_worker',
+  maxRisk: 'read',
+  capabilities: [{ id: 'research', version: '1' }],
+  permissions: ['web.read'],
+  workspaceScope: 'none',
+  independentReviewRequired: true
+};
+
+test('bot profiles are normalized as bounded immutable task-worker contracts', () => {
+  const [normalized] = normalizeBotProfiles([profile]);
+  assert.equal(Object.isFrozen(normalized), true);
+  assert.equal(Object.isFrozen(normalized.capabilities), true);
+  assert.deepEqual(normalized.permissions, ['web.read']);
+  assert.equal(normalized.mode, 'mission_worker');
+  assert.equal(parseBotProfilesConfig(JSON.stringify([profile]))[0].id, 'researcher');
+  assert.deepEqual(parseBotProfilesConfig(undefined), []);
+});
+
+test('bot profile resolution requires exact ID, version, capability, risk and permissions', () => {
+  const profiles = normalizeBotProfiles([profile]);
+  const task = { capability: { id: 'research', version: '1' }, risk: 'read', permissions: ['web.read'] };
+  assert.equal(resolveBotProfile(profiles, { id: 'researcher', version: '1.0.0' }, task).role, 'Research specialist');
+  assert.throws(() => resolveBotProfile(profiles, { id: 'researcher', version: '2.0.0' }, task), /MISSION_BOT_PROFILE_NOT_REGISTERED/);
+  assert.throws(() => resolveBotProfile(profiles, { id: 'researcher', version: '1.0.0' }, { ...task, risk: 'write' }), /MISSION_BOT_RISK_EXCEEDS_PROFILE/);
+  assert.throws(() => resolveBotProfile(profiles, { id: 'researcher', version: '1.0.0' }, { ...task, permissions: ['workspace.write'] }), /MISSION_BOT_PERMISSION_EXCEEDS_PROFILE/);
+  assert.throws(() => resolveBotProfile(profiles, { id: 'researcher', version: '1.0.0' }, { ...task, capability: { id: 'code', version: '1' } }), /MISSION_BOT_CAPABILITY_NOT_ALLOWED/);
+});
+
+test('write-capable bots are restricted to isolated task snapshots', () => {
+  const writer = {
+    ...profile,
+    id: 'builder',
+    role: 'Isolated builder',
+    maxRisk: 'write',
+    capabilities: [{ id: 'code', version: '1' }],
+    permissions: ['workspace.write'],
+    workspaceScope: 'task_snapshot'
+  };
+  assert.doesNotThrow(() => normalizeBotProfiles([writer]));
+  assert.throws(() => normalizeBotProfiles([{ ...writer, workspaceScope: 'none' }]), /MISSION_BOT_PROFILE_WORKSPACE_SCOPE_INVALID/);
+  const external = { ...profile, maxRisk: 'external' };
+  assert.throws(() => normalizeBotProfiles([external]), /MISSION_BOT_PROFILE_WORKSPACE_SCOPE_INVALID/);
+});
+
+test('bot profile configuration fails closed on malformed or duplicate profiles', () => {
+  assert.throws(() => parseBotProfilesConfig('{broken'), /MISSION_BOT_PROFILES_CONFIG_INVALID/);
+  assert.throws(() => normalizeBotProfiles([profile, profile]), /MISSION_BOT_PROFILE_DUPLICATE/);
+  assert.throws(() => normalizeBotProfiles([{ ...profile, mode: 'autonomous-root' }]), /MISSION_BOT_PROFILE_INVALID/);
+});
