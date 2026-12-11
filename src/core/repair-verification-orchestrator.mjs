@@ -174,7 +174,8 @@ export function createRepairVerificationOrchestrator({
             buildResult?.workspaceRevision === state.sourceRevision &&
             buildResult?.workspaceIntegrityStatus === 'verified' &&
             buildResult?.artifactStatus === 'captured' &&
-            buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision;
+            buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision &&
+            /^[a-f0-9]{64}$/.test(buildResult?.artifactManifest?.artifactDigest ?? '');
           const buildFailed = buildResult?.status === 'failed' || buildResult?.status === 'blocked' ||
             buildResult?.workspaceIntegrityStatus === 'failed';
           await record('project_build', buildPassed ? 'passed' : buildFailed ? 'failed' : 'unknown', {
@@ -186,9 +187,13 @@ export function createRepairVerificationOrchestrator({
           const browserStatus = buildResult?.browserStatus;
           const artifactDigest = buildResult?.artifactManifest?.artifactDigest;
           const browserPassed = browserStatus === 'inspected' &&
+            buildResult?.browserEvidence?.status === 'inspected' &&
             buildResult?.browserEvidence?.artifactDigest === artifactDigest &&
             /^[a-f0-9]{64}$/.test(artifactDigest ?? '') &&
-            buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision;
+            buildResult?.artifactManifest?.workspaceRevision === state.sourceRevision &&
+            buildResult?.browserEvidence?.readyState === 'complete' &&
+            buildResult?.browserEvidence?.screenshotCaptured === true &&
+            buildResult?.browserEvidence?.errorCount === 0;
           const browserFailed = browserStatus === 'failed';
           const browserNotRun = browserStatus === 'not_run' || buildResult?.artifactStatus !== 'captured';
           await record('compiled_artifact_browser_run',
