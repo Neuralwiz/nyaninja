@@ -214,8 +214,8 @@ test('GitHub snapshot materialization refuses binary source files in the text-on
     '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
       { id: 42, full_name: 'Neuralwiz/NyaNinja', name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main', permissions: { contents: 'read' } }
     ] },
-    '/repos/Neuralwiz/NyaNinja/commits/' + 'a'.repeat(40): { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
-    '/repos/Neuralwiz/NyaNinja/git/blobs/' + binary.sha: { sha: binary.sha, size: binary.bytes.length, encoding: 'base64', content: binary.base64 }
+    ['/repos/Neuralwiz/NyaNinja/commits/' + 'a'.repeat(40)]: { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+    ['/repos/Neuralwiz/NyaNinja/git/blobs/' + binary.sha]: { sha: binary.sha, size: binary.bytes.length, encoding: 'base64', content: binary.base64 }
   };
   const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: fixtureFetch(routes) });
   await assert.rejects(provider.materializeSnapshot({ manifest, manifestSha256 }), /GITHUB_REPOSITORY_BINARY_FILE_UNSUPPORTED/);
