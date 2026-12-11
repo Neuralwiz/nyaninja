@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {boundedPayload,canonicalJson,memoryJournalStore,RunJournal} from './journal.mjs';
 import {isPlainObject,validateToolArguments} from './tool-registry.mjs';
 import {toolCallSubject} from './tool-subject.mjs';
+import {buildSystemSelfModel,formatSystemSelfModel} from './system-self-model.mjs';
 import {createProgressLedger,describeNoProgress} from './progress-ledger.mjs';
 import {UPDATE_PLAN_TOOL,applyPlanUpdate,contextChars,createMissionMemory,isImagePart,missionBrief,openSteps,planText,remainingPlanText,retireOldToolImages} from './mission-memory.mjs';
 const digest=value=>createHash('sha256').update(value).digest('hex');
@@ -111,7 +112,7 @@ export async function runAgent({
  runId,goal,history=[],model,registry,authorizeTool,answerPolicy,patternEngine=null,toolCapabilities=null,
  journal=new RunJournal({runId,store:memoryJournalStore()}),idempotency=memoryIdempotencyStore(),policy=runPolicy(),now=()=>Date.now(),onEvent=null,signal=null,getWorkspaceRevision=null,
  missionMemory=false,missionIdentity=null,missionExecutionCatalog=[],checkpointStore=null,checkpointKey=runId,finishGuard=null,maxFinishGuardContinuations=2,
- voiceNote=null
+ voiceNote=null,repository=null,sourceCommitSha=null,workspaceRevision=null,specialistRoster=[]
 }={}) {
  if(!runId||typeof goal!=='string'||!goal.trim())throw new Error('AGENT_INPUT_INVALID');
  if(typeof model?.complete!=='function'||typeof authorizeTool!=='function'||typeof answerPolicy?.validate!=='function'||
@@ -199,6 +200,24 @@ export async function runAgent({
   baseMessages=[...messages];
   lastStepStart=messages.length;
  }
+ // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
+ // This is descriptive context only; tool authorization remains enforced at every call.
+ const systemSelfModel=buildSystemSelfModel({
+  runId,registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
+  journal,policy,specialists:specialistRoster,repository,sourceCommitSha,workspaceRevision
+ });
+ const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
+ const upsertSystemSelfModel=list=>{
+  const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
+   message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):'));
+  if(index>=0)list[index]=systemSelfModelMessage;
+  else {
+   const firstNonSystem=list.findIndex(message=>message?.role!=='system');
+   list.splice(firstNonSystem<0?list.length:firstNonSystem,0,systemSelfModelMessage);
+  }
+ };
+ upsertSystemSelfModel(messages);
+ upsertSystemSelfModel(baseMessages);
  // Expose the committed Mission DAG as the same Operator's execution path only when
  // both trusted commit/execute tools and independently verifiable executor bindings exist.
  // The catalog is descriptive context, never authority: the server compiler and policy
