@@ -83,16 +83,18 @@ Borrow the engineering invariants, not the whole prompt/rule package:
 
 These rules strengthen NyaNinja's existing Mission/RunJournal model. They do not justify adding a third truth system.
 
-## Executable Bot Profile adapter (implemented core)
+## Bot Profile execution path (implemented core)
 
-`src/core/bot-profile-runtime.mjs` now provides the first executable profile-to-Mission binding:
+The trusted Bot Profile contract is implemented in `src/core/bot-profiles.mjs` and is composed into the existing Mission path:
 
-- `resolveBotProfile` resolves a saved profile only against trusted capability profiles, exact ToolRegistry tool versions and separately bound read-only verifier versions. It rejects missing/stale bindings, unavailable tools, permission expansion, risk expansion and a verifier that is the executor itself.
-- `bindBotMissionTask` stamps a Mission task with the bot ID/version, profile digest and bounded task type. The task still uses the ordinary Mission task schema, exact capability version and declared tool arguments.
-- `createBotMissionDispatcher` routes a mixed-bot Mission DAG through the existing `createMissionTaskDispatcher`. Every task is rechecked against its immutable profile binding at authorization and verification boundaries; the existing scheduler retains leases, dependency verification, result digests and approval behavior. Per-profile run/task time limits are clamped, and Mission parallelism above any participating profile's ceiling is rejected.
-- Inter-bot handoff remains the existing verified Mission dependency mechanism: a downstream task can consume only explicitly bound fields from a completed, independently verified dependency result. There is no unrestricted bot chat channel.
+- `MISSION_BOT_PROFILES_JSON` is parsed and normalized as operator-owned configuration. The same trusted profile set is loaded by the Mission Durable Object and the Operator runtime.
+- The Mission DAG compiler resolves each task's `worker: { id, version }` against that exact profile version. It checks the assigned capability ID/version, the profile's risk ceiling, permission set and workspace-scope rules. The normalized worker identity is included in the compiled plan digest.
+- The Mission dispatcher re-resolves the worker profile before authorization/execution, then maps the task's exact capability version through the trusted `MISSION_TOOL_BINDINGS_JSON` binding to an exact registered tool version. A missing/stale profile, tool or binding fails closed.
+- The existing `MISSION_TASK_VERIFIER_BINDINGS_JSON` and scheduler continue to require independent verification before a dependency can hand its result to another task. The Operator remains the only authority; bots do not message around Mission state or grant each other permissions.
+- The same normalized profiles are supplied to the runtime-derived self-model, which can distinguish configured worker profiles from read-only SubNinja challenge specialists.
+- The Durable Object stores a digest of the trusted bot-profile configuration alongside the committed Mission plan and capability-profile digest.
 
-This is a code-level adapter with focused tests, not yet proof that the Bot Studio's saved profiles are loaded from durable storage or that a live Worker/Commander route constructs and invokes this adapter. Persistent collaboration-event projection, cross-process pause/resume/cancel and production bot execution remain separate gaps. Until those connections and live evidence exist, UI state must not claim that a profile is executable merely because it is saved.
+This is an executable, code-level Bot Profile → Mission Task → Operator dispatch path. It does not by itself prove that production has `MISSION_BOT_PROFILES_JSON`, tool bindings and verifier bindings configured, or that a live task has completed and passed verification. The current profile source is trusted Worker configuration; a durable owner-facing Bot Profile CRUD/version lifecycle, per-bot cost/token budgets and richer handoff/activity UX remain follow-up work. UI status must therefore distinguish configured, assigned, running, verified, blocked and unknown.
 
 ## Current implementation boundary
 
