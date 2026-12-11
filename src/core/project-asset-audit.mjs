@@ -139,7 +139,7 @@ export function collectRenderedSpriteAssetEvidence(run) {
         const evidence = row?.assetEvidence;
         if (!evidence || typeof evidence.assetId !== 'string' || !ID.test(evidence.assetId) ||
             typeof evidence.sha256 !== 'string' || !HASH.test(evidence.sha256)) continue;
-        const key = evidence.assetId + ':' + evidence.sha256;
+        const key = evidence.assetId + ':' + evidence.sha256 + ':' + (typeof row.url === 'string' ? row.url.slice(0, 320) : '');
         if (!found.has(key)) found.set(key, {
           assetId: evidence.assetId, sha256: evidence.sha256,
           spriteId: typeof row.id === 'string' ? row.id.slice(0, 80) : null,
