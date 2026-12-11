@@ -33,11 +33,11 @@ const bindings = [{
   capabilityId: 'research', capabilityVersion: '1', toolName: 'read_probe',
   toolVersion: '1.0.0', permissions: ['web.read'], toolCapabilities: ['web.read']
 }];
-function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'completed' }, botProfileDigest = null, capabilityProfileDigest = null, missionExecutionBindingDigest = null, currentProfileDigests = null } = {}) {
+function fixture({ state = 'planned', plan = compiledPlan, result = { status: 'completed' }, botProfileDigest = null, capabilityProfileDigest = null, missionExecutionBindingDigest = null, missionRunnerBindingDigest = null, currentProfileDigests = null } = {}) {
   const events = [];
   let mission = {
     projectId: 'project-1', missionId: 'mission-1', state,
-    compiledPlan: plan, planDigest: plan?.planDigest, botProfileDigest, capabilityProfileDigest, missionExecutionBindingDigest
+    compiledPlan: plan, planDigest: plan?.planDigest, botProfileDigest, capabilityProfileDigest, missionExecutionBindingDigest, missionRunnerBindingDigest
   };
   const permits = new Map();
   const coordinator = {
@@ -986,4 +986,18 @@ test('Commander refuses Runner write or approval-gated bindings until permit con
     }],
     authorizeRunnerTask: async () => ({ allowed: true, approved: true })
   }), /COMMANDER_RUNNER_BINDING_INVALID/);
+});
+
+
+test('Commander refuses Runner dispatch when the committed Runner binding digest has drifted', async () => {
+  const f = fixture({
+    missionRunnerBindingDigest: 'a'.repeat(64),
+    currentProfileDigests: { missionRunnerBindingDigest: 'b'.repeat(64) }
+  });
+  const bridge = createCommanderMissionBridge({ ...f, registry, bindings, ...adapters });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMMANDER_RUNNER_BINDINGS_CHANGED');
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.events.length, 0);
 });
