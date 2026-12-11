@@ -181,13 +181,28 @@ export function createCommanderMissionTaskAdapters({
       item?.capabilityVersion === task?.capability?.version
     );
     const tool = binding ? registry.get(binding.toolName) : null;
-    if (!tool || tool.availability !== true) return null;
-    return tool;
+    if (!tool || tool.availability !== true) return { tool: null, reason: 'MISSION_TOOL_BINDING_UNAVAILABLE' };
+    const riskRank = { read: 0, write: 1, external: 2 };
+    if (!Object.hasOwn(riskRank, task?.risk) || !Object.hasOwn(riskRank, tool.risk) ||
+        riskRank[tool.risk] > riskRank[task.risk]) {
+      return { tool: null, reason: 'MISSION_TOOL_RISK_EXCEEDS_TASK' };
+    }
+    if (typeof binding.toolVersion === 'string' && binding.toolVersion.trim() &&
+        tool.version !== binding.toolVersion) {
+      return { tool: null, reason: 'MISSION_TOOL_VERSION_MISMATCH' };
+    }
+    if (Array.isArray(binding.toolCapabilities) &&
+        (tool.capabilities.length !== binding.toolCapabilities.length ||
+         tool.capabilities.some(capability => !binding.toolCapabilities.includes(capability)))) {
+      return { tool: null, reason: 'MISSION_TOOL_CAPABILITY_BINDING_MISMATCH' };
+    }
+    return { tool, binding };
   };
 
   const authorizeTask = async ({ task, missionId, projectId, planDigest } = {}) => {
-    const tool = resolve(task);
-    if (!tool) return { allowed: false, approved: false, reason: 'MISSION_TOOL_BINDING_UNAVAILABLE' };
+    const resolved = resolve(task);
+    const tool = resolved.tool;
+    if (!tool) return { allowed: false, approved: false, reason: resolved.reason };
     const args = task.context?.toolArguments ?? {};
     const decision = await authorizeTool({
       tool, arguments: structuredClone(args), task: structuredClone(task),
@@ -223,6 +238,11 @@ export function createCommanderMissionTaskAdapters({
   const consumeApproval = async ({
     task, toolName, toolVersion, arguments: args, missionId, projectId, planDigest
   } = {}) => {
+    const resolved = resolve(task);
+    if (!resolved.tool || resolved.tool.name !== toolName || resolved.tool.version !== toolVersion) {
+      fail(resolved.reason === 'MISSION_TOOL_BINDING_UNAVAILABLE'
+        ? 'COMMANDER_APPROVAL_TOOL_BINDING_UNAVAILABLE' : 'COMMANDER_APPROVAL_TOOL_BINDING_CHANGED');
+    }
     const permitOwnerId = ownerId ?? projectId;
     const action = commanderApprovalAction({
       task, toolName, toolVersion, arguments: args, missionId, projectId, planDigest
