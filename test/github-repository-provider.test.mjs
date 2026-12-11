@@ -167,7 +167,7 @@ function materializationFixture(contents = ['{"name":"agent"}', 'export const re
     '/repos/Neuralwiz/NyaNinja/commits/' + 'a'.repeat(40): { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } }
   };
   for (const file of entries) routes['/repos/Neuralwiz/NyaNinja/git/blobs/' + file.sha] = {
-    sha: file.sha, size: file.size, encoding: 'base64', content: file.base64.match(/.{1,16}/g)?.join('\\n') ?? ''
+    sha: file.sha, size: file.size, encoding: 'base64', content: file.base64.match(/.{1,16}/g)?.join('\n') ?? ''
   };
   return { manifest, manifestSha256, entries, routes };
 }
