@@ -48,6 +48,7 @@ import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
 import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
+import { assessRepositoryWorkspaceManifest } from './repository-workspace-preflight.mjs';
 import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
@@ -6380,7 +6381,8 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
       throw new Error('GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE');
     }
     return response(201, { ok: true, snapshot: stored, manifest: snapshot.manifest,
-      materialization: 'not_run' });
+      materialization: 'not_run',
+      materializationPreflight: assessRepositoryWorkspaceManifest(snapshot.manifest) });
   }
   if (parts.length === 6 && parts[5] === 'snapshots' && request.method === 'GET') {
     const rawLimit = url.searchParams.get('limit');
