@@ -26,7 +26,7 @@
   align-items: start;
   padding: 11px 13px 11px 12px;
   border-radius: var(--radius-md);
-  background: rgba(26, 30, 39, .65);
+  background: var(--ink-3);
   border: 1px solid var(--line-2);
   backdrop-filter: blur(16px);
   font-size: var(--fs-sm);
@@ -46,7 +46,7 @@
 
 .tool-card[data-status="running"] {
   border-color: var(--accent-line);
-  background: rgba(217, 139, 82, .08);
+  background: var(--accent-soft);
 }
 .tool-card[data-status="running"]::before { background: var(--accent); animation: pulse 1.6s ease-in-out infinite; }
 
@@ -98,7 +98,7 @@
   padding: 0;
   list-style: none;
   border-radius: var(--radius-md);
-  background: rgba(20, 24, 32, .42);
+  background: var(--ink-2);
   border: 1px solid var(--line-2);
   overflow: hidden;
 }
@@ -137,7 +137,7 @@
 
 .turn-plan li[data-status="in_progress"] {
   color: var(--text-1);
-  background: rgba(217, 139, 82, .07);
+  background: var(--accent-soft);
 }
 .turn-plan li[data-status="in_progress"]::before {
   border-color: var(--accent);
@@ -155,7 +155,7 @@
   margin-top: 14px;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
-  background: rgba(16, 20, 27, .52);
+  background: var(--ink-2);
   overflow: hidden;
 }
 .sources-read summary {
@@ -205,7 +205,7 @@
   margin-bottom: 12px;
   border: 1px solid var(--line-1);
   border-radius: var(--radius-md);
-  background: rgba(26, 30, 39, .4);
+  background: var(--ink-3);
   overflow: hidden;
 }
 .reasoning summary {
@@ -261,7 +261,7 @@
   padding: 8px 14px;
   margin: 0 0 12px;
   border-radius: var(--radius-md);
-  background: rgba(26, 30, 39, .55);
+  background: var(--ink-3);
   border: 1px solid var(--line-2);
   font-size: var(--fs-xs);
   backdrop-filter: blur(8px);
@@ -303,7 +303,7 @@
 }
 .suggestion {
   border-radius: var(--radius-pill);
-  background: rgba(20, 24, 32, .58);
+  background: var(--ink-2);
   border: 1px solid var(--line-2);
   padding: 7px 14px;
   font-size: var(--fs-sm);
