@@ -667,7 +667,7 @@ export function createRunnerBridge({
       if (!job) fail('RUNNER_JOB_NOT_FOUND');
       verifyLease(job, runnerId, leaseToken);
       if (!job.workspaceSnapshot) fail('RUNNER_WORKSPACE_SNAPSHOT_NOT_ATTACHED');
-      return clone(job.workspaceSnapshot);
+      return { ...clone(job.workspaceSnapshot), source: clone(job.source) };
     },
 
     verifyReceipt(receipt) {
