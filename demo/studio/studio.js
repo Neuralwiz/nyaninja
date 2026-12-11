@@ -1118,7 +1118,7 @@ function turnStreamHandlers(assistant,body,onDone){
   onLedger:payload=>{renderClaimLedger(assistant,payload);buildBoard.ledger(assistant,payload);followChat();},
   onAssetPack:payload=>{renderAssetPack(assistant,payload);followChat();},
   onTerminalOutput:payload=>renderTerminalOutput(assistant,payload),
-  onDone:(...args)=>{buildBoard.finish(assistant);const result=onDone?.(...args);assistant.querySelectorAll(".workspace-review-apply").forEach(button=>{button.disabled=false;button.title="Skicka godkännande för markerade filer";});return result;}
+  onDone:(...args)=>{buildBoard.finish(assistant);const result=onDone?.(...args);const outcome=args[0]?.status;const succeeded=outcome==="completed"||outcome==="success";assistant.querySelectorAll(".workspace-review-apply").forEach(button=>{button.disabled=!succeeded;button.title=succeeded?"Skicka godkännande för markerade filer":"Körningen slutfördes inte framgångsrikt. Be NyaNinja skapa och verifiera ett nytt förslag.";});return result;}
  };
 }
 function addChatMessage(role,content,{image=null,streaming=false}={}){
