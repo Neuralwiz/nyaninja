@@ -6,5 +6,5 @@ const deployScript = await readFile(new URL('../scripts/deploy.mjs', import.meta
 
 test('emergency Wrangler deploy does not suppress configured Container rollouts', () => {
   assert.match(deployScript, /wrangler deploy --tag/);
-  assert.doesNotMatch(deployScript, /--containers-rollout\\s+none/);
+  assert.doesNotMatch(deployScript, /--containers-rollout/);
 });
