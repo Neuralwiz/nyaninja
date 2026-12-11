@@ -227,9 +227,9 @@ test('repair agent fails closed against frozen-test tampering and cross-file reg
   try {
     await mkdir(join(root, 'src'), { recursive: true });
     await mkdir(join(root, 'scripts', 'repair-proof-tests'), { recursive: true });
-    const targetSource = 'export function normalize(value) { return String(value).trim(); }\n';
-    const siblingSource = "import { normalize } from './route.mjs';\nexport function consume(value) { return normalize(value).toLowerCase(); }\n";
-    const frozenTestSource = "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { consume } from '../../src/consumer.mjs';\ntest('consumer preserves normalized route values', () => assert.equal(consume(' Hello '), 'hello'));\n";
+    const targetSource = 'export function normalize(value) { return String(value).trim(); }\\n';
+    const siblingSource = "import { normalize } from './route.mjs';\\nexport function consume(value) { return normalize(value).toLowerCase(); }\\n";
+    const frozenTestSource = "import test from 'node:test';\\nimport assert from 'node:assert/strict';\\nimport { consume } from '../../src/consumer.mjs';\\ntest('consumer preserves normalized route values', () => assert.equal(consume(' Hello '), 'hello'));\\n";
     await writeFile(join(root, 'src', 'route.mjs'), targetSource);
     await writeFile(join(root, 'src', 'consumer.mjs'), siblingSource);
     await writeFile(join(root, 'scripts', 'repair-proof-tests', 'consumer.test.mjs'), frozenTestSource);
@@ -305,7 +305,7 @@ test('repair agent appends a compact, verifiable episode to the existing RunJour
   const journal = new RunJournal({ runId, store });
   try {
     await mkdir(join(root, 'src'), { recursive: true });
-    const source = 'export const value = 1;\n';
+    const source = 'export const value = 1;\\n';
     await writeFile(join(root, 'src/value.mjs'), source);
     const evaluatorSha = sha('episode-evaluator');
     const result = await runRepairAgent({
@@ -361,7 +361,7 @@ test('failed candidates trigger a bounded same-evaluator baseline diagnostic and
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-baseline-diagnostic-test-'));
   try {
     await mkdir(join(root, 'src'), { recursive: true });
-    const source = 'export const value = 1;\n';
+    const source = 'export const value = 1;\\n';
     await writeFile(join(root, 'src/value.mjs'), source);
     const evaluatorSha = sha('baseline-differential-evaluator');
     const calls = [];
@@ -461,7 +461,7 @@ test('repair snapshot rejects an innocuous symlink alias to a secret inside the 
 
 
 test('repair agent accepts a complete hash-verified remote workspace snapshot without a local project root', async () => {
-  const source = 'export const value = 1;\n';
+  const source = 'export const value = 1;\\n';
   const evaluatorSha = sha('remote-snapshot-evaluator');
   let executorInput = null;
   const result = await runRepairAgent({
@@ -483,13 +483,13 @@ test('repair agent accepts a complete hash-verified remote workspace snapshot wi
   });
   assert.equal(result.status, 'candidate_selected_pending_review');
   assert.equal(executorInput.workspacePath, null);
-  assert.equal(executorInput.workspaceFiles[0].content, 'export const value = 2;\n');
+  assert.equal(executorInput.workspaceFiles[0].content, 'export const value = 2;\\n');
   assert.equal(executorInput.baseline.files[0].content, source);
-  assert.equal(executorInput.candidate.files[0].sha256, sha('export const value = 2;\n'));
+  assert.equal(executorInput.candidate.files[0].sha256, sha('export const value = 2;\\n'));
 });
 
 test('repair agent rejects remote snapshots with stale hashes or incomplete manifests', async () => {
-  const source = 'export const value = 1;\n';
+  const source = 'export const value = 1;\\n';
   const base = {
     goal: 'Inspect safely',
     snapshotFiles: [{ path: 'src/value.mjs', content: source, sha256: '0'.repeat(64) }],
@@ -509,7 +509,7 @@ test('repair agent executes one allowlisted holdout diagnostic and binds its res
   const root = await mkdtemp(join(tmpdir(), 'nyaninja-trusted-diagnostic-test-'));
   try {
     await mkdir(join(root, 'src'), { recursive: true });
-    const source = 'export const value = 1;\n';
+    const source = 'export const value = 1;\\n';
     await writeFile(join(root, 'src/value.mjs'), source);
     const evaluatorSha = sha('trusted-diagnostic-evaluator');
     const calls = [];
@@ -680,7 +680,6 @@ test('repair agent evaluates candidate patches concurrently in isolated workspac
     assert.equal(result.candidates.every(item => item.evaluation.evaluatorTrusted), true);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
-
 
 test('Project Rescue runs the unchanged baseline with the same frozen evaluator even when a candidate is selected', async () => {
   const source = 'export const value = 1;\n';
