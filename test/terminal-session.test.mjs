@@ -145,9 +145,8 @@ test('parallel terminal batches accept only bounded shell-free read diagnostics'
   assert.throws(() => validateTerminalBatchInput({
     commands: [{ id: 'same', command: 'pwd' }, { id: 'same', command: 'ls' }]
   }), /TERMINAL_BATCH_COMMAND_INVALID/);
-  assert.equal(validateTerminalBatchInput({ commands: Array.from({ length: 6 }, (_, i) => ({ id: 'c' + i, command: 'pwd' })) }).commands.length, 6);
   assert.throws(() => validateTerminalBatchInput({
-    commands: Array.from({ length: 7 }, (_, i) => ({ id: 'c' + i, command: 'pwd' }))
+    commands: Array.from({ length: 5 }, (_, i) => ({ id: 'c' + i, command: 'pwd' }))
   }), /TERMINAL_BATCH_COMMANDS_INVALID/);
 });
 

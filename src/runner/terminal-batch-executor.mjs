@@ -1,4 +1,5 @@
 /** Execute validated, shell-free read-only diagnostics with bounded fan-out and stable result ordering. */
+import { MAX_TERMINAL_BATCH_PARALLELISM } from './terminal-session.mjs';
 const redact = value => String(value ?? '')
   .replace(/Bearer\s+[^\s,;]+/gi, 'Bearer [redacted]')
   .replace(/(?:xai-|sk-)[A-Za-z0-9_-]{12,}/gi, '[redacted]')
@@ -6,12 +7,12 @@ const redact = value => String(value ?? '')
   .replace(/((?:api[_-]?key|token|secret|password|authorization|cookie)\s*[:=]\s*)[^\s,;]+/gi, '$1[redacted]');
 
 export async function executeReadOnlyTerminalBatch({
-  container, commands, readHeadTail, terminalText, maxOutputBytes, maxParallelism = 4
+  container, commands, readHeadTail, terminalText, maxOutputBytes, maxParallelism = MAX_TERMINAL_BATCH_PARALLELISM
 } = {}) {
   if (typeof container?.exec !== 'function' || !Array.isArray(commands) ||
       typeof readHeadTail !== 'function' || typeof terminalText !== 'function' ||
       !Number.isSafeInteger(maxOutputBytes) || maxOutputBytes < 1024 ||
-      !Number.isInteger(maxParallelism) || maxParallelism < 1 || maxParallelism > 4) {
+      !Number.isInteger(maxParallelism) || maxParallelism < 1 || maxParallelism > MAX_TERMINAL_BATCH_PARALLELISM) {
     throw new Error('TERMINAL_BATCH_EXECUTOR_INPUT_INVALID');
   }
   const results = new Array(commands.length);

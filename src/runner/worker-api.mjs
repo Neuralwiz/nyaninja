@@ -3055,13 +3055,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   if (executionAgent && projectCoordinator) {
     registry.register({
       name: 'terminal_batch',
-      description: 'Run 2–6 independent read-only terminal diagnostics concurrently (up to 4 at once) against one immutable project workspace snapshot. This is genuinely parallel inside the Linux container, but accepts only shell-free observational commands (git status/diff/log, rg/grep, ls/find/cat/head/tail/wc, runtime version checks). It rejects shell operators, scripts, installs, writes, destructive git operations and command execution flags. Use it for independent inspections; use terminal_exec for changes/builds/tests and terminal_job for persistent or long-running processes.',
+      description: 'Run 2–4 independent read-only terminal diagnostics concurrently against one immutable project workspace snapshot. This is genuinely parallel inside the Linux container, but accepts only shell-free observational commands (git status/diff/log, rg/grep, ls/find/cat/head/tail/wc, runtime version checks). It rejects shell operators, scripts, installs, writes, destructive git operations and command execution flags. Use it for independent inspections; use terminal_exec for changes/builds/tests and terminal_job for persistent or long-running processes.',
       risk: 'read', version: '1.0.0', capabilities: ['process.execute', 'workspace.read'],
       effects: ['process', 'workspace.read'],
       inputSchema: {
         type: 'object',
         properties: {
-          commands: { type: 'array', minItems: 2, maxItems: 6, items: {
+          commands: { type: 'array', minItems: 2, maxItems: 4, items: {
             type: 'object',
             properties: {
               id: { type: 'string', pattern: '^[a-z][a-z0-9_-]{0,31}$' },

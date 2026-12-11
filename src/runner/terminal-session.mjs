@@ -13,9 +13,6 @@ export const TERMINAL_HEAD_CHARS = 2_000;
 const TERMINAL_TAIL_CHARS = MAX_TERMINAL_OUTPUT_CHARS - TERMINAL_HEAD_CHARS;
 export const MAX_JOB_WAIT_SECONDS = 300;
 export const MAX_RUNNING_JOBS = 6;
-// A diagnostic wave may contain six tasks; the executor schedules at most four at once.
-export const MAX_TERMINAL_BATCH_COMMANDS = 6;
-export const MAX_TERMINAL_BATCH_PARALLELISM = 4;
 export const MAX_DOWNLOAD_BYTES = 8 * 1024 * 1024;
 export const MAX_UPLOAD_BYTES = 1024 * 1024;
 export const RESERVED_PREVIEW_PORTS = new Set([22]);
@@ -256,7 +253,7 @@ export function validateTerminalCwd(cwd) {
 /** Validate a small batch of shell-free, read-only diagnostics for parallel execution. */
 export function validateTerminalBatchInput(input = {}) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
-      !Array.isArray(input.commands) || input.commands.length < 2 || input.commands.length > MAX_TERMINAL_BATCH_COMMANDS) {
+      !Array.isArray(input.commands) || input.commands.length < 2 || input.commands.length > 4) {
     throw new Error('TERMINAL_BATCH_COMMANDS_INVALID');
   }
   const ids = new Set();

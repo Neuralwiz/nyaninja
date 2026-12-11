@@ -14,7 +14,8 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
       { id: 'search', command: 'rg -n TODO src' },
       { id: 'version', command: 'node --version' },
       { id: 'python', command: 'python3 --version' },
-      { id: 'files', command: 'ls src' }
+      { id: 'files', command: 'ls src' },
+      { id: 'root', command: 'pwd' }
     ]
   });
   let active = 0, maximum = 0;
@@ -38,7 +39,7 @@ test('terminal batch runs independent allowlisted diagnostics concurrently on on
   assert.equal(maximum, 4, 'six diagnostics are admitted but container fan-out stays bounded at four');
   assert.equal(result.status, 'completed');
   assert.equal(result.commandCount, 6);
-  assert.deepEqual(result.commands.map(item => item.id), ['status', 'search', 'version', 'python', 'files']);
+  assert.deepEqual(result.commands.map(item => item.id), ['status', 'search', 'version', 'python', 'files', 'root']);
   assert.ok(calls.every(call => call.argv[0] === 'timeout' && !call.argv.includes('bash')));
   assert.equal(result.commands[0].success, true);
 });
