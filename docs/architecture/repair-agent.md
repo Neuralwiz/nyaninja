@@ -98,3 +98,8 @@ The integrated Project Rescue path opts into `includeBaselineComparison`. When a
 The baseline result is included in the Change Capsule and as a separate `baseline_evaluation` observation in the Repair Evidence Graph. It carries the same baseline source digest, evaluator digest, source commit and workspace revision as the candidate observations. A baseline result is only `passed` when execution completed, exit code was zero, tests passed and the evaluator digest matched. An incomplete baseline remains `unknown`/ `not_run`; it is never upgraded to a failure or a pass by inference.
 
 This makes the core comparison inspectable: unchanged baseline and candidate are evaluated under the same frozen criteria. It does not by itself prove runtime correctness; the subsequent same-Mission build, exact-artifact Browser Run and separately bound verifier remain required.
+
+
+### Exact artifact browser proof gate
+
+The repair-verification orchestrator only records the build check as passed when the captured artifact manifest contains a well-formed SHA-256 digest bound to the repair workspace revision. The compiled-artifact Browser Run must then identify that exact digest, report an inspected page in the completed ready state, capture a screenshot, and report zero browser/resource/image errors. A missing screenshot, malformed artifact digest, or incomplete inspection keeps the relevant check `unknown`; the independent verifier is not called until both upstream checks pass. This is intentionally stricter than accepting a generic successful build or a browser status label.
