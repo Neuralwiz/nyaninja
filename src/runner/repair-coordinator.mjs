@@ -13,6 +13,7 @@ import { createDurableObjectMissionRunLeaseStore } from '../core/durable-object-
 import { createDurableObjectProjectWorkspaceStore } from '../core/durable-object-project-workspace-store.mjs';
 import { createDurableObjectProjectAssetStore } from '../core/durable-object-project-asset-store.mjs';
 import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-game-asset-budget-store.mjs';
+import { createDurableObjectMissionCostBudgetStore } from '../core/durable-object-mission-cost-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
 import { createRunnerBridge } from './runner-bridge.mjs';
@@ -67,6 +68,16 @@ export class RepairCoordinator extends DurableObject {
     }
     this.gameAssetBudgetStore = createDurableObjectGameAssetBudgetStore({
       storage: ctx.storage, budgetUsd: configuredAssetBudget
+    });
+    const configuredMissionCostBudgetUsd = env.MISSION_MODEL_COST_BUDGET_USD == null
+      ? 5 : Number(env.MISSION_MODEL_COST_BUDGET_USD);
+    if (!Number.isFinite(configuredMissionCostBudgetUsd) ||
+        configuredMissionCostBudgetUsd < 0.01 || configuredMissionCostBudgetUsd > 1000) {
+      throw new Error('MISSION_MODEL_COST_BUDGET_CONFIG_INVALID');
+    }
+    this.missionModelCostBudgetStore = createDurableObjectMissionCostBudgetStore({
+      storage: ctx.storage,
+      budgetMicroUsd: Math.round(configuredMissionCostBudgetUsd * 1_000_000)
     });
     this.projectOwnerAccessStore = createProjectOwnerAccessStore({ storage: ctx.storage });
     this.worldSessionStore = createWorldSessionStore({ storage: ctx.storage });
@@ -323,6 +334,9 @@ export class RepairCoordinator extends DurableObject {
   reserveGameAssetBudget(input) { return this.gameAssetBudgetStore.reserve(input); }
   settleGameAssetBudget(input) { return this.gameAssetBudgetStore.settle(input); }
   getGameAssetBudget() { return this.gameAssetBudgetStore.get(); }
+  reserveMissionModelCost(input) { return this.missionModelCostBudgetStore.reserve(input); }
+  settleMissionModelCost(input) { return this.missionModelCostBudgetStore.settle(input); }
+  getMissionModelCostBudget(input) { return this.missionModelCostBudgetStore.get(input); }
 
   listWorkspaceFiles() { return this.projectWorkspaceStore.listFiles(); }
   readWorkspaceFile(input) { return this.projectWorkspaceStore.readFile(input); }
