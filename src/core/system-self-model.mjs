@@ -83,6 +83,34 @@ function missionSnapshot({ registry, missionMemory, missionIdentity, missionExec
   };
 }
 
+function workingMemorySnapshot(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const plan = Array.isArray(value.plan) ? value.plan.slice(0, 16).map((step, index) => ({
+    id: Number.isSafeInteger(step?.id) ? step.id : index + 1,
+    title: safeText(step?.title, 180) ?? 'untitled',
+    status: ['pending', 'in_progress', 'done', 'blocked', 'skipped'].includes(step?.status) ? step.status : 'unknown',
+    ...(step?.note ? { note: safeText(step.note, 240) } : {})
+  })) : [];
+  const findings = Array.isArray(value.findings) ? value.findings.slice(-12).map(finding => ({
+    text: safeText(finding?.text, 360) ?? '',
+    receipts: safeList(finding?.receipts, 8)
+  })).filter(item => item.text) : [];
+  return {
+    goal: safeText(value.goal, 500),
+    plan,
+    findings,
+    nextStep: safeText(value.nextStep, 300),
+    updates: Number.isSafeInteger(value.updates) && value.updates >= 0 ? value.updates : 0,
+    turn: {
+      step: Number.isSafeInteger(value.step) && value.step >= 1 ? value.step : null,
+      maxSteps: Number.isSafeInteger(value.maxSteps) && value.maxSteps >= 1 ? value.maxSteps : null,
+      toolCalls: Number.isSafeInteger(value.toolCalls) && value.toolCalls >= 0 ? value.toolCalls : null,
+      maxToolCalls: Number.isSafeInteger(value.maxToolCalls) && value.maxToolCalls >= 0 ? value.maxToolCalls : null,
+      remainingRunMs: Number.isFinite(value.remainingRunMs) && value.remainingRunMs >= 0 ? Math.floor(value.remainingRunMs) : null
+    }
+  };
+}
+
 function journalSnapshot(journal) {
   const entries = Array.isArray(journal?.entries) ? journal.entries.slice(-MAX_RECEIPTS) : [];
   const counts = {};
@@ -110,7 +138,7 @@ export function buildSystemSelfModel({
   runId, model = null, registry, toolCapabilities = null, missionMemory = false,
   missionIdentity = null, missionExecutionCatalog = [], journal = null,
   policy = {}, specialists = [], workerProfiles = [], repository = null, sourceCommitSha = null,
-  workspaceRevision = null
+  workspaceRevision = null, workingMemory = null
 } = {}) {
   const toolCatalog = toolSnapshot(registry, toolCapabilities);
   const missionExecutionState = missionSnapshot({ registry, missionMemory, missionIdentity, missionExecutionCatalog, toolCapabilities });
@@ -202,6 +230,7 @@ export function buildSystemSelfModel({
       toolTimeoutMs: Number.isSafeInteger(policy.toolTimeoutMs) ? policy.toolTimeoutMs : null
     },
     journal: journalSnapshot(journal),
+    workingMemory: workingMemorySnapshot(workingMemory),
     operatingRules: [
       'This snapshot describes runtime configuration at the start of this run; it is not an authorization token.',
       'A listed tool is only registered and capability-eligible. The trusted authorizer rechecks every call and may still deny it.',

@@ -118,6 +118,33 @@ test('mission DAG is described only when the exact executor path is available', 
   assert.equal(model.bots.profiles[0].toolBindings[0].verifier.name, 'verify_project');
 });
 
+test('self-model carries a bounded, current Mission working-memory snapshot', () => {
+  const model = buildSystemSelfModel({
+    runId: 'working-memory-model',
+    registry: registryFixture(),
+    workingMemory: {
+      goal: 'Repair the failing build without repeating completed work.',
+      plan: [
+        { id: 1, title: 'Inspect the failure', status: 'done' },
+        { id: 2, title: 'Patch the root cause', status: 'in_progress', note: 'Only change the isolated workspace.' }
+      ],
+      findings: [{ text: 'The failure is caused by a stale generated manifest.', receipts: ['r-001'] }],
+      nextStep: 'Run the independent regression suite.',
+      updates: 3,
+      step: 4, maxSteps: 12, toolCalls: 7, maxToolCalls: 24, remainingRunMs: 45000
+    }
+  });
+  assert.equal(model.workingMemory.goal, 'Repair the failing build without repeating completed work.');
+  assert.deepEqual(model.workingMemory.plan.map(item => item.status), ['done', 'in_progress']);
+  assert.equal(model.workingMemory.findings[0].text, 'The failure is caused by a stale generated manifest.');
+  assert.deepEqual(model.workingMemory.findings[0].receipts, ['r-001']);
+  assert.equal(model.workingMemory.nextStep, 'Run the independent regression suite.');
+  assert.deepEqual(model.workingMemory.turn, {
+    step: 4, maxSteps: 12, toolCalls: 7, maxToolCalls: 24, remainingRunMs: 45000
+  });
+  assert.match(formatSystemSelfModel(model), /workingMemory/);
+});
+
 test('agent receives a refreshed self-model in its actual first model context', async () => {
   let received = null;
   const registry = registryFixture();

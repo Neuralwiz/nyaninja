@@ -202,11 +202,11 @@ export async function runAgent({
  }
  // Give the model a live, bounded map of the actual runtime after checkpoint recovery.
  // This is descriptive context only; tool authorization remains enforced at every call.
- const systemSelfModel=buildSystemSelfModel({
+ let systemSelfModel=buildSystemSelfModel({
   runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
   journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision
  });
- const systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
+ let systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
  const upsertSystemSelfModel=list=>{
   const index=list.findIndex(message=>message?.role==='system'&&typeof message.content==='string'&&
    message.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL (runtime-derived; not permission):'));
@@ -266,6 +266,20 @@ export async function runAgent({
  });
  const emit=event=>{try{onEvent?.(event);}catch{}};
  const remainingRunMs=()=>Math.max(0,activeBudgetMs-(now()-activeStartedAt));
+ const refreshSystemSelfModel=step=>{
+  systemSelfModel=buildSystemSelfModel({
+   runId,model:{provider:model.provider,name:model.model},registry,toolCapabilities,missionMemory,missionIdentity,missionExecutionCatalog,
+   journal,policy,specialists:specialistRoster,workerProfiles,repository,sourceCommitSha,workspaceRevision,
+   workingMemory:mission?{
+    goal:mission.goal,plan:mission.plan,findings:mission.findings,nextStep:mission.nextStep,updates:mission.updates,
+    step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,remainingRunMs:remainingRunMs()
+   }:{step,maxSteps:policy.maxSteps,toolCalls,maxToolCalls:policy.maxToolCalls,remainingRunMs:remainingRunMs()}
+  });
+  systemSelfModelMessage={role:'system',content:formatSystemSelfModel(systemSelfModel)};
+  upsertSystemSelfModel(messages);
+  upsertSystemSelfModel(baseMessages);
+ };
+
  const saveCheckpoint=async step=>{
   if(!checkpointStore||checkpointDisabled)return;
   const sequence=checkpointSequence+1;
@@ -313,6 +327,7 @@ export async function runAgent({
   if(signal?.aborted)return {status:'cancelled',reason:'OWNER_CANCELLED',receipts:allReceipts,journal};
   if(policy.maxContextImages>=0&&retireOldToolImages(messages,policy.maxContextImages)>0)emit({type:'agent.context_images_retired',step});
   if(remainingRunMs()<=0)return {status:'blocked',reason:'RUN_TIME_BUDGET',receipts:allReceipts,journal};
+  refreshSystemSelfModel(step);
   if(mission) {
    const stepsLeft=policy.maxSteps-step;
    if(stepsLeft===policy.budgetNoteStepsLeft&&policy.maxSteps>policy.budgetNoteStepsLeft*2)
