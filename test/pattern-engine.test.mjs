@@ -596,3 +596,39 @@ test('proven and supported patterns survive a new project run; falsified pattern
   assert.equal(second.patternEngine.getPattern(falsified.patternId)?.patternId, falsified.patternId,
     'falsified history remains inspectable, but it is not trusted retrieval context');
 });
+
+
+test('independently proven pattern outcomes can be persisted and restored without inheriting candidate trust', async () => {
+  const memories = [];
+  const projectMemoryStore = {
+    async remember(input) {
+      const row = { id: 'mem_pattern_proven', kind: input.kind, status: 'active', metadata: structuredClone(input.metadata) };
+      memories.splice(0, memories.length, row);
+      return { created: true, record: row };
+    },
+    async list() { return structuredClone(memories); }
+  };
+  const first = createNyaNinjaRuntime({
+    runId: 'pattern-proof-source-run', projectId: 'project-proof', missionId: 'mission-proof',
+    projectMemoryStore,
+    verifyPatternProof: async ({ scope }) => ({
+      verified: true, independent: true, status: 'passed', scope, verifierId: 'holdout-verifier'
+    })
+  });
+  const pattern = await first.patternEngine.createPattern(cardInput());
+  await first.patternEngine.recordOutcome({
+    patternId: pattern.patternId, outcome: 'proven_in_scope', evidenceRefs: ['holdout-receipt'],
+    scope: 'source-repair', baselineDigest: 'a'.repeat(64), candidateDigest: 'b'.repeat(64),
+    conclusion: 'Independent holdout passed for the exact source-repair scope'
+  });
+  assert.equal(memories.length, 1);
+  assert.equal(memories[0].metadata.outcome.independentVerifier, true);
+  const next = createNyaNinjaRuntime({
+    runId: 'pattern-proof-next-run', projectId: 'project-proof', projectMemoryStore
+  });
+  await next.patternEngine.hydrateProjectMemory(await projectMemoryStore.list(), { projectId: 'project-proof' });
+  const retrieved = await next.patternEngine.retrieve({ query: 'evidence-bound repair' });
+  assert.equal(retrieved.length, 1);
+  assert.equal(retrieved[0].patternId, pattern.patternId);
+  assert.equal(retrieved[0].maturity, 'proven_in_scope');
+});
