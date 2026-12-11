@@ -428,7 +428,7 @@ function createTurn(item,{live=true}={}){
  const planHead=document.createElement("div");planHead.className="mission-plan-head";
  const planEyebrow=document.createElement("span");planEyebrow.className="mission-plan-eyebrow";planEyebrow.textContent="UPPGIFTSPLAN";
  const planCount=document.createElement("span");planCount.className="mission-plan-count";planCount.textContent="0 av 0 klara";
- const planTrack=document.createElement("span");planTrack.className="mission-plan-track";planTrack.setAttribute("aria-hidden","true");
+ const planTrack=document.createElement("span");planTrack.className="mission-plan-track";planTrack.setAttribute("role","progressbar");planTrack.setAttribute("aria-label","Slutförda uppgifter");planTrack.setAttribute("aria-valuemin","0");planTrack.setAttribute("aria-valuemax","0");planTrack.setAttribute("aria-valuenow","0");
  const planFill=document.createElement("span");planFill.className="mission-plan-fill";planTrack.append(planFill);
  planHead.append(planEyebrow,planCount);planCard.append(planHead,planTrack);
  const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");planCard.append(plan);
@@ -771,10 +771,15 @@ function renderMissionPlan(assistant,payload){
  });
  turn.plan.replaceChildren(...rows());
  turn.plan.hidden=!steps.length;turn.planCard.hidden=!steps.length;turn.planTotal=steps.length;turn.planDone=steps.filter(item=>item.status==="done").length;
- const finished=turn.planDone+steps.filter(item=>item.status==="skipped").length;
- turn.planCount.textContent=turn.planDone+" av "+steps.length+" klara";
+ const skipped=steps.filter(item=>item.status==="skipped").length;
+ const blocked=steps.filter(item=>item.status==="blocked").length;
+ turn.planCount.textContent=turn.planDone+" av "+steps.length+" klara"+(skipped?" · "+skipped+" överhoppade":"");
  turn.planCount.dataset.complete=String(turn.planDone===steps.length);
- turn.planFill.style.width=(steps.length?Math.round(finished/steps.length*100):0)+"%";
+ const completion=steps.length?Math.round(turn.planDone/steps.length*100):0;
+ turn.planFill.style.width=completion+"%";
+ turn.planTrack.setAttribute("aria-valuemax",String(steps.length));
+ turn.planTrack.setAttribute("aria-valuenow",String(turn.planDone));
+ turn.planTrack.setAttribute("aria-valuetext",turn.planDone+" av "+steps.length+" klara"+(skipped?", "+skipped+" överhoppade":"")+(blocked?", "+blocked+" blockerade":""));
  turn.planCard.dataset.progress=turn.planDone===steps.length?"complete":steps.some(item=>item.status==="blocked")?"blocked":"active";
  const next=String(payload.nextStep||"").trim();
  turn.next.textContent=next?"Nästa steg · "+next.slice(0,300):"";turn.next.hidden=!next;
