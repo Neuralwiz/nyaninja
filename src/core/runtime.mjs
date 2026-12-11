@@ -120,6 +120,13 @@ export function createNyaNinjaRuntime({
     const authorizer = input.authorizeTask ?? authorizeMissionTask;
     const pendingJournalWrites = [];
     const taskReceiptTips = new Map();
+  for (const entry of sharedJournal.entries ?? []) {
+    const correlationId = entry?.input?.correlationId;
+    if (typeof correlationId === 'string' && entry?.name?.startsWith('mission.task_') &&
+        typeof entry.hash === 'string' && /^[a-f0-9]{64}$/.test(entry.hash)) {
+      taskReceiptTips.set(correlationId, entry.hash);
+    }
+  }
     let journalWriteError = null;
     const onEvent = async event => {
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
