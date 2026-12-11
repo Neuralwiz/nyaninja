@@ -9,7 +9,7 @@ export async function armRunnerReconciliationAlarm(
   storage,
   { now = Date.now, delayMs = RUNNER_RECONCILIATION_DELAY_MS } = {}
 ) {
-  if (!storage || typeof storage.getAlarm !== 'function' || typeof storage.setAlarm !== 'function') {
+  if (!storage || typeof storage.setAlarm !== 'function') {
     throw new Error('RUNNER_RECONCILIATION_ALARM_STORAGE_INVALID');
   }
   if (typeof now !== 'function' || !Number.isSafeInteger(delayMs) || delayMs < 1_000 || delayMs > 60_000) {
@@ -22,7 +22,9 @@ export async function armRunnerReconciliationAlarm(
   const targetAt = nowMs + delayMs;
   if (!Number.isSafeInteger(targetAt)) throw new Error('RUNNER_RECONCILIATION_ALARM_TIME_INVALID');
 
-  const currentAt = await storage.getAlarm();
+  // Older deterministic test adapters expose setAlarm but not getAlarm. In that
+  // case, safely arm the wakeup; production Durable Object storage supports both.
+  const currentAt = typeof storage.getAlarm === 'function' ? await storage.getAlarm() : null;
   if (Number.isSafeInteger(currentAt) && currentAt <= targetAt) {
     return { status: 'already_armed', alarmAt: currentAt };
   }

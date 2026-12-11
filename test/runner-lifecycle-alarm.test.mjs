@@ -37,6 +37,14 @@ test('a new outbox write pulls a distant lease alarm forward', async () => {
   assert.deepEqual(state.writes, [15_000]);
 });
 
+test('storage adapters without getAlarm still receive a durable wakeup', async () => {
+  const writes = [];
+  const state = { async setAlarm(value) { writes.push(value); } };
+  const result = await armRunnerReconciliationAlarm(state, { now: () => 20_000 });
+  assert.deepEqual(result, { status: 'armed', alarmAt: 25_000 });
+  assert.deepEqual(writes, [25_000]);
+});
+
 test('invalid alarm storage and scheduling options fail closed', async () => {
   await assert.rejects(() => armRunnerReconciliationAlarm({}, { now: () => 1_000 }));
   await assert.rejects(() => armRunnerReconciliationAlarm(storage(), { now: () => 1_000, delayMs: 100 }));
