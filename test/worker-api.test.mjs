@@ -3734,6 +3734,9 @@ test('Bot Profile registry routes require project-owner access and expose versio
   const list = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, { headers }), env));
   assert.equal(list.status, 200);
   assert.equal(list.body.profiles[0].id, 'researcher');
+  const detail = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path + '/researcher?version=1.0.0', { headers }), env));
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.profile.version, '1.0.0');
   const profile = {
     id: 'researcher', version: '2.0.0', role: 'Research specialist',
     description: 'Updated research specialist.', mode: 'mission_worker',
