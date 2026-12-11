@@ -2619,12 +2619,13 @@ test('Grok Imagine asset generation is gated on the existing XAI key and writes 
 
 test('project build wires source, signed-artifact and Browser Run evidence into asset audit', async () => {
   const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  const browserContract = await readFile(new URL('../src/runner/artifact-browser-contract.mjs', import.meta.url), 'utf8');
   assert.match(source, /auditProjectAssetUsage\(/);
   assert.match(source, /const scopedProjectAssets = projectAssets\.filter/);
   assert.match(source, /assets: scopedProjectAssets/);
   assert.match(source, /const binaryAssetDigest = projectBinaryAssetInputDigest\(binaryAssets\)/);
   assert.match(source, /binaryAssetDigest;\s*const priorBuild = projectBuildResults\.get\(buildKey\)/);
-  assert.match(source, /assetResources: performance\.getEntriesByType\('resource'\)/);
+  assert.match(browserContract, /assetResources: performance\.getEntriesByType\('resource'\)/);
   assert.match(source, /build\.project_asset_audit_completed/);
   assert.match(source, /assetAudit,/);
   assert.match(source, /assetAudit: output\?\.assetAudit/);
