@@ -7070,10 +7070,12 @@ export async function handleRepairControlRequest(request, env) {
             return left.runId.localeCompare(right.runId) || left.seq - right.seq;
           });
         const items = allItems.slice(-limit);
+        const chainIntegrity = runSnapshots.length === 0 ? 'not_available'
+          : runSnapshots.every(snapshot => snapshot.journalEntryCount > 0) ? 'verified' : 'incomplete';
         return response(200, {
           ok: true, schema: 'nyaninja/mission-replay/v1', missionId,
           source: 'durable_run_journal',
-          chainIntegrity: runSnapshots.length > 0 ? 'verified' : 'not_available',
+          chainIntegrity,
           outcomeVerification: 'not_asserted',
           runCount: runSnapshots.length,
           journalEntryCount: runSnapshots.reduce((sum, snapshot) => sum + snapshot.journalEntryCount, 0),
@@ -7083,7 +7085,7 @@ export async function handleRepairControlRequest(request, env) {
             runId: runIds[index],
             headHash: snapshot.headHash,
             journalEntryCount: snapshot.journalEntryCount,
-            chainIntegrity: snapshot.chainIntegrity
+            chainIntegrity: snapshot.journalEntryCount > 0 ? snapshot.chainIntegrity : 'incomplete'
           })),
           items
         });
