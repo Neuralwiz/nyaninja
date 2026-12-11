@@ -28,7 +28,7 @@ test('inferred or synthetic evidence cannot trigger an interrupt', () => {
       evidence: [{ kind: 'inferred', ref: 'model:guess' }]
     })]
   });
-  assert.equal(result.status, 'interrupt_required');
+  assert.equal(result.status, 'focus_selected');
   assert.equal(result.focus.id, 'unproven-danger');
   assert.equal(result.ranked[0].interruptEligible, false);
   assert.equal(result.ranked[0].reason, 'OBSERVED_EVIDENCE_REQUIRED_FOR_INTERRUPT');
@@ -61,7 +61,7 @@ test('runtime journals the attention decision in its existing RunJournal', async
   const result = await runtime.evaluateCognitiveAttention({
     signals: [signal('safety-stop', { kind: 'safety', severity: 85, urgency: 90, confidence: 95 })]
   });
-  assert.equal(result.status, 'focus_selected');
+  assert.equal(result.status, 'interrupt_required');
   assert.match(result.journalReceipt.hash, /^[a-f0-9]{64}$/);
   assert.equal(runtime.journal.entries.at(-1).name, 'cognition.attention_evaluated');
   assert.equal(runtime.journal.entries.at(-1).status, 'completed');
