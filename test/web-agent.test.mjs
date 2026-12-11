@@ -50,6 +50,35 @@ test('action contract accepts only typed actions with refs and http(s) navigatio
   }
 });
 
+test('navigation rejects local and private targets while preserving the isolated project preview', () => {
+  assert.equal(validateBrowserAction({ type: 'navigate', url: 'https://example.com/path#section' }).url, 'https://example.com/path');
+  assert.equal(validateBrowserAction({ type: 'navigate', url: 'http://preview.internal/' }).url, 'http://preview.internal/');
+  assert.equal(validateBrowserAction({ type: 'navigate', url: 'https://[2606:4700:4700::1111]/' }).url, 'https://[2606:4700:4700::1111]/');
+
+  const blocked = [
+    'http://localhost/',
+    'http://127.0.0.1/',
+    'http://2130706433/',
+    'http://10.1.2.3/',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://172.16.0.1/',
+    'http://192.168.1.1/',
+    'http://100.64.0.1/',
+    'http://[::1]/',
+    'http://[fd00::1]/',
+    'http://[fe80::1]/',
+    'http://[::ffff:127.0.0.1]/',
+    'http://[2001:db8::1]/',
+    'http://metadata.google.internal/',
+    'http://service.internal/',
+    'http://example.local/',
+    'https://user:pass@example.com/',
+    'https://example.com:8443/',
+    'http://preview.internal:5173/'
+  ];
+  for (const url of blocked) assert.throws(() => validateBrowserAction({ type: 'navigate', url }), undefined, url);
+});
+
 test('risk classifier pauses send, buy, delete, post and POST form submits but not routine browsing', () => {
   const click = { type: 'click', ref: 'e1' };
   const level = target => classifyBrowserActionRisk({ action: click, target: { role: 'button', ...target }, pageUrl: 'https://shop.example/cart' }).level;
