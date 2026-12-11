@@ -16,7 +16,7 @@ import { createDurableObjectGameAssetBudgetStore } from '../core/durable-object-
 import { createDurableObjectMissionCostBudgetStore } from '../core/durable-object-mission-cost-budget-store.mjs';
 import { createDurableObjectMissionAttachmentStore } from '../core/durable-object-mission-attachment-store.mjs';
 import { createDurableObjectProjectMemoryStore } from '../core/project-memory.mjs';
-import { createRunnerBridge } from './runner-bridge.mjs';
+import { createRunnerBridge, projectRunnerJobToMissionTaskState } from './runner-bridge.mjs';
 import { createProjectOwnerAccessStore } from './project-access.mjs';
 import { createProjectConnectionVault } from './project-connection-vault.mjs';
 import { createGitHubOAuthStateStore } from './github-oauth-state.mjs';
@@ -129,26 +129,7 @@ export class RepairCoordinator extends DurableObject {
       const current = states?.[link.taskId];
       // A settled, expired, erased or otherwise terminal claim is never replayed.
       if (!current || current.status !== 'running' || current.claimId !== link.claimId) continue;
-      const verification = job.verification;
-      const state = job.state === 'needs_reconciliation' || !verification ||
-        verification.status === 'needs_human'
-        ? { status: 'unknown', reason: verification?.status === 'needs_human'
-            ? 'RUNNER_VERIFICATION_NEEDS_HUMAN' : 'RUNNER_OUTCOME_REQUIRES_RECONCILIATION' }
-        : {
-            status: 'completed',
-            result: {
-              runnerJobId: job.jobId,
-              resultDigest: job.resultDigest,
-              receiptDigest: job.receiptDigest
-            },
-            verification: {
-              status: verification.status === 'passed' ? 'passed' : 'failed',
-              verifierId: verification.verifierId,
-              evaluatorSha256: verification.evaluatorSha256,
-              evidenceDigest: verification.evidenceDigest
-            },
-            completedAt: job.updatedAt
-          };
+      const state = projectRunnerJobToMissionTaskState(job);
       try {
         const result = await this.missionTaskStore.settleTask({
           ...identity, claimId: link.claimId, state, now: Date.now()
