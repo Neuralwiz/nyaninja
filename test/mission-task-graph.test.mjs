@@ -157,4 +157,18 @@ test('mission plans bind worker assignments to trusted bot profile versions and 
     plan: plan([task('research', { worker: { id: 'researcher', version: '1.0.0' }, risk: 'write' })]),
     capabilityProfiles: profiles, botProfiles
   }), /MISSION_TASK_RISK_EXCEEDS_PROFILE/);
+  const writeCapability = { id: 'builder-cap', version: '1.0.0', permissions: ['workspace.write'], maxRisk: 'write' };
+  const readOnlyBot = {
+    ...botProfiles[0], id: 'read-only-builder',
+    capabilities: [{ id: 'builder-cap', version: '1.0.0' }],
+    permissions: ['workspace.write'], maxRisk: 'read'
+  };
+  assert.throws(() => compileMissionPlan({
+    plan: plan([task('write', {
+      capability: { id: 'builder-cap', version: '1.0.0' },
+      risk: 'write', permissions: ['workspace.write'],
+      worker: { id: 'read-only-builder', version: '1.0.0' }
+    })]),
+    capabilityProfiles: [...profiles, writeCapability], botProfiles: [readOnlyBot]
+  }), /MISSION_BOT_RISK_EXCEEDS_PROFILE/);
 });
