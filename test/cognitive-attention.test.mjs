@@ -66,3 +66,36 @@ test('runtime journals the attention decision in its existing RunJournal', async
   assert.equal(runtime.journal.entries.at(-1).name, 'cognition.attention_evaluated');
   assert.equal(runtime.journal.entries.at(-1).status, 'completed');
 });
+
+test('journal attention derives current blockers and closes them after a later successful receipt', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'cognitive-journal-attention-test' });
+  await runtime.journal.append({
+    kind: 'tool', name: 'project_build', status: 'failed',
+    input: { command: 'npm run build' }, output: { exitCode: 1 }
+  });
+  const blocked = await runtime.evaluateJournalAttention();
+  assert.equal(blocked.status, 'focus_selected');
+  assert.equal(blocked.focus.kind, 'blocker');
+  assert.equal(blocked.focus.id, 'r1');
+
+  await runtime.journal.append({
+    kind: 'tool', name: 'project_build', status: 'ok',
+    input: { command: 'npm run build' }, output: { exitCode: 0 }
+  });
+  const recovered = await runtime.evaluateJournalAttention();
+  assert.equal(recovered.status, 'no_active_signal');
+  assert.equal(recovered.focus, null);
+  assert.equal(runtime.journal.entries.at(-1).name, 'cognition.attention_evaluated');
+});
+
+test('unknown journal outcomes become knowledge gaps, never blockers or success', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'cognitive-journal-unknown-test' });
+  await runtime.journal.append({
+    kind: 'tool', name: 'browser_run', status: 'unknown',
+    input: { artifactDigest: 'a'.repeat(64) }, output: { reason: 'RUNNER_DISCONNECTED' }
+  });
+  const result = await runtime.evaluateJournalAttention();
+  assert.equal(result.focus.kind, 'knowledge_gap');
+  assert.equal(result.focus.id, 'r1');
+  assert.equal(result.policy.actionTaken, false);
+});

@@ -4,7 +4,7 @@ import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
-import { rankCognitiveAttention } from './cognitive-attention.mjs';
+import { deriveAttentionSignalsFromJournal, rankCognitiveAttention } from './cognitive-attention.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
@@ -212,6 +212,11 @@ export function createNyaNinjaRuntime({
     });
   };
 
+  const evaluateJournalAttention = async ({ currentFocusId = null, maxFocus = 5, limit = 48 } = {}) => {
+    const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
+    return evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
+  };
+
   const recordCausalExperiment = async experiment => {
     const result = await recordCausalExperimentInJournal({ journal: sharedJournal, experiment });
     if (result.status !== 'admitted' || typeof projectMemoryStore?.remember !== 'function') {
@@ -269,6 +274,7 @@ export function createNyaNinjaRuntime({
     findCausalLessons,
     evaluateMissionTwin,
     evaluateCognitiveAttention,
+    evaluateJournalAttention,
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,

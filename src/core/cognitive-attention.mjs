@@ -104,3 +104,41 @@ export function rankCognitiveAttention({ signals, currentFocusId = null, maxFocu
     })
   });
 }
+
+/**
+ * Derive attention signals from the latest journal receipt for each exact
+ * action signature. A later successful receipt closes an earlier failure;
+ * an unknown/not_run receipt remains a knowledge gap, not a success.
+ */
+export function deriveAttentionSignalsFromJournal(entries, { limit = 48 } = {}) {
+  if (!Array.isArray(entries) || !Number.isSafeInteger(limit) || limit < 1 || limit > MAX_SIGNALS) {
+    fail('COGNITIVE_ATTENTION_JOURNAL_INPUT_INVALID');
+  }
+  const latest = new Map();
+  for (const [index, entry] of entries.entries()) {
+    if (!isRecord(entry) || typeof entry.id !== 'string' || typeof entry.name !== 'string' ||
+        typeof entry.kind !== 'string' || typeof entry.status !== 'string' ||
+        typeof entry.hash !== 'string' || !/^[a-f0-9]{64}$/.test(entry.hash)) continue;
+    const signature = digest({ kind: entry.kind, name: entry.name, input: entry.input ?? null });
+    latest.set(signature, { entry, index });
+  }
+  const rows = [...latest.values()].sort((a, b) => b.index - a.index);
+  const candidates = rows.filter(({ entry }) => ['blocked', 'failed', 'unknown', 'not_run'].includes(entry.status)).slice(0, limit);
+  const newestIndex = Math.max(1, entries.length);
+  return candidates.map(({ entry, index }) => {
+    const unresolved = entry.status === 'blocked' || entry.status === 'failed';
+    const unknown = entry.status === 'unknown';
+    return {
+      id: entry.id,
+      kind: unresolved ? 'blocker' : 'knowledge_gap',
+      status: 'active',
+      severity: entry.status === 'blocked' ? 82 : entry.status === 'failed' ? 72 : unknown ? 62 : 38,
+      urgency: entry.status === 'blocked' ? 72 : entry.status === 'failed' ? 58 : unknown ? 52 : 30,
+      impact: entry.status === 'blocked' ? 75 : entry.status === 'failed' ? 68 : unknown ? 55 : 35,
+      confidence: 100,
+      freshness: Math.round(100 * (index + 1) / newestIndex),
+      goalRelevance: entry.kind === 'mission' ? 80 : 65,
+      evidence: [{ kind: 'observed', ref: 'journal:' + entry.runId + ':' + entry.id, digest: entry.hash }]
+    };
+  });
+}
