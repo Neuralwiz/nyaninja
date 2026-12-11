@@ -154,8 +154,10 @@ const base = 'http://127.0.0.1:' + server.address().port + '/';
 const browser = await chromium.launch(process.env.STUDIO_SMOKE_CHROME ? { executablePath: process.env.STUDIO_SMOKE_CHROME, args: ['--no-sandbox'] } : {});
 const [viewportWidth, viewportHeight] = (process.env.STUDIO_SMOKE_VIEWPORT || '1440x960').split('x').map(Number);
 const page = await browser.newPage({ viewport: { width: viewportWidth, height: viewportHeight } });
-const errors = [];
+const errors = [], consoleErrors = [], failedRequests = [];
 page.on('pageerror', e => errors.push(e.message));
+page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()); });
+page.on('requestfailed', request => failedRequests.push({ url: request.url(), error: request.failure()?.errorText || 'unknown' }));
 page.on('dialog', d => { errors.push('dialog:' + d.message()); d.dismiss(); });
 await page.goto(base, { waitUntil: 'load' });
 const failures = [];
@@ -203,8 +205,8 @@ try {
     composerMode: document.querySelector('#commandForm')?.dataset.mode || null
   }));
   await page.screenshot({ path: resolve(OUTPUT, 'research-timeout.png'), fullPage: true });
-  await writeFile(resolve(OUTPUT, 'research-timeout.json'), JSON.stringify({ error: error.message, pageErrors: errors, diagnostics }, null, 2));
-  throw new Error('RESEARCH_TOOL_STATUS_NOT_RENDERED: ' + JSON.stringify({ pageErrors: errors, diagnostics }));
+  await writeFile(resolve(OUTPUT, 'research-timeout.json'), JSON.stringify({ error: error.message, pageErrors: errors, consoleErrors, failedRequests, diagnostics }, null, 2));
+  throw new Error('RESEARCH_TOOL_STATUS_NOT_RENDERED: ' + JSON.stringify({ pageErrors: errors, consoleErrors, failedRequests, diagnostics }));
 }
 // The draft is rendered once per animation frame; wait for that frame instead of racing it.
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body strong'), null, { timeout: 10000 });
