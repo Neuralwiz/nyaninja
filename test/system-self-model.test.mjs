@@ -53,7 +53,13 @@ test('self-model reports actual tool availability separately from authorization'
     specialists: [
       { id: 'skeptic', role: 'skeptic', focus: 'Challenge assumptions and find counterexamples.', mode: 'read_only_challenge' },
       { id: 'architect', role: 'architect', focus: 'Review architecture and dependencies.', mode: 'read_only_challenge' }
-    ]
+    ],
+    workerProfiles: [{
+      id: 'researcher', version: '1.0.0', role: 'Research specialist',
+      description: 'Collects source-bound facts.', mode: 'mission_worker', maxRisk: 'read',
+      capabilities: [{ id: 'research', version: '1.0.0' }], permissions: ['web.read'],
+      workspaceScope: 'none', independentReviewRequired: true
+    }]
   });
   assert.equal(model.identity.name, 'NyaNinja');
   assert.equal(model.run.workspaceRevision, null, 'an unobserved workspace revision stays explicitly unknown');
@@ -65,6 +71,9 @@ test('self-model reports actual tool availability separately from authorization'
   assert.equal(model.missionExecution.enabled, false);
   assert.equal(model.specialists.entries[0].writeAuthority, false);
   assert.equal(model.specialists.entries[0].focus, 'Challenge assumptions and find counterexamples.');
+  assert.equal(model.bots.configuredCount, 1);
+  assert.equal(model.bots.profiles[0].id, 'researcher');
+  assert.equal(model.bots.profiles[0].writeAuthority, false);
   assert.equal(model.journal.statusCounts.blocked, 1);
   assert.equal(model.journal.statusCounts.unknown, 1);
   assert.equal(model.budgets.maxSteps, 7);
