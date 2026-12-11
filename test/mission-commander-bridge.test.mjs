@@ -1001,3 +1001,45 @@ test('Commander refuses Runner dispatch when the committed Runner binding digest
   assert.equal(f.calls.length, 0);
   assert.equal(f.events.length, 0);
 });
+
+
+test('Commander blocks a Runner capability introduced after a plan was committed without a Runner digest', async () => {
+  const f = fixture({
+    missionRunnerBindingDigest: null,
+    currentProfileDigests: { missionRunnerBindingDigest: 'a'.repeat(64) }
+  });
+  const bridge = createCommanderMissionBridge({
+    ...f, registry, bindings, ...adapters,
+    missionRunnerExecutor: async () => ({ deferred: true, runnerJobId: 'a'.repeat(32) }),
+    missionRunnerBindings: [{
+      capabilityId: 'research', capabilityVersion: '1',
+      id: 'repository-inspector', version: '1',
+      permissions: ['web.read'], maxRisk: 'read', requireApproval: false
+    }],
+    authorizeRunnerTask: async () => ({ allowed: true, approved: true })
+  });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMMANDER_RUNNER_BINDINGS_CHANGED');
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.events.length, 0);
+});
+
+test('Commander requires a current Runner digest source whenever Runner bindings are configured', async () => {
+  const f = fixture({ missionRunnerBindingDigest: null, currentProfileDigests: null });
+  const bridge = createCommanderMissionBridge({
+    ...f, registry, bindings, ...adapters,
+    missionRunnerExecutor: async () => ({ deferred: true, runnerJobId: 'a'.repeat(32) }),
+    missionRunnerBindings: [{
+      capabilityId: 'research', capabilityVersion: '1',
+      id: 'repository-inspector', version: '1',
+      permissions: ['web.read'], maxRisk: 'read', requireApproval: false
+    }],
+    authorizeRunnerTask: async () => ({ allowed: true, approved: true })
+  });
+  const result = await bridge.executeCommitted({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.reason, 'COMMANDER_RUNNER_BINDING_DIGEST_CHECK_UNAVAILABLE');
+  assert.equal(f.calls.length, 0);
+  assert.equal(f.events.length, 0);
+});
