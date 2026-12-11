@@ -50,6 +50,9 @@ const stub = {
   async getJob(id) { calls.push(['getJob', id]); return { jobId: id }; },
   async appendMissionEvent(command) { calls.push(['appendMissionEvent', command]); return { created: true, event: { seq: 1 }, mission: { missionId: command.missionId, state: 'accepted' } }; },
   async getMission(query) { calls.push(['getMission', query]); return { missionId: query.missionId, state: 'accepted' }; },
+  async listBotProfiles(input) { calls.push(['listBotProfiles', input]); return [{ id: 'researcher', version: '1.0.0', status: 'active' }]; },
+  async registerBotProfile(input) { calls.push(['registerBotProfile', input]); return { id: input.profile.id, version: input.profile.version, status: 'active' }; },
+  async retireBotProfile(input) { calls.push(['retireBotProfile', input]); return { id: input.id, version: input.expectedCurrentVersion, status: 'retired' }; },
   async createRunnerPairing(input) {
     calls.push(['createRunnerPairing', input]);
     return { pairingId: 'pairing-1', pairingCode: 'p'.repeat(43), expiresAt: '2026-12-07T18:00:00.000Z' };
@@ -3720,3 +3723,36 @@ test('GitHub repository snapshots expose runner materialization preflight withou
   assert.match(api, /materialization: 'not_run'/);
   assert.match(api, /materializationPreflight:/);
 });
+
+test('Bot Profile registry routes require project-owner access and expose versioned CRUD semantics', async () => {
+  calls.length = 0;
+  const path = '/v1/projects/' + previewProjectId + '/bots';
+  const denied = await parsed(await handleRepairControlRequest(request(path, { method: 'GET' }), env));
+  assert.equal(denied.status, 401);
+  assert.equal(denied.body.error, 'PROJECT_ACCESS_COOKIE_REQUIRED');
+  const headers = { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey) };
+  const list = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, { headers }), env));
+  assert.equal(list.status, 200);
+  assert.equal(list.body.profiles[0].id, 'researcher');
+  const profile = {
+    id: 'researcher', version: '2.0.0', role: 'Research specialist',
+    description: 'Updated research specialist.', mode: 'mission_worker',
+    maxRisk: 'read', capabilities: [{ id: 'research', version: '1.0.0' }],
+    permissions: ['web.read'], workspaceScope: 'none', independentReviewRequired: true
+  };
+  const created = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    method: 'POST', headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ profile, expectedCurrentVersion: '1.0.0' })
+  }), env));
+  assert.equal(created.status, 201);
+  const registerCall = calls.find(call => call[0] === 'registerBotProfile');
+  assert.equal(registerCall[1].actor.kind, 'owner');
+  assert.equal(registerCall[1].actor.id, previewProjectId);
+  const retired = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path + '/researcher', {
+    method: 'DELETE', headers: { ...headers, 'content-type': 'application/json' },
+    body: JSON.stringify({ expectedCurrentVersion: '2.0.0' })
+  }), env));
+  assert.equal(retired.status, 200);
+  assert.equal(calls.find(call => call[0] === 'retireBotProfile')[1].expectedCurrentVersion, '2.0.0');
+});
+
