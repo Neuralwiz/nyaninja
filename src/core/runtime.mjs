@@ -350,7 +350,11 @@ export function createNyaNinjaRuntime({
         idempotency: input?.idempotency ?? idempotency ?? undefined,
         checkpointStore: input?.checkpointStore ?? agentCheckpointStore ?? undefined,
         checkpointKey: input?.checkpointKey ?? input?.runId ?? runId,
-        patternEngine
+        patternEngine,
+        repository: input?.repository ?? repository,
+        sourceCommitSha: input?.sourceCommitSha ?? sourceCommitSha,
+        workspaceRevision: input?.workspaceRevision ?? workspaceRevision,
+        specialistRoster: specialists.map(specialist => ({ id: specialist.id }))
       });
       await evaluateJournalAttention();
       await consolidateMissionExperience();
