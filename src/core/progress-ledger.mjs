@@ -35,7 +35,8 @@ function stable(value, depth = 0, strip = true) {
  if (typeof value !== 'object') return value;
  if (depth > 6) return '[deep]';
  if (Array.isArray(value)) return value.slice(0, 200).map(item => stable(item, depth + 1, strip));
- // A null-prototype record preserves adversarial keys such as __proto__ as data.\n const out = Object.create(null);
+ // A null-prototype record preserves adversarial keys such as __proto__ as data.
+ const out = Object.create(null);
  for (const key of Object.keys(value).sort()) if (!strip || !VOLATILE_KEYS.has(key)) out[key] = stable(value[key], depth + 1, strip);
  return out;
 }
