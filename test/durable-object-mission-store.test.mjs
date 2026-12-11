@@ -588,3 +588,22 @@ test('newly registered durable Bot Profiles can be assigned to subsequent Missio
   assert.equal(digests.botProfileDigest, committed.mission.botProfileDigest);
 });
 
+test('a deployment-staged Bot Profile version is activated only by an owner CAS transition', async () => {
+  const v1 = {
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Original profile.', mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1.0.0' }],
+    permissions: ['web.read'], workspaceScope: 'none', independentReviewRequired: true
+  };
+  const v2 = { ...v1, version: '2.0.0', description: 'Staged immutable profile.' };
+  const storage = fakeStorage();
+  const first = createDurableObjectMissionStore({ storage, capabilityProfiles, botProfiles: [v1] });
+  createDurableObjectMissionStore({ storage, capabilityProfiles, botProfiles: [v1, v2] });
+  assert.equal((await first.getBotProfile({ id: 'researcher' })).version, '1.0.0');
+  await first.registerBotProfile({
+    profile: v2, expectedCurrentVersion: '1.0.0', actor: { kind: 'owner', id: 'project-owner' }
+  });
+  assert.equal((await first.getBotProfile({ id: 'researcher' })).version, '2.0.0');
+  assert.equal((await first.getBotProfile({ id: 'researcher', version: '1.0.0' })).status, 'superseded');
+});
+
