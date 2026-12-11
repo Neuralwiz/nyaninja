@@ -4,7 +4,7 @@
 // Markdown with safe links, an honest "waiting for approval" state with a Swedish approval card,
 // and a new message closing (and declining) an open approval.
 import { createServer } from 'node:http';
-import { mkdir, readFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
@@ -189,7 +189,23 @@ await new Promise((resolveRequest, rejectRequest) => {
 const firstIdentity = chatRequestIdentities[0];
 check('the very first chat request creates a real project Mission and unique owner-message identity',
   /^[a-f0-9]{32}$/.test(firstIdentity.projectId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.missionId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.clientMessageId || ''), JSON.stringify(firstIdentity));
-await page.waitForFunction(() => /sv\.wikipedia\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
+try {
+  await page.waitForFunction(() => /sv\\.wikipedia\\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
+} catch (error) {
+  const diagnostics = await page.evaluate(() => ({
+    labels: [...document.querySelectorAll('.turn-label')].map(node => node.textContent),
+    steps: [...document.querySelectorAll('.turn-step')].map(node => ({
+      text: node.querySelector('.turn-step-label')?.textContent || '',
+      state: node.dataset.state,
+      group: node.className
+    })),
+    chat: document.querySelector('#chatLog')?.innerText?.slice(-5000) || '',
+    composerMode: document.querySelector('#commandForm')?.dataset.mode || null
+  }));
+  await page.screenshot({ path: resolve(OUTPUT, 'research-timeout.png'), fullPage: true });
+  await writeFile(resolve(OUTPUT, 'research-timeout.json'), JSON.stringify({ error: error.message, pageErrors: errors, diagnostics }, null, 2));
+  throw new Error('RESEARCH_TOOL_STATUS_NOT_RENDERED: ' + JSON.stringify({ pageErrors: errors, diagnostics }));
+}
 // The draft is rendered once per animation frame; wait for that frame instead of racing it.
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body strong'), null, { timeout: 10000 });
 const mid = await page.evaluate(() => {
