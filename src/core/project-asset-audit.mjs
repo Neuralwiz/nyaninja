@@ -1,7 +1,7 @@
 const WEB_PATH_PREFIX = 'public/';
 const ID = /^[a-z0-9][a-z0-9._-]{1,63}$/;
 const HASH = /^[a-f0-9]{64}$/;
-const SPRITE_KINDS = new Set(['character', 'enemy', 'prop', 'vfx', 'icon']);
+const SPRITE_KINDS = new Set(['character', 'enemy', 'prop', 'vfx']);
 function assetWebPath(path) {
   return typeof path === 'string' && path.startsWith(WEB_PATH_PREFIX) ? path.slice(WEB_PATH_PREFIX.length) : null;
 }
