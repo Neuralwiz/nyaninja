@@ -50,7 +50,12 @@ const stub = {
   async getJob(id) { calls.push(['getJob', id]); return { jobId: id }; },
   async appendMissionEvent(command) { calls.push(['appendMissionEvent', command]); return { created: true, event: { seq: 1 }, mission: { missionId: command.missionId, state: 'accepted' } }; },
   async getMission(query) { calls.push(['getMission', query]); return { missionId: query.missionId, state: 'accepted' }; },
-  async listBotProfiles(input) { calls.push(['listBotProfiles', input]); return [{ id: 'researcher', version: '1.0.0', status: 'active' }]; },
+  async listBotProfiles(input) { calls.push(['listBotProfiles', input]); return [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.', mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1.0.0' }], permissions: ['web.read'],
+    workspaceScope: 'none', independentReviewRequired: true, status: 'active'
+  }]; },
   async getBotProfile(input) { calls.push(['getBotProfile', input]); return { id: input.id, version: input.version ?? '1.0.0', status: 'active' }; },
   async registerBotProfile(input) { calls.push(['registerBotProfile', input]); return { id: input.profile.id, version: input.profile.version, status: 'active' }; },
   async retireBotProfile(input) { calls.push(['retireBotProfile', input]); return { id: input.id, version: input.expectedCurrentVersion, status: 'retired' }; },

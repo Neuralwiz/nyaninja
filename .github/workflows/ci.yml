@@ -10,7 +10,8 @@ permissions:
 
 concurrency:
   group: nyaninja-ci-${{ github.ref }}
-  # A newer main commit contains the earlier changes; verify the newest tree, not stale queued snapshots.
+  # Newer commits supersede older PR runs. The deploy gate checks the exact main commit SHA,
+  # so cancelling stale runs is safe and prevents an obsolete/hung test run blocking the latest one.
   cancel-in-progress: true
 
 jobs:
@@ -76,7 +77,5 @@ jobs:
       - name: Validate Cloudflare repair Worker bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
 
-      # Deployment is Cloudflare Workers Builds on `main` (see AGENTS.md); it runs the
-      # same tests before it publishes.
-
-
+      # Cloudflare Workers Builds on `main` wait for this exact `verify` check before deploying;
+      # the build does not repeat the full test suite (see AGENTS.md).

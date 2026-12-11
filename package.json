@@ -7,7 +7,7 @@
     "node": ">=22.16"
   },
   "scripts": {
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test --test-force-exit test/*.test.mjs",
     "test:unit": "node --test test/*.test.mjs",
     "genome:scan": "node scripts/genome-scan.mjs",
     "integrity:write": "node scripts/integrity.mjs write",

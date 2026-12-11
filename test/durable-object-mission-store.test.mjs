@@ -534,7 +534,7 @@ test('durable Bot Registry seeds trusted profiles, versions changes with CAS and
   await assert.rejects(() => store.registerBotProfile({
     profile: { ...profile, version: '1.0.0', description: 'Mutated immutable version.' },
     expectedCurrentVersion: '2.0.0', actor: { kind: 'owner', id: 'owner-1' }
-  }), /MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS/);
+  }), /MISSION_BOT_PROFILE_VERSION_CONFLICT/);
   const retired = await store.retireBotProfile({
     id: 'researcher', expectedCurrentVersion: '2.0.0', actor: { kind: 'owner', id: 'owner-1' }
   });

@@ -1,0 +1,104 @@
+import { pathToFileURL } from "node:url";
+
+const REPOSITORY = "Neuralwiz/nyaninja";
+const CHECK_NAME = "verify";
+const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
+const DEFAULT_POLL_MS = 60 * 1000;
+const sleepDefault = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Wait for the authoritative GitHub Actions verify check on this exact commit.
+ * Cloudflare Workers Builds must not deploy a commit whose required CI is
+ * missing, cancelled, failed, or timed out.
+ */
+export async function waitForGitHubCheck({
+  sha,
+  fetcher = fetch,
+  sleep = sleepDefault,
+  now = Date.now,
+  log = message => console.log("[ci-gate] " + message),
+  maxWaitMs = DEFAULT_MAX_WAIT_MS,
+  pollMs = DEFAULT_POLL_MS
+} = {}) {
+  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/i.test(sha)) {
+    throw new Error("GITHUB_CI_COMMIT_SHA_INVALID");
+  }
+  if (!Number.isSafeInteger(maxWaitMs) || maxWaitMs < 1 ||
+      !Number.isSafeInteger(pollMs) || pollMs < 1) {
+    throw new Error("GITHUB_CI_WAIT_CONFIGURATION_INVALID");
+  }
+
+  const endpoint = `https://api.github.com/repos/${REPOSITORY}/commits/${sha}/check-runs?per_page=100`;
+  const deadline = now() + maxWaitMs;
+  let lastState = "";
+
+  while (now() <= deadline) {
+    try {
+      const response = await fetcher(endpoint, {
+        headers: {
+          accept: "application/vnd.github+json",
+          "x-github-api-version": "2022-11-28",
+          "user-agent": "nyaninja-workers-build"
+        }
+      });
+
+      if (!response.ok) {
+        const retryable = response.status === 429 || response.status >= 500 ||
+          (response.status === 403 && response.headers?.get?.("x-ratelimit-remaining") === "0");
+        if (!retryable) throw new Error("GITHUB_CI_API_HTTP_" + response.status);
+        lastState = "GitHub API temporarily unavailable (" + response.status + ")";
+      } else {
+        const body = await response.json();
+        if (!Array.isArray(body?.check_runs)) throw new Error("GITHUB_CI_CHECK_RUNS_INVALID");
+        const byName = new Map();
+        for (const run of body.check_runs
+          .filter(item => item?.app?.slug === "github-actions")
+          .sort((a, b) => Number(b.id) - Number(a.id))) {
+          if (typeof run.name === "string" && !byName.has(run.name)) byName.set(run.name, run);
+        }
+        const checks = [...byName.values()];
+        const check = byName.get(CHECK_NAME);
+        const failed = checks.find(run => run.status === "completed" &&
+          run.conclusion !== "success" && !(run.name !== CHECK_NAME && run.conclusion === "skipped"));
+        if (failed) {
+          throw new Error("GITHUB_CI_NOT_GREEN:" + failed.name + ":" + String(failed.conclusion ?? "unknown"));
+        }
+        const requiredPassed = check?.status === "completed" && check.conclusion === "success";
+        const allTriggeredChecksPassed = checks.every(run =>
+          run.status === "completed" && (run.conclusion === "success" || (run.name !== CHECK_NAME && run.conclusion === "skipped")));
+        if (requiredPassed && allTriggeredChecksPassed) {
+          const ids = checks.map(run => run.id).join(",");
+          log(`GitHub Actions verify and all ${checks.length - 1} other triggered check(s) passed for ${sha.slice(0, 7)} (checks ${ids}).`);
+          return { sha, checkRunId: check.id, checkRunIds: checks.map(run => run.id), conclusion: "success" };
+        }
+        const pending = [
+          !check ? "waiting for GitHub Actions verify to appear" : "GitHub Actions verify is " + String(check.status),
+          ...checks.filter(run => run.status !== "completed").map(run => run.name + " is " + String(run.status))
+        ];
+        lastState = pending.join("; ");
+      }
+    } catch (error) {
+      if (String(error?.message ?? error).startsWith("GITHUB_CI_")) throw error;
+      lastState = "GitHub API request failed; retrying";
+    }
+
+    const remaining = deadline - now();
+    if (remaining <= 0) break;
+    log(lastState);
+    await sleep(Math.min(pollMs, remaining));
+  }
+
+  throw new Error("GITHUB_CI_WAIT_TIMEOUT:" + lastState);
+}
+
+async function main() {
+  const sha = process.env.WORKERS_CI_COMMIT_SHA;
+  await waitForGitHubCheck({ sha });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(error => {
+    console.error("[ci-gate] " + String(error?.message ?? error));
+    process.exitCode = 1;
+  });
+}

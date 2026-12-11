@@ -11,7 +11,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const BASE = 'https://nyaninja.cryptchat.chat';
-const BUILD_PATHS = [/^wrangler\.jsonc$/, /^package(-lock)?\.json$/, /^(src|demo\/studio|container|test|scripts)\//];
+const BUILD_PATHS = [/^wrangler\.jsonc$/, /^package(-lock)?\.json$/, /^(src|demo\/studio|container|scripts)\//];
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
 const direct = args.has('--direct');
@@ -52,8 +52,8 @@ if (live === head) {
 if (dryRun) { say(`dry run: ${direct ? 'would deploy with wrangler' : 'would wait for Workers Builds'}; nothing changed`); process.exit(0); }
 
 if (direct) {
-  say('deploying with wrangler (--containers-rollout none)');
-  const run = spawnSync('npx', ['--yes', 'wrangler@4', 'deploy', '--tag', head, '--message', `NyaNinja ${head} (scripts/deploy.mjs --direct)`, '--containers-rollout', 'none'], { stdio: 'inherit' });
+  say('deploying with wrangler using the configured container rollout');
+  const run = spawnSync('npx', ['--yes', 'wrangler@4', 'deploy', '--tag', head, '--message', `NyaNinja ${head} (scripts/deploy.mjs --direct)`], { stdio: 'inherit' });
   if (run.status !== 0) fail('wrangler deploy failed');
 } else {
   const changed = live && gitOk('cat-file', '-e', live + '^{commit}') ? git('diff', '--name-only', live, head).split('\n').filter(Boolean) : ['(unknown)'];
