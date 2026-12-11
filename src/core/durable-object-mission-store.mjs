@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { compileMissionPlan } from './mission-task-graph.mjs';
+import { normalizeBotProfiles } from './bot-profiles.mjs';
 import { reduceMission, MISSION_EVENT_TYPES } from './mission-state.mjs';
 
 const clone = value => structuredClone(value);
@@ -53,8 +54,9 @@ function validateCommand(command) {
  * Atomic mission event log + projection store for the existing per-project SQLite DO.
  * Sequence allocation, idempotency and reduction happen in one transaction.
  */
-export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null } = {}) {
+export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:missions:', capabilityProfiles = null, botProfiles = [] } = {}) {
   validateStorage(storage);
+  const trustedBotProfiles = normalizeBotProfiles(botProfiles);
   if (typeof prefix !== 'string' || !prefix.trim() || prefix.length > 160) fail('MISSION_DURABLE_OBJECT_PREFIX_INVALID');
   const key = value => {
     if (typeof value !== 'string' || !value || value.length > 420) fail('MISSION_STORE_KEY_INVALID');
@@ -87,7 +89,8 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
             rawPlan.projectId !== command.projectId) fail('MISSION_PLAN_IDENTITY_MISMATCH');
         const compiledPlan = compileMissionPlan({
           plan: rawPlan,
-          capabilityProfiles
+          capabilityProfiles,
+          botProfiles: trustedBotProfiles
         });
         if (command.payload.planDigest != null && command.payload.planDigest !== compiledPlan.planDigest) {
           fail('MISSION_PLAN_DIGEST_MISMATCH');
@@ -97,10 +100,17 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
           permissions: Array.isArray(profile?.permissions) ? [...profile.permissions].sort() : profile?.permissions
         })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
           String(left.version).localeCompare(String(right.version)));
+        const botProfileSnapshot = trustedBotProfiles.map(profile => ({
+          ...profile,
+          capabilities: profile.capabilities.map(item => ({ ...item })),
+          permissions: [...profile.permissions]
+        })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
+          String(left.version).localeCompare(String(right.version)));
         eventPayload = {
           compiledPlan,
           planDigest: compiledPlan.planDigest,
-          capabilityProfileDigest: sha256(canonicalJson(profileSnapshot))
+          capabilityProfileDigest: sha256(canonicalJson(profileSnapshot)),
+          botProfileDigest: sha256(canonicalJson(botProfileSnapshot))
         };
       }
       const commandIdentity = canonicalJson({
