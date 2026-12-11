@@ -24,11 +24,11 @@
   grid-template-columns: 28px 1fr;
   gap: 10px;
   align-items: start;
-  padding: 10px 12px 10px 10px;
+  padding: 11px 13px 11px 12px;
   border-radius: var(--radius-md);
   background: rgba(26, 30, 39, .65);
   border: 1px solid var(--line-2);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(16px);
   font-size: var(--fs-sm);
   transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
@@ -98,7 +98,7 @@
   padding: 0;
   list-style: none;
   border-radius: var(--radius-md);
-  background: rgba(26, 30, 39, .5);
+  background: rgba(20, 24, 32, .42);
   border: 1px solid var(--line-2);
   overflow: hidden;
 }
@@ -155,7 +155,7 @@
   margin-top: 14px;
   border: 1px solid var(--line-2);
   border-radius: var(--radius-md);
-  background: rgba(18, 21, 28, .6);
+  background: rgba(16, 20, 27, .52);
   overflow: hidden;
 }
 .sources-read summary {
@@ -234,7 +234,7 @@
 .reasoning-step {
   display: flex;
   gap: 10px;
-  padding: 7px 14px;
+  padding: 8px 14px;
   border-top: 1px solid var(--line-1);
   font-size: var(--fs-xs);
   color: var(--text-3);
@@ -303,7 +303,7 @@
 }
 .suggestion {
   border-radius: var(--radius-pill);
-  background: rgba(26, 30, 39, .6);
+  background: rgba(20, 24, 32, .58);
   border: 1px solid var(--line-2);
   padding: 7px 14px;
   font-size: var(--fs-sm);
