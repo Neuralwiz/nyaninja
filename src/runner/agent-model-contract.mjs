@@ -1,5 +1,5 @@
 const MAX_BODY_BYTES = 80_000;
-const MAX_MESSAGES = 30;
+const MAX_MESSAGES = 48;
 const MAX_TOOLS = 24;
 const SAFE_MODEL = /^grok-[a-zA-Z0-9._-]{1,80}$/;
 const SAFE_NAME = /^[a-zA-Z0-9_-]{1,64}$/;
