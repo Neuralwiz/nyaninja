@@ -160,6 +160,32 @@ test('asset set uses one inventory preflight and avoids repeated per-image exist
   assert.equal(assetReads, 0);
 });
 
+test('an explicit art restyle never silently reuses assets from the previous style identity', async () => {
+  let writes = 0, generated = 0;
+  const oldStyle = { styleId: 'ashen-v1', palette: ['#1b1d22', '#8a3b1f', '#d9a441'], camera: '3/4 top-down, subject facing right', lighting: 'warm ember key light from upper left' };
+  const newStyle = { ...oldStyle, styleId: 'frost-v2', palette: ['#101b2c', '#547da8', '#d5e8f4'], lighting: 'cold moonlight from upper right' };
+  const existing = {
+    assetId: 'hero01', path: 'public/assets/characters/hero01.png', sha256: hash('hero01'),
+    version: 1, size: 900, scope: 'game', kind: 'character', role: 'hero base sprite',
+    binding: { gameObjectId: 'hero' }
+  };
+  const tool = createGameAssetSetTool({
+    async readArtBible() { return { bible: { styleBible: oldStyle, anchor: null }, sha256: hash('old-art-bible') }; },
+    async writeArtBible() { writes++; return { sha256: hash('new-art-bible') }; },
+    async preflightAssets() { return { existingAssets: [existing] }; },
+    async generateAsset() { generated++; return {}; },
+    async editAsset() {},
+    async getAsset() { return null; }
+  });
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Cold moonlit fantasy, blue steel and pale ice',
+    styleBible: newStyle, restyle: true, restyleReason: 'Move from ember palette to moonlit ice',
+    assets: [asset('hero01'), asset('hero02')]
+  }), /GAME_ASSET_SET_RESTYLE_REQUIRES_NEW_ASSET_IDS/);
+  assert.equal(writes, 0);
+  assert.equal(generated, 0);
+});
+
 test('asset inventory conflict does not write the art bible or call the image provider', async () => {
   let writes = 0, generated = 0;
   const tool = createGameAssetSetTool({
