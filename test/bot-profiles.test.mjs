@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { botProfileAssignmentsDigest, normalizeBotProfiles, parseBotProfilesConfig, resolveBotProfile, resolveBotProfileLimits, selectBotProfileForTask } from '../src/core/bot-profiles.mjs';
+import { botProfileAssignmentsDigest, normalizeBotProfiles, parseBotProfilesConfig, resolveBotProfile, resolveBotProfileLimits, selectBotProfileForTask, createEngineeringBotProfile } from '../src/core/bot-profiles.mjs';
 
 const profile = {
   id: 'researcher',
@@ -97,4 +97,22 @@ test('automatic profile selection is deterministic and prefers the least-privile
   assert.equal(selectBotProfileForTask([generalist, specialist], task).id, 'researcher');
   assert.equal(selectBotProfileForTask([specialist, generalist], task).id, 'researcher');
   assert.equal(selectBotProfileForTask([specialist], { ...task, risk: 'write' }), null);
+});
+
+
+test('Engineering Bot preset is bounded and requires exact operator-configured capabilities', () => {
+  const engineer = createEngineeringBotProfile({
+    version: '1.0.0',
+    capabilities: [{ id: 'workspace.execute', version: '1.0.0' }, { id: 'tests.run', version: '1.0.0' }],
+    permissions: ['workspace.read', 'workspace.write', 'tests.run']
+  });
+  assert.equal(engineer.id, 'engineering');
+  assert.equal(engineer.role, 'Engineering Bot');
+  assert.equal(engineer.maxRisk, 'write');
+  assert.equal(engineer.workspaceScope, 'task_snapshot');
+  assert.equal(engineer.independentReviewRequired, true);
+  assert.equal(engineer.limits.maxParallelTasks, 1);
+  assert.throws(() => createEngineeringBotProfile({
+    version: '1.0.0', capabilities: [], permissions: ['workspace.write']
+  }), /MISSION_BOT_PROFILE_INVALID/);
 });

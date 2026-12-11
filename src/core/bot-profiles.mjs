@@ -7,6 +7,15 @@ const PROFILE_ID = /^[a-z][a-z0-9_-]{1,63}$/;
 const CAPABILITY_ID = /^[a-z][a-z0-9._-]{1,63}$/;
 const PERMISSION_ID = /^[a-z][a-z0-9._:-]{1,95}$/;
 const DEFAULT_BOT_LIMITS = Object.freeze({ maxParallelTasks: 1, maxModelCostMicroUsd: 250_000, maxExecutionMs: 180_000, maxSteps: 12, maxOutputBytes: 64 * 1024 });
+export const ENGINEERING_BOT_PROFILE_TEMPLATE = Object.freeze({
+  id: 'engineering',
+  role: 'Engineering Bot',
+  description: 'Inspects repository and workspace evidence, prepares bounded changes in isolated task snapshots, and returns hash-bound change evidence for Operator review.',
+  mode: 'mission_worker',
+  maxRisk: 'write',
+  workspaceScope: 'task_snapshot',
+  independentReviewRequired: true
+});
 function normalizeBotLimits(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       !Number.isInteger(value.maxParallelTasks) || value.maxParallelTasks < 1 || value.maxParallelTasks > 4 ||
@@ -163,4 +172,19 @@ export function selectBotProfileForTask(profiles = [], task) {
     left.capabilities.length - right.capabilities.length ||
     left.id.localeCompare(right.id) || left.version.localeCompare(right.version));
   return candidates[0] ?? null;
+}
+
+
+/**
+ * Create a safe Engineering Bot profile from exact capabilities and permissions
+ * already configured by the Operator. This is a template factory, not an
+ * auto-registration path and it never invents capability IDs or tool grants.
+ */
+export function createEngineeringBotProfile({
+  version, capabilities, permissions, id = ENGINEERING_BOT_PROFILE_TEMPLATE.id,
+  limits = DEFAULT_BOT_LIMITS
+} = {}) {
+  return normalizeBotProfiles([{
+    ...ENGINEERING_BOT_PROFILE_TEMPLATE, id, version, capabilities, permissions, limits
+  }])[0];
 }

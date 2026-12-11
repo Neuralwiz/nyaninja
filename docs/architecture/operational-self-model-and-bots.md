@@ -139,3 +139,10 @@ This is an executable Bot Profile → Mission Task → Operator dispatch path. T
 The operational self-model is injected into each agent run and journaled by digest. It describes actual registered tools, per-run capability filtering, mission execution readiness, configured read-only SubNinja specialists, configured task-worker profiles, budgets and recent receipt outcomes.
 
 Task-worker execution now includes deterministic automatic selection, version-pinned per-bot limits, scoped model-cost reservations, independently verified dependency handoffs and a journal-linked source evidence digest. It does **not** create an independent persistent model loop per bot or a free-form bot chat bus. Engineering work continues through the existing isolated workspace, repository, terminal and verifier adapters. Production still requires exact Worker capability, executor and verifier configuration and a successful live Mission proof.
+
+
+## Engineering Bot profile preset
+
+`createEngineeringBotProfile()` provides a safe role template for repository engineering. It does not create permissions or register itself automatically. The owner supplies the exact capability IDs, versions and permission set already present in `MISSION_CAPABILITY_PROFILES_JSON` and the matching executor/verifier bindings.
+
+The preset requires `maxRisk: write`, `workspaceScope: task_snapshot` and independent review. It defaults to one parallel task, a 250,000-micro-USD per-Mission model ceiling, a three-minute task limit, twelve worker steps and a 64-KiB result cap. It can therefore use the existing repository/workspace inspection, isolated edit, terminal/test and Change Capsule paths only when those exact tools are configured. The Operator retains the final review and promotion authority.
