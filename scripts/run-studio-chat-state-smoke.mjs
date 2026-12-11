@@ -32,9 +32,11 @@ function sse(res, events, { close = true, dropAfter = false } = {}) {
 }
 // A research run as the Worker really streams it, plumbing included, paused halfway for inspection.
 async function researchRun(res) {
+  log.push('research:started');
+  res.on('close', () => log.push('research:response-closed'));
   res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
   let seq = 0;
-  const write = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq, occurredAt: new Date().toISOString() }) + '\n\n');
+  const write = (event, data) => { log.push('research:event:' + event + ':' + (data.phase || data.toolName || '')); res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq, occurredAt: new Date().toISOString() }) + '\n\n'); };
   const plan = done => ({ plan: [
     { title: 'Sök efter höjden', status: done > 0 ? 'done' : 'in_progress' },
     { title: 'Läs två oberoende källor', status: done > 1 ? 'done' : done === 1 ? 'in_progress' : 'pending' },
@@ -197,7 +199,7 @@ try {
     steps: [...document.querySelectorAll('.turn-step-label')].map(node => node.textContent),
     workStates: [...document.querySelectorAll('.turn-work')].map(node => ({ state: node.dataset.state, text: node.innerText })),
     operator: document.querySelector('#operator')?.innerText?.slice(-1800) || '',
-    composerMode: document.querySelector('#commandForm')?.dataset.mode || ''
+    composerMode: document.querySelector('#commandForm')?.dataset.mode || '', pageErrors: errors, serverLog: log, releaseReady: typeof releaseResearch === 'function', chatCalls, historyCalls
   }));
   console.error('CHAT_STATE_FIRST_TOOL_STATUS_DIAGNOSTIC', JSON.stringify(diagnostic));
   throw error;
