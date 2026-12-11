@@ -617,7 +617,10 @@ function turnEvent(item,payload,{replay=false}={}){
  const tone=["success","warning","error"].includes(payload.tone)?payload.tone:"working";
  const label=typeof payload.label==="string"?payload.label:"";
  const at=Date.parse(payload.occurredAt||"")||Date.now();
- if(!replay)turn.signalAt=Date.now();
+ if(!replay){
+  turn.signalAt=Date.now();
+  window.dispatchEvent(new CustomEvent("nyaninja:sonic-event",{detail:{phase,tone,toolName,label,occurredAt:payload.occurredAt||null,replay:false}}));
+ }
  const live=text=>{if(!replay)setTurnLive(turn,text);};
  const finishState=tone==="error"?"failed":tone==="warning"?"warning":"done";
  const hasOpenTool=()=>turn.open.some(li=>li._group==="tool");

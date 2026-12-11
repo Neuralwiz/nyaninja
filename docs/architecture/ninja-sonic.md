@@ -1,0 +1,25 @@
+# Ninja Sonic
+
+Ninja Sonic is an opt-in, browser-local auditory projection of live Studio activity. It consumes the same normalized phase events that already drive the chat activity timeline; it does not create a second journal, agent, task scheduler, or source of truth.
+
+## First vertical slice
+
+- The Studio header contains an explicit sound toggle. Sound is off by default and Web Audio is initialized only after a user gesture.
+- Live tool, workspace, asset, build, stall, handoff, and failure phases map to a small semantic vocabulary: activity, checkpoint, warning, and error.
+- Historical replay is silent. High-frequency model narration and generic status chatter are ignored.
+- A checkpoint is deliberately not called a verification success. A successful tool/build phase does not prove that the overall mission or artifact is correct.
+- Sound synthesis runs in the browser and cannot block, authorize, retry, or change agent execution.
+- No microphone input, audio upload, persistent recording, or music-command interpretation is included in this first slice.
+
+## Event contract
+
+The Studio emits a local `nyaninja:sonic-event` browser event with a bounded projection: `phase`, `tone`, `toolName`, `label`, `occurredAt`, and `replay`. It intentionally excludes prompt text, tool arguments, file contents, credentials, and raw journal payloads.
+
+`classifySonicEvent` is deterministic and side-effect free. `createSonicSynth` is a browser audio adapter. The sound toggle is opt-in; unsupported or suspended audio contexts fail closed without affecting the active mission.
+
+## Next steps
+
+1. Bind event identities and journal receipt references into a navigable mission replay.
+2. Add a low-noise activity mixer with per-agent identity only where the event stream exposes trustworthy agent identity.
+3. Add explicit verification sonification only when a verifier receipt and its status are present in the event contract.
+4. Consider microphone/music control only as a separate, permissioned intent adapter with confirmation before consequential actions.

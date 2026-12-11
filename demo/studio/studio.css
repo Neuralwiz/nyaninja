@@ -2483,3 +2483,20 @@ a.rail-action { text-decoration: none; }
 @media (prefers-reduced-motion:reduce) {
   .mission-plan-fill,.starter,.send { transition:none; }
 }
+
+
+/* Ninja Sonic: optional, low-noise auditory telemetry. */
+.sonic-toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 34px; padding: 0 10px; border: 1px solid var(--line-2);
+  border-radius: 999px; background: transparent; color: var(--text-3);
+  font: inherit; font-size: var(--fs-xs); font-weight: 550; cursor: pointer;
+  transition: color var(--fast) var(--ease), border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.sonic-toggle svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.sonic-toggle:hover { color: var(--text-1); border-color: var(--line-3); }
+.sonic-toggle.is-active { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 38%, transparent); background: color-mix(in srgb, var(--ok) 8%, transparent); }
+@media (max-width: 560px) {
+  .sonic-toggle { width: 36px; min-width: 36px; padding: 0; gap: 0; }
+  .sonic-toggle span { display: none; }
+}
