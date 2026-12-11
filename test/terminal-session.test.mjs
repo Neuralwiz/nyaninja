@@ -63,6 +63,8 @@ test('background jobs run detached, are waited on by text or port, report state 
     const started = job({ op: 'start', id: 'ja1b2c3d4', command: 'echo "$JOB_GREETING"; sleep 0.3; echo ready-now; sleep 30', waitFor: 'ready-now', waitSeconds: 10 });
     assert.equal(started.job.state, 'running');
     assert.equal(started.matched, true);
+    const duplicate = job({ op: 'start', id: 'ja1b2c3d4', command: 'echo SHOULD_NOT_RUN' });
+    assert.equal(duplicate.error, 'JOB_ID_ALREADY_EXISTS', 'job identities are immutable and cannot overwrite a live or historical run');
     assert.match(started.log.text, /hallå\nready-now/, 'jobs start from the session environment');
     const server = job({ op: 'start', id: 'jffff0000', port, waitSeconds: 15,
       command: 'python3 -c "import http.server,socketserver; socketserver.TCPServer((\'0.0.0.0\', ' + port + '), http.server.SimpleHTTPRequestHandler).serve_forever()"' });

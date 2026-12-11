@@ -6,7 +6,7 @@ NyaNinja has three distinct execution lanes. They share the current run's eviden
 
 - `terminal_batch` runs two to six independent, shell-free, read-only diagnostics concurrently against one imported workspace revision (at most four processes run at once). Its command allowlist rejects shell syntax, scripts, installers, file mutations, destructive Git commands and command-execution flags. It does not export or synchronize files.
 - `terminal_exec` remains the persistent interactive shell for edits, installs, builds and tests. It is serialized through the execution agent's terminal queue and synchronizes permitted workspace changes with hash/CAS checks.
-- `terminal_job` manages up to six background processes in the same Linux computer. Use it for servers, watchers and long-running work; inspect logs/status and stop jobs when finished.
+- `terminal_job` manages up to six background processes in the same Linux computer. Use it for servers, watchers and long-running work; inspect logs/status and stop jobs when finished. Job IDs are immutable, and stop/status operations verify the recorded Linux process start identity before signaling a process group, preventing stale metadata from targeting a recycled PID.
 
 Do not turn independent diagnostic concurrency into concurrent writes against the same project workspace. Parallel write workers need isolated writable snapshots and an explicit, hash-checked integration step; the shared terminal is not that isolation boundary.
 

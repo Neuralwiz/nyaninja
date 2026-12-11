@@ -56,9 +56,18 @@ def load(i):
     except Exception: return None
 def save(i, meta):
     with open(path(i, '.json'), 'w') as f: json.dump(meta, f)
-def alive(pid):
+def process_start_ticks(pid):
     try:
-        with open('/proc/%d/stat' % pid) as f: return f.read().rsplit(')', 1)[1].split()[0] != 'Z'
+        with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+        return fields[19] if len(fields) > 19 else None
+    except Exception: return None
+def alive(meta):
+    try:
+        pid = int(meta['pid'])
+        with open('/proc/%d/stat' % pid) as f: fields = f.read().rsplit(')', 1)[1].strip().split()
+        if not fields or fields[0] == 'Z': return False
+        expected = meta.get('pidStartTicks')
+        return expected is None or (len(fields) > 19 and fields[19] == expected)
     except Exception: return False
 def exit_code(i):
     try:
@@ -90,7 +99,7 @@ def tail(i, limit, since=None):
 def describe(i):
     meta = load(i)
     if not meta: return None
-    running = alive(meta['pid'])
+    running = alive(meta)
     code = exit_code(i)
     state = 'running' if running else ('stopped' if meta.get('stoppedAt') else ('exited' if code is not None else 'lost'))
     out = {'jobId': i, 'name': meta.get('name'), 'command': meta['command'][:300], 'state': state, 'exitCode': code,
@@ -106,7 +115,7 @@ def running_count():
     for name in os.listdir(root):
         if name.endswith('.json'):
             meta = load(name[:-5])
-            if meta and alive(meta['pid']): n += 1
+            if meta and alive(meta): n += 1
     return n
 def wait(i, seconds, pattern, since):
     deadline = time.time() + seconds
@@ -127,12 +136,14 @@ def wait(i, seconds, pattern, since):
 result = {}
 if op == 'start':
     i = data['id']
+    if os.path.exists(path(i, '.json')) or os.path.exists(path(i, '.log')):
+        print(json.dumps({'error': 'JOB_ID_ALREADY_EXISTS'})); sys.exit(0)
     if running_count() >= data.get('maxRunning', 6):
         print(json.dumps({'error': 'TOO_MANY_RUNNING_JOBS'})); sys.exit(0)
-    log = open(path(i, '.log'), 'ab')
+    log = open(path(i, '.log'), 'xb')
     proc = subprocess.Popen(['bash', '-lc', data['wrapper'], 'nyaninja', data['command'], data.get('cwd') or '', path(i, '.exit')],
                             stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, cwd=os.environ.get('NYANINJA_WORKSPACE', '/workspace'))
-    save(i, {'pid': proc.pid, 'command': data['command'], 'name': data.get('name'), 'startedAt': int(time.time() * 1000), 'port': data.get('port')})
+    save(i, {'pid': proc.pid, 'pidStartTicks': process_start_ticks(proc.pid), 'command': data['command'], 'name': data.get('name'), 'startedAt': int(time.time() * 1000), 'port': data.get('port')})
     matched = wait(i, data.get('waitSeconds', 3), data.get('waitFor'), 0)
     result = {'job': describe(i), 'matched': matched, 'log': tail(i, data.get('tailChars', 6000))}
 elif op in ('status', 'logs', 'wait'):
@@ -147,14 +158,17 @@ elif op == 'stop':
     meta = load(i)
     if not meta:
         print(json.dumps({'error': 'JOB_NOT_FOUND'})); sys.exit(0)
-    if alive(meta['pid']):
-        try: os.killpg(meta['pid'], signal.SIGTERM)
+    if alive(meta):
+        # Only signal the original process group; never a recycled PID belonging to another job.
+        try:
+            if os.getpgid(meta['pid']) == meta['pid'] and alive(meta): os.killpg(meta['pid'], signal.SIGTERM)
         except Exception: pass
         for _ in range(20):
-            if not alive(meta['pid']): break
+            if not alive(meta): break
             time.sleep(0.25)
-        if alive(meta['pid']):
-            try: os.killpg(meta['pid'], signal.SIGKILL)
+        if alive(meta):
+            try:
+                if os.getpgid(meta['pid']) == meta['pid'] and alive(meta): os.killpg(meta['pid'], signal.SIGKILL)
             except Exception: pass
             time.sleep(0.2)
         meta['stoppedAt'] = int(time.time() * 1000)
