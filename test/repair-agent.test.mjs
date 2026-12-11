@@ -636,3 +636,42 @@ test('xAI repair proposal adapter preserves provider usage telemetry', async () 
   assert.equal(result.candidates.length, 1);
   assert.deepEqual(result.telemetry, telemetry);
 });
+
+
+test('repair agent evaluates candidate patches concurrently in isolated workspaces and preserves plan order', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'nyaninja-repair-parallel-test-'));
+  try {
+    await mkdir(join(root, 'src'), { recursive: true });
+    const source = 'export const alpha = 1; export const beta = 2; export const gamma = 3;\\n';
+    await writeFile(join(root, 'src', 'values.mjs'), source);
+    const evaluatorSha = sha('parallel-evaluator-v1');
+    let active = 0;
+    let maxActive = 0;
+    const observations = [];
+    const result = await runRepairAgent({
+      goal: 'Evaluate three independent candidate changes',
+      projectRoot: root, inspectPaths: ['src/values.mjs'], writablePaths: ['src'],
+      maxCandidateParallelism: 2,
+      evaluator: { id: 'parallel-evaluator', sha256: evaluatorSha },
+      model: { propose: async ({ files }) => ({ candidates: [
+        { id: 'candidate-alpha', hypothesis: 'Change alpha', edits: [{ path: 'src/values.mjs', expectedSha256: files[0].sha256, find: 'alpha = 1', replace: 'alpha = 11' }] },
+        { id: 'candidate-beta', hypothesis: 'Change beta', edits: [{ path: 'src/values.mjs', expectedSha256: files[0].sha256, find: 'beta = 2', replace: 'beta = 22' }] },
+        { id: 'candidate-gamma', hypothesis: 'Change gamma', edits: [{ path: 'src/values.mjs', expectedSha256: files[0].sha256, find: 'gamma = 3', replace: 'gamma = 33' }] }
+      ] }) },
+      executor: { evaluate: async ({ candidateId, evaluator, workspacePath, workspaceFiles }) => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        observations.push({ candidateId, workspacePath, content: workspaceFiles[0].content });
+        await new Promise(resolve => setTimeout(resolve, candidateId === 'candidate-alpha' ? 30 : 5));
+        active -= 1;
+        return { status: 'completed', exitCode: 0, testsPassed: true, evaluatorSha256: evaluator.sha256 };
+      } }
+    });
+    assert.equal(maxActive, 2);
+    assert.equal(new Set(observations.map(item => item.workspacePath)).size, 3);
+    assert.equal(observations.find(item => item.candidateId === 'candidate-alpha').content.includes('alpha = 11'), true);
+    assert.equal(observations.find(item => item.candidateId === 'candidate-beta').content.includes('beta = 22'), true);
+    assert.deepEqual(result.candidates.map(item => item.id), ['candidate-alpha', 'candidate-beta', 'candidate-gamma']);
+    assert.equal(result.candidates.every(item => item.evaluation.evaluatorTrusted), true);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
