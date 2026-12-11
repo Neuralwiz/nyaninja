@@ -8,6 +8,9 @@ const MAX_TREE_ENTRIES = 12_000;
 const MAX_FILES = 1_000;
 const MAX_TOTAL_BYTES = 64 * 1024 * 1024;
 const MAX_PATH_BYTES = 512;
+const MAX_READ_FILE_BYTES = 2 * 1024 * 1024;
+const MAX_RETURN_BYTES = 40 * 1024;
+const MAX_RETURN_LINES = 400;
 
 function fail(code) { throw new Error(code); }
 function validRepository(value) {
@@ -110,6 +113,54 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     return [...repositories.values()].sort((a, b) => a.fullName.localeCompare(b.fullName));
   }
 
+  async function readFile({ repository, ref, path, expectedSha, startLine, endLine } = {}) {
+    if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
+    if (!validRef(ref)) fail('GITHUB_REPOSITORY_REF_INVALID');
+    if (!safePath(path) || isSensitivePath(path)) fail('GITHUB_REPOSITORY_FILE_PATH_INVALID');
+    if (!/^[a-f0-9]{40,64}$/i.test(expectedSha ?? '')) fail('GITHUB_REPOSITORY_FILE_EXPECTED_SHA_INVALID');
+    if ((startLine === undefined) !== (endLine === undefined) ||
+        (startLine !== undefined && (!Number.isSafeInteger(startLine) || !Number.isSafeInteger(endLine) ||
+          startLine < 1 || endLine < startLine || endLine - startLine + 1 > MAX_RETURN_LINES))) {
+      fail('GITHUB_REPOSITORY_FILE_RANGE_INVALID');
+    }
+    const [owner, name] = repository.split('/');
+    const encodedPath = path.split('/').map(encodeURIComponent).join('/');
+    const file = await api('/repos/' + encodeURIComponent(owner) + '/' + encodeURIComponent(name) +
+      '/contents/' + encodedPath + '?ref=' + encodeURIComponent(ref));
+    if (file?.type !== 'file' || file.encoding !== 'base64' ||
+        !/^[a-f0-9]{40,64}$/i.test(file.sha ?? '') ||
+        !Number.isSafeInteger(file.size) || file.size < 0 || file.size > MAX_READ_FILE_BYTES ||
+        typeof file.content !== 'string') fail('GITHUB_REPOSITORY_FILE_RESPONSE_INVALID');
+    if (file.sha.toLowerCase() !== expectedSha.toLowerCase()) fail('GITHUB_REPOSITORY_FILE_SOURCE_CHANGED');
+    let bytes;
+    try {
+      const binary = atob(file.content.replace(/\\s/g, ''));
+      bytes = Uint8Array.from(binary, character => character.charCodeAt(0));
+    } catch { fail('GITHUB_REPOSITORY_FILE_ENCODING_INVALID'); }
+    if (bytes.byteLength !== file.size) fail('GITHUB_REPOSITORY_FILE_SIZE_MISMATCH');
+    const gitHeader = new TextEncoder().encode('blob ' + bytes.byteLength + '\\0');
+    const gitBlob = new Uint8Array(gitHeader.byteLength + bytes.byteLength);
+    gitBlob.set(gitHeader, 0);
+    gitBlob.set(bytes, gitHeader.byteLength);
+    const gitBlobSha = createHash('sha1').update(gitBlob).digest('hex');
+    if (gitBlobSha !== file.sha.toLowerCase()) fail('GITHUB_REPOSITORY_FILE_BLOB_HASH_MISMATCH');
+    let content;
+    try { content = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { fail('GITHUB_REPOSITORY_FILE_NOT_UTF8'); }
+    const lines = content.split('\\n');
+    const selectedStart = startLine ?? 1;
+    const selectedEnd = endLine ?? lines.length;
+    if (startLine === undefined && bytes.byteLength > MAX_RETURN_BYTES) fail('GITHUB_REPOSITORY_FILE_RANGE_REQUIRED');
+    if (selectedEnd > lines.length) fail('GITHUB_REPOSITORY_FILE_RANGE_INVALID');
+    const selectedContent = lines.slice(selectedStart - 1, selectedEnd).join('\\n');
+    if (new TextEncoder().encode(selectedContent).byteLength > MAX_RETURN_BYTES) fail('GITHUB_REPOSITORY_FILE_RANGE_TOO_LARGE');
+    return Object.freeze({
+      repository, ref, path, gitBlobSha, sha256: createHash('sha256').update(bytes).digest('hex'),
+      size: bytes.byteLength, lineCount: lines.length, startLine: selectedStart, endLine: selectedEnd,
+      complete: selectedStart === 1 && selectedEnd === lines.length, content: selectedContent
+    });
+  }
+
   async function createSnapshot({ repository, ref } = {}) {
     if (!validRepository(repository)) fail('GITHUB_REPOSITORY_NAME_INVALID');
     if (ref !== undefined && !validRef(ref)) fail('GITHUB_REPOSITORY_REF_INVALID');
@@ -184,7 +235,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     });
   }
 
-  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot });
+  return Object.freeze({ verifyConnection, listAccessibleRepositories, createSnapshot, readFile });
 }
 
 async function tokenRequest({ clientId, clientSecret, body, fetchImpl = fetch } = {}) {
