@@ -4116,6 +4116,35 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (typeof env.GAME_ASSETS?.put === 'function') {
       registry.register(createAssetPackTool({ env, projectId, projectCoordinator, emit }));
       registry.register({
+        name: 'game_asset_inventory',
+        description: 'Read one planning snapshot containing the saved game-asset inventory, durable image budget and remaining paid generation calls in this run. Prefer this single read over separate game_asset_list and game_asset_budget calls when planning image work.',
+        risk: 'read', version: '1.0.0',
+        capabilities: ["workspace.read"], effects: ["workspace.read"],
+        inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+        execute: async () => {
+          if (typeof projectCoordinator?.getGameAssetBudget !== 'function') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
+          const [assets, budget] = await Promise.all([
+            projectCoordinator.listProjectAssets({ projectId }),
+            projectCoordinator.getGameAssetBudget()
+          ]);
+          return {
+            assets: (Array.isArray(assets) ? assets : []).filter(asset => asset.scope !== 'product'),
+            budget: {
+              ...budget,
+              imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls),
+              imagesPerRunLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN
+            },
+            run: {
+              generationCalls: gameAssetGenerationCalls,
+              generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
+              generationRemaining: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls),
+              failedCalls: gameAssetFailedCalls,
+              failedCallLimit: MAX_GAME_ASSET_FAILED_CALLS_PER_RUN
+            }
+          };
+        }
+      });
+      registry.register({
         name: 'game_asset_list',
         description: 'List this owned project’s game-scoped binary assets stored in the shared project R2 asset store.',
         risk: 'read', version: '1.0.0',
