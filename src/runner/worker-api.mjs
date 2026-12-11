@@ -47,6 +47,7 @@ import { searchProjectWorkspace } from '../core/project-workspace-search.mjs';
 import { inspectProjectIntelligence } from '../core/project-intelligence.mjs';
 import { inspectProductExperience } from '../core/product-experience-intelligence.mjs';
 import { projectAccessCookieHeader, projectAccessKeyFromRequest } from './project-access.mjs';
+import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from './github-repository-provider.mjs';
 import { handleProjectImport } from './project-import.mjs';
 import { createBuildRepairContext, decideRepairAction } from '../repair/build-repair-bridge.mjs';
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
@@ -974,6 +975,13 @@ async function readJson(request, maxBytes = MAX_BODY_BYTES) {
 
 function statusFor(code) {
   if (code === 'REPAIR_CONTROL_UNAUTHORIZED') return 401;
+  if (code === 'GITHUB_TOKEN_REAUTH_REQUIRED' || code === 'GITHUB_OAUTH_STATE_INVALID' ||
+      code === 'GITHUB_OAUTH_STATE_EXPIRED_OR_UNKNOWN') return 401;
+  if (code === 'GITHUB_REPOSITORY_NOT_GRANTED' || code === 'GITHUB_PERMISSION_DENIED') return 403;
+  if (code === 'GITHUB_RESOURCE_NOT_FOUND') return 404;
+  if (code === 'GITHUB_OAUTH_NOT_CONFIGURED' || code === 'GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE' ||
+      code === 'PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE') return 503;
+  if (code.startsWith('GITHUB_')) return 400;
   if (code === 'REPAIR_CONTROL_CREDENTIAL_NOT_CONFIGURED' ||
       code === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ||
       code === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ||
@@ -6013,9 +6021,198 @@ async function handleCredits(request, env) {
   }
   return response(200, { ok: true, ...(await reader.read()) });
 }
+
+const GITHUB_OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const GITHUB_ACCOUNT_ID = /^\\d{1,20}$/;
+function githubRedirect(origin, projectId, status, reason = null) {
+  const target = new URL('/', origin);
+  target.searchParams.set('github', status);
+  if (projectId) target.searchParams.set('projectId', projectId);
+  if (reason) target.searchParams.set('reason', reason);
+  return new Response(null, { status: 302, headers: {
+    location: target.toString(), 'cache-control': 'no-store', 'referrer-policy': 'no-referrer'
+  }});
+}
+function decodeGitHubOAuthState(value) {
+  if (typeof value !== 'string' || value.length > 512 || !/^[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+    if (!/^[a-f0-9]{32}$/.test(parsed?.projectId ?? '') ||
+        !/^[A-Za-z0-9_-]{43}$/.test(parsed?.nonce ?? '')) return null;
+    return parsed;
+  } catch { return null; }
+}
+async function handleGitHubOAuthCallback(request, env) {
+  const url = new URL(request.url);
+  const state = decodeGitHubOAuthState(url.searchParams.get('state'));
+  if (!state) return response(400, { ok: false, error: 'GITHUB_OAUTH_STATE_INVALID' });
+  let consumed;
+  try {
+    consumed = await coordinator(env, state.projectId).consumeGitHubOAuthState({
+      projectId: state.projectId, nonce: state.nonce
+    });
+  } catch { return githubRedirect(url.origin, state.projectId, 'error', 'GITHUB_OAUTH_STATE_STORE_UNAVAILABLE'); }
+  if (!consumed?.valid) return githubRedirect(url.origin, state.projectId, 'error', 'GITHUB_OAUTH_STATE_EXPIRED_OR_UNKNOWN');
+  if (url.searchParams.has('error') || !url.searchParams.get('code')) {
+    return githubRedirect(url.origin, state.projectId, 'error', 'GITHUB_OAUTH_DENIED');
+  }
+  try {
+    const redirectUri = new URL('/api/connections/github/callback', url.origin).toString();
+    const token = await exchangeGitHubUserCode({
+      code: url.searchParams.get('code'),
+      clientId: env.GITHUB_APP_CLIENT_ID,
+      clientSecret: env.GITHUB_APP_CLIENT_SECRET,
+      redirectUri
+    });
+    const profileResponse = await fetch('https://api.github.com/user', {
+      headers: { authorization: 'Bearer ' + token.accessToken,
+        accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' }
+    });
+    if (profileResponse.status === 401) throw new Error('GITHUB_TOKEN_REAUTH_REQUIRED');
+    if (!profileResponse.ok) throw new Error('GITHUB_PROFILE_LOOKUP_FAILED');
+    const profile = await profileResponse.json();
+    if (!Number.isSafeInteger(profile?.id) || profile.id < 1 ||
+        typeof profile.login !== 'string' || !/^[A-Za-z0-9-]{1,39}$/.test(profile.login)) {
+      throw new Error('GITHUB_PROFILE_RESPONSE_INVALID');
+    }
+    const project = coordinator(env, state.projectId);
+    await project.putProjectConnectionCredential({
+      projectId: state.projectId, provider: 'github', accountId: String(profile.id),
+      credentials: {
+        accessToken: token.accessToken,
+        ...(token.refreshToken ? { refreshToken: token.refreshToken } : {}),
+        tokenType: token.tokenType,
+        ...(token.expiresAt !== undefined ? { expiresAt: token.expiresAt } : {})
+      },
+      scopes: token.scopes, subject: profile.login
+    });
+    return githubRedirect(url.origin, state.projectId, 'connected');
+  } catch (error) {
+    const reason = String(error?.message ?? '').startsWith('GITHUB_')
+      ? String(error.message) : 'GITHUB_OAUTH_CALLBACK_FAILED';
+    return githubRedirect(url.origin, state.projectId, 'error', reason);
+  }
+}
+async function loadGitHubConnection(project, projectId, accountId, env) {
+  if (!GITHUB_ACCOUNT_ID.test(accountId ?? '')) throw new Error('GITHUB_ACCOUNT_ID_INVALID');
+  let loaded = await project.getProjectConnectionCredential({
+    projectId, provider: 'github', accountId
+  });
+  if (!loaded) throw new Error('GITHUB_CONNECTION_NOT_FOUND');
+  const expiresAt = loaded.credentials?.expiresAt;
+  if (Number.isSafeInteger(expiresAt) && expiresAt <= Date.now() + 5 * 60 * 1000) {
+    if (!loaded.credentials.refreshToken) throw new Error('GITHUB_TOKEN_REAUTH_REQUIRED');
+    const refreshed = await refreshGitHubUserToken({
+      refreshToken: loaded.credentials.refreshToken,
+      clientId: env.GITHUB_APP_CLIENT_ID,
+      clientSecret: env.GITHUB_APP_CLIENT_SECRET
+    });
+    await project.putProjectConnectionCredential({
+      projectId, provider: 'github', accountId,
+      credentials: {
+        accessToken: refreshed.accessToken,
+        refreshToken: refreshed.refreshToken ?? loaded.credentials.refreshToken,
+        tokenType: refreshed.tokenType,
+        ...(refreshed.expiresAt !== undefined ? { expiresAt: refreshed.expiresAt } : {})
+      },
+      scopes: refreshed.scopes.length ? refreshed.scopes : loaded.metadata.scopes,
+      subject: loaded.metadata.subject
+    });
+    loaded = await project.getProjectConnectionCredential({ projectId, provider: 'github', accountId });
+  }
+  return loaded;
+}
+async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
+  const access = await authorizeProjectPreview(request, projectId, env);
+  if (access.response) return access.response;
+  const project = access.project;
+  if (!project.projectConnectionVaultAvailable?.()) {
+    return response(503, { ok: false, error: 'PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE' });
+  }
+  if (parts.length === 5 && request.method === 'GET') {
+    const connections = await project.listProjectConnections({ projectId });
+    return response(200, { ok: true, connections: connections.filter(item => item.provider === 'github') });
+  }
+  if (parts.length === 6 && parts[5] === 'authorize' && request.method === 'POST') {
+    const origin = request.headers.get('origin');
+    if (origin && origin !== url.origin) return response(403, { ok: false, error: 'GITHUB_OAUTH_ORIGIN_REJECTED' });
+    if (typeof env.GITHUB_APP_CLIENT_ID !== 'string' || !env.GITHUB_APP_CLIENT_ID ||
+        typeof env.GITHUB_APP_CLIENT_SECRET !== 'string' || !env.GITHUB_APP_CLIENT_SECRET) {
+      return response(503, { ok: false, error: 'GITHUB_OAUTH_NOT_CONFIGURED' });
+    }
+    const nonce = randomBytes(32).toString('base64url');
+    const expiresAt = Date.now() + GITHUB_OAUTH_STATE_TTL_MS;
+    await project.createGitHubOAuthState({ projectId, nonce, expiresAt });
+    const state = Buffer.from(JSON.stringify({ projectId, nonce })).toString('base64url');
+    const redirectUri = new URL('/api/connections/github/callback', url.origin).toString();
+    const authorizeUrl = new URL('https://github.com/login/oauth/authorize');
+    authorizeUrl.searchParams.set('client_id', env.GITHUB_APP_CLIENT_ID);
+    authorizeUrl.searchParams.set('redirect_uri', redirectUri);
+    authorizeUrl.searchParams.set('state', state);
+    authorizeUrl.searchParams.set('allow_signup', 'false');
+    return response(200, { ok: true, authorizeUrl: authorizeUrl.toString(), expiresAt });
+  }
+  if (parts.length === 6 && parts[5] === 'repositories' && request.method === 'GET') {
+    const connections = (await project.listProjectConnections({ projectId }))
+      .filter(item => item.provider === 'github');
+    const accountId = url.searchParams.get('accountId') ??
+      (connections.length === 1 ? connections[0].accountId : null);
+    if (!accountId) return response(400, { ok: false, error: 'GITHUB_ACCOUNT_SELECTION_REQUIRED' });
+    const loaded = await loadGitHubConnection(project, projectId, accountId, env);
+    const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
+    return response(200, { ok: true, accountId, repositories: await provider.listAccessibleRepositories() });
+  }
+  if (parts.length === 6 && parts[5] === 'snapshot' && request.method === 'POST') {
+    const origin = request.headers.get('origin');
+    if (origin && origin !== url.origin) return response(403, { ok: false, error: 'GITHUB_REPOSITORY_ORIGIN_REJECTED' });
+    const body = await readJson(request, 8 * 1024);
+    if (Object.keys(body ?? {}).some(key => !['accountId', 'repository', 'ref'].includes(key)) ||
+        typeof body?.accountId !== 'string' || typeof body?.repository !== 'string' ||
+        (body.ref !== undefined && typeof body.ref !== 'string')) {
+      return response(400, { ok: false, error: 'GITHUB_REPOSITORY_SNAPSHOT_INPUT_INVALID' });
+    }
+    const loaded = await loadGitHubConnection(project, projectId, body.accountId, env);
+    const provider = createGitHubRepositoryProvider({ accessToken: loaded.credentials.accessToken });
+    const snapshot = await provider.createSnapshot({ repository: body.repository, ref: body.ref });
+    const snapshotId = randomUUID();
+    let stored;
+    try {
+      stored = await project.putGitHubRepositorySnapshot({
+        projectId, snapshotId, manifest: snapshot.manifest, manifestSha256: snapshot.manifestSha256
+      });
+    } catch (error) {
+      if (String(error?.message ?? '').startsWith('GITHUB_')) throw error;
+      throw new Error('GITHUB_REPOSITORY_SNAPSHOT_STORAGE_UNAVAILABLE');
+    }
+    return response(201, { ok: true, snapshot: stored, manifest: snapshot.manifest,
+      materialization: 'not_run' });
+  }
+  if (parts.length === 6 && parts[5] === 'snapshots' && request.method === 'GET') {
+    const rawLimit = url.searchParams.get('limit');
+    const limit = rawLimit === null ? 20 : Number(rawLimit);
+    if (rawLimit !== null && (!/^\\d{1,2}$/.test(rawLimit) || !Number.isSafeInteger(limit) || limit < 1 || limit > 50)) {
+      return response(400, { ok: false, error: 'GITHUB_SNAPSHOT_LIST_INPUT_INVALID' });
+    }
+    return response(200, { ok: true, snapshots: await project.listGitHubRepositorySnapshots({ projectId, limit }) });
+  }
+  if (parts.length === 7 && parts[5] === 'snapshots' && request.method === 'GET') {
+    const snapshotId = parts[6];
+    const record = await project.getGitHubRepositorySnapshot({ projectId, snapshotId });
+    if (!record) return response(404, { ok: false, error: 'GITHUB_REPOSITORY_SNAPSHOT_NOT_FOUND' });
+    return response(200, { ok: true, snapshot: record });
+  }
+  if (parts.length === 6 && GITHUB_ACCOUNT_ID.test(parts[5]) && request.method === 'DELETE') {
+    const result = await project.revokeProjectConnection({ projectId, provider: 'github', accountId: parts[5] });
+    return response(200, { ok: true, ...result });
+  }
+  return response(404, { ok: false, error: 'GITHUB_CONNECTION_ROUTE_NOT_FOUND' });
+}
 export async function handleRepairControlRequest(request, env) {
   try {
     const url = new URL(request.url);
+    if (url.pathname === '/api/connections/github/callback' && request.method === 'GET') {
+      return await handleGitHubOAuthCallback(request, env);
+    }
     if (url.pathname === '/api/chat') return await routeChat(request, env);
     if (url.pathname === '/api/credits' && request.method === 'GET') return await handleCredits(request, env);
     if (url.pathname === '/health' && request.method === 'GET') {
@@ -6033,6 +6230,9 @@ export async function handleRepairControlRequest(request, env) {
       return response(404, { ok: false, error: 'NOT_FOUND' });
     }
     const projectId = projectFromPath(parts[2]);
+    if (parts[3] === 'connections' && parts[4] === 'github') {
+      return await handleGitHubProjectRoutes(request, env, url, parts, projectId);
+    }
     if (parts.length === 4 && parts[3] === 'assets' && request.method === 'GET') {
       const access = await authorizeProjectPreview(request, projectId, env);
       if (access.response) return access.response;
@@ -7098,6 +7298,8 @@ export function publicRepairControlEnvironment(env) {
     XAI_API_KEY: env.XAI_API_KEY,
     XAI_MANAGEMENT_KEY: env.XAI_MANAGEMENT_KEY,
     XAI_TEAM_ID: env.XAI_TEAM_ID,
+    GITHUB_APP_CLIENT_ID: env.GITHUB_APP_CLIENT_ID,
+    GITHUB_APP_CLIENT_SECRET: env.GITHUB_APP_CLIENT_SECRET,
     RECEIPT_SIGNING_KEY_CONFIGURED: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY)
   });
 }
