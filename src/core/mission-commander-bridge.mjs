@@ -442,7 +442,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
             })) } : {})
           };
           const claimKey = payload.claimId ?? 'unclaimed';
-          const detailKey = payload.handoffs ? createHash('sha256').update(canonicalJson(payload.handoffs)).digest('hex') : payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
+          const detailKey = payload.handoffs ? createHash('sha256').update(canonicalJson(payload.handoffs)).digest('hex') : payload.recoveryEnvelopeDigest ?? payload.idempotencyKey ?? payload.reason ?? payload.runnerJobId ?? payload.resultDigest ?? 'state';
           await append({
             projectId, missionId, type: 'mission.task_activity', payload,
             idempotencyKey: 'mission-task:' + createHash('sha256')
