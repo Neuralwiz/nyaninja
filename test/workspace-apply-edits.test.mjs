@@ -304,6 +304,19 @@ test('the agent loop dispatches workspace_apply_edits from a mocked model and jo
 });
 
 
+test('dry_run fails closed when the coordinator cannot pin a workspace revision', async () => {
+  const ws = await workspace({ 'src/game.js': GAME });
+  const coordinator = { ...ws.coordinator };
+  delete coordinator.getWorkspaceSnapshot;
+  const out = await applyWorkspaceEdits({ coordinator, dryRun: true, edits: [
+    { path: 'src/game.js', expected_sha256: sha(GAME), new_content: GAME + 'draw();\n' }
+  ] });
+  assert.equal(out.status, 'rejected');
+  assert.equal(out.errors[0].code, 'WORKSPACE_REVISION_UNAVAILABLE');
+  assert.equal(ws.calls.length, 0);
+  assert.equal(await ws.read('src/game.js'), GAME);
+});
+
 test('dry_run rejects a workspace revision change while the review is being prepared', async () => {
   const ws = await workspace({ 'src/game.js': GAME });
   let reads = 0;
