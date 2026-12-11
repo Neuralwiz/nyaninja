@@ -523,12 +523,17 @@ function renderProgressPanel(){
  $("#progressUsedSection").hidden=!used.length;
  $("#progressUsed").replaceChildren(...used.map(kind=>{const li=document.createElement("li");li.dataset.kind=kind;li.textContent=USED_LABELS[kind];return li;}));
 }
-/** Intermediate model narration before tool calls is not a user-facing answer.
- * Real work is already shown by the live step stream; keep only the final answer in chat. */
-function discardIntermediateNarration(turn){
- const body=turn?.item?.querySelector(".message-body");if(!body)return;
- cancelAnimationFrame(body._frame);body._frame=0;body._raw="";body._shown=0;body._markdown=undefined;
- body.classList.remove("is-draft","markdown");body.replaceChildren();
+/** What NyaNinja wrote before it moved on becomes part of the turn, and the next steps start a new group. */
+function freezeNarration(turn){
+ const body=turn.item.querySelector(".message-body");
+ const text=String(body?._raw||"").replace(/\n?[ \t]*\[\[[^\]\n]*\]?\]?[ \t]*$/u,"").trim();
+ if(!text)return;
+ const note=document.createElement("div");note.className="turn-narration message-body markdown";
+ renderChatMarkdown(note,text);delete note._markdown;note.classList.remove("message-body");
+ cancelAnimationFrame(body._frame);body._frame=0;body._raw="";body._shown=0;body.classList.remove("is-draft","markdown");body.replaceChildren();
+ if(!turn.steps.children.length){turn.item.insertBefore(note,turn.work);return;}
+ turn.item.insertBefore(note,body);
+ newTurnGroup(turn);
 }
 function setTurnLive(turn,text){if(turn&&text){turn.label.textContent=text;turn.work.title=text;}}
 function noteTurnSignal(item){const turn=item?._turn;if(turn&&turn.state==="working"){turn.signalAt=Date.now();renderTurnMeta(turn);}}
@@ -663,7 +668,7 @@ function turnEvent(item,payload,{replay=false}={}){
    if(!turn.open.some(li=>li._group==="web_search"))addTurnStep(turn,{text:"Söker på webben",group:"web_search",at});
    return;
   case "tool":{
-   if(!replay)discardIntermediateNarration(turn);
+   if(!replay)freezeNarration(turn);
    closeTurnSteps(turn,li=>li._group==="web_search","done");
    const text=turnToolText(toolName,subject,label);live(text);
    addTurnStep(turn,{text,group:"tool",toolName,subject,at});return;
@@ -688,7 +693,7 @@ function turnEvent(item,payload,{replay=false}={}){
    return;
   case "handoff_released":closeTurnSteps(turn,li=>li._group==="handoff","done");live("Tar över igen");if(!replay&&turn.state==="working")turn.work.dataset.state="working";return;
   // Pictures and the game's locked style are steps of their own.
-  case "asset_item_started":{if(!replay)discardIntermediateNarration(turn);const text=subject?"Ritar "+subject:"Ritar en bild";live(text);addTurnStep(turn,{text,group:"asset:"+subject,at});return;}
+  case "asset_item_started":{if(!replay)freezeNarration(turn);const text=subject?"Ritar "+subject:"Ritar en bild";live(text);addTurnStep(turn,{text,group:"asset:"+subject,at});return;}
   case "asset_item_completed":case "asset_item_failed":case "asset_item_skipped":{
    const state=phase==="asset_item_completed"?"done":phase==="asset_item_failed"?"failed":"warning";
    const closed=closeTurnSteps(turn,li=>li._group==="asset:"+subject,state,1);
@@ -697,7 +702,7 @@ function turnEvent(item,payload,{replay=false}={}){
   }
   case "art_bible_created":case "art_bible_reused":case "art_bible_restyled":case "art_bible_anchor_set":
    addTurnStep(turn,{text:plainServerLabel(label.replace(" · ",": "))||"Spelets stil",state:phase==="art_bible_restyled"?"warning":"done",group:"style",at});return;
-  case "build_stage_started":{if(!replay)discardIntermediateNarration(turn);const text=BUILD_STAGE_TEXT[stage]||"Kör ett byggsteg";live(text);addTurnStep(turn,{text,group:"stage:"+stage,at});return;}
+  case "build_stage_started":{if(!replay)freezeNarration(turn);const text=BUILD_STAGE_TEXT[stage]||"Kör ett byggsteg";live(text);addTurnStep(turn,{text,group:"stage:"+stage,at});return;}
   case "build_stage_completed":{
    const closed=closeTurnSteps(turn,li=>li._group==="stage:"+stage,finishState,1);
    if(!closed&&finishState!=="done")addTurnStep(turn,{text:(BUILD_STAGE_TEXT[stage]||"Byggsteget")+" · misslyckades",state:finishState,at});
