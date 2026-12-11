@@ -109,7 +109,7 @@ test('stale terminal job metadata never signals a recycled process identity', { 
       "meta['pidStartTicks'] = 'definitely-not-the-original-process'",
       "with open(p, 'w') as f: json.dump(meta, f)",
       "print(json.dumps({'pid': pid}))"
-    ].join('\\n'), {});
+    ].join('\n'), {});
     pid = changed.pid;
     assert.equal(job({ op: 'status', id: 'jstale001' }).job.state, 'lost');
     assert.equal(job({ op: 'stop', id: 'jstale001' }).job.state, 'lost');
