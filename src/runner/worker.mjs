@@ -1,4 +1,5 @@
-import { handleRepairControlRequest, publicRepairControlEnvironment } from './worker-api.mjs';
+import { handleRepairControlRequest } from './worker-api.mjs';
+import { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { enforceRateLimit } from './request-rate-limit.mjs';
 import { serveAssetStudioStaticRequest } from './asset-studio-host.mjs';
 export { AgentModelGateway } from './agent-model-gateway.mjs';

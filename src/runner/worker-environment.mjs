@@ -1,0 +1,23 @@
+/**
+ * HTTP-edge allowlist for the repair-control API.
+ * Keep signing material out of the request handler; expose only whether it is configured.
+ */
+export function publicRepairControlEnvironment(env) {
+  return Object.freeze({
+    OPERATOR_API_TOKEN: env.OPERATOR_API_TOKEN,
+    RUNNER_CREDENTIALS_JSON: env.RUNNER_CREDENTIALS_JSON,
+    VERIFIER_CREDENTIALS_JSON: env.VERIFIER_CREDENTIALS_JSON,
+    REPAIR_COORDINATOR: env.REPAIR_COORDINATOR,
+    NYANINJA_EXECUTION: env.NYANINJA_EXECUTION,
+    NYANINJA_REPAIR_SANDBOX: env.NYANINJA_REPAIR_SANDBOX,
+    CHAT_RUN_HOST: env.CHAT_RUN_HOST,
+    GAME_ASSETS: env.GAME_ASSETS,
+    CF_VERSION_METADATA: env.CF_VERSION_METADATA,
+    XAI_API_KEY: env.XAI_API_KEY,
+    XAI_MANAGEMENT_KEY: env.XAI_MANAGEMENT_KEY,
+    XAI_TEAM_ID: env.XAI_TEAM_ID,
+    GITHUB_APP_CLIENT_ID: env.GITHUB_APP_CLIENT_ID,
+    GITHUB_APP_CLIENT_SECRET: env.GITHUB_APP_CLIENT_SECRET,
+    RECEIPT_SIGNING_KEY_CONFIGURED: typeof env.RUNNER_RECEIPT_SIGNING_KEY === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(env.RUNNER_RECEIPT_SIGNING_KEY)
+  });
+}
