@@ -134,7 +134,9 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
     const failedRate = a / failed.length;
     const controlRate = c / controls.length;
     const pValue = fisherExactTwoSided(a, b, c, d);
-    results.push(Object.freeze({
+    // Keep the working record mutable until the BH pass attaches its q-value.
+    // The public projection is frozen only after all statistical fields exist.
+    results.push({
       motif,
       ngramLength: motif.split(' → ').length,
       failedSupport: a,
@@ -148,7 +150,7 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
       riskDifference: Number((failedRate - controlRate).toFixed(6)),
       fisherExactTwoSidedP: Number(pValue.toFixed(8)),
       enrichedInFailed: failedRate > controlRate
-    }));
+    });
   }
   // Benjamini-Hochberg correction across every observed motif tested above.
   const byPValue = results.slice().sort((left, right) => left.fisherExactTwoSidedP - right.fisherExactTwoSidedP);
