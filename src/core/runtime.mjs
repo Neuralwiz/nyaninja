@@ -117,7 +117,7 @@ export function createNyaNinjaRuntime({
     const pendingJournalWrites = [];
     const taskReceiptTips = new Map();
     let journalWriteError = null;
-    const onEvent = event => {
+    const onEvent = async event => {
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
@@ -144,6 +144,7 @@ export function createNyaNinjaRuntime({
         if (allowed.correlationId) taskReceiptTips.set(allowed.correlationId, receipt.hash);
       }).catch(error => { journalWriteError ??= error; });
       pendingJournalWrites.push(write);
+      await write;
       try { input.onEvent?.(event); } catch {}
       return write;
     };
@@ -318,6 +319,7 @@ export function createNyaNinjaRuntime({
     getMissionReplaySnapshot,
     getMissionDnaSnapshot,
     compareMissionDnaSnapshots,
+    getMissionCausalGraph,
     consolidateMissionExperience,
     patternEngine,
     subNinja,
