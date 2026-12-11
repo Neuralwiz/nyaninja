@@ -4379,6 +4379,16 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               candidatePaths.has(asset?.path) && asset.assetId !== assetId
             )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
 
+            // Compose and validate the final prompt before reserving any paid provider spend.
+            let styledPrompt = prompt;
+            if (scope === 'game') {
+              const hasStyle = /STYLE BIBLE /.test(prompt);
+              const stored = hasStyle ? null : await readProjectArtBible().catch(() => null);
+              const styleText = !hasStyle && stored?.bible ? artBibleStyleText(stored.bible.styleBible) : '';
+              const hasImageDirective = /ISOLATED GAME SPRITE|SEAMLESS TILE/.test(prompt);
+              const directive = hasImageDirective ? '' : backgroundDirective(kind);
+              styledPrompt = composeAssetPrompt({ styleText, assetPrompt: prompt, directive });
+            }
             if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN ||
                 gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
@@ -4392,17 +4402,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               generationNumber, generationLimit: MAX_GAME_ASSET_GENERATIONS_PER_RUN,
               budgetReservationUsd: budgetReservation.amountUsd
             });
-            // Single-asset generation receives the same cut-out/tile contract as an asset set.
-            // This prevents one-off character calls from silently skipping the matte directive.
-            let styledPrompt = prompt;
-            if (scope === 'game') {
-              const hasStyle = /STYLE BIBLE /.test(prompt);
-              const stored = hasStyle ? null : await readProjectArtBible().catch(() => null);
-              const styleText = !hasStyle && stored?.bible ? artBibleStyleText(stored.bible.styleBible) : '';
-              const hasImageDirective = /ISOLATED GAME SPRITE|SEAMLESS TILE/.test(prompt);
-              const directive = hasImageDirective ? '' : backgroundDirective(kind);
-              styledPrompt = composeAssetPrompt({ styleText, assetPrompt: prompt, directive });
-            }
             try {
               const generated = await generateXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt: styledPrompt, aspectRatio, resolution, quality, signal: context?.signal
