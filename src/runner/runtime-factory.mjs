@@ -30,6 +30,16 @@ export async function createProjectNyaNinjaRuntime({
   const missionTaskStore = missionTaskCoordinatorReady
     ? createRemoteDurableObjectMissionTaskStore({ coordinator })
     : null;
+  const workspaceCoordinatorReady = [
+    'createWorkspaceExecutionSnapshot', 'readWorkspaceExecutionSnapshot',
+    'applyWorkspaceEdits', 'getWorkspaceSnapshot'
+  ].every(method => typeof coordinator?.[method] === 'function');
+  const projectWorkspaceStore = workspaceCoordinatorReady ? Object.freeze({
+    createExecutionSnapshot: () => coordinator.createWorkspaceExecutionSnapshot(),
+    readExecutionSnapshot: input => coordinator.readWorkspaceExecutionSnapshot(input),
+    applyEdits: input => coordinator.applyWorkspaceEdits(input),
+    getSnapshot: () => coordinator.getWorkspaceSnapshot()
+  }) : null;
   const journal = new RunJournal({
     runId,
     store,
@@ -45,6 +55,7 @@ export async function createProjectNyaNinjaRuntime({
     journal,
     idempotency,
     agentCheckpointStore,
-    missionTaskStore
+    missionTaskStore,
+    projectWorkspaceStore
   });
 }
