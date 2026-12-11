@@ -129,13 +129,26 @@ export function nyaninjaPage(op, input = {}) {
   };
   const digest = text => { let hash = 5381; for (let i = 0; i < text.length; i++) hash = ((hash << 5) + hash + text.charCodeAt(i)) | 0; return (hash >>> 0).toString(16); };
   // Rendered text of the document plus every open shadow root and same-origin frame.
-  const deepText = () => {
+  // Keep perception bounded: large pages must not turn every settle poll into a full-page text copy.
+  const deepText = (maxChars = 12000) => {
+    const limit = Math.max(500, Math.min(20000, Number(maxChars) || 12000));
     const parts = [];
+    let remaining = limit;
     for (const entry of scopes()) {
+      if (remaining <= 0) break;
       const scope = entry.scope;
       try {
-        if ('body' in scope) parts.push(scope.body ? scope.body.innerText : '');
-        else for (const child of scope.children || []) if (child.innerText) parts.push(child.innerText);
+        if ('body' in scope) {
+          const value = scope.body ? scope.body.innerText : '';
+          if (value) { const chunk = value.slice(0, remaining); parts.push(chunk); remaining -= chunk.length; }
+        } else {
+          for (const child of scope.children || []) {
+            if (remaining <= 0) break;
+            if (!child.innerText) continue;
+            const chunk = child.innerText.slice(0, remaining);
+            parts.push(chunk); remaining -= chunk.length;
+          }
+        }
       } catch {}
     }
     return parts.join('\n');
@@ -249,7 +262,7 @@ export function nyaninjaPage(op, input = {}) {
     let pending = 0;
     if (diag) for (const request of diag.inflight.values()) if (Date.now() - request.started < 3000) pending++;
     let text = '';
-    try { text = deepText(); } catch {}
+    try { text = deepText(6000); } catch {}
     return { ready: document.readyState, digest: digest(text) + ':' + text.length, pending };
   }
   if (op === 'arm') { const diag = instrument(); if (diag) diag.acceptNext = input.accept === true; return { armed: Boolean(diag && diag.acceptNext) }; }
@@ -433,7 +446,7 @@ export function nyaninjaPage(op, input = {}) {
     try { dpr = Number(window.devicePixelRatio) || 1; } catch {}
     return {
       url: location.href, title: clean(document.title, 200), readyState: document.readyState, nodes, totalNodes: total,
-      text: clean(deepText(), input.maxText), scrollY: Math.round(typeof scrollY === 'number' ? scrollY : 0), scrollHeight: root.scrollHeight,
+      text: deepText(input.maxText), scrollY: Math.round(typeof scrollY === 'number' ? scrollY : 0), scrollHeight: root.scrollHeight,
       viewportHeight: vh, viewport: { width: vw, height: vh, dpr }, ...(game ? { game } : {})
     };
   }
@@ -480,7 +493,7 @@ export function nyaninjaPage(op, input = {}) {
   }
   if (op === 'state') {
     const diag = instrument();
-    const text = deepText();
+    const text = deepText(12000);
     const active = deepActive();
     const target = input.ref ? byRef(input.ref) : null;
     const game = gameState();
