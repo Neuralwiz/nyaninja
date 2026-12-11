@@ -42,8 +42,14 @@ const server = createServer(async (request, response) => {
         response.end();
         releaseReviewCompletion = null;
       };
-    } else {
+    } else if (chatRequests.length === 2) {
       response.end('event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review approved', receipts: [], suggestions: [] }) + '\n\n');
+    } else {
+      const failedCapsule = { ...reviewCapsule, digest: 'f'.repeat(64), batch_id: 'e'.repeat(32) };
+      response.end(
+        'event: review_capsule\ndata: ' + JSON.stringify({ capsule: failedCapsule }) + '\n\n' +
+        'event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'failed', answer: 'Proposal failed', receipts: [], suggestions: [] }) + '\n\n'
+      );
     }
     return;
   }
@@ -261,7 +267,17 @@ try {
   assert.match(chatRequests[1].message, /src\/engine\.mjs/);
   assert.doesNotMatch(chatRequests[1].message, /src\/unused\.mjs/, 'an unselected file was included in the approval');
   assert.ok(await reviewCard.locator('.workspace-review-copy-all').isVisible(), 'review copy action is missing');
+
+  await page.locator('#commandInput').fill('Visa ett andra granskningsförslag som misslyckas');
+  await page.locator('#commandForm').evaluate(form => form.requestSubmit());
+  await page.waitForFunction(() => document.querySelectorAll('.workspace-review-card').length === 2);
+  await page.waitForFunction(() => !document.querySelector('#commandForm').classList.contains('busy'));
+  const failedReview = page.locator('.workspace-review-card').nth(1);
+  assert.equal(await failedReview.locator('.workspace-review-apply').isDisabled(), true,
+    'a failed proposal run must never unlock owner approval');
+  assert.equal(chatRequests.length, 3, 'failed proposal fixture did not run');
   report.interactions.ownerReviewedPatchCapsule = 'passed';
+  report.interactions.failedProposalApprovalRemainsLocked = 'passed';
 
   assert.deepEqual(pageErrors, [], 'Studio raised uncaught browser errors');
   report.pageErrors = pageErrors;
