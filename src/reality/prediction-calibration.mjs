@@ -89,19 +89,21 @@ export async function resolvePrediction({ journal, predictionId, outcomeId, evid
   if (Date.parse(evidence.observedAt) < Date.parse(forecast.startedAt) ||
       Date.parse(evidence.observedAt) > Date.parse(forecast.output.expiresAt)) fail('PREDICTION_EVIDENCE_OUTSIDE_HORIZON');
   const probability = outcomes.find(item => item.id === outcomeId).probability;
+  const predictedOutcomeId = [...outcomes].sort((a, b) => b.probability - a.probability || a.id.localeCompare(b.id))[0].id;
+  const correct = predictedOutcomeId === outcomeId;
   const brierScore = outcomes.reduce((sum, item) =>
     sum + (item.probability - (item.id === outcomeId ? 1 : 0)) ** 2, 0);
   const receipt = await journal.append({
     kind: 'prediction', name: 'reality.prediction_resolved', status: 'completed',
     input: { predictionId, predictionReceiptHash: forecast.hash },
     output: {
-      outcomeId, probabilityAssigned: probability, brierScore,
+      outcomeId, predictedOutcomeId, correct, probabilityAssigned: probability, brierScore,
       evidence: { kind: 'observed', ref: evidence.ref, digest: evidence.digest, observedAt: evidence.observedAt }
     },
     startedAt: evidence.observedAt, finishedAt: evidence.observedAt
   });
   return Object.freeze({
-    status: 'resolved', predictionId, outcomeId, probabilityAssigned: probability,
+    status: 'resolved', predictionId, outcomeId, predictedOutcomeId, correct, probabilityAssigned: probability,
     brierScore, journalReceipt: { id: receipt.id, hash: receipt.hash }
   });
 }
@@ -120,7 +122,7 @@ export async function summarizePredictionCalibration({ journal, projectId = null
   const meanBrierScore = scores.length
     ? scores.reduce((sum, score) => sum + score, 0) / scores.length : null;
   const hitRate = resolved.length
-    ? resolved.filter(entry => entry.output.probabilityAssigned >= 0.5).length / resolved.length : null;
+    ? resolved.filter(entry => entry.output.correct === true).length / resolved.length : null;
   return Object.freeze({
     status: scores.length >= 20 ? 'sample_available' : 'insufficient_sample',
     recorded: forecasts.size, resolved: scores.length, pending: forecasts.size - scores.length,
