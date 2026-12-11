@@ -208,7 +208,7 @@ export function buildSystemSelfModel({
       'A specialist listed here can only perform its declared read-only challenge; it is not an independent write-capable bot.',
       'A bot profile is a trusted task-worker contract, not a free-standing tool or permission grant; the dispatcher rechecks its exact version, capability, risk and permission scope.',
       'When a task omits a worker, the trusted compiler may select the least-privileged active profile with the exact capability version; the selected identity and effective limits are pinned into the plan digest.',
-      'Per-bot parallelism, execution time, output size and model-spend reservations are bounded by the compiled worker limits; model-using worker tools must reserve through workerCostBudget.',
+      'Per-bot parallelism, execution time, output size and model-spend reservations are bounded by the compiled worker limits; every model-using task tool must use modelCostBudget, which is bot-scoped when assigned and Mission-scoped otherwise.',
       'Explicit bot assignments must reference an exact configured profile ID/version. When a task omits worker, the Operator selects an eligible active profile; never invent or upgrade a profile.',
       'A plan is intent, a tool receipt records execution, and independent verification is a separate state.',
       'Never describe unavailable, unconfigured, blocked, unknown or not_run capabilities as working.',

@@ -171,6 +171,14 @@ export function createMissionTaskDispatcher({
           get: () => costBudget.get?.({ missionId: input.missionId, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }) ?? null
         })
       : null;
+    const missionCostBudget = !worker && typeof costBudget?.reserve === 'function' && typeof costBudget?.settle === 'function'
+      ? Object.freeze({
+          reserve: input => costBudget.reserve(input),
+          settle: input => costBudget.settle(input),
+          get: () => costBudget.get?.({ missionId: input.missionId }) ?? null
+        })
+      : null;
+    const modelCostBudget = workerCostBudget ?? missionCostBudget;
     const knowledgeHandoffs = Object.entries(dependencyResults ?? {}).map(([sourceTaskId, item]) => ({
       sourceTaskId, resultDigest: item.resultDigest, provenance: structuredClone(item.provenance),
       mappedFields: (task.context?.inputBindings ?? []).filter(binding => binding.fromTaskId === sourceTaskId)
@@ -178,6 +186,7 @@ export function createMissionTaskDispatcher({
     }));
     const executionContext = {
       signal,
+      modelCostBudget,
       idempotencyKey,
       missionId: input.missionId,
       projectId: input.projectId,
