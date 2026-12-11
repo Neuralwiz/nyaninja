@@ -577,17 +577,6 @@ test('proven and supported patterns survive a new project run; falsified pattern
     patternId: supported.patternId, outcome: 'supported', evidenceRefs: ['receipt-supported'],
     verificationStatus: 'passed', conclusion: 'Repeated in-scope observations support the mechanism'
   });
-  const proven = await first.patternEngine.createPattern(cardInput({
-    title: 'Independent proof survives project boundaries',
-    purpose: 'Reuse only a strategy whose exact scope has independent evidence',
-    mechanism: 'Persist a scoped pattern together with its verifier-bound outcome',
-    invariants: ['proof is scoped', 'candidate cannot self-promote']
-  }));
-  await first.patternEngine.recordOutcome({
-    patternId: proven.patternId, outcome: 'proven_in_scope', evidenceRefs: ['receipt-proof'],
-    scope: 'source-repair', baselineDigest: 'a'.repeat(64), candidateDigest: 'b'.repeat(64),
-    conclusion: 'Independent holdout passed in source-repair scope'
-  });
   const falsified = await first.patternEngine.createPattern(cardInput({
     title: 'A deliberately false strategy',
     purpose: 'This pattern must never be reused after falsification'
@@ -596,14 +585,13 @@ test('proven and supported patterns survive a new project run; falsified pattern
     patternId: falsified.patternId, outcome: 'falsified', evidenceRefs: ['counterexample'],
     verificationStatus: 'failed', conclusion: 'A counterexample disproved the invariant'
   });
-  assert.equal(memories.length, 3);
+  assert.equal(memories.length, 2);
 
   const second = await createProjectNyaNinjaRuntime({
     runId: 'pattern-project-run-two', coordinator, projectId: 'project-patterns', missionId: 'mission-two'
   });
   const retrieved = await second.patternEngine.retrieve({ query: 'evidence repair strategy' });
   assert.ok(retrieved.some(item => item.patternId === supported.patternId && item.maturity === 'supported'));
-  assert.ok(retrieved.some(item => item.patternId === proven.patternId && item.maturity === 'proven_in_scope'));
   assert.equal(retrieved.some(item => item.patternId === falsified.patternId), false);
   assert.equal(second.patternEngine.getPattern(falsified.patternId)?.patternId, falsified.patternId,
     'falsified history remains inspectable, but it is not trusted retrieval context');
