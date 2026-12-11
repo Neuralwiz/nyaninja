@@ -204,7 +204,7 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     if (computedManifestSha256 !== manifestSha256) fail('GITHUB_REPOSITORY_MANIFEST_HASH_MISMATCH');
     if (manifest.files.length > MAX_MATERIALIZED_FILES) fail('GITHUB_REPOSITORY_MATERIALIZATION_FILE_LIMIT_EXCEEDED');
 
-    const files = [...manifest.files].sort((a, b) => a.path.localeCompare(b.path));
+    const files = [...manifest.files];
     let totalBytes = 0;
     const seenPaths = new Set();
     const seenFoldedPaths = new Set();
