@@ -52,6 +52,7 @@ import { createBuildRepairContext, decideRepairAction } from '../repair/build-re
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
+import { selectRepairInspectPaths } from '../repair/source-paths.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
 import { authorizeBrowserAct, authorizeBrowserUpload, createBrowserTools, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs } from '../adapters/browser/browser-tools.mjs';
@@ -2562,25 +2563,13 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     if (snapshotTestCount !== includedTestCount) return skip('FROZEN_TEST_SNAPSHOT_INCOMPLETE');
     const evaluator = resolveTrustedRepairEvaluator({ snapshotFiles: workspaceFiles });
     if (evaluator.status !== 'available') return skip(evaluator.reason);
-    const testSet = new Set(evaluator.testFiles);
-    const isNodeSource = path => /\.(?:mjs|cjs|js)$/i.test(path);
-    const mentioned = (repairContext.suggestedInspectPaths ?? []).filter(path =>
-      workspaceFiles.some(file => file.path === path) && !testSet.has(path) && isNodeSource(path)
-    );
-    const fallback = workspaceFiles.filter(file => !testSet.has(file.path) && isNodeSource(file.path))
-      .slice(0, 12).map(file => file.path);
-    const proposedInspectPaths = [...new Set(mentioned.length ? mentioned : fallback)];
-    let inspectBytes = 0;
-    const inspectPaths = proposedInspectPaths.filter(path => {
-      const file = workspaceFiles.find(item => item.path === path);
-      if (!file) return false;
-      const bytes = new TextEncoder().encode(file.content).byteLength;
-      if (bytes > 64 * 1024 || inspectBytes + bytes > 192 * 1024) return false;
-      inspectBytes += bytes;
-      return true;
-    }).slice(0, 8);
-    if (!inspectPaths.length) return skip('NO_SAFE_NODE_SOURCE_PATHS_WITHIN_MODEL_BUDGET');
-    const writablePaths = inspectPaths.filter(path => !testSet.has(path) && !isSensitiveProjectPath(path));
+    const selectedSources = selectRepairInspectPaths({
+      workspaceFiles,
+      suggestedInspectPaths: repairContext.suggestedInspectPaths ?? []
+    });
+    if (selectedSources.status !== 'ready') return skip(selectedSources.reason);
+    const inspectPaths = [...selectedSources.inspectPaths];
+    const writablePaths = [...selectedSources.writablePaths];
     if (!writablePaths.length) return skip('NO_AUTHORIZED_SOURCE_WRITE_PATHS');
     const sandbox = env.NYANINJA_REPAIR_SANDBOX?.getByName(requestedProjectId);
     if (!sandbox) return skip('REPAIR_SANDBOX_BINDING_UNAVAILABLE');
