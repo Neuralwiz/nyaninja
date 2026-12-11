@@ -302,21 +302,28 @@ const receiptFile = (p, stored) => ({
 /** Plan, then commit atomically through the coordinator. Always returns a structured result. */
 export async function applyWorkspaceEdits({ coordinator, edits, dryRun = false, allowedWritePaths, emit = () => {}, newBatchId = () => randomUUID().replace(/-/g, '') }) {
   const batchId = newBatchId();
-  const beforeSnapshot = typeof coordinator?.getWorkspaceSnapshot === 'function'
-    ? await coordinator.getWorkspaceSnapshot() : null;
+  const canPinRevision = typeof coordinator?.getWorkspaceSnapshot === 'function';
+  const beforeSnapshot = dryRun === true && canPinRevision ? await coordinator.getWorkspaceSnapshot() : null;
+  if (dryRun === true && (!canPinRevision || !Number.isSafeInteger(beforeSnapshot?.revision))) {
+    return { status: 'rejected', applied: false, dry_run: true, batch_id: batchId,
+      errors: [editError(null, null, 'WORKSPACE_REVISION_UNAVAILABLE')], files: [] };
+  }
   const planned = await planWorkspaceEdits({ coordinator, edits, allowedWritePaths });
   if (!planned.ok) {
     emit({ type: 'workspace.edits_rejected', batchId, errorCount: planned.errors.length });
     return { status: 'rejected', applied: false, dry_run: dryRun === true, batch_id: batchId, errors: planned.errors, files: [] };
   }
   if (dryRun === true) {
-    const afterSnapshot = typeof coordinator?.getWorkspaceSnapshot === 'function'
-      ? await coordinator.getWorkspaceSnapshot() : null;
-    if (beforeSnapshot && afterSnapshot && beforeSnapshot.revision !== afterSnapshot.revision) {
+    const afterSnapshot = await coordinator.getWorkspaceSnapshot();
+    if (!Number.isSafeInteger(afterSnapshot?.revision)) {
+      return { status: 'rejected', applied: false, dry_run: true, batch_id: batchId,
+        errors: [editError(null, null, 'WORKSPACE_REVISION_UNAVAILABLE')], files: [] };
+    }
+    if (beforeSnapshot.revision !== afterSnapshot.revision) {
       return { status: 'rejected', applied: false, dry_run: true, batch_id: batchId,
         errors: [editError(null, null, 'WORKSPACE_REVISION_CHANGED_DURING_REVIEW')], files: [] };
     }
-    const baseRevision = Number.isSafeInteger(afterSnapshot?.revision) ? afterSnapshot.revision : null;
+    const baseRevision = afterSnapshot.revision;
     return {
       status: 'validated', applied: false, dry_run: true, batch_id: batchId,
       base_revision: baseRevision, review_capsule: buildReviewCapsule({ batchId, baseRevision, plan: planned.plan }),
