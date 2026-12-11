@@ -379,6 +379,28 @@ test("Studio separates its stylesheet and keeps the transcript and progress acce
   assert.match(html, /plan\.setAttribute\("aria-label","Plan"\)/);
   assert.match(html, /li\.setAttribute\("aria-label",item\.title\.slice\(0,160\)\+", "\+labels\[li\.dataset\.status\]\)/);
 });
+
+test("Mission checklist is Cursor-quiet, accessible and never counts skipped work as complete", () => {
+  assert.match(html, /planTrack\.setAttribute\("role","progressbar"\)/);
+  assert.match(html, /planTrack\.setAttribute\("aria-valuemax",String\(steps\.length\)\)/);
+  assert.match(html, /planTrack\.setAttribute\("aria-valuenow",String\(turn\.planDone\)\)/);
+  assert.match(html, /const completion=steps\.length\?Math\.round\(turn\.planDone\/steps\.length\*100\):0/);
+  assert.match(html, /const skipped=steps\.filter\(item=>item\.status==="skipped"\)\.length/);
+  assert.match(html, /" · "\+skipped\+" överhoppade"/);
+  assert.doesNotMatch(html, /const finished=turn\.planDone\+steps\.filter\(item=>item\.status==="skipped"\)/);
+  assert.equal(decl(".mission-plan-card", "border"), "1px solid var(--line-1)");
+  assert.equal(decl(".mission-plan-card .turn-plan li", "border-top"), "1px solid rgba(255,255,255,.035)");
+  assert.equal(decl('.mission-plan-card .turn-plan li[data-status="in_progress"] .turn-plan-title', "text-decoration"), "none");
+});
+
+test("Chat and composer use restrained workbench surfaces without losing the mobile send target", () => {
+  assert.equal(decl(".prompt-row", "border-radius"), "16px");
+  assert.match(decl(".prompt-row:focus-within", "box-shadow"), /rgba\(220,229,244/);
+  assert.equal(decl(".chat-message.user", "box-shadow"), "none");
+  assert.equal(decl(".chat-message.assistant .message-body", "max-width"), "78ch");
+  assert.equal(decl(".send", "border-radius"), "50%");
+  assert.ok(parseFloat(decl(".send", "min-width")) >= 38);
+});
 test("The primary workspace never changes modes from an accidental background click", () => {
   assert.doesNotMatch(html, /\$\("#gameRoom"\)\.addEventListener\("click"/);
   assert.doesNotMatch(html, /takeControl|function wake|\.operator\.docked/);
