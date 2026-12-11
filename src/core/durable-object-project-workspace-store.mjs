@@ -8,6 +8,13 @@ const canonicalJson = value => Array.isArray(value) ? '[' + value.map(canonicalJ
   : value && typeof value === 'object'
     ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}'
     : JSON.stringify(value);
+const gitBlobSha = (content, sha) => {
+  const bytes = new TextEncoder().encode(content);
+  return createHash(sha.length === 64 ? 'sha256' : 'sha1')
+    .update('blob ' + bytes.byteLength + String.fromCharCode(0))
+    .update(bytes)
+    .digest('hex');
+};
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_FILES = 300;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
@@ -437,7 +444,9 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         const digest = sha256(file.content);
         if ((file.size !== undefined && file.size !== size) ||
             (file.sha256 !== undefined && file.sha256 !== digest) ||
-            (file.sha !== undefined && (typeof file.sha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(file.sha)))) {
+            typeof file.sha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(file.sha) ||
+            gitBlobSha(file.content, file.sha) !== file.sha.toLowerCase() ||
+            !['100644', '100755'].includes(file.mode ?? '100644')) {
           fail('PROJECT_WORKSPACE_SOURCE_FILE_DIGEST_MISMATCH');
         }
         if (size < 1) fail('PROJECT_WORKSPACE_SOURCE_FILE_EMPTY');
