@@ -136,6 +136,15 @@ export class RepairCoordinator extends DurableObject {
     let settled = 0;
     let pending = 0;
     let projected = 0;
+    const projectEvidence = async (job, link, state, taskState) => {
+      try {
+        if (await this.appendRunnerTaskSettlementEvidence(job, link, state, taskState)) projected++;
+      } catch {
+        // Mission projection is retried by the next alarm; it must not turn a
+        // successful Runner heartbeat/result write into a failed HTTP response.
+        pending++;
+      }
+    };
     for (const job of candidates) {
       const link = job.missionTask;
       const identity = {
@@ -149,7 +158,7 @@ export class RepairCoordinator extends DurableObject {
       const state = projectRunnerJobToMissionTaskState(job);
       if (current?.status === 'completed' && current.claimId === link.claimId &&
           current.result?.runnerJobId === job.jobId) {
-        if (await this.appendRunnerTaskSettlementEvidence(job, link, state, current)) projected++;
+        await projectEvidence(job, link, state, current);
         continue;
       }
       // A settled, expired, erased or otherwise terminal claim is never replayed.
@@ -160,14 +169,14 @@ export class RepairCoordinator extends DurableObject {
         });
         if (result?.settled) settled++;
         const after = await this.missionTaskStore.getTaskStates(identity);
-        if (await this.appendRunnerTaskSettlementEvidence(job, link, state, after?.[link.taskId])) projected++;
+        await projectEvidence(job, link, state, after?.[link.taskId]);
       } catch {
         // Keep retrying only while the same claim is still live. Expiry or a
         // competing terminal transition is quarantined by the task store.
         const after = await this.missionTaskStore.getTaskStates(identity);
         if (after?.[link.taskId]?.status === 'running' &&
             after[link.taskId]?.claimId === link.claimId) pending++;
-        else if (await this.appendRunnerTaskSettlementEvidence(job, link, state, after?.[link.taskId])) projected++;
+        else await projectEvidence(job, link, state, after?.[link.taskId]);
       }
     }
     return { settled, pending, projected };
