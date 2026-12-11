@@ -383,7 +383,7 @@ export function reduceMission(current, event) {
       const allowedActivities = new Set([
         'task_started', 'task_deferred', 'task_completed', 'task_unknown',
         'task_blocked', 'task_approval_required', 'task_authorization_blocked',
-        'task_claim_unavailable', 'task_handoff'
+        'task_claim_unavailable', 'task_handoff', 'task_reconciled', 'task_reconciliation_unresolved'
       ]);
       if (!/^[a-z][a-z0-9_-]{0,63}$/.test(taskId) ||
           !allowedActivities.has(activity) ||
@@ -392,7 +392,8 @@ export function reduceMission(current, event) {
       const allowedKeys = new Set([
         'taskId', 'activity', 'planDigest', 'claimId', 'runnerJobId',
         'resultDigest', 'verificationStatus', 'reason', 'workerProfileId', 'workerProfileVersion',
-        'capabilityId', 'capabilityVersion', 'recoveryEnvelopeDigest', 'idempotencyKey', 'handoffs'
+        'capabilityId', 'capabilityVersion', 'recoveryEnvelopeDigest', 'idempotencyKey', 'handoffs',
+        'reconciliationOutcome', 'reconciliationEvidenceDigest', 'reconciliationVerifierId', 'reconciliationVerifierVersion'
       ]);
       if (Object.keys(payload).some(key => !allowedKeys.has(key))) fail('MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED');
       if (payload.claimId != null &&
@@ -404,6 +405,14 @@ export function reduceMission(current, event) {
       }
       if (payload.recoveryEnvelopeDigest != null && !/^[a-f0-9]{64}$/.test(payload.recoveryEnvelopeDigest)) fail('MISSION_TASK_ACTIVITY_RECOVERY_DIGEST_INVALID');
       if (payload.idempotencyKey != null && !/^task_[a-f0-9]{40}$/.test(payload.idempotencyKey)) fail('MISSION_TASK_ACTIVITY_IDEMPOTENCY_INVALID');
+      if (payload.reconciliationOutcome != null && !['completed', 'not_executed', 'unknown'].includes(payload.reconciliationOutcome)) fail('MISSION_TASK_ACTIVITY_RECONCILIATION_OUTCOME_INVALID');
+      if (payload.reconciliationEvidenceDigest != null && !/^[a-f0-9]{64}$/.test(payload.reconciliationEvidenceDigest)) fail('MISSION_TASK_ACTIVITY_RECONCILIATION_EVIDENCE_INVALID');
+      if ((payload.reconciliationVerifierId == null) !== (payload.reconciliationVerifierVersion == null) ||
+          (payload.reconciliationVerifierId != null && (typeof payload.reconciliationVerifierId !== 'string' || !/^[a-z][a-z0-9_]{1,63}$/.test(payload.reconciliationVerifierId) ||
+            typeof payload.reconciliationVerifierVersion !== 'string' || !payload.reconciliationVerifierVersion.trim() || payload.reconciliationVerifierVersion.length > 64))) {
+        fail('MISSION_TASK_ACTIVITY_RECONCILIATION_VERIFIER_INVALID');
+      }
+
       if (payload.resultDigest != null && !/^[a-f0-9]{64}$/.test(payload.resultDigest)) {
         fail('MISSION_TASK_ACTIVITY_RESULT_DIGEST_INVALID');
       }
