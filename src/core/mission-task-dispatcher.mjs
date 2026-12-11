@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { validateToolArguments } from './tool-registry.mjs';
 import { runMissionTaskGraph } from './mission-task-scheduler.mjs';
+import { normalizeBotProfiles, resolveBotProfile } from './bot-profiles.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const RISK = Object.freeze({ read: 0, write: 1, external: 2 });
@@ -108,13 +109,14 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
     fail('MISSION_TASK_ADAPTERS_REQUIRED');
   }
   const bindingMap = validateBindings(bindings);
+  const trustedBotProfiles = normalizeBotProfiles(botProfiles);
 
   const resolveTool = task => {
     const capability = task?.capability;
@@ -133,12 +135,13 @@ export function createMissionTaskDispatcher({
         tool.capabilities.some(capability => !binding.toolCapabilities.has(capability))) {
       fail('MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
     }
-    return { binding, tool };
+    const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
+    return { binding, tool, worker };
   };
 
   const executeTask = async input => {
     const { task, signal, idempotencyKey, dependencyResults } = input;
-    const { tool } = resolveTool(task);
+    const { tool, worker } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
@@ -161,7 +164,13 @@ export function createMissionTaskDispatcher({
       planDigest: input.planDigest,
       taskId: input.taskId,
       claimId: input.claimId,
-      capability: structuredClone(task.capability)
+      capability: structuredClone(task.capability),
+      ...(worker ? { workerProfile: {
+        id: worker.id, version: worker.version, role: worker.role,
+        mode: worker.mode, maxRisk: worker.maxRisk,
+        workspaceScope: worker.workspaceScope,
+        independentReviewRequired: worker.independentReviewRequired
+      } } : {})
     };
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
