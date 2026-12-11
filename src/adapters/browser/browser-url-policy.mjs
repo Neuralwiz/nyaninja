@@ -59,8 +59,11 @@ function isSpecialIpv6(host) {
 
 function isBlockedHostname(host) {
   const value = host.toLowerCase().replace(/\.$/, "");
-  if (!value || !value.includes(".")) return true;
-  if (value === "localhost" || value === PREVIEW_HOST) return value !== PREVIEW_HOST;
+  if (!value) return true;
+  if (value.includes(":")) return false; // IPv6 literals are checked separately.
+  if (!value.includes(".")) return true;
+  if (value === "localhost") return true;
+  if (value === PREVIEW_HOST) return false;
   return [".localhost", ".local", ".internal", ".test", ".invalid", ".example", ".home.arpa", ".onion", ".arpa"]
     .some(suffix => value.endsWith(suffix));
 }
