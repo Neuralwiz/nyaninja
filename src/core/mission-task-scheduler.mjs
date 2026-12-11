@@ -54,7 +54,8 @@ function validateTaskReconciliation(input, envelope) {
       (['completed', 'not_executed'].includes(proof.outcome) && proof.evidence.authoritative !== true) ||
       !/^[a-f0-9]{64}$/.test(proof.evidence.sourceDigest ?? '') ||
       !Number.isFinite(Date.parse(proof.observedAt ?? '')) ||
-      !/^[a-f0-9]{64}$/.test(proof.evidenceDigest ?? '')) {
+      !/^[a-f0-9]{64}$/.test(proof.evidenceDigest ?? '') ||
+      (proof.outcome === 'completed' && (!/^[a-f0-9]{64}$/.test(proof.resultDigest ?? '') || !/^[a-f0-9]{64}$/.test(proof.verificationDigest ?? '')))) {
     fail('MISSION_TASK_RECONCILIATION_PROOF_INVALID');
   }
   const { evidenceDigest, ...body } = proof;
@@ -67,11 +68,14 @@ function validateTaskReconciliation(input, envelope) {
     if (!isRecord(input.result) || digest(canonicalJson(input.result)) !== input.resultDigest ||
         !isRecord(input.verification) || input.verification.status !== 'passed' ||
         input.verification.resultDigest !== input.resultDigest ||
+        proof.resultDigest !== input.resultDigest ||
+        proof.verificationDigest !== digest(canonicalJson(input.verification)) ||
         input.verification.evaluatorDigest !== proof.verifier.evaluatorDigest ||
         !/^[a-f0-9]{64}$/.test(input.verification.evaluatorDigest ?? '')) {
       fail('MISSION_TASK_RECONCILIATION_RESULT_UNVERIFIED');
     }
-  } else if (input.result !== undefined || input.verification !== undefined || input.resultDigest !== undefined) {
+  } else if (input.result !== undefined || input.verification !== undefined || input.resultDigest !== undefined ||
+      proof.resultDigest !== undefined || proof.verificationDigest !== undefined) {
     fail('MISSION_TASK_RECONCILIATION_RESULT_UNEXPECTED');
   }
   return clone(proof);
