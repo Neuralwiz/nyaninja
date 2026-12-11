@@ -1,0 +1,63 @@
+name: Studio browser smoke
+
+on:
+  pull_request:
+    paths:
+      - 'demo/studio/**'
+      - 'scripts/run-studio-browser-smoke.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/studio-browser-smoke.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'demo/studio/**'
+      - 'scripts/run-studio-browser-smoke.mjs'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/studio-browser-smoke.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nyaninja-studio-browser-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  studio-browser-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.16.0'
+      - name: Cache npm and Playwright browser downloads
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.npm
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-studio-smoke-playwright-1.65.2-${{ hashFiles('package.json', 'package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-studio-smoke-playwright-1.65.2-
+      - name: Install project dependencies
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Install pinned Playwright
+        run: npm install --prefer-offline --no-save --package-lock=false playwright@1.65.2
+      - name: Install Chromium and required system libraries
+        run: npx playwright install --with-deps chromium
+      - name: Verify Studio layouts and owner-reviewed patch flow
+        run: npm run studio:browser-smoke
+      - name: Upload Studio browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nyaninja-studio-browser-smoke
+          path: artifacts/studio-layout/
+          if-no-files-found: warn
+          retention-days: 14
