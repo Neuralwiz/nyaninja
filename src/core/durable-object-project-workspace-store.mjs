@@ -4,6 +4,10 @@ import { USER_PROJECT_WRITE_PATHS } from '../policy/project-workspace-paths.mjs'
 
 const clone = value => structuredClone(value);
 const sha256 = value => createHash('sha256').update(value).digest('hex');
+const canonicalJson = value => Array.isArray(value) ? '[' + value.map(canonicalJson).join(',') + ']'
+  : value && typeof value === 'object'
+    ? '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}'
+    : JSON.stringify(value);
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_FILES = 300;
 const MAX_BLOB_BYTES = 16 * 1024 * 1024;
@@ -410,7 +414,7 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
           typeof source.commitSha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(source.commitSha) ||
           typeof source.treeSha !== 'string' || !/^[a-f0-9]{40,64}$/i.test(source.treeSha) ||
           typeof source.manifestSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(source.manifestSha256) ||
-          typeof source.contentDigest !== 'string' || !/^[a-f0-9]{64}$/.test(source.contentDigest)) {
+          typeof source.contentDigest !== 'string' || !/^[a-f0-9]{64}$/.test(source.contentDigest) ||\n          !Number.isSafeInteger(source.fileCount) || source.fileCount !== files.length ||\n          !Number.isSafeInteger(source.totalBytes) || source.totalBytes < 0) {
         fail('PROJECT_WORKSPACE_SOURCE_SNAPSHOT_INVALID');
       }
       const normalizedSource = {
@@ -445,6 +449,14 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         });
       }
       prepared.sort((a, b) => a.path.localeCompare(b.path));
+      if (totalBytes !== normalizedSource.totalBytes) fail('PROJECT_WORKSPACE_SOURCE_TOTAL_BYTES_MISMATCH');
+      const sourceContentDigest = sha256(canonicalJson(prepared.map(file => ({
+        path: file.path, sha: file.sourceSha, sha256: file.sha256,
+        size: file.size, mode: file.sourceMode
+      }))));
+      if (sourceContentDigest !== normalizedSource.contentDigest) {
+        fail('PROJECT_WORKSPACE_SOURCE_CONTENT_DIGEST_MISMATCH');
+      }
       const manifest = {
         schema: 'nyaninja/project-execution-snapshot/v1',
         revision: 0,
