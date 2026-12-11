@@ -26,6 +26,17 @@ The Studio emits a local `nyaninja:sonic-event` browser event with a bounded pro
 - Selecting an event scrolls to the owning chat turn and, when available, the exact timeline row identified by its stream sequence.
 - Prompts, tool arguments, file contents, credentials and raw journal payloads are not copied into the replay store.
 
+## Journal-backed replay projection
+
+The Operator runtime exposes `getMissionReplaySnapshot({ missionId, limit })`, backed by the existing RunJournal. It waits for queued journal appends, verifies the complete SHA-256 chain, then returns a bounded projection (maximum 600 entries) for the requested mission.
+
+- Each item carries run/mission/attempt identity, sequence, event name/status, timestamps, receipt hash and previous hash.
+- Event-level mission scope in the journal input takes precedence over run-level mission scope, allowing safe filtering when a run contains multiple mission tasks.
+- Prompts, tool arguments, file contents and raw input/output payloads are never copied into the projection.
+- `chainIntegrity: verified` means the journal hash chain validates. It does **not** mean the recorded action or claimed outcome was independently verified; `outcomeVerification` remains `not_asserted`.
+- A corrupt chain fails closed. Truncation is explicit and the snapshot reports both total matching entries and returned entries.
+- This is the core/runtime bridge. The Studio browser still needs a trusted server-side delivery path before its visible Replay list can consume these snapshots; browser-local replay remains a separate fallback, not silently upgraded to durable history.
+
 ## Next steps
 
 1. Bind replay items to independently verified durable journal receipt references, not only SSE sequence numbers.
