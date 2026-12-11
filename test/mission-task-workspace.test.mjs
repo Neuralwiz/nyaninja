@@ -115,3 +115,21 @@ test('mission task workspace rejects candidate edits not based on its pinned fil
     reviewCandidate: async input => ({ status: 'passed', candidateDigest: input.candidateDigest, reviewer: 'reviewer' })
   }), /MISSION_TASK_WORKSPACE_BASE_HASH_MISMATCH/);
 });
+
+
+test('task integration revalidates the full snapshot manifest and rejects mutated workspace material', async () => {
+  const store = createDurableObjectProjectWorkspaceStore({ storage: fakeStorage() });
+  const original = await store.writeFile({
+    path: 'src/app.js', content: 'trusted', mode: 'create', expectedSha256: null
+  });
+  const taskWorkspace = await createMissionTaskWorkspace({
+    workspaceStore: store, ...identity, taskId: 'tamper-check'
+  });
+  taskWorkspace.snapshot.files[0].content = 'tampered';
+  await assert.rejects(() => integrateMissionTaskWorkspaceResult({
+    workspaceStore: store, taskWorkspace,
+    edits: [{ path: 'src/app.js', op: 'replace', expectedSha256: original.sha256, content: 'untrusted' }],
+    reviewCandidate: async input => ({ status: 'passed', candidateDigest: input.candidateDigest, reviewer: 'reviewer' })
+  }), /MISSION_TASK_WORKSPACE_SNAPSHOT_FILE_INVALID/);
+  assert.equal((await store.readFile({ path: 'src/app.js' })).content, 'trusted');
+});
