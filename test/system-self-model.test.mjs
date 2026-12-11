@@ -76,7 +76,7 @@ test('self-model reports actual tool availability separately from authorization'
   assert.equal(model.bots.profiles[0].maxRisk, 'read');
   assert.equal(model.bots.profiles[0].workspaceScope, 'none');
   assert.equal(model.bots.profiles[0].executionStatus, 'blocked');
-  assert.ok(model.bots.profiles[0].blockers.includes('no_verified_executor_verifier_bindings'));
+  assert.ok(model.bots.profiles[0].blockers.includes('commit_or_execute_capability_not_ready'));
   assert.equal(model.journal.statusCounts.blocked, 1);
   assert.equal(model.journal.statusCounts.unknown, 1);
   assert.equal(model.budgets.maxSteps, 7);
