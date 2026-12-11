@@ -143,7 +143,7 @@ const webAgentMessage = [
   "Continue the same authorized live E2E mission. This turn tests the real terminal_job → preview.internal → Browser Run interaction loop.",
   "1. Call terminal_job action=start with name=live-e2e-preview, command=python3 -m http.server 8765 --bind 0.0.0.0 --directory dist, port=8765, waitSeconds=10. Confirm job.state=running and preview.reachable=true.",
   "2. Call browser_act with action navigate to http://preview.internal/. Then call browser_snapshot and inspect the actual page. It must show the title NyaNinja Artifact E2E, the button Increment and output Clicks: 0.",
-  "3. Use the exact ref for the Increment button from that latest browser_snapshot and call browser_act click. Then take another browser_snapshot. It must visibly show Clicks: 1. Do not infer this from source code.",
+  "3. Use the exact ref for the Increment button from that latest browser_snapshot and call browser_act click with expect.textIncludes="Clicks: 1". Then take another browser_snapshot. It must visibly show Clicks: 1. Do not infer this from source code.",
   "4. Call terminal_job action=stop with the exact jobId returned in step 1. Confirm the job is stopped.",
   "Do not use project_build in this turn. Do not claim success if any tool output is failed, no_effect, unreachable or missing. Finish only after the server is stopped."
 ].join("\n");
@@ -277,7 +277,7 @@ try {
       item.output.action?.type === "click" &&
       item.output.action?.expect?.textIncludes === "Clicks: 1");
   if (!previewStarted || !navigated || !clicked || !observedClick || !previewStopped) {
-    throw new Error("LIVE_E2E_WEbAGENT_INTERACTION_LOOP_NOT_CONFIRMED:" + JSON.stringify({
+    throw new Error("LIVE_E2E_WEBAGENT_INTERACTION_LOOP_NOT_CONFIRMED:" + JSON.stringify({
       previewStarted, navigated, clicked, observedClick, previewStopped,
       receipts: webAgentReceipts.filter(item => ["terminal_job","browser_act","browser_snapshot"].includes(item?.name))
         .map(item => ({ name:item.name,status:item.status,output:item.output }))
