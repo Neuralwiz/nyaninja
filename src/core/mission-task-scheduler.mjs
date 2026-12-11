@@ -54,8 +54,7 @@ function validateTaskReconciliation(input, envelope) {
   const { evidenceDigest, ...body } = proof;
   if (digest(canonicalJson(body)) !== evidenceDigest ||
       (proof.outcome === 'completed' && proof.evidence.observedStatus !== 'committed') ||
-      (proof.outcome === 'not_executed' && proof.evidence.observedStatus !== 'absent') ||
-      false) {
+      (proof.outcome === 'not_executed' && proof.evidence.observedStatus !== 'absent')) {
     fail('MISSION_TASK_RECONCILIATION_PROOF_INVALID');
   }
   if (proof.outcome === 'completed') {
