@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createGitHubRepositoryProvider, exchangeGitHubUserCode, refreshGitHubUserToken } from '../src/runner/github-repository-provider.mjs';
+
+function response(status, body, headers = {}) {
+  return new Response(JSON.stringify(body), { status, headers });
+}
+function fixtureFetch(routes, seen = []) {
+  return async (url, init = {}) => {
+    seen.push({ url: String(url), headers: init.headers });
+    const path = new URL(url).pathname + new URL(url).search;
+    const item = routes[path];
+    if (!item) return response(404, { message: 'not found' });
+    return typeof item === 'function' ? item(url, init) : response(200, item);
+  };
+}
+const repo = 'Neuralwiz/NyaNinja';
+
+test('GitHub provider lists only repositories granted through the user installations', async () => {
+  const seen = [];
+  const fetchImpl = fixtureFetch({
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main', private: true, permissions: { contents: 'read' } }
+    ] }
+  }, seen);
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl });
+  const result = await provider.listAccessibleRepositories();
+  assert.equal(result.length, 1);
+  assert.equal(result[0].fullName, repo);
+  assert.equal(result[0].permissions.contents, 'read');
+  assert.equal(seen.every(item => item.headers.authorization === 'Bearer ghu_test_token_123456'), true);
+});
+
+test('GitHub snapshot pins ref to immutable commit and canonical tree manifest', async () => {
+  const seen = [];
+  const fetchImpl = fixtureFetch({
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+    ] },
+    '/repos/Neuralwiz/NyaNinja': { id: 42, default_branch: 'main' },
+    '/repos/Neuralwiz/NyaNinja/commits/feature%2Frepair': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } },
+    '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': { truncated: false, tree: [
+      { path: 'src/app.ts', mode: '100644', type: 'blob', sha: 'c'.repeat(40), size: 120 },
+      { path: 'package.json', mode: '100644', type: 'blob', sha: 'd'.repeat(40), size: 80 },
+      { path: '.env.production', mode: '100644', type: 'blob', sha: 'e'.repeat(40), size: 40 },
+      { path: 'src', mode: '040000', type: 'tree', sha: 'f'.repeat(40) }
+    ] }
+  }, seen);
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl });
+  const result = await provider.createSnapshot({ repository: repo, ref: 'feature/repair' });
+  assert.equal(result.source.resolvedCommitSha, 'a'.repeat(40));
+  assert.equal(result.source.upstreamTreeSha, 'b'.repeat(40));
+  assert.equal(result.manifest.status, 'ready_with_protected_exclusions');
+  assert.deepEqual(result.manifest.files.map(file => file.path), ['package.json', 'src/app.ts']);
+  assert.deepEqual(result.manifest.excludedPaths, ['.env.production']);
+  assert.match(result.manifestSha256, /^[a-f0-9]{64}$/);
+  assert.ok(seen.some(item => item.url.endsWith('/commits/feature%2Frepair')));
+});
+
+test('GitHub provider refuses repositories outside installation grants', async () => {
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({
+      '/user/installations?per_page=100&page=1': { installations: [] }
+    }) });
+  await assert.rejects(provider.createSnapshot({ repository: repo }), /GITHUB_REPOSITORY_NOT_GRANTED/);
+});
+
+test('GitHub provider refuses truncated trees and symlink/special entries', async () => {
+  const base = {
+    '/user/installations?per_page=100&page=1': { installations: [{ id: 7 }] },
+    '/user/installations/7/repositories?per_page=100&page=1': { repositories: [
+      { id: 42, full_name: repo, name: 'NyaNinja', owner: { login: 'Neuralwiz' }, default_branch: 'main' }
+    ] },
+    '/repos/Neuralwiz/NyaNinja': { id: 42, default_branch: 'main' },
+    '/repos/Neuralwiz/NyaNinja/commits/main': { sha: 'a'.repeat(40), commit: { tree: { sha: 'b'.repeat(40) } } }
+  };
+  const truncated = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({ ...base, '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': { truncated: true, tree: [] } }) });
+  await assert.rejects(truncated.createSnapshot({ repository: repo }), /GITHUB_REPOSITORY_TREE_TRUNCATED/);
+  const symlink = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456',
+    fetchImpl: fixtureFetch({ ...base, '/repos/Neuralwiz/NyaNinja/git/trees/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb?recursive=1': {
+      truncated: false, tree: [{ path: 'link', mode: '120000', type: 'blob', sha: 'c'.repeat(40), size: 3 }]
+    } }) });
+  const result = await symlink.createSnapshot({ repository: repo });
+  assert.equal(result.manifest.complete, false);
+  assert.deepEqual(result.manifest.unsupportedPaths, ['link']);
+});
+
+test('GitHub provider validates repository and ref input before making requests', async () => {
+  const provider = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456', fetchImpl: async () => { throw new Error('should not fetch'); } });
+  await assert.rejects(provider.createSnapshot({ repository: '../private' }), /GITHUB_REPOSITORY_NAME_INVALID/);
+  await assert.rejects(provider.createSnapshot({ repository: repo, ref: 'bad\nref' }), /GITHUB_REPOSITORY_REF_INVALID/);
+});
+
+test('GitHub OAuth helpers exchange and rotate short-lived user tokens without exposing secrets', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => {
+    calls.push({ url, body: JSON.parse(init.body) });
+    return response(200, { access_token: 'ghu_access_secret', refresh_token: 'ghr_refresh_secret',
+      token_type: 'bearer', expires_in: 28_800, scope: '' });
+  };
+  const exchanged = await exchangeGitHubUserCode({ code: 'oauth-code', clientId: 'client', clientSecret: 'secret',
+    redirectUri: 'https://nyaninja.cryptchat.chat/api/connections/github/callback', fetchImpl });
+  assert.equal(exchanged.accessToken, 'ghu_access_secret');
+  assert.equal(exchanged.refreshToken, 'ghr_refresh_secret');
+  assert.equal(calls[0].body.code, 'oauth-code');
+  const refreshed = await refreshGitHubUserToken({ refreshToken: 'ghr_refresh_secret',
+    clientId: 'client', clientSecret: 'secret', fetchImpl });
+  assert.equal(refreshed.accessToken, 'ghu_access_secret');
+  assert.equal(calls[1].body.grant_type, 'refresh_token');
+});
+
+test('GitHub provider maps revoked and rate-limited credentials to actionable errors', async () => {
+  const unauthorized = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456',
+    fetchImpl: async () => response(401, {}) });
+  await assert.rejects(unauthorized.listAccessibleRepositories(), /GITHUB_TOKEN_REAUTH_REQUIRED/);
+  const limited = createGitHubRepositoryProvider({ accessToken: 'ghu_test_token_123456',
+    fetchImpl: async () => response(403, {}, { 'x-ratelimit-remaining': '0' }) });
+  await assert.rejects(limited.listAccessibleRepositories(), /GITHUB_RATE_LIMITED/);
+});
