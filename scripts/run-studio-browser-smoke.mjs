@@ -232,8 +232,11 @@ try {
   await page.waitForFunction(() => !document.querySelector('#commandForm').classList.contains('busy'));
   assert.equal(await applyReview.isDisabled(), false, 'review approval did not unlock after the run completed');
   await reviewCard.locator('.workspace-review-file').nth(1).locator('input[type=checkbox]').uncheck();
+  const approvedTurn = page.waitForResponse(response =>
+    response.url().endsWith('/api/chat') && response.request().method() === 'POST' &&
+    String(response.request().postDataJSON()?.message ?? '').includes(reviewDigest), { timeout: 5000 });
   await applyReview.click();
-  await page.waitForFunction(() => window.__reviewSmokeRequestCount === 2, null, { timeout: 5000 }).catch(() => {});
+  await approvedTurn;
   assert.equal(chatRequests.length, 2, 'approval did not start a new owner-authorized chat turn');
   assert.match(chatRequests[1].message, new RegExp(reviewDigest));
   assert.match(chatRequests[1].message, /src\/engine\.mjs/);
