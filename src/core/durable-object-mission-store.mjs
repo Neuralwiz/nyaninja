@@ -76,11 +76,20 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       String(seq).padStart(8, '0') + ':' + sha256(missionId);
   };
 
-  const currentCapabilityProfileDigest = () => {
+  const currentCapabilityProfileDigest = compiledPlan => {
     if (!Array.isArray(capabilityProfiles) || capabilityProfiles.length === 0) {
       fail('MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
     }
-    const snapshot = capabilityProfiles.map(profile => ({
+    const assignments = compiledPlan?.tasks?.map(task => task.capability) ?? [];
+    if (!assignments.length) return null;
+    const selected = new Map();
+    for (const assignment of assignments) {
+      const key = assignment.id + '@' + assignment.version;
+      const profile = capabilityProfiles.find(item => item.id === assignment.id && item.version === assignment.version);
+      if (!profile) return null;
+      selected.set(key, profile);
+    }
+    const snapshot = [...selected.values()].map(profile => ({
       ...profile,
       permissions: Array.isArray(profile?.permissions) ? [...profile.permissions].sort() : profile?.permissions
     })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
@@ -140,7 +149,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
   return Object.freeze({
     getCurrentProfileDigests({ workerAssignments = [], compiledPlan = null } = {}) {
       return {
-        capabilityProfileDigest: currentCapabilityProfileDigest(),
+        capabilityProfileDigest: currentCapabilityProfileDigest(compiledPlan),
         botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, workerAssignments),
         missionExecutionBindingDigest: currentMissionExecutionBindingDigest(compiledPlan)
       };
@@ -174,7 +183,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         eventPayload = {
           compiledPlan,
           planDigest: compiledPlan.planDigest,
-          capabilityProfileDigest: sha256(canonicalJson(profileSnapshot)),
+          capabilityProfileDigest: currentCapabilityProfileDigest(compiledPlan),
           botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, botAssignments),
           missionExecutionBindingDigest
         };
