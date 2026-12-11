@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson, memoryJournalStore, RunJournal } from './journal.mjs';
 import { createMissionReplaySnapshot } from './mission-replay-projection.mjs';
 import { createMissionDnaSnapshot, compareMissionDna, buildMissionCausalGraph } from './mission-dna.mjs';
+import { projectMissionSignals, backtraceMissionFailure } from './echo-field.mjs';
 import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
@@ -245,6 +246,15 @@ export function createNyaNinjaRuntime({
   const getMissionCausalGraph = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
     buildMissionCausalGraph(await getMissionDnaSnapshot({ missionId: requestedMissionId, limit }));
 
+  const getMissionEchoSignals = async ({ missionId: requestedMissionId = missionId, limit = 600 } = {}) =>
+    projectMissionSignals(await getMissionDnaSnapshot({ missionId: requestedMissionId, limit }));
+
+  const backtraceMissionReceipt = async ({ missionId: requestedMissionId = missionId, limit = 600, targetReceiptHash } = {}) => {
+    const snapshot = await getMissionDnaSnapshot({ missionId: requestedMissionId, limit });
+    const graph = buildMissionCausalGraph(snapshot);
+    return backtraceMissionFailure({ snapshot, graph, targetReceiptHash });
+  };
+
   const evaluateJournalAttention = async ({ currentFocusId = null, maxFocus = 5, limit = 48 } = {}) => {
     const signals = deriveAttentionSignalsFromJournal(sharedJournal.entries, { limit });
     return evaluateCognitiveAttention({ signals, currentFocusId, maxFocus });
@@ -320,6 +330,8 @@ export function createNyaNinjaRuntime({
     getMissionDnaSnapshot,
     compareMissionDnaSnapshots,
     getMissionCausalGraph,
+    getMissionEchoSignals,
+    backtraceMissionReceipt,
     consolidateMissionExperience,
     patternEngine,
     subNinja,
