@@ -1,4 +1,5 @@
-import { memoryJournalStore, RunJournal } from './journal.mjs';
+import { createHash } from 'node:crypto';
+import { canonicalJson, memoryJournalStore, RunJournal } from './journal.mjs';
 import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
