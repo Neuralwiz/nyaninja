@@ -121,6 +121,7 @@ export function reduceMission(current, event) {
       capabilityProfileDigest: null,
       botProfileDigest: null,
       missionExecutionBindingDigest: null,
+      missionRunnerBindingDigest: null,
       requirementContract: null,
       resumeState: null,
       waitingReason: null,
@@ -149,6 +150,7 @@ export function reduceMission(current, event) {
   let capabilityProfileDigest = current.capabilityProfileDigest ?? null;
   let botProfileDigest = current.botProfileDigest ?? null;
   let missionExecutionBindingDigest = current.missionExecutionBindingDigest ?? null;
+  let missionRunnerBindingDigest = current.missionRunnerBindingDigest ?? null;
   let requirementContract = current.requirementContract ?? null;
 
   switch (event.type) {
@@ -196,8 +198,13 @@ export function reduceMission(current, event) {
       if (hasBotAssignments && !/^[a-f0-9]{64}$/.test(payload.missionExecutionBindingDigest ?? '')) {
         fail('MISSION_EXECUTION_BINDING_DIGEST_REQUIRED');
       }
+      if (payload.missionRunnerBindingDigest !== undefined && payload.missionRunnerBindingDigest !== null &&
+          (typeof payload.missionRunnerBindingDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.missionRunnerBindingDigest))) {
+        fail('MISSION_RUNNER_BINDING_DIGEST_INVALID');
+      }
       botProfileDigest = payload.botProfileDigest ?? null;
       missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
+      missionRunnerBindingDigest = payload.missionRunnerBindingDigest ?? null;
       state = 'planned';
       break;
     }
@@ -784,6 +791,7 @@ export function reduceMission(current, event) {
     capabilityProfileDigest,
     botProfileDigest,
     missionExecutionBindingDigest,
+    missionRunnerBindingDigest,
     requirementContract,
     resumeState,
     waitingReason,
