@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { Buffer } from 'node:buffer';
 import { canonicalJson } from './journal.mjs';
 
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -83,9 +84,29 @@ export async function integrateMissionTaskWorkspaceResult({
       typeof reviewCandidate !== 'function') fail('MISSION_TASK_WORKSPACE_INTEGRATION_ADAPTERS_REQUIRED');
 
   const snapshot = taskWorkspace.snapshot;
-  if (!isRecord(snapshot) || snapshot.snapshotId !== taskWorkspace.baseSnapshotId ||
+  if (!isRecord(snapshot) || snapshot.schema !== 'nyaninja/project-execution-snapshot/v1' ||
+      snapshot.snapshotId !== taskWorkspace.baseSnapshotId ||
       snapshot.revision !== taskWorkspace.baseRevision ||
-      snapshot.manifestSha256 !== taskWorkspace.baseSnapshotDigest) fail('MISSION_TASK_WORKSPACE_BASE_INVALID');
+      snapshot.manifestSha256 !== taskWorkspace.baseSnapshotDigest ||
+      !Array.isArray(snapshot.files)) fail('MISSION_TASK_WORKSPACE_BASE_INVALID');
+  const manifestFiles = snapshot.files.map(file => {
+    if (!isRecord(file) || typeof file.path !== 'string' || typeof file.content !== 'string' ||
+        !Number.isSafeInteger(file.size) || !Number.isSafeInteger(file.version) ||
+        sha256(file.content) !== file.sha256 || Buffer.byteLength(file.content, 'utf8') !== file.size) {
+      fail('MISSION_TASK_WORKSPACE_SNAPSHOT_FILE_INVALID');
+    }
+    return { path: file.path, sha256: file.sha256, size: file.size, version: file.version };
+  });
+  const manifest = { schema: snapshot.schema, revision: snapshot.revision, files: manifestFiles };
+  if (sha256(JSON.stringify(manifest)) !== snapshot.manifestSha256 ||
+      sha256('nyaninja:project-execution-snapshot:v1:' + snapshot.manifestSha256).slice(0, 32) !== snapshot.snapshotId) {
+    fail('MISSION_TASK_WORKSPACE_SNAPSHOT_DIGEST_MISMATCH');
+  }
+  const expectedWorkspaceDigest = sha256(canonicalJson({
+    missionId: taskWorkspace.missionId, taskId: taskWorkspace.taskId, planDigest: taskWorkspace.planDigest,
+    snapshotId: snapshot.snapshotId, revision: snapshot.revision, manifestSha256: snapshot.manifestSha256
+  }));
+  if (expectedWorkspaceDigest !== taskWorkspace.workspaceDigest) fail('MISSION_TASK_WORKSPACE_DIGEST_MISMATCH');
   const normalized = normalizeEdits(edits, snapshot);
   const candidateDigest = sha256(canonicalJson({
     schema: 'nyaninja/mission-task-candidate/v1',
