@@ -478,7 +478,7 @@ test('find, extract and devtools return their data and a frozen-tab recovery rea
   const found = await tools.browser_find.execute({ text: 'artikel 637' });
   assert.equal(found.status, 'ok');
   assert.match(tools.browser_find.toModelOutput({ output: found })[0].text, /e9 button "Visa artikel 637" @1,2,3,4 \[offscreen\]/);
-  assert.match(found.notice, /replaced it with a fresh tab at https:\/\/shop\.example\//);
+  assert.match(found.notice, /replaced it with a fresh tab at https:\/\/example\.com\//);
   await assert.rejects(tools.browser_find.execute({}), /BROWSER_FIND_QUERY_REQUIRED/);
   reply = carried({ kind: 'table', caption: 'Försäljning', header: ['Region', 'Belopp'], rows: [['Väst, Norr', '800']], totalRows: 1, url: 'https://example.com/' });
   const table = await tools.browser_extract.execute({ kind: 'table', ref: 'e3', saveAs: 'sales.csv' });
