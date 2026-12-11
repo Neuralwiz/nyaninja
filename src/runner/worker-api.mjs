@@ -4373,16 +4373,17 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               throw new Error('PROJECT_ASSET_CAS_CONFLICT');
             }
             if (!prevalidated) {
-              const extensions = ['.png','.jpg','.webp','.avif'];
+              const extensions = ['.png','.jpg','.jpeg','.webp','.avif'];
               const candidatePaths = new Set(extensions.map(extension => pathBase + extension));
               const [textFiles, projectAssets] = await Promise.all([
                 projectCoordinator.listWorkspaceFiles(),
                 projectCoordinator.listProjectAssets({ projectId })
               ]);
-              if (Array.isArray(textFiles) && textFiles.some(file => candidatePaths.has(file?.path))) {
+              if (!Array.isArray(textFiles) || !Array.isArray(projectAssets)) throw new Error('PROJECT_ASSET_PREFLIGHT_INCOMPLETE');
+              if (textFiles.some(file => candidatePaths.has(file?.path))) {
                 throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
               }
-              if (Array.isArray(projectAssets) && projectAssets.some(asset =>
+              if (projectAssets.some(asset =>
                 candidatePaths.has(asset?.path) && asset.assetId !== assetId
               )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
             }
@@ -4616,13 +4617,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               projectCoordinator.listWorkspaceFiles(),
               projectCoordinator.listProjectAssets({ projectId })
             ]);
-            const extensions = ['.png', '.jpg', '.webp', '.avif'];
+            if (!Array.isArray(textFiles) || !Array.isArray(existingAssets)) throw new Error('PROJECT_ASSET_PREFLIGHT_INCOMPLETE');
+            const extensions = ['.png', '.jpg', '.jpeg', '.webp', '.avif'];
             for (const item of items) {
               const candidatePaths = new Set(extensions.map(extension => item.pathBase + extension));
-              if (Array.isArray(textFiles) && textFiles.some(file => candidatePaths.has(file?.path))) {
+              if (textFiles.some(file => candidatePaths.has(file?.path))) {
                 throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
               }
-              if (Array.isArray(existingAssets) && existingAssets.some(asset =>
+              if (existingAssets.some(asset =>
                 candidatePaths.has(asset?.path) && asset.assetId !== item.assetId
               )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
             }
