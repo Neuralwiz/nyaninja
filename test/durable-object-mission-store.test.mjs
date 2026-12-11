@@ -607,3 +607,54 @@ test('a deployment-staged Bot Profile version is activated only by an owner CAS 
   assert.equal((await first.getBotProfile({ id: 'researcher', version: '1.0.0' })).status, 'superseded');
 });
 
+
+
+test('durable Mission commits an exact read-only Runner binding digest and exposes current digest', async () => {
+  const missionRunnerBindings = [{
+    capabilityId: 'research', capabilityVersion: '1.0.0',
+    id: 'repository-inspector', version: '2.1.0',
+    permissions: ['workspace.read', 'repository.metadata.read'],
+    maxRisk: 'read', requireApproval: false
+  }];
+  const store = createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles, missionRunnerBindings
+  });
+  await store.append(command());
+  await store.append(command({
+    type: 'mission.understanding_started', idempotencyKey: 'understanding-runner', payload: {}
+  }));
+  const committed = await store.append(command({
+    type: 'mission.plan_committed', idempotencyKey: 'plan-runner',
+    payload: { plan: missionPlan() }
+  }));
+  assert.match(committed.mission.missionRunnerBindingDigest, /^[a-f0-9]{64}$/);
+  assert.equal(committed.event.payload.missionRunnerBindingDigest, committed.mission.missionRunnerBindingDigest);
+  const current = store.getCurrentProfileDigests({ compiledPlan: committed.mission.compiledPlan });
+  assert.equal(current.missionRunnerBindingDigest, committed.mission.missionRunnerBindingDigest);
+
+  const changed = createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles,
+    missionRunnerBindings: [{ ...missionRunnerBindings[0], version: '2.2.0' }]
+  });
+  assert.notEqual(
+    changed.getCurrentProfileDigests({ compiledPlan: committed.mission.compiledPlan }).missionRunnerBindingDigest,
+    committed.mission.missionRunnerBindingDigest
+  );
+});
+
+test('durable Mission rejects unsafe or ambiguous Runner binding configuration', async () => {
+  assert.throws(() => createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles,
+    missionRunnerBindings: [{
+      capabilityId: 'research', capabilityVersion: '1.0.0', id: 'runner', version: '1',
+      permissions: ['workspace.write'], maxRisk: 'write', requireApproval: true
+    }]
+  }), /MISSION_RUNNER_BINDING_INVALID/);
+  assert.throws(() => createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles,
+    missionRunnerBindings: [
+      { capabilityId: 'research', capabilityVersion: '1.0.0', id: 'runner-a', version: '1', permissions: [], maxRisk: 'read', requireApproval: false },
+      { capabilityId: 'research', capabilityVersion: '1.0.0', id: 'runner-b', version: '1', permissions: [], maxRisk: 'read', requireApproval: false }
+    ]
+  }), /MISSION_RUNNER_BINDING_DUPLICATE/);
+});
