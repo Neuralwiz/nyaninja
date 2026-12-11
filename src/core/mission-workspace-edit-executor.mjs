@@ -39,14 +39,9 @@ export function createMissionWorkspaceEditExecutor({ reviewCandidate } = {}) {
       edits: args.edits
     });
     if (!planned.ok) {
-      return {
-        output: {
-          status: 'rejected', applied: false, dry_run: false, batch_id: null,
-          errors: planned.errors, files: []
-        },
-        edits: [],
-        reviewCandidate: async () => ({ status: 'rejected', reviewer: 'mission-workspace-policy' })
-      };
+      const error = new Error('MISSION_WORKSPACE_EDIT_PLAN_REJECTED');
+      error.details = planned.errors;
+      throw error;
     }
 
     const edits = planned.plan.map(item => ({
