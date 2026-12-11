@@ -172,11 +172,6 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         if (command.payload.planDigest != null && command.payload.planDigest !== compiledPlan.planDigest) {
           fail('MISSION_PLAN_DIGEST_MISMATCH');
         }
-        const profileSnapshot = capabilityProfiles.map(profile => ({
-          ...profile,
-          permissions: Array.isArray(profile?.permissions) ? [...profile.permissions].sort() : profile?.permissions
-        })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
-          String(left.version).localeCompare(String(right.version)));
         const botAssignments = compiledPlan.tasks.filter(task => task.worker).map(task => task.worker);
         const missionExecutionBindingDigest = currentMissionExecutionBindingDigest(compiledPlan);
         if (botAssignments.length && !missionExecutionBindingDigest) fail('MISSION_EXECUTION_BINDINGS_NOT_CONFIGURED');
