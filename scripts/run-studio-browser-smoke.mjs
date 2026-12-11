@@ -218,7 +218,7 @@ try {
     chatRequests.push(route.request().postDataJSON());
     const body = chatRequests.length === 1
       ? 'event: review_capsule\ndata: ' + JSON.stringify({ capsule: reviewCapsule }) + '\n\n' +
-        'event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission' }) + '\n\n'
+        'event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission', status: 'completed', answer: 'Review ready', receipts: [], suggestions: [] }) + '\n\n'
       : 'event: done\ndata: ' + JSON.stringify({ missionId: 'review-smoke-mission' }) + '\n\n';
     await route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store' }, body });
   });
