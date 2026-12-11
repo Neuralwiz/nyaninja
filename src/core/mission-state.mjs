@@ -120,6 +120,7 @@ export function reduceMission(current, event) {
       planDigest: null,
       capabilityProfileDigest: null,
       botProfileDigest: null,
+      missionExecutionBindingDigest: null,
       requirementContract: null,
       resumeState: null,
       waitingReason: null,
@@ -147,6 +148,7 @@ export function reduceMission(current, event) {
   let planDigest = current.planDigest ?? null;
   let capabilityProfileDigest = current.capabilityProfileDigest ?? null;
   let botProfileDigest = current.botProfileDigest ?? null;
+  let missionExecutionBindingDigest = current.missionExecutionBindingDigest ?? null;
   let requirementContract = current.requirementContract ?? null;
 
   switch (event.type) {
@@ -179,11 +181,23 @@ export function reduceMission(current, event) {
       compiledPlan = payload.compiledPlan;
       planDigest = payload.planDigest;
       capabilityProfileDigest = payload.capabilityProfileDigest;
+      const hasBotAssignments = payload.compiledPlan.tasks.some(task => task.worker);
       if (payload.botProfileDigest !== undefined && payload.botProfileDigest !== null &&
           (typeof payload.botProfileDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.botProfileDigest))) {
         fail('MISSION_BOT_PROFILE_DIGEST_INVALID');
       }
+      if (hasBotAssignments && !/^[a-f0-9]{64}$/.test(payload.botProfileDigest ?? '')) {
+        fail('MISSION_BOT_PROFILE_DIGEST_REQUIRED');
+      }
+      if (payload.missionExecutionBindingDigest !== undefined && payload.missionExecutionBindingDigest !== null &&
+          (typeof payload.missionExecutionBindingDigest !== 'string' || !/^[a-f0-9]{64}$/.test(payload.missionExecutionBindingDigest))) {
+        fail('MISSION_EXECUTION_BINDING_DIGEST_INVALID');
+      }
+      if (hasBotAssignments && !/^[a-f0-9]{64}$/.test(payload.missionExecutionBindingDigest ?? '')) {
+        fail('MISSION_EXECUTION_BINDING_DIGEST_REQUIRED');
+      }
       botProfileDigest = payload.botProfileDigest ?? null;
+      missionExecutionBindingDigest = payload.missionExecutionBindingDigest ?? null;
       state = 'planned';
       break;
     }
@@ -725,6 +739,7 @@ export function reduceMission(current, event) {
     planDigest,
     capabilityProfileDigest,
     botProfileDigest,
+    missionExecutionBindingDigest,
     requirementContract,
     resumeState,
     waitingReason,
