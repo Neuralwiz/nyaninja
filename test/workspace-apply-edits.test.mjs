@@ -185,7 +185,8 @@ test('limits: too many edits, oversized files and the store file-count cap rejec
 
 test('dry_run validates and returns the would-be hashes without writing', async () => {
   const ws = await workspace({ 'src/game.js': GAME });
-  const out = await applyWorkspaceEdits({ coordinator: ws.coordinator, dryRun: true, edits: [
+  const events = [];
+  const out = await applyWorkspaceEdits({ coordinator: ws.coordinator, dryRun: true, emit: event => events.push(event), edits: [
     { path: 'src/game.js', expected_sha256: sha(GAME), unified_diff: '@@ -3 +3,2 @@\n-  move(speed);\n+  move(speed);\n+  draw();\n' }
   ] });
   assert.equal(out.status, 'validated');
@@ -194,6 +195,9 @@ test('dry_run validates and returns the would-be hashes without writing', async 
   assert.deepEqual([out.files[0].lines_added, out.files[0].lines_removed], [2, 1]);
   assert.equal(out.base_revision, 1);
   assert.equal(out.review_capsule.schema, 'nyaninja/workspace-review-capsule/v1');
+  assert.equal(events.length, 1);
+  assert.equal(events[0].type, 'workspace.review_ready');
+  assert.equal(events[0].reviewCapsule.digest, out.review_capsule.digest);
   assert.match(out.review_capsule.digest, /^[a-f0-9]{64}$/);
   assert.equal(out.review_capsule.files[0].old_sha256, sha(GAME));
   assert.equal(out.review_capsule.files[0].new_sha256, out.files[0].new_sha256);
