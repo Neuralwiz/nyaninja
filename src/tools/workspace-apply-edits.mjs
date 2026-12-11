@@ -324,9 +324,11 @@ export async function applyWorkspaceEdits({ coordinator, edits, dryRun = false, 
         errors: [editError(null, null, 'WORKSPACE_REVISION_CHANGED_DURING_REVIEW')], files: [] };
     }
     const baseRevision = afterSnapshot.revision;
+    const reviewCapsule = buildReviewCapsule({ batchId, baseRevision, plan: planned.plan });
+    emit({ type: 'workspace.review_ready', reviewCapsule });
     return {
       status: 'validated', applied: false, dry_run: true, batch_id: batchId,
-      base_revision: baseRevision, review_capsule: buildReviewCapsule({ batchId, baseRevision, plan: planned.plan }),
+      base_revision: baseRevision, review_capsule: reviewCapsule,
       errors: [], files: planned.plan.map(p => receiptFile(p))
     };
   }
