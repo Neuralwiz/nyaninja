@@ -186,8 +186,7 @@ function validateJobInput(input) {
       !/^[a-z][a-z0-9-]{0,39}$/.test(input.task.kind) ||
       typeof input.task.instructions !== 'string' || !input.task.instructions.trim() ||
       input.task.instructions.length > 8000) fail('RUNNER_TASK_INVALID');
-  if (!Array.isArray(input.task.allowedWritePaths) || !input.task.allowedWritePaths.length ||
-      input.task.allowedWritePaths.length > 32) fail('RUNNER_WRITE_SCOPE_INVALID');
+  if (!Array.isArray(input.task.allowedWritePaths) || input.task.allowedWritePaths.length > 32) fail('RUNNER_WRITE_SCOPE_INVALID');
   const policy = { schema: WRITE_POLICY_SCHEMA, allowedWritePaths: input.task.allowedWritePaths };
   for (const path of input.task.allowedWritePaths) {
     const decision = authorizeWrite(path, policy);
