@@ -88,12 +88,21 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
     fail('ECHO_TOMOGRAPHY_POLICY_INVALID');
   }
   const contextDigest = validateContext(context);
+  const seenDigests = new Set();
+  const seenRunIds = new Set();
   const prepared = runs.map(run => {
     validateSnapshot(run?.snapshot);
     if (!['failed', 'control'].includes(run?.cohort)) fail('ECHO_TOMOGRAPHY_COHORT_INVALID');
     if (typeof run.anchorReceiptHash !== 'string' || !HASH.test(run.anchorReceiptHash)) fail('ECHO_TOMOGRAPHY_ANCHOR_INVALID');
     const anchorIndex = run.snapshot.events.findIndex(event => event.receiptHash === run.anchorReceiptHash);
     if (anchorIndex < 0) fail('ECHO_TOMOGRAPHY_ANCHOR_NOT_FOUND');
+    if (seenDigests.has(run.snapshot.dnaDigest)) fail('ECHO_TOMOGRAPHY_DUPLICATE_SNAPSHOT');
+    seenDigests.add(run.snapshot.dnaDigest);
+    const runIds = new Set(run.snapshot.events.map(event => event.runId));
+    if (runIds.size !== 1) fail('ECHO_TOMOGRAPHY_SNAPSHOT_RUN_SCOPE_INVALID');
+    const sourceRunId = [...runIds][0];
+    if (seenRunIds.has(sourceRunId)) fail('ECHO_TOMOGRAPHY_DUPLICATE_RUN');
+    seenRunIds.add(sourceRunId);
     const anchor = run.snapshot.events[anchorIndex];
     const sameRun = run.snapshot.events.slice(0, anchorIndex)
       .filter(event => event.runId === anchor.runId)
@@ -101,7 +110,9 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
     return Object.freeze({
       cohort: run.cohort,
       missionId: run.snapshot.missionId,
+      runId: sourceRunId,
       dnaDigest: run.snapshot.dnaDigest,
+      anchorReceiptHash: run.anchorReceiptHash,
       anchor: Object.freeze({ kind: anchor.kind, name: anchor.name }),
       tokens: Object.freeze(sameRun.map(token)),
       motifSet: combinations(sameRun.map(token), maxN)
@@ -152,6 +163,10 @@ export function analyzeEchoTomography({ runs, context, maxN = 3, window = 24, mi
     contextDigest,
     anchor: prepared[0].anchor,
     cohortCounts: Object.freeze({ failed: failed.length, control: controls.length }),
+    cohortEvidence: Object.freeze(prepared.map(run => Object.freeze({
+      cohort: run.cohort, missionId: run.missionId, runId: run.runId,
+      dnaDigest: run.dnaDigest, anchorReceiptHash: run.anchorReceiptHash
+    }))),
     windowEvents: window,
     maxNgramLength: maxN,
     motifs: Object.freeze(results.slice(0, 200)),
