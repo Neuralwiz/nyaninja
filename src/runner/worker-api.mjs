@@ -1942,7 +1942,6 @@ function chatAgentActivityFromEvent(event) {
       tone = event.status === 'completed' ? 'success' : event.status === 'failed' ? 'error' : 'warning';
       break;
     }
-      break;
     case 'game.saved': label = (event.kind === 'slot' ? 'Slotspelet' : 'Spelet') + ' sparat i Mina spel' + (safeChatActivityText(event.title, 60) ? ' · ' + safeChatActivityText(event.title, 60) : ''); tone = 'success'; break;
     case 'gameplay.requirements_contract_registered': label = 'Spelkraven är registrerade'; tone = 'success'; break;
     case 'project.requirements_contract_registered': label = 'Projektkraven är registrerade'; tone = 'success'; break;
