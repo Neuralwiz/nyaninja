@@ -22,6 +22,7 @@ The Studio emits a local `nyaninja:sonic-event` browser event with a bounded pro
 - mission-replay.js captures bounded metadata from the same Studio event contract: mission ID, epoch, sequence, phase and tone, plus an in-memory reference to the owning turn.
 - The event list is held in browser memory only (up to 600 events per mission and 12 mission buckets); it is not a durable journal or cross-device history.
 - Replayed history is collected for navigation but remains silent in the live Sonic listener. Replay audio is explicitly user-started and time-compressed.
+- When a mission is reopened, duplicate receipt identities refresh their in-memory turn target so navigation cannot remain attached to a detached prior DOM tree. Closing the replay dialog with Escape stops playback.
 - Selecting an event scrolls to the owning chat turn and, when available, the exact timeline row identified by its stream sequence.
 - Prompts, tool arguments, file contents, credentials and raw journal payloads are not copied into the replay store.
 
