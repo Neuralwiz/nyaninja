@@ -1231,7 +1231,9 @@ export async function runRepairAgentLoop(runRepairAgent, input = {}, { maxAttemp
         attempt, status: 'error', errorCode, progress, transition: progressTransition?.transition ?? 'unknown'
       }) + '\n');
       if (repeatedStagnation) { stalled = true; emit({ type: 'repair.retry_stopped', attempt, reason: 'NO_PROGRESS' }); break; }
-      emit({ type: 'repair.retry_scheduled', attempt, nextAttempt: attempt + 1, reason: 'NEW_FAILURE_SIGNATURE' });
+      if (attempt < maxAttempts) {
+        emit({ type: 'repair.retry_scheduled', attempt, nextAttempt: attempt + 1, reason: 'NEW_FAILURE_SIGNATURE' });
+      }
       continue;
     }
 
