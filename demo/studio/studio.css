@@ -1225,12 +1225,12 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   gap: 10px;
   min-width: 0;
   max-width: 100%;
-  min-height: 60px;
+  min-height: 58px;
   margin: auto var(--chat-gutter) 0;
   padding: 10px 10px 10px 18px;
   border: 1px solid var(--line-2);
-  border-radius: 18px;
-  background: rgba(15, 18, 25, .97);
+  border-radius: 16px;
+  background: rgba(15, 17, 22, .96);
   backdrop-filter: blur(16px) saturate(120%);
   -webkit-backdrop-filter: blur(16px) saturate(120%);
   box-shadow: 0 18px 42px -28px rgba(0, 0, 0, .9), inset 0 1px 0 rgba(255, 255, 255, .035);
@@ -1263,9 +1263,9 @@ li[data-status="not_implemented"] .claim-icon { background: var(--warn-soft); co
   flex: 0 0 auto;
   display: inline-grid;
   place-items: center;
-  width: 40px;
-  min-width: 40px;
-  height: 40px;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
   margin: 0 0 1px;
   padding: 0;
   border: 0;
