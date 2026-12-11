@@ -76,7 +76,7 @@ jobs:
       - name: Validate Cloudflare repair Worker bundle
         run: npx --yes wrangler@4 deploy --dry-run --outdir /tmp/nyaninja-repair-control-bundle
 
-      # Deployment is Cloudflare Workers Builds on `main` (see AGENTS.md); it runs the
-      # same tests before it publishes.
+      # Cloudflare Workers Builds on `main` wait for this exact `verify` check before deploying;
+      # the build does not repeat the full test suite (see AGENTS.md).
 
 
