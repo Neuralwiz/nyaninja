@@ -71,6 +71,13 @@ test('runtime dispatches compiled mission tasks through an exact trusted ToolReg
   assert.match(startedReceipt.input.correlationId, /^task:[a-f0-9]{48}$/);
   assert.equal(completedReceipt.input.correlationId, startedReceipt.input.correlationId);
   assert.equal(completedReceipt.input.parentReceiptHash, startedReceipt.hash);
+  const dna = await app.getMissionDnaSnapshot({ missionId: 'mission-1' });
+  const graph = await app.getMissionCausalGraph({ missionId: 'mission-1' });
+  assert.equal(dna.chainIntegrity, 'verified');
+  assert.equal(graph.schema, 'nyaninja/mission-causal-graph/v1');
+  assert.ok(graph.edges.some(edge => edge.relation === 'parent_receipt' &&
+    edge.from === startedReceipt.runId + ':' + startedReceipt.seq + ':' + startedReceipt.hash &&
+    edge.to === completedReceipt.runId + ':' + completedReceipt.seq + ':' + completedReceipt.hash));
   assert.ok(forwarded.includes('mission.task_started'));
   assert.equal(JSON.stringify(app.journal.entries).includes('toolArguments'), false);
   assert.equal(calls.length, 1);
