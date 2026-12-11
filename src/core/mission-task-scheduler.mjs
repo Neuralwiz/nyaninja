@@ -282,6 +282,25 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
     return prefix + safePart(projectId) + ':' + safePart(missionId) + ':' + planDigest + ':';
   };
   const rowKey = input => identityPrefix(input) + safePart(input.taskId, 64);
+  const workerClaimsPrefix = input => 'nyaninja:mission-task-worker-claims:' + digest(prefix) + ':' +
+    safePart(input.projectId) + ':' + safePart(input.workerId, 64) + ':' + safePart(input.workerVersion, 64) + ':';
+  const workerClaimKey = input => workerClaimsPrefix(input) + safePart(input.missionId) + ':' +
+    input.planDigest + ':' + safePart(input.taskId, 64);
+  const workerClaimKeyForRow = row => row?.worker ? workerClaimKey({
+    projectId: row.projectId, missionId: row.missionId, planDigest: row.planDigest,
+    taskId: row.taskId, workerId: row.worker.id, workerVersion: row.worker.version
+  }) : null;
+  const expireWorkerIndex = (indexKey, index, now) => {
+    if (typeof index?.taskKey === 'string') {
+      const taskRow = storage.kv.get(index.taskKey);
+      if (taskRow?.state?.status === 'running' && taskRow.claimId === index.claimId) {
+        storage.kv.put(index.taskKey, { ...taskRow, state: {
+          status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(now).toISOString()
+        } });
+      }
+    }
+    storage.kv.delete(indexKey);
+  };
   return Object.freeze({
     async getTaskStates(identity) {
       const rows = storage.kv.list({ prefix: identityPrefix(identity) });
@@ -305,26 +324,48 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         if (prior !== undefined) {
           if (prior.state?.status === 'running' && Date.parse(prior.state.leaseExpiresAt) <= input.now) {
             storage.kv.put(key, { ...prior, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
+            const priorWorkerKey = workerClaimKeyForRow(prior);
+            if (priorWorkerKey) storage.kv.delete(priorWorkerKey);
             result = { claimed: false, reason: 'UNKNOWN' };
           } else result = { claimed: false, reason: String(prior.state?.status || 'EXISTS').toUpperCase() };
           return;
         }
         let active = 0;
-        let workerActive = 0;
         for (const [activeKey, row] of storage.kv.list({ prefix: identityPrefix(input) })) {
           if (activeKey === key || row?.state?.status !== 'running') continue;
           if (Date.parse(row.state.leaseExpiresAt) <= input.now) {
             storage.kv.put(activeKey, { ...row, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
-          } else {
-            active += 1;
-            if (input.workerId && row?.worker?.id === input.workerId && row?.worker?.version === input.workerVersion) workerActive += 1;
-          }
+            const expiredWorkerKey = workerClaimKeyForRow(row);
+            if (expiredWorkerKey) storage.kv.delete(expiredWorkerKey);
+          } else active += 1;
         }
         if (active >= input.maxParallelism) { result = { claimed: false, reason: 'PARALLELISM_LIMIT' }; return; }
-        if (input.workerId && workerActive >= input.maxWorkerParallelism) { result = { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' }; return; }
-        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion } } : {}), state: {
-          status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
-        } });
+        if (input.workerId) {
+          let workerActive = 0;
+          let workerLimit = input.maxWorkerParallelism;
+          for (const [indexKey, index] of storage.kv.list({ prefix: workerClaimsPrefix(input) })) {
+            if (index?.status !== 'running') { storage.kv.delete(indexKey); continue; }
+            if (!Number.isFinite(Date.parse(index.leaseExpiresAt)) || Date.parse(index.leaseExpiresAt) <= input.now) {
+              expireWorkerIndex(indexKey, index, input.now);
+              continue;
+            }
+            workerActive += 1;
+            if (Number.isInteger(index.maxWorkerParallelism)) workerLimit = Math.min(workerLimit, index.maxWorkerParallelism);
+          }
+          if (workerActive >= workerLimit) { result = { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' }; return; }
+        }
+        const row = {
+          projectId: input.projectId, missionId: input.missionId, planDigest: input.planDigest,
+          taskId: input.taskId, claimId: input.claimId,
+          ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion, maxParallelTasks: input.maxWorkerParallelism } } : {}),
+          state: { status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt }
+        };
+        storage.kv.put(key, row);
+        if (input.workerId) storage.kv.put(workerClaimKey(input), {
+          status: 'running', projectId: input.projectId, missionId: input.missionId,
+          planDigest: input.planDigest, taskId: input.taskId, claimId: input.claimId,
+          taskKey: key, maxWorkerParallelism: input.maxWorkerParallelism, leaseExpiresAt: input.leaseExpiresAt
+        });
         result = { claimed: true };
       });
       return result;
@@ -344,6 +385,16 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           return;
         }
         storage.kv.put(key, { ...current, state: { ...current.state, leaseExpiresAt: input.leaseExpiresAt } });
+        const workerKey = workerClaimKeyForRow(current);
+        if (workerKey) {
+          const index = storage.kv.get(workerKey);
+          storage.kv.put(workerKey, {
+            ...(index ?? {}), status: 'running', projectId: current.projectId, missionId: current.missionId,
+            planDigest: current.planDigest, taskId: current.taskId, claimId: current.claimId,
+            taskKey: key, maxWorkerParallelism: current.worker.maxParallelTasks ?? 1,
+            leaseExpiresAt: input.leaseExpiresAt
+          });
+        }
         renewed = true;
       });
       if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
@@ -363,7 +414,9 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           leaseExpired = true;
           return;
         }
-        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, ...(current.worker ? { worker: current.worker } : {}), state: clone(input.state) });
+        storage.kv.put(key, { ...current, state: clone(input.state) });
+        const workerKey = workerClaimKeyForRow(current);
+        if (workerKey) storage.kv.delete(workerKey);
         settled = true;
       });
       if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
@@ -393,6 +446,8 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
               status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN',
               observedAt: new Date(now).toISOString()
             } });
+            const workerKey = workerClaimKeyForRow(row);
+            if (workerKey) storage.kv.delete(workerKey);
             expired++;
           } else if (nextLeaseExpiresAt === null || expiresAt < Date.parse(nextLeaseExpiresAt)) {
             nextLeaseExpiresAt = new Date(expiresAt).toISOString();
@@ -407,8 +462,12 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
     async eraseMission({ projectId, missionId } = {}) {
       const missionPrefix = prefix + safePart(projectId) + ':' + safePart(missionId) + ':';
       let erased = 0;
+      const workerProjectPrefix = 'nyaninja:mission-task-worker-claims:' + digest(prefix) + ':' + safePart(projectId) + ':';
       storage.transactionSync(() => {
-        for (const [rowKey] of Array.from(storage.kv.list({ prefix: missionPrefix }))) { storage.kv.delete(rowKey); erased += 1; }
+        for (const [taskRowKey] of Array.from(storage.kv.list({ prefix: missionPrefix }))) { storage.kv.delete(taskRowKey); erased += 1; }
+        for (const [indexKey, index] of Array.from(storage.kv.list({ prefix: workerProjectPrefix }))) {
+          if (index?.missionId === missionId) storage.kv.delete(indexKey);
+        }
       });
       return { erased };
     }
@@ -448,22 +507,30 @@ export function createMemoryMissionTaskStore() {
         }
         return { claimed: false, reason: prior.state.status.toUpperCase() };
       }
-      const prefix = [input.projectId, input.missionId, input.planDigest].join(':') + ':';
+      const missionPrefix = [input.projectId, input.missionId, input.planDigest].join(':') + ':';
+      const projectPrefix = input.projectId + ':';
       let active = 0;
       let workerActive = 0;
+      let workerLimit = input.maxWorkerParallelism ?? 1;
       for (const [existingKey, row] of rows) {
-        if (!existingKey.startsWith(prefix) || row.state.status !== 'running') continue;
+        if (!existingKey.startsWith(projectPrefix) || row.state.status !== 'running') continue;
         if (Date.parse(row.state.leaseExpiresAt) <= input.now) row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
         else {
-          active += 1;
-          if (input.workerId && row.worker?.id === input.workerId && row.worker?.version === input.workerVersion) workerActive += 1;
+          if (existingKey.startsWith(missionPrefix)) active += 1;
+          if (input.workerId && row.worker?.id === input.workerId && row.worker?.version === input.workerVersion) {
+            workerActive += 1;
+            workerLimit = Math.min(workerLimit, row.worker.maxParallelTasks ?? 1);
+          }
         }
       }
       if (active >= input.maxParallelism) return { claimed: false, reason: 'PARALLELISM_LIMIT' };
-      if (input.workerId && workerActive >= input.maxWorkerParallelism) return { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' };
-      rows.set(key, { taskId: input.taskId, claimId: input.claimId, ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion } } : {}), state: {
-        status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
-      } });
+      if (input.workerId && workerActive >= workerLimit) return { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' };
+      rows.set(key, {
+        projectId: input.projectId, missionId: input.missionId, planDigest: input.planDigest,
+        taskId: input.taskId, claimId: input.claimId,
+        ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion, maxParallelTasks: input.maxWorkerParallelism } } : {}),
+        state: { status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt }
+      });
       return { claimed: true };
     },
     async renewTaskLease(input) {
