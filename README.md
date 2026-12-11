@@ -13,6 +13,7 @@ NyaNinja is being developed as a long-term autonomous engineering capability—n
 - [Technical collaboration brief](docs/strategy/collaboration-brief.md): a permissioned, low-risk way for studios, researchers and independent engineers to challenge the system and review its evidence.
 - [Autonomous Game Engineering Benchmark](docs/experiments/autonomous-game-engineering-benchmark.md): acceptance gates for controlled fixtures, unfamiliar external games and quality evolution.
 - [Project Rescue capability](docs/product/project-rescue.md): the flagship real-project demonstration and its technical gates. It is not a promise that NyaNinja is launch-ready or a SaaS-first sales plan.
+- [Engineering review capsules](docs/architecture/engineering-review-capsules.md): the owner-reviewed dry-run contract for bounded, hash-bound patch previews before any workspace write.
 
 The current implementation and deployment boundaries below remain authoritative; strategic ambition does not upgrade a capability's maturity status.
 
