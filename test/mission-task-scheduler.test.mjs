@@ -618,6 +618,7 @@ function reconciliationProof(envelope, outcome, observedStatus) {
       source: 'provider-operation-lookup',
       operationKey: envelope.idempotencyKey,
       observedStatus,
+      authoritative: true,
       sourceDigest: 'f'.repeat(64)
     },
     observedAt: '2026-12-11T12:00:00.000Z'
