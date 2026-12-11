@@ -22,11 +22,21 @@ export function normalizeReplayEvent(detail = {}, fallbackIndex = 0) {
   const seq = Number.isSafeInteger(detail.seq) && detail.seq > 0 ? detail.seq : null;
   const occurredAt = typeof detail.occurredAt === "string" && Number.isFinite(Date.parse(detail.occurredAt))
     ? new Date(detail.occurredAt).toISOString() : null;
+  const source = detail.source === "durable_run_journal" ? "durable_run_journal" : "live_stream";
+  const receiptHash = typeof detail.receiptHash === "string" && /^[a-f0-9]{64}$/.test(detail.receiptHash)
+    ? detail.receiptHash : null;
+  const journalSeq = Number.isSafeInteger(detail.journalSeq) && detail.journalSeq > 0 ? detail.journalSeq : null;
   return {
-    id: missionId + ":" + epoch + ":" + (seq === null ? "local-" + fallbackIndex : seq),
+    id: source === "durable_run_journal" && receiptHash
+      ? missionId + ":journal:" + receiptHash
+      : missionId + ":" + epoch + ":" + (seq === null ? "local-" + fallbackIndex : seq),
     missionId, epoch, seq, phase,
     tone: ["success", "warning", "error"].includes(detail.tone) ? detail.tone : "working",
-    occurredAt,
+    occurredAt, source, journalSeq, receiptHash,
+    label: typeof detail.label === "string" ? detail.label.slice(0, 120) : null,
+    runId: typeof detail.runId === "string" ? detail.runId.slice(0, 160) : null,
+    chainIntegrity: detail.chainIntegrity === "verified" ? "verified" : "not_available",
+    outcomeVerification: detail.outcomeVerification === "verified" ? "verified" : "not_asserted",
     turnElement: detail.turnElement && typeof detail.turnElement.scrollIntoView === "function" ? detail.turnElement : null
   };
 }
@@ -95,7 +105,7 @@ function installMissionReplay() {
   dialog.append(top, description, controls, list);
   document.body.append(dialog);
 
-  const missions = new Map();
+  const missions = new Map(), missionSnapshots = new Map();
   let activeMissionId = null, localIndex = 0, context = null, synth = null, playbackTimer = null, playbackGeneration = 0;
   const currentEvents = () => missions.get(activeMissionId) || [];
   function stopPlayback() {
@@ -107,7 +117,7 @@ function installMissionReplay() {
   function seek(event) {
     stopPlayback();
     const target = event.turnElement;
-    if (!target) { status.textContent = "Chatten för den här händelsen är inte öppen."; return; }
+    if (!target) { status.textContent = event.source === "durable_run_journal" ? "Journalhändelsen är beständig, men saknar ännu ett exakt chattankare." : "Chatten för den här händelsen är inte öppen."; return; }
     const selector = event.seq === null ? null :
       '[data-event-seq="' + event.seq + '"],[data-last-event-seq="' + event.seq + '"]';
     const destination = selector ? target.querySelector(selector) || target : target;
@@ -118,8 +128,8 @@ function installMissionReplay() {
   }
   function render() {
     const events = currentEvents();
-    toggle.disabled = events.length === 0;
-    toggle.setAttribute("aria-label", events.length ? "Öppna ljudreplay med " + events.length + " händelser" : "Replay blir tillgänglig när uppdraget har händelser");
+    toggle.disabled = events.length === 0 && !activeMissionId;
+    toggle.setAttribute("aria-label", events.length ? "Öppna replay med " + events.length + " händelser" : activeMissionId ? "Hämta beständig replay från uppdragsjournalen" : "Replay blir tillgänglig när ett uppdrag öppnas");
     list.replaceChildren();
     for (const event of events.slice(-180).reverse()) {
       const item = document.createElement("li");
@@ -127,17 +137,64 @@ function installMissionReplay() {
       button.type = "button";
       button.className = "mission-replay-event";
       const name = document.createElement("span");
-      name.textContent = EVENT_LABELS[event.phase] || event.phase.replace(/_/g, " ");
+      name.textContent = EVENT_LABELS[event.phase] || event.label || event.phase.replace(/[_.]/g, " ");
       const meta = document.createElement("small");
-      meta.textContent = (event.seq === null ? "Lokal händelse" : "Händelse #" + event.seq) +
-        (event.occurredAt ? " · " + new Date(event.occurredAt).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "");
+      meta.textContent = event.source === "durable_run_journal"
+        ? "Journal #" + event.journalSeq + " · " + (event.runId || "beständig körning")
+        : (event.seq === null ? "Lokal händelse" : "Händelse #" + event.seq);
+      if (event.occurredAt) meta.textContent += " · " + new Date(event.occurredAt).toLocaleTimeString("sv-SE", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
       button.append(name, meta);
       button.addEventListener("click", () => seek(event));
       item.append(button);
       list.append(item);
     }
-    status.textContent = events.length + " händelser · " + (activeMissionId || "aktuellt uppdrag");
+    const snapshot = missionSnapshots.get(activeMissionId);
+    const trust = snapshot?.chainIntegrity === "verified"
+      ? " · journalens hashkedja verifierad · utfall ej verifierat"
+      : snapshot?.chainIntegrity === "not_available" ? " · beständig journal saknas" : "";
+    status.textContent = events.length + " händelser · " + (activeMissionId || "aktuellt uppdrag") + trust;
   }
+  window.addEventListener("nyaninja:mission-replay-context", event => {
+    const missionId = typeof event.detail?.missionId === "string" ? event.detail.missionId : null;
+    activeMissionId = missionId;
+    render();
+  });
+  window.addEventListener("nyaninja:mission-replay-snapshot", event => {
+    const missionId = event.detail?.missionId;
+    const payload = event.detail?.payload;
+    if (!missionId || missionId !== activeMissionId) return;
+    if (payload?.ok !== true || payload?.missionId !== missionId || !Array.isArray(payload.items)) {
+      missionSnapshots.set(missionId, { chainIntegrity: "not_available" });
+      status.textContent = "Beständig replay kunde inte hämtas: " + String(payload?.error || "MISSION_REPLAY_UNAVAILABLE");
+      render();
+      return;
+    }
+    missionSnapshots.set(missionId, {
+      chainIntegrity: payload.chainIntegrity === "verified" ? "verified" : "not_available",
+      outcomeVerification: payload.outcomeVerification === "not_asserted" ? "not_asserted" : "unknown",
+      truncated: payload.truncated === true
+    });
+    const events = missions.get(missionId) || [];
+    if (!missions.has(missionId)) missions.set(missionId, events);
+    for (const item of payload.items) {
+      const phase = item.eventClass === "error" ? "tool_issue"
+        : item.eventClass === "attention" ? "stall_detected"
+        : item.eventClass === "checkpoint" ? "tool_complete" : "tool";
+      const normalized = normalizeReplayEvent({
+        missionId, epoch: "journal", phase,
+        tone: item.eventClass === "error" ? "error" : item.eventClass === "attention" ? "warning"
+          : item.eventClass === "checkpoint" ? "success" : "working",
+        occurredAt: item.occurredAt, source: "durable_run_journal",
+        journalSeq: item.seq, receiptHash: item.receiptHash, label: item.name,
+        runId: item.runId, chainIntegrity: item.chainIntegrity,
+        outcomeVerification: item.outcomeVerification
+      }, ++localIndex);
+      if (normalized) mergeReplayEvent(events, normalized);
+    }
+    if (events.length > MAX_REPLAY_EVENTS) events.splice(0, events.length - MAX_REPLAY_EVENTS);
+    render();
+    if (payload.truncated === true) status.textContent += " · visar senaste delen";
+  });
   window.addEventListener("nyaninja:sonic-event", event => {
     const normalized = normalizeReplayEvent(event.detail, ++localIndex);
     if (!normalized) return;
@@ -156,7 +213,14 @@ function installMissionReplay() {
     if (dialog.open) render();
     toggle.disabled = false;
   });
-  toggle.addEventListener("click", () => { render(); if (!dialog.open) dialog.showModal(); });
+  toggle.addEventListener("click", () => {
+    render();
+    if (!dialog.open) dialog.showModal();
+    if (activeMissionId) {
+      status.textContent = "Hämtar verifierad journalhistorik…";
+      window.dispatchEvent(new CustomEvent("nyaninja:mission-replay-request", { detail: { missionId: activeMissionId } }));
+    }
+  });
   play.addEventListener("click", async () => {
     const events = buildReplaySequence(currentEvents());
     if (!events.length) return;
