@@ -2,6 +2,10 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { createAgentModelPayload } from "./agent-model-contract.mjs";
 
 export class AgentModelGateway extends WorkerEntrypoint {
+  async health() {
+    return { ok: typeof this.env.XAI_API_KEY === "string" && this.env.XAI_API_KEY.length > 0 };
+  }
+
   async completeTurn(input) {
     if (!this.env.XAI_API_KEY) throw new Error("MODEL_NOT_CONFIGURED");
     const payload = createAgentModelPayload(input);
