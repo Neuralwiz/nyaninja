@@ -143,14 +143,44 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, costBudget = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, costBudget = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null,
+  runnerExecutor = null, runnerBindings = []
 } = {}) {
-  if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
+  if (typeof registry?.get !== 'function' && typeof runnerExecutor !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
+  if (runnerExecutor !== null && typeof runnerExecutor !== 'function') fail('MISSION_RUNNER_EXECUTOR_INVALID');
+  if (!Array.isArray(runnerBindings) || runnerBindings.length > 64 ||
+      (runnerBindings.length > 0 && typeof runnerExecutor !== 'function')) fail('MISSION_RUNNER_BINDINGS_INVALID');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
     fail('MISSION_TASK_ADAPTERS_REQUIRED');
   }
-  const bindingMap = validateBindings(bindings);
+  const bindingMap = Array.isArray(bindings) && bindings.length ? validateBindings(bindings) : new Map();
+  const runnerBindingMap = new Map();
+  for (const binding of runnerBindings) {
+    if (!isRecord(binding) ||
+        typeof binding.capabilityId !== 'string' || !/^[a-z][a-z0-9._-]{1,63}$/.test(binding.capabilityId) ||
+        typeof binding.capabilityVersion !== 'string' || !binding.capabilityVersion.trim() || binding.capabilityVersion.length > 64 ||
+        typeof binding.id !== 'string' || !binding.id.trim() || binding.id.length > 120 ||
+        typeof binding.version !== 'string' || !binding.version.trim() || binding.version.length > 64 ||
+        !Array.isArray(binding.permissions) || binding.permissions.length > 32 ||
+        binding.permissions.some(permission => typeof permission !== 'string' || !/^[a-z][a-z0-9._:-]{1,95}$/.test(permission)) ||
+        new Set(binding.permissions).size !== binding.permissions.length ||
+        !['read', 'write', 'external'].includes(binding.maxRisk ?? 'read') ||
+        typeof binding.requireApproval !== 'boolean') fail('MISSION_RUNNER_BINDING_INVALID');
+    const key = binding.capabilityId + '@' + binding.capabilityVersion;
+    if (runnerBindingMap.has(key) || bindingMap.has(key)) fail('MISSION_EXECUTOR_BINDING_DUPLICATE');
+    runnerBindingMap.set(key, Object.freeze({ ...binding, permissions: new Set(binding.permissions) }));
+  }
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
+
+  const resolveRunner = task => {
+    const capability = task?.capability;
+    const binding = runnerBindingMap.get(capability?.id + '@' + capability?.version);
+    if (!binding) return null;
+    if (RISK[task.risk] === undefined || RISK[task.risk] > RISK[binding.maxRisk]) fail('MISSION_RUNNER_RISK_EXCEEDS_BINDING');
+    if ((task.permissions ?? []).some(permission => !binding.permissions.has(permission))) fail('MISSION_RUNNER_PERMISSION_BINDING_MISMATCH');
+    const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
+    return { binding, worker };
+  };
 
   const resolveTool = task => {
     const capability = task?.capability;
@@ -182,6 +212,19 @@ export function createMissionTaskDispatcher({
 
   const executeTask = async input => {
     const { task, signal, idempotencyKey, dependencyResults } = input;
+    const runner = resolveRunner(task);
+    if (runner) {
+      const result = await runnerExecutor({
+        ...input,
+        runnerBinding: {
+          id: runner.binding.id, version: runner.binding.version,
+          capability: { id: runner.binding.capabilityId, version: runner.binding.capabilityVersion },
+          worker: runner.worker ? { id: runner.worker.id, version: runner.worker.version } : null
+        }
+      });
+      if (!isRecord(result)) fail('MISSION_RUNNER_EXECUTOR_RESULT_INVALID');
+      return result;
+    }
     const { tool, worker, workerLimits } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
@@ -299,6 +342,16 @@ export function createMissionTaskDispatcher({
   };
 
   const authorize = async input => {
+    const runner = (() => { try { return resolveRunner(input.task); } catch (error) { return { error }; } })();
+    if (runner?.error) return { allowed: false, reason: /^[A-Z0-9_:-]{1,120}$/.test(String(runner.error?.message ?? '')) ? String(runner.error.message) : 'MISSION_RUNNER_BINDING_UNAVAILABLE' };
+    if (runner) {
+      const decision = await authorizeTask(input);
+      if (!decision?.allowed) return decision ?? { allowed: false, reason: 'TASK_POLICY_DENIED' };
+      if ((runner.binding.requireApproval || input.task.requiresApproval === true || input.task.risk === 'external') && decision.approved !== true) {
+        return { ...decision, allowed: false, reason: 'OWNER_APPROVAL_REQUIRED' };
+      }
+      return decision;
+    }
     let tool;
     try { ({ tool } = resolveTool(input.task)); }
     catch (error) {
@@ -453,6 +506,16 @@ export function createMissionTaskDispatcher({
         verifyTask,
         authorizeTask: authorize,
         resolveExecutionBinding: ({ task }) => {
+          const runner = resolveRunner(task);
+          if (runner) return {
+            schema: 'nyaninja/executor-binding/v1',
+            kind: 'runner-bridge',
+            id: runner.binding.id,
+            version: runner.binding.version,
+            capability: { id: runner.binding.capabilityId, version: runner.binding.capabilityVersion },
+            worker: runner.worker ? { id: runner.worker.id, version: runner.worker.version } : null,
+            verifierBinding: typeof verifyTask.bindingFor === 'function' ? verifyTask.bindingFor(task) : null
+          };
           const { binding, tool, worker } = resolveTool(task);
           return {
             schema: 'nyaninja/executor-binding/v1',
