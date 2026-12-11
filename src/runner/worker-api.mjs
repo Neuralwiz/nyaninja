@@ -4526,6 +4526,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
                 !Number.isSafeInteger(existing.size) || existing.size < 1 || existing.size > 4 * 1024 * 1024) {
               throw new Error('PROJECT_ASSET_EDIT_SOURCE_UNSUPPORTED');
             }
+            const editKind = createVariant ? (outputKind ?? existing.kind) : existing.kind;
+            const hasImageDirective = /ISOLATED GAME SPRITE|SEAMLESS TILE/.test(prompt);
+            const editPrompt = hasImageDirective ? prompt : composeAssetPrompt({
+              assetPrompt: prompt, directive: backgroundDirective(editKind)
+            });
             if (gameAssetGenerationCalls >= MAX_GAME_ASSET_GENERATIONS_PER_RUN ||
                 gameAssetFailedCalls >= MAX_GAME_ASSET_FAILED_CALLS_PER_RUN) {
               throw new Error('PROJECT_ASSET_GENERATION_RUN_LIMIT');
@@ -4550,11 +4555,6 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
               budgetReservation = await reserveGameAssetSpend(MAX_GAME_ASSET_EDIT_RESERVATION_USD);
               emit({ type: 'workspace.asset_budget_reservation_started',
                 budgetReservationUsd: budgetReservation.amountUsd, generationNumber });
-              const editKind = createVariant ? (outputKind ?? existing.kind) : existing.kind;
-              const hasImageDirective = /ISOLATED GAME SPRITE|SEAMLESS TILE/.test(prompt);
-              const editPrompt = hasImageDirective ? prompt : composeAssetPrompt({
-                assetPrompt: prompt, directive: backgroundDirective(editKind)
-              });
               const edited = await editXaiGameImage({
                 apiKey: env.XAI_API_KEY, prompt: editPrompt, sourceBytes,
                 sourceContentType: existing.contentType, aspectRatio, resolution, quality, signal: context?.signal
