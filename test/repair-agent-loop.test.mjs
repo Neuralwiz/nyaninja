@@ -64,6 +64,7 @@ test('repair loop explicitly binds immutable attempt capsule A to final capsule 
 
 
 test('repair loop fails closed when a selected candidate is absent or ineligible', async () => {
+  const events = [];
   const result = await runRepairAgentLoop(async () => ({
     status: 'candidate_selected_pending_review',
     selectedCandidateId: 'ghost-candidate',
@@ -71,8 +72,9 @@ test('repair loop fails closed when a selected candidate is absent or ineligible
   }), {
     goal: 'reject an impossible selection',
     model: { propose: async () => ({ candidates: [] }) }
-  }, { maxAttempts: 1 });
+  }, { maxAttempts: 1, onEvent: event => events.push(event) });
 
+  assert.equal(events.some(event => event.type === 'repair.retry_scheduled'), false);
   assert.equal(result.status, 'repair_loop_exhausted');
   assert.equal(result.repairLoop.attempts.length, 1);
   assert.equal(result.repairLoop.attempts[0].status, 'error');
