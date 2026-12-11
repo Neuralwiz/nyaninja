@@ -427,11 +427,12 @@ export function reduceMission(current, event) {
         if (!Array.isArray(payload.handoffs) || payload.handoffs.length < 1 || payload.handoffs.length > 16) fail('MISSION_TASK_ACTIVITY_HANDOFF_INVALID');
         for (const handoff of payload.handoffs) {
           if (!handoff || typeof handoff !== 'object' || Array.isArray(handoff) ||
-              Object.keys(handoff).some(key => !['taskId', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion', 'resultDigest', 'verificationDigest', 'verificationStatus', 'sourceReceiptHash'].includes(key)) ||
+              Object.keys(handoff).some(key => !['taskId', 'workerProfileId', 'workerProfileVersion', 'capabilityId', 'capabilityVersion', 'resultDigest', 'verificationDigest', 'verificationStatus', 'sourceEvidenceDigest', 'sourceReceiptHash'].includes(key)) ||
               typeof handoff.taskId !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(handoff.taskId) ||
               !/^[a-f0-9]{64}$/.test(handoff.resultDigest || '') ||
               !/^[a-f0-9]{64}$/.test(handoff.verificationDigest || '') ||
-              handoff.verificationStatus !== 'passed' || !/^[a-f0-9]{64}$/.test(handoff.sourceReceiptHash || '') ||
+              handoff.verificationStatus !== 'passed' || !/^[a-f0-9]{64}$/.test(handoff.sourceEvidenceDigest || '') ||
+              (handoff.sourceReceiptHash != null && !/^[a-f0-9]{64}$/.test(handoff.sourceReceiptHash)) ||
               (handoff.workerProfileId == null) !== (handoff.workerProfileVersion == null) ||
               (handoff.workerProfileId != null && (!/^[a-z][a-z0-9_-]{1,63}$/.test(handoff.workerProfileId) ||
                 typeof handoff.workerProfileVersion !== 'string' || !handoff.workerProfileVersion.trim() || handoff.workerProfileVersion.length > 64)) ||

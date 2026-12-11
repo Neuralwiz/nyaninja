@@ -105,6 +105,15 @@ export async function runMissionTaskGraph({
           return { taskId, claimed: false, status: 'blocked', reason: 'DEPENDENCY_INPUT_BUDGET_EXCEEDED' };
         }
         const sourceTask = compiledPlan.tasks.find(item => item.id === dependencyId);
+        const verificationDigest = digest(canonicalJson(dependency.verification));
+        const completedAt = dependency.completedAt ?? null;
+        const sourceEvidenceDigest = digest(canonicalJson({
+          schema: 'nyaninja/task-completion-evidence/v1',
+          missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+          planDigest: compiledPlan.planDigest, taskId: dependencyId,
+          worker: sourceTask?.worker ?? null, capability: sourceTask?.capability ?? null,
+          resultDigest: dependency.resultDigest, verificationDigest, completedAt
+        }));
         dependencyResults[dependencyId] = {
           result: dependencyResult,
           resultDigest: dependency.resultDigest,
@@ -113,9 +122,8 @@ export async function runMissionTaskGraph({
             missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
             planDigest: compiledPlan.planDigest, taskId: dependencyId,
             worker: sourceTask?.worker ?? null, capability: sourceTask?.capability ?? null,
-            resultDigest: dependency.resultDigest,
-            verificationDigest: digest(canonicalJson(dependency.verification)),
-            verificationStatus: 'passed', completedAt: dependency.completedAt ?? null
+            resultDigest: dependency.resultDigest, verificationDigest, sourceEvidenceDigest,
+            verificationStatus: 'passed', completedAt
           }
         };
       }

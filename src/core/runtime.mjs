@@ -149,7 +149,8 @@ export function createNyaNinjaRuntime({
             resultDigest: item.resultDigest,
             verificationDigest: item.verificationDigest,
             verificationStatus: item.verificationStatus,
-            sourceReceiptHash: taskReceiptTips.get(sourceCorrelationId) ?? null
+            sourceEvidenceDigest: item.sourceEvidenceDigest,
+            ...(taskReceiptTips.get(sourceCorrelationId) ? { sourceReceiptHash: taskReceiptTips.get(sourceCorrelationId) } : {})
           };
         });
       }
