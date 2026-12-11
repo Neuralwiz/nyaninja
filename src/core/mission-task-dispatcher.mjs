@@ -197,10 +197,7 @@ export function createMissionTaskDispatcher({
       if (!isRecord(integration) || integration.status !== 'integrated') {
         fail(integration?.reason ?? 'MISSION_ISOLATED_WORKSPACE_INTEGRATION_REQUIRED');
       }
-      output = { ...isolated.output, workspaceIntegration: {
-        status: integration.status, candidateDigest: integration.candidateDigest,
-        baseRevision: integration.baseRevision, revision: integration.revision
-      } };
+      output = isolated.output;
     } else {
       output = await tool.execute(structuredClone(args), executionContext);
     }
