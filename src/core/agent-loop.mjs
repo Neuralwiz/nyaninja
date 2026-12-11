@@ -252,6 +252,17 @@ export async function runAgent({
   upsertGuidance(baseMessages);
  }
  const record=async entry=>{const receipt=await journal.append(entry);allReceipts.push(receipt);return receipt;};
+ await record({
+  kind:'cognition',name:'system.self_model_snapshot',status:'completed',
+  input:{schema:systemSelfModel.schema,digest:systemSelfModel.digest,runId},
+  output:{
+   availableToolCount:systemSelfModel.tools.available.length,
+   unavailableToolCount:systemSelfModel.tools.unavailable.length,
+   specialistCount:systemSelfModel.specialists.count,
+   missionExecutionEnabled:systemSelfModel.missionExecution.enabled,
+   observedReceiptCount:systemSelfModel.journal.receiptCount
+  }
+ });
  const emit=event=>{try{onEvent?.(event);}catch{}};
  const remainingRunMs=()=>Math.max(0,activeBudgetMs-(now()-activeStartedAt));
  const saveCheckpoint=async step=>{
