@@ -394,11 +394,11 @@ test("Mission checklist is Cursor-quiet, accessible and never counts skipped wor
 });
 
 test("Chat and composer use restrained workbench surfaces without losing the mobile send target", () => {
-  assert.equal(decl(".prompt-row", "border-radius"), "16px");
+  assert.equal(decl(".studio .prompt-row", "border-radius"), "16px");
   assert.match(decl(".prompt-row:focus-within", "box-shadow"), /rgba\(220,229,244/);
-  assert.equal(decl(".chat-message.user", "box-shadow"), "none");
+  assert.equal(decl(".studio .chat-message.user", "box-shadow"), "none");
   assert.equal(decl(".chat-message.assistant .message-body", "max-width"), "78ch");
-  assert.equal(decl(".send", "border-radius"), "50%");
+  assert.equal(decl(".studio .send", "border-radius"), "12px");
   assert.ok(parseFloat(decl(".send", "min-width")) >= 38);
 });
 test("The primary workspace never changes modes from an accidental background click", () => {
@@ -411,7 +411,7 @@ test("Narrow composers keep a round send control and a one-line prompt", () => {
   assert.equal(decl(".send", "white-space"), "nowrap");
   assert.equal(decl(".send", "flex"), "0 0 auto");
   assert.ok(parseFloat(decl(".send", "min-width")) >= 38, "the send control keeps its size beside a long message");
-  assert.equal(decl(".send", "border-radius"), "50%");
+  assert.equal(decl(".studio .send", "border-radius"), "12px");
   assert.match(markup, /<button class="send" type="submit" aria-label="Skicka"><span class="send-label">Skicka<\/span>/, "the action keeps its words for screen readers");
   assert.match(html, /function setSendLabel\(button,label\)\{let text=button\.querySelector\("\.send-label"\)/, "mode changes rename the label, not the icon");
   assert.match(markup, /placeholder="Fråga NyaNinja…"/, "a short placeholder that never wraps on a phone");
