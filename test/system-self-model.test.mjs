@@ -106,6 +106,7 @@ test('agent receives a refreshed self-model in its actual first model context', 
     answerPolicy
   });
   assert.equal(result.status, 'completed');
+  assert.ok(result.receipts.some(receipt => receipt.name === 'system.self_model_snapshot' && receipt.status === 'completed'));
   const message = received.find(item => item.role === 'system' &&
     typeof item.content === 'string' &&
     item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
