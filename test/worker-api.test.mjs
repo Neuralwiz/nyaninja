@@ -2116,6 +2116,10 @@ test('playable artifact event exposes only the exact same-origin signed build ar
   assert.equal(buildPlayableArtifactEvent({ ...build, artifactPreview: { ...build.artifactPreview, url: 'https://evil.example/game' } }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
   assert.equal(buildPlayableArtifactEvent({ ...build, artifactPreview: { ...build.artifactPreview, status: 'unavailable' } }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
   assert.equal(buildPlayableArtifactEvent({ ...build, artifactDigest: null, artifactManifest: null }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
+  const wrongDigest = url.replace('/artifacts/' + digest + '/', '/artifacts/' + 'c'.repeat(64) + '/');
+  assert.equal(buildPlayableArtifactEvent({ ...build, artifactPreview: { ...build.artifactPreview, url: wrongDigest } }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
+  assert.equal(buildPlayableArtifactEvent({ ...build, artifactPreview: { ...build.artifactPreview, url: url + '?download=1' } }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
+  assert.equal(buildPlayableArtifactEvent({ ...build, artifactPreview: { ...build.artifactPreview, url: url.replace('dist/index.html', 'dist/other.html') } }, 'https://nyaninja.cryptchat.chat/api/chat'), null);
 });
 
 test('build artifact stream emits ordered build, capture, Browser Run and screenshot events', () => {

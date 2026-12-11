@@ -28,4 +28,4 @@
 - Routine implementation commits go directly to `main` in small, independently revertible units; use PRs for external review, held changes or risky migrations, not as a mandatory merge ceremony.
 - Do not weaken the exact-SHA `verify` deploy gate. Do not run comprehensive Browser Proof for unrelated Worker API changes; the full unit suite and focused Worker API contract tests remain required, and browser-facing contract changes must explicitly run the relevant browser proof.
 - Documentation-only changes should not consume CI or production build capacity. Keep workflow path filters and this policy synchronized.
-- Keep artifact URL validation, browser inspection, and build-event presentation logic in `src/runner/artifact-browser-contract.mjs`; preserve the `worker-api.mjs` named exports until callers have been migrated deliberately.
+- Keep artifact URL validation, browser inspection, and build-event presentation logic in `src/runner/artifact-browser-contract.mjs`; preserve the `worker-api.mjs` named exports until callers have been migrated deliberately. Changes to this module must run Browser Game Proof.

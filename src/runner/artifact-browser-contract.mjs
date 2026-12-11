@@ -342,11 +342,19 @@ export function buildPlayableArtifactEvent(build, requestUrl) {
   let base, target;
   try { base = new URL(requestUrl); target = new URL(preview.url, base); }
   catch { return null; }
+  const segments = target.pathname.split('/');
+  const entrypoint = typeof preview.entrypoint === 'string' ? preview.entrypoint : '';
+  const token = segments[6] ?? '';
   if (target.origin !== base.origin || target.username || target.password ||
-      !target.pathname.startsWith('/v1/projects/') || !target.pathname.includes('/artifacts/')) return null;
+      target.search || target.hash ||
+      segments.length !== 9 || segments[1] !== 'v1' || segments[2] !== 'projects' ||
+      !segments[3] || segments[4] !== 'artifacts' || segments[5] !== digest ||
+      !token || token.length > 1200 ||
+      !['dist/index.html', 'build/index.html'].includes(entrypoint) ||
+      segments.slice(7).join('/') !== entrypoint) return null;
   return {
     artifactUrl: target.toString(), artifactDigest: digest,
-    entrypoint: typeof preview.entrypoint === 'string' ? preview.entrypoint.slice(0, 180) : null,
+    entrypoint,
     expiresAt: Number.isSafeInteger(preview.expiresAt) ? preview.expiresAt : null
   };
 }

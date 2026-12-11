@@ -32,19 +32,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.16'
-      - name: Cache npm download artifacts
-        uses: actions/cache@v4
-        with:
-          path: ~/.npm
-          key: ${{ runner.os }}-npm-${{ hashFiles('package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-npm-
-      - name: Install project dependencies
-        run: npm install --prefer-offline --no-audit --no-fund
-      - name: Install Bubblewrap for production repair-loop integration
+          cache: npm
+      - name: Install project dependencies from the lockfile
+        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Ensure Bubblewrap is available for production repair-loop integration
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
+          if command -v bwrap >/dev/null 2>&1; then
+            bwrap --version
+          else
+            sudo apt-get update
+            sudo apt-get install -y bubblewrap
+          fi
       - name: Run unit tests and required real-sandbox integration
         env:
           NYANINJA_REQUIRE_BWRAP: '1'
