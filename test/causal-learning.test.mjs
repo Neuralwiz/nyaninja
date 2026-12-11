@@ -1,0 +1,108 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { RunJournal } from '../src/core/journal.mjs';
+import {
+  CAUSAL_EXPERIMENT_SCHEMA, causalExperimentDigest, evaluateCausalExperiment,
+  findCausalLessons, recordCausalExperiment
+} from '../src/reality/causal-learning.mjs';
+
+const d = value => createHash('sha256').update(value).digest('hex');
+const conditions = {
+  environmentDigest: d('environment'), evaluatorDigest: d('evaluator'),
+  toolchainDigest: d('toolchain'), randomizationDigest: d('randomization'),
+  controlSetDigest: d('controls')
+};
+const baselineSourceDigest = d('baseline-source'), treatmentSourceDigest = d('treatment-source');
+function pair(caseId, base, treatment) {
+  return {
+    caseId, inputDigest: d('input:' + caseId),
+    baseline: {
+      status: 'passed', metric: base, sourceDigest: baselineSourceDigest,
+      artifactDigest: d('base-artifact:' + caseId), evidenceDigest: d('base-evidence:' + caseId),
+      ...conditions
+    },
+    treatment: {
+      status: 'passed', metric: treatment, sourceDigest: treatmentSourceDigest,
+      artifactDigest: d('treatment-artifact:' + caseId), evidenceDigest: d('treatment-evidence:' + caseId),
+      ...conditions
+    }
+  };
+}
+function experiment() {
+  const input = {
+    schema: CAUSAL_EXPERIMENT_SCHEMA, projectId: 'project-a', runId: 'run-a',
+    createdAt: '2026-12-11T00:00:00.000Z',
+    hypothesis: {
+      id: 'hypothesis-a', statement: 'The bounded cache removes repeated parsing overhead.',
+      taskType: 'performance-repair', failureSignature: 'repeated-parse',
+      metricId: 'latency-ms', direction: 'lower', minEffect: 5
+    },
+    intervention: {
+      id: 'intervention-a', description: 'Cache parsed immutable schema.',
+      patchDigest: d('patch'), baselineSourceDigest, treatmentSourceDigest
+    },
+    conditions,
+    discovery: [pair('case-1', 100, 80), pair('case-2', 110, 90), pair('case-3', 120, 100)],
+    holdout: [pair('holdout-1', 130, 108), pair('holdout-2', 140, 115)]
+  };
+  input.verifier = {
+    status: 'passed', independent: true, id: 'independent-verifier',
+    experimentDigest: causalExperimentDigest(input), evidenceDigest: d('verifier-evidence'),
+    verifiedAt: '2026-12-11T00:05:00.000Z'
+  };
+  return input;
+}
+
+test('admits a lesson only after matched replications and unseen holdout agree', () => {
+  const result = evaluateCausalExperiment(experiment());
+  assert.equal(result.status, 'admitted');
+  assert.equal(result.lesson.claim, 'causal_under_declared_conditions');
+  assert.equal(result.discovery.pairs, 3);
+  assert.equal(result.holdout.pairs, 2);
+  assert.equal(result.holdout.thresholdPassed, true);
+});
+
+test('rejects holdout leakage and mismatched execution conditions', () => {
+  const leaked = experiment();
+  leaked.holdout[0].inputDigest = leaked.discovery[0].inputDigest;
+  assert.throws(() => evaluateCausalExperiment(leaked), /CAUSAL_HOLDOUT_LEAKAGE/);
+  const mismatched = experiment();
+  mismatched.holdout[0].treatment.environmentDigest = d('other-environment');
+  assert.throws(() => evaluateCausalExperiment(mismatched), /CAUSAL_EXPERIMENT_CONDITIONS_MISMATCH/);
+});
+
+test('rejects a treatment that does not reproduce its effect on holdout', () => {
+  const input = experiment();
+  input.holdout[1].treatment.metric = input.holdout[1].baseline.metric + 20;
+  input.verifier.experimentDigest = causalExperimentDigest(input);
+  const result = evaluateCausalExperiment(input);
+  assert.equal(result.status, 'rejected');
+  assert.equal(result.reason, 'EFFECT_DID_NOT_REPLICATE_ON_HOLDOUT');
+});
+
+test('records admitted lessons in the shared journal and retrieves only exact-scope matches', async () => {
+  const journal = new RunJournal({ runId: 'run-a', projectId: 'project-a' });
+  const result = await recordCausalExperiment({ journal, experiment: experiment() });
+  assert.equal(result.status, 'admitted');
+  assert.equal(await journal.verify(), true);
+  const lessons = await findCausalLessons({
+    journal, projectId: 'project-a', taskType: 'performance-repair',
+    failureSignature: 'repeated-parse', ...conditions
+  });
+  assert.equal(lessons.length, 1);
+  assert.equal(lessons[0].lessonId, result.lesson.lessonId);
+  const mismatch = await findCausalLessons({
+    journal, projectId: 'project-a', taskType: 'performance-repair',
+    failureSignature: 'different-failure', ...conditions
+  });
+  assert.equal(mismatch.length, 0);
+});
+
+test('rejects a verifier that is not independent or does not attest the exact experiment', () => {
+  const input = experiment();
+  input.verifier.independent = false;
+  const result = evaluateCausalExperiment(input);
+  assert.equal(result.status, 'rejected');
+  assert.equal(result.reason, 'INDEPENDENT_VERIFIER_ATTESTATION_MISSING_OR_MISMATCHED');
+});
