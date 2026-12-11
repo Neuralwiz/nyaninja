@@ -4,6 +4,8 @@ Two layers, both inside the project's own RepairCoordinator Durable Object: **v2
 
 ## v2: curated records (`src/core/project-memory.mjs`)
 
+Trusted runtime code may attach bounded, machine-readable metadata to an agent-authored `lesson` record. The causal-learning path stores the admitted lesson, its exact project/task/failure/environment/evaluator/toolchain scope, and the source RunJournal receipt identity. The project-memory store validates that metadata at write time; the ordinary `project_memory` agent tool cannot provide it. A later project runtime can retrieve only exact-scope lessons. The RunJournal remains the detailed evidence record; project memory is the durable, queryable index. A lesson is historical evidence, not permission to skip fresh verification.
+
 What NyaNinja should know at the start of every conversation in a project, as typed records: `decision`, `preference`, `style`, `fact`, `constraint`, `open_issue`, `lesson`. Each record keeps who stated it (`owner` or `agent`), where it came from (Mission and run, bound by code, never by the model), its status (`active`, `resolved`, `superseded`), whether the owner pinned it, and timestamps.
 
 - **Written by** the agent through the `project_memory` tool (remember, update, resolve, forget) and by the owner in Studio (Projektminne) through `GET/POST /v1/projects/:id/memory`, `POST /memory/:recordId/pin` and `DELETE /memory/:recordId` (project owner key).

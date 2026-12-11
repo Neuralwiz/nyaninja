@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { RunJournal } from '../src/core/journal.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { createProjectNyaNinjaRuntime } from '../src/runner/runtime-factory.mjs';
 import {
   CAUSAL_EXPERIMENT_SCHEMA, causalExperimentDigest, evaluateCausalExperiment,
   findCausalLessons, recordCausalExperiment
@@ -156,6 +157,52 @@ test('persists admitted lessons in project memory and makes them available to a 
   assert.equal(recorded.projectMemoryPersistence.status, 'persisted');
   const second = createNyaNinjaRuntime({
     runId: 'causal-run-two', projectId: 'project-a', missionId: 'mission-two', projectMemoryStore
+  });
+  const lessons = await second.findCausalLessons({
+    projectId: 'project-a', taskType: 'performance-repair',
+    failureSignature: 'repeated-parse', ...conditions
+  });
+  assert.equal(lessons.length, 1);
+  assert.equal(lessons[0].lessonId, recorded.lesson.lessonId);
+  assert.equal(await second.journal.verify(), true);
+});
+
+test('project runtime persists causal lessons through the RepairCoordinator boundary across runs', async () => {
+  const journalRows = new Map();
+  const memories = [];
+  const coordinator = {
+    async appendJournalEntry({ key, value }) {
+      if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY');
+      journalRows.set(key, structuredClone(value));
+    },
+    async listJournalEntries({ prefix }) {
+      return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => structuredClone(value));
+    },
+    async getAgentIdempotency() { return null; },
+    async createAgentIdempotency() {},
+    async updateAgentIdempotency() {},
+    async listProjectMemory({ projectId }) {
+      return structuredClone(memories.filter(record => record.projectId === projectId));
+    },
+    async rememberProjectMemory(input) {
+      const record = {
+        id: 'mem_' + String(memories.length + 1).padStart(12, '0'),
+        projectId: input.projectId, kind: input.kind, text: input.text,
+        status: 'active', metadata: input.metadata, source: input.source
+      };
+      memories.push(record);
+      return { created: true, record: structuredClone(record) };
+    }
+  };
+  const first = await createProjectNyaNinjaRuntime({
+    runId: 'durable-causal-one', coordinator, projectId: 'project-a', missionId: 'mission-one'
+  });
+  const recorded = await first.recordCausalExperiment(experiment());
+  assert.equal(recorded.status, 'admitted');
+  assert.equal(recorded.projectMemoryPersistence.status, 'persisted');
+  const second = await createProjectNyaNinjaRuntime({
+    runId: 'durable-causal-two', coordinator, projectId: 'project-a', missionId: 'mission-two'
   });
   const lessons = await second.findCausalLessons({
     projectId: 'project-a', taskType: 'performance-repair',

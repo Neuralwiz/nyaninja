@@ -157,7 +157,7 @@ export function createNyaNinjaRuntime({
       const stored = await projectMemoryStore.remember({
         projectId: result.lesson.scope.projectId,
         kind: 'lesson',
-        text: 'Verifierad kausal lärdom: ' + result.lesson.hypothesis.statement,
+        text: ('Verifierad kausal lärdom ' + result.lesson.lessonId + ': ' + result.lesson.hypothesis.statement).slice(0, 390),
         by: 'agent',
         source: { missionId, runId },
         metadata: {
