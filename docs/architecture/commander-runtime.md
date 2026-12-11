@@ -74,7 +74,7 @@ Remaining gate: prove the full deployed Worker → project DO → Operator → M
 
 - Omitted `worker`: the trusted compiler selects the least-privileged active profile with an exact capability/version match and compatible risk/permissions.
 - Explicit `worker: { id, version }`: pins that profile version. Explicit `worker: null`: no bot assignment.
-- Effective limits are included in the compiled plan digest: per-Mission bot model spend, same-Mission parallel tasks, per-task execution time, step count and result bytes.
-- The existing task store atomically enforces per-bot concurrency. The existing cost ledger tracks the Mission ceiling and per-bot version ceilings; expired reservations are charged conservatively.
+- Effective limits are included in the compiled plan digest: per-Mission bot model spend, project-wide parallel tasks per bot profile version, per-task execution time, step count and result bytes.
+- The existing task store atomically enforces project-wide per-bot-version concurrency across Missions. The existing cost ledger tracks the Mission ceiling and per-bot version ceilings; expired reservations are charged conservatively.
 - Verified direct dependencies are passed as mapped argument values plus `nyaninja/knowledge-handoff/v1` metadata. The source evidence digest binds mission/project/plan/task, bot/capability versions, result digest and independent verification digest. When available, the RunJournal source receipt hash is also attached.
 - Every model-consuming task adapter must reserve and settle through `executionContext.modelCostBudget`, which is bot-scoped for assigned workers and Mission-scoped otherwise. No adapter may bypass the Mission budget or self-certify verification.
