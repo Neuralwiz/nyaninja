@@ -76,6 +76,39 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       String(seq).padStart(8, '0') + ':' + sha256(missionId);
   };
 
+  const botRegistryPrefix = key('bot-registry:profiles:');
+  const botRegistryRecordKey = (id, version) =>
+    botRegistryPrefix + encodeURIComponent(id) + ':' + encodeURIComponent(version);
+  const botRegistryCurrentKey = id => key('bot-registry:current:' + encodeURIComponent(id));
+  const botRegistryActor = actor => {
+    if (!isRecord(actor) || actor.kind !== 'owner' ||
+        typeof actor.id !== 'string' || !actor.id.trim() || actor.id.length > 160) {
+      fail('MISSION_BOT_REGISTRY_OWNER_REQUIRED');
+    }
+    return { kind: 'owner', id: actor.id.trim() };
+  };
+  const botProfileRecord = profile => ({
+    profile: {
+      ...profile,
+      capabilities: profile.capabilities.map(item => ({ ...item })),
+      permissions: [...profile.permissions]
+    },
+    digest: sha256(canonicalJson(profile))
+  });
+  storage.transactionSync(() => {
+    for (const profile of trustedBotProfiles) {
+      const recordKey = botRegistryRecordKey(profile.id, profile.version);
+      const record = botProfileRecord(profile);
+      const existing = storage.kv.get(recordKey);
+      if (existing && existing.digest !== record.digest) fail('MISSION_BOT_PROFILE_VERSION_CONFLICT');
+      if (!existing) storage.kv.put(recordKey, { ...record, createdBy: 'deployment', createdAt: new Date().toISOString() });
+      const currentKey = botRegistryCurrentKey(profile.id);
+      if (storage.kv.get(currentKey) === undefined) {
+        storage.kv.put(currentKey, { version: profile.version, status: 'active', updatedAt: new Date().toISOString() });
+      }
+    }
+  });
+
   const currentCapabilityProfileDigest = compiledPlan => {
     if (!Array.isArray(capabilityProfiles) || capabilityProfiles.length === 0) {
       fail('MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
@@ -147,6 +180,75 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
   };
 
   return Object.freeze({
+    async listBotProfiles({ includeRetired = false, limit = 100 } = {}) {
+      if (typeof includeRetired !== 'boolean' || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+        fail('MISSION_BOT_REGISTRY_QUERY_INVALID');
+      }
+      const rows = Array.from(storage.kv.list({ prefix: botRegistryPrefix, limit: 3200 }));
+      const records = [];
+      for (const [, value] of rows) {
+        if (!isRecord(value) || !isRecord(value.profile) || typeof value.digest !== 'string') continue;
+        const current = storage.kv.get(botRegistryCurrentKey(value.profile.id));
+        const status = current?.version === value.profile.version ? current.status : 'superseded';
+        if (!includeRetired && status !== 'active') continue;
+        records.push({ ...clone(value.profile), digest: value.digest, status, currentVersion: current?.version ?? null });
+      }
+      return clone(records.sort((a, b) => a.id.localeCompare(b.id) || a.version.localeCompare(b.version)).slice(0, limit));
+    },
+    async getBotProfile({ id, version = null } = {}) {
+      if (typeof id !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(id) ||
+          (version !== null && (typeof version !== 'string' || !version.trim() || version.length > 64))) {
+        fail('MISSION_BOT_REGISTRY_QUERY_INVALID');
+      }
+      const current = storage.kv.get(botRegistryCurrentKey(id));
+      const selectedVersion = version ?? (current?.status === 'active' ? current.version : null);
+      if (!selectedVersion) return null;
+      const record = storage.kv.get(botRegistryRecordKey(id, selectedVersion));
+      if (!record) return null;
+      return clone({ ...record.profile, digest: record.digest, status: current?.version === selectedVersion ? current.status : 'superseded' });
+    },
+    async registerBotProfile({ profile, expectedCurrentVersion = null, actor } = {}) {
+      const owner = botRegistryActor(actor);
+      const [normalized] = normalizeBotProfiles([profile]);
+      if (expectedCurrentVersion !== null &&
+          (typeof expectedCurrentVersion !== 'string' || !expectedCurrentVersion.trim() || expectedCurrentVersion.length > 64)) {
+        fail('MISSION_BOT_REGISTRY_VERSION_EXPECTATION_INVALID');
+      }
+      const recordKey = botRegistryRecordKey(normalized.id, normalized.version);
+      const record = botProfileRecord(normalized);
+      let result;
+      storage.transactionSync(() => {
+        if (storage.kv.get(recordKey)) fail('MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS');
+        const currentKey = botRegistryCurrentKey(normalized.id);
+        const current = storage.kv.get(currentKey);
+        const actualVersion = current?.status === 'active' ? current.version : null;
+        if (actualVersion !== expectedCurrentVersion) fail('MISSION_BOT_REGISTRY_VERSION_CONFLICT');
+        const now = new Date().toISOString();
+        storage.kv.put(recordKey, { ...record, createdBy: owner.id, createdAt: now });
+        storage.kv.put(currentKey, { version: normalized.version, status: 'active', updatedAt: now, updatedBy: owner.id });
+        result = { ...clone(normalized), digest: record.digest, status: 'active' };
+      });
+      return clone(result);
+    },
+    async retireBotProfile({ id, expectedCurrentVersion, actor } = {}) {
+      const owner = botRegistryActor(actor);
+      if (typeof id !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(id) ||
+          typeof expectedCurrentVersion !== 'string' || !expectedCurrentVersion.trim() || expectedCurrentVersion.length > 64) {
+        fail('MISSION_BOT_REGISTRY_RETIREMENT_INVALID');
+      }
+      let result;
+      storage.transactionSync(() => {
+        const currentKey = botRegistryCurrentKey(id);
+        const current = storage.kv.get(currentKey);
+        if (!current || current.status !== 'active' || current.version !== expectedCurrentVersion) {
+          fail('MISSION_BOT_REGISTRY_VERSION_CONFLICT');
+        }
+        const now = new Date().toISOString();
+        storage.kv.put(currentKey, { version: current.version, status: 'retired', updatedAt: now, updatedBy: owner.id });
+        result = { id, version: current.version, status: 'retired' };
+      });
+      return clone(result);
+    },
     getCurrentProfileDigests({ workerAssignments = [], compiledPlan = null } = {}) {
       return {
         capabilityProfileDigest: currentCapabilityProfileDigest(compiledPlan),
