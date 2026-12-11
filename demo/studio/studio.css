@@ -2418,3 +2418,77 @@ a.rail-action { text-decoration: none; }
   .mission-proof-card { margin-top:10px; padding:10px 11px; }
   .mission-proof-list li { align-items:flex-start; }
 }
+
+
+/* NyaNinja · mission-grade chat polish ------------------------------------
+   A compact, truthful task checklist: progress is derived only from plan
+   statuses emitted by the execution stream. No decorative/fake completion.
+*/
+.mission-plan-card {
+  display:grid;
+  gap:0;
+  margin:2px 0 12px 14px;
+  padding:13px 15px 11px;
+  border:1px solid rgba(217,139,82,.19);
+  border-radius:14px;
+  background:
+    linear-gradient(135deg,rgba(217,139,82,.055),transparent 58%),
+    linear-gradient(180deg,rgba(23,26,33,.94),rgba(14,16,21,.94));
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.035),0 10px 28px rgba(0,0,0,.12);
+}
+.mission-plan-card[hidden] { display:none !important; }
+.mission-plan-head { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px; }
+.mission-plan-eyebrow { color:var(--text-3);font:650 9px/1.2 var(--font-mono);letter-spacing:1.15px; }
+.mission-plan-count { color:var(--text-2);font-size:10px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap; }
+.mission-plan-count[data-complete="true"] { color:var(--ok); }
+.mission-plan-track { position:relative;display:block;height:3px;margin:0 0 10px;overflow:hidden;border-radius:999px;background:rgba(255,255,255,.075); }
+.mission-plan-fill { display:block;width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,var(--accent),var(--accent-strong));box-shadow:0 0 10px var(--accent-glow);transition:width .35s var(--ease); }
+.mission-plan-card[data-progress="complete"] .mission-plan-fill { background:var(--ok);box-shadow:0 0 10px var(--ok-soft); }
+.mission-plan-card[data-progress="blocked"] { border-color:var(--bad-line); }
+.mission-plan-card[data-progress="blocked"] .mission-plan-fill { background:var(--warn); }
+.mission-plan-card .turn-plan { gap:3px;margin:0;padding:2px 0 0;border:0;background:transparent; }
+.mission-plan-card .turn-plan li { grid-template-columns:16px minmax(0,1fr);column-gap:9px;padding:6px 2px;font-size:12px;line-height:1.55; }
+.mission-plan-card .turn-plan li::before { width:13px;height:13px;margin-top:3px; }
+.mission-plan-card .turn-plan li[data-status="in_progress"] { color:var(--text-1); }
+.mission-plan-card .turn-plan li[data-status="in_progress"] .turn-plan-title { text-decoration:underline;text-decoration-color:rgba(217,139,82,.4);text-underline-offset:4px; }
+.mission-plan-card .turn-plan li small { margin-top:2px;font-size:10px;line-height:1.5; }
+.mission-plan-card .turn-plan-next { margin:9px 0 0;padding:9px 10px;border:1px solid var(--line-1);border-radius:9px;background:rgba(255,255,255,.025);color:var(--text-3);font-size:10px;line-height:1.55; }
+.turn-work > summary { min-height:34px;gap:10px; }
+.turn-work[data-state="working"] > summary { color:#e7eaf0; }
+.turn-work[data-state="success"] > summary { color:var(--ok); }
+.turn-work[data-state="error"] > summary { color:var(--bad); }
+.turn-work[data-state="warning"] > summary { color:var(--warn); }
+.turn-work > summary:focus-visible { outline:2px solid var(--accent-line);outline-offset:3px; }
+.turn-panel { scrollbar-width:thin;scrollbar-color:var(--ink-4) transparent; }
+.turn-step { min-height:31px;font-size:12px; }
+.turn-step[data-state="error"],.turn-step[data-state="stopped"] { color:var(--warn); }
+.chat-message.assistant .message-body { max-width:76ch;font-size:14px;line-height:1.82;letter-spacing:.002em; }
+.chat-message.assistant .message-body p { margin:0 0 13px; }
+.chat-message.assistant .message-body p:last-child { margin-bottom:0; }
+.chat-message.assistant .message-body h1,
+.chat-message.assistant .message-body h2,
+.chat-message.assistant .message-body h3 { letter-spacing:-.025em;line-height:1.28; }
+.chat-message.assistant .message-body h2 { margin:24px 0 10px;font-size:19px; }
+.chat-message.assistant .message-body h3 { margin:19px 0 8px;font-size:15px; }
+.chat-message.assistant .message-body li { margin:5px 0;line-height:1.7; }
+.chat-message.assistant .message-body pre { border:1px solid var(--line-2);border-radius:12px;background:#090b10; }
+.chat-message.user .message-body { line-height:1.72; }
+.prompt-row { border-color:rgba(220,229,244,.12);background:linear-gradient(145deg,rgba(25,28,35,.98),rgba(14,16,21,.98));box-shadow:0 16px 48px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.045); }
+.prompt-row:focus-within { border-color:rgba(217,139,82,.4);box-shadow:0 0 0 3px rgba(217,139,82,.065),0 18px 52px rgba(0,0,0,.3); }
+.prompt-row textarea { font-size:14px;line-height:1.65; }
+.send { transition:transform .16s var(--ease),background .16s var(--ease),box-shadow .16s var(--ease); }
+.send:active { transform:scale(.96); }
+.starter { transition:transform .18s var(--ease),border-color .18s var(--ease),background .18s var(--ease); }
+.starter:hover { transform:translateY(-2px);border-color:var(--accent-line);background:rgba(217,139,82,.075); }
+.studio-header { background:rgba(7,8,11,.86);border-bottom-color:rgba(220,229,244,.09); }
+.studio-brand-name { letter-spacing:-.035em; }
+.studio-header-state { font-variant-numeric:tabular-nums; }
+@media (max-width:700px) {
+  .mission-plan-card { margin-left:0;padding:12px 13px 10px;border-radius:12px; }
+  .mission-plan-card .turn-plan li { font-size:11px;padding:6px 1px; }
+  .chat-message.assistant .message-body { max-width:100%;font-size:13px;line-height:1.78; }
+  .prompt-row textarea { font-size:13px; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .mission-plan-fill,.starter,.send { transition:none; }
+}
