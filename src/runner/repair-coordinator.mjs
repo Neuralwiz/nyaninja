@@ -308,6 +308,10 @@ export class RepairCoordinator extends DurableObject {
   getMissionRunLease(input) { return this.missionRunLeaseStore.get(input); }
   getMission(query) { return this.missionStore.getMission(query); }
   getMissionExecutionProfileDigests(input) { return this.missionStore.getCurrentProfileDigests(input); }
+  listBotProfiles(input) { return this.missionStore.listBotProfiles(input); }
+  getBotProfile(input) { return this.missionStore.getBotProfile(input); }
+  registerBotProfile(input) { return this.missionStore.registerBotProfile(input); }
+  retireBotProfile(input) { return this.missionStore.retireBotProfile(input); }
   listMissionEvents(query) { return this.missionStore.listEvents(query); }
   listRecentMissions(query) { return this.missionStore.listRecentMissions(query); }
 
