@@ -102,3 +102,59 @@ test('Mission Runner executor fails closed when provider snapshot or pinned eval
     idempotencyKey: envelope.idempotencyKey, recoveryEnvelope: envelope
   }), /MISSION_RUNNER_JOB_INPUT_INVALID/);
 });
+
+
+test('Mission Runner executor allows an empty write scope only for read-only tasks', async () => {
+  const readPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-read', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [{
+        id: 'inspect', goal: 'Inspect the repository without changing it',
+        capability: { id: 'inspect', version: '1' },
+        risk: 'read', permissions: ['workspace.read'], dependsOn: [], context: {},
+        resultSchema: 'nyaninja/task-result/v1'
+      }]
+    },
+    capabilityProfiles: [{ id: 'inspect', version: '1', permissions: ['workspace.read'], maxRisk: 'read' }]
+  });
+  const readTask = readPlan.tasks[0];
+  const readBinding = {
+    schema: 'nyaninja/executor-binding/v1', kind: 'runner-bridge',
+    id: 'mission-runner-bridge', version: '1',
+    capability: readTask.capability, worker: null,
+    toolContractDigest: digest('runner-job-contract-v1')
+  };
+  const readEnvelope = createMissionRecoveryEnvelope({ compiledPlan: readPlan, task: readTask, executionBinding: readBinding });
+  const calls = [];
+  const executeRead = createMissionRunnerExecutor({
+    bridge: { enqueue: async input => {
+      calls.push(input);
+      return { created: true, job: { ...input, jobId: 'e'.repeat(32) } };
+    } },
+    resolveJobInput: async () => ({
+      ...structuredClone(providerJob),
+      task: { ...providerJob.task, kind: 'inspect-repository', allowedWritePaths: [] }
+    })
+  });
+  const result = await executeRead({
+    task: readTask, missionId: readPlan.missionId, projectId: readPlan.projectId,
+    planDigest: readPlan.planDigest, taskId: readTask.id, claimId: 'claim_1234567890123456',
+    idempotencyKey: readEnvelope.idempotencyKey, recoveryEnvelope: readEnvelope
+  });
+  assert.equal(result.deferred, true);
+  assert.deepEqual(calls[0].task.allowedWritePaths, []);
+
+  const executeWrite = createMissionRunnerExecutor({
+    bridge: { enqueue: async () => { throw new Error('must-not-enqueue'); } },
+    resolveJobInput: async () => ({
+      ...structuredClone(providerJob),
+      task: { ...providerJob.task, allowedWritePaths: [] }
+    })
+  });
+  await assert.rejects(executeWrite({
+    task, missionId: compiled.missionId, projectId: compiled.projectId,
+    planDigest: compiled.planDigest, taskId: task.id, claimId: 'claim_1234567890123456',
+    idempotencyKey: envelope.idempotencyKey, recoveryEnvelope: envelope
+  }), /MISSION_RUNNER_JOB_INPUT_INVALID/);
+});
