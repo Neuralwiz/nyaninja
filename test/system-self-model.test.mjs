@@ -116,6 +116,12 @@ test('agent receives a refreshed self-model in its actual first model context', 
     } },
     registry,
     toolCapabilities: ['project.read'],
+    workerProfiles: [{
+      id: 'researcher', version: '1.0.0', role: 'Research specialist',
+      description: 'Collects source-bound facts.', mode: 'mission_worker', maxRisk: 'read',
+      capabilities: [{ id: 'research', version: '1.0.0' }], permissions: ['web.read'],
+      workspaceScope: 'none', independentReviewRequired: true
+    }],
     authorizeTool: allow,
     answerPolicy
   });
@@ -126,6 +132,8 @@ test('agent receives a refreshed self-model in its actual first model context', 
     item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
   assert.ok(message);
   assert.match(message.content, /read_project/);
+  assert.match(message.content, /researcher/);
+  assert.match(message.content, /mission_worker/);
   assert.match(message.content, /trusted authorizer/);
   assert.equal(received.at(-1).role, 'user');
 });
