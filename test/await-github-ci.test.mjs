@@ -19,7 +19,7 @@ const check = (status, conclusion = null) => ({
 
 test("CI gate waits for the exact commit check and proceeds only after success", async () => {
   const replies = [
-    response({ check_runs: [check("in_progress"), { ...check("completed", "success"), name: "other" }] }),
+    response({ check_runs: [check("in_progress"), { ...check("completed", "success"), id: 16, name: "other" }] }),
     response({ check_runs: [check("completed", "success")] })
   ];
   const waits = [];
@@ -32,7 +32,7 @@ test("CI gate waits for the exact commit check and proceeds only after success",
     pollMs: 45_000,
     log: () => {}
   });
-  assert.deepEqual(result, { sha: "a".repeat(40), checkRunId: 17, checkRunIds: [17], conclusion: "success" });
+  assert.deepEqual(result, { sha: "a".repeat(40), checkRunId: 17, checkRunIds: [17, 16], conclusion: "success" });
   assert.deepEqual(waits, [45_000]);
 });
 
