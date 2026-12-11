@@ -157,6 +157,7 @@ function installMissionReplay() {
     const snapshot = missionSnapshots.get(activeMissionId);
     const trust = snapshot?.chainIntegrity === "verified"
       ? " · journalens hashkedja verifierad · utfall ej verifierat"
+      : snapshot?.chainIntegrity === "incomplete" ? " · ofullständig journalhistorik"
       : snapshot?.error ? " · journal kunde inte hämtas"
       : snapshot?.chainIntegrity === "not_available" ? " · beständig journal saknas" : "";
     status.textContent = events.length + " händelser · " + (activeMissionId || "aktuellt uppdrag") + trust;
@@ -177,7 +178,7 @@ function installMissionReplay() {
       return;
     }
     missionSnapshots.set(missionId, {
-      chainIntegrity: payload.chainIntegrity === "verified" ? "verified" : "not_available",
+      chainIntegrity: ["verified", "incomplete"].includes(payload.chainIntegrity) ? payload.chainIntegrity : "not_available",
       outcomeVerification: payload.outcomeVerification === "not_asserted" ? "not_asserted" : "unknown",
       truncated: payload.truncated === true
     });
