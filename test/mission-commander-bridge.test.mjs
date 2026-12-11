@@ -863,3 +863,60 @@ test('Commander refuses bot execution when the trusted executor or verifier bind
   assert.equal(f.calls.length, 0);
 });
 
+
+
+test('registry verifier exposes a version-bound read-only reconciliation adapter', async () => {
+  const verifierRegistry = new ToolRegistry();
+  let inspected = null;
+  verifierRegistry.register({
+    name: 'read_verifier', version: '2.0.0', description: 'Independent provider operation inspector',
+    risk: 'read', capabilities: ['web.read'], effects: ['network.read'],
+    inputSchema: { type: 'object' },
+    execute: async () => ({ status: 'not_run' }),
+    reconcile: async (input, context) => {
+      inspected = { input, context };
+      return {
+        outcome: 'not_executed',
+        evidence: {
+          source: 'provider-operation-lookup',
+          operationKey: input.idempotencyKey,
+          observedStatus: 'absent',
+          sourceDigest: 'f'.repeat(64)
+        }
+      };
+    }
+  });
+  const verifierBindings = [{
+    capabilityId: 'research', capabilityVersion: '1',
+    toolName: 'read_verifier', toolVersion: '2.0.0', toolCapabilities: ['web.read']
+  }];
+  const verifyTask = createRegistryMissionVerifier({
+    registry: verifierRegistry, verifierBindings,
+    executionBindings: [{ capabilityId: 'research', capabilityVersion: '1', toolName: 'write_executor' }]
+  });
+  const task = { id: 'inspect', capability: { id: 'research', version: '1' } };
+  const binding = verifyTask.bindingFor(task);
+  assert.equal(binding.id, 'read_verifier');
+  assert.equal(binding.version, '2.0.0');
+  const envelope = {
+    digest: 'a'.repeat(64), idempotencyKey: 'task_' + 'b'.repeat(40),
+    executionBinding: { verifierBinding: binding }
+  };
+  const result = await verifyTask.reconcile({
+    task, missionId: 'mission-1', projectId: 'project-1', planDigest: 'c'.repeat(64),
+    recoveryEnvelope: envelope, idempotencyKey: envelope.idempotencyKey
+  });
+  assert.equal(result.outcome, 'not_executed');
+  assert.equal(result.verifier.evaluatorDigest, binding.evaluatorDigest);
+  assert.equal(inspected.input.idempotencyKey, envelope.idempotencyKey);
+  assert.match(inspected.context.idempotencyKey, /^reconcile_[a-f0-9]{40}$/);
+});
+
+test('tool registry refuses write-capable reconciliation adapters', () => {
+  const value = new ToolRegistry();
+  assert.throws(() => value.register({
+    name: 'unsafe_reconciler', version: '1.0.0', description: 'Must not reconcile with write access',
+    risk: 'write', capabilities: ['web.read'], effects: ['network.read'],
+    inputSchema: { type: 'object' }, execute: async () => ({}), reconcile: async () => ({ outcome: 'unknown' })
+  }), /TOOL_RECONCILIATION_REQUIRES_READ_RISK/);
+});
