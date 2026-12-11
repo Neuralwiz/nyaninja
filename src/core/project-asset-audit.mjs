@@ -144,6 +144,7 @@ export function collectRenderedSpriteAssetEvidence(run) {
           assetId: evidence.assetId, sha256: evidence.sha256,
           spriteId: typeof row.id === 'string' ? row.id.slice(0, 80) : null,
           kind: typeof row.kind === 'string' ? row.kind.slice(0, 32) : null,
+          url: typeof row.url === 'string' ? row.url.slice(0, 320) : null,
           keyed: row.keyed === true, hadAlpha: row.hadAlpha === true,
           edgeOpaqueCoverage: Number.isFinite(row.edgeOpaqueCoverage) ? row.edgeOpaqueCoverage : null,
           canvasCoverage: Number.isFinite(row.canvasCoverage) ? row.canvasCoverage : null,
@@ -227,13 +228,13 @@ export function auditProjectAssetUsage({ assets = [], workspaceFiles = [], artif
         : browserEvidence?.animationEvidenceStatus === 'inspected' ? 'not_observed' : 'not_run';
     const spriteBound = scope === 'game' && SPRITE_KINDS.has(asset.kind);
     const exactSpriteEvidence = spriteBound && observedSpriteAssets.find(row =>
-      row.assetId === asset.assetId && row.sha256 === asset.sha256);
-    const sameSpriteWrongHash = spriteBound && observedSpriteAssets.some(row =>
-      row.assetId === asset.assetId && row.sha256 !== asset.sha256);
+      row.assetId === asset.assetId && row.sha256 === asset.sha256 && includesAssetPath(row.url, webPath));
+    const sameSpriteWrongProvenance = spriteBound && observedSpriteAssets.some(row =>
+      row.assetId === asset.assetId && (row.sha256 !== asset.sha256 || !includesAssetPath(row.url, webPath)));
     const spriteQualityIssues = exactSpriteEvidence?.issues?.some(issue =>
       ['BACKGROUND_NOT_REMOVED', 'BACKGROUND_REMAINS_AT_EDGE', 'SPRITE_EMPTY_AFTER_KEY',
         'SPRITE_FILLS_FRAME', 'PIXELS_UNREADABLE'].includes(issue)) === true;
-    const spriteUse = !spriteBound ? 'not_required' : sameSpriteWrongHash ? 'provenance_mismatch'
+    const spriteUse = !spriteBound ? 'not_required' : sameSpriteWrongProvenance ? 'provenance_mismatch'
       : exactSpriteEvidence ? (spriteQualityIssues || (!exactSpriteEvidence.keyed && !exactSpriteEvidence.hadAlpha) ||
           (Number.isFinite(exactSpriteEvidence.edgeOpaqueCoverage) && exactSpriteEvidence.edgeOpaqueCoverage > 0.08)
         ? 'quality_failed' : 'verified')
