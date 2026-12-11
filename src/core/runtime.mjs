@@ -192,7 +192,7 @@ export function createNyaNinjaRuntime({
     const receipt = await sharedJournal.append({
       kind: 'cognition',
       name: 'cognition.attention_evaluated',
-      status: evaluation.status === 'interrupt_required' ? 'running' : 'completed',
+      status: 'completed',
       input: {
         missionId, projectId,
         signalCount: evaluation.signalCount,
