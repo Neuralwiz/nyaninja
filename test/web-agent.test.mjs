@@ -5,6 +5,7 @@ import {
   toolOutcomeTone, validateBrowserAction, verifyBrowserAct
 } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserAct, createBrowserTools } from '../src/adapters/browser/browser-tools.mjs';
+import { createBrowserStagnationGuard } from '../src/adapters/browser/browser-stagnation-guard.mjs';
 import { CARRIER_IMAGE, MAX_BROWSER_PROGRAM_CHARS, nyaninjaPage, buildActProgram, buildDevtoolsProgram, buildDownloadProgram, buildExtractProgram, buildFindProgram, buildReadProgram, buildSequenceProgram, buildSnapshotProgram, buildTabsProgram, buildTargetProgram, buildUploadProgram } from '../src/adapters/browser/page-agent.mjs';
 import { RISK_LABELS } from '../src/adapters/browser/web-agent-policy.mjs';
 import { authorizeBrowserUpload, safeDownloadName, toCsv, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs, validateBrowserUpload } from '../src/adapters/browser/browser-tools.mjs';
@@ -181,6 +182,23 @@ test('approval gate binds consequential actions to a single-use owner permit and
   assert.equal((await authorizeBrowserAct({ args: { type: 'click', ref: 'e7' }, runBrowser: async () => ({ status: 'error' }), permits, projectId, missionId })).decision.allowed, false);
   assert.equal((await authorizeBrowserAct({ args: { type: 'type', ref: 'e3', text: 'x' }, runBrowser: target('Lösenord', { sensitive: true }), permits, projectId, missionId })).decision.reason, 'SENSITIVE_FIELD_REQUIRES_HANDOFF');
   assert.equal((await authorizeBrowserAct({ args: { type: 'click', ref: 'e7' }, runBrowser: target('Skicka'), permits: null, projectId, missionId })).decision.allowed, false);
+});
+
+test('stagnation guard stops an identical no-effect click before both authorization and action Browser Run calls', async () => {
+  const guard = createBrowserStagnationGuard();
+  const action = { type: 'click', ref: 'e12' };
+  guard.record(action, 'no_effect');
+  let browserCalls = 0;
+  const runBrowser = async () => { browserCalls++; return completed({ kind: 'target', target: { found: true, role: 'button', name: 'Next' } }); };
+  const gate = await authorizeBrowserAct({
+    args: action, runBrowser, permits: null, projectId: 'a'.repeat(32), missionId: 'mission-stagnation',
+    stagnationGuard: guard
+  });
+  assert.deepEqual(gate.decision, { allowed: true });
+  const act = createBrowserTools({ runBrowser, stagnationGuard: guard }).find(tool => tool.name === 'browser_act');
+  const output = await act.execute(action);
+  assert.equal(output.reason, 'BROWSER_STAGNATION_LIMIT');
+  assert.equal(browserCalls, 0, 'a repeated no-effect action must not trigger target inspection or an action run');
 });
 
 test('agent loop pauses before an approval-gated action and re-executes identical per_call observations', async () => {
