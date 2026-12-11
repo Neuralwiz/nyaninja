@@ -294,14 +294,62 @@ export function createCommanderMissionTaskAdapters({
  * This is orchestration glue for the existing runtime, task store and dispatcher;
  * it deliberately does not create another scheduler or infer tool permissions.
  */
-export function createCommanderMissionBridge({ coordinator, runtime, registry, bindings,
-  authorizeTask, verifyTask, consumeApproval = null, ownerId = 'commander' } = {}) {
+export function createCommanderMissionBridge({ coordinator, runtime, registry = null, bindings = [],
+  authorizeTask = null, verifyTask, consumeApproval = null, ownerId = 'commander',
+  missionRunnerExecutor = null, missionRunnerBindings = [], authorizeRunnerTask = null } = {}) {
   if (typeof coordinator?.getMission !== 'function' ||
       typeof coordinator?.appendMissionEvent !== 'function') fail('COMMANDER_COORDINATOR_REQUIRED');
   if (typeof runtime?.runMissionTaskGraph !== 'function') fail('COMMANDER_RUNTIME_REQUIRED');
-  if (typeof registry?.get !== 'function') fail('COMMANDER_TOOL_REGISTRY_REQUIRED');
-  if (!Array.isArray(bindings) || bindings.length === 0) fail('COMMANDER_TOOL_BINDINGS_REQUIRED');
-  if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') fail('COMMANDER_TASK_ADAPTERS_REQUIRED');
+  if (!Array.isArray(bindings) || bindings.length > 64) fail('COMMANDER_TOOL_BINDINGS_INVALID');
+  if (bindings.length > 0 && typeof registry?.get !== 'function') fail('COMMANDER_TOOL_REGISTRY_REQUIRED');
+  if (missionRunnerExecutor !== null && typeof missionRunnerExecutor !== 'function') fail('COMMANDER_RUNNER_EXECUTOR_INVALID');
+  if (!Array.isArray(missionRunnerBindings) || missionRunnerBindings.length > 64 ||
+      (missionRunnerBindings.length > 0 && (typeof missionRunnerExecutor !== 'function' || typeof authorizeRunnerTask !== 'function'))) {
+    fail('COMMANDER_RUNNER_BINDINGS_INVALID');
+  }
+  if ((bindings.length > 0 && typeof authorizeTask !== 'function') ||
+      (bindings.length === 0 && missionRunnerBindings.length === 0) ||
+      typeof verifyTask !== 'function') fail('COMMANDER_TASK_ADAPTERS_REQUIRED');
+  const runnerBindingMap = new Map();
+  for (const binding of missionRunnerBindings) {
+    if (!isRecord(binding) ||
+        typeof binding.capabilityId !== 'string' || !/^[a-z][a-z0-9._-]{1,63}$/.test(binding.capabilityId) ||
+        typeof binding.capabilityVersion !== 'string' || !binding.capabilityVersion.trim() || binding.capabilityVersion.length > 64 ||
+        typeof binding.id !== 'string' || !binding.id.trim() || binding.id.length > 120 ||
+        typeof binding.version !== 'string' || !binding.version.trim() || binding.version.length > 64 ||
+        !Array.isArray(binding.permissions) || binding.permissions.length > 32 ||
+        binding.permissions.some(permission => typeof permission !== 'string' || !/^[a-z][a-z0-9._:-]{1,95}$/.test(permission)) ||
+        new Set(binding.permissions).size !== binding.permissions.length ||
+        !['read', 'write', 'external'].includes(binding.maxRisk ?? 'read') ||
+        typeof binding.requireApproval !== 'boolean') fail('COMMANDER_RUNNER_BINDING_INVALID');
+    const key = binding.capabilityId + '@' + binding.capabilityVersion;
+    if (runnerBindingMap.has(key) || bindings.some(item => item?.capabilityId + '@' + item?.capabilityVersion === key)) {
+      fail('COMMANDER_EXECUTOR_BINDING_DUPLICATE');
+    }
+    runnerBindingMap.set(key, Object.freeze({
+      id: binding.id, version: binding.version,
+      capabilityId: binding.capabilityId, capabilityVersion: binding.capabilityVersion,
+      permissions: new Set(binding.permissions), maxRisk: binding.maxRisk ?? 'read',
+      requireApproval: binding.requireApproval
+    }));
+  }
+  const authorizeCommittedTask = async input => {
+    const key = input?.task?.capability?.id + '@' + input?.task?.capability?.version;
+    const runnerBinding = runnerBindingMap.get(key);
+    if (!runnerBinding) {
+      if (typeof authorizeTask !== 'function') return { allowed: false, reason: 'MISSION_TOOL_AUTHORIZER_UNAVAILABLE' };
+      return authorizeTask(input);
+    }
+    return authorizeRunnerTask({
+      ...input,
+      runnerBinding: {
+        id: runnerBinding.id, version: runnerBinding.version,
+        capabilityId: runnerBinding.capabilityId, capabilityVersion: runnerBinding.capabilityVersion,
+        permissions: [...runnerBinding.permissions], maxRisk: runnerBinding.maxRisk,
+        requireApproval: runnerBinding.requireApproval
+      }
+    });
+  };
 
   const append = ({ projectId, missionId, type, payload, idempotencyKey, causationId }) =>
     coordinator.appendMissionEvent({
@@ -451,7 +499,7 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
 
       const approvalDecisions = new Map();
       const authorizeAndCaptureApproval = async input => {
-        const decision = await authorizeTask(input);
+        const decision = await authorizeCommittedTask(input);
         if (decision?.reason === 'OWNER_APPROVAL_REQUIRED' && typeof decision.permitId === 'string') {
           approvalDecisions.set(input.task.id, decision);
         }
@@ -523,6 +571,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         planDigest: compiledPlan.planDigest,
         toolRegistry: registry,
         missionToolBindings: bindings,
+        missionRunnerExecutor,
+        missionRunnerBindings,
         authorizeTask: authorizeAndCaptureApproval,
         verifyTask,
         consumeApproval,
