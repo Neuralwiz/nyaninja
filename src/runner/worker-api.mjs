@@ -4869,7 +4869,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'mission_commit_plan',
-        description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. This commits the plan only and does not claim that tasks have executed.',
+        description: 'Commit a bounded multi-step Mission plan to the project Durable Object. Use for substantial tasks that benefit from an explicit dependency graph. For game work, the server requires a ready owner-grounded gameDesign contract before plan commit. If an owner requirement contract is registered, map every objective to at least one task using requirementIds; the commit is rejected if any objective is omitted or unknown. The server recompiles against operator-configured capability profiles; the model cannot grant itself capabilities or permissions. A task may name worker:{id,version} only when that exact profile is listed in the runtime self-model; the server rechecks its capability, risk and permission scope. This commits the plan only and does not claim that tasks have executed.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.plan.commit'],
@@ -4907,7 +4907,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       });
       registry.register({
         name: 'mission_execute_committed',
-        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Actions requiring owner approval pause with a durable action-bound permit; the owner must approve the exact action before execution.',
+        description: 'Execute the already committed mission plan using the project’s existing trusted tool registry and durable task store. Use only after mission_commit_plan succeeds. Every task must pass its separately configured read-only verifier before dependencies continue or the mission can complete. Tasks assigned to configured bot profiles execute through the same trusted Operator dispatcher and isolated workspace boundary. Actions requiring owner approval pause with a durable action-bound permit; the owner must approve the exact action before execution.',
         risk: 'write',
         version: '1.0.0',
         capabilities: ['mission.execute'],
