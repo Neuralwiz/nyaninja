@@ -36,6 +36,7 @@ test('Echo tomography finds motifs enriched in a caller-labelled failure cohort'
   assert.equal(motif.failedSupport, 3);
   assert.equal(motif.controlSupport, 0);
   assert.equal(motif.enrichedInFailed, true);
+  assert.equal(typeof motif.fdrQValue, 'number');
   assert.equal(result.cohortEvidence.length, 6);
   assert.equal(result.causalConclusion, 'not_asserted');
   assert.equal(result.repairAuthority, 'none');
