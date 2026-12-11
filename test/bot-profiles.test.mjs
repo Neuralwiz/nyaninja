@@ -55,4 +55,5 @@ test('bot profile configuration fails closed on malformed or duplicate profiles'
   assert.throws(() => parseBotProfilesConfig('{broken'), /MISSION_BOT_PROFILES_CONFIG_INVALID/);
   assert.throws(() => normalizeBotProfiles([profile, profile]), /MISSION_BOT_PROFILE_DUPLICATE/);
   assert.throws(() => normalizeBotProfiles([{ ...profile, mode: 'autonomous-root' }]), /MISSION_BOT_PROFILE_INVALID/);
+  assert.throws(() => normalizeBotProfiles([{ ...profile, independentReviewRequired: false }]), /MISSION_BOT_PROFILE_INVALID/);
 });
