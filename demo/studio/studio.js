@@ -433,7 +433,7 @@ function createTurn(item,{live=true}={}){
  planHead.append(planEyebrow,planCount);planCard.append(planHead,planTrack);
  const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");planCard.append(plan);
  const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;planCard.append(next);
- Object.assign(turn,{plan,planCard,planCount,planTrack,planFill,next});
+ Object.assign(turn,{plan,planCard,planCount,planFill,planTrack,next});
  item._turn=turn;
  newTurnGroup(turn);
  if(live){
