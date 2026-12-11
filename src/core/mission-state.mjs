@@ -14,7 +14,7 @@ const MISSION_ACTIVITY_DETAIL_KEYS = new Set([
   'sourceMutationCount', 'errorCount', 'canvasCount', 'missionCount', 'messageCount', 'memoryBackfillComplete', 'toolName', 'toolNames', 'toolPurpose',
   'provider', 'model', 'status', 'stage', 'reason', 'stdoutBytes', 'stderrBytes',
   'outputTruncated', 'artifactDigest', 'browserStatus', 'planDigest', 'artifactEvidenceDigest', 'artifactStatus', 'path',
-  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'requirementContract', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId'
+  'action', 'reviewStatus', 'visualFrameChanged', 'verification', 'mechanicResults', 'assetAudit', 'gameQualityDecision', 'requirementContract', 'transition', 'progressed', 'repeated', 'candidateCount', 'selectedCandidateId', 'recoveryEnvelopeDigest', 'idempotencyKey'
 ]);
 
 export const MISSION_STATES = Object.freeze([
@@ -392,7 +392,7 @@ export function reduceMission(current, event) {
       const allowedKeys = new Set([
         'taskId', 'activity', 'planDigest', 'claimId', 'runnerJobId',
         'resultDigest', 'verificationStatus', 'reason', 'workerProfileId', 'workerProfileVersion',
-        'capabilityId', 'capabilityVersion', 'handoffs'
+        'capabilityId', 'capabilityVersion', 'recoveryEnvelopeDigest', 'idempotencyKey', 'handoffs'
       ]);
       if (Object.keys(payload).some(key => !allowedKeys.has(key))) fail('MISSION_TASK_ACTIVITY_FIELD_UNSUPPORTED');
       if (payload.claimId != null &&
@@ -402,6 +402,8 @@ export function reduceMission(current, event) {
       if (payload.runnerJobId != null && !/^[a-f0-9]{32}$/.test(payload.runnerJobId)) {
         fail('MISSION_TASK_ACTIVITY_RUNNER_JOB_INVALID');
       }
+      if (payload.recoveryEnvelopeDigest != null && !/^[a-f0-9]{64}$/.test(payload.recoveryEnvelopeDigest)) fail('MISSION_TASK_ACTIVITY_RECOVERY_DIGEST_INVALID');
+      if (payload.idempotencyKey != null && !/^task_[a-f0-9]{40}$/.test(payload.idempotencyKey)) fail('MISSION_TASK_ACTIVITY_IDEMPOTENCY_INVALID');
       if (payload.resultDigest != null && !/^[a-f0-9]{64}$/.test(payload.resultDigest)) {
         fail('MISSION_TASK_ACTIVITY_RESULT_DIGEST_INVALID');
       }
@@ -554,8 +556,9 @@ export function reduceMission(current, event) {
           } else if (typeof value === 'string') {
             if (value.length > (key === 'toolPurpose' ? 180 : key === 'path' ? 240 : 120) ||
                 /[\u0000-\u001f\u007f]/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
-            if (['artifactDigest', 'planDigest', 'artifactEvidenceDigest'].includes(key) && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (['artifactDigest', 'planDigest', 'artifactEvidenceDigest', 'recoveryEnvelopeDigest'].includes(key) && !/^[a-f0-9]{64}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'reason' && !/^[A-Z0-9_.:-]{1,100}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
+            if (key === 'idempotencyKey' && !/^task_[a-f0-9]{40}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'transition' && !['RESOLVED', 'SHIFTED', 'PROGRESSED', 'STAGNATED', 'REGRESSED', 'unknown'].includes(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'selectedCandidateId' && !/^[A-Za-z0-9_.:-]{1,120}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
             if (key === 'toolName' && !/^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/.test(value)) fail('MISSION_ACTIVITY_DETAIL_INVALID');
