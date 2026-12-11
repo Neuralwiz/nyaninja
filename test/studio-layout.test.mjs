@@ -600,6 +600,9 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.ok(atlas.includes("--chat-max: 860px"));
   assert.ok(atlas.includes("--studio-panel-width: clamp(440px, 52vw, 960px)"));
   assert.ok(atlas.includes(".studio .chat-message.assistant {") && atlas.includes("padding-left:0"));
+  assert.ok(atlas.includes(".chat-message .speaker { display:none; }"), "repeated role labels do not clutter the conversation");
+  assert.ok(atlas.includes("width:44px; min-width:44px; height:44px;"), "the send control meets the minimum touch target");
+  assert.ok(atlas.includes("font-size:12px;"), "compact mobile labels remain readable");
   assert.ok(atlas.includes("scroll-padding-bottom:36px"));
   assert.ok(atlas.includes("rgba(139,156,255"));
   assert.ok(atlas.includes(".tool-card {") && atlas.includes("background:transparent"));
