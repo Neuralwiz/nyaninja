@@ -125,8 +125,14 @@ export function createNyaNinjaRuntime({
       const type = typeof event?.type === 'string' && event.type.startsWith('mission.') && /^[a-z_]{1,80}$/.test(event.type.slice(8))
         ? event.type : 'mission.event';
       const allowed = {};
-      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status']) {
+      for (const key of ['missionId', 'projectId', 'planDigest', 'taskId', 'taskIds', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion']) {
         if (event?.[key] !== undefined) allowed[key] = event[key];
+      }
+      // Resolve the bot identity from the immutable compiled plan, never from model-authored event text.
+      const assignedTask = input.compiledPlan?.tasks?.find(task => task.id === event?.taskId);
+      if (assignedTask?.worker) {
+        allowed.workerProfileId = assignedTask.worker.id;
+        allowed.workerProfileVersion = assignedTask.worker.version;
       }
       // Mint a stable task-scoped correlation ID when the scheduler emits the event.
       if (typeof event?.taskId === 'string' && typeof event?.planDigest === 'string') {
@@ -136,7 +142,7 @@ export function createNyaNinjaRuntime({
         if (parentReceiptHash) allowed.parentReceiptHash = parentReceiptHash;
       }
       const output = {};
-      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status']) {
+      for (const key of ['reason', 'verification', 'resultDigest', 'permitId', 'toolName', 'actionDigest', 'expiresAt', 'status', 'workerProfileId', 'workerProfileVersion']) {
         if (event?.[key] !== undefined) output[key] = event[key];
       }
       const status = type.endsWith('_completed') ? 'completed'
