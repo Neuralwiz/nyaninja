@@ -189,7 +189,19 @@ await new Promise((resolveRequest, rejectRequest) => {
 const firstIdentity = chatRequestIdentities[0];
 check('the very first chat request creates a real project Mission and unique owner-message identity',
   /^[a-f0-9]{32}$/.test(firstIdentity.projectId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.missionId || '') && /^[0-9a-f-]{36}$/.test(firstIdentity.clientMessageId || ''), JSON.stringify(firstIdentity));
-await page.waitForFunction(() => /sv\.wikipedia\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
+try {
+  await page.waitForFunction(() => /sv\\.wikipedia\\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
+} catch (error) {
+  const diagnostic = await page.evaluate(() => ({
+    labels: [...document.querySelectorAll('.turn-label')].map(node => node.textContent),
+    steps: [...document.querySelectorAll('.turn-step-label')].map(node => node.textContent),
+    workStates: [...document.querySelectorAll('.turn-work')].map(node => ({ state: node.dataset.state, text: node.innerText })),
+    operator: document.querySelector('#operator')?.innerText?.slice(-1800) || '',
+    composerMode: document.querySelector('#commandForm')?.dataset.mode || ''
+  }));
+  console.error('CHAT_STATE_FIRST_TOOL_STATUS_DIAGNOSTIC', JSON.stringify(diagnostic));
+  throw error;
+}
 // The draft is rendered once per animation frame; wait for that frame instead of racing it.
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant .message-body strong'), null, { timeout: 10000 });
 const mid = await page.evaluate(() => {
