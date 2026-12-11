@@ -91,7 +91,7 @@ test('runner snapshot access is lease-bound and result receipts bind the exact p
   assert.deepEqual(claim.capability.scope.workspaceSnapshot, workspaceSnapshot);
   assert.deepEqual(await runner.authorizeWorkspaceSnapshot({
     jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: claim.capability.token
-  }), workspaceSnapshot);
+  }), { ...workspaceSnapshot, source: base().source });
   await assert.rejects(() => runner.authorizeWorkspaceSnapshot({
     jobId: claim.job.jobId, runnerId: 'runner-a', leaseToken: 'x'.repeat(48)
   }), /RUNNER_LEASE_DENIED/);
