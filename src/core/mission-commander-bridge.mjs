@@ -286,7 +286,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         let currentProfileDigests = null;
         try {
           currentProfileDigests = await coordinator.getMissionExecutionProfileDigests?.({
-            workerAssignments: botAssignments
+            workerAssignments: botAssignments,
+            compiledPlan
           }) ?? null;
         } catch {}
         if (!/^[a-f0-9]{64}$/.test(currentProfileDigests?.botProfileDigest ?? '') ||
