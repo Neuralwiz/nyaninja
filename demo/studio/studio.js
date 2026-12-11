@@ -407,9 +407,16 @@ function iconButton(className,label,icon,onClick){
 }
 function createTurn(item,{live=true}={}){
  const turn={item,groups:[],open:[],count:0,startedAt:live?Date.now():null,endedAt:null,signalAt:null,state:live?"working":"restored",planDone:0,planTotal:0,game:false};
- const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");
- const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;
- Object.assign(turn,{plan,next});
+ const planCard=document.createElement("section");planCard.className="mission-plan-card";planCard.hidden=true;planCard.setAttribute("aria-label","Uppgiftsplan");
+ const planHead=document.createElement("div");planHead.className="mission-plan-head";
+ const planEyebrow=document.createElement("span");planEyebrow.className="mission-plan-eyebrow";planEyebrow.textContent="UPPGIFTSPLAN";
+ const planCount=document.createElement("span");planCount.className="mission-plan-count";planCount.textContent="0 av 0 klara";
+ const planTrack=document.createElement("span");planTrack.className="mission-plan-track";planTrack.setAttribute("aria-hidden","true");
+ const planFill=document.createElement("span");planFill.className="mission-plan-fill";planTrack.append(planFill);
+ planHead.append(planEyebrow,planCount);planCard.append(planHead,planTrack);
+ const plan=document.createElement("ol");plan.className="turn-plan";plan.hidden=true;plan.setAttribute("aria-label","Plan");planCard.append(plan);
+ const next=document.createElement("p");next.className="turn-plan-next";next.hidden=true;planCard.append(next);
+ Object.assign(turn,{plan,planCard,planCount,planFill,next});
  item._turn=turn;
  newTurnGroup(turn);
  if(live){
@@ -427,7 +434,7 @@ function newTurnGroup(turn,{before=null}={}){
  summary.setAttribute("aria-live","off");summary.append(dot,label,meta);
  const panel=document.createElement("div");panel.className="turn-panel";
  const steps=document.createElement("ol");steps.className="turn-steps";steps.setAttribute("aria-label","Steg");
- panel.append(turn.plan,turn.next,steps);work.append(summary,panel);
+ panel.append(turn.planCard,steps);work.append(summary,panel);
  turn.item.insertBefore(work,before||turn.item.querySelector(".message-body"));
  const previous=turn.work;
  if(previous)settleTurnGroup(previous,"done");
@@ -737,9 +744,14 @@ function renderMissionPlan(assistant,payload){
   return li;
  });
  turn.plan.replaceChildren(...rows());
- turn.plan.hidden=!steps.length;turn.planTotal=steps.length;turn.planDone=steps.filter(item=>item.status==="done").length;
+ turn.plan.hidden=!steps.length;turn.planCard.hidden=!steps.length;turn.planTotal=steps.length;turn.planDone=steps.filter(item=>item.status==="done").length;
+ const finished=turn.planDone+steps.filter(item=>item.status==="skipped").length;
+ turn.planCount.textContent=turn.planDone+" av "+steps.length+" klara";
+ turn.planCount.dataset.complete=String(turn.planDone===steps.length);
+ turn.planFill.style.width=(steps.length?Math.round(finished/steps.length*100):0)+"%";
+ turn.planCard.dataset.progress=turn.planDone===steps.length?"complete":steps.some(item=>item.status==="blocked")?"blocked":"active";
  const next=String(payload.nextStep||"").trim();
- turn.next.textContent=next?"Nästa: "+next.slice(0,300):"";turn.next.hidden=!next;
+ turn.next.textContent=next?"Nästa steg · "+next.slice(0,300):"";turn.next.hidden=!next;
  progress.plan={steps:rows(),next};
  renderTurnMeta(turn);renderProgressPanel();followChat();
 }
