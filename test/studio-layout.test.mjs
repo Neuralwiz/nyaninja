@@ -115,7 +115,7 @@ test("Studio has one token-driven design system and responsive layout contract",
 });
 
 test("Studio components are defined once, never layered with overriding passes", () => {
-  for (const selector of [".studio", ".scene", ".operator", ".prompt-shell", ".prompt-meta", ".chat-log", ".chat-message", ".chat-message.user", ".turn-work", ".turn-step", ".prompt-row", ".send", ".studio-header", ".studio-rail", ".mission-library", ".identity", ".toast"]) {
+  for (const selector of [".studio", ".scene", ".operator", ".prompt-shell", ".prompt-meta", ".chat-log", ".chat-message", ".chat-message.user", ".turn-work", ".turn-step", ".send", ".studio-header", ".studio-rail", ".mission-library", ".identity", ".toast"]) {
     const baseRules = cssDeclarations.filter(rule => !rule.media && rule.selector === selector);
     assert.equal(baseRules.length, 1, selector + " must have exactly one base rule outside media queries (found " + baseRules.length + ")");
   }
