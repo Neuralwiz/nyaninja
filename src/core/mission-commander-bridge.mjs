@@ -320,8 +320,8 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry = 
         !Array.isArray(binding.permissions) || binding.permissions.length > 32 ||
         binding.permissions.some(permission => typeof permission !== 'string' || !/^[a-z][a-z0-9._:-]{1,95}$/.test(permission)) ||
         new Set(binding.permissions).size !== binding.permissions.length ||
-        !['read', 'write', 'external'].includes(binding.maxRisk ?? 'read') ||
-        typeof binding.requireApproval !== 'boolean') fail('COMMANDER_RUNNER_BINDING_INVALID');
+        (binding.maxRisk ?? 'read') !== 'read' ||
+        binding.requireApproval !== false) fail('COMMANDER_RUNNER_BINDING_INVALID');
     const key = binding.capabilityId + '@' + binding.capabilityVersion;
     if (runnerBindingMap.has(key) || bindings.some(item => item?.capabilityId + '@' + item?.capabilityVersion === key)) {
       fail('COMMANDER_EXECUTOR_BINDING_DUPLICATE');
@@ -340,7 +340,10 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry = 
       if (typeof authorizeTask !== 'function') return { allowed: false, reason: 'MISSION_TOOL_AUTHORIZER_UNAVAILABLE' };
       return authorizeTask(input);
     }
-    return authorizeRunnerTask({
+    if (input.task?.requiresApproval === true || input.task?.risk !== 'read') {
+      return { allowed: false, reason: 'COMMANDER_RUNNER_APPROVAL_ADAPTER_UNAVAILABLE' };
+    }
+    const decision = await authorizeRunnerTask({
       ...input,
       runnerBinding: {
         id: runnerBinding.id, version: runnerBinding.version,
@@ -349,6 +352,10 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry = 
         requireApproval: runnerBinding.requireApproval
       }
     });
+    if (decision?.reason === 'OWNER_APPROVAL_REQUIRED' || decision?.approved === false) {
+      return { allowed: false, reason: 'COMMANDER_RUNNER_APPROVAL_ADAPTER_UNAVAILABLE' };
+    }
+    return decision;
   };
 
   const append = ({ projectId, missionId, type, payload, idempotencyKey, causationId }) =>
