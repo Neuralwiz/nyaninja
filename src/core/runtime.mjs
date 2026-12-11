@@ -16,7 +16,7 @@ import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
 import { createMissionTaskWorkspace, integrateMissionTaskWorkspaceResult } from './mission-task-workspace.mjs';
 import { createMissionWorkspaceEditExecutor } from './mission-workspace-edit-executor.mjs';
 import { runSubNinjaReview } from './subninja-review.mjs';
-import { normalizeBotProfiles, botProfileAssignmentsDigest } from './bot-profiles.mjs';
+import { normalizeBotProfiles } from './bot-profiles.mjs';
 import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment as recordCausalExperimentInJournal } from '../reality/causal-learning.mjs';
 import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration } from '../reality/prediction-calibration.mjs';
 
@@ -331,7 +331,6 @@ export function createNyaNinjaRuntime({
   return Object.freeze({
     runId,
     journal: sharedJournal,
-    getBotProfileAssignmentsDigest: assignments => botProfileAssignmentsDigest(trustedBotProfiles, assignments),
     recordCausalExperiment,
     findCausalLessons,
     recordPrediction,
