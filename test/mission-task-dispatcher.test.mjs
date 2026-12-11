@@ -551,7 +551,7 @@ test('dispatcher reconciles a committed side effect and independently verifies i
       result: { answer: 'committed:' + idempotencyKey },
       evidence: {
         source: 'provider-operation-lookup', operationKey: recoveryEnvelope.idempotencyKey,
-        observedStatus: 'committed', sourceDigest: 'f'.repeat(64)
+        observedStatus: 'committed', authoritative: true, sourceDigest: 'f'.repeat(64)
       },
       verifier: { id: 'read_verifier', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) }
     };
@@ -590,7 +590,7 @@ test('dispatcher retries the same task only after the independent inspector prov
     outcome: 'not_executed',
     evidence: {
       source: 'provider-operation-lookup', operationKey: recoveryEnvelope.idempotencyKey,
-      observedStatus: 'absent', sourceDigest: 'a'.repeat(64)
+      observedStatus: 'absent', authoritative: true, sourceDigest: 'a'.repeat(64)
     },
     verifier: { id: 'read_verifier', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) }
   }));
