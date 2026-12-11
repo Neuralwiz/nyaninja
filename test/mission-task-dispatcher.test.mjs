@@ -528,3 +528,87 @@ test('handoff verifier recomputes both the source result and evidence digest', (
     dependencyResult: { ...dependencyResult, provenance: { ...dependencyResult.provenance, verificationDigest: 'c'.repeat(64) } }
   }), /MISSION_KNOWLEDGE_HANDOFF_PROVENANCE_INVALID/);
 });
+
+
+function attachReconciler(verify, reconcile) {
+  verify.bindingFor = () => ({ id: 'read_verifier', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) });
+  verify.reconcile = reconcile;
+  return verify;
+}
+
+test('dispatcher reconciles a committed side effect and independently verifies its result without re-executing', async () => {
+  const store = createMemoryMissionTaskStore();
+  let executions = 0;
+  let reconciliations = 0;
+  const tools = registry({ execute: async ({ query }, context) => {
+    executions++;
+    throw new Error('transport lost after provider may have committed');
+  } });
+  const verifyTask = attachReconciler(verify, async ({ recoveryEnvelope, idempotencyKey }) => {
+    reconciliations++;
+    return {
+      outcome: 'completed',
+      result: { answer: 'committed:' + idempotencyKey },
+      evidence: {
+        source: 'provider-operation-lookup', operationKey: recoveryEnvelope.idempotencyKey,
+        observedStatus: 'committed', sourceDigest: 'f'.repeat(64)
+      },
+      verifier: { id: 'read_verifier', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) }
+    };
+  });
+  const app = runtime({ missionTaskStore: store, verifyMissionTask: verifyTask });
+  const compiledPlan = makePlan();
+  const first = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, store
+  });
+  assert.equal(first.status, 'unknown');
+  assert.equal(executions, 1);
+  const events = [];
+  const recovered = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, store,
+    onEvent: event => events.push(event.type)
+  });
+  assert.equal(recovered.status, 'completed');
+  assert.equal(reconciliations, 1);
+  assert.equal(executions, 1);
+  assert.equal(recovered.taskStates.inspect.verification.status, 'passed');
+  assert.equal(recovered.taskStates.inspect.reconciliation.outcome, 'completed');
+  assert.ok(events.includes('mission.task_reconciled'));
+});
+
+test('dispatcher retries the same task only after the independent inspector proves the operation absent', async () => {
+  const store = createMemoryMissionTaskStore();
+  const operationKeys = [];
+  let executions = 0;
+  const tools = registry({ execute: async ({ query }, context) => {
+    executions++;
+    operationKeys.push(context.idempotencyKey);
+    if (executions === 1) throw new Error('connection lost before result delivery');
+    return { answer: 'safe retry:' + query };
+  } });
+  const verifyTask = attachReconciler(verify, async ({ recoveryEnvelope }) => ({
+    outcome: 'not_executed',
+    evidence: {
+      source: 'provider-operation-lookup', operationKey: recoveryEnvelope.idempotencyKey,
+      observedStatus: 'absent', sourceDigest: 'a'.repeat(64)
+    },
+    verifier: { id: 'read_verifier', version: '1.0.0', evaluatorDigest: 'e'.repeat(64) }
+  }));
+  const app = runtime({ missionTaskStore: store, verifyMissionTask: verifyTask });
+  const compiledPlan = makePlan();
+  const first = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, store
+  });
+  assert.equal(first.status, 'unknown');
+  const events = [];
+  const recovered = await app.runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings: bindings, store,
+    onEvent: event => events.push(event.type)
+  });
+  assert.equal(recovered.status, 'completed');
+  assert.equal(executions, 2);
+  assert.equal(operationKeys[0], operationKeys[1]);
+  assert.equal(recovered.taskStates.inspect.recoveryAttempt, 1);
+  assert.equal(recovered.taskStates.inspect.reconciliation.outcome, 'not_executed');
+  assert.ok(events.includes('mission.task_reconciled'));
+});
