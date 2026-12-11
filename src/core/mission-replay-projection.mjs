@@ -6,8 +6,10 @@ function fail(code) {
 }
 
 function resolveMissionId(entry) {
-  if (typeof entry?.missionId === 'string' && entry.missionId) return entry.missionId;
+  // A journal's top-level missionId is run scope; task events may carry a
+  // narrower missionId in input and must win for cross-mission run histories.
   if (typeof entry?.input?.missionId === 'string' && entry.input.missionId) return entry.input.missionId;
+  if (typeof entry?.missionId === 'string' && entry.missionId) return entry.missionId;
   return null;
 }
 
