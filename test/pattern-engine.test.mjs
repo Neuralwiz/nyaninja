@@ -472,3 +472,57 @@ test('Pattern Engine promotion requires an explicit Core authorizer and independ
   assert.equal(engine.getPattern(pattern.patternId).promotionEligibility, 'global_verified');
   assert.equal(await runJournal.verify(), true);
 });
+
+
+test('SubNinja selects the requested trusted specialists and runs their read-only challenges in parallel', async () => {
+  const engine = createPatternEngine({ journal: journal('subninja-select') });
+  const pattern = await engine.createPattern(cardInput());
+  let active = 0, maxActive = 0;
+  const specialist = id => ({
+    id,
+    challenge: async ({ mode }) => {
+      assert.equal(mode, 'read_only_challenge');
+      active++; maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      active--;
+      return { summary: id + ' checked the pattern' };
+    }
+  });
+  const bridge = createSubNinjaBridge({
+    patternEngine: engine, maxSpecialists: 2,
+    specialists: [specialist('skeptic'), specialist('architect'), specialist('failure-hunter')]
+  });
+  const result = await bridge.challenge({
+    runId: 'subninja-select', patternId: pattern.patternId,
+    specialistIds: ['architect', 'skeptic'], context: { scope: 'read-only' }
+  });
+  assert.equal(result.status, 'completed');
+  assert.deepEqual(result.selectedSpecialists, ['architect', 'skeptic']);
+  assert.deepEqual(result.results.map(item => item.specialist), ['architect', 'skeptic']);
+  assert.equal(maxActive, 2);
+  await assert.rejects(bridge.challenge({
+    runId: 'subninja-unknown', patternId: pattern.patternId, specialistIds: ['unregistered']
+  }), /SUBNINJA_SPECIALIST_NOT_REGISTERED/);
+  assert.equal(engine.listChallenges(pattern.patternId).length, 2);
+});
+
+test('SubNinja deadlines quarantine timed-out specialist results as unknown', async () => {
+  const runJournal = journal('subninja-timeout');
+  const engine = createPatternEngine({ journal: runJournal });
+  const pattern = await engine.createPattern(cardInput());
+  const bridge = createSubNinjaBridge({
+    patternEngine: engine, timeoutMs: 100,
+    specialists: [{
+      id: 'slow-skeptic',
+      challenge: ({ signal }) => new Promise((resolve, reject) => {
+        signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      })
+    }]
+  });
+  const result = await bridge.challenge({ runId: 'subninja-timeout', patternId: pattern.patternId });
+  assert.equal(result.status, 'partial');
+  assert.equal(result.results[0].status, 'unknown');
+  assert.equal(result.results[0].timedOut, true);
+  assert.equal(engine.listChallenges(pattern.patternId)[0].status, 'unknown');
+  assert.equal(await runJournal.verify(), true);
+});
