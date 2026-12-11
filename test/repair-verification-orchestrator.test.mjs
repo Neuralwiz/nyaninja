@@ -56,7 +56,7 @@ const successfulBuild = {
   artifactStatus: 'captured',
   artifactManifest: { workspaceRevision: 12, artifactDigest: digest('d') },
   browserStatus: 'inspected',
-  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0 }
+  browserEvidence: { artifactDigest: digest('d'), status: 'inspected', errorCount: 0, readyState: 'complete', screenshotCaptured: true }
 };
 
 test('orchestrator builds and inspects the exact repair revision, then records an independent verifier pass', async () => {
@@ -139,4 +139,42 @@ test('orchestrator does not rerun an active verification attempt', async () => {
   assert.equal(result.status, 'running');
   assert.equal(result.skipped, true);
   assert.equal(f.events.length, 0);
+});
+
+
+test('orchestrator refuses artifact verification when the captured artifact digest is malformed', async () => {
+  const f = fixture({ buildResult: {
+    ...successfulBuild,
+    artifactManifest: { ...successfulBuild.artifactManifest, artifactDigest: 'not-a-sha256' },
+    browserEvidence: { ...successfulBuild.browserEvidence, artifactDigest: 'not-a-sha256' }
+  } });
+  let verifierCalls = 0;
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry,
+    verifier: async input => { verifierCalls += 1; return f.verifier(input); },
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.checks[0].status, 'unknown');
+  assert.equal(result.checks[1].status, 'unknown');
+  assert.equal(result.checks[2].status, 'not_run');
+  assert.equal(verifierCalls, 0);
+});
+
+test('orchestrator refuses browser evidence without a completed zero-error screenshot of the exact artifact', async () => {
+  const f = fixture({ buildResult: {
+    ...successfulBuild,
+    browserEvidence: { ...successfulBuild.browserEvidence, screenshotCaptured: false }
+  } });
+  let verifierCalls = 0;
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry,
+    verifier: async input => { verifierCalls += 1; return f.verifier(input); },
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.checks[0].status, 'passed');
+  assert.equal(result.checks[1].status, 'unknown');
+  assert.equal(result.checks[2].status, 'not_run');
+  assert.equal(verifierCalls, 0);
 });
