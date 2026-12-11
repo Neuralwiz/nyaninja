@@ -6126,7 +6126,7 @@ async function handleGitHubProjectRoutes(request, env, url, parts, projectId) {
   const access = await authorizeProjectPreview(request, projectId, env);
   if (access.response) return access.response;
   const project = access.project;
-  if (!project.projectConnectionVaultAvailable?.()) {
+  if (!(await project.projectConnectionVaultAvailable?.())) {
     return response(503, { ok: false, error: 'PROJECT_CONNECTION_VAULT_KEY_UNAVAILABLE' });
   }
   if (parts.length === 5 && request.method === 'GET') {
