@@ -200,6 +200,8 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
         !Array.isArray(manifest.files) || manifest.files.length !== manifest.fileCount) {
       fail('GITHUB_REPOSITORY_MANIFEST_INVALID');
     }
+    const computedManifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
+    if (computedManifestSha256 !== manifestSha256) fail('GITHUB_REPOSITORY_MANIFEST_HASH_MISMATCH');
     if (manifest.files.length > MAX_MATERIALIZED_FILES) fail('GITHUB_REPOSITORY_MATERIALIZATION_FILE_LIMIT_EXCEEDED');
 
     const files = [...manifest.files].sort((a, b) => a.path.localeCompare(b.path));
@@ -275,7 +277,6 @@ export function createGitHubRepositoryProvider({ accessToken, fetchImpl = fetch 
     const contentDigest = createHash('sha256').update(canonicalJson(materialized.map(file => ({
       path: file.path, sha: file.sha, sha256: file.sha256, size: file.size, mode: file.mode
     })))).digest('hex');
-    const manifestSha256 = createHash('sha256').update(canonicalJson(manifest)).digest('hex');
     return Object.freeze({
       schema: 'nyaninja/github-repository-materialization/v1',
       status: manifest.excludedPaths?.length ? 'materialized_with_protected_exclusions' : 'materialized',
