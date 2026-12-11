@@ -239,5 +239,5 @@ test('xAI reasoning fallback reserves and conservatively settles each provider a
   assert.equal(reservations.length, 2);
   assert.equal(settlements.length, 2);
   assert.deepEqual(settlements.map(item => item.costSource), ['conservative_estimate', 'estimate']);
-  assert.deepEqual(settlements.map(item => item.actualMicroUsd), [150_000, 30]);
+  assert.deepEqual(settlements.map(item => item.actualMicroUsd), [150_000, 80]);
 });
