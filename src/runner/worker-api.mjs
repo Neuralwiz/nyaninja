@@ -5179,6 +5179,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     missionMemory: true,
     missionIdentity: projectCoordinator && missionId ? { projectId, missionId } : null,
     missionExecutionCatalog,
+    workspaceRevision: projectMemoryContext?.workspaceRevision ?? null,
     toolCapabilities: [
       ...(subNinjaEnabled ? ['agent.review'] : []),
       'web.search',
