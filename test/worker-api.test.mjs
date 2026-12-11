@@ -3710,3 +3710,11 @@ test('Creative Studio composition is stored in the authenticated project workspa
   }), creativeEnv);
   assert.equal(csrf.status, 403);
 });
+
+
+test('GitHub repository snapshots expose runner materialization preflight without claiming a checkout', async () => {
+  const api = await read('../src/runner/worker-api.mjs');
+  assert.match(api, /assessRepositoryWorkspaceManifest\(snapshot\.manifest\)/);
+  assert.match(api, /materialization: 'not_run'/);
+  assert.match(api, /materializationPreflight:/);
+});
