@@ -28,6 +28,7 @@ function fakeStorage() {
       return entries.map(([key, value]) => [key, structuredClone(value)])[Symbol.iterator]();
     }
   };
+  let alarmAt = null;
   return {
     kv,
     // The async Durable Object API, for stores that use it (the connection vault).
@@ -35,8 +36,9 @@ function fakeStorage() {
     async put(key, value) { kv.put(key, value); },
     async delete(key) { return kv.delete(key); },
     async list(options) { return new Map(kv.list(options)); },
-    async setAlarm() {},
-    async deleteAlarm() {},
+    async getAlarm() { return alarmAt; },
+    async setAlarm(at) { alarmAt = at; },
+    async deleteAlarm() { alarmAt = null; },
     keys: () => [...rows.keys()],
     transactionSync(callback) {
       const before = new Map([...rows.entries()].map(([key, value]) => [key, structuredClone(value)]));
