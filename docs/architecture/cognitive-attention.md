@@ -44,3 +44,12 @@ The engine only recommends a focus. It does not interrupt an executing mission, 
 After a successful agent run or mission task graph execution, the runtime automatically evaluates journal-derived attention and consolidates a bounded episode summary. The summary is idempotent for an unchanged source receipt set and is appended to the same RunJournal.
 
 Consolidation records outcome counts and recurring action signatures with receipt hashes. It deliberately makes no causal claims, promotes no strategies, and writes nothing to Project Memory. Causal learning remains a separate, stricter path requiring matched experiments, independent verification and holdout replication. This separation prevents a descriptive retrospective from silently becoming a learned rule.
+
+
+## Predictive Reality Loop
+
+The Predictive Reality Loop records bounded forecasts in the same append-only RunJournal and resolves them only against explicit observed evidence within the declared forecast horizon. A forecast is not a fact, and an inferred or synthetic observation cannot settle it.
+
+Each prediction has a stable ID, project scope, proposition, mutually exclusive outcome IDs with probabilities summing to one, a context digest, and a time horizon. Resolution records the exact prediction receipt hash, observed evidence reference and digest, selected outcome, assigned probability, and multiclass Brier score.
+
+The calibration summary is descriptive. It reports recorded, resolved and pending counts, mean Brier score and a simple hit rate. It deliberately makes no calibration claim below 20 resolved predictions and never automatically changes model confidence, policy, strategy or memory. A future learning controller must use this scored history together with independent evaluation and holdout evidence before changing behavior.

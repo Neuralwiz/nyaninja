@@ -13,6 +13,7 @@ import { createMissionTaskWorkspace, integrateMissionTaskWorkspaceResult } from 
 import { createMissionWorkspaceEditExecutor } from './mission-workspace-edit-executor.mjs';
 import { runSubNinjaReview } from './subninja-review.mjs';
 import { findCausalLessons as findCausalLessonsInJournal, recordCausalExperiment as recordCausalExperimentInJournal } from '../reality/causal-learning.mjs';
+import { recordPrediction as recordPredictionInJournal, resolvePrediction as resolvePredictionInJournal, summarizePredictionCalibration as summarizeCalibration } from '../reality/prediction-calibration.mjs';
 
 /**
  * Compose one NyaNinja runtime around one authoritative run journal.
@@ -255,6 +256,11 @@ export function createNyaNinjaRuntime({
       });
     }
   };
+  const recordPrediction = async prediction => recordPredictionInJournal({ journal: sharedJournal, prediction });
+  const resolvePrediction = async input => resolvePredictionInJournal({ journal: sharedJournal, ...input });
+  const summarizePredictionCalibration = async ({ projectId: scopeProjectId = projectId } = {}) =>
+    summarizeCalibration({ journal: sharedJournal, projectId: scopeProjectId });
+
   const findCausalLessons = async query => {
     const local = await findCausalLessonsInJournal({ journal: sharedJournal, ...query });
     if (typeof projectMemoryStore?.list !== 'function') return local;
@@ -278,6 +284,9 @@ export function createNyaNinjaRuntime({
     journal: sharedJournal,
     recordCausalExperiment,
     findCausalLessons,
+    recordPrediction,
+    resolvePrediction,
+    summarizePredictionCalibration,
     evaluateMissionTwin,
     evaluateCognitiveAttention,
     evaluateJournalAttention,
