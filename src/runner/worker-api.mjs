@@ -58,6 +58,7 @@ import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } fro
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
 import { authorizeBrowserAct, authorizeBrowserUpload, createBrowserTools, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs } from '../adapters/browser/browser-tools.mjs';
+import { createBrowserStagnationGuard } from '../adapters/browser/browser-stagnation-guard.mjs';
 import { createSlotPlaytestTool } from '../adapters/slots/slot-browser-tool.mjs';
 import { createWorkspaceApplyEditsTool, workspaceEditsChangedPaths } from '../tools/workspace-apply-edits.mjs';
 import { claimsScreenshot, deliverableScreenshot, fenceUntrusted, hasDeliveredScreenshot, toolOutcomeTone, toolOutputScreenshot, WEB_AGENT_CREDENTIAL_GUIDANCE } from '../adapters/browser/web-agent-policy.mjs';
@@ -3783,10 +3784,11 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     });
   }
 
+  const browserStagnationGuard = executionAgent ? createBrowserStagnationGuard() : null;
   if (executionAgent) {
     const runBrowser = code => executionAgent.executeBrowser({ code });
     const containerFiles = { write: input => executionAgent.writeContainerFile(input), read: input => executionAgent.readContainerFile(input) };
-    for (const tool of createBrowserTools({ runBrowser, emit, onDocument: rememberPage, files: containerFiles })) registry.register(tool);
+    for (const tool of createBrowserTools({ runBrowser, emit, onDocument: rememberPage, files: containerFiles, stagnationGuard: browserStagnationGuard })) registry.register(tool);
     // Slot Intelligence plugin: same Browser Run tab and Mission Core, fixed programs, play money only.
     registry.register({ ...createSlotPlaytestTool({ runBrowser, emit }), availability: slotRequested });
     registry.register({
@@ -4783,7 +4785,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       try {
         const gate = await (tool.name === 'browser_upload' ? authorizeBrowserUpload : authorizeBrowserAct)({
           args, runBrowser: code => executionAgent.executeBrowser({ code }),
-          permits: projectCoordinator, projectId, missionId
+          permits: projectCoordinator, projectId, missionId, stagnationGuard: browserStagnationGuard
         });
         if (gate.approvalRequest) {
           if (!ownerApprovalRequests.some(item => item.permitId === gate.approvalRequest.permitId)) ownerApprovalRequests.push(gate.approvalRequest);
