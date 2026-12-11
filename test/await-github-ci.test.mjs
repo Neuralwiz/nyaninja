@@ -36,6 +36,40 @@ test("CI gate waits for the exact commit check and proceeds only after success",
   assert.deepEqual(waits, [45_000]);
 });
 
+test("CI gate also waits for the Browser Proof workflow when its path filter triggered it", async () => {
+  const replies = [
+    response({ check_runs: [check("completed", "success"), { ...check("in_progress"), name: "Playwright Red → Blue → Skeptic ratchet" }] }),
+    response({ check_runs: [check("completed", "success"), { ...check("completed", "success"), name: "Playwright Red → Blue → Skeptic ratchet", id: 18 }] })
+  ];
+  const waits = [];
+  const result = await waitForGitHubCheck({
+    sha: "d".repeat(40),
+    fetcher: async () => replies.shift(),
+    sleep: async ms => waits.push(ms),
+    now: () => 1,
+    maxWaitMs: 90_000,
+    pollMs: 45_000,
+    log: () => {}
+  });
+  assert.deepEqual(result.optionalCheckRunIds, [18]);
+  assert.deepEqual(waits, [45_000]);
+});
+
+test("CI gate fails closed when a triggered Browser Proof check fails", async () => {
+  await assert.rejects(
+    waitForGitHubCheck({
+      sha: "e".repeat(40),
+      fetcher: async () => response({ check_runs: [check("completed", "success"), { ...check("completed", "failure"), name: "Playwright Red → Blue → Skeptic ratchet" }] }),
+      sleep: async () => {},
+      now: () => 1,
+      maxWaitMs: 10,
+      pollMs: 1,
+      log: () => {}
+    }),
+    /GITHUB_CI_OPTIONAL_CHECK_NOT_GREEN/
+  );
+});
+
 test("CI gate fails closed when the check is cancelled or fails", async () => {
   for (const conclusion of ["failure", "cancelled", "timed_out", "action_required"]) {
     await assert.rejects(
