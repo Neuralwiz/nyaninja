@@ -6,7 +6,7 @@ import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
 
 const capabilityProfiles = [{
   id: 'repository.inspect', version: '1',
-  permissions: ['repository.read'], maxRisk: 'read'
+  permissions: ['repository.read'], maxRisk: 'external'
 }];
 const runnerBindings = [{
   capabilityId: 'repository.inspect', capabilityVersion: '1',
@@ -81,7 +81,7 @@ test('Runner binding rejects risk and permission escalation before invoking the 
     missionRunnerBindings: runnerBindings
   });
   const result = await runtime.runMissionTaskGraph({
-    compiledPlan: makePlan('write', ['repository.read'])
+    compiledPlan: makePlan('external', ['repository.read'])
   });
   assert.equal(invoked, false);
   assert.notEqual(result.status, 'completed');
