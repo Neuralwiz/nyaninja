@@ -322,6 +322,21 @@ test('dry_run rejects a workspace revision change while the review is being prep
   assert.equal(await ws.read('src/game.js'), GAME);
 });
 
+test('tool model output carries the review capsule and explicit approval boundary', async () => {
+  const ws = await workspace({ 'src/game.js': GAME });
+  const tool = createWorkspaceApplyEditsTool({ coordinator: ws.coordinator });
+  const output = await tool.execute({ dry_run: true, edits: [
+    { path: 'src/game.js', expected_sha256: sha(GAME), new_content: GAME + 'draw();\n' }
+  ] });
+  const modelOutput = tool.toModelOutput({ output, receipt: { id: 'r1' } });
+  assert.equal(modelOutput.status, 'validated');
+  assert.equal(modelOutput.applied, false);
+  assert.equal(modelOutput.base_revision, 1);
+  assert.equal(modelOutput.review_capsule.digest, output.review_capsule.digest);
+  assert.match(modelOutput.next, /explicit approval/i);
+  assert.equal(ws.calls.length, 0);
+});
+
 test('exact replacement mode edits a large file through the same bounded-read and atomic CAS path', async () => {
   const body = 'prefix\n' + 'x'.repeat(200_000) + '\nneedle\nsuffix';
   const ws = await workspace({ 'large.js': body });
