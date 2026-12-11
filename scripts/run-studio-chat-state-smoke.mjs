@@ -203,6 +203,7 @@ const [viewportWidth, viewportHeight] = (process.env.STUDIO_SMOKE_VIEWPORT || '1
 const page = await browser.newPage({ viewport: { width: viewportWidth, height: viewportHeight } });
 const errors = [];
 page.on('pageerror', e => errors.push(e.message));
+page.on('console', message => { if (message.type() === 'error') log.push('browser:console:' + message.text().slice(0, 800)); });
 page.on('dialog', d => { errors.push('dialog:' + d.message()); d.dismiss(); });
 await page.goto(base, { waitUntil: 'load' });
 const failures = [];
