@@ -336,7 +336,7 @@ export async function runMissionTaskGraph({
             now: now()
           });
         } catch {}
-        await emit({ type: definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason, worker: task.worker ?? null, capability: task.capability });
+        await emit({ type: definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason, recoveryEnvelopeDigest, idempotencyKey: recoveryEnvelope.idempotencyKey, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: true, status: definitiveRejection ? 'blocked' : 'unknown', reason };
       } finally {
         clearTimeout(timer);
