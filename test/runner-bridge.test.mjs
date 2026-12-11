@@ -463,3 +463,15 @@ test('Runner settlement evidence projects only after exact task claim and all pr
     job, link, state, taskState: { ...taskState, result: { ...taskState.result, receiptDigest: digest('wrong') } }
   }), null);
 });
+
+
+test('read-only Runner jobs accept an empty write scope and retain that exact scope', async () => {
+  const runner = bridge();
+  const { job } = await runner.enqueue({
+    ...base(),
+    task: { ...base().task, kind: 'inspect-repository', allowedWritePaths: [] }
+  });
+  assert.deepEqual(job.task.allowedWritePaths, []);
+  const claim = await runner.claimNext({ runnerId: 'read-only-runner', supportedKinds: ['inspect-repository'] });
+  assert.deepEqual(claim.job.task.allowedWritePaths, []);
+});
