@@ -202,6 +202,7 @@ export function compileMissionPlan({ plan, capabilityProfiles, botProfiles = [],
     tasks: Object.freeze(tasks.map(task => Object.freeze({
       ...task,
       capability: Object.freeze(task.capability),
+      ...(task.worker ? { worker: Object.freeze({ ...task.worker }) } : {}),
       permissions: Object.freeze(task.permissions),
       dependsOn: Object.freeze(task.dependsOn),
       context: deepFreeze(task.context)
