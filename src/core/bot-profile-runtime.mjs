@@ -8,6 +8,13 @@ const TOOL = /^[a-z][a-z0-9_]{1,63}$/;
 const fail = code => { throw new Error(code); };
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const deepFreeze = value => {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+};
 const list = (value, code, max = 24) => {
   if (!Array.isArray(value) || value.length < 1 || value.length > max) fail(code);
   const seen = new Set();
@@ -124,12 +131,12 @@ export function resolveBotProfile({ profile, capabilityProfiles, toolBindings, v
     }))
   };
   const profileDigest = digest(normalized);
-  return Object.freeze({
+  return deepFreeze({
     ...normalized,
     profileDigest,
-    capabilityProfiles: Object.freeze(resolvedCapabilities.map(item => Object.freeze(item))),
-    toolBindings: Object.freeze(resolvedTools),
-    verifierBindings: Object.freeze(resolvedVerifiers)
+    capabilityProfiles: resolvedCapabilities,
+    toolBindings: resolvedTools,
+    verifierBindings: resolvedVerifiers
   });
 }
 
