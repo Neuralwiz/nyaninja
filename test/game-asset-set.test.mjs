@@ -103,6 +103,127 @@ test('asset set reports partial success without discarding successful generated 
   assert.equal(calls, 2);
 });
 
+test('asset set reuses exact stable identities without another paid image call', async () => {
+  const calls = [], events = [];
+  const existing = {
+    assetId: 'hero01', path: 'public/assets/characters/hero01.png', sha256: hash('hero01'),
+    version: 2, size: 900, scope: 'game', kind: 'character', role: 'hero base sprite',
+    binding: { gameObjectId: 'hero' }, contentType: 'image/png'
+  };
+  const tool = createGameAssetSetTool({
+    async generateAsset(input) {
+      calls.push(input.assetId);
+      return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 800 };
+    },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset({ assetId }) { return assetId === 'hero01' ? existing : null; },
+    emit: event => events.push(event)
+  });
+  const result = await tool.execute({
+    artDirection: 'Painterly dark fantasy with a restrained iron and ember palette',
+    assets: [
+      asset('hero01'),
+      asset('enemy01', { kind: 'enemy', role: 'undead enemy', binding: { gameObjectId: 'undead' }, pathBase: 'public/assets/enemies/undead' })
+    ]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.created, 1);
+  assert.equal(result.reused, 1);
+  assert.equal(result.assets[0].status, 'reused');
+  assert.deepEqual(calls, ['enemy01']);
+  assert.equal(events[0].type, 'workspace.asset_set_started');
+  assert.equal(events[1].type, 'workspace.asset_set_item_reused');
+  assert.equal(events.at(-1).type, 'workspace.asset_set_completed');
+});
+
+test('asset set uses one inventory preflight and avoids repeated per-image existence reads', async () => {
+  let preflightCalls = 0, assetReads = 0;
+  const tool = createGameAssetSetTool({
+    async preflightAssets(items) {
+      preflightCalls++;
+      assert.equal(items.length, 2);
+      return { existingAssets: [] };
+    },
+    async generateAsset(input) {
+      assert.equal(input.prevalidated, true);
+      return { path: input.pathBase + '.png', sha256: hash(input.assetId), version: 1, size: 700 };
+    },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset() { assetReads++; return null; }
+  });
+  const result = await tool.execute({
+    artDirection: 'Painterly dark fantasy with a restrained iron and ember palette',
+    assets: [asset('hero01'), asset('enemy01', { kind: 'enemy', binding: { gameObjectId: 'enemy' }, pathBase: 'public/assets/enemies/enemy01' })]
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(preflightCalls, 1);
+  assert.equal(assetReads, 0);
+});
+
+test('an explicit art restyle never silently reuses assets from the previous style identity', async () => {
+  let writes = 0, generated = 0;
+  const oldStyle = { styleId: 'ashen-v1', palette: ['#1b1d22', '#8a3b1f', '#d9a441'], camera: '3/4 top-down, subject facing right', lighting: 'warm ember key light from upper left' };
+  const newStyle = { ...oldStyle, styleId: 'frost-v2', palette: ['#101b2c', '#547da8', '#d5e8f4'], lighting: 'cold moonlight from upper right' };
+  const existing = {
+    assetId: 'hero01', path: 'public/assets/characters/hero01.png', sha256: hash('hero01'),
+    version: 1, size: 900, scope: 'game', kind: 'character', role: 'hero base sprite',
+    binding: { gameObjectId: 'hero' }
+  };
+  const tool = createGameAssetSetTool({
+    async readArtBible() { return { bible: { styleBible: oldStyle, anchor: null }, sha256: hash('old-art-bible') }; },
+    async writeArtBible() { writes++; return { sha256: hash('new-art-bible') }; },
+    async preflightAssets() { return { existingAssets: [existing] }; },
+    async generateAsset() { generated++; return {}; },
+    async editAsset() {},
+    async getAsset() { return null; }
+  });
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Cold moonlit fantasy, blue steel and pale ice',
+    styleBible: newStyle, restyle: true, restyleReason: 'Move from ember palette to moonlit ice',
+    assets: [asset('hero01'), asset('hero02')]
+  }), /GAME_ASSET_SET_RESTYLE_REQUIRES_NEW_ASSET_IDS/);
+  assert.equal(writes, 0);
+  assert.equal(generated, 0);
+});
+
+test('asset inventory conflict does not write the art bible or call the image provider', async () => {
+  let writes = 0, generated = 0;
+  const tool = createGameAssetSetTool({
+    async readArtBible() { return null; },
+    async writeArtBible() { writes++; return { sha256: hash('art-bible') }; },
+    async preflightAssets() { throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED'); },
+    async generateAsset() { generated++; return {}; },
+    async editAsset() {},
+    async getAsset() { return null; }
+  });
+  const styleBible = { styleId: 'ashen-v1', palette: ['#1b1d22', '#8a3b1f', '#d9a441'], camera: '3/4 top-down, subject facing right', lighting: 'warm ember key light from upper left' };
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Painterly dark fantasy, muted iron and ember palette',
+    styleBible, assets: [asset('hero01'), asset('hero02')]
+  }), /PROJECT_ASSET_PATH_ALREADY_CLAIMED/);
+  assert.equal(writes, 0);
+  assert.equal(generated, 0);
+});
+
+test('asset set rejects an existing stable ID with conflicting metadata before spending', async () => {
+  let generated = 0;
+  const tool = createGameAssetSetTool({
+    async generateAsset() { generated++; return {}; },
+    async editAsset() { throw new Error('UNEXPECTED_EDIT'); },
+    async getAsset({ assetId }) {
+      return assetId === 'hero01' ? {
+        assetId: 'hero01', path: 'public/assets/characters/hero01.png', sha256: hash('hero01'),
+        scope: 'game', kind: 'enemy', role: 'different role', binding: { gameObjectId: 'other' }
+      } : null;
+    }
+  });
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Painterly dark fantasy with a restrained iron and ember palette',
+    assets: [asset('hero01'), asset('enemy01', { kind: 'enemy', binding: { gameObjectId: 'enemy' }, pathBase: 'public/assets/enemies/enemy01' })]
+  }), /GAME_ASSET_SET_ASSET_ID_CONFLICT/);
+  assert.equal(generated, 0);
+});
+
 test('asset variants never run when their reference generation failed', async () => {
   const calls = [];
   const tool = createGameAssetSetTool({
@@ -143,6 +264,25 @@ test('asset set rejects duplicate identities, invalid paths and forward referenc
   await assert.rejects(() => tool.execute({ ...base, assets: [asset('hero01'), asset('hero02', { pathBase: 'public/assets/../escape' })] }), /GAME_ASSET_SET_ITEM_INVALID/);
   await assert.rejects(() => tool.execute({ ...base, assets: [asset('hero01', { referenceAssetId: 'hero02' }), asset('hero02')] }), /GAME_ASSET_SET_REFERENCE_ORDER_INVALID/);
   assert.equal(calls, 0);
+});
+
+test('invalid asset sets do not write or restyle the project art bible', async () => {
+  let writes = 0, generated = 0;
+  const tool = createGameAssetSetTool({
+    async readArtBible() { return null; },
+    async writeArtBible() { writes++; return { sha256: hash('art-bible') }; },
+    async generateAsset() { generated++; return {}; },
+    async editAsset() {},
+    async getAsset() { return null; }
+  });
+  const styleBible = { styleId: 'ashen-v1', palette: ['#1b1d22', '#8a3b1f', '#d9a441'], camera: '3/4 top-down, subject facing right', lighting: 'warm ember key light from upper left' };
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Painterly dark fantasy, muted iron and ember palette',
+    styleBible,
+    assets: [asset('hero01'), asset('hero02', { pathBase: 'public/assets/../escape' })]
+  }), /GAME_ASSET_SET_ITEM_INVALID/);
+  assert.equal(writes, 0);
+  assert.equal(generated, 0);
 });
 
 test('asset set input schema bounds the batch and forbids untrusted extra fields', () => {
