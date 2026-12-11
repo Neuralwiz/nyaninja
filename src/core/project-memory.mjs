@@ -68,7 +68,7 @@ function validateMetadata({ projectId, kind, by, metadata }) {
         !validMemoryText(outcome.conclusion, 1200) || !validReceipt ||
         (outcome.outcome === 'proven_in_scope' &&
           (outcome.verificationStatus !== 'passed' || outcome.independentVerifier !== true ||
-           !digest(outcome.proofDigest) || !validMemoryText(outcome.scope, 240))) {
+           !digest(outcome.proofDigest) || !validMemoryText(outcome.scope, 240)))) {
       fail('PROJECT_MEMORY_PATTERN_METADATA_INVALID');
     }
     const serialized = JSON.stringify(metadata);
