@@ -83,3 +83,16 @@ The graph is a structural map, not a causal verdict. Both `causalConclusion` and
 The Mission task scheduler now receives a stable correlation identity when each task event is journaled. The identity is a bounded SHA-256-derived token over the recorded mission, compiled plan digest and task ID; it contains no prompt or tool arguments. Consecutive journaled events for that same task carry the previous task-event receipt hash as `parentReceiptHash`.
 
 This makes the task lifecycle directly traversable in Mission DNA and the causal graph: task-start, deferred/approval/blocked transitions, and completion can be connected by exact receipt references. The runtime awaits each event write before the scheduler advances, while preserving the existing fail-closed journal-write error handling. Task receipt chains are scoped by the correlation identity, not merely by task ID, so repeated task names across missions or plans cannot be accidentally joined.
+
+
+## Echo Field — deterministic signal projection and backtrace (Phase 1)
+
+Echo Field begins as a deterministic diagnostic projection over verified Mission DNA; it does not ingest audio, alter the journal, or claim to reverse physical time.
+
+- `projectMissionSignals(snapshot)` converts each bounded DNA event into a privacy-safe feature vector: event channel, recorded status severity, transition magnitude, and explicit transition flags. The score is a relative diagnostic feature, not physical acoustic energy, a probability, or a root-cause score.
+- Transition magnitude is derived only from recorded event-class, identity and status changes, plus same-run sequence adjacency. File counts or other raw activity counts are not mislabeled as Shannon entropy.
+- `backtraceMissionFailure({ snapshot, graph, targetReceiptHash })` walks backward only over explicit edges already admitted by the Mission Causal Graph. Earlier same-run events without an explicit edge are shown separately as chronological context, never as causal ancestors.
+- Ranked signal peaks are investigation hints. The earliest explicit ancestor is only a candidate, not a proven root cause. The result always sets `causalConclusion: not_asserted` and `forwardReplayRequired: true`.
+- Runtime access is exposed as `getMissionEchoSignals({ missionId, limit })` and `backtraceMissionReceipt({ missionId, limit, targetReceiptHash })`. Both reuse the authoritative RunJournal → Mission DNA → Causal Graph path; no parallel history store is introduced.
+
+Phase 2 may compare event-sequence features across verified runs, but similarity must be stratified by compatible Mission DNA context and evaluated against both failed and successful controls. Phase 3 resonance memory must remain candidate/proven/decayed, publish support and false-positive measurements with uncertainty, and only focus Backtrace. It may never independently authorize a repair or assert causality; a repair still requires independent verification and forward replay.
