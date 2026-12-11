@@ -57,6 +57,34 @@ export function createRepositoryRepairTool({ getSnapshot, getFailurePacket, runR
         consumeWorkerStep: typeof executionContext.consumeWorkerStep === 'function' ? executionContext.consumeWorkerStep : null
       });
       if (rememberResult) await rememberResult(packet, result);
+      const isMissionTask = typeof executionContext.planDigest === 'string' &&
+        /^[a-f0-9]{64}$/.test(executionContext.planDigest) &&
+        typeof executionContext.taskId === 'string' && typeof executionContext.missionId === 'string';
+      if (isMissionTask) {
+        const capsule = result?.capsule ?? null;
+        const capsuleJournal = result?.capsuleJournal ?? null;
+        return Object.freeze({
+          status: result?.status ?? 'unknown',
+          reviewStatus: result?.reviewStatus ?? 'unknown',
+          ...(typeof result?.reason === 'string' ? { reason: result.reason.slice(0, 240) } : {}),
+          selectedCandidateId: result?.selectedCandidateId ?? null,
+          candidateCount: Array.isArray(result?.candidates) ? result.candidates.length : 0,
+          capsule: capsule ? {
+            schema: capsule.schema ?? null,
+            runId: capsule.runId ?? null,
+            projectId: capsule.projectId ?? null,
+            missionId: capsule.missionId ?? null,
+            capsuleSha256: capsule.capsuleSha256 ?? null,
+            createdAt: capsule.createdAt ?? null,
+            baselineSourceSha256: capsule.baseline?.sourceSha256 ?? null
+          } : null,
+          capsuleJournalStatus: capsuleJournal?.status ?? 'not_connected',
+          capsuleJournalReceiptHash: capsuleJournal?.receipt?.hash ?? null,
+          target: 'active_project_workspace',
+          workspaceRevision: snapshot.revision,
+          diagnosticsUsed: repairContext.diagnostics.length
+        });
+      }
       return Object.freeze({
         ...result, target: 'active_project_workspace',
         workspaceRevision: snapshot.revision, diagnosticsUsed: repairContext.diagnostics.length

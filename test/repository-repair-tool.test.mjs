@@ -75,3 +75,28 @@ test('repository repair forwards the Operator-scoped model budget and bot step g
   assert.equal(calls[0].modelCostBudget, modelCostBudget);
   assert.equal(calls[0].consumeWorkerStep, consumeWorkerStep);
 });
+
+
+test('Mission repair returns a compact Change Capsule reference instead of copying the full capsule into a task result', async () => {
+  const capsule = {
+    schema: 'nyaninja/change-capsule/v1', runId: 'repair-run-1', projectId: 'project-1', missionId: 'mission-1',
+    capsuleSha256: 'a'.repeat(64), createdAt: '2026-12-11T11:00:00.000Z',
+    baseline: { sourceSha256: 'b'.repeat(64) }, largePatchPayload: 'x'.repeat(200_000)
+  };
+  const tool = createRepositoryRepairTool({
+    getSnapshot: async () => snapshot, getFailurePacket: async () => packet(),
+    runRepair: async () => ({
+      status: 'candidate_selected_pending_review', reviewStatus: 'pending_review',
+      selectedCandidateId: 'candidate-1', candidates: [{ id: 'candidate-1', patch: 'x'.repeat(100_000) }],
+      capsule, capsuleJournal: { status: 'recorded', receipt: { hash: 'c'.repeat(64) } }
+    })
+  });
+  const result = await tool.execute({ goal: 'fix regression' }, {
+    missionId: 'mission-1', projectId: 'project-1', taskId: 'repair', planDigest: 'd'.repeat(64)
+  });
+  assert.equal(result.capsule.capsuleSha256, 'a'.repeat(64));
+  assert.equal(result.capsuleJournalReceiptHash, 'c'.repeat(64));
+  assert.equal(result.candidateCount, 1);
+  assert.equal(result.candidates, undefined);
+  assert.ok(Buffer.byteLength(JSON.stringify(result), 'utf8') < 4096);
+});
