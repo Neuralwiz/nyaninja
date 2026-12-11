@@ -5,10 +5,11 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 | File | Role |
 | --- | --- |
 | `index.html` | The shell: header, stage, conversation column and composer. |
-| `studio.css` | The whole design system (v5 "Lantern"): warm graphite, quiet surfaces and a single restrained orange accent. |
+| `studio.css` | The single v5 "Lantern" design system: graphite surfaces, restrained accent and responsive workspace layout. |
+| `chat/chat.css` | Conversation-specific activity, mission, source and streaming states, using the shared Studio tokens. |
 | `studio.js` | Chat streaming, turn view, build board, libraries, preview and recovery. |
 | `credits.js` | The xAI balance chip, per-mission cost and the visible Stoppa in the header. |
-| `creative-studio.js` | In-chat visual editor, project asset imports and animation preview. |
+
 | `fonts/` | Self-hosted Geist and Geist Mono (SIL OFL 1.1, see `fonts/OFL.txt`). |
 
 ## Layout
@@ -21,7 +22,7 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 
 ## Design system
 
-`studio.css` is the single v5 Lantern design system. The chat experience uses the same tokens and adds a focused activity layer in `chat/chat.css`; refinements should update the existing component rules rather than append competing overrides. Reduced-motion handling remains last.
+`studio.css` is the single v5 Lantern design system. The chat experience uses the same tokens and adds a focused activity layer in `chat/chat.css`; both stylesheets are loaded by the shell. Refinements should update existing component rules rather than append competing overrides. Reduced-motion handling remains last.
 
 - **Tokens first.** Cool graphite surfaces (`--ink-0…4`), restrained neutral text (`--text-1…4`), one muted lantern accent (`--accent`) and semantic states (`--ok`, `--warn`, `--bad`). The accent is used sparingly for the brand, primary action and active state; semantic colours are reserved for actual status.
 - **Each component is defined once.** Breakpoints change tokens or layout only. `test/studio-layout.test.mjs` enforces one base rule per core selector and reserves `!important` for `[hidden]` and reduced motion.
