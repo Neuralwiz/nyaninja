@@ -5,6 +5,7 @@ import { Agent } from "agents";
 import { Browser, browserRun } from "agents/browser";
 import { browserTool } from "agents/browser/ai-sdk";
 import { isUserProjectWorkspacePath } from "../policy/project-workspace-paths.mjs";
+import { assertWorkspaceSnapshotPaths } from "./repository-workspace-preflight.mjs";
 import { MAX_BROWSER_PROGRAM_CHARS } from "../adapters/browser/page-agent.mjs";
 import {
   CONTAINER_FILE_SCRIPT, MAX_DOWNLOAD_BYTES, MAX_RUNNING_JOBS, MAX_UPLOAD_BYTES, TERMINAL_JOB_SCRIPT, TERMINAL_JOB_WRAPPER,
@@ -323,7 +324,8 @@ export class NyaNinjaExecutionAgent extends Agent {
       throw new Error("WORKSPACE_SNAPSHOT_INVALID");
     }
     let total = 0;
-    const files = snapshot.files.flatMap(file => {
+    assertWorkspaceSnapshotPaths(snapshot.files);
+    const files = snapshot.files.map(file => {
       if (typeof file.path !== "string" || file.path.startsWith("/") || file.path.includes("\\") ||
           file.path.split("/").some(part => !part || part === "." || part === "..") ||
           typeof file.content !== "string" || typeof file.sha256 !== "string" ||
@@ -336,9 +338,7 @@ export class NyaNinjaExecutionAgent extends Agent {
           createHash("sha256").update(file.content).digest("hex") !== file.sha256) {
         throw new Error("WORKSPACE_SNAPSHOT_HASH_OR_SIZE_INVALID");
       }
-      return safeWorkspacePath(file.path)
-        ? [{ path: file.path, content: file.content, sha256: file.sha256 }]
-        : [];
+      return { path: file.path, content: file.content, sha256: file.sha256 };
     });
     if (total !== snapshot.totalBytes || total > MAX_WORKSPACE_BYTES) {
       throw new Error("WORKSPACE_SNAPSHOT_SIZE_MISMATCH");

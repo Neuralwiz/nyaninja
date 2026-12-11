@@ -346,3 +346,13 @@ test('saved games pin their build artifacts against pruning and carry a JPEG thu
   assert.match(api, /executionAgent\.saveBuildArtifactGame\(\{/);
   assert.match(api, /emit\(\{ type: 'game\.saved'/);
 });
+
+
+test('Linux workspace import fails closed when a snapshot contains paths excluded by the runner policy', async () => {
+  const agent = await read('../src/runner/nyaninja-execution-agent.mjs');
+  const preflight = await read('../src/runner/repository-workspace-preflight.mjs');
+  assert.match(agent, /assertWorkspaceSnapshotPaths\(snapshot\.files\)/);
+  assert.match(agent, /const files = snapshot\.files\.map\(/);
+  assert.match(preflight, /WORKSPACE_SNAPSHOT_PATH_REJECTED/);
+  assert.doesNotMatch(agent, /return safeWorkspacePath\(file\.path\)\s*\?/);
+});

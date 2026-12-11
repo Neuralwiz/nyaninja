@@ -1,0 +1,258 @@
+{
+  "schema": "nyaninja/github-repository-manifest/v1",
+  "provider": "github",
+  "repository": "Neuralwiz/agent",
+  "requestedRef": "main",
+  "resolvedCommitSha": "9939f5eb30fb2f0834cd491761393246f257abbb",
+  "upstreamTreeSha": "499132f4015adbb7b360267b04365278696f447d",
+  "complete": true,
+  "fileCount": 49,
+  "totalBytes": 198672,
+  "files": [
+    {
+      "path": ".dev.vars.example",
+      "sha": "38af865812ecc09b9d1837e08ae5e02213760014",
+      "size": 79
+    },
+    {
+      "path": ".github/workflows/deploy.yml",
+      "sha": "0f23ffb143715ce1b8002df4ab35a13a21da0116",
+      "size": 1468
+    },
+    {
+      "path": ".gitignore",
+      "sha": "4a3c1d5a1811e66a4e7b5287f6030937f282d480",
+      "size": 130
+    },
+    {
+      "path": "README.md",
+      "sha": "b26521073efe8b3177e587d0d6f0f76481fa9b67",
+      "size": 6509
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "sha": "bf61aa776294f7384dc3b98d72c3a77eddddf927",
+      "size": 6222
+    },
+    {
+      "path": "docs/CHAT-RELIABILITY.md",
+      "sha": "86b94fd196e062dc0e1aab1d9fcc5aa29d4a47ed",
+      "size": 1192
+    },
+    {
+      "path": "docs/PORTING-MAP.md",
+      "sha": "c977a59e858611b2add202815461733b63149414",
+      "size": 4431
+    },
+    {
+      "path": "docs/PRODUCT.md",
+      "sha": "6d3aaafba28699fc696a894ea689b2a161668bd5",
+      "size": 3187
+    },
+    {
+      "path": "docs/ROADMAP.md",
+      "sha": "0bcfbcb106024dba73ae529b314fb00c345043d1",
+      "size": 2748
+    },
+    {
+      "path": "docs/SECURITY.md",
+      "sha": "611d5d22b90dd95751a489c15f48bb8e61265568",
+      "size": 3938
+    },
+    {
+      "path": "index.html",
+      "sha": "7a1574fab4cfaf22c96aecd585fa34e1e6f4d5ed",
+      "size": 524
+    },
+    {
+      "path": "package.json",
+      "sha": "685a25508b74eab9dc272564dc22ab6ffb62ca75",
+      "size": 887
+    },
+    {
+      "path": "src/App.tsx",
+      "sha": "cb0c4fa79fc2de0f194ef07a96ba13c28b2fb09c",
+      "size": 20005
+    },
+    {
+      "path": "src/core/agent-loop.ts",
+      "sha": "33c0453841e293e07b4d63aa3d0c5003220d2719",
+      "size": 21177
+    },
+    {
+      "path": "src/core/async-guard.ts",
+      "sha": "77179a6e54b9594bb657ec21705ee3e6b400f098",
+      "size": 1193
+    },
+    {
+      "path": "src/core/browser-run.ts",
+      "sha": "b704832dea5c39cab8215ecc834f2fc07adfa76b",
+      "size": 18574
+    },
+    {
+      "path": "src/core/contracts.ts",
+      "sha": "56d41f49f654667e8e9b7b5cca9b861530924184",
+      "size": 3248
+    },
+    {
+      "path": "src/core/conversation-history.ts",
+      "sha": "8a6afd8f5fee747cf224de748d8747fc61abf1c9",
+      "size": 914
+    },
+    {
+      "path": "src/core/intent-routing.ts",
+      "sha": "161a05ffe260c8a315ead0a75cc645595dccc837",
+      "size": 566
+    },
+    {
+      "path": "src/core/journal.ts",
+      "sha": "d2abe8eac198c59ac8b39f98f48de3046d1cf445",
+      "size": 2164
+    },
+    {
+      "path": "src/core/meta-critic.ts",
+      "sha": "028e38fdb7f5037fb822b2e034c4d3f92d6be76e",
+      "size": 3564
+    },
+    {
+      "path": "src/core/mission-state.ts",
+      "sha": "d39b5a0b42362c8d4f00f66eddf80d22e8286f05",
+      "size": 1521
+    },
+    {
+      "path": "src/core/model.ts",
+      "sha": "97b8f47e38c77c98d6d26cd9250564b13886b906",
+      "size": 1452
+    },
+    {
+      "path": "src/core/review-gate.ts",
+      "sha": "1c729013f424acda4c7f61afe99cee6987656a15",
+      "size": 734
+    },
+    {
+      "path": "src/core/security.ts",
+      "sha": "28d2d7850a966fdf58542faa7b3da8d43f4c6630",
+      "size": 8410
+    },
+    {
+      "path": "src/core/terminal.ts",
+      "sha": "f0096226c960d0f62e173f2d144e497c700ebbcb",
+      "size": 3047
+    },
+    {
+      "path": "src/core/tool-registry.ts",
+      "sha": "3a8968d064fac10e620f983e63c017d5ab830458",
+      "size": 2750
+    },
+    {
+      "path": "src/core/truth-policy.ts",
+      "sha": "4ac990c842258ea19379b9fad6f7c4a5e2e88671",
+      "size": 8046
+    },
+    {
+      "path": "src/core/web-research.ts",
+      "sha": "8b766ccc3e8b96acd324b2c508fb1e380eb93890",
+      "size": 5811
+    },
+    {
+      "path": "src/main.tsx",
+      "sha": "f68efe9c035e8be1cbc2d88147ea42d270d64d76",
+      "size": 225
+    },
+    {
+      "path": "src/styles.css",
+      "sha": "84c039d6bca137e671a1e69ec4895d486c0433e9",
+      "size": 25094
+    },
+    {
+      "path": "src/worker/index.ts",
+      "sha": "35cedc97b3d7837cff5f9af1b65fab588cccba91",
+      "size": 2446
+    },
+    {
+      "path": "src/worker/session.ts",
+      "sha": "bbe0459632c5312a5d7f7e67a30c6e799f3914ad",
+      "size": 11500
+    },
+    {
+      "path": "tests/access-jwt.test.ts",
+      "sha": "5b953fddff6d14bbf9755055f84c00509892568a",
+      "size": 2999
+    },
+    {
+      "path": "tests/async-guard.test.ts",
+      "sha": "487e62a559aa84d2ca9b2d112c08ed41c9ef0cfd",
+      "size": 911
+    },
+    {
+      "path": "tests/browser-tabs.test.ts",
+      "sha": "ac1ea75d76c139e7ceecff4c3ba0dfd0886c75d2",
+      "size": 2408
+    },
+    {
+      "path": "tests/conversation-history.test.ts",
+      "sha": "a498b47d380d05a61de08998bb83ee3383a1c548",
+      "size": 1814
+    },
+    {
+      "path": "tests/intent-routing.test.ts",
+      "sha": "3ad9433a6e5d3efd400ed10b2d53d176b81eafd0",
+      "size": 887
+    },
+    {
+      "path": "tests/journal.test.ts",
+      "sha": "63346c6af1c88549b767a9917bc35c1391ab5d83",
+      "size": 1225
+    },
+    {
+      "path": "tests/meta-critic.test.ts",
+      "sha": "8d41b7a8da6adb9ed063c903e46df38fb534417c",
+      "size": 2617
+    },
+    {
+      "path": "tests/mission-state.test.ts",
+      "sha": "6631e6c2202e1caa041a2e48a843b9dad80eab51",
+      "size": 979
+    },
+    {
+      "path": "tests/review-gate.test.ts",
+      "sha": "591797cf46598baa5d6489fbc5e01248c4a95d77",
+      "size": 1534
+    },
+    {
+      "path": "tests/security.test.ts",
+      "sha": "f56d2e0d3790df4015dcc9f12c090e6161dadd0a",
+      "size": 1932
+    },
+    {
+      "path": "tests/tool-registry.test.ts",
+      "sha": "43bde99ca3e8ffc31b970ede949afb06be4800e4",
+      "size": 1374
+    },
+    {
+      "path": "tests/truth-policy.test.ts",
+      "sha": "f82aa78340e22a02afbccd8350ee6c295d6a6d0f",
+      "size": 4245
+    },
+    {
+      "path": "tsconfig.json",
+      "sha": "02549f14f3726a1760a17f3ff24821d90fb3aff0",
+      "size": 429
+    },
+    {
+      "path": "vite.config.ts",
+      "sha": "8116b7cc7bf85b4aac7f6499dd395dc5a08f5a0e",
+      "size": 365
+    },
+    {
+      "path": "vitest.config.ts",
+      "sha": "6134f487c4eaf743a3d2db2bc73f8494f9ea3dc4",
+      "size": 139
+    },
+    {
+      "path": "wrangler.jsonc",
+      "sha": "9ffd8588d8668e1f437fa150d6ae8562f4219896",
+      "size": 1058
+    }
+  ]
+}

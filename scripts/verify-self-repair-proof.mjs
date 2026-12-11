@@ -307,6 +307,7 @@ async function main() {
   const expectedLoopEvidence = {
     maxAttempts: proof.repairLoop.maxAttempts,
     baseCapsuleSha256: proof.repairLoop.baseCapsuleSha256,
+    progressLedger: proof.repairLoop.progressLedger,
     attempts: proof.repairLoop.attempts.map(attempt => ({
       attempt: attempt.attempt,
       status: attempt.status,
@@ -315,6 +316,7 @@ async function main() {
       errorCode: attempt.errorCode ?? null,
       failureSignature: attempt.failureSignature ?? null,
       progress: attempt.progress ?? 'unknown',
+      progressTransition: attempt.progressTransition ?? null,
       failureIntelligence: attempt.failureIntelligence ?? null,
       diagnosticExecution: attempt.diagnosticExecution ?? null,
       evidenceGraph: attempt.evidenceGraph ?? attempt.failureIntelligence?.evidenceGraph ?? null,
