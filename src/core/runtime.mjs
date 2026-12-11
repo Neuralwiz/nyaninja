@@ -3,6 +3,7 @@ import { canonicalJson, memoryJournalStore, RunJournal } from './journal.mjs';
 import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
+import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
@@ -19,7 +20,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
@@ -159,6 +160,32 @@ export function createNyaNinjaRuntime({
     return result;
   };
 
+  const evaluateMissionTwin = async input => {
+    if (typeof verifyMissionTwinTrial !== 'function') throw new Error('MISSION_TWIN_VERIFIER_UNAVAILABLE');
+    const evaluation = await evaluateMissionTwinEvidence({
+      ...input,
+      verifyTrial: verifyMissionTwinTrial
+    });
+    const receipt = await sharedJournal.append({
+      kind: 'mission',
+      name: 'mission.twin_evaluated',
+      status: evaluation.status === 'candidate_supported_on_holdout' ? 'completed' : 'blocked',
+      input: {
+        missionId, projectId,
+        developmentSnapshotDigest: evaluation.trials.development.snapshotDigest,
+        holdoutSnapshotDigest: evaluation.trials.holdout.snapshotDigest
+      },
+      output: {
+        status: evaluation.status,
+        decision: evaluation.decision,
+        comparisons: evaluation.comparisons,
+        promotionPerformed: false,
+        policyChanged: false
+      }
+    });
+    return Object.freeze({ ...evaluation, journalReceipt: { id: receipt.id, hash: receipt.hash } });
+  };
+
   const recordCausalExperiment = async experiment => {
     const result = await recordCausalExperimentInJournal({ journal: sharedJournal, experiment });
     if (result.status !== 'admitted' || typeof projectMemoryStore?.remember !== 'function') {
@@ -214,6 +241,7 @@ export function createNyaNinjaRuntime({
     journal: sharedJournal,
     recordCausalExperiment,
     findCausalLessons,
+    evaluateMissionTwin,
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
