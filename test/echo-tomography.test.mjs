@@ -67,7 +67,7 @@ test('Echo tomography requires exact context input and does not infer a context 
 
 test('Echo tomography rejects duplicated run evidence to prevent cohort inflation', async () => {
   const first = await makeRun(31, true);
-  const runs = [first, structuredClone(first), await makeRun(32, false, false), await makeRun(33, false, false)];
+  const runs = [first, { snapshot: first.snapshot, anchorReceiptHash: first.anchorReceiptHash, cohort: first.cohort }, await makeRun(32, false, false), await makeRun(33, false, false)];
   assert.throws(() => analyzeEchoTomography({ runs, context: { runtimeFamily: 'browser' } }),
     /ECHO_TOMOGRAPHY_DUPLICATE_SNAPSHOT/);
 });
