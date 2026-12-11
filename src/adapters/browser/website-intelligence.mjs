@@ -50,7 +50,7 @@ export function buildWebsiteMap(snapshot = {}) {
     affordances: { actions, fields, navigation: links, signals },
     planningHints: [...new Set(planningHints)],
     blockers,
-    frames: frames.slice(0, 12).filter(frame => frame && typeof frame === 'object'
+    frames: frames.slice(0, 12).filter(frame => frame && typeof frame === 'object')
       .map(frame => ({ prefix: clean(frame.prefix, 24), title: clean(frame.title, 100), url: safePageUrl(frame.url, 300), nodeCount: Array.isArray(frame.nodes) ? frame.nodes.length : 0 })),
     counts: { elements: nodes.length, actions: actions.length, fields: fields.length, links: links.length, blockers: blockers.length, frames: frames.length }
   };
