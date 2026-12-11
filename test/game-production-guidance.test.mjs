@@ -51,7 +51,7 @@ test('sprite production derives world scale and requires exact alpha provenance'
     'SPRITE WORLD-SCALE AND VISUAL PROOF',
     'explicit height derived from this project’s camera and world-coordinate scale',
     'exact returned assetId and SHA-256 as assetEvidence',
-    'never draw the original keyed image directly',
+    'Never draw the original keyed image directly',
     'runtime now fails closed',
     'exact sprite provenance plus clean alpha/background QA'
   ]) assert.ok(guidance.includes(phrase), 'missing sprite integrity rule: ' + phrase);
