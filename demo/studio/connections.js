@@ -1,7 +1,10 @@
 const $ = selector => document.querySelector(selector);
 const params = new URLSearchParams(location.search);
-const projectId = params.get('projectId') || localStorage.getItem('nyaninja.project.v1') || '';
-const projectKey = projectId ? localStorage.getItem('nyaninja.project-key.v1:' + projectId) || '' : '';
+function safeStorageGet(key) {
+  try { return localStorage.getItem(key) || ''; } catch { return ''; }
+}
+const projectId = params.get('projectId') || safeStorageGet('nyaninja.project.v1');
+const projectKey = projectId ? safeStorageGet('nyaninja.project-key.v1:' + projectId) : '';
 const base = '/v1/projects/' + encodeURIComponent(projectId) + '/connections/github';
 const status = $('#githubStatusText');
 const statusWrap = $('#githubStatus');
