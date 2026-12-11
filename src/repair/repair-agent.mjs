@@ -618,7 +618,10 @@ export async function runRepairAgent({
       baselineWorkspaceReady = true;
       return baselineWorkspace;
     };
-    if (!selected && results.some(candidate => candidate.evaluation && candidate.evaluation.status !== 'not_run')) {
+    // Project Rescue compares the unchanged baseline with selected candidates using the same frozen evaluator.
+    // The legacy no-candidate diagnostic remains the default for other Repair Agent callers.
+    if ((repairContext?.includeBaselineComparison === true || !selected) &&
+        results.some(candidate => candidate.evaluation && candidate.evaluation.status !== 'not_run')) {
       // The unchanged snapshot is first evaluated with the same pinned evaluator.
       // This remains separate from candidate eligibility and never promotes a patch.
       emit({ type: 'repair.baseline_diagnostic_started' });
@@ -725,7 +728,22 @@ export async function runRepairAgent({
         sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
         workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null
       },
-      observations: results.flatMap(candidate => {
+      observations: [
+      ...(baselineDiagnostic ? [{
+        source: 'repair-agent',
+        kind: 'baseline_evaluation',
+        status: baselineDiagnostic.status === 'completed'
+          ? (baselineDiagnostic.exitCode === 0 && baselineDiagnostic.testsPassed === true && baselineDiagnostic.evaluatorTrusted === true ? 'passed' : 'failed')
+          : baselineDiagnostic.status ?? 'unknown',
+        code: baselineDiagnostic.errorCode ?? null,
+        sourceDigest: baselineDigest,
+        evaluatorDigest: evaluator.sha256,
+        sourceCommitSha: sourceCommitSha ?? repairContext?.sourceCommitSha ?? null,
+        workspaceRevision: workspaceRevision ?? repairContext?.workspaceRevision ?? null,
+        artifactDigest: baselineDiagnostic.artifactDigest ?? null,
+        summary: 'Frozen evaluator result on the unchanged project baseline'
+      }] : []),
+      ...results.flatMap(candidate => {
         const evaluation = candidate.evaluation ?? {};
         const sandbox = evaluation.sandbox ?? {};
         const common = {
@@ -778,7 +796,8 @@ export async function runRepairAgent({
         });
         return observations;
       })
-    });
+    ]
+  });
     emit({
       type: 'repair.evidence_graph_completed',
       fingerprint: candidateEvidenceGraph.fingerprint,
