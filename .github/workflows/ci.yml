@@ -32,9 +32,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.16'
-          cache: npm
-      - name: Install project dependencies from the lockfile
-        run: npm ci --prefer-offline --no-audit --no-fund
+      - name: Cache npm download artifacts
+        uses: actions/cache@v4
+        with:
+          path: ~/.npm
+          key: ${{ runner.os }}-npm-${{ hashFiles('package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-npm-
+      - name: Install project dependencies
+        run: npm install --prefer-offline --no-audit --no-fund
       - name: Ensure Bubblewrap is available for production repair-loop integration
         run: |
           if command -v bwrap >/dev/null 2>&1; then
