@@ -21,6 +21,7 @@ const chatRequestIdentities = [];
 let scenario = 'research';
 let releaseResearch = null;
 let chatCalls = 0, historyCalls = 0;
+let liveResearch = null;
 const ANSWER = '## Resultat\n\nWikipedia anger **8 849 meter**. Läs mer på [Wikipedia](https://sv.wikipedia.org/wiki/Mount_Everest).\n\n- Första punkten\n- Andra med `kod`\n\n| Källa | Värde |\n| --- | --- |\n| Wikipedia | 8 849 m |\n\n[farlig](javascript:alert(1)) och [Merkurius](https://sv.wikipedia.org/wiki/Merkurius_(planet))';
 
 function sse(res, events, { close = true, dropAfter = false } = {}) {
@@ -34,9 +35,25 @@ function sse(res, events, { close = true, dropAfter = false } = {}) {
 async function researchRun(res) {
   log.push('research:started');
   res.on('close', () => log.push('research:response-closed'));
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store' });
-  let seq = 0;
-  const write = (event, data) => { log.push('research:event:' + event + ':' + (data.phase || data.toolName || '')); res.write('event: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq: ++seq, occurredAt: new Date().toISOString() }) + '\n\n'); };
+  liveResearch = { epoch: 'smoke-research-epoch', frames: [], subscribers: new Set(), seq: 0, closed: false };
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-nyaninja-live-epoch': liveResearch.epoch });
+  const write = (event, data) => {
+    log.push('research:event:' + event + ':' + (data.phase || data.toolName || ''));
+    const seq = ++liveResearch.seq;
+    const frame = 'id: ' + seq + '\nevent: ' + event + '\ndata: ' + JSON.stringify({ ...data, seq, epoch: liveResearch.epoch, occurredAt: new Date().toISOString() }) + '\n\n';
+    liveResearch.frames.push({ seq, frame });
+    res.write(frame);
+    for (const subscriber of [...liveResearch.subscribers]) {
+      try { subscriber.write(frame); } catch { liveResearch.subscribers.delete(subscriber); }
+    }
+    if (event === 'done') {
+      liveResearch.closed = true;
+      for (const subscriber of [...liveResearch.subscribers]) {
+        try { subscriber.end('event: live_end\ndata: ' + JSON.stringify({ status: 'completed', epoch: liveResearch.epoch }) + '\n\n'); } catch {}
+      }
+      liveResearch.subscribers.clear();
+    }
+  };
   const plan = done => ({ plan: [
     { title: 'Sök efter höjden', status: done > 0 ? 'done' : 'in_progress' },
     { title: 'Läs två oberoende källor', status: done > 1 ? 'done' : done === 1 ? 'in_progress' : 'pending' },
@@ -56,7 +73,13 @@ async function researchRun(res) {
   write('delta', { text: '\n\n[[förslag: Läck inte' });
   // Match the production live-run host: a quiet but healthy run keeps its SSE connection alive.
   // Without heartbeats this deliberately paused fixture trips the client's dead-stream watchdog.
-  const heartbeat = setInterval(() => write('heartbeat', { at: new Date().toISOString() }), 1000);
+  const heartbeat = setInterval(() => {
+    const frame = 'event: heartbeat\ndata: ' + JSON.stringify({ alive: true, live: true, epoch: liveResearch.epoch }) + '\n\n';
+    res.write(frame);
+    for (const subscriber of [...liveResearch.subscribers]) {
+      try { subscriber.write(frame); } catch { liveResearch.subscribers.delete(subscriber); }
+    }
+  }, 1000);
   await new Promise(resolveRelease => { releaseResearch = resolveRelease; });
   clearInterval(heartbeat);
   write('status', { phase: 'tool_complete', tone: 'success', toolName: 'web_read', subject: 'sv.wikipedia.org/wiki/Mount_Everest', label: 'Verktyget klart' });
@@ -121,6 +144,23 @@ const server = createServer(async (req, res) => {
   }
   if (path.startsWith('/v1/')) {
     res.writeHead(200, { 'content-type': 'application/json' });
+    if (path.endsWith('/missions/m-research/live')) {
+      const after = Number(url.searchParams.get('after') || 0);
+      const epoch = url.searchParams.get('epoch') || '';
+      if (!liveResearch || epoch !== liveResearch.epoch || !Number.isSafeInteger(after) || after < 0) {
+        res.writeHead(404, { 'content-type': 'application/json' });
+        return res.end(JSON.stringify({ ok: false, error: 'LIVE_RUN_NOT_FOUND' }));
+      }
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', 'x-nyaninja-live-epoch': liveResearch.epoch });
+      for (const item of liveResearch.frames) if (item.seq > after) res.write(item.frame);
+      if (liveResearch.closed) {
+        res.end('event: live_end\ndata: ' + JSON.stringify({ status: 'completed', epoch: liveResearch.epoch }) + '\n\n');
+      } else {
+        liveResearch.subscribers.add(res);
+        res.on('close', () => liveResearch?.subscribers.delete(res));
+      }
+      return;
+    }
     if (path.endsWith('/games')) return res.end(JSON.stringify({ ok: true, games: [] }));
     if (path.endsWith('/missions')) return res.end(JSON.stringify({ ok: true, missions: [] }));
     if (path.endsWith('/chat') && scenario === 'restore') {
@@ -229,6 +269,7 @@ check('the draft renders Markdown live and hides the suggestion line', /<strong>
 check('the send button is the stop button while working', mid.mode === 'stop' && mid.send === 'Stoppa', mid.mode + ' / ' + mid.send);
 await page.screenshot({ path: resolve(OUTPUT, 'research-live.png') });
 releaseResearch();
+check('one owner message starts only one research run', chatCalls === 1, 'chat POSTs ' + chatCalls);
 await page.waitForFunction(() => document.querySelector('.chat-message.assistant .turn-work:last-of-type')?.dataset.state === 'success', null, { timeout: 10000 });
 const done = await page.evaluate(() => {
   const item = document.querySelector('.chat-message.assistant'), groups = [...item.querySelectorAll('.turn-work')];
