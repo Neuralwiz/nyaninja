@@ -145,6 +145,42 @@ test('self-model carries a bounded, current Mission working-memory snapshot', ()
   assert.match(formatSystemSelfModel(model), /workingMemory/);
 });
 
+test('agent refreshes operational context with current Mission state and new receipts each turn', async () => {
+  const registry = new ToolRegistry().register({
+    name: 'inspect_once', version: '1.0.0', description: 'Inspect one bounded fact.',
+    risk: 'read', capabilities: ['project.read'], execute: async () => ({ fact: 'observed' })
+  });
+  const snapshots = [];
+  let turn = 0;
+  const result = await runAgent({
+    runId: 'self-model-refresh-run',
+    goal: 'Inspect one fact and report it.',
+    model: { provider: 'test', model: 'test-model', complete: async ({ messages }) => {
+      const message = messages.find(item => item.role === 'system' &&
+        typeof item.content === 'string' &&
+        item.content.startsWith('NYANINJA OPERATIONAL SELF-MODEL'));
+      assert.ok(message);
+      const start = message.content.indexOf('{');
+      const end = message.content.indexOf('\\nUse this');
+      snapshots.push(JSON.parse(message.content.slice(start, end)));
+      turn++;
+      return turn === 1
+        ? { kind: 'tool_calls', calls: [{ id: 'inspect-once', name: 'inspect_once', arguments: {} }] }
+        : { kind: 'final', text: 'The fact was observed.' };
+    } },
+    registry, toolCapabilities: ['project.read'], missionMemory: true,
+    missionIdentity: { projectId: 'project-1', missionId: 'mission-1' },
+    authorizeTool: allow, answerPolicy
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(snapshots.length, 2);
+  assert.equal(snapshots[0].workingMemory.turn.step, 1);
+  assert.equal(snapshots[1].workingMemory.turn.step, 2);
+  assert.equal(snapshots[1].workingMemory.turn.toolCalls, 1);
+  assert.ok(snapshots[1].journal.receiptCount > snapshots[0].journal.receiptCount);
+  assert.notEqual(snapshots[1].digest, snapshots[0].digest);
+});
+
 test('agent receives a refreshed self-model in its actual first model context', async () => {
   let received = null;
   const registry = registryFixture();

@@ -146,3 +146,6 @@ Task-worker execution now includes deterministic automatic selection, version-pi
 `createEngineeringBotProfile()` provides a safe role template for repository engineering. It does not create permissions or register itself automatically. The owner supplies the exact capability IDs, versions and permission set already present in `MISSION_CAPABILITY_PROFILES_JSON` and the matching executor/verifier bindings.
 
 The preset requires `maxRisk: write`, `workspaceScope: task_snapshot` and independent review. It defaults to one parallel task, a 250,000-micro-USD per-Mission model ceiling, a three-minute task limit, twelve worker steps and a 64-KiB result cap. It can therefore use the existing repository/workspace inspection, isolated edit, terminal/test and Change Capsule paths only when those exact tools are configured. The Operator retains the final review and promotion authority.
+
+
+The operational self-model is refreshed before every model turn with the current Mission plan, findings, next step, budget position and newly appended journal receipts. It remains descriptive context only and never grants permissions or overrides the trusted authorizer.
