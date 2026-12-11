@@ -8,6 +8,7 @@ const clone = value => structuredClone(value);
 const fail = code => { throw new Error(code); };
 const MAX_RESULT_BYTES = 64 * 1024;
 const MAX_DEPENDENCY_INPUT_BYTES = 64 * 1024;
+const MAX_RECONCILED_RETRIES = 2;
 const DEFINITIVE_OWNER_PERMIT_REJECTIONS = new Set([
   'OWNER_PERMIT_NOT_FOUND',
   'OWNER_PERMIT_OWNER_MISMATCH',
@@ -39,8 +40,8 @@ function validateTaskReconciliation(input, envelope) {
       proof.recoveryEnvelopeDigest !== envelope.digest ||
       proof.idempotencyKey !== envelope.idempotencyKey ||
       !isRecord(envelope.executionBinding?.verifierBinding) ||
-      canonicalJson(envelope.executionBinding.verifierBinding) !== canonicalJson(proof.verifier) ||
       !isRecord(proof.verifier) ||
+      canonicalJson(envelope.executionBinding.verifierBinding) !== canonicalJson(proof.verifier) ||
       typeof proof.verifier.id !== 'string' || !proof.verifier.id.trim() || proof.verifier.id.length > 64 ||
       typeof proof.verifier.version !== 'string' || !proof.verifier.version.trim() || proof.verifier.version.length > 64 ||
       !/^[a-f0-9]{64}$/.test(proof.verifier.evaluatorDigest ?? '') ||
@@ -48,6 +49,7 @@ function validateTaskReconciliation(input, envelope) {
       typeof proof.evidence.source !== 'string' || !proof.evidence.source.trim() || proof.evidence.source.length > 120 ||
       proof.evidence.operationKey !== envelope.idempotencyKey ||
       !['committed', 'absent', 'indeterminate'].includes(proof.evidence.observedStatus) ||
+      (['completed', 'not_executed'].includes(proof.outcome) && proof.evidence.authoritative !== true) ||
       !/^[a-f0-9]{64}$/.test(proof.evidence.sourceDigest ?? '') ||
       !Number.isFinite(Date.parse(proof.observedAt ?? '')) ||
       !/^[a-f0-9]{64}$/.test(proof.evidenceDigest ?? '')) {
@@ -459,6 +461,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
         const prior = storage.kv.get(key);
         const reconciledRetry = prior?.state?.status === 'pending' &&
           prior.state.reconciliation?.outcome === 'not_executed' &&
+          (prior.state.recoveryAttempt ?? 0) < MAX_RECONCILED_RETRIES &&
           verifyMissionRecoveryEnvelope(prior.state.recoveryEnvelope, {
             missionId: input.missionId, projectId: input.projectId,
             planDigest: input.planDigest, taskId: input.taskId
@@ -617,11 +620,17 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
             }
           });
         } else if (proof.outcome === 'not_executed') {
-          storage.kv.put(key, { ...current, state: { ...base, status: 'pending', reason: 'RECONCILED_SIDE_EFFECT_ABSENT' } });
+          const retryLimitReached = (current.state.recoveryAttempt ?? 0) >= MAX_RECONCILED_RETRIES;
+          storage.kv.put(key, { ...current, state: {
+            ...base, status: retryLimitReached ? 'failed' : 'pending',
+            reason: retryLimitReached ? 'RECONCILED_RETRY_LIMIT_EXHAUSTED' : 'RECONCILED_SIDE_EFFECT_ABSENT'
+          } });
         } else {
           storage.kv.put(key, { ...current, state: { ...base, status: 'unknown', reason: 'RECONCILIATION_INCONCLUSIVE' } });
         }
-        outcome = { reconciled: true, status: proof.outcome === 'not_executed' ? 'pending' : proof.outcome };
+        outcome = { reconciled: true, status: proof.outcome === 'not_executed'
+          ? ((current.state.recoveryAttempt ?? 0) >= MAX_RECONCILED_RETRIES ? 'failed' : 'pending')
+          : proof.outcome };
       });
       return outcome;
     },
@@ -708,6 +717,7 @@ export function createMemoryMissionTaskStore() {
       const prior = rows.get(key);
       const reconciledRetry = prior?.state?.status === 'pending' &&
         prior.state.reconciliation?.outcome === 'not_executed' &&
+        (prior.state.recoveryAttempt ?? 0) < MAX_RECONCILED_RETRIES &&
         verifyMissionRecoveryEnvelope(prior.state.recoveryEnvelope, {
           missionId: input.missionId, projectId: input.projectId,
           planDigest: input.planDigest, taskId: input.taskId
@@ -783,7 +793,9 @@ export function createMemoryMissionTaskStore() {
           completedAt: new Date(input.now).toISOString(), reason: null
         };
       } else if (proof.outcome === 'not_executed') {
-        row.state = { ...base, status: 'pending', reason: 'RECONCILED_SIDE_EFFECT_ABSENT' };
+        const retryLimitReached = (row.state.recoveryAttempt ?? 0) >= MAX_RECONCILED_RETRIES;
+        row.state = { ...base, status: retryLimitReached ? 'failed' : 'pending',
+          reason: retryLimitReached ? 'RECONCILED_RETRY_LIMIT_EXHAUSTED' : 'RECONCILED_SIDE_EFFECT_ABSENT' };
       } else {
         row.state = { ...base, status: 'unknown', reason: 'RECONCILIATION_INCONCLUSIVE' };
       }
