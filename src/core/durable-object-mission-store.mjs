@@ -109,6 +109,19 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     }
   });
 
+  const registryBotProfiles = ({ activeOnly = false } = {}) => {
+    const rows = Array.from(storage.kv.list({ prefix: botRegistryPrefix, limit: 3200 }));
+    const profiles = [];
+    for (const [, value] of rows) {
+      if (!isRecord(value) || !isRecord(value.profile) || typeof value.digest !== 'string') continue;
+      const current = storage.kv.get(botRegistryCurrentKey(value.profile.id));
+      const isActive = current?.version === value.profile.version && current.status === 'active';
+      if (activeOnly && !isActive) continue;
+      profiles.push(value.profile);
+    }
+    return normalizeBotProfiles(profiles);
+  };
+
   const currentCapabilityProfileDigest = compiledPlan => {
     if (!Array.isArray(capabilityProfiles) || capabilityProfiles.length === 0) {
       fail('MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
@@ -252,7 +265,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
     getCurrentProfileDigests({ workerAssignments = [], compiledPlan = null } = {}) {
       return {
         capabilityProfileDigest: currentCapabilityProfileDigest(compiledPlan),
-        botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, workerAssignments),
+        botProfileDigest: botProfileAssignmentsDigest(registryBotProfiles(), workerAssignments),
         missionExecutionBindingDigest: currentMissionExecutionBindingDigest(compiledPlan)
       };
     },
@@ -269,7 +282,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
         const compiledPlan = compileMissionPlan({
           plan: rawPlan,
           capabilityProfiles,
-          botProfiles: trustedBotProfiles
+          botProfiles: registryBotProfiles({ activeOnly: true })
         });
         if (command.payload.planDigest != null && command.payload.planDigest !== compiledPlan.planDigest) {
           fail('MISSION_PLAN_DIGEST_MISMATCH');
@@ -281,7 +294,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
           compiledPlan,
           planDigest: compiledPlan.planDigest,
           capabilityProfileDigest: currentCapabilityProfileDigest(compiledPlan),
-          botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, botAssignments),
+          botProfileDigest: botProfileAssignmentsDigest(registryBotProfiles(), botAssignments),
           missionExecutionBindingDigest
         };
       }
