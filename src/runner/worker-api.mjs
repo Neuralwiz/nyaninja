@@ -2520,7 +2520,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     emit({ type: 'subninja.review_budget_consumed', used: subNinjaReviewCalls, limit: MAX_SUBNINJA_REVIEW_CALLS_PER_RUN });
     return runSubNinjaReview(input);
   };
-  const botProfiles = parseBotProfilesConfig(env.MISSION_BOT_PROFILES_JSON);
+  const configuredBotProfiles = parseBotProfilesConfig(env.MISSION_BOT_PROFILES_JSON);
+  const botProfiles = durableProjectReady && typeof projectCoordinator.listBotProfiles === 'function'
+    ? await projectCoordinator.listBotProfiles({ limit: 100 })
+    : configuredBotProfiles;
   const runtime = durableProjectReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
