@@ -108,7 +108,7 @@ function journalSnapshot(journal) {
 export function buildSystemSelfModel({
   runId, registry, toolCapabilities = null, missionMemory = false,
   missionIdentity = null, missionExecutionCatalog = [], journal = null,
-  policy = {}, specialists = [], repository = null, sourceCommitSha = null,
+  policy = {}, specialists = [], workerProfiles = [], repository = null, sourceCommitSha = null,
   workspaceRevision = null
 } = {}) {
   const toolCatalog = toolSnapshot(registry, toolCapabilities);
@@ -142,6 +142,24 @@ export function buildSystemSelfModel({
           writeAuthority: false
         }))
     },
+    bots: {
+      configuredCount: Math.min(Array.isArray(workerProfiles) ? workerProfiles.length : 0, 32),
+      profiles: (Array.isArray(workerProfiles) ? workerProfiles : []).slice(0, 32).map(profile => ({
+        id: safeText(profile?.id, 64),
+        version: safeText(profile?.version, 64),
+        role: safeText(profile?.role, 80),
+        description: safeText(profile?.description, 400),
+        mode: profile?.mode === 'mission_worker' ? 'mission_worker' : 'unknown',
+        maxRisk: ['read', 'write', 'external'].includes(profile?.maxRisk) ? profile.maxRisk : 'unknown',
+        capabilities: Array.isArray(profile?.capabilities) ? profile.capabilities.slice(0, 32)
+          .filter(item => typeof item?.id === 'string' && typeof item?.version === 'string')
+          .map(item => ({ id: safeText(item.id, 96), version: safeText(item.version, 64) })) : [],
+        permissions: safeList(profile?.permissions, 32),
+        workspaceScope: ['none', 'task_snapshot'].includes(profile?.workspaceScope) ? profile.workspaceScope : 'unknown',
+        independentReviewRequired: profile?.independentReviewRequired !== false,
+        writeAuthority: profile?.maxRisk === 'write' || profile?.maxRisk === 'external'
+      }))
+    },
     budgets: {
       maxSteps: Number.isSafeInteger(policy.maxSteps) ? policy.maxSteps : null,
       maxToolCalls: Number.isSafeInteger(policy.maxToolCalls) ? policy.maxToolCalls : null,
@@ -153,6 +171,8 @@ export function buildSystemSelfModel({
       'This snapshot describes runtime configuration at the start of this run; it is not an authorization token.',
       'A listed tool is only registered and capability-eligible. The trusted authorizer rechecks every call and may still deny it.',
       'A specialist listed here can only perform its declared read-only challenge; it is not an independent write-capable bot.',
+      'A bot profile is a trusted task-worker contract, not a free-standing tool or permission grant; the dispatcher rechecks its exact version, capability, risk and permission scope.',
+      'Bot assignments are valid only when their exact profile ID and version are configured; never invent or upgrade a profile.',
       'A plan is intent, a tool receipt records execution, and independent verification is a separate state.',
       'Never describe unavailable, unconfigured, blocked, unknown or not_run capabilities as working.',
       'Never infer access to the host computer, private accounts, secrets, arbitrary network destinations or files outside connected adapters.',
