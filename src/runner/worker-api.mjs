@@ -1,3 +1,4 @@
+export { publicRepairControlEnvironment } from './worker-environment.mjs';
 import { createAssetPackTool, serveAssetPackFile } from './asset-pack-integration.mjs';
 import { normalizeCreativeStudioComposition } from '../core/creative-studio-composition.mjs';
 import { createWebScaffoldTool } from './web-studio-integration.mjs';
@@ -7726,6 +7727,3 @@ export async function handleRepairControlRequest(request, env) {
     return errorResponse(error);
   }
 }
-
-
-/** Pass only the HTTP edge's allowlisted bindings; keep the receipt key in the DO constructor path. */

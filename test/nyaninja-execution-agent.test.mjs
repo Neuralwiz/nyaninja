@@ -162,9 +162,10 @@ test('the deploy-tag smoke checks the live Worker health endpoint and CI never p
 
 test('health endpoint exposes non-secret Cloudflare version metadata for exact deployment smoke checks', async () => {
   const api = await read('../src/runner/worker-api.mjs');
+  const environment = await read('../src/runner/worker-environment.mjs');
   const config = await read('../wrangler.jsonc');
   assert.match(config, /"version_metadata": \{\s*"binding": "CF_VERSION_METADATA"/);
-  assert.match(api, /CF_VERSION_METADATA: env\.CF_VERSION_METADATA/);
+  assert.match(environment, /CF_VERSION_METADATA: env\.CF_VERSION_METADATA/);
   assert.match(api, /timestamp: version\.timestamp/);
   assert.match(api, /id: version\.id/);
 });

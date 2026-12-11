@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
-const [agent, config, dockerfile, worker, workerApi, liveSmoke] = await Promise.all([
+const [agent, config, dockerfile, worker, workerApi, workerEnvironment, liveSmoke] = await Promise.all([
   readFile(new URL("../src/runner/repair-sandbox-agent.mjs", import.meta.url), "utf8"),
   readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"),
   readFile(new URL("../container/Dockerfile", import.meta.url), "utf8"),
   readFile(new URL("../src/runner/worker.mjs", import.meta.url), "utf8"),
   readFile(new URL("../src/runner/worker-api.mjs", import.meta.url), "utf8"),
+  readFile(new URL("../src/runner/worker-environment.mjs", import.meta.url), "utf8"),
   readFile(new URL("../scripts/smoke-live-execution.mjs", import.meta.url), "utf8")
 ]);
 
@@ -47,7 +48,7 @@ test("container image includes Bubblewrap for the isolated namespace probe", () 
 });
 
 test("owner-authenticated production probe exercises the real isolated Durable Object", () => {
-  assert.match(workerApi, /NYANINJA_REPAIR_SANDBOX: env\.NYANINJA_REPAIR_SANDBOX/);
+  assert.match(workerEnvironment, /NYANINJA_REPAIR_SANDBOX: env\.NYANINJA_REPAIR_SANDBOX/);
   assert.match(workerApi, /authorizeProjectPreview\(request, projectId, env\)/);
   assert.match(workerApi, /sandbox\.probeIsolation\(\)/);
   assert.match(workerApi, /sandbox\.probeCandidateExecution\(\)/);
