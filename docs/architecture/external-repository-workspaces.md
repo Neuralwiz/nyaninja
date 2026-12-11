@@ -30,6 +30,18 @@ The first implemented endpoints are project-owner authenticated:
 - `GET /v1/projects/:projectId/connections/github/snapshots/:snapshotId`
 - `DELETE /v1/projects/:projectId/connections/github/:accountId`
 
+The snapshot endpoint now also returns a read-only materialization preflight. It compares every manifest path and size with the current runner import policy and reports blockers before any file is copied. The Linux importer fails closed if a snapshot contains even one path it would otherwise filter out; a partial import can no longer look successful.
+
+The preflight is not a checkout. A result of `ready` means only that the manifest fits the current import limits and path policy; the endpoint still reports `materialization: not_run` until the pinned blobs are fetched, verified and persisted. A `blocked` result must not be sent to the current project-workspace importer.
+
+### Real benchmark target: Neuralwiz/agent
+
+The first external benchmark is the owner's separate `Neuralwiz/agent` repository, pinned read-only at commit `9939f5eb30fb2f0834cd491761393246f257abbb` (tree `499132f4015adbb7b360267b04365278696f447d`). Its observed Git tree contains 49 files and 198,672 bytes, comfortably below the current 300-file / 4-MiB text-workspace limits.
+
+The repository exposes a real integration mismatch: its source tree includes `.github/workflows/deploy.yml`, `.dev.vars.example`, `.gitignore` and `wrangler.jsonc`. The current project-workspace policy intentionally rejects hidden paths, GitHub workflow paths and Wrangler configuration. Those protections must not be weakened to make this benchmark pass. The snapshot preflight reports these paths as blockers, while ordinary source such as `src/core/security.ts` remains compatible.
+
+The benchmark's pinned main commit has a successful `Verify Agent build` workflow, which runs `npm test`, `npm run build`, a live Worker health check and a Cloudflare Access protection check. That is baseline evidence from the target repository's own CI, not a NyaNinja reproduction. NyaNinja must still fetch and verify the exact source blobs, create a Mission-bound immutable generation, and reproduce the baseline in its own isolated execution environment before claiming Project Rescue success.
+
 The next integration step is to materialize the pinned manifest's blobs into a dedicated repository snapshot store and bind that generation to a Mission and the existing execution container. No project workspace files are modified by the manifest endpoint.
 
 ## Source identity
