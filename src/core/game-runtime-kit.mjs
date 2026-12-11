@@ -255,7 +255,7 @@ export function installNyaKit(root) {
         typeof evidence.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.sha256))) {
       throw new Error('NYAKIT_ASSET_EVIDENCE_INVALID');
     }
-    const qa = { id, url: String(url).slice(0, 160), kind, ...(evidence ? { assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: String(evidence.sequenceId).slice(0, 64) } : {}), ...(Number.isSafeInteger(evidence.frameIndex) ? { frameIndex: evidence.frameIndex } : {}) } } : {}), sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
+    const qa = { id, url: String(url).slice(0, 320), kind, ...(evidence ? { assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: String(evidence.sequenceId).slice(0, 64) } : {}), ...(Number.isSafeInteger(evidence.frameIndex) ? { frameIndex: evidence.frameIndex } : {}) } } : {}), sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
     let canvas = work, anchorX = w / 2, anchorY = h;
     if (kind === 'tile' || kind === 'background' || kind === 'portrait' || opts.key === false) {
       if (kind === 'tile') {
