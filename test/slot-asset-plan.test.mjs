@@ -32,14 +32,14 @@ test('slot asset batch is deterministic and derives symbol demand from the valid
   assert.deepEqual(first, second);
   assert.equal(first.schema, 'nyaninja/slot-asset-plan/v1');
   assert.equal(first.status, 'batch_ready');
-  assert.equal(first.assets.length, 3);
-  assert.equal(first.assets.filter(asset => asset.role.startsWith('slot-symbol-')).length, 0);
+  assert.equal(first.assets.length, 6);
+  assert.equal(first.assets.filter(asset => asset.role.startsWith('slot-symbol-')).length, 3);
   assert.equal(first.assetSet.assets, first.assets);
   assert.equal(first.assetSet.styleReference, 'none');
   assert.ok(first.assets.every(asset => asset.binding.gameObjectId.startsWith('slot-')));
   assert.ok(first.assets.every(asset => asset.pathBase.startsWith('public/assets/slots/clockwork-vault/')));
   assert.equal(first.totalRequired, 8);
-  assert.equal(first.nextOffset, 3);
+  assert.equal(first.nextOffset, 6);
 });
 
 test('slot asset planner reuses only exact immutable asset identities and hashes', () => {
@@ -55,7 +55,7 @@ test('slot asset planner reuses only exact immutable asset identities and hashes
   });
   assert.equal(next.reused.length, 1);
   assert.equal(next.reused[0].status, 'reused');
-  assert.equal(next.assets.length, 2);
+  assert.equal(next.assets.length, 5);
   assert.throws(() => buildSlotAssetBatch({
     spec, existingAssets: [{ ...reused, binding: { gameObjectId: 'another-game' } }],
     artDirection: 'Clockwork fantasy with antique gold and deep plum enamel.', styleBible
@@ -71,7 +71,7 @@ test('slot asset batches are bounded and later batches retain stable symbol IDs'
   assert.equal(a.nextOffset, 2);
   assert.equal(b.nextOffset, 4);
   assert.throws(() => buildSlotAssetBatch({ spec, artDirection: 'too short', styleBible }), /SLOT_ASSET_PLAN_INPUT_INVALID/);
-  assert.throws(() => buildSlotAssetBatch({ spec, artDirection: 'Clockwork fantasy with antique gold and deep plum enamel.', styleBible, batchSize: 4 }), /SLOT_ASSET_PLAN_INPUT_INVALID/);
+  assert.throws(() => buildSlotAssetBatch({ spec, artDirection: 'Clockwork fantasy with antique gold and deep plum enamel.', styleBible, batchSize: 7 }), /SLOT_ASSET_PLAN_INPUT_INVALID/);
 });
 
 test('slot_asset_plan reads the generated slot-math.json and existing project inventory', async () => {
@@ -92,7 +92,7 @@ test('slot_asset_plan reads the generated slot-math.json and existing project in
   });
   const result = await tool.execute({ artDirection: 'Clockwork fantasy with antique gold and deep plum enamel.', styleBible });
   assert.equal(result.slot.id, 'clockwork-vault');
-  assert.equal(result.assetSet.assets.length, 3);
+  assert.equal(result.assetSet.assets.length, 6);
   assert.deepEqual(calls, [['read', 'slot-math.json'], ['assets', 'project-1']]);
 });
 
