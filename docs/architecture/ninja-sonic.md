@@ -96,3 +96,16 @@ Echo Field begins as a deterministic diagnostic projection over verified Mission
 - Runtime access is exposed as `getMissionEchoSignals({ missionId, limit })` and `backtraceMissionReceipt({ missionId, limit, targetReceiptHash })`. Both reuse the authoritative RunJournal → Mission DNA → Causal Graph path; no parallel history store is introduced.
 
 Phase 2 may compare event-sequence features across verified runs, but similarity must be stratified by compatible Mission DNA context and evaluated against both failed and successful controls. Phase 3 resonance memory must remain candidate/proven/decayed, publish support and false-positive measurements with uncertainty, and only focus Backtrace. It may never independently authorize a repair or assert causality; a repair still requires independent verification and forward replay.
+
+
+## Echo Field — cross-run temporal tomography (Phase 2 foundation)
+
+`analyzeEchoTomography({ runs, context, maxN, window, minSupport })` compares bounded pre-anchor event n-grams across caller-supplied failed and control cohorts.
+
+- Every Mission DNA snapshot is independently checked by recomputing its canonical SHA-256 digest before analysis. Event windows are bounded, anchors must share the same recorded kind/name, and the caller must provide an exact context object (for example runtime family, task type, toolchain and evaluator version).
+- The analysis reports motif support rates, Wilson 95% intervals, risk differences and exploratory two-sided Fisher exact p-values. It deliberately does not claim statistical significance: p-values are unadjusted, multiple-testing correction is not applied, and small cohorts are weak evidence.
+- Cohort labels are caller-asserted and are not independently verified mission outcomes. Context is also caller-supplied; the analyzer does not silently infer that two environments are equivalent.
+- The output has no repair authority, cannot admit anything into Resonance Memory, and never asserts causality or outcome truth. It is an investigative comparison only.
+- Runtime exposes the pure analysis as `analyzeMissionEchoTomography(input)`; snapshots still come from the authoritative journal-backed DNA API.
+
+This creates a first cross-run “echo” lens without prematurely introducing persistent memory. The next safe step is to source cohort labels and context digests from independently verified evaluation receipts, then add held-out validation and multiplicity correction before any candidate signature can be considered for long-term storage.
