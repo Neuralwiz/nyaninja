@@ -73,7 +73,8 @@ test('self-model reports actual tool availability separately from authorization'
   assert.equal(model.specialists.entries[0].focus, 'Challenge assumptions and find counterexamples.');
   assert.equal(model.bots.configuredCount, 1);
   assert.equal(model.bots.profiles[0].id, 'researcher');
-  assert.equal(model.bots.profiles[0].writeAuthority, false);
+  assert.equal(model.bots.profiles[0].maxRisk, 'read');
+  assert.equal(model.bots.profiles[0].workspaceScope, 'none');
   assert.equal(model.journal.statusCounts.blocked, 1);
   assert.equal(model.journal.statusCounts.unknown, 1);
   assert.equal(model.budgets.maxSteps, 7);
