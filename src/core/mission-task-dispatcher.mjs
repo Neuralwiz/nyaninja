@@ -108,7 +108,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander'
+  registry, bindings, authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -153,7 +153,7 @@ export function createMissionTaskDispatcher({
         projectId: input.projectId, planDigest: input.planDigest
       });
     }
-    const output = await tool.execute(structuredClone(args), {
+    const executionContext = {
       signal,
       idempotencyKey,
       missionId: input.missionId,
@@ -162,7 +162,43 @@ export function createMissionTaskDispatcher({
       taskId: input.taskId,
       claimId: input.claimId,
       capability: structuredClone(task.capability)
-    });
+    };
+    const writesWorkspace = tool.effects.includes('workspace.write') ||
+      tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
+    let output;
+    if (writesWorkspace) {
+      // Never let a Mission write tool fall through to a shared project coordinator.
+      // The isolated adapter must execute against a private materialization and return
+      // its exact candidate diff for review + revision-CAS integration.
+      if (typeof executeWorkspaceTask !== 'function') fail('MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE');
+      const isolated = await executeWorkspaceTask({
+        task: structuredClone(taskWithResolvedArguments),
+        tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
+        arguments: structuredClone(args),
+        context: executionContext,
+        executeTool: async (isolatedArgs, isolatedContext) => tool.execute(
+          structuredClone(isolatedArgs),
+          { ...executionContext, ...isolatedContext, isolatedWorkspace: true }
+        )
+      });
+      if (!isRecord(isolated) || !isRecord(isolated.output) ||
+          !Array.isArray(isolated.edits) || typeof isolated.reviewCandidate !== 'function') {
+        fail('MISSION_ISOLATED_WORKSPACE_RESULT_INVALID');
+      }
+      const integration = await isolated.integrateCandidate?.({
+        edits: isolated.edits, reviewCandidate: isolated.reviewCandidate,
+        missionId: input.missionId, taskId: input.taskId, planDigest: input.planDigest
+      });
+      if (!isRecord(integration) || integration.status !== 'integrated') {
+        fail(integration?.reason ?? 'MISSION_ISOLATED_WORKSPACE_INTEGRATION_REQUIRED');
+      }
+      output = { ...isolated.output, workspaceIntegration: {
+        status: integration.status, candidateDigest: integration.candidateDigest,
+        baseRevision: integration.baseRevision, revision: integration.revision
+      } };
+    } else {
+      output = await tool.execute(structuredClone(args), executionContext);
+    }
     if (!isRecord(output)) fail('MISSION_TOOL_OUTPUT_INVALID');
     if (tool.outputSchema) {
       const outputValidation = validateToolArguments(tool.outputSchema, output);
