@@ -151,7 +151,7 @@ export function nyaninjaPage(op, input = {}) {
         }
       } catch {}
     }
-    return parts.join('\n');
+    return clean(parts.join('\n'), limit);
   };
   const deepActive = () => {
     let active = document.activeElement;
