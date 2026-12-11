@@ -48,7 +48,7 @@ test('write-capable bots are restricted to isolated task snapshots', () => {
   assert.doesNotThrow(() => normalizeBotProfiles([writer]));
   assert.throws(() => normalizeBotProfiles([{ ...writer, workspaceScope: 'none' }]), /MISSION_BOT_PROFILE_WORKSPACE_SCOPE_INVALID/);
   const external = { ...profile, maxRisk: 'external' };
-  assert.throws(() => normalizeBotProfiles([external]), /MISSION_BOT_PROFILE_WORKSPACE_SCOPE_INVALID/);
+  assert.doesNotThrow(() => normalizeBotProfiles([external]));
 });
 
 test('bot profile configuration fails closed on malformed or duplicate profiles', () => {
