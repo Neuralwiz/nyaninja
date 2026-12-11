@@ -53,6 +53,7 @@ test('long results with the same prefix and length remain distinct evidence', ()
  const prefix = 'x'.repeat(4000);
  assert.equal(ledger.observeStep([tool('read', {}, {text: prefix + 'a'})]).progressed, true);
  assert.equal(ledger.observeStep([tool('read', {}, {text: prefix + 'b'})]).progressed, true);
+ assert.equal(ledger.snapshot().outcomes[0].length, 64, 'evidence digests use the full SHA-256 output');
 });
 
 test('prototype-named JSON keys remain part of the evidence fingerprint', () => {
