@@ -27,7 +27,7 @@ const makePlan = (context = { toolArguments: { query: 'status' } }, extra = {}) 
   capabilityProfiles: profile
 });
 const allow = async () => ({ allowed: true, approved: true });
-const verify = async ({ resultDigest }) => ({ status: 'passed', resultDigest, verifier: 'independent-test-verifier' });
+const verify = async ({ resultDigest }) => ({ status: 'passed', resultDigest, verifier: 'independent-test-verifier', evaluatorDigest: 'd'.repeat(64) });
 function registry({ risk = 'read', approvalPolicy = 'never', capabilities = ['web.read'], outputSchema = null, execute = async ({ query }) => ({ answer: query }) } = {}) {
   const value = new ToolRegistry();
   value.register({
