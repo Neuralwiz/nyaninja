@@ -94,7 +94,7 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     }));
   }
 
-  return async ({ task, result, resultDigest, missionId, projectId, planDigest, signal }) => {
+  return async ({ task, result, resultDigest, missionId, projectId, planDigest, recoveryEnvelope, signal }) => {
     const key = task?.capability?.id + '@' + task?.capability?.version;
     const binding = verifiers.get(key);
     const notRun = reason => ({ status: 'not_run', resultDigest, reason });
@@ -118,8 +118,8 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     if (!validation.ok) return notRun('MISSION_VERIFIER_INPUT_CONTRACT_INVALID');
     const output = await tool.execute(input, {
       signal,
-      idempotencyKey: 'verify_' + resultDigest.slice(0, 40),
-      missionId, projectId, planDigest,
+      idempotencyKey: 'verify_' + createHash('sha256').update(canonicalJson({ resultDigest, recoveryEnvelopeDigest: recoveryEnvelope?.digest ?? null })).digest('hex').slice(0, 40),
+      missionId, projectId, planDigest, recoveryEnvelope: recoveryEnvelope ? structuredClone(recoveryEnvelope) : null,
       taskId: task.id,
       capability: structuredClone(task.capability)
     });
