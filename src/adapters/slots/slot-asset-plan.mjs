@@ -155,7 +155,7 @@ export function buildSlotAssetBatch({ spec, existingAssets = [], artDirection, s
   return result;
 }
 
-export function createSlotAssetPlanTool({ projectCoordinator, projectId } = {}) {
+export function createSlotAssetPlanTool({ projectCoordinator, projectId, getRunBudget = null } = {}) {
   if (typeof projectId !== 'string' || !projectId || typeof projectCoordinator?.listWorkspaceFiles !== 'function' ||
       typeof projectCoordinator?.readWorkspaceFile !== 'function' ||
       typeof projectCoordinator?.listProjectAssets !== 'function') {
@@ -163,7 +163,7 @@ export function createSlotAssetPlanTool({ projectCoordinator, projectId } = {}) 
   }
   return {
     name: 'slot_asset_plan',
-    description: 'Compile the current validated NyaSlot math spec into a cohesive, bounded visual asset batch for the existing game_asset_generate_set pipeline. Reads slot-math.json and the existing project asset inventory; returns deterministic asset IDs, roles, paths, bindings, prompts, style bible and the exact batch payload. It does not generate images, spend budget, change maths, create a second asset store or claim that assets are integrated.',
+    description: 'Compile the current validated NyaSlot math spec into a cohesive, bounded visual asset batch for the existing game_asset_generate_set pipeline. Reads slot-math.json, the existing project asset inventory and (when available) the durable image budget in one planning operation; returns deterministic asset IDs, roles, paths, bindings, prompts, style bible, budget and the exact batch payload. It does not generate images, spend budget, change maths, create a second asset store or claim that assets are integrated.',
     risk: 'read',
     version: '1.0.0',
     capabilities: ['workspace.read'],
@@ -182,10 +182,18 @@ export function createSlotAssetPlanTool({ projectCoordinator, projectId } = {}) 
       let parsed;
       try { parsed = JSON.parse(file.content); } catch { throw new Error('SLOT_ASSET_SPEC_JSON_INVALID'); }
       const spec = parsed?.spec ?? parsed;
-      const assets = await projectCoordinator.listProjectAssets({ projectId });
-      return buildSlotAssetBatch({
+      const [assets, budget, runBudget] = await Promise.all([
+        projectCoordinator.listProjectAssets({ projectId }),
+        typeof projectCoordinator.getGameAssetBudget === 'function'
+          ? projectCoordinator.getGameAssetBudget() : Promise.resolve(null),
+        typeof getRunBudget === 'function' ? getRunBudget() : Promise.resolve(null)
+      ]);
+      if (!Array.isArray(assets)) throw new Error('SLOT_ASSET_INVENTORY_UNAVAILABLE');
+      const result = buildSlotAssetBatch({
         spec, existingAssets: assets, artDirection, styleBible, offset, batchSize
       });
+      if (budget || runBudget) result.budget = { ...(budget ?? {}), ...(runBudget ?? {}) };
+      return result;
     }
   };
 }
