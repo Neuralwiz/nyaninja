@@ -5645,6 +5645,7 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
               send('status', { phase: event.type, tone, label: labels[event.type] || 'Reparationsstatus uppdaterad' });
             }
             else if (event.type === 'workspace.write_started' || event.type === 'workspace.append_started' || event.type === 'workspace.restore_started') send('status', { phase: 'workspace_write', tone: 'working', label: 'Sparar kod · ' + event.path });
+            else if (event.type === 'workspace.review_ready') send('review_capsule', { capsule: event.reviewCapsule });
             else if (event.type === 'workspace.edits_completed') send('status', { phase: 'workspace_saved', tone: 'success', label: 'Ändringar sparade · ' + event.files.map(file => file.path).slice(0, 3).join(', ') + (event.files.length > 3 ? ' +' + (event.files.length - 3) : '') + ' · revision ' + event.revision });
             else if (event.type === 'workspace.write_completed') send('status', { phase: 'workspace_saved', tone: 'success', label: 'Källkod sparad · ' + event.path + ' · v' + event.version });
             else if (event.type?.startsWith('workspace.asset_set_item_') || event.type?.startsWith('workspace.art_bible_')) {
