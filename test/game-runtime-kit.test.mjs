@@ -4,7 +4,7 @@ import { installNyaKit, gameRuntimeKitSource, GAME_RUNTIME_KIT_PATH } from '../s
 
 const fakeRoot = () => ({ performance: { now: () => 1000 }, addEventListener() {} });
 
-function spriteRoot({ busyBackground = false } = {}) {
+function spriteRoot({ busyBackground = false, magentaBackground = false } = {}) {
   const makeCanvas = () => {
     const canvas = { width: 0, height: 0 };
     const context = {
@@ -15,6 +15,15 @@ function spriteRoot({ busyBackground = false } = {}) {
           for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
             const i = (y * canvas.width + x) * 4;
             data.set([(i * 53) % 256, (i * 97) % 256, (i * 31) % 256, 255], i);
+          }
+        } else if (magentaBackground) {
+          for (let y = 0; y < canvas.height; y++) for (let x = 0; x < canvas.width; x++) {
+            const i = (y * canvas.width + x) * 4;
+            data.set([255, 0, 255, 255], i);
+          }
+          for (let y = 4; y < Math.min(18, canvas.height); y++) for (let x = 5; x < Math.min(15, canvas.width); x++) {
+            const i = (y * canvas.width + x) * 4;
+            data.set([90, 90, 90, 255], i);
           }
         } else {
           for (let y = 4; y < Math.min(18, canvas.height); y++) for (let x = 5; x < Math.min(15, canvas.width); x++) data[(y * canvas.width + x) * 4 + 3] = 255;
@@ -111,6 +120,17 @@ test('world sprites require a project-derived height and expose hash-bound alpha
   const report = kit.contract({ snapshot: () => ({}) }).snapshot().render.assets[0];
   assert.deepEqual(report.assetEvidence, evidence);
   assert.equal(report.hadAlpha, true);
+  assert.deepEqual(report.issues, []);
+});
+
+test('magenta matte is removed before the sprite can be rendered', async () => {
+  const kit = installNyaKit(spriteRoot({ magentaBackground: true }));
+  await kit.loadSprite('hero', 'hero.png', {
+    height: 12, assetEvidence: { assetId: 'hero-main', sha256: 'c'.repeat(64) }
+  });
+  const report = kit.contract({ snapshot: () => ({}) }).snapshot().render.assets[0];
+  assert.equal(report.keyed, true);
+  assert.equal(report.edgeOpaqueCoverage, 0);
   assert.deepEqual(report.issues, []);
 });
 
