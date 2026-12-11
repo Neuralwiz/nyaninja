@@ -106,7 +106,7 @@ export function createMissionRecoveryEnvelope({ compiledPlan, task, executionBin
   }
   const worker = task.worker ? { id: task.worker.id, version: task.worker.version } : null;
   const capability = { id: task.capability.id, version: task.capability.version };
-  const { verifierBinding: _verifierBinding, ...executorBinding } = binding;
+  const executorBinding = Object.fromEntries(Object.entries(binding).filter(([key]) => key !== 'verifierBinding'));
   const executionBindingDigest = digest(canonicalJson(executorBinding));
   const identity = {
     schema: 'nyaninja/mission-recovery-identity/v1',
@@ -145,7 +145,7 @@ export function verifyMissionRecoveryEnvelope(envelope, expected = {}) {
         canonicalJson(envelope.executionBinding.capability) !== canonicalJson(envelope.capability)) ||
       (Object.hasOwn(envelope.executionBinding, 'worker') &&
         canonicalJson(envelope.executionBinding.worker) !== canonicalJson(envelope.worker)) ||
-      (envelope.executionBinding.verifierBinding !== undefined &&
+      (envelope.executionBinding.verifierBinding != null &&
         (!isRecord(envelope.executionBinding.verifierBinding) ||
           typeof envelope.executionBinding.verifierBinding.id !== 'string' ||
           typeof envelope.executionBinding.verifierBinding.version !== 'string' ||
