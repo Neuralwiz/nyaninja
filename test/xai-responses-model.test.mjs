@@ -158,3 +158,37 @@ test('every model call reports what it cost: the provider figure when present, o
   const unknown = await run(undefined);
   assert.deepEqual({ costUsd: unknown.costUsd, costSource: unknown.costSource }, { costUsd: null, costSource: null });
 });
+
+
+test('xAI model reserves spend before the request and reconciles the provider receipt', async () => {
+  const calls = [];
+  const costReservation = {
+    async reserveOrAbort() { calls.push('reserve'); return { reservationId: 'reserve-1' }; },
+    async reconcile(amount, id) { calls.push(['reconcile', amount, id]); }
+  };
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    costReservation,
+    fetchImpl: async () => sse({ type: 'response.completed', response: {
+      usage: { input_tokens: 1000, output_tokens: 200, cost_in_usd_ticks: 250_000_000 },
+      output: [{ type: 'message', content: [{ type: 'output_text', text: 'ok' }] }]
+    } })
+  });
+  await model.complete({ messages: [{ role: 'user', content: 'hello' }] });
+  assert.deepEqual(calls, ['reserve', ['reconcile', 25_000, 'reserve-1']]);
+});
+
+test('xAI model refuses to call the provider when the hard spend ceiling rejects a reservation', async () => {
+  let providerCalls = 0;
+  const costReservation = {
+    async reserveOrAbort() { const error = new Error('COST_CEILING_EXCEEDED'); error.code = 'COST_CEILING_EXCEEDED'; throw error; },
+    async reconcile() { throw new Error('must not reconcile'); }
+  };
+  const model = createXaiResponsesModel({
+    apiKey: 'xai-test-secret',
+    costReservation,
+    fetchImpl: async () => { providerCalls++; return sse({ type: 'response.completed', response: { output: [] } }); }
+  });
+  await assert.rejects(model.complete({ messages: [{ role: 'user', content: 'hello' }] }), error => error.code === 'COST_CEILING_EXCEEDED');
+  assert.equal(providerCalls, 0);
+});

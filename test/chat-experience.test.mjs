@@ -42,3 +42,11 @@ test('owner voice note keeps run narration in the owner language and quiet', asy
   assert.match(ownerVoiceNote('Build a dungeon crawler'), /language of the owner's latest message/);
   assert.match(ownerVoiceNote('hej'), /at most one short sentence/);
 });
+
+
+test('cost ceiling failures are explained plainly without exposing internal error codes', () => {
+  const message = chatFailureMessage('COST_CEILING_EXCEEDED', 'Bygg klart projektet');
+  assert.match(message, /kostnadsgräns är nådd/i);
+  assert.match(message, /sparat finns kvar/i);
+  assert.doesNotMatch(message, /COST_CEILING_EXCEEDED/);
+});

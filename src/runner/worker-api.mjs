@@ -28,6 +28,7 @@ import { validateRequirementContract } from '../core/requirement-contract.mjs';
 import { createGameFinishGuard, withGameLedgerAnswerPolicy, appendLedgerToAnswer, playtestStatusLabel, createGameRuntimeKitTool, createGameMomentsTool, createSlotDesignMathTool, needsClosingRetest, closingRetestReceipt } from './game-proof-integration.mjs';
 import { createNyaNinjaRuntime } from '../core/runtime.mjs';
 import { createXaiResponsesModel } from '../repair/xai-responses-model.mjs';
+import { createCostReservation } from '../core/cost-reservation.mjs';
 import { createXaiCredits } from '../core/xai-credits.mjs';
 import { ToolRegistry } from '../core/tool-registry.mjs';
 import { createWorkspaceEditTools } from '../tools/workspace-edit.mjs';
@@ -2492,8 +2493,18 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   };
 
   const durableProjectReady = Boolean(durableJournalReady && projectCoordinator);
+  // One run-wide reservation ledger covers the main Operator and all parallel SubNinja model calls.
+  let costJournal = null;
+  const modelCostReservation = createCostReservation({
+    missionId: missionId || runId,
+    journal: { append: entry => {
+      if (!costJournal) throw new Error('COST_JOURNAL_NOT_READY');
+      return costJournal.append(entry);
+    } },
+    onEvent: event => emit({ type: 'cost.budget', ...event })
+  });
   const subNinjaModel = typeof env.XAI_API_KEY === 'string' && env.XAI_API_KEY.trim()
-    ? createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 1200, reasoningEffort: 'low' })
+    ? createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 1200, reasoningEffort: 'low', costReservation: modelCostReservation })
     : null;
   const subNinjaSpecialists = createSubNinjaSpecialists({ model: subNinjaModel });
   const subNinjaEnabled = subNinjaSpecialists.length > 0;
@@ -2508,6 +2519,8 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
   const runtime = durableProjectReady
     ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists });
+  costJournal = runtime.journal;
+  await modelCostReservation.hydrate(runtime.journal.entries ?? []);
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();
   if (subNinjaEnabled) {
@@ -5076,7 +5089,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     }
   }
 
-  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }) });
+  const model = createXaiResponsesModel({ apiKey: env.XAI_API_KEY, maxOutputTokens: 8192, reasoningEffort: chatReasoningEffort({ message: body.message }), costReservation: modelCostReservation });
   const history = [
     { role: 'system', content: [
       'You are NyaNinja, an autonomous engineering and game-creation agent.',
@@ -5802,7 +5815,9 @@ export async function handleXaiChat(request, env, { hostedRun = false } = {}) {
           : undefined;
         const publicError = error?.message === 'REPAIR_CONTROL_COORDINATOR_NOT_CONFIGURED' ? 'AGENT_COORDINATOR_NOT_READY' :
           error?.message === 'RUNNER_RECEIPT_SIGNING_KEY_INVALID' ? 'AGENT_RECEIPT_KEY_NOT_CONFIGURED' :
-          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' : 'AGENT_RUN_FAILED';
+          error?.message === 'XAI_RATE_LIMITED' ? 'XAI_RATE_LIMITED' :
+          error?.code === 'COST_CEILING_EXCEEDED' || error?.message === 'COST_CEILING_EXCEEDED' ? 'COST_CEILING_EXCEEDED' :
+          'AGENT_RUN_FAILED';
         console.error('[NyaNinja] chat execution failed', { errorName, errorCode, diagnostic, debugStack });
         send('error', {
           error: publicError,

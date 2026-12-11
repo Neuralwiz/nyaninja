@@ -3656,3 +3656,17 @@ test('Creative Studio composition is stored in the authenticated project workspa
   }), creativeEnv);
   assert.equal(csrf.status, 403);
 });
+
+
+test('chat route preserves the public mission spend-ceiling error for the owner-facing explanation', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /error\?\.code === 'COST_CEILING_EXCEEDED' \|\| error\?\.message === 'COST_CEILING_EXCEEDED'/);
+  assert.match(source, /chatFailureMessage\(publicError, body\.message\)/);
+});
+
+
+test('chat runtime restores run-scoped model reservations from the hydrated durable journal before execution', async () => {
+  const source = await readFile(new URL('../src/runner/worker-api.mjs', import.meta.url), 'utf8');
+  assert.match(source, /await modelCostReservation\.hydrate\(runtime\.journal\.entries \?\? \[\]\)/);
+  assert.match(source, /costJournal = runtime\.journal/);
+});

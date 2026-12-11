@@ -346,3 +346,72 @@
     animation: none;
   }
 }
+
+
+/* Chat surface refinement — quiet hierarchy, clearer execution feedback, and thumb-friendly controls. */
+.chat-log.active { gap: clamp(22px, 3.2vw, 30px); scroll-padding-block: 24px; }
+.chat-message { letter-spacing: -.006em; }
+.chat-message.assistant { max-width: min(100%, 80ch); padding-left: 36px; }
+.chat-message.assistant .message-body.markdown { line-height: 1.72; }
+.chat-message.user {
+  max-width: min(76%, 620px);
+  padding: 11px 16px;
+  border-color: rgba(255,255,255,.075);
+  background: linear-gradient(145deg, rgba(34,39,50,.96), rgba(22,26,35,.96));
+}
+.turn-work > summary { min-height: 32px; gap: 9px; }
+.turn-panel { max-height: min(32dvh, 300px); }
+.turn-step { min-height: 30px; }
+.tool-card {
+  grid-template-columns: 30px minmax(0,1fr);
+  padding: 11px 14px 11px 12px;
+  border-color: rgba(255,255,255,.075);
+  background: linear-gradient(145deg, rgba(24,28,37,.82), rgba(16,19,26,.76));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.025);
+}
+.tool-card[data-status="running"] { box-shadow: inset 0 1px 0 rgba(255,255,255,.035), 0 8px 26px -22px var(--accent); }
+.tool-icon { width: 24px; height: 24px; border-radius: 8px; }
+.tool-detail { overflow-wrap: anywhere; }
+.turn-footer { gap: 8px; }
+.turn-actions { opacity: .72; }
+.turn-action { width: 32px; height: 32px; }
+.prompt-row {
+  border-color: rgba(255,255,255,.105);
+  background: rgba(15,18,25,.92);
+  box-shadow: 0 22px 58px -30px rgba(0,0,0,.92), inset 0 1px 0 rgba(255,255,255,.055);
+}
+.prompt-row:focus-within {
+  border-color: rgba(217,139,82,.48);
+  box-shadow: 0 0 0 3px rgba(217,139,82,.075), 0 22px 58px -30px rgba(0,0,0,.92), inset 0 1px 0 rgba(255,255,255,.06);
+}
+#commandInput { line-height: 1.55; }
+.send { box-shadow: 0 0 0 1px rgba(240,178,125,.42), 0 5px 16px -8px rgba(217,139,82,.5), inset 0 1px 0 rgba(255,255,255,.5); }
+.mission-status { border-color: rgba(255,255,255,.075); background: rgba(19,22,30,.76); }
+
+@media (max-width: 700px) {
+  .chat-log { padding-top: 18px; padding-bottom: 18px; }
+  .chat-log.active { gap: 22px; }
+  .chat-message.assistant { padding-left: 25px; }
+  .chat-message.assistant:has(.turn-work[data-state="working"])::before,
+  .chat-message.assistant:has(.message-body.is-draft)::before { left: 3px; }
+  .chat-message.user { max-width: 91%; padding: 10px 13px; }
+  .tool-card { grid-template-columns: 26px minmax(0,1fr); gap: 9px; padding: 10px 11px; }
+  .tool-detail { font-size: 10px; }
+  .turn-panel { max-height: min(28dvh, 240px); }
+  .prompt-row { gap: 8px; min-height: 56px; padding: 7px 8px 7px 14px; border-radius: 21px; }
+  #commandInput { min-height: 42px; height: 42px; font-size: 16px; }
+  .send { width: 40px; min-width: 40px; height: 40px; }
+  .turn-actions { opacity: 1; }
+}
+
+@media (hover: none) {
+  .turn-actions { opacity: 1; }
+  .message-edit { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-card, .turn-step, .turn-work > summary, .turn-action, .prompt-row, .send {
+    transition: none;
+    animation: none;
+  }
+}

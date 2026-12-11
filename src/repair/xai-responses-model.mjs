@@ -1,4 +1,5 @@
 import { modelCallCost } from '../core/xai-credits.mjs';
+import { COST_RESERVE_PER_STEP_MICRO_USD } from '../core/cost-reservation.mjs';
 function parseSseFrame(frame) {
   let data = '';
   for (const line of frame.split(/\r?\n/)) if (line.startsWith('data:')) data += (data ? '\n' : '') + line.slice(5).trim();
@@ -153,16 +154,19 @@ function modelTelemetry(result, model) {
     reasoningTokens: count(usage.output_tokens_details?.reasoning_tokens)
   };
 }
-export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null } = {}) {
+export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl = globalThis.fetch, maxOutputTokens = 2048, reasoningEffort = null, costReservation = null } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('XAI_API_KEY_REQUIRED');
   if (typeof fetchImpl !== 'function') throw new Error('XAI_FETCH_REQUIRED');
   if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 64 || maxOutputTokens > 8192) throw new Error('XAI_OUTPUT_LIMIT_INVALID');
   if (reasoningEffort !== null && !['low', 'medium', 'high'].includes(reasoningEffort)) throw new Error('XAI_REASONING_EFFORT_INVALID');
+  if (costReservation != null && (typeof costReservation.reserveOrAbort !== 'function' || typeof costReservation.reconcile !== 'function')) throw new Error('XAI_COST_RESERVATION_INVALID');
   // Dropped for the rest of this model's life if the provider rejects the parameter.
   let effort = reasoningEffort;
   return Object.freeze({
     provider: 'xai-responses', model,
     async complete({ messages, tools = [], signal, onEvent } = {}) {
+      // Reserve before any provider request. If the spend ceiling is exhausted, no request is sent.
+      const reservation = costReservation ? await costReservation.reserveOrAbort(maxOutputTokens <= 2048 ? 150_000 : COST_RESERVE_PER_STEP_MICRO_USD) : null;
       const definitions = responseTools(tools);
       const send = () => fetchImpl('https://api.x.ai/v1/responses', {
         method: 'POST',
@@ -197,6 +201,9 @@ export function createXaiResponsesModel({ apiKey, model = 'grok-4.7', fetchImpl 
         return { id: item.call_id, name: item.name, arguments: args };
       });
       const telemetry = { ...modelTelemetry(result, model), reasoningEffort: effort ?? 'default' };
+      if (reservation && typeof telemetry.costUsd === 'number' && Number.isFinite(telemetry.costUsd) && telemetry.costUsd >= 0) {
+        await costReservation.reconcile(Math.round(telemetry.costUsd * 1_000_000), reservation.reservationId);
+      }
       if (calls.length) return { kind: 'tool_calls', calls, usage: result.usage ?? null, telemetry };
       const text = outputText(result);
       return text.trim() ? { kind: 'final', text, usage: result.usage ?? null, telemetry } : { kind: 'final', text: 'Jag fick inget textinnehåll från modellen.', telemetry };
