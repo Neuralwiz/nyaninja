@@ -69,7 +69,7 @@ test('a synthetic-only trial cannot be used as observed proof', async () => {
   const input = structuredClone(good);
   input.development.candidate.evidence[0].kind = 'synthetic';
   await assert.rejects(evaluateMissionTwin({ ...input, verifyTrial }),
-    /MISSION_TWIN_OBSERVED_EVIDENCE_REQUIRED/);
+    /MISSION_TWIN_SYNTHETIC_EVIDENCE_FORBIDDEN/);
 });
 
 test('baseline and candidate must use the exact same immutable development protocol', async () => {
@@ -125,4 +125,12 @@ test('Operator runtime refuses Mission Twin evaluation without a trusted indepen
   const runtime = createNyaNinjaRuntime({ runId: 'mission-twin-no-verifier' });
   await assert.rejects(runtime.evaluateMissionTwin(structuredClone(good)),
     /MISSION_TWIN_VERIFIER_UNAVAILABLE/);
+});
+
+
+test('trial receipts cannot be replayed across development and holdout', async () => {
+  const input = structuredClone(good);
+  input.holdout.candidate.trialId = input.development.candidate.trialId;
+  await assert.rejects(evaluateMissionTwin({ ...input, verifyTrial }),
+    /MISSION_TWIN_TRIAL_ID_REUSED/);
 });
