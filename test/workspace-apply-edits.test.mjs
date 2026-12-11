@@ -46,7 +46,8 @@ async function workspace(files = {}) {
   const calls = [];
   const coordinator = {
     readWorkspaceFile: input => store.readFile(input),
-    applyWorkspaceEdits: input => { calls.push(input); return store.applyEdits(input); }
+    applyWorkspaceEdits: input => { calls.push(input); return store.applyEdits(input); },
+    getWorkspaceSnapshot: () => store.getSnapshot()
   };
   const read = async path => (await store.readFile({ path, maxChars: 24000 }))?.content ?? null;
   return { storage, store, coordinator, calls, read };
@@ -191,6 +192,14 @@ test('dry_run validates and returns the would-be hashes without writing', async 
   assert.equal(out.applied, false);
   assert.equal(out.files[0].new_sha256, sha('const speed = 1;\nfunction tick() {\n  move(speed);\n  draw();\n}\n'));
   assert.deepEqual([out.files[0].lines_added, out.files[0].lines_removed], [2, 1]);
+  assert.equal(out.base_revision, 1);
+  assert.equal(out.review_capsule.schema, 'nyaninja/workspace-review-capsule/v1');
+  assert.match(out.review_capsule.digest, /^[a-f0-9]{64}$/);
+  assert.equal(out.review_capsule.files[0].old_sha256, sha(GAME));
+  assert.equal(out.review_capsule.files[0].new_sha256, out.files[0].new_sha256);
+  assert.match(out.review_capsule.files[0].preview.before, /move\(speed\)/);
+  assert.match(out.review_capsule.files[0].preview.after, /draw\(\)/);
+  assert.equal(JSON.stringify(out.review_capsule).includes('secret'), false);
   assert.equal(ws.calls.length, 0);
   assert.equal(await ws.read('src/game.js'), GAME);
 });
@@ -294,6 +303,24 @@ test('the agent loop dispatches workspace_apply_edits from a mocked model and jo
   assert.equal(latestBuildLedger([build, { ...receipt, output: { status: 'rejected', files: [] } }]).changedAfter, false);
 });
 
+
+test('dry_run rejects a workspace revision change while the review is being prepared', async () => {
+  const ws = await workspace({ 'src/game.js': GAME });
+  let reads = 0;
+  ws.coordinator.getWorkspaceSnapshot = async () => {
+    reads++;
+    const snapshot = await ws.store.getSnapshot();
+    return { ...snapshot, revision: reads === 1 ? snapshot.revision : snapshot.revision + 1 };
+  };
+  const out = await applyWorkspaceEdits({ coordinator: ws.coordinator, dryRun: true, edits: [
+    { path: 'src/game.js', expected_sha256: sha(GAME), new_content: GAME + 'draw();\n' }
+  ] });
+  assert.equal(out.status, 'rejected');
+  assert.equal(out.applied, false);
+  assert.equal(out.errors[0].code, 'WORKSPACE_REVISION_CHANGED_DURING_REVIEW');
+  assert.equal(ws.calls.length, 0);
+  assert.equal(await ws.read('src/game.js'), GAME);
+});
 
 test('exact replacement mode edits a large file through the same bounded-read and atomic CAS path', async () => {
   const body = 'prefix\n' + 'x'.repeat(200_000) + '\nneedle\nsuffix';
