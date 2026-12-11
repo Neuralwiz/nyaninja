@@ -231,21 +231,28 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       const record = botProfileRecord(normalized);
       let result;
       storage.transactionSync(() => {
-        if (storage.kv.get(recordKey)) fail('MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS');
+        const existing = storage.kv.get(recordKey);
+        if (existing && existing.digest !== record.digest) fail('MISSION_BOT_PROFILE_VERSION_CONFLICT');
         const currentKey = botRegistryCurrentKey(normalized.id);
         const current = storage.kv.get(currentKey);
+        if (current?.version === normalized.version && current.status === 'active') {
+          fail('MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS');
+        }
+        if (current?.version === normalized.version && current.status === 'retired') {
+          fail('MISSION_BOT_PROFILE_VERSION_RETIRED');
+        }
         const actualVersion = current?.status === 'active' ? current.version : null;
         if (actualVersion !== expectedCurrentVersion) fail('MISSION_BOT_REGISTRY_VERSION_CONFLICT');
-        if (Array.from(storage.kv.list({ prefix: botRegistryPrefix, limit: 1000 })).length >= 1000) {
+        if (!existing && Array.from(storage.kv.list({ prefix: botRegistryPrefix, limit: 1000 })).length >= 1000) {
           fail('MISSION_BOT_REGISTRY_HISTORY_LIMIT');
         }
-        if (!current) {
+        if (actualVersion === null) {
           const activeProfiles = Array.from(storage.kv.list({ prefix: key('bot-registry:current:'), limit: 33 }))
             .filter(([, value]) => value?.status === 'active');
           if (activeProfiles.length >= 32) fail('MISSION_BOT_REGISTRY_ACTIVE_LIMIT');
         }
         const now = new Date().toISOString();
-        storage.kv.put(recordKey, { ...record, createdBy: owner.id, createdAt: now });
+        if (!existing) storage.kv.put(recordKey, { ...record, createdBy: owner.id, createdAt: now });
         storage.kv.put(currentKey, { version: normalized.version, status: 'active', updatedAt: now, updatedBy: owner.id });
         result = { ...clone(normalized), digest: record.digest, status: 'active' };
       });
