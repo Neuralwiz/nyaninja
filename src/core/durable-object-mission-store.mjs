@@ -138,7 +138,7 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
   };
 
   return Object.freeze({
-    getCurrentProfileDigests({ workerAssignments = [] } = {}) {
+    getCurrentProfileDigests({ workerAssignments = [], compiledPlan = null } = {}) {
       return {
         capabilityProfileDigest: currentCapabilityProfileDigest(),
         botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, workerAssignments),
