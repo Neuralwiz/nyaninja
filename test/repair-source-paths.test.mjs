@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { isRepairModelSourcePath, selectRepairInspectPaths } from '../src/repair/source-paths.mjs';
+import { hasReproducibleBrowserRepairDiagnostics, isRepairModelSourcePath, selectRepairInspectPaths } from '../src/repair/source-paths.mjs';
 
 const file = (path, content = 'export const value = 1;') => ({
   path, content, sha256: createHash('sha256').update(content).digest('hex')
@@ -19,7 +19,7 @@ test('repair source scope excludes tests, generated files, hidden paths and exec
   for (const path of ['test/app.test.ts', 'src/app.spec.tsx', 'e2e/login.ts',
     'node_modules/pkg/index.js', 'dist/app.js', '.github/workflows/ci.yml',
     '.env', 'package.json', 'package-lock.json', 'pnpm-lock.yaml',
-    'wrangler.toml', '../outside.ts', '/absolute.ts', 'src\\outside.ts',
+    'wrangler.toml', 'packages/web/package.json', 'apps/api/pnpm-lock.yaml', '../outside.ts', '/absolute.ts', 'src\\outside.ts',
     'src/readme.md', 'src/secret.pem']) {
     assert.equal(isRepairModelSourcePath(path), false, path);
   }
@@ -60,4 +60,20 @@ test('repair source selection respects per-file, total-byte and count limits', (
   const none = selectRepairInspectPaths({ workspaceFiles: [file('package.json', '{}')] });
   assert.equal(none.status, 'not_run');
   assert.equal(none.reason, 'NO_SAFE_PROJECT_SOURCE_PATHS_WITHIN_MODEL_BUDGET');
+});
+
+test('browser, responsive and accessibility failures require a fresh candidate observation', () => {
+  assert.equal(hasReproducibleBrowserRepairDiagnostics([
+    { source: 'responsive', status: 'failed' }
+  ]), true);
+  assert.equal(hasReproducibleBrowserRepairDiagnostics([
+    { source: 'accessibility', status: 'failed' }
+  ]), true);
+  assert.equal(hasReproducibleBrowserRepairDiagnostics([
+    { source: 'browser', status: 'failed' }
+  ]), true);
+  assert.equal(hasReproducibleBrowserRepairDiagnostics([
+    { source: 'responsive', status: 'unknown' },
+    { source: 'exploration_advisory', status: 'measured' }
+  ]), false);
 });
