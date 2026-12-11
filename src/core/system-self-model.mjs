@@ -106,7 +106,7 @@ function journalSnapshot(journal) {
  * infers access to machines, accounts, networks or files outside those adapters.
  */
 export function buildSystemSelfModel({
-  runId, modelInfo = null, registry, toolCapabilities = null, missionMemory = false,
+  runId, model = null, registry, toolCapabilities = null, missionMemory = false,
   missionIdentity = null, missionExecutionCatalog = [], journal = null,
   policy = {}, specialists = [], workerProfiles = [], repository = null, sourceCommitSha = null,
   workspaceRevision = null
@@ -154,14 +154,14 @@ export function buildSystemSelfModel({
       }))
     };
   });
-  const model = {
+  const snapshot = {
     schema: SCHEMA,
     identity: {
       name: 'NyaNinja',
       role: 'one Operator coordinating policy-governed tools, missions and specialist reviews',
       activeModel: {
-        provider: safeText(modelInfo?.provider, 64) ?? 'unknown',
-        name: safeText(modelInfo?.name, 96) ?? 'unknown'
+        provider: safeText(model?.provider, 64) ?? 'unknown',
+        name: safeText(model?.name, 96) ?? 'unknown'
       },
       awarenessType: 'runtime_derived_operational_model_not_a_claim_of_consciousness'
     },
@@ -211,8 +211,8 @@ export function buildSystemSelfModel({
       'When the current evidence does not establish a fact, say that it is unknown and identify the observation needed.'
     ]
   };
-  const digest = createHash('sha256').update(canonicalJson(model)).digest('hex');
-  return Object.freeze({ ...model, digest });
+  const digest = createHash('sha256').update(canonicalJson(snapshot)).digest('hex');
+  return Object.freeze({ ...snapshot, digest });
 }
 
 export function formatSystemSelfModel(model) {
