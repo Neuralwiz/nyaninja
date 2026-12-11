@@ -11,7 +11,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const BASE = 'https://nyaninja.cryptchat.chat';
-const BUILD_PATHS = [/^wrangler\.jsonc$/, /^package(-lock)?\.json$/, /^(src|demo\/studio|container|test|scripts)\//];
+const BUILD_PATHS = [/^wrangler\.jsonc$/, /^package(-lock)?\.json$/, /^(src|demo\/studio|container|scripts)\//];
 const args = new Set(process.argv.slice(2));
 const dryRun = args.has('--dry-run');
 const direct = args.has('--direct');
