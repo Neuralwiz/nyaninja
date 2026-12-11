@@ -13,8 +13,9 @@ The first provider-control slice is implemented on the existing project Durable 
 - GitHub App user authorization uses a project-bound, single-use OAuth state with a ten-minute expiry.
 - Access and refresh tokens are encrypted by the existing project connection vault; only connection metadata is returned to the browser.
 - The provider lists repositories visible through the user's installations of the GitHub App. A repository must appear in that grant list before it can be snapshotted.
-- A repository snapshot resolves the requested ref to an immutable commit SHA, records the upstream tree SHA, validates tree entries, excludes secret-like paths, and stores a bounded, content-addressed manifest record in the same project Durable Object.
-- Snapshot responses explicitly report `materialization: not_run`. This is a pinned repository manifest, not yet a full source checkout, build, repair, or verification.
+- A repository snapshot resolves the requested ref to an immutable commit SHA, records the upstream tree SHA, validates tree entries, excludes secret-like paths, and stores a bounded manifest record in the same project Durable Object.
+- A separate owner-authorized materialization action revalidates the repository grant and exact commit/tree, fetches the pinned Git blobs, verifies Git object hashes plus per-file SHA-256, and persists the resulting text files as an immutable snapshot generation in the same Durable Object.
+- The snapshot generation is read back only through a server-side coordinator method that re-verifies every blob and the aggregate content digest. Import does not run package scripts, build commands, migrations or application code.
 
 Required Worker secrets are `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and the existing `CONNECTION_VAULT_ENCRYPTION_KEY`. The GitHub App should request only read access to repository metadata and contents, and should be installed only on repositories the user intends NyaNinja to access. Its user authorization callback must be configured as:
 
@@ -28,21 +29,29 @@ The first implemented endpoints are project-owner authenticated:
 - `POST /v1/projects/:projectId/connections/github/snapshot`
 - `GET /v1/projects/:projectId/connections/github/snapshots`
 - `GET /v1/projects/:projectId/connections/github/snapshots/:snapshotId`
+- `POST /v1/projects/:projectId/connections/github/snapshots/:snapshotId/materialize`
 - `DELETE /v1/projects/:projectId/connections/github/:accountId`
 
-The snapshot endpoint now also returns a read-only materialization preflight. It compares every manifest path and size with the current runner import policy and reports blockers before any file is copied. The Linux importer fails closed if a snapshot contains even one path it would otherwise filter out; a partial import can no longer look successful.
+The manifest response includes a runner-import preflight. It compares every manifest path and size with the current project-workspace policy. The ordinary Linux workspace importer now fails closed if even one path would be filtered out; partial imports can no longer look successful.
 
-The preflight is not a checkout. A result of `ready` means only that the manifest fits the current import limits and path policy; the endpoint still reports `materialization: not_run` until the pinned blobs are fetched, verified and persisted. A `blocked` result must not be sent to the current project-workspace importer.
+Keep two boundaries distinct:
+
+- **Source materialization** stores a complete, bounded, immutable text snapshot. It allows repository metadata such as `.github`, `.gitignore` and `wrangler.jsonc` to remain available as read-only source.
+- **Ordinary project-workspace import** still rejects protected/hidden paths. A preflight result of `blocked` means the snapshot cannot be copied into that writable workspace as-is; it does not prevent the dedicated immutable source snapshot from being stored.
+
+The materializer currently supports at most 300 files, 4 MiB total and 256 KiB per file, with four concurrent blob fetches. It rejects case-folding path collisions, invalid UTF-8/binary files, unsupported modes, missing blobs and any Git object or SHA-256 mismatch. The current first profile is text-only; binary assets need a separate bounded binary-store path before they can be included in an executable repository generation.
 
 ### Real benchmark target: Neuralwiz/agent
 
 The first external benchmark is the owner's separate `Neuralwiz/agent` repository, pinned read-only at commit `9939f5eb30fb2f0834cd491761393246f257abbb` (tree `499132f4015adbb7b360267b04365278696f447d`). Its observed Git tree contains 49 files and 198,672 bytes, comfortably below the current 300-file / 4-MiB text-workspace limits.
 
-The repository exposes a real integration mismatch: its source tree includes `.github/workflows/deploy.yml`, `.dev.vars.example`, `.gitignore` and `wrangler.jsonc`. The current project-workspace policy intentionally rejects hidden paths, GitHub workflow paths and Wrangler configuration. Those protections must not be weakened to make this benchmark pass. The snapshot preflight reports these paths as blockers, while ordinary source such as `src/core/security.ts` remains compatible.
+The repository exposes a real integration mismatch: its source tree includes `.github/workflows/deploy.yml`, `.dev.vars.example`, `.gitignore` and `wrangler.jsonc`. The current project-workspace policy intentionally rejects hidden paths, GitHub workflow paths and Wrangler configuration. Those protections must not be weakened to make this benchmark pass. The dedicated immutable snapshot store preserves these files read-only; the ordinary workspace preflight continues to report them as blockers.
 
-The benchmark's pinned main commit has a successful `Verify Agent build` workflow, which runs `npm test`, `npm run build`, a live Worker health check and a Cloudflare Access protection check. That is baseline evidence from the target repository's own CI, not a NyaNinja reproduction. NyaNinja must still fetch and verify the exact source blobs, create a Mission-bound immutable generation, and reproduce the baseline in its own isolated execution environment before claiming Project Rescue success.
+The benchmark's pinned main commit has a successful `Verify Agent build` workflow, which runs `npm test`, `npm run build`, a live Worker health check and a Cloudflare Access protection check. That is baseline evidence from the target repository's own CI, not a NyaNinja reproduction. The repository has no committed dependency lockfile, so a Project Rescue Mission must create and pin a generated dependency-resolution receipt before it can claim repeatable baseline/candidate execution.
 
-The next integration step is to materialize the pinned manifest's blobs into a dedicated repository snapshot store and bind that generation to a Mission and the existing execution container. No project workspace files are modified by the manifest endpoint.
+A controlled red fixture also exists on branch `benchmark/nyaninja-project-rescue-swedish-actions`, commit `db00af178d347e07826f633e430f19173b8265fd`. Its only change from the pinned main commit is a test-only addition to `tests/security.test.ts`; it adds Swedish identity/payment/submission labels that the current English-centric classifier treats as ordinary reads. This is a benchmark branch, not a change to Agent main. The expected failures were confirmed against the current classifier patterns; no CI run has been claimed for that branch.
+
+The next integration step is to bind the materialized snapshot generation to a Mission and feed its immutable source files into the existing RepairAgent and isolated execution path. The current materializer does not yet create a Mission-bound working copy, reproduce the red test, generate a candidate or run Browser Run against an external repository.
 
 ## Source identity
 
