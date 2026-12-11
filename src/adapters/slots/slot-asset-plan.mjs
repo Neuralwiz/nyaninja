@@ -188,6 +188,7 @@ export function createSlotAssetPlanTool({ projectCoordinator, projectId, getRunB
           ? projectCoordinator.getGameAssetBudget() : Promise.resolve(null),
         typeof getRunBudget === 'function' ? getRunBudget() : Promise.resolve(null)
       ]);
+      if (!Array.isArray(assets)) throw new Error('SLOT_ASSET_INVENTORY_UNAVAILABLE');
       const result = buildSlotAssetBatch({
         spec, existingAssets: assets, artDirection, styleBible, offset, batchSize
       });
