@@ -108,7 +108,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null
+  registry, bindings, authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -170,24 +170,29 @@ export function createMissionTaskDispatcher({
       // Never let a Mission write tool fall through to a shared project coordinator.
       // The isolated adapter must execute against a private materialization and return
       // its exact candidate diff for review + revision-CAS integration.
-      if (typeof executeWorkspaceTask !== 'function') fail('MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE');
+      if (typeof executeWorkspaceTask !== 'function' ||
+          typeof createTaskWorkspace !== 'function' ||
+          typeof integrateTaskWorkspaceResult !== 'function') fail('MISSION_ISOLATED_WORKSPACE_EXECUTOR_UNAVAILABLE');
+      const taskWorkspace = await createTaskWorkspace({
+        missionId: input.missionId, taskId: input.taskId, planDigest: input.planDigest
+      });
       const isolated = await executeWorkspaceTask({
         task: structuredClone(taskWithResolvedArguments),
         tool: { name: tool.name, version: tool.version, risk: tool.risk, effects: [...tool.effects] },
         arguments: structuredClone(args),
         context: executionContext,
+        taskWorkspace,
         executeTool: async (isolatedArgs, isolatedContext) => tool.execute(
           structuredClone(isolatedArgs),
-          { ...executionContext, ...isolatedContext, isolatedWorkspace: true }
+          { ...executionContext, ...isolatedContext, isolatedWorkspace: true, taskWorkspace }
         )
       });
       if (!isRecord(isolated) || !isRecord(isolated.output) ||
           !Array.isArray(isolated.edits) || typeof isolated.reviewCandidate !== 'function') {
         fail('MISSION_ISOLATED_WORKSPACE_RESULT_INVALID');
       }
-      const integration = await isolated.integrateCandidate?.({
-        edits: isolated.edits, reviewCandidate: isolated.reviewCandidate,
-        missionId: input.missionId, taskId: input.taskId, planDigest: input.planDigest
+      const integration = await integrateTaskWorkspaceResult({
+        taskWorkspace, edits: isolated.edits, reviewCandidate: isolated.reviewCandidate
       });
       if (!isRecord(integration) || integration.status !== 'integrated') {
         fail(integration?.reason ?? 'MISSION_ISOLATED_WORKSPACE_INTEGRATION_REQUIRED');
