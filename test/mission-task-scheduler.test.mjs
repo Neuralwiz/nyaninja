@@ -1,12 +1,90 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
-import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, createRemoteDurableObjectMissionTaskStore, runMissionTaskGraph } from '../src/core/mission-task-scheduler.mjs';
+import { createMemoryMissionTaskStore, createDurableObjectMissionTaskStore, createRemoteDurableObjectMissionTaskStore, runMissionTaskGraph, createMissionRecoveryEnvelope, verifyMissionRecoveryEnvelope } from '../src/core/mission-task-scheduler.mjs';
 
 const profiles = [{ id: 'code', version: '1', permissions: ['workspace.write', 'tests.run'], maxRisk: 'write' }];
 const task = (id, dependsOn = []) => ({ id, goal: `Complete ${id}`, capability: { id: 'code', version: '1' }, risk: 'write', permissions: ['workspace.write'], dependsOn, context: {}, resultSchema: 'nyaninja/task-result/v1' });
 const plan = tasks => compileMissionPlan({ plan: { schema: 'nyaninja/mission-plan/v1', missionId: 'm1', projectId: 'p1', maxParallelism: 2, tasks }, capabilityProfiles: profiles });
 const allow = async () => ({ allowed: true, approved: true });
+
+test('recovery envelope is stable for the same immutable execution identity and changes with executor version', () => {
+  const compiled = plan([task('build')]);
+  const buildTask = compiled.tasks.find(item => item.id === 'build');
+  const bindingV1 = {
+    schema: 'nyaninja/executor-binding/v1', kind: 'tool-registry-binding',
+    id: 'workspace.build', version: '2.1.0',
+    capability: { id: 'code', version: '1' }, worker: null,
+    toolContractDigest: 'a'.repeat(64)
+  };
+  const first = createMissionRecoveryEnvelope({ compiledPlan: compiled, task: buildTask, executionBinding: bindingV1 });
+  const resumed = createMissionRecoveryEnvelope({ compiledPlan: compiled, task: buildTask, executionBinding: bindingV1 });
+  const upgraded = createMissionRecoveryEnvelope({
+    compiledPlan: compiled, task: buildTask, executionBinding: { ...bindingV1, version: '2.2.0' }
+  });
+  assert.equal(verifyMissionRecoveryEnvelope(first), true);
+  assert.equal(first.digest, resumed.digest);
+  assert.equal(first.idempotencyKey, resumed.idempotencyKey);
+  assert.notEqual(first.digest, upgraded.digest);
+  assert.notEqual(first.idempotencyKey, upgraded.idempotencyKey);
+  assert.equal(verifyMissionRecoveryEnvelope({ ...first, taskId: 'other' }), false);
+});
+
+test('scheduler passes one recovery identity to executor and independent verifier', async () => {
+  const compiled = plan([task('inspect')]);
+  const store = createMemoryMissionTaskStore();
+  let execution = null;
+  let verification = null;
+  const result = await runMissionTaskGraph({
+    compiledPlan: compiled, store, authorizeTask: allow,
+    resolveExecutionBinding: ({ task: current }) => ({
+      schema: 'nyaninja/executor-binding/v1', kind: 'fixture',
+      id: 'inspect-tool', version: '4.0.0',
+      capability: current.capability, worker: current.worker ?? null
+    }),
+    executeTask: async input => {
+      execution = input;
+      return { ok: true };
+    },
+    verifyTask: async input => {
+      verification = input;
+      return { status: 'passed', resultDigest: input.resultDigest }
+    }
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(execution.recoveryEnvelope.digest, verification.recoveryEnvelope.digest);
+  assert.equal(execution.idempotencyKey, execution.recoveryEnvelope.idempotencyKey);
+  assert.equal(result.taskStates.inspect.recoveryEnvelope.digest, execution.recoveryEnvelope.digest);
+});
+
+test('expired lease quarantine preserves the exact recovery envelope for later reconciliation', async () => {
+  const compiled = plan([task('mutate')]);
+  const mutate = compiled.tasks.find(item => item.id === 'mutate');
+  const recoveryEnvelope = createMissionRecoveryEnvelope({
+    compiledPlan: compiled, task: mutate,
+    executionBinding: {
+      schema: 'nyaninja/executor-binding/v1', kind: 'fixture',
+      id: 'external-write', version: '3'
+    }
+  });
+  const store = createDurableObjectMissionTaskStore({ storage: fakeStorage() });
+  const base = {
+    projectId: compiled.projectId, missionId: compiled.missionId, planDigest: compiled.planDigest,
+    taskId: 'mutate', ownerId: 'operator', maxParallelism: 1, claimId: 'claim-recovery',
+    leaseExpiresAt: new Date(2000).toISOString(), recoveryEnvelope, now: 1000
+  };
+  assert.deepEqual(await store.claimTask(base), { claimed: true });
+  await assert.rejects(store.settleTask({
+    ...base, now: 2000, state: { status: 'completed', verification: { status: 'passed' } }
+  }), /MISSION_TASK_LEASE_EXPIRED/);
+  const state = (await store.getTaskStates(base)).mutate;
+  assert.equal(state.status, 'unknown');
+  assert.equal(state.recoveryEnvelope.digest, recoveryEnvelope.digest);
+  assert.equal(verifyMissionRecoveryEnvelope(state.recoveryEnvelope, {
+    missionId: compiled.missionId, projectId: compiled.projectId,
+    planDigest: compiled.planDigest, taskId: 'mutate'
+  }), true);
+});
 
 test('scheduler executes independent tasks concurrently and releases dependents only after verification', async () => {
   const compiled = plan([task('publish', ['build']), task('build', ['inspect']), task('inspect'), task('audit')]);
