@@ -214,7 +214,7 @@ export async function runMissionTaskGraph({
         (task.requiresApproval === true && authorization?.allowed === true && authorization?.approved !== true);
       if (!authorization?.allowed || (task.requiresApproval && authorization.approved !== true)) {
         const reason = awaitingApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
-        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason, recoveryEnvelopeDigest, idempotencyKey: recoveryEnvelope.idempotencyKey, worker: task.worker ?? null, capability: task.capability });
+        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
       }
       let executionBinding;
