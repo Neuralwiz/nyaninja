@@ -94,6 +94,21 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     }));
   }
 
+  const evaluatorDigestFor = binding => createHash('sha256').update(canonicalJson({
+    toolName: binding.toolName, toolVersion: binding.toolVersion,
+    toolCapabilities: [...binding.toolCapabilities].sort()
+  })).digest('hex');
+  const bindingFor = task => {
+    const key = task?.capability?.id + '@' + task?.capability?.version;
+    const binding = verifiers.get(key);
+    if (!binding || executors.get(key) === binding.toolName) return null;
+    const tool = registry.get(binding.toolName);
+    if (!tool || tool.availability !== true || tool.version !== binding.toolVersion ||
+        tool.risk !== 'read' || tool.approvalPolicy === 'always' ||
+        tool.capabilities.length !== binding.toolCapabilities.size ||
+        tool.capabilities.some(capability => !binding.toolCapabilities.has(capability))) return null;
+    return { id: binding.toolName, version: binding.toolVersion, evaluatorDigest: evaluatorDigestFor(binding) };
+  };
   const verifyTask = async ({ task, result, resultDigest, missionId, projectId, planDigest, recoveryEnvelope, signal }) => {
     const key = task?.capability?.id + '@' + task?.capability?.version;
     const binding = verifiers.get(key);
@@ -107,6 +122,11 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     if (tool.capabilities.length !== binding.toolCapabilities.size ||
         tool.capabilities.some(capability => !binding.toolCapabilities.has(capability))) {
       return notRun('MISSION_VERIFIER_CAPABILITY_MISMATCH');
+    }
+    if (recoveryEnvelope) {
+      const expected = recoveryEnvelope.executionBinding?.verifierBinding ?? null;
+      const actual = bindingFor(task);
+      if (!actual || canonicalJson(expected) !== canonicalJson(actual)) return notRun('MISSION_VERIFIER_BINDING_MISMATCH');
     }
     const input = {
       task: structuredClone(task),
@@ -129,17 +149,15 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
       const outputValidation = validateToolArguments(tool.outputSchema, output);
       if (!outputValidation.ok) return notRun('MISSION_VERIFIER_OUTPUT_CONTRACT_INVALID');
     }
-    const evaluatorDigest = createHash('sha256').update(canonicalJson({
-      toolName: binding.toolName,
-      toolVersion: binding.toolVersion,
-      toolCapabilities: [...binding.toolCapabilities].sort()
-    })).digest('hex');
-    return { ...output, evaluatorDigest };
+    return { ...output, evaluatorDigest: evaluatorDigestFor(binding) };
   };
+  verifyTask.bindingFor = bindingFor;
   verifyTask.reconcile = async ({ task, missionId, projectId, planDigest, recoveryEnvelope, idempotencyKey, signal }) => {
+    const expected = recoveryEnvelope?.executionBinding?.verifierBinding ?? null;
+    const actual = bindingFor(task);
+    if (!actual || !expected || canonicalJson(expected) !== canonicalJson(actual)) return null;
     const key = task?.capability?.id + '@' + task?.capability?.version;
     const binding = verifiers.get(key);
-    if (!binding || executors.get(key) === binding.toolName) return null;
     const tool = registry.get(binding.toolName);
     if (!tool || tool.availability !== true || tool.version !== binding.toolVersion ||
         tool.risk !== 'read' || tool.approvalPolicy === 'always' ||
@@ -159,15 +177,11 @@ export function createRegistryMissionVerifier({ registry, verifierBindings, exec
     });
     if (!isRecord(output) || !['completed', 'not_executed', 'unknown'].includes(output.outcome) ||
         !isRecord(output.evidence)) return null;
-    const evaluatorDigest = createHash('sha256').update(canonicalJson({
-      toolName: binding.toolName, toolVersion: binding.toolVersion,
-      toolCapabilities: [...binding.toolCapabilities].sort()
-    })).digest('hex');
     return {
       outcome: output.outcome,
       evidence: structuredClone(output.evidence),
       ...(output.result !== undefined ? { result: structuredClone(output.result) } : {}),
-      verifier: { id: binding.toolName, version: binding.toolVersion, evaluatorDigest }
+      verifier: actual
     };
   };
   return verifyTask;
