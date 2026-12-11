@@ -52,7 +52,7 @@ import { createBuildRepairContext, decideRepairAction } from '../repair/build-re
 import { createCloudflareRepairExecutor } from '../repair/cloudflare-sandbox-executor.mjs';
 import { createBrowserRepairDiagnosticAdapter } from '../adapters/browser/repair-diagnostics.mjs';
 import { resolveTrustedRepairEvaluator } from '../repair/evaluator-registry.mjs';
-import { selectRepairInspectPaths } from '../repair/source-paths.mjs';
+import { hasReproducibleBrowserRepairDiagnostics, selectRepairInspectPaths } from '../repair/source-paths.mjs';
 import { createXaiRepairProposalModel } from '../repair/xai-repair-proposal-model.mjs';
 import { isSensitiveProjectPath } from '../policy/write-scope.mjs';
 import { authorizeBrowserAct, authorizeBrowserUpload, createBrowserTools, validateBrowserDownload, validateBrowserSequence, validateBrowserTabs } from '../adapters/browser/browser-tools.mjs';
@@ -2578,9 +2578,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
       verification: evaluator.verification, testFileCount: evaluator.testFiles.length,
       workspaceRevision: snapshot.revision, artifactDigest: repairContext?.failureEvidence?.artifactDigest ?? null, inspectPaths });
     try {
-      const hasReproducibleBrowserFailure = repairContext.diagnostics.some(item =>
-        item.source === 'browser' && item.status === 'failed'
-      );
+      const hasReproducibleBrowserFailure = hasReproducibleBrowserRepairDiagnostics(repairContext.diagnostics);
       const browserDiagnosticAdapter = hasReproducibleBrowserFailure && activeGameArtifact &&
         activeGameArtifact.artifactDigest === repairContext.artifactDigest &&
         activeGameArtifact.workspaceRevision === snapshot.revision
