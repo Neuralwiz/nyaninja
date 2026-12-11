@@ -55,7 +55,7 @@ export function normalizeBotProfiles(profiles = []) {
       if (capabilityKeys.has(capabilityKey)) fail('MISSION_BOT_PROFILE_CAPABILITY_DUPLICATE');
       capabilityKeys.add(capabilityKey);
       return Object.freeze({ id: capability.id, version: capability.version });
-    });
+    }).sort((left, right) => left.id.localeCompare(right.id) || left.version.localeCompare(right.version));
     const workspaceScope = profile.workspaceScope ?? (profile.maxRisk === 'write' ? 'task_snapshot' : 'none');
     if (profile.maxRisk === 'write' && workspaceScope !== 'task_snapshot') fail('MISSION_BOT_PROFILE_WORKSPACE_SCOPE_INVALID');
     if (profile.maxRisk === 'read' && workspaceScope !== 'none') fail('MISSION_BOT_PROFILE_WORKSPACE_SCOPE_INVALID');
