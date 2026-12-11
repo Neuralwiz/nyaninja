@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createRunnerBridge, memoryRunnerStore } from '../src/runner/runner-bridge.mjs';
+import { createRunnerBridge, memoryRunnerStore, projectRunnerJobToMissionTaskState } from '../src/runner/runner-bridge.mjs';
 import { createDurableObjectRunnerStore } from '../src/runner/durable-object-store.mjs';
 import { createDurableObjectMissionStore } from '../src/core/durable-object-mission-store.mjs';
 
@@ -394,4 +394,40 @@ test('Runner settlement recovery quarantines unresolved runner outcomes', async 
   const [recovery] = await runner.listMissionTaskSettlements();
   assert.equal(recovery.state, 'needs_reconciliation');
   assert.equal(recovery.verification, null);
+});
+
+
+test('Runner-to-Mission projection accepts only matching terminal verification pairs', () => {
+  const base = {
+    jobId: 'runner-job-1', resultDigest: digest('result'), receiptDigest: digest('receipt'),
+    updatedAt: '2026-12-11T07:00:00.000Z',
+    verification: {
+      verifierId: 'independent-verifier', evaluatorSha256: digest('evaluator'),
+      evidenceDigest: digest('evidence'), status: 'passed'
+    }
+  };
+  const passed = projectRunnerJobToMissionTaskState({ ...base, state: 'completed' });
+  assert.equal(passed.status, 'completed');
+  assert.equal(passed.verification.status, 'passed');
+  assert.equal(passed.result.runnerJobId, 'runner-job-1');
+
+  const failed = projectRunnerJobToMissionTaskState({
+    ...base, state: 'failed', verification: { ...base.verification, status: 'failed' }
+  });
+  assert.equal(failed.status, 'completed');
+  assert.equal(failed.verification.status, 'failed');
+
+  for (const inconsistent of [
+    { ...base, state: 'completed', verification: { ...base.verification, status: 'failed' } },
+    { ...base, state: 'failed', verification: { ...base.verification, status: 'passed' } },
+    { ...base, state: 'cancelled', verification: base.verification },
+    { ...base, state: 'completed', verification: { ...base.verification, status: 'needs_human' } },
+    { ...base, state: 'completed', verification: { ...base.verification, status: 'not_run' } },
+    { ...base, state: 'completed', verification: { status: 'passed' } }
+  ]) {
+    const quarantined = projectRunnerJobToMissionTaskState(inconsistent);
+    assert.equal(quarantined.status, 'unknown');
+    assert.equal(typeof quarantined.reason, 'string');
+    assert.equal(quarantined.verification, undefined);
+  }
 });
