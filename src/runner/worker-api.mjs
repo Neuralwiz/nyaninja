@@ -6456,6 +6456,17 @@ export async function handleRepairControlRequest(request, env) {
           return response(200, { ok: true, projectId, profiles });
         } catch { return response(503, { ok: false, error: 'BOT_REGISTRY_READ_FAILED' }); }
       }
+      if (request.method === 'GET' && parts.length === 5) {
+        let id;
+        try { id = decodeURIComponent(parts[4]); }
+        catch { return response(400, { ok: false, error: 'MISSION_BOT_REGISTRY_QUERY_INVALID' }); }
+        const version = url.searchParams.get('version');
+        try {
+          const profile = await project.getBotProfile({ id, ...(version ? { version } : {}) });
+          return profile ? response(200, { ok: true, profile }) :
+            response(404, { ok: false, error: 'BOT_PROFILE_NOT_FOUND' });
+        } catch { return response(400, { ok: false, error: 'MISSION_BOT_REGISTRY_QUERY_INVALID' }); }
+      }
       if (request.method === 'POST' && parts.length === 4) {
         let body;
         try { body = await readJson(request, 24 * 1024); }
