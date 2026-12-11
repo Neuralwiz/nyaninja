@@ -4,6 +4,7 @@ import { runAgent } from './agent-loop.mjs';
 import { runMissionTaskGraph as executeMissionTaskGraph } from './mission-task-scheduler.mjs';
 import { createMissionTaskDispatcher } from './mission-task-dispatcher.mjs';
 import { evaluateMissionTwin as evaluateMissionTwinEvidence } from './mission-twin.mjs';
+import { rankCognitiveAttention } from './cognitive-attention.mjs';
 import { runRepairAgent, runRepairAgentLoop } from '../repair/repair-agent.mjs';
 import { createPatternEngine } from '../patterns/pattern-engine.mjs';
 import { createSubNinjaBridge } from '../patterns/subninja-bridge.mjs';
@@ -186,6 +187,31 @@ export function createNyaNinjaRuntime({
     return Object.freeze({ ...evaluation, journalReceipt: { id: receipt.id, hash: receipt.hash } });
   };
 
+  const evaluateCognitiveAttention = async input => {
+    const evaluation = rankCognitiveAttention(input);
+    const receipt = await sharedJournal.append({
+      kind: 'cognition',
+      name: 'cognition.attention_evaluated',
+      status: evaluation.status === 'interrupt_required' ? 'running' : 'completed',
+      input: {
+        missionId, projectId,
+        signalCount: evaluation.signalCount,
+        focusId: evaluation.focus?.id ?? null
+      },
+      output: {
+        status: evaluation.status,
+        focus: evaluation.focus,
+        ranked: evaluation.ranked,
+        deferred: evaluation.deferred,
+        policy: evaluation.policy
+      }
+    });
+    return Object.freeze({
+      ...evaluation,
+      journalReceipt: { id: receipt.id, hash: receipt.hash }
+    });
+  };
+
   const recordCausalExperiment = async experiment => {
     const result = await recordCausalExperimentInJournal({ journal: sharedJournal, experiment });
     if (result.status !== 'admitted' || typeof projectMemoryStore?.remember !== 'function') {
@@ -242,6 +268,7 @@ export function createNyaNinjaRuntime({
     recordCausalExperiment,
     findCausalLessons,
     evaluateMissionTwin,
+    evaluateCognitiveAttention,
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,

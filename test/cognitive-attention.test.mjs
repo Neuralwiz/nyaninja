@@ -1,0 +1,68 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { rankCognitiveAttention } from '../src/core/cognitive-attention.mjs';
+import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+
+const observed = [{ kind: 'observed', ref: 'journal:r7', digest: 'a'.repeat(64) }];
+const signal = (id, overrides = {}) => ({
+  id, kind: 'goal_progress', status: 'active',
+  severity: 40, urgency: 30, impact: 60, confidence: 90, freshness: 90, goalRelevance: 80,
+  evidence: observed, ...overrides
+});
+
+test('attention ranking is deterministic and keeps current focus unless a verified interrupt exists', () => {
+  const signals = [signal('later'), signal('current', { impact: 50 }), signal('urgent', {
+    severity: 92, urgency: 88, impact: 95, confidence: 96
+  })];
+  const result = rankCognitiveAttention({ signals, currentFocusId: 'current' });
+  assert.equal(result.status, 'interrupt_required');
+  assert.equal(result.focus.id, 'urgent');
+  assert.equal(result.policy.actionTaken, false);
+  assert.deepEqual(result.ranked.map(item => item.id), ['urgent', 'current', 'later']);
+});
+
+test('inferred or synthetic evidence cannot trigger an interrupt', () => {
+  const result = rankCognitiveAttention({
+    signals: [signal('unproven-danger', {
+      kind: 'safety', severity: 99, urgency: 99, confidence: 99,
+      evidence: [{ kind: 'inferred', ref: 'model:guess' }]
+    })]
+  });
+  assert.equal(result.status, 'focus_selected');
+  assert.equal(result.focus.id, 'unproven-danger');
+  assert.equal(result.ranked[0].interruptEligible, false);
+  assert.equal(result.ranked[0].reason, 'OBSERVED_EVIDENCE_REQUIRED_FOR_INTERRUPT');
+});
+
+test('resolved and stale signals are excluded; ties use stable ids', () => {
+  const result = rankCognitiveAttention({
+    signals: [
+      signal('zeta'),
+      signal('alpha'),
+      signal('resolved', { status: 'resolved', severity: 100 }),
+      signal('stale', { status: 'stale', severity: 100 })
+    ]
+  });
+  assert.deepEqual(result.ranked.map(item => item.id), ['alpha', 'zeta']);
+  assert.equal(result.signalCount, 2);
+});
+
+test('malformed, duplicated and oversized attention inputs fail closed', () => {
+  assert.throws(() => rankCognitiveAttention({ signals: [signal('x'), signal('x')] }),
+    /COGNITIVE_ATTENTION_SIGNAL_DUPLICATE/);
+  assert.throws(() => rankCognitiveAttention({ signals: [signal('x', { urgency: 101 })] }),
+    /COGNITIVE_ATTENTION_SCORE_INVALID/);
+  assert.throws(() => rankCognitiveAttention({ signals: Array(49).fill(signal('x')) }),
+    /COGNITIVE_ATTENTION_SIGNALS_INVALID/);
+});
+
+test('runtime journals the attention decision in its existing RunJournal', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'cognitive-attention-runtime-test' });
+  const result = await runtime.evaluateCognitiveAttention({
+    signals: [signal('build-blocker', { kind: 'blocker', severity: 75, urgency: 70 })]
+  });
+  assert.equal(result.status, 'focus_selected');
+  assert.match(result.journalReceipt.hash, /^[a-f0-9]{64}$/);
+  assert.equal(runtime.journal.entries.at(-1).name, 'cognition.attention_evaluated');
+  assert.equal(runtime.journal.entries.at(-1).status, 'completed');
+});

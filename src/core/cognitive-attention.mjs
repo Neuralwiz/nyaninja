@@ -1,0 +1,106 @@
+import { createHash } from 'node:crypto';
+import { canonicalJson } from './journal.mjs';
+
+const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const fail = code => { throw new Error(code); };
+const clamp = value => Math.max(0, Math.min(100, value));
+const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+const KINDS = new Set(['blocker', 'safety', 'deadline', 'goal_progress', 'knowledge_gap', 'opportunity']);
+const STATUSES = new Set(['active', 'resolved', 'stale']);
+const MAX_SIGNALS = 48;
+const MAX_EVIDENCE = 8;
+
+function validateSignal(signal, index) {
+  const label = String(index);
+  if (!isRecord(signal) ||
+      typeof signal.id !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/.test(signal.id) ||
+      !KINDS.has(signal.kind) || !STATUSES.has(signal.status ?? 'active')) {
+    fail('COGNITIVE_ATTENTION_SIGNAL_INVALID:' + label);
+  }
+  for (const field of ['severity', 'urgency', 'impact', 'confidence', 'freshness', 'goalRelevance']) {
+    const value = signal[field];
+    if (!Number.isFinite(value) || value < 0 || value > 100) {
+      fail('COGNITIVE_ATTENTION_SCORE_INVALID:' + label + ':' + field);
+    }
+  }
+  if (!Array.isArray(signal.evidence) || signal.evidence.length > MAX_EVIDENCE ||
+      signal.evidence.some(item => !isRecord(item) ||
+        !['observed', 'inferred', 'synthetic'].includes(item.kind) ||
+        typeof item.ref !== 'string' || !item.ref.trim() || item.ref.length > 200 ||
+        (item.digest != null && !/^[a-f0-9]{64}$/.test(item.digest)))) {
+    fail('COGNITIVE_ATTENTION_EVIDENCE_INVALID:' + label);
+  }
+  const observedEvidence = signal.evidence.filter(item => item.kind === 'observed');
+  const confidence = signal.confidence / 100;
+  const score = Math.round(
+    signal.severity * 0.22 +
+    signal.urgency * 0.20 +
+    signal.impact * 0.20 +
+    signal.confidence * 0.16 +
+    signal.freshness * 0.10 +
+    signal.goalRelevance * 0.12
+  );
+  const interrupt = (signal.kind === 'safety' && signal.severity >= 70 && confidence >= 0.75) ||
+    (signal.severity >= 90 && signal.urgency >= 85 && confidence >= 0.85);
+  return Object.freeze({
+    id: signal.id,
+    kind: signal.kind,
+    score,
+    status: signal.status ?? 'active',
+    observedEvidenceCount: observedEvidence.length,
+    evidenceCount: signal.evidence.length,
+    evidenceDigest: digest(signal.evidence),
+    interruptEligible: interrupt && observedEvidence.length > 0,
+    reason: interrupt && observedEvidence.length === 0
+      ? 'OBSERVED_EVIDENCE_REQUIRED_FOR_INTERRUPT'
+      : null
+  });
+}
+
+/**
+ * Deterministic executive attention arbitration. It ranks bounded signals but
+ * never executes tools, changes mission state or grants authority.
+ * Inferred/synthetic evidence may inform monitoring, never an interrupt.
+ */
+export function rankCognitiveAttention({ signals, currentFocusId = null, maxFocus = 5 } = {}) {
+  if (!Array.isArray(signals) || signals.length > MAX_SIGNALS) fail('COGNITIVE_ATTENTION_SIGNALS_INVALID');
+  if (currentFocusId !== null && (typeof currentFocusId !== 'string' || currentFocusId.length > 120)) {
+    fail('COGNITIVE_ATTENTION_FOCUS_INVALID');
+  }
+  if (!Number.isSafeInteger(maxFocus) || maxFocus < 1 || maxFocus > 8) fail('COGNITIVE_ATTENTION_POLICY_INVALID');
+  const ids = new Set();
+  const validated = signals.map(validateSignal);
+  for (const item of validated) {
+    if (ids.has(item.id)) fail('COGNITIVE_ATTENTION_SIGNAL_DUPLICATE');
+    ids.add(item.id);
+  }
+  const active = validated.filter(item => item.status === 'active');
+  const ranked = active.sort((a, b) =>
+    Number(b.interruptEligible) - Number(a.interruptEligible) ||
+    b.score - a.score ||
+    a.id.localeCompare(b.id)
+  );
+  const interrupt = ranked.find(item => item.interruptEligible) ?? null;
+  const focus = interrupt ?? ranked.find(item => item.id === currentFocusId) ??
+    ranked.find(item => item.score >= 45) ?? null;
+  const selected = focus ? ranked.filter(item => item.id !== focus.id).slice(0, maxFocus - 1) : ranked.slice(0, maxFocus);
+  const deferred = ranked.filter(item => !selected.some(chosen => chosen.id === item.id) && item.id !== focus?.id)
+    .map(item => ({ id: item.id, score: item.score, kind: item.kind }));
+  return Object.freeze({
+    schema: 'nyaninja/cognitive-attention/v1',
+    status: interrupt ? 'interrupt_required' : focus ? 'focus_selected' : 'no_active_signal',
+    signalCount: active.length,
+    focus: focus ? Object.freeze({ id: focus.id, kind: focus.kind, score: focus.score }) : null,
+    ranked: Object.freeze([...(focus ? [focus] : []), ...selected].slice(0, maxFocus)
+      .map(item => Object.freeze({ id: item.id, kind: item.kind, score: item.score,
+        interruptEligible: item.interruptEligible, reason: item.reason }))),
+    deferred: Object.freeze(deferred),
+    policy: Object.freeze({
+      maxFocus,
+      currentFocusRetained: Boolean(focus && focus.id === currentFocusId && !interrupt),
+      interruptRequiresObservedEvidence: true,
+      modelMayOverridePolicy: false,
+      actionTaken: false
+    })
+  });
+}
