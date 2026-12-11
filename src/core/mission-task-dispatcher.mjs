@@ -348,7 +348,8 @@ export function createMissionTaskDispatcher({
       let outcome = ['completed', 'not_executed', 'unknown'].includes(inspection.outcome)
         ? inspection.outcome : 'unknown';
       const evidence = structuredClone(inspection.evidence);
-      if (typeof evidence.source !== 'string' || !evidence.source.trim() || evidence.source.length > 120 ||
+      if (new TextEncoder().encode(canonicalJson(evidence)).byteLength > 8192 ||
+          typeof evidence.source !== 'string' || !evidence.source.trim() || evidence.source.length > 120 ||
           evidence.operationKey !== envelope.idempotencyKey ||
           !['committed', 'absent', 'indeterminate'].includes(evidence.observedStatus) ||
           !/^[a-f0-9]{64}$/.test(evidence.sourceDigest ?? '') ||
@@ -432,6 +433,7 @@ export function createMissionTaskDispatcher({
             version: tool.version,
             capability: { id: binding.capabilityId, version: binding.capabilityVersion },
             worker: worker ? { id: worker.id, version: worker.version } : null,
+            verifierBinding: typeof verifyTask.bindingFor === 'function' ? verifyTask.bindingFor(task) : null,
             binding: {
               permissions: [...binding.permissions].sort(),
               toolCapabilities: [...binding.toolCapabilities].sort()
