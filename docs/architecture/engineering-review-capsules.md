@@ -49,6 +49,7 @@ The current change provides the bounded, digest-bound review data contract and s
 - Dry run produces a deterministic capsule digest for the same revision and patch.
 - Dry run never mutates files or advances the workspace revision.
 - Stale workspace revision during review returns a rejection and no write.
+- If the coordinator cannot provide a revision pin, dry-run review fails closed.
 - Any stale per-file SHA rejects the whole later apply batch.
 - Capsule contains bounded before/after excerpts and exact old/new hashes.
 - A successful apply returns the authoritative new workspace revision and hashes.
