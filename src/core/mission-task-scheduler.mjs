@@ -605,7 +605,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
       storage.transactionSync(() => {
         const current = storage.kv.get(key);
         const envelope = current?.state?.recoveryEnvelope;
-        if (!current || current.state?.status !== 'unknown' ||
+        if (!current ||
             !verifyMissionRecoveryEnvelope(envelope, {
               missionId: input.missionId, projectId: input.projectId,
               planDigest: input.planDigest, taskId: input.taskId
@@ -617,6 +617,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           outcome = { reconciled: false, reason: 'ALREADY_RECONCILED', status: current.state.status };
           return;
         }
+        if (current.state?.status !== 'unknown') fail('MISSION_TASK_RECONCILIATION_STATE_INVALID');
         const base = { ...current.state, reconciliation: proof, reconciledAt: new Date(input.now).toISOString() };
         if (proof.outcome === 'completed') {
           storage.kv.put(key, {
@@ -785,7 +786,7 @@ export function createMemoryMissionTaskStore() {
     },
     async reconcileTask(input) {
       const row = rows.get(keyOf(input));
-      if (!Number.isFinite(input.now) || row?.state?.status !== 'unknown' ||
+      if (!Number.isFinite(input.now) || !row ||
           !verifyMissionRecoveryEnvelope(row.state.recoveryEnvelope, {
             missionId: input.missionId, projectId: input.projectId,
             planDigest: input.planDigest, taskId: input.taskId
@@ -796,6 +797,7 @@ export function createMemoryMissionTaskStore() {
       if (row.state.reconciliation?.evidenceDigest === proof.evidenceDigest) {
         return { reconciled: false, reason: 'ALREADY_RECONCILED', status: row.state.status };
       }
+      if (row.state.status !== 'unknown') fail('MISSION_TASK_RECONCILIATION_STATE_INVALID');
       const base = { ...row.state, reconciliation: proof, reconciledAt: new Date(input.now).toISOString() };
       if (proof.outcome === 'completed') {
         row.state = {
