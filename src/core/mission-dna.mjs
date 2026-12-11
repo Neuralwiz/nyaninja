@@ -132,3 +132,68 @@ export function compareMissionDna(left, right) {
 }
 
 export { MAX_EVENTS as MAX_MISSION_DNA_EVENTS };
+
+/**
+ * Project explicit, recorded relationships into a graph.
+ * No edge is inferred from timestamps, adjacency, shared task labels or hashes
+ * other than a directly recorded parentReceiptHash.
+ */
+export function buildMissionCausalGraph(snapshot) {
+  if (snapshot?.schema !== 'nyaninja/mission-dna/v1' || snapshot.chainIntegrity !== 'verified' ||
+      !Array.isArray(snapshot.events)) fail('MISSION_DNA_GRAPH_REQUIRES_VERIFIED_SNAPSHOT');
+  const nodes = snapshot.events.map(event => Object.freeze({
+    id: event.id, receiptHash: event.receiptHash, name: event.name,
+    kind: event.kind, status: event.status, runId: event.runId, seq: event.seq,
+    taskId: event.identity?.taskId ?? null,
+    correlationId: event.lineage?.correlationId ?? null
+  }));
+  const byCorrelation = new Map();
+  const byReceipt = new Map(nodes.map(node => [node.receiptHash, node.id]));
+  for (const event of snapshot.events) {
+    const correlationId = event.lineage?.correlationId;
+    if (correlationId) {
+      const bucket = byCorrelation.get(correlationId) ?? [];
+      bucket.push(event);
+      byCorrelation.set(correlationId, bucket);
+    }
+  }
+  const edges = [];
+  const unresolved = [];
+  const addEdge = (from, to, relation, evidence) => {
+    if (!from || !to || from === to) return;
+    edges.push(Object.freeze({ id: relation + ':' + from + ':' + to, from, to, relation, evidence }));
+  };
+  for (const event of snapshot.events) {
+    const from = event.id;
+    const { causationId, parentReceiptHash } = event.lineage ?? {};
+    if (causationId) {
+      const parents = byCorrelation.get(causationId) ?? [];
+      if (parents.length) {
+        for (const parent of parents) addEdge(parent.id, from, 'explicit_causation', 'recorded_causation_id');
+      } else unresolved.push(Object.freeze({ eventId: from, relation: 'explicit_causation', reference: causationId }));
+    }
+    if (parentReceiptHash) {
+      const parentId = byReceipt.get(parentReceiptHash);
+      if (parentId) addEdge(parentId, from, 'parent_receipt', 'recorded_parent_receipt_hash');
+      else unresolved.push(Object.freeze({ eventId: from, relation: 'parent_receipt', reference: parentReceiptHash }));
+    }
+  }
+  const edgeIds = new Set();
+  const uniqueEdges = edges.filter(edge => {
+    if (edgeIds.has(edge.id)) return false;
+    edgeIds.add(edge.id);
+    return true;
+  });
+  return Object.freeze({
+    schema: 'nyaninja/mission-causal-graph/v1',
+    missionId: snapshot.missionId,
+    sourceDnaDigest: snapshot.dnaDigest ?? null,
+    chainIntegrity: 'verified',
+    edgeSemantics: 'explicit_references_only',
+    nodes: Object.freeze(nodes),
+    edges: Object.freeze(uniqueEdges),
+    unresolvedReferences: Object.freeze(unresolved),
+    causalConclusion: 'not_asserted',
+    outcomeConclusion: 'not_asserted'
+  });
+}
