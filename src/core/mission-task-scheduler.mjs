@@ -24,11 +24,11 @@ const DEFINITIVE_PRE_EXECUTION_FAILURES = new Set([
   'MISSION_TASK_WORKSPACE_INTEGRATION_ADAPTERS_REQUIRED'
 ]);
 
-function boundedRecord(value, code) {
+function boundedRecord(value, code, maxBytes = MAX_RESULT_BYTES) {
   if (!isRecord(value) || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) fail(code);
   let encoded;
   try { encoded = canonicalJson(value); } catch { fail(code); }
-  if (new TextEncoder().encode(encoded).byteLength > MAX_RESULT_BYTES) fail('MISSION_TASK_RESULT_TOO_LARGE');
+  if (new TextEncoder().encode(encoded).byteLength > maxBytes) fail('MISSION_TASK_RESULT_TOO_LARGE');
   return JSON.parse(encoded);
 }
 
@@ -104,7 +104,20 @@ export async function runMissionTaskGraph({
           await emit({ type: 'mission.task_blocked', taskId, reason: 'DEPENDENCY_INPUT_BUDGET_EXCEEDED' });
           return { taskId, claimed: false, status: 'blocked', reason: 'DEPENDENCY_INPUT_BUDGET_EXCEEDED' };
         }
-        dependencyResults[dependencyId] = { result: dependencyResult, resultDigest: dependency.resultDigest };
+        const sourceTask = compiledPlan.tasks.find(item => item.id === dependencyId);
+        dependencyResults[dependencyId] = {
+          result: dependencyResult,
+          resultDigest: dependency.resultDigest,
+          provenance: {
+            schema: 'nyaninja/knowledge-handoff/v1',
+            missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
+            planDigest: compiledPlan.planDigest, taskId: dependencyId,
+            worker: sourceTask?.worker ?? null, capability: sourceTask?.capability ?? null,
+            resultDigest: dependency.resultDigest,
+            verificationDigest: digest(canonicalJson(dependency.verification)),
+            verificationStatus: 'passed', completedAt: dependency.completedAt ?? null
+          }
+        };
       }
       const claimId = randomUUID();
       let authorization;
@@ -114,26 +127,35 @@ export async function runMissionTaskGraph({
         (task.requiresApproval === true && authorization?.allowed === true && authorization?.approved !== true);
       if (!authorization?.allowed || (task.requiresApproval && authorization.approved !== true)) {
         const reason = awaitingApproval ? 'OWNER_APPROVAL_REQUIRED' : (authorization?.reason || 'TASK_POLICY_DENIED');
-        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason });
+        await emit({ type: awaitingApproval ? 'mission.task_approval_required' : 'mission.task_authorization_blocked', taskId, reason, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: false, status: awaitingApproval ? 'awaiting_approval' : 'blocked', reason };
+      }
+      if (requiredDependencyIds.length) {
+        await emit({
+          type: 'mission.task_handoff', taskId, worker: task.worker ?? null, capability: task.capability,
+          handoffs: requiredDependencyIds.map(dependencyId => ({ taskId: dependencyId, ...dependencyResults[dependencyId].provenance }))
+        });
       }
       const claim = await store.claimTask({
         missionId: compiledPlan.missionId, projectId: compiledPlan.projectId,
         planDigest: compiledPlan.planDigest, taskId, claimId, ownerId, maxParallelism: compiledPlan.maxParallelism,
-        leaseExpiresAt: new Date(now() + taskTimeoutMs + leaseGraceMs).toISOString(), now: now()
+        ...(task.worker ? { workerId: task.worker.id, workerVersion: task.worker.version,
+          maxWorkerParallelism: task.workerLimits?.maxParallelTasks ?? 1 } : {}),
+        leaseExpiresAt: new Date(now() + Math.min(taskTimeoutMs, task.workerLimits?.maxExecutionMs ?? taskTimeoutMs) + leaseGraceMs).toISOString(), now: now()
       });
       if (!claim?.claimed) {
-        await emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE' });
+        await emit({ type: 'mission.task_claim_unavailable', taskId, reason: claim?.reason || 'CLAIM_UNAVAILABLE', worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: false };
       }
-      await emit({ type: 'mission.task_started', taskId, claimId });
+      await emit({ type: 'mission.task_started', taskId, claimId, worker: task.worker ?? null, capability: task.capability });
       const controller = new AbortController();
       let timer;
       const abortFromParent = () => controller.abort();
       if (signal?.aborted) controller.abort();
       else signal?.addEventListener('abort', abortFromParent, { once: true });
+      const effectiveTaskTimeoutMs = Math.min(taskTimeoutMs, task.workerLimits?.maxExecutionMs ?? taskTimeoutMs);
       const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => { controller.abort(); reject(new Error('MISSION_TASK_TIMEOUT')); }, Math.min(taskTimeoutMs, remaining()));
+        timer = setTimeout(() => { controller.abort(); reject(new Error('MISSION_TASK_TIMEOUT')); }, Math.min(effectiveTaskTimeoutMs, remaining()));
       });
       try {
         const execution = Promise.resolve().then(() => executeTask({
@@ -156,10 +178,10 @@ export async function runMissionTaskGraph({
             planDigest: compiledPlan.planDigest, taskId, claimId,
             leaseExpiresAt: new Date(now() + deferredLeaseMs).toISOString(), now: now()
           });
-          await emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId });
+          await emit({ type: 'mission.task_deferred', taskId, claimId, runnerJobId: rawResult.runnerJobId, worker: task.worker ?? null, capability: task.capability });
           return { taskId, claimed: true, deferred: true, runnerJobId: rawResult.runnerJobId, status: 'in_progress' };
         }
-        const result = boundedRecord(rawResult, 'MISSION_TASK_RESULT_INVALID');
+        const result = boundedRecord(rawResult, 'MISSION_TASK_RESULT_INVALID', task.workerLimits?.maxOutputBytes ?? MAX_RESULT_BYTES);
         const resultDigest = digest(canonicalJson(result));
         let verification;
         try {
@@ -183,7 +205,7 @@ export async function runMissionTaskGraph({
           planDigest: compiledPlan.planDigest, taskId, claimId,
           state: { status: 'completed', result, resultDigest, verification, completedAt: new Date(now()).toISOString() }, now: now()
         });
-        await emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest });
+        await emit({ type: 'mission.task_completed', taskId, verification: verification.status, resultDigest, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: true, status: 'completed', verification: verification.status };
       } catch (error) {
         // A definitive permit rejection happens before the bound tool is called:
@@ -204,7 +226,7 @@ export async function runMissionTaskGraph({
             now: now()
           });
         } catch {}
-        await emit({ type: definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason });
+        await emit({ type: definitiveRejection ? 'mission.task_blocked' : 'mission.task_unknown', taskId, reason, worker: task.worker ?? null, capability: task.capability });
         return { taskId, claimed: true, status: definitiveRejection ? 'blocked' : 'unknown', reason };
       } finally {
         clearTimeout(timer);
@@ -253,7 +275,10 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
     async claimTask(input) {
       const key = rowKey(input);
       if (typeof input.claimId !== 'string' || !input.claimId.trim() || input.claimId.length > 160 ||
-          typeof input.ownerId !== 'string' || !input.ownerId.trim() || !Number.isInteger(input.maxParallelism) || input.maxParallelism < 1 || input.maxParallelism > 4 || !Number.isFinite(Date.parse(input.leaseExpiresAt)) ||
+          typeof input.ownerId !== 'string' || !input.ownerId.trim() || !Number.isInteger(input.maxParallelism) || input.maxParallelism < 1 || input.maxParallelism > 4 ||
+          ((input.workerId === undefined) !== (input.workerVersion === undefined)) ||
+          (input.workerId !== undefined && (typeof input.workerId !== 'string' || !/^[a-z][a-z0-9_-]{1,63}$/.test(input.workerId) || typeof input.workerVersion !== 'string' || !input.workerVersion.trim() || input.workerVersion.length > 64 || !Number.isInteger(input.maxWorkerParallelism) || input.maxWorkerParallelism < 1 || input.maxWorkerParallelism > 4)) ||
+          !Number.isFinite(Date.parse(input.leaseExpiresAt)) ||
           !Number.isFinite(input.now)) fail('MISSION_TASK_CLAIM_INVALID');
       let result;
       storage.transactionSync(() => {
@@ -266,14 +291,19 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           return;
         }
         let active = 0;
+        let workerActive = 0;
         for (const [activeKey, row] of storage.kv.list({ prefix: identityPrefix(input) })) {
           if (activeKey === key || row?.state?.status !== 'running') continue;
           if (Date.parse(row.state.leaseExpiresAt) <= input.now) {
             storage.kv.put(activeKey, { ...row, state: { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN', observedAt: new Date(input.now).toISOString() } });
-          } else active += 1;
+          } else {
+            active += 1;
+            if (input.workerId && row?.worker?.id === input.workerId && row?.worker?.version === input.workerVersion) workerActive += 1;
+          }
         }
         if (active >= input.maxParallelism) { result = { claimed: false, reason: 'PARALLELISM_LIMIT' }; return; }
-        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, state: {
+        if (input.workerId && workerActive >= input.maxWorkerParallelism) { result = { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' }; return; }
+        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion } } : {}), state: {
           status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
         } });
         result = { claimed: true };
@@ -314,7 +344,7 @@ export function createDurableObjectMissionTaskStore({ storage, prefix = 'nyaninj
           leaseExpired = true;
           return;
         }
-        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, state: clone(input.state) });
+        storage.kv.put(key, { taskId: input.taskId, claimId: input.claimId, ...(current.worker ? { worker: current.worker } : {}), state: clone(input.state) });
         settled = true;
       });
       if (leaseExpired) fail('MISSION_TASK_LEASE_EXPIRED');
@@ -401,13 +431,18 @@ export function createMemoryMissionTaskStore() {
       }
       const prefix = [input.projectId, input.missionId, input.planDigest].join(':') + ':';
       let active = 0;
+      let workerActive = 0;
       for (const [existingKey, row] of rows) {
         if (!existingKey.startsWith(prefix) || row.state.status !== 'running') continue;
         if (Date.parse(row.state.leaseExpiresAt) <= input.now) row.state = { status: 'unknown', reason: 'TASK_LEASE_EXPIRED_OUTCOME_UNKNOWN' };
-        else active += 1;
+        else {
+          active += 1;
+          if (input.workerId && row.worker?.id === input.workerId && row.worker?.version === input.workerVersion) workerActive += 1;
+        }
       }
       if (active >= input.maxParallelism) return { claimed: false, reason: 'PARALLELISM_LIMIT' };
-      rows.set(key, { taskId: input.taskId, claimId: input.claimId, state: {
+      if (input.workerId && workerActive >= input.maxWorkerParallelism) return { claimed: false, reason: 'BOT_PARALLELISM_LIMIT' };
+      rows.set(key, { taskId: input.taskId, claimId: input.claimId, ...(input.workerId ? { worker: { id: input.workerId, version: input.workerVersion } } : {}), state: {
         status: 'running', claimId: input.claimId, ownerId: input.ownerId, leaseExpiresAt: input.leaseExpiresAt
       } });
       return { claimed: true };

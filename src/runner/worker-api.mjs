@@ -2499,11 +2499,14 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     typeof projectCoordinator.reserveMissionModelCost === 'function' &&
     typeof projectCoordinator.settleMissionModelCost === 'function'
     ? Object.freeze({
-        reserve: ({ reservationId, amountMicroUsd }) => projectCoordinator.reserveMissionModelCost({
-          missionId, reservationId, amountMicroUsd
+        reserve: ({ reservationId, amountMicroUsd, workerId, workerVersion, workerBudgetMicroUsd }) => projectCoordinator.reserveMissionModelCost({
+          missionId, reservationId, amountMicroUsd, workerId, workerVersion, workerBudgetMicroUsd
         }),
-        settle: ({ reservationId, actualMicroUsd, costSource, outcome }) => projectCoordinator.settleMissionModelCost({
-          missionId, reservationId, actualMicroUsd, costSource, outcome
+        settle: ({ reservationId, actualMicroUsd, costSource, outcome, workerId, workerVersion, workerBudgetMicroUsd }) => projectCoordinator.settleMissionModelCost({
+          missionId, reservationId, actualMicroUsd, costSource, outcome, workerId, workerVersion, workerBudgetMicroUsd
+        }),
+        get: ({ workerId, workerVersion, workerBudgetMicroUsd } = {}) => projectCoordinator.getMissionModelCostBudget({
+          missionId, workerId, workerVersion, workerBudgetMicroUsd
         })
       })
     : null;
@@ -2525,7 +2528,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
     ? await projectCoordinator.listBotProfiles({ limit: 100 })
     : configuredBotProfiles;
   const runtime = durableProjectReady
-    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles })
+    ? await createProjectNyaNinjaRuntime({ runId, coordinator: projectCoordinator, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles, missionModelCostBudget })
     : createNyaNinjaRuntime({ runId, projectId, missionId, attemptId, specialists: subNinjaSpecialists, botProfiles });
   emit({ type: 'agent.persistence', mode: durableProjectReady ? 'durable' : 'ephemeral' });
   const registry = new ToolRegistry();

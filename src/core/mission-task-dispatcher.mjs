@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { validateToolArguments } from './tool-registry.mjs';
 import { runMissionTaskGraph } from './mission-task-scheduler.mjs';
-import { normalizeBotProfiles, resolveBotProfile } from './bot-profiles.mjs';
+import { normalizeBotProfiles, resolveBotProfile, resolveBotProfileLimits } from './bot-profiles.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const RISK = Object.freeze({ read: 0, write: 1, external: 2 });
@@ -109,7 +109,7 @@ function validateBindings(bindings) {
  * supply schema-validated arguments, never a tool name or executable capability.
  */
 export function createMissionTaskDispatcher({
-  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null
+  registry, bindings, botProfiles = [], authorizeTask, verifyTask, consumeApproval = null, costBudget = null, now, ownerId = 'commander', executeWorkspaceTask = null, createTaskWorkspace = null, integrateTaskWorkspaceResult = null
 } = {}) {
   if (typeof registry?.get !== 'function') fail('MISSION_TOOL_REGISTRY_REQUIRED');
   if (typeof authorizeTask !== 'function' || typeof verifyTask !== 'function') {
@@ -136,17 +136,19 @@ export function createMissionTaskDispatcher({
       fail('MISSION_TOOL_CAPABILITY_BINDING_MISMATCH');
     }
     const worker = task.worker ? resolveBotProfile(trustedBotProfiles, task.worker, task) : null;
+    const workerLimits = worker ? resolveBotProfileLimits(worker) : null;
+    if (worker && task.workerLimits && canonicalJson(task.workerLimits) !== canonicalJson(workerLimits)) fail('MISSION_BOT_LIMITS_CHANGED');
     const writesWorkspace = tool.effects.includes('workspace.write') ||
       tool.effects.includes('workspace.delete') || tool.capabilities.includes('workspace.write');
     if (worker && task.risk === 'write' && !writesWorkspace) {
       fail('MISSION_BOT_WRITE_TOOL_REQUIRES_TASK_SNAPSHOT');
     }
-    return { binding, tool, worker };
+    return { binding, tool, worker, workerLimits };
   };
 
   const executeTask = async input => {
     const { task, signal, idempotencyKey, dependencyResults } = input;
-    const { tool, worker } = resolveTool(task);
+    const { tool, worker, workerLimits } = resolveTool(task);
     const args = resolveTaskArguments(task, dependencyResults);
     const taskWithResolvedArguments = { ...task, context: { ...task.context, toolArguments: args } };
     const validation = validateToolArguments(tool.inputSchema, args);
@@ -161,6 +163,19 @@ export function createMissionTaskDispatcher({
         projectId: input.projectId, planDigest: input.planDigest
       });
     }
+    let workerSteps = 0;
+    const workerCostBudget = worker && typeof costBudget?.reserve === 'function' && typeof costBudget?.settle === 'function'
+      ? Object.freeze({
+          reserve: input => costBudget.reserve({ ...input, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }),
+          settle: input => costBudget.settle({ ...input, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }),
+          get: () => costBudget.get?.({ missionId: input.missionId, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }) ?? null
+        })
+      : null;
+    const knowledgeHandoffs = Object.entries(dependencyResults ?? {}).map(([sourceTaskId, item]) => ({
+      sourceTaskId, resultDigest: item.resultDigest, provenance: structuredClone(item.provenance),
+      mappedFields: (task.context?.inputBindings ?? []).filter(binding => binding.fromTaskId === sourceTaskId)
+        .map(binding => ({ fromPath: binding.fromPath, toPath: binding.toPath }))
+    }));
     const executionContext = {
       signal,
       idempotencyKey,
@@ -171,10 +186,14 @@ export function createMissionTaskDispatcher({
       claimId: input.claimId,
       capability: structuredClone(task.capability),
       ...(worker ? { workerProfile: {
-        id: worker.id, version: worker.version, role: worker.role,
-        mode: worker.mode, maxRisk: worker.maxRisk,
-        workspaceScope: worker.workspaceScope,
-        independentReviewRequired: worker.independentReviewRequired
+        id: worker.id, version: worker.version, role: worker.role, description: worker.description,
+        mode: worker.mode, maxRisk: worker.maxRisk, workspaceScope: worker.workspaceScope,
+        limits: { ...workerLimits }, independentReviewRequired: worker.independentReviewRequired
+      }, workerCostBudget, knowledgeHandoffs, maxSteps: workerLimits.maxSteps,
+      consumeWorkerStep: () => {
+        if (workerSteps >= workerLimits.maxSteps) fail('MISSION_BOT_STEP_BUDGET_EXCEEDED');
+        workerSteps += 1;
+        return { used: workerSteps, remaining: workerLimits.maxSteps - workerSteps };
       } } : {})
     };
     const writesWorkspace = tool.effects.includes('workspace.write') ||

@@ -28,7 +28,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], botProfiles = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null, projectMemoryStore = null, verifyMissionTwinTrial = null, missionModelCostBudget = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const trustedBotProfiles = normalizeBotProfiles(botProfiles);
@@ -155,7 +155,7 @@ export function createNyaNinjaRuntime({
       }).catch(error => { journalWriteError ??= error; });
       pendingJournalWrites.push(write);
       await write;
-      try { input.onEvent?.(event); } catch {}
+      try { await input.onEvent?.(event); } catch {}
       return write;
     };
     let result;
@@ -164,6 +164,7 @@ export function createNyaNinjaRuntime({
         registry: input.toolRegistry,
         bindings: input.missionToolBindings,
         botProfiles: trustedBotProfiles,
+        costBudget: missionModelCostBudget,
         authorizeTask: authorizer,
         verifyTask: verifier,
         consumeApproval: input.consumeApproval,
