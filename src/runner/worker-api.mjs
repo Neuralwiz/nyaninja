@@ -4353,7 +4353,7 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             required: ['assetId','kind','role','pathBase','prompt','expectedSha256'],
             additionalProperties: false
           },
-          execute: async ({ assetId, scope = 'game', kind, role, binding, pathBase, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium', expectedSha256 }, context) => {
+          execute: async ({ assetId, scope = 'game', kind, role, binding, pathBase, prompt, aspectRatio = 'auto', resolution = '1k', quality = 'medium', expectedSha256, prevalidated = false }, context) => {
             if (!['game','product'].includes(scope)) throw new Error('PROJECT_ASSET_SCOPE_INVALID');
             if (scope === 'game' && (!binding || typeof binding.gameObjectId !== 'string')) throw new Error('PROJECT_ASSET_BINDING_INVALID');
             if (scope === 'product' && (binding !== undefined || !['ui','icon','background'].includes(kind))) throw new Error('PROJECT_PRODUCT_ASSET_BINDING_INVALID');
@@ -4367,23 +4367,25 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             if (expectedSha256 !== null && (typeof expectedSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(expectedSha256))) {
               throw new Error('PROJECT_ASSET_EXPECTED_HASH_INVALID');
             }
-            const existing = await projectCoordinator.getProjectAsset({ projectId, assetId });
-            if (expectedSha256 === null && existing) throw new Error('PROJECT_ASSET_ID_ALREADY_EXISTS');
+            const existing = prevalidated ? null : await projectCoordinator.getProjectAsset({ projectId, assetId });
+            if (!prevalidated && expectedSha256 === null && existing) throw new Error('PROJECT_ASSET_ID_ALREADY_EXISTS');
             if (expectedSha256 !== null && (!existing || existing.sha256 !== expectedSha256)) {
               throw new Error('PROJECT_ASSET_CAS_CONFLICT');
             }
-            const extensions = ['.png','.jpg','.webp','.avif'];
-            const candidatePaths = new Set(extensions.map(extension => pathBase + extension));
-            const [textFiles, projectAssets] = await Promise.all([
-              projectCoordinator.listWorkspaceFiles(),
-              projectCoordinator.listProjectAssets({ projectId })
-            ]);
-            if (Array.isArray(textFiles) && textFiles.some(file => candidatePaths.has(file?.path))) {
-              throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
+            if (!prevalidated) {
+              const extensions = ['.png','.jpg','.webp','.avif'];
+              const candidatePaths = new Set(extensions.map(extension => pathBase + extension));
+              const [textFiles, projectAssets] = await Promise.all([
+                projectCoordinator.listWorkspaceFiles(),
+                projectCoordinator.listProjectAssets({ projectId })
+              ]);
+              if (Array.isArray(textFiles) && textFiles.some(file => candidatePaths.has(file?.path))) {
+                throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
+              }
+              if (Array.isArray(projectAssets) && projectAssets.some(asset =>
+                candidatePaths.has(asset?.path) && asset.assetId !== assetId
+              )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
             }
-            if (Array.isArray(projectAssets) && projectAssets.some(asset =>
-              candidatePaths.has(asset?.path) && asset.assetId !== assetId
-            )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
 
             // Compose and validate the final prompt before reserving any paid provider spend.
             let styledPrompt = prompt;
@@ -4609,6 +4611,23 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
           generateAsset: (args, context) => generateAssetTool.execute(args, context),
           editAsset: (args, context) => editAssetTool.execute(args, context),
           getAsset: ({ assetId }) => projectCoordinator.getProjectAsset({ projectId, assetId }),
+          preflightAssets: async items => {
+            const [textFiles, existingAssets] = await Promise.all([
+              projectCoordinator.listWorkspaceFiles(),
+              projectCoordinator.listProjectAssets({ projectId })
+            ]);
+            const extensions = ['.png', '.jpg', '.webp', '.avif'];
+            for (const item of items) {
+              const candidatePaths = new Set(extensions.map(extension => item.pathBase + extension));
+              if (Array.isArray(textFiles) && textFiles.some(file => candidatePaths.has(file?.path))) {
+                throw new Error('PROJECT_ASSET_PATH_CONFLICT_WITH_TEXT_WORKSPACE');
+              }
+              if (Array.isArray(existingAssets) && existingAssets.some(asset =>
+                candidatePaths.has(asset?.path) && asset.assetId !== item.assetId
+              )) throw new Error('PROJECT_ASSET_PATH_ALREADY_CLAIMED');
+            }
+            return { existingAssets: Array.isArray(existingAssets) ? existingAssets : [] };
+          },
           readArtBible: readProjectArtBible,
           writeArtBible: async ({ bible, expectedSha256 }) => {
             const saved = await projectCoordinator.writeWorkspaceFile({
