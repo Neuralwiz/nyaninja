@@ -341,3 +341,91 @@ test('Operator dispatches a task through its exact configured bot profile and ex
   assert.equal(missing.status, 'blocked');
   assert.equal(missing.reason, 'MISSION_BOT_PROFILE_NOT_REGISTERED');
 });
+
+test('two configured bots hand off only an independently verified Mission result', async () => {
+  const botProfiles = [
+    {
+      id: 'researcher', version: '1.0.0', role: 'Research specialist',
+      description: 'Collects source-bound facts.', mode: 'mission_worker',
+      maxRisk: 'read', capabilities: [{ id: 'research', version: '1' }],
+      permissions: ['web.read'], workspaceScope: 'none'
+    },
+    {
+      id: 'analyst', version: '1.0.0', role: 'Analysis specialist',
+      description: 'Analyzes verified research outputs.', mode: 'mission_worker',
+      maxRisk: 'read', capabilities: [{ id: 'analysis', version: '1' }],
+      permissions: ['evidence.read'], workspaceScope: 'none'
+    }
+  ];
+  const capabilityProfiles = [
+    { id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' },
+    { id: 'analysis', version: '1', permissions: ['evidence.read'], maxRisk: 'read' }
+  ];
+  const missionToolBindings = [
+    {
+      capabilityId: 'research', capabilityVersion: '1',
+      toolName: 'read_probe', toolVersion: '1.0.0',
+      permissions: ['web.read'], toolCapabilities: ['web.read']
+    },
+    {
+      capabilityId: 'analysis', capabilityVersion: '1',
+      toolName: 'analysis_probe', toolVersion: '1.0.0',
+      permissions: ['evidence.read'], toolCapabilities: ['evidence.read']
+    }
+  ];
+  const tools = new ToolRegistry();
+  const calls = [];
+  for (const [name, capability] of [['read_probe', 'web.read'], ['analysis_probe', 'evidence.read']]) {
+    tools.register({
+      name, version: '1.0.0', description: 'Bounded bot handoff test tool',
+      risk: 'read', capabilities: [capability], effects: ['network.read'],
+      inputSchema: {
+        type: 'object', properties: { query: { type: 'string' } },
+        required: ['query'], additionalProperties: false
+      },
+      execute: async (args, context) => {
+        calls.push({ name, args, workerProfile: context.workerProfile });
+        return { answer: name === 'read_probe' ? 'verified source finding' : 'analysis:' + args.query };
+      }
+    });
+  }
+  const compiledPlan = compileMissionPlan({
+    plan: {
+      schema: 'nyaninja/mission-plan/v1', missionId: 'mission-handoff', projectId: 'project-1',
+      maxParallelism: 1,
+      tasks: [
+        {
+          id: 'research', goal: 'Collect a source-bound finding',
+          capability: { id: 'research', version: '1' }, risk: 'read',
+          permissions: ['web.read'], dependsOn: [],
+          context: { toolArguments: { query: 'source question' } },
+          resultSchema: 'nyaninja/task-result/v1',
+          worker: { id: 'researcher', version: '1.0.0' }
+        },
+        {
+          id: 'analyze', goal: 'Analyze the verified research finding',
+          capability: { id: 'analysis', version: '1' }, risk: 'read',
+          permissions: ['evidence.read'], dependsOn: ['research'],
+          context: {
+            toolArguments: { query: 'untrusted placeholder' },
+            inputBindings: [{ fromTaskId: 'research', fromPath: '/answer', toPath: '/query' }]
+          },
+          resultSchema: 'nyaninja/task-result/v1',
+          worker: { id: 'analyst', version: '1.0.0' }
+        }
+      ]
+    },
+    capabilityProfiles, botProfiles
+  });
+  const result = await runtime({ botProfiles }).runMissionTaskGraph({
+    compiledPlan, toolRegistry: tools, missionToolBindings
+  });
+  assert.equal(result.status, 'completed');
+  assert.equal(result.taskStates.research.verification.status, 'passed');
+  assert.equal(result.taskStates.analyze.verification.status, 'passed');
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].workerProfile.id, 'researcher');
+  assert.equal(calls[1].workerProfile.id, 'analyst');
+  assert.deepEqual(calls[1].args, { query: 'verified source finding' });
+});
+
