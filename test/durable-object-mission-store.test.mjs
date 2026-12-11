@@ -504,3 +504,44 @@ test('a bot-assigned Mission cannot commit without trusted executor and verifier
   assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 2);
 });
 
+test('durable Bot Registry seeds trusted profiles, versions changes with CAS and retires without deleting history', async () => {
+  const profile = {
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.', mode: 'mission_worker',
+    maxRisk: 'read', capabilities: [{ id: 'research', version: '1.0.0' }],
+    permissions: ['web.read'], workspaceScope: 'none', independentReviewRequired: true
+  };
+  const storage = fakeStorage();
+  const createStore = () => createDurableObjectMissionStore({ storage, capabilityProfiles, botProfiles: [profile] });
+  const store = createStore();
+  assert.equal((await store.listBotProfiles())[0].status, 'active');
+  assert.equal((await store.getBotProfile({ id: 'researcher' })).version, '1.0.0');
+  await assert.rejects(() => store.registerBotProfile({
+    profile: { ...profile, version: '2.0.0', description: 'Updated research specialist.' },
+    expectedCurrentVersion: 'wrong', actor: { kind: 'owner', id: 'owner-1' }
+  }), /MISSION_BOT_REGISTRY_VERSION_CONFLICT/);
+  const updated = await store.registerBotProfile({
+    profile: { ...profile, version: '2.0.0', description: 'Updated research specialist.' },
+    expectedCurrentVersion: '1.0.0', actor: { kind: 'owner', id: 'owner-1' }
+  });
+  assert.equal(updated.status, 'active');
+  assert.equal((await store.getBotProfile({ id: 'researcher' })).version, '2.0.0');
+  assert.equal((await store.getBotProfile({ id: 'researcher', version: '1.0.0' })).status, 'superseded');
+  await assert.rejects(() => store.registerBotProfile({
+    profile: { ...profile, version: '3.0.0' },
+    expectedCurrentVersion: '2.0.0', actor: { kind: 'system', id: 'worker' }
+  }), /MISSION_BOT_REGISTRY_OWNER_REQUIRED/);
+  await assert.rejects(() => store.registerBotProfile({
+    profile: { ...profile, version: '1.0.0', description: 'Mutated immutable version.' },
+    expectedCurrentVersion: '2.0.0', actor: { kind: 'owner', id: 'owner-1' }
+  }), /MISSION_BOT_PROFILE_VERSION_ALREADY_EXISTS/);
+  const retired = await store.retireBotProfile({
+    id: 'researcher', expectedCurrentVersion: '2.0.0', actor: { kind: 'owner', id: 'owner-1' }
+  });
+  assert.equal(retired.status, 'retired');
+  assert.deepEqual(await store.listBotProfiles(), []);
+  const history = await store.listBotProfiles({ includeRetired: true });
+  assert.deepEqual(history.map(item => [item.version, item.status]), [['1.0.0', 'superseded'], ['2.0.0', 'retired']]);
+  assert.equal((await store.getBotProfile({ id: 'researcher', version: '2.0.0' })).status, 'retired');
+});
+
