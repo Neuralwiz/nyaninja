@@ -21,13 +21,15 @@ const MAX_CANDIDATES = 6;
 async function mapWithConcurrency(items, limit, worker) {
   const output = new Array(items.length);
   let nextIndex = 0;
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, async () => {
+  const settled = await Promise.allSettled(Array.from({ length: Math.min(limit, items.length) }, async () => {
     while (true) {
       const index = nextIndex++;
       if (index >= items.length) return;
       output[index] = await worker(items[index], index);
     }
   }));
+  const failed = settled.find(item => item.status === 'rejected');
+  if (failed) throw failed.reason;
   return output;
 }
 
