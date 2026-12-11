@@ -1,33 +1,23 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import {
   assessRepositoryWorkspaceManifest,
   assertWorkspaceSnapshotPaths
 } from "../src/runner/repository-workspace-preflight.mjs";
 
-const agentManifest = {
-  schema: "nyaninja/github-repository-manifest/v1",
-  provider: "github",
-  repository: "Neuralwiz/agent",
-  requestedRef: "main",
-  resolvedCommitSha: "9939f5eb30fb2f0834cd491761393246f257abbb",
-  upstreamTreeSha: "499132f4015adbb7b360267b04365278696f447d",
-  complete: true,
-  fileCount: 5,
-  totalBytes: 11145,
-  files: [
-    { path: ".dev.vars.example", sha: "38af865812ecc09b9d1837e08ae5e02213760014", size: 79 },
-    { path: ".github/workflows/deploy.yml", sha: "0f23ffb143715ce1b8002df4ab35a13a21da0116", size: 1468 },
-    { path: ".gitignore", sha: "4a3c1d5a1811e66a4e7b5287f6030937f282d480", size: 130 },
-    { path: "src/core/security.ts", sha: "28d2d7850a966fdf58542faa7b3da8d43f4c6630", size: 8410 },
-    { path: "wrangler.jsonc", sha: "9ffd8588d8668e1f437fa150d6ae8562f4219896", size: 1058 }
-  ]
-};
+const agentManifest = JSON.parse(await readFile(
+  new URL("../fixtures/repository-rescue/agent-main-manifest.json", import.meta.url), "utf8"
+));
 
-test("Agent's pinned repository exposes files the current Linux workspace importer cannot materialize", () => {
+test("the complete pinned Agent repository exposes runner-policy blockers before materialization", () => {
+  assert.equal(agentManifest.fileCount, 49);
+  assert.equal(agentManifest.totalBytes, 198672);
   const result = assessRepositoryWorkspaceManifest(agentManifest);
   assert.equal(result.status, "blocked");
   assert.equal(result.ready, false);
+  assert.equal(result.fileCount, 49);
+  assert.equal(result.totalBytes, 198672);
   assert.deepEqual(result.blockers
     .filter(item => item.code === "RUNNER_PATH_POLICY_BLOCKED")
     .map(item => item.path)
@@ -41,11 +31,12 @@ test("Agent's pinned repository exposes files the current Linux workspace import
 });
 
 test("repository workspace preflight accepts a bounded, ordinary source manifest", () => {
+  const source = agentManifest.files.find(file => file.path === "src/core/security.ts");
   const result = assessRepositoryWorkspaceManifest({
     ...agentManifest,
     fileCount: 1,
-    totalBytes: 8410,
-    files: [agentManifest.files.find(file => file.path === "src/core/security.ts")]
+    totalBytes: source.size,
+    files: [source]
   });
   assert.equal(result.status, "ready");
   assert.equal(result.ready, true);
