@@ -610,3 +610,22 @@ test("Atlas chat-first experience keeps the conversation calm, readable and prev
   assert.ok(atlas.includes("@media (prefers-reduced-motion:reduce)"));
   assert.doesNotMatch(atlas, /!important/);
 });
+
+test("Atlas gives long-form answers, code, tables and links a consistent editorial finish", async () => {
+  const atlas = await readFile(new URL("../demo/studio/experience.css", import.meta.url), "utf8");
+  for (const contract of [
+    [".message-body.markdown a:hover", "text-decoration-color: currentColor"],
+    [".message-body.markdown pre", "border-radius: 14px"],
+    [".message-body.markdown pre code", "line-height: 1.75"],
+    [".message-body.markdown .markdown-table", "overflow-x: auto"],
+    [".message-body.markdown th", "background: rgba(255,255,255,.035)"],
+    [".message-body.markdown blockquote", "border-left: 2px solid rgba(139,156,255,.52)"],
+    [".code-copy:focus-visible", "opacity: 1"],
+    ["#commandInput::placeholder", "opacity: 1"],
+  ]) {
+    assert.ok(atlas.includes(contract[0]), "missing editorial selector " + contract[0]);
+    assert.ok(atlas.includes(contract[1]), "missing editorial treatment " + contract[1]);
+  }
+  assert.match(atlas, /@media \(max-width:700px\)[\s\S]*?\.message-body\.markdown pre/);
+  assert.match(atlas, /@media \(prefers-reduced-motion:reduce\)[\s\S]*?\.message-body\.markdown a/);
+});
