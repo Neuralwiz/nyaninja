@@ -1,6 +1,6 @@
 # NyaNinja Studio
 
-The Studio is the dependency-free web app served by the `nyaninja-repair-control` Worker at `nyaninja.cryptchat.chat` (Workers static assets, this folder). It is five files plus fonts:
+The Studio is the dependency-free web app served by the `nyaninja-repair-control` Worker at `nyaninja.cryptchat.chat` (Workers static assets, this folder). The shell and visual system live here. `studio.js` owns the current conversation and streaming lifecycle; `chat/chat.css` contains the conversation-specific presentation layer:
 
 | File | Role |
 | --- | --- |
@@ -21,9 +21,9 @@ The Studio is the dependency-free web app served by the `nyaninja-repair-control
 
 ## Design system
 
-`studio.css` keeps the original component rules and responsive contracts, then applies the v5 visual layer with scoped selectors so the redesign does not create duplicate component bases. Reduced-motion handling remains last.
+`studio.css` is the single v5 Lantern design system. The chat experience uses the same tokens and adds a focused activity layer in `chat/chat.css`; refinements should update the existing component rules rather than append competing overrides. Reduced-motion handling remains last.
 
-- **Tokens first.** Warm graphite surfaces (`--ink-0…4`), soft neutral text (`--text-1…4`), one lantern-orange accent (`--accent`) and semantic states (`--ok`, `--warn`, `--bad`). The accent is used sparingly for the brand, primary action and active state; semantic colours are reserved for actual status.
+- **Tokens first.** Cool graphite surfaces (`--ink-0…4`), restrained neutral text (`--text-1…4`), one muted lantern accent (`--accent`) and semantic states (`--ok`, `--warn`, `--bad`). The accent is used sparingly for the brand, primary action and active state; semantic colours are reserved for actual status.
 - **Each component is defined once.** Breakpoints change tokens or layout only. `test/studio-layout.test.mjs` enforces one base rule per core selector and reserves `!important` for `[hidden]` and reduced motion.
 - **Layout contract.** The chat remains the main surface at a `--chat-max` reading width. The history drawer overlays it without changing its dimensions; the Studio panel remains a separate right-side workspace on wide screens and a full-screen surface on phones. Studio opens by itself for a game, a build or a plan and stays closed once closed.
 - **Truthful UI.** Every status comes from a streamed event or the journal. Nothing on the build board is timed, estimated or simulated.
