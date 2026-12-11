@@ -33,10 +33,14 @@ jobs:
             ${{ runner.os }}-npm-
       - name: Install project dependencies
         run: npm install --prefer-offline --no-audit --no-fund
-      - name: Install Bubblewrap for production repair-loop integration
+      - name: Ensure Bubblewrap is available for production repair-loop integration
         run: |
-          sudo apt-get update
-          sudo apt-get install -y bubblewrap
+          if command -v bwrap >/dev/null 2>&1; then
+            echo "Bubblewrap already available; skipping package installation."
+          else
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
       - name: Run unit tests and required real-sandbox integration
         env:
           NYANINJA_REQUIRE_BWRAP: '1'
