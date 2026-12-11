@@ -230,6 +230,12 @@ export function installNyaKit(root) {
   const MAX_WORK = 1024;
   async function loadSprite(id, url, opts = {}) {
     if (typeof id !== 'string' || !id) throw new Error('NYAKIT_SPRITE_ID_REQUIRED');
+    const kind = opts.kind || 'sprite';
+    const worldSprite = kind !== 'tile' && kind !== 'background';
+    const requestedHeight = Number(opts.height);
+    if (worldSprite && (!Number.isFinite(requestedHeight) || requestedHeight <= 0 || requestedHeight > 4096)) {
+      throw new Error('NYAKIT_SPRITE_WORLD_HEIGHT_REQUIRED');
+    }
     const img = await loadImage(url);
     const scale = Math.min(1, MAX_WORK / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
     const w = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
@@ -243,16 +249,15 @@ export function installNyaKit(root) {
         opts.pivot.x < 0 || opts.pivot.x > 1 || opts.pivot.y < 0 || opts.pivot.y > 1)) {
       throw new Error('NYAKIT_SPRITE_PIVOT_INVALID');
     }
-    const kind = opts.kind || 'sprite';
     const evidence = opts.assetEvidence;
     if (evidence !== undefined && (!evidence || typeof evidence !== 'object' || Array.isArray(evidence) ||
         typeof evidence.assetId !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/.test(evidence.assetId) ||
         typeof evidence.sha256 !== 'string' || !/^[a-f0-9]{64}$/.test(evidence.sha256))) {
       throw new Error('NYAKIT_ASSET_EVIDENCE_INVALID');
     }
-    const qa = { id, url: String(url).slice(0, 160), kind, ...(evidence ? { assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: String(evidence.sequenceId).slice(0, 64) } : {}), ...(Number.isSafeInteger(evidence.frameIndex) ? { frameIndex: evidence.frameIndex } : {}) } } : {}), sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
+    const qa = { id, url: String(url).slice(0, 320), kind, ...(evidence ? { assetEvidence: { assetId: evidence.assetId, sha256: evidence.sha256, ...(evidence.sequenceId ? { sequenceId: String(evidence.sequenceId).slice(0, 64) } : {}), ...(Number.isSafeInteger(evidence.frameIndex) ? { frameIndex: evidence.frameIndex } : {}) } } : {}), sourceWidth: img.naturalWidth || img.width, sourceHeight: img.naturalHeight || img.height, issues: [] };
     let canvas = work, anchorX = w / 2, anchorY = h;
-    if (kind === 'tile' || kind === 'background' || opts.key === false) {
+    if (kind === 'tile' || kind === 'background' || kind === 'portrait' || opts.key === false) {
       if (kind === 'tile') {
         const seam = tileSeamScore(wctx, w, h);
         qa.seam = Math.round(seam * 1000) / 1000;
@@ -266,14 +271,45 @@ export function installNyaKit(root) {
       if (image) {
         const res = removeBackground(image.data, w, h, opts);
         qa.keyed = res.keyed; qa.hadAlpha = res.hadAlpha; qa.borderUniformity = Math.round(res.borderUniformity * 100) / 100;
-        if (!res.keyed && !res.hadAlpha) qa.issues.push('BACKGROUND_NOT_REMOVED');
+        if (!res.keyed && !res.hadAlpha) {
+          qa.issues.push('BACKGROUND_NOT_REMOVED');
+          qaRows.push(qa);
+          throw new Error('NYAKIT_SPRITE_BACKGROUND_NOT_REMOVED');
+        }
+        let edgeOpaque = 0, edgeSamples = 0;
+        for (let x = 0; x < w; x++) {
+          if (image.data[x * 4 + 3] > 24) edgeOpaque++;
+          if (image.data[((h - 1) * w + x) * 4 + 3] > 24) edgeOpaque++;
+          edgeSamples += 2;
+        }
+        for (let y = 1; y < h - 1; y++) {
+          if (image.data[(y * w) * 4 + 3] > 24) edgeOpaque++;
+          if (image.data[(y * w + w - 1) * 4 + 3] > 24) edgeOpaque++;
+          edgeSamples += 2;
+        }
+        qa.edgeOpaqueCoverage = edgeSamples ? Math.round(edgeOpaque / edgeSamples * 1000) / 1000 : 1;
+        if (qa.edgeOpaqueCoverage > 0.08) {
+          qa.issues.push('BACKGROUND_REMAINS_AT_EDGE');
+          qaRows.push(qa);
+          throw new Error('NYAKIT_SPRITE_BACKGROUND_REMAINS');
+        }
         wctx.putImageData(image, 0, 0);
         const b = alphaBounds(image.data, w, h);
-        if (!b) { qa.issues.push('SPRITE_EMPTY_AFTER_KEY'); }
+        if (!b) {
+          qa.issues.push('SPRITE_EMPTY_AFTER_KEY');
+          qaRows.push(qa);
+          throw new Error('NYAKIT_SPRITE_EMPTY_AFTER_KEY');
+        }
         else {
           qa.alphaCoverage = Math.round((b.opaque / (b.w * b.h)) * 100) / 100;
           qa.trim = { x: b.x, y: b.y, w: b.w, h: b.h };
-          if (b.w * b.h > w * h * 0.97 && !res.hadAlpha) qa.issues.push('SPRITE_FILLS_FRAME');
+          qa.visibleBounds = { x: b.x, y: b.y, width: b.w, height: b.h };
+          qa.canvasCoverage = Math.round((b.w * b.h) / (w * h) * 1000) / 1000;
+          if (b.w * b.h > w * h * 0.97 && !res.hadAlpha) {
+            qa.issues.push('SPRITE_FILLS_FRAME');
+            qaRows.push(qa);
+            throw new Error('NYAKIT_SPRITE_FILLS_FRAME');
+          }
           const pad = 2;
           const tw = b.w + pad * 2, th = b.h + pad * 2;
           // Normalize the visible figure height, not the padded crop height. The old
@@ -288,6 +324,9 @@ export function installNyaKit(root) {
           anchorX = opts.pivot ? (opts.pivot.x * w - (b.x - pad)) * s : canvas.width / 2;
           anchorY = opts.pivot ? (opts.pivot.y * h - (b.y - pad)) * s : opts.anchor === 'center' ? canvas.height / 2 : target;
         }
+      } else {
+        qaRows.push(qa);
+        throw new Error('NYAKIT_SPRITE_PIXELS_UNREADABLE');
       }
     }
     const sprite = { id, canvas, width: canvas.width, height: canvas.height, anchorX, anchorY, qa, frames: null };
@@ -297,7 +336,9 @@ export function installNyaKit(root) {
   }
   // Pose variants → one animation set with shared height and foot anchor.
   async function loadAnimation(id, states, opts = {}) {
-    const out = { id, states: Object.create(null), height: Number(opts.height) || 96, fps: Number(opts.fps) || 8, fpsByState: Object.create(null), loopByState: Object.create(null) };
+    const height = Number(opts.height);
+    if (!Number.isFinite(height) || height <= 0 || height > 4096) throw new Error('NYAKIT_SPRITE_WORLD_HEIGHT_REQUIRED');
+    const out = { id, states: Object.create(null), height, fps: Number(opts.fps) || 8, fpsByState: Object.create(null), loopByState: Object.create(null) };
     for (const [state, urls] of Object.entries(states || {})) {
       if (!/^[a-z][a-z0-9_-]{0,31}$/.test(state)) throw new Error('NYAKIT_ANIMATION_STATE_INVALID:' + state);
       const descriptor = urls && typeof urls === 'object' && !Array.isArray(urls) && Array.isArray(urls.frames) ? urls : null;
@@ -598,7 +639,14 @@ export function installNyaKit(root) {
       };
     }
     return { kit: 'nyakit/1', entityModes: modes, animStates: anim, animationFrames, particles: telemetry.particles, lightPasses: telemetry.lightPasses, fogPasses: telemetry.fogPasses,
-      assets: qaRows.slice(0, 40).map(q => ({ id: q.id, kind: q.kind, keyed: q.keyed === true, hadAlpha: q.hadAlpha === true, alphaCoverage: q.alphaCoverage ?? null, issues: q.issues.slice(0, 4) })),
+      assets: qaRows.slice(0, 40).map(q => ({
+        id: q.id, kind: q.kind, assetEvidence: q.assetEvidence ?? null,
+        sourceWidth: q.sourceWidth, sourceHeight: q.sourceHeight,
+        keyed: q.keyed === true, hadAlpha: q.hadAlpha === true,
+        alphaCoverage: q.alphaCoverage ?? null, edgeOpaqueCoverage: q.edgeOpaqueCoverage ?? null,
+        canvasCoverage: q.canvasCoverage ?? null, visibleBounds: q.visibleBounds ?? null,
+        issues: q.issues.slice(0, 6)
+      })),
       readability: readabilityReport() };
   }
   /**

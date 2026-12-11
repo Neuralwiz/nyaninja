@@ -1,0 +1,39 @@
+name: Game asset readability
+
+on:
+  pull_request:
+    paths:
+      - 'src/core/game-runtime-kit.mjs'
+      - 'src/core/project-asset-audit.mjs'
+      - 'src/core/game-asset-set.mjs'
+      - 'src/core/game-production-guidance.mjs'
+      - 'src/adapters/game/artifact-playtest.mjs'
+      - 'src/adapters/slots/slot-asset-plan.mjs'
+      - 'src/runner/worker-api.mjs'
+      - 'scripts/run-asset-readability-proof.mjs'
+      - 'test/game-runtime-kit.test.mjs'
+      - 'test/project-asset-audit.test.mjs'
+      - 'test/game-asset-set.test.mjs'
+      - 'test/game-production-guidance.test.mjs'
+      - 'test/slot-asset-plan.test.mjs'
+      - 'package.json'
+      - '.github/workflows/game-asset-readability.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.16.0
+      - name: Install pinned Playwright
+        run: npm install --no-save --package-lock=false playwright@1.65.2
+      - name: Install Chromium
+        run: npx playwright install chromium
+      - name: Prove magenta matte removal and responsive sprite scale
+        run: npm run game:readability-proof

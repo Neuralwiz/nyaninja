@@ -45,6 +45,9 @@ const safePathBase = value => typeof value === 'string' &&
   !value.includes('\\') && !value.endsWith('/') &&
   !/\.(?:png|jpe?g|webp|avif)$/i.test(value) &&
   value.split('/').every(part => part && part !== '.' && part !== '..' && !part.startsWith('.'));
+const sameBinding = (a, b) => a?.gameObjectId === b?.gameObjectId &&
+  a?.animationState === b?.animationState && a?.sequenceId === b?.sequenceId &&
+  a?.frameIndex === b?.frameIndex && a?.pivot?.x === b?.pivot?.x && a?.pivot?.y === b?.pivot?.y;
 
 export const GAME_ASSET_SET_INPUT_SCHEMA = Object.freeze({
   type: 'object',
@@ -106,7 +109,7 @@ export const GAME_ASSET_SET_INPUT_SCHEMA = Object.freeze({
 });
 
 /** Compose a bounded asset-set tool from the existing single-asset generators. */
-export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, readArtBible = null, writeArtBible = null, emit = null } = {}) {
+export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, readArtBible = null, writeArtBible = null, preflightAssets = null, emit = null } = {}) {
   if (typeof generateAsset !== 'function' || typeof editAsset !== 'function' || typeof getAsset !== 'function') {
     throw new Error('GAME_ASSET_SET_ADAPTERS_REQUIRED');
   }
@@ -135,12 +138,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
         const resolved = resolveArtBible({ stored: stored?.bible ?? null, requested: requestedStyle, restyle, reason: restyleReason });
         if (resolved.action === 'none') throw new Error('GAME_ASSET_STYLE_BIBLE_REQUIRED');
         if (resolved.action === 'restyled' && restylesThisRun >= 1) throw new Error('ART_BIBLE_RESTYLE_LIMIT');
-        if (resolved.action === 'restyled') restylesThisRun++;
         artBible = resolved.bible; artBibleAction = resolved.action; artBibleSha256 = stored?.sha256 ?? null;
-        if (resolved.action === 'created' || resolved.action === 'restyled') {
-          artBibleSha256 = (await writeArtBible({ bible: artBible, expectedSha256: artBibleSha256 })).sha256;
-        }
-        send({ type: 'workspace.art_bible_' + resolved.action, styleId: artBible.styleBible.styleId });
       }
       const styleBible = artBible ? artBible.styleBible : requestedStyle;
       // The anchor is used as it is now: if it was edited since, the current version is the reference.
@@ -193,16 +191,57 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
         if (referenceId === prepared[index].assetId) throw new Error('GAME_ASSET_SET_SELF_REFERENCE');
       }
 
-      send({ type: 'workspace.asset_set_started', count: prepared.length });
+      // Stable IDs are idempotent identities, not permission to spend again. Reuse an
+      // exact existing asset; refuse conflicting metadata before any provider call.
+      const preflight = typeof preflightAssets === 'function' ? await preflightAssets(prepared) : null;
+      const inventory = Array.isArray(preflight?.existingAssets) ? preflight.existingAssets : null;
+      const existingRows = inventory
+        ? prepared.map(item => [item.assetId, inventory.find(asset => asset?.assetId === item.assetId) ?? null])
+        : await Promise.all(prepared.map(async item => [item.assetId, await getAsset({ assetId: item.assetId })]));
+      const existingById = new Map(existingRows.filter(([, value]) => value).map(([id, value]) => [id, value]));
       const resultsById = new Map();
-      const remaining = [...prepared];
+      for (const item of prepared) {
+        const existing = existingById.get(item.assetId);
+        if (!existing) continue;
+        if (artBibleAction === 'restyled') throw new Error('GAME_ASSET_SET_RESTYLE_REQUIRES_NEW_ASSET_IDS');
+        const pathMatches = typeof existing.path === 'string' &&
+          existing.path.startsWith(item.pathBase + '.') && /\.(?:png|jpe?g|webp|avif)$/i.test(existing.path);
+        if (existing.scope === 'product' || existing.kind !== item.kind || existing.role !== item.role ||
+            !sameBinding(existing.binding, item.binding) || !pathMatches || !HASH.test(existing.sha256 ?? '')) {
+          throw new Error('GAME_ASSET_SET_ASSET_ID_CONFLICT');
+        }
+        const reused = {
+          assetId: item.assetId, status: 'reused', path: existing.path, sha256: existing.sha256,
+          version: existing.version ?? null, size: existing.size ?? null, kind: item.kind, role: item.role,
+          binding: item.binding, referenceAssetId: item.referenceAssetId ?? null,
+          ...(item.anchored ? { styleAnchored: true } : {})
+        };
+        resultsById.set(item.assetId, reused);
+      }
+      const remaining = prepared.filter(item => !resultsById.has(item.assetId));
+      if (artBibleAction === 'created' || artBibleAction === 'restyled') {
+        artBibleSha256 = (await writeArtBible({ bible: artBible, expectedSha256: artBibleSha256 })).sha256;
+        if (artBibleAction === 'restyled') restylesThisRun++;
+      }
+      if (artBibleAction !== 'none') {
+        send({ type: 'workspace.art_bible_' + artBibleAction, styleId: artBible.styleBible.styleId });
+      }
+      send({ type: 'workspace.asset_set_started', count: prepared.length });
+      for (const item of prepared) {
+        const reused = resultsById.get(item.assetId);
+        if (reused?.status === 'reused') send({
+          type: 'workspace.asset_set_item_reused', assetId: item.assetId,
+          index: indexById.get(item.assetId) + 1, count: prepared.length,
+          path: reused.path, sha256: reused.sha256
+        });
+      }
       const executeItem = async (item, index) => {
         const itemStarted = Date.now();
         send({ type: 'workspace.asset_set_item_started', assetId: item.assetId, kind: item.kind, role: item.role.slice(0, 80), index: index + 1, count: prepared.length });
         try {
           let result;
           if (item.referenceAssetId) {
-            const source = await getAsset({ assetId: item.referenceAssetId });
+            const source = existingById.get(item.referenceAssetId) ?? await getAsset({ assetId: item.referenceAssetId });
             if (!source || !HASH.test(source.sha256 ?? '') ||
                 !['image/png','image/jpeg','image/webp'].includes(source.contentType)) {
               throw new Error('GAME_ASSET_SET_REFERENCE_UNAVAILABLE');
@@ -224,8 +263,9 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
             result = await generateAsset({
               assetId: item.assetId, kind: item.kind, role: item.role,
               binding: item.binding, pathBase: item.pathBase, prompt: item.prompt,
-              aspectRatio: item.aspectRatio ?? '1:1', resolution: item.resolution ?? '1k',
-              quality: item.quality ?? 'medium', expectedSha256: null
+              aspectRatio: item.aspectRatio ?? 'auto', resolution: item.resolution ?? '1k',
+              quality: item.quality ?? 'medium', expectedSha256: null,
+              prevalidated: Boolean(preflight)
             }, context);
           }
           const output = {
@@ -255,7 +295,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
           const item = remaining[index];
           const referenceId = item.referenceAssetId;
           if (referenceId && indexById.has(referenceId) && resultsById.has(referenceId) &&
-              resultsById.get(referenceId).status !== 'created') {
+              !['created', 'reused'].includes(resultsById.get(referenceId).status)) {
             remaining.splice(index, 1);
             resultsById.set(item.assetId, { assetId: item.assetId, status: 'not_run', error: 'GAME_ASSET_SET_REFERENCE_FAILED' });
             send({ type: 'workspace.asset_set_item_skipped', assetId: item.assetId,
@@ -263,7 +303,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
           }
         }
         const ready = remaining.filter(item => !item.referenceAssetId ||
-          !indexById.has(item.referenceAssetId) || resultsById.get(item.referenceAssetId)?.status === 'created');
+          !indexById.has(item.referenceAssetId) || ['created', 'reused'].includes(resultsById.get(item.referenceAssetId)?.status));
         if (!ready.length) {
           for (const item of remaining.splice(0)) {
             resultsById.set(item.assetId, { assetId: item.assetId, status: 'not_run', error: 'GAME_ASSET_SET_REFERENCE_UNAVAILABLE' });
@@ -281,12 +321,17 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
       const results = prepared.map(item => resultsById.get(item.assetId) ??
         { assetId: item.assetId, status: 'not_run', error: 'GAME_ASSET_SET_NOT_EXECUTED' });
       const created = results.filter(item => item.status === 'created').length;
+      const reused = results.filter(item => item.status === 'reused').length;
       const failed = results.filter(item => item.status === 'failed').length;
       const cancelled = results.some(item => item.error === 'AGENT_ABORTED') || context?.signal?.aborted === true;
-      const status = cancelled ? 'cancelled' : created === prepared.length ? 'completed' : created > 0 ? 'partial' : 'failed';
+      const completedItems = created + reused;
+      const status = cancelled ? 'cancelled' : completedItems === prepared.length ? 'completed' : completedItems > 0 ? 'partial' : 'failed';
       let artBibleOutput = null;
       if (artBible) {
-        const newAnchor = chooseAnchor(artBible, results.map(item => ({ ...item, kind: item.kind ?? prepared.find(p => p.assetId === item.assetId)?.kind })));
+        const newAnchor = chooseAnchor(artBible, results.map(item => ({
+          ...item, status: item.status === 'reused' ? 'created' : item.status,
+          kind: item.kind ?? prepared.find(p => p.assetId === item.assetId)?.kind
+        })));
         if (newAnchor) {
           try {
             artBible = { ...artBible, revision: artBible.revision + 1, anchor: newAnchor, updatedAt: new Date().toISOString() };
@@ -298,11 +343,11 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
           anchor: artBible.anchor ? { assetId: artBible.anchor.assetId, role: artBible.anchor.role } : null,
           anchoredItems: results.filter(item => item.styleAnchored).length };
       }
-      const output = { status, count: prepared.length, created, failed, assets: results, ...(styleBible ? { styleBible } : {}), ...(artBibleOutput ? { artBible: artBibleOutput } : {}),
-        nextStep: 'Load sprites with NyaKit.loadSprite (it removes the magenta background, trims and anchors) and tiles with { kind: \'tile\' }. ' +
+      const output = { status, count: prepared.length, created, reused, failed, assets: results, ...(styleBible ? { styleBible } : {}), ...(artBibleOutput ? { artBible: artBibleOutput } : {}),
+        nextStep: 'Load each sprite with NyaKit.loadSprite using an explicit project-derived world height and exact assetEvidence { assetId, sha256 }; the runtime removes and verifies the matte. Load tiles with { kind: \'tile\' }. ' +
           (artBibleOutput ? 'The art bible is locked in assets/art-bible.json; later sets inherit it automatically, so styleBible can be omitted. Only pass restyle with a reason when the owner asks for a new look.'
             : 'Reuse this exact styleBible for every later set.') };
-      send({ type: 'workspace.asset_set_completed', status, created, failed });
+      send({ type: 'workspace.asset_set_completed', status, created, reused, failed });
       return output;
     }
   };
