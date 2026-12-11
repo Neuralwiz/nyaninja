@@ -4,6 +4,9 @@ import { ToolRegistry } from '../src/core/tool-registry.mjs';
 import { compileMissionPlan } from '../src/core/mission-task-graph.mjs';
 import { createMemoryMissionTaskStore } from '../src/core/mission-task-scheduler.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { createHash } from 'node:crypto';
+import { canonicalJson } from '../src/core/journal.mjs';
+import { verifyKnowledgeHandoffProvenance } from '../src/core/mission-task-dispatcher.mjs';
 
 const profile = [{ id: 'research', version: '1', permissions: ['web.read'], maxRisk: 'read' }];
 const bindings = [{
@@ -492,3 +495,36 @@ test('write-capable bots cannot bypass the isolated task-snapshot workspace exec
   assert.equal(calls, 0);
 });
 
+
+
+test('handoff verifier recomputes both the source result and evidence digest', () => {
+  const missionId = 'mission-1', projectId = 'project-1', planDigest = 'a'.repeat(64), sourceTaskId = 'research';
+  const result = { answer: 'verified source finding' };
+  const sha = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
+  const resultDigest = sha(result);
+  const worker = { id: 'researcher', version: '1.0.0' };
+  const capability = { id: 'research', version: '1' };
+  const verificationDigest = 'b'.repeat(64);
+  const completedAt = '2026-12-11T11:00:00.000Z';
+  const sourceEvidenceDigest = sha({
+    schema: 'nyaninja/task-completion-evidence/v1', missionId, projectId, planDigest,
+    taskId: sourceTaskId, worker, capability, resultDigest, verificationDigest, completedAt
+  });
+  const dependencyResult = {
+    result, resultDigest,
+    provenance: {
+      schema: 'nyaninja/knowledge-handoff/v1', missionId, projectId, planDigest, taskId: sourceTaskId,
+      worker, capability, resultDigest, verificationDigest, sourceEvidenceDigest,
+      verificationStatus: 'passed', completedAt
+    }
+  };
+  assert.equal(verifyKnowledgeHandoffProvenance({ missionId, projectId, planDigest, sourceTaskId, dependencyResult }).resultDigest, resultDigest);
+  assert.throws(() => verifyKnowledgeHandoffProvenance({
+    missionId, projectId, planDigest, sourceTaskId,
+    dependencyResult: { ...dependencyResult, result: { answer: 'tampered' } }
+  }), /MISSION_KNOWLEDGE_HANDOFF_PROVENANCE_INVALID/);
+  assert.throws(() => verifyKnowledgeHandoffProvenance({
+    missionId, projectId, planDigest, sourceTaskId,
+    dependencyResult: { ...dependencyResult, provenance: { ...dependencyResult.provenance, verificationDigest: 'c'.repeat(64) } }
+  }), /MISSION_KNOWLEDGE_HANDOFF_PROVENANCE_INVALID/);
+});

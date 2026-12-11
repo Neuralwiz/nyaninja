@@ -9,6 +9,40 @@ const RISK = Object.freeze({ read: 0, write: 1, external: 2 });
 const fail = code => { throw new Error(code); };
 const digest = value => createHash('sha256').update(canonicalJson(value)).digest('hex');
 
+/** Recompute result and source-evidence digests before any dependency crosses a worker boundary. */
+export function verifyKnowledgeHandoffProvenance({ missionId, projectId, planDigest, sourceTaskId, dependencyResult } = {}) {
+  const item = dependencyResult;
+  const provenance = item?.provenance;
+  const validWorker = provenance?.worker === null || (isRecord(provenance?.worker) &&
+    typeof provenance.worker.id === 'string' && /^[a-z][a-z0-9_-]{1,63}$/.test(provenance.worker.id) &&
+    typeof provenance.worker.version === 'string' && provenance.worker.version.trim() && provenance.worker.version.length <= 64);
+  const validCapability = isRecord(provenance?.capability) &&
+    typeof provenance.capability.id === 'string' && /^[a-z][a-z0-9._-]{1,63}$/.test(provenance.capability.id) &&
+    typeof provenance.capability.version === 'string' && provenance.capability.version.trim() && provenance.capability.version.length <= 64;
+  if (!isRecord(item?.result) || !isRecord(provenance) ||
+      provenance.schema !== 'nyaninja/knowledge-handoff/v1' ||
+      provenance.missionId !== missionId || provenance.projectId !== projectId || provenance.planDigest !== planDigest ||
+      provenance.taskId !== sourceTaskId || !validWorker || !validCapability ||
+      provenance.verificationStatus !== 'passed' ||
+      !/^[a-f0-9]{64}$/.test(item.resultDigest || '') ||
+      item.resultDigest !== digest(item.result) || provenance.resultDigest !== item.resultDigest ||
+      !/^[a-f0-9]{64}$/.test(provenance.verificationDigest || '') ||
+      !/^[a-f0-9]{64}$/.test(provenance.sourceEvidenceDigest || '') ||
+      (provenance.sourceReceiptHash != null && !/^[a-f0-9]{64}$/.test(provenance.sourceReceiptHash)) ||
+      (provenance.completedAt != null && !Number.isFinite(Date.parse(provenance.completedAt)))) {
+    fail('MISSION_KNOWLEDGE_HANDOFF_PROVENANCE_INVALID');
+  }
+  const sourceEvidence = {
+    schema: 'nyaninja/task-completion-evidence/v1',
+    missionId, projectId, planDigest, taskId: sourceTaskId,
+    worker: provenance.worker, capability: provenance.capability,
+    resultDigest: item.resultDigest, verificationDigest: provenance.verificationDigest,
+    completedAt: provenance.completedAt ?? null
+  };
+  if (digest(sourceEvidence) !== provenance.sourceEvidenceDigest) fail('MISSION_KNOWLEDGE_HANDOFF_PROVENANCE_INVALID');
+  return { sourceTaskId, resultDigest: item.resultDigest, provenance: structuredClone(provenance) };
+}
+
 function pointerSegments(pointer) {
   if (typeof pointer !== 'string' || !pointer.startsWith('/') || /~(?![01])/.test(pointer)) {
     fail('MISSION_TASK_INPUT_POINTER_INVALID');
@@ -180,7 +214,10 @@ export function createMissionTaskDispatcher({
       : null;
     const modelCostBudget = workerCostBudget ?? missionCostBudget;
     const knowledgeHandoffs = Object.entries(dependencyResults ?? {}).map(([sourceTaskId, item]) => ({
-      sourceTaskId, resultDigest: item.resultDigest, provenance: structuredClone(item.provenance),
+      ...verifyKnowledgeHandoffProvenance({
+        missionId: input.missionId, projectId: input.projectId, planDigest: input.planDigest,
+        sourceTaskId, dependencyResult: item
+      }),
       mappedFields: (task.context?.inputBindings ?? []).filter(binding => binding.fromTaskId === sourceTaskId)
         .map(binding => ({ fromPath: binding.fromPath, toPath: binding.toPath }))
     }));
