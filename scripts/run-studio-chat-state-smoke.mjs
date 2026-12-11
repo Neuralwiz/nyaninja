@@ -194,13 +194,13 @@ check('the very first chat request creates a real project Mission and unique own
 try {
   await page.waitForFunction(() => /sv\.wikipedia\.org/.test(document.querySelector('.turn-label')?.textContent || ''), null, { timeout: 10000 });
 } catch (error) {
-  const diagnostic = await page.evaluate(() => ({
+  const diagnostic = await page.evaluate(({ pageErrors, serverLog, releaseReady, chatCalls, historyCalls }) => ({
     labels: [...document.querySelectorAll('.turn-label')].map(node => node.textContent),
     steps: [...document.querySelectorAll('.turn-step-label')].map(node => node.textContent),
     workStates: [...document.querySelectorAll('.turn-work')].map(node => ({ state: node.dataset.state, text: node.innerText })),
     operator: document.querySelector('#operator')?.innerText?.slice(-1800) || '',
-    composerMode: document.querySelector('#commandForm')?.dataset.mode || '', pageErrors: errors, serverLog: log, releaseReady: typeof releaseResearch === 'function', chatCalls, historyCalls
-  }));
+    composerMode: document.querySelector('#commandForm')?.dataset.mode || '', pageErrors, serverLog, releaseReady, chatCalls, historyCalls
+  }), { pageErrors: errors, serverLog: log, releaseReady: typeof releaseResearch === 'function', chatCalls, historyCalls });
   console.error('CHAT_STATE_FIRST_TOOL_STATUS_DIAGNOSTIC', JSON.stringify(diagnostic));
   throw error;
 }
