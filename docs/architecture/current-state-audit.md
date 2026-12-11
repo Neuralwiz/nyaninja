@@ -83,7 +83,7 @@ The adapter intentionally does not install dependencies, support pnpm/yarn/bun, 
 5. Feed those receipts into the existing Game Skeptic and Repair Agent; require clean independent reruns before promotion.
 6. Add binary asset storage and a unified asset-to-build binding.
 7. Finish Studio polish only against real mission/runner/evidence events.
-8. Wire `cost-reservation` into the live model path (small, high-value).
+8. Validate the durable Mission cost ceiling in the deployed Worker, including concurrent runs, reservation expiry and provider-reported usage; do not treat code-level CI as production proof.
 
 Every unexercised stage remains not_run. Never promote a status from planned to running or verified merely because a model emitted text or a queue accepted a job.
 
