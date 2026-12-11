@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 
 const MAX_EVENTS = 600;
@@ -88,14 +89,12 @@ export async function createMissionDnaSnapshot({ journal, missionId, limit = MAX
     unresolvedParentReceiptCount: events.filter(event => event.lineage.parentReceiptHash && !event.lineage.parentReceiptResolved).length,
     events
   };
-  const digest = await digestCanonical(body);
+  const digest = digestCanonical(body);
   return Object.freeze({ ...body, dnaDigest: digest, events: Object.freeze(events) });
 }
 
-async function digestCanonical(value) {
-  const bytes = new TextEncoder().encode(canonicalJson(value));
-  const digest = await crypto.subtle.digest('SHA-256', bytes);
-  return [...new Uint8Array(digest)].map(byte => byte.toString(16).padStart(2, '0')).join('');
+function digestCanonical(value) {
+  return createHash('sha256').update(canonicalJson(value)).digest('hex');
 }
 
 /** Compare two DNA snapshots by recorded event signatures, never by narrative similarity. */
