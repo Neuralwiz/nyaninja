@@ -1,7 +1,15 @@
 const GUARDED_ACTIONS = new Set(["click", "navigate"]);
 
+function stableValue(value) {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.keys(value).sort().map(key => [key, stableValue(value[key])]));
+  }
+  return value;
+}
+
 function stableKey(value) {
-  return JSON.stringify(value, Object.keys(value || {}).sort());
+  return JSON.stringify(stableValue(value));
 }
 
 /**
