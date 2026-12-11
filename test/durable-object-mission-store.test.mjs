@@ -459,3 +459,25 @@ test('durable Mission store recovers every repair verification stage and its exa
   assert.equal((await store.getMission({ projectId: 'project-1', missionId: 'mission-1' })).repairVerification.status, 'passed');
 });
 
+test('a bot-assigned Mission cannot commit without trusted executor and verifier bindings', async () => {
+  const botProfiles = [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1.0.0' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }];
+  const store = createDurableObjectMissionStore({
+    storage: fakeStorage(), capabilityProfiles, botProfiles
+  });
+  await store.append(command());
+  await store.append(command({ type: 'mission.understanding_started', idempotencyKey: 'understanding-1', payload: {} }));
+  const plan = missionPlan();
+  plan.tasks[0].worker = { id: 'researcher', version: '1.0.0' };
+  await assert.rejects(() => store.append(command({
+    type: 'mission.plan_committed', idempotencyKey: 'plan-worker-no-bindings',
+    payload: { plan }
+  })), /MISSION_EXECUTION_BINDINGS_NOT_CONFIGURED/);
+  assert.equal((await store.listEvents({ projectId: 'project-1', missionId: 'mission-1' })).length, 2);
+});
+
