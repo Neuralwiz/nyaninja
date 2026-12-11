@@ -15,7 +15,7 @@ export function createNyaNinjaRuntime({
   runId, journal = null, store = memoryJournalStore(), idempotency = null, verifyPatternProof = null,
   specialists = [], projectId = null, missionId = null, attemptId = null, repository = null,
   sourceCommitSha = null, workspaceRevision = null, now = () => new Date(),
-  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null
+  missionTaskStore = null, agentCheckpointStore = null, executeMissionTask = null, verifyMissionTask = null, authorizeMissionTask = null, projectWorkspaceStore = null, executeWorkspaceTask = null
 } = {}) {
   if (typeof runId !== 'string' || !runId.trim()) throw new Error('RUNTIME_RUN_ID_REQUIRED');
   const sharedJournal = journal ?? new RunJournal({ runId, store, now, projectId, missionId, attemptId });
@@ -27,6 +27,35 @@ export function createNyaNinjaRuntime({
     now
   });
   const subNinja = createSubNinjaBridge({ patternEngine, specialists });
+  const createTaskWorkspaceForRun = async input => {
+    const workspace = await createMissionTaskWorkspace({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore });
+    await sharedJournal.append({
+      kind: 'mission', name: 'mission.task_workspace_created', status: 'completed',
+      input: {
+        missionId: workspace.missionId, taskId: workspace.taskId, planDigest: workspace.planDigest,
+        baseRevision: workspace.baseRevision, baseSnapshotDigest: workspace.baseSnapshotDigest
+      },
+      output: { snapshotId: workspace.baseSnapshotId, workspaceDigest: workspace.workspaceDigest }
+    });
+    return workspace;
+  };
+  const integrateTaskWorkspaceForRun = async input => {
+    const result = await integrateMissionTaskWorkspaceResult({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore });
+    await sharedJournal.append({
+      kind: 'mission', name: 'mission.task_workspace_integration',
+      status: result.status === 'integrated' ? 'completed' : 'blocked',
+      input: {
+        missionId: input.taskWorkspace.missionId, taskId: input.taskWorkspace.taskId,
+        planDigest: input.taskWorkspace.planDigest, baseRevision: input.taskWorkspace.baseRevision
+      },
+      output: {
+        status: result.status, reason: result.reason ?? null,
+        candidateDigest: result.candidateDigest, reviewer: result.reviewer ?? null,
+        revision: result.revision ?? null
+      }
+    });
+    return result;
+  };
 
   const runMissionGraph = async (input = {}) => {
     const storeForRun = input.store ?? missionTaskStore;
@@ -62,7 +91,10 @@ export function createNyaNinjaRuntime({
         verifyTask: verifier,
         consumeApproval: input.consumeApproval,
         now: input.now,
-        ownerId: input.ownerId ?? 'commander'
+        ownerId: input.ownerId ?? 'commander',
+        executeWorkspaceTask: input.executeWorkspaceTask ?? executeWorkspaceTask,
+        createTaskWorkspace: createTaskWorkspaceForRun,
+        integrateTaskWorkspaceResult: integrateTaskWorkspaceForRun
       });
       result = await dispatcher.run({ ...input, store: storeForRun, onEvent });
     } else {
@@ -86,35 +118,8 @@ export function createNyaNinjaRuntime({
     patternEngine,
     subNinja,
     runMissionTaskGraph: runMissionGraph,
-    createMissionTaskWorkspace: async input => {
-      const workspace = await createMissionTaskWorkspace({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore });
-      await sharedJournal.append({
-        kind: 'mission', name: 'mission.task_workspace_created', status: 'completed',
-        input: {
-          missionId: workspace.missionId, taskId: workspace.taskId, planDigest: workspace.planDigest,
-          baseRevision: workspace.baseRevision, baseSnapshotDigest: workspace.baseSnapshotDigest
-        },
-        output: { snapshotId: workspace.baseSnapshotId, workspaceDigest: workspace.workspaceDigest }
-      });
-      return workspace;
-    },
-    integrateMissionTaskWorkspaceResult: async input => {
-      const result = await integrateMissionTaskWorkspaceResult({ ...input, workspaceStore: input?.workspaceStore ?? projectWorkspaceStore });
-      await sharedJournal.append({
-        kind: 'mission', name: 'mission.task_workspace_integration',
-        status: result.status === 'integrated' ? 'completed' : result.status === 'stale' ? 'blocked' : 'blocked',
-        input: {
-          missionId: input.taskWorkspace.missionId, taskId: input.taskWorkspace.taskId,
-          planDigest: input.taskWorkspace.planDigest, baseRevision: input.taskWorkspace.baseRevision
-        },
-        output: {
-          status: result.status, reason: result.reason ?? null,
-          candidateDigest: result.candidateDigest, reviewer: result.reviewer ?? null,
-          revision: result.revision ?? null
-        }
-      });
-      return result;
-    },
+    createMissionTaskWorkspace: createTaskWorkspaceForRun,
+    integrateMissionTaskWorkspaceResult: integrateTaskWorkspaceForRun,
     runAgent: input => runAgent({
       ...input,
       runId: input?.runId ?? runId,
