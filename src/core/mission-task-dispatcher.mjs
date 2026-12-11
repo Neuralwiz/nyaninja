@@ -198,12 +198,18 @@ export function createMissionTaskDispatcher({
       });
     }
     let workerSteps = 0;
-    const workerCostBudget = worker && typeof costBudget?.reserve === 'function' && typeof costBudget?.settle === 'function'
-      ? Object.freeze({
-          reserve: input => costBudget.reserve({ ...input, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }),
-          settle: input => costBudget.settle({ ...input, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }),
-          get: () => costBudget.get?.({ missionId: input.missionId, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }) ?? null
-        })
+    const workerCostBudget = worker
+      ? typeof costBudget?.reserve === 'function' && typeof costBudget?.settle === 'function'
+        ? Object.freeze({
+            reserve: input => costBudget.reserve({ ...input, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }),
+            settle: input => costBudget.settle({ ...input, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }),
+            get: () => costBudget.get?.({ missionId: input.missionId, workerId: worker.id, workerVersion: worker.version, workerBudgetMicroUsd: workerLimits.maxModelCostMicroUsd }) ?? null
+          })
+        : Object.freeze({
+            reserve: async () => fail('MISSION_BOT_COST_BUDGET_UNAVAILABLE'),
+            settle: async () => fail('MISSION_BOT_COST_BUDGET_UNAVAILABLE'),
+            get: () => null
+          })
       : null;
     const missionCostBudget = !worker && typeof costBudget?.reserve === 'function' && typeof costBudget?.settle === 'function'
       ? Object.freeze({
