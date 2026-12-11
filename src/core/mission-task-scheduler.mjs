@@ -46,6 +46,8 @@ function validateTaskReconciliation(input, envelope) {
       typeof proof.verifier.version !== 'string' || !proof.verifier.version.trim() || proof.verifier.version.length > 64 ||
       !/^[a-f0-9]{64}$/.test(proof.verifier.evaluatorDigest ?? '') ||
       !isRecord(proof.evidence) ||
+      Object.keys(proof.evidence).some(key => !['source', 'operationKey', 'observedStatus', 'authoritative', 'sourceDigest'].includes(key)) ||
+      typeof proof.evidence.authoritative !== 'boolean' ||
       typeof proof.evidence.source !== 'string' || !proof.evidence.source.trim() || proof.evidence.source.length > 120 ||
       proof.evidence.operationKey !== envelope.idempotencyKey ||
       !['committed', 'absent', 'indeterminate'].includes(proof.evidence.observedStatus) ||
