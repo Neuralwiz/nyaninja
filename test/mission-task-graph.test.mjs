@@ -134,3 +134,27 @@ test('rejects non-plain task context values', () => {
   const compiledInput = plan([task('a', { context: new Date('2026-01-01T00:00:00.000Z') })]);
   assert.throws(() => compile(compiledInput), /MISSION_TASK_CONTEXT_INVALID/);
 });
+
+
+test('mission plans bind worker assignments to trusted bot profile versions and bounded capabilities', () => {
+  const botProfiles = [{
+    id: 'researcher', version: '1.0.0', role: 'Research specialist',
+    description: 'Collects source-bound facts.',
+    mode: 'mission_worker', maxRisk: 'read',
+    capabilities: [{ id: 'research', version: '1.0.0' }],
+    permissions: ['web.read'], workspaceScope: 'none'
+  }];
+  const assigned = task('research', { worker: { id: 'researcher', version: '1.0.0' } });
+  const compiled = compileMissionPlan({ plan: plan([assigned]), capabilityProfiles: profiles, botProfiles });
+  assert.deepEqual(compiled.tasks[0].worker, { id: 'researcher', version: '1.0.0' });
+  assert.match(compiled.planDigest, /^[a-f0-9]{64}$/);
+  assert.throws(() => compileMissionPlan({ plan: plan([assigned]), capabilityProfiles: profiles }), /MISSION_BOT_PROFILE_NOT_REGISTERED/);
+  assert.throws(() => compileMissionPlan({
+    plan: plan([task('research', { worker: { id: 'researcher', version: '9.0.0' } })]),
+    capabilityProfiles: profiles, botProfiles
+  }), /MISSION_BOT_PROFILE_NOT_REGISTERED/);
+  assert.throws(() => compileMissionPlan({
+    plan: plan([task('research', { worker: { id: 'researcher', version: '1.0.0' }, risk: 'write' })]),
+    capabilityProfiles: profiles, botProfiles
+  }), /MISSION_TASK_RISK_EXCEEDS_PROFILE/);
+});
