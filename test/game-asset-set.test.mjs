@@ -217,6 +217,25 @@ test('asset set rejects duplicate identities, invalid paths and forward referenc
   assert.equal(calls, 0);
 });
 
+test('invalid asset sets do not write or restyle the project art bible', async () => {
+  let writes = 0, generated = 0;
+  const tool = createGameAssetSetTool({
+    async readArtBible() { return null; },
+    async writeArtBible() { writes++; return { sha256: hash('art-bible') }; },
+    async generateAsset() { generated++; return {}; },
+    async editAsset() {},
+    async getAsset() { return null; }
+  });
+  const styleBible = { styleId: 'ashen-v1', palette: ['#1b1d22', '#8a3b1f', '#d9a441'], camera: '3/4 top-down, subject facing right', lighting: 'warm ember key light from upper left' };
+  await assert.rejects(() => tool.execute({
+    artDirection: 'Painterly dark fantasy, muted iron and ember palette',
+    styleBible,
+    assets: [asset('hero01'), asset('hero02', { pathBase: 'public/assets/../escape' })]
+  }), /GAME_ASSET_SET_ITEM_INVALID/);
+  assert.equal(writes, 0);
+  assert.equal(generated, 0);
+});
+
 test('asset set input schema bounds the batch and forbids untrusted extra fields', () => {
   assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.maxItems, 3);
   assert.equal(GAME_ASSET_SET_INPUT_SCHEMA.properties.assets.minItems, 2);
