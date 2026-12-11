@@ -31,11 +31,11 @@ const sha = value => createHash('sha256').update(value).digest('hex').slice(0, 2
 /** Canonical, volatile-free form of a tool payload, bounded in depth and size. */
 function stable(value, depth = 0, strip = true) {
  if (value === null || value === undefined) return null;
- if (typeof value === 'string') return value.length > 4000 ? value.slice(0, 4000) + '#' + value.length : value;
+ if (typeof value === 'string') return value.length > 4000 ? value.slice(0, 4000) + '#sha256:' + sha(value) + '#len:' + value.length : value;
  if (typeof value !== 'object') return value;
  if (depth > 6) return '[deep]';
  if (Array.isArray(value)) return value.slice(0, 200).map(item => stable(item, depth + 1, strip));
- const out = {};
+ // A null-prototype record preserves adversarial keys such as __proto__ as data.\n const out = Object.create(null);
  for (const key of Object.keys(value).sort()) if (!strip || !VOLATILE_KEYS.has(key)) out[key] = stable(value[key], depth + 1, strip);
  return out;
 }
