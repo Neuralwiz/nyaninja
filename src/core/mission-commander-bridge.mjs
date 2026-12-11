@@ -277,14 +277,23 @@ export function createCommanderMissionBridge({ coordinator, runtime, registry, b
         if (!/^[a-f0-9]{64}$/.test(mission.botProfileDigest ?? '')) {
           return { status: 'blocked', reason: 'COMMANDER_BOT_PROFILE_DIGEST_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
-        let currentBotProfileDigest = null;
-        try {
-          currentBotProfileDigest = runtime.getBotProfileAssignmentsDigest?.(botAssignments) ?? null;
-        } catch {}
-        if (!/^[a-f0-9]{64}$/.test(currentBotProfileDigest ?? '')) {
-          return { status: 'blocked', reason: 'COMMANDER_BOT_PROFILE_BINDING_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
+        if (!/^[a-f0-9]{64}$/.test(mission.capabilityProfileDigest ?? '')) {
+          return { status: 'blocked', reason: 'COMMANDER_CAPABILITY_PROFILE_DIGEST_MISSING', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
-        if (currentBotProfileDigest !== mission.botProfileDigest) {
+        let currentProfileDigests = null;
+        try {
+          currentProfileDigests = await coordinator.getMissionExecutionProfileDigests?.({
+            workerAssignments
+          }) ?? null;
+        } catch {}
+        if (!/^[a-f0-9]{64}$/.test(currentProfileDigests?.botProfileDigest ?? '') ||
+            !/^[a-f0-9]{64}$/.test(currentProfileDigests?.capabilityProfileDigest ?? '')) {
+          return { status: 'blocked', reason: 'COMMANDER_PROFILE_DIGEST_CHECK_UNAVAILABLE', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        if (currentProfileDigests.capabilityProfileDigest !== mission.capabilityProfileDigest) {
+          return { status: 'blocked', reason: 'COMMANDER_CAPABILITY_PROFILE_CONFIG_CHANGED', missionId, projectId, planDigest: compiledPlan.planDigest };
+        }
+        if (currentProfileDigests.botProfileDigest !== mission.botProfileDigest) {
           return { status: 'blocked', reason: 'COMMANDER_BOT_PROFILE_CONFIG_CHANGED', missionId, projectId, planDigest: compiledPlan.planDigest };
         }
       }
