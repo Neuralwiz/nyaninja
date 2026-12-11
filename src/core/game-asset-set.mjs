@@ -335,7 +335,7 @@ export function createGameAssetSetTool({ generateAsset, editAsset, getAsset, rea
           anchoredItems: results.filter(item => item.styleAnchored).length };
       }
       const output = { status, count: prepared.length, created, reused, failed, assets: results, ...(styleBible ? { styleBible } : {}), ...(artBibleOutput ? { artBible: artBibleOutput } : {}),
-        nextStep: 'Load sprites with NyaKit.loadSprite (it removes the magenta background, trims and anchors) and tiles with { kind: \'tile\' }. ' +
+        nextStep: 'Load each sprite with NyaKit.loadSprite using an explicit project-derived world height and exact assetEvidence { assetId, sha256 }; the runtime removes and verifies the matte. Load tiles with { kind: \'tile\' }. ' +
           (artBibleOutput ? 'The art bible is locked in assets/art-bible.json; later sets inherit it automatically, so styleBible can be omitted. Only pass restyle with a reason when the owner asks for a new look.'
             : 'Reuse this exact styleBible for every later set.') };
       send({ type: 'workspace.asset_set_completed', status, created, reused, failed });
