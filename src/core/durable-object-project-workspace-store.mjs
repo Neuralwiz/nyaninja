@@ -477,12 +477,30 @@ export function createDurableObjectProjectWorkspaceStore({ storage, prefix = 'ny
         ...manifest, snapshotId, manifestSha256, totalBytes,
         createdAt: new Date().toISOString()
       };
+      const blobsByDigest = new Map();
+      for (const file of files) {
+        const digest = sha256(file.content);
+        const prior = blobsByDigest.get(digest);
+        if (prior !== undefined && prior !== file.content) fail('PROJECT_WORKSPACE_BLOB_DIGEST_CONFLICT');
+        blobsByDigest.set(digest, file.content);
+      }
       storage.transactionSync(() => {
-        for (const file of files) {
-          const digest = sha256(file.content);
+        const meta = storage.kv.get(metaKey) ?? { revision: 0, fileCount: 0, blobBytes: 0 };
+        let addedBlobBytes = 0;
+        for (const [digest, content] of blobsByDigest) {
           const existingBlob = storage.kv.get(blobKey(digest));
-          if (existingBlob !== undefined && existingBlob !== file.content) fail('PROJECT_WORKSPACE_BLOB_DIGEST_CONFLICT');
-          if (existingBlob === undefined) storage.kv.put(blobKey(digest), file.content);
+          if (existingBlob !== undefined && existingBlob !== content) fail('PROJECT_WORKSPACE_BLOB_DIGEST_CONFLICT');
+          if (existingBlob === undefined) addedBlobBytes += new TextEncoder().encode(content).byteLength;
+        }
+        if ((meta.blobBytes ?? 0) + addedBlobBytes > MAX_BLOB_BYTES) {
+          fail('PROJECT_WORKSPACE_BLOB_STORAGE_LIMIT_EXCEEDED');
+        }
+        for (const [digest, content] of blobsByDigest) {
+          if (storage.kv.get(blobKey(digest)) === undefined) storage.kv.put(blobKey(digest), content);
+        }
+        if (addedBlobBytes > 0) {
+          meta.blobBytes = (meta.blobBytes ?? 0) + addedBlobBytes;
+          storage.kv.put(metaKey, meta);
         }
         const storageKey = snapshotKey(snapshotId);
         const existing = storage.kv.get(storageKey);
