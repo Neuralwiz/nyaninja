@@ -4127,8 +4127,10 @@ async function runNyaNinjaChat({ body, images, webSearch, env, ip, emit: liveEmi
             projectCoordinator.listProjectAssets({ projectId }),
             projectCoordinator.getGameAssetBudget()
           ]);
+          if (!Array.isArray(assets)) throw new Error('PROJECT_ASSET_INVENTORY_UNAVAILABLE');
+          if (!budget || typeof budget !== 'object') throw new Error('GAME_ASSET_BUDGET_UNAVAILABLE');
           return {
-            assets: (Array.isArray(assets) ? assets : []).filter(asset => asset.scope !== 'product'),
+            assets: assets.filter(asset => asset.scope !== 'product'),
             budget: {
               ...budget,
               imagesLeftThisRun: Math.max(0, MAX_GAME_ASSET_GENERATIONS_PER_RUN - gameAssetGenerationCalls),
