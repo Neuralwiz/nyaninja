@@ -439,6 +439,7 @@ test('two configured bots hand off only an independently verified Mission result
   assert.equal(calls[1].knowledgeHandoffs[0].provenance.taskId, 'research');
   assert.equal(calls[1].knowledgeHandoffs[0].provenance.verificationStatus, 'passed');
   assert.match(calls[1].knowledgeHandoffs[0].provenance.resultDigest, /^[a-f0-9]{64}$/);
+  assert.match(calls[1].knowledgeHandoffs[0].provenance.sourceEvidenceDigest, /^[a-f0-9]{64}$/);
   assert.ok(budgetCalls.some(item => item.workerId === 'researcher' && item.workerBudgetMicroUsd === 250_000));
   assert.ok(budgetCalls.some(item => item.workerId === 'analyst' && item.workerBudgetMicroUsd === 250_000));
   assert.ok(app.journal.entries.some(entry => entry.name === 'mission.task_handoff'));

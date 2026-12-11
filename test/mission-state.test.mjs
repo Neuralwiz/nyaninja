@@ -843,7 +843,8 @@ test('Mission journal accepts provenance-complete bot-to-bot handoff receipts an
     handoffs: [{
       taskId: 'research', workerProfileId: 'researcher', workerProfileVersion: '1.0.0',
       capabilityId: 'research', capabilityVersion: '1',
-      resultDigest: 'a'.repeat(64), verificationDigest: 'b'.repeat(64)
+      resultDigest: 'a'.repeat(64), verificationDigest: 'b'.repeat(64), verificationStatus: 'passed',
+      sourceEvidenceDigest: 'c'.repeat(64), sourceReceiptHash: 'd'.repeat(64)
     }]
   };
   mission = apply(mission, 'mission.task_activity', payload);

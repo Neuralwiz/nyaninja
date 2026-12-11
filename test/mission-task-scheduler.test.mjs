@@ -96,6 +96,7 @@ test('dependent tasks receive only digest-verified results from completed direct
   assert.equal(received[0].inspect.provenance.taskId, 'inspect');
   assert.equal(received[0].inspect.provenance.verificationStatus, 'passed');
   assert.match(received[0].inspect.provenance.verificationDigest, /^[a-f0-9]{64}$/);
+  assert.match(received[0].inspect.provenance.sourceEvidenceDigest, /^[a-f0-9]{64}$/);
 });
 
 test('scheduler blocks a dependent task when a passed dependency result no longer matches its digest', async () => {

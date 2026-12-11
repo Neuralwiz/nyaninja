@@ -97,3 +97,16 @@ The graph above is the target of the current code composition, not a guarantee t
 - Unknown outcomes are not retried blindly; `not_run` is never `passed`.
 - Treat deployment and publication as separate owner-authorized boundaries.
 - When the evidence changes, update this map from real call paths and tests; never upgrade maturity because a module or document was added.
+
+
+## Bot orchestration status
+
+The Bot Profile → Mission Task path now uses the existing Operator, task graph, task store, cost ledger and journal:
+
+- Trusted automatic worker selection is exact-version and least-privilege; inactive profile versions are not eligible for new plans.
+- Per-bot concurrency is enforced both by the scheduler and by atomic task claims. Per-task execution and output limits are enforced before a result can be accepted.
+- The existing Mission cost ledger accounts for both total Mission spend and each bot version's reserved/actual model spend. Model-using worker adapters must use the scoped budget passed in execution context.
+- Bot-to-bot handoff is a verified dependency edge, not chat. The recipient receives explicitly mapped values and a digest-bound provenance envelope; the journal and Mission event stream retain the source evidence digest and optional source receipt hash.
+- This does not create independent persistent model sessions for every bot. The Operator still owns planning, authorization, scheduling, memory and verification boundaries.
+
+The remaining engineering gate is an end-to-end live Mission proof that exercises automatic selection, per-bot budget exhaustion, concurrent claims, verifier rejection, handoff replay and restart recovery under the deployed Worker configuration.

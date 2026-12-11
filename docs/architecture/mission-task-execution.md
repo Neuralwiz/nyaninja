@@ -184,3 +184,17 @@ Runner terminal state and Mission task settlement are separate durable writes. T
 The projection is deliberately strict: only `completed + passed` and `failed + failed` Runner/verifier pairs are definitive, and both require a valid result digest, signed receipt digest, verifier identity, evaluator digest, evidence digest and terminal timestamp. Cancelled, needs-human, not-run, missing or contradictory evidence remains `unknown`; it cannot unlock dependent tasks.
 
 The alarm is armed before Runner lifecycle mutations, so a crash after the Runner verification commit but before task settlement leaves a durable retry. This closes the previously documented crash window without adding a second queue or evidence store. After the exact task claim is settled, the same reconciliation pass appends an idempotent `mission.task_activity` event carrying the Runner job ID, result/receipt digests and independent verifier evidence summary. If the alarm crashes between task settlement and Mission projection, the next pass recognizes the exact settled claim and retries only the event projection; it never re-executes the Runner job.
+
+
+## Bot orchestration, limits and provenance handoff
+
+The Operator now compiles worker assignment into the existing Mission plan rather than starting a second bot runtime:
+
+- If `worker` is omitted, the trusted compiler deterministically chooses the least-privileged active Bot Profile that matches the exact capability version, task risk and permission set. An explicit `worker: { id, version }` pins a version; `worker: null` opts out.
+- Each assigned task carries immutable effective limits in the plan digest: `maxParallelTasks`, `maxModelCostMicroUsd`, `maxExecutionMs`, `maxSteps` and `maxOutputBytes`. Legacy profiles receive conservative defaults; explicit limits are profile-version data.
+- The scheduler selects no more than the assigned bot's parallel-task limit. The durable task store repeats that check atomically at claim time. Execution timeout and output-size limits are enforced by the scheduler.
+- The existing Mission cost ledger preserves the overall Mission ceiling and separately tracks each bot ID/version ceiling. Worker tools that call a model must reserve and settle via `executionContext.workerCostBudget`; unknown/expired reservations are charged conservatively. The Operator planner and SubNinja review calls remain on the Mission-wide budget.
+- A downstream task receives only explicitly mapped dependency values. Its worker context includes a structured provenance envelope with source task, bot/capability versions, result digest, verification digest, source evidence digest and, when available, the source RunJournal receipt hash. The Mission event stream records the same handoff metadata without copying raw result contents.
+- The independent verifier remains separate from the executor. Only a completed result with a matching digest and `verification.status === 'passed'` can be handed downstream.
+
+This is a bounded task-worker model, not an independent persistent model loop per bot and not a free-form bot chat bus. The Operator remains the only planner, policy authority, dispatcher, journal owner and final decision-maker. A live production Mission with exact configured bindings is still required before claiming operational proof.

@@ -48,7 +48,7 @@ The local/default `createNyaNinjaRuntime` still uses memory idempotency unless a
 
 ## Deliberate non-claims
 
-Durable mission-task leases, task-state transitions, worker spawning, pause/resume/cancel propagation, full mission restart recovery, cost reservation, specialist model invocation and browser/GitHub/Cloudflare task adapters are not implemented. Tool-call idempotency is durable in the project runtime, but this is not yet a Commander dispatcher. `deriveTaskReadiness()` and `selectReadyTasks()` remain pure decision functions, not a dispatcher.
+The Commander dispatcher executes compiled tasks through the existing ToolRegistry and durable task store. Worker profiles are bounded execution identities, not independent Operators or long-lived model sessions. Automatic least-privilege selection, per-profile concurrency/time/output/step limits, bot-scoped model-cost reservations and verified handoffs are integrated into the same Mission path. `deriveTaskReadiness()` and `selectReadyTasks()` remain pure decision functions used by the durable scheduler; no second queue or dispatcher has been introduced.
 
 ## Plan-commit security gate
 
@@ -63,8 +63,18 @@ The mission plan boundary is now enforced in the existing SQLite Durable Object 
 
 The configuration value must be provisioned as a Cloudflare Worker environment variable containing a JSON array of trusted profiles. Each profile has an `id`, `version`, `permissions`, and `maxRisk` (`read`, `write` or `external`); `approvalRequired` may additionally force owner approval. Profile changes intentionally change the profile digest on subsequent plan commits.
 
-This closes the plan-commit integrity gap. It does **not** implement task dispatch, durable leases, specialist execution, or restart recovery. Those remain separate gates. The Worker/DO deployment and a live mission round-trip still need operational verification.
+This closes the plan-commit integrity gap. The later task-dispatch, durable-lease, worker-profile, approval and verification integrations are documented in `mission-task-execution.md` and `operational-self-model-and-bots.md`. Their code-level presence is not proof of a successful live production run; the deployed Worker/DO path still requires operational verification.
 
 ## Next integration gate
 
-Connect task execution state to the existing mission event stream and add bounded leases/dispatch only after every task transition is tied to the committed plan digest, capability version, mission sequence, idempotency key and run identity. Add crash-recovery reconciliation for mission/task states as well as tool-call state. An expired task lease must enter `needs_reconciliation`; it must never be treated as permission to repeat a side effect. Then validate the full Worker → project DO → agent runtime → Bubblewrap runner → independent verifier path in a deployed environment.
+Remaining gate: prove the full deployed Worker → project DO → Operator → Mission scheduler → bound executor → independent verifier path with a real Mission, including concurrent bot claims, budget exhaustion, handoff replay, crash recovery and exact source-receipt correlation. Keep `unknown` quarantined; an expired task lease must never authorize repeating a side effect. Do not claim production readiness until those receipts exist.
+
+
+## Current bot execution contract
+
+- Omitted `worker`: the trusted compiler selects the least-privileged active profile with an exact capability/version match and compatible risk/permissions.
+- Explicit `worker: { id, version }`: pins that profile version. Explicit `worker: null`: no bot assignment.
+- Effective limits are included in the compiled plan digest: per-Mission bot model spend, same-Mission parallel tasks, per-task execution time, step count and result bytes.
+- The existing task store atomically enforces per-bot concurrency. The existing cost ledger tracks the Mission ceiling and per-bot version ceilings; expired reservations are charged conservatively.
+- Verified direct dependencies are passed as mapped argument values plus `nyaninja/knowledge-handoff/v1` metadata. The source evidence digest binds mission/project/plan/task, bot/capability versions, result digest and independent verification digest. When available, the RunJournal source receipt hash is also attached.
+- A model-consuming task adapter must reserve and settle through `executionContext.workerCostBudget`. No adapter may bypass the Mission budget or self-certify verification.

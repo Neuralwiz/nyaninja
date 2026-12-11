@@ -102,7 +102,7 @@ The existing Mission Durable Object now owns a versioned Bot Registry. Deploymen
 
 The existing project-access cookie/key authorization is required for every route. The Worker stamps the owner actor from the authorized project identity; callers cannot self-assert an owner actor. The runtime reads active profiles from this durable registry before constructing the Operator, so a newly registered version becomes eligible for subsequent Missions without introducing a second registry or job engine. Already committed Missions remain pinned to their original profile and tool digests. The registry is bounded to 32 active profile identities and 1,000 immutable version records per project; capacity is reported as a conflict rather than silently pruning audit history.
 
-Operator profile configuration is currently supplied as a trusted Worker setting, not created through a durable Bot Studio CRUD API. The profile shape is:
+Bot profiles can be bootstrapped from trusted Worker configuration and are managed through the owner-authorized, versioned Bot Registry API in the project Durable Object. The profile shape is:
 
 ```json
 [
@@ -118,17 +118,24 @@ Operator profile configuration is currently supplied as a trusted Worker setting
     ],
     "permissions": ["web.read"],
     "workspaceScope": "none",
+    "limits": {
+      "maxParallelTasks": 1,
+      "maxModelCostMicroUsd": 250000,
+      "maxExecutionMs": 180000,
+      "maxSteps": 12,
+      "maxOutputBytes": 65536
+    },
     "independentReviewRequired": true
   }
 ]
 ```
 
-A Mission task opts into that exact profile with `worker: { "id": "researcher", "version": "1.0.0" }`. The capability must also exist at that exact version in `MISSION_CAPABILITY_PROFILES_JSON`, and the matching executor/verifier must exist in `MISSION_TOOL_BINDINGS_JSON` and `MISSION_TASK_VERIFIER_BINDINGS_JSON`. Write-risk profiles must use `workspaceScope: "task_snapshot"`.
+A Mission task can pin that exact profile with `worker: { "id": "researcher", "version": "1.0.0" }`, omit `worker` for deterministic least-privilege automatic selection, or set `worker: null` to opt out. The capability must also exist at that exact version in `MISSION_CAPABILITY_PROFILES_JSON`, and the matching executor/verifier must exist in `MISSION_TOOL_BINDINGS_JSON` and `MISSION_TASK_VERIFIER_BINDINGS_JSON`. Write-risk profiles must use `workspaceScope: "task_snapshot"`.
 
-This is an executable, code-level Bot Profile → Mission Task → Operator dispatch path. It does not by itself prove that production has `MISSION_BOT_PROFILES_JSON`, tool bindings and verifier bindings configured, or that a live task has completed and passed verification. The current profile source is trusted Worker configuration; a durable owner-facing Bot Profile CRUD/version lifecycle, per-bot cost/token budgets and richer handoff/activity UX remain follow-up work. UI status must therefore distinguish configured, assigned, running, verified, blocked and unknown.
+This is an executable Bot Profile → Mission Task → Operator dispatch path. The compiler chooses only active, exact capability/version matches and pins the chosen profile plus effective limits into the compiled plan digest. The scheduler enforces per-profile parallelism, execution time and output limits; model-consuming worker tools receive a scoped `workerCostBudget` backed by the same Mission Durable Object cost ledger. The budget is cumulative per bot version within a Mission. The main Operator/Planner and SubNinja review calls remain on the Mission-wide budget. The dispatcher exposes only mapped dependency values plus provenance metadata; raw bot-to-bot messaging is not allowed. Production configuration and a successful live Mission proof remain separate requirements.
 
 ## Current implementation boundary
 
 The operational self-model is injected into each agent run and journaled by digest. It describes actual registered tools, per-run capability filtering, mission execution readiness, configured read-only SubNinja specialists, configured task-worker profiles, budgets and recent receipt outcomes.
 
-The first task-worker binding is now executable through the existing Operator and Mission Durable Object. It does **not** yet provide owner-managed Bot Studio CRUD, persistent bot-to-bot messaging, per-bot long-running sessions, independent model loops or the continuous self-reconstruction cycle. Production capability also depends on the matching Worker profile, tool and verifier configuration being present. These remain explicit, observable configuration requirements—not assumptions the UI or model may invent.
+Task-worker execution now includes deterministic automatic selection, version-pinned per-bot limits, scoped model-cost reservations, independently verified dependency handoffs and a journal-linked source evidence digest. It does **not** create an independent persistent model loop per bot or a free-form bot chat bus. Engineering work continues through the existing isolated workspace, repository, terminal and verifier adapters. Production still requires exact Worker capability, executor and verifier configuration and a successful live Mission proof.
