@@ -135,13 +135,19 @@ export function buildSystemSelfModel({
       description: safeText(profile?.description, 400),
       mode: profile?.mode === 'mission_worker' ? 'mission_worker' : 'unknown',
       maxRisk: ['read', 'write', 'external'].includes(profile?.maxRisk) ? profile.maxRisk : 'unknown',
-      capabilities: capabilities.map(item => ({ id: safeText(item.id, 96), version: safeText(item.version, 64) })),
-      permissions: safeList(profile?.permissions, 32),
+      capabilityCount: capabilities.length,
+      capabilities: capabilities.slice(0, 8).map(item => ({ id: safeText(item.id, 96), version: safeText(item.version, 64) })),
+      capabilitiesTruncated: capabilities.length > 8,
+      permissions: safeList(profile?.permissions, 16),
       workspaceScope: ['none', 'task_snapshot'].includes(profile?.workspaceScope) ? profile.workspaceScope : 'unknown',
       independentReviewRequired: profile?.independentReviewRequired === true,
       executionStatus: blockers.length ? 'blocked' : 'ready',
       blockers,
-      toolBindings: toolBindings.filter(Boolean).map(binding => ({
+      missingCapabilityCount: missingCapabilities.length,
+      missingCapabilities: missingCapabilities.slice(0, 8),
+      toolBindingCount: toolBindings.filter(Boolean).length,
+      toolBindingsTruncated: toolBindings.filter(Boolean).length > 8,
+      toolBindings: toolBindings.filter(Boolean).slice(0, 8).map(binding => ({
         capability: binding.capability,
         executor: binding.executor,
         verifier: binding.verifier
