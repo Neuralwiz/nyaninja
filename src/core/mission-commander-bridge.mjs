@@ -191,9 +191,10 @@ export function createCommanderMissionTaskAdapters({
         tool.version !== binding.toolVersion) {
       return { tool: null, reason: 'MISSION_TOOL_VERSION_MISMATCH' };
     }
+    const toolCapabilities = Array.isArray(tool.capabilities) ? tool.capabilities : [];
     if (Array.isArray(binding.toolCapabilities) &&
-        (tool.capabilities.length !== binding.toolCapabilities.length ||
-         tool.capabilities.some(capability => !binding.toolCapabilities.includes(capability)))) {
+        (toolCapabilities.length !== binding.toolCapabilities.length ||
+         toolCapabilities.some(capability => !binding.toolCapabilities.includes(capability)))) {
       return { tool: null, reason: 'MISSION_TOOL_CAPABILITY_BINDING_MISMATCH' };
     }
     return { tool, binding };
