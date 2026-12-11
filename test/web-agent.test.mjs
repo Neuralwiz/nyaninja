@@ -59,6 +59,10 @@ test('navigation rejects local and private targets while preserving the isolated
   const blocked = [
     'http://localhost/',
     'http://127.0.0.1/',
+    'http://127.1/',
+    'http://0177.0.0.1/',
+    'http://0x7f000001/',
+    'http://localhost./',
     'http://2130706433/',
     'http://10.1.2.3/',
     'http://169.254.169.254/latest/meta-data/',
