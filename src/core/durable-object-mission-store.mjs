@@ -76,7 +76,25 @@ export function createDurableObjectMissionStore({ storage, prefix = 'nyaninja:mi
       String(seq).padStart(8, '0') + ':' + sha256(missionId);
   };
 
+  const currentCapabilityProfileDigest = () => {
+    if (!Array.isArray(capabilityProfiles) || capabilityProfiles.length === 0) {
+      fail('MISSION_CAPABILITY_PROFILES_NOT_CONFIGURED');
+    }
+    const snapshot = capabilityProfiles.map(profile => ({
+      ...profile,
+      permissions: Array.isArray(profile?.permissions) ? [...profile.permissions].sort() : profile?.permissions
+    })).sort((left, right) => String(left.id).localeCompare(String(right.id)) ||
+      String(left.version).localeCompare(String(right.version)));
+    return sha256(canonicalJson(snapshot));
+  };
+
   return Object.freeze({
+    getCurrentProfileDigests({ workerAssignments = [] } = {}) {
+      return {
+        capabilityProfileDigest: currentCapabilityProfileDigest(),
+        botProfileDigest: botProfileAssignmentsDigest(trustedBotProfiles, workerAssignments)
+      };
+    },
     async append(input) {
       const command = validateCommand(input);
       let eventPayload = command.payload;
