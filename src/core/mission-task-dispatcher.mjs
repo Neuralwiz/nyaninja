@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canonicalJson } from './journal.mjs';
 import { validateToolArguments } from './tool-registry.mjs';
-import { runMissionTaskGraph } from './mission-task-scheduler.mjs';
+import { runMissionTaskGraph, verifyMissionRecoveryEnvelope } from './mission-task-scheduler.mjs';
 import { normalizeBotProfiles, resolveBotProfile, resolveBotProfileLimits } from './bot-profiles.mjs';
 
 const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -319,8 +319,104 @@ export function createMissionTaskDispatcher({
     return decision;
   };
 
+  const reconcileUnknownTasks = async input => {
+    if (typeof input.store?.getTaskStates !== 'function' ||
+        typeof input.store?.reconcileTask !== 'function' ||
+        typeof verifyTask.reconcile !== 'function') return;
+    const identity = {
+      projectId: input.projectId ?? input.compiledPlan?.projectId,
+      missionId: input.missionId ?? input.compiledPlan?.missionId,
+      planDigest: input.planDigest ?? input.compiledPlan?.planDigest
+    };
+    const states = await input.store.getTaskStates(identity);
+    for (const task of input.compiledPlan?.tasks ?? []) {
+      const current = states?.[task.id];
+      const envelope = current?.recoveryEnvelope;
+      if (current?.status !== 'unknown' ||
+          !verifyMissionRecoveryEnvelope(envelope, { ...identity, taskId: task.id })) continue;
+      let inspection;
+      try {
+        inspection = await verifyTask.reconcile({
+          task: structuredClone(task), missionId: identity.missionId, projectId: identity.projectId,
+          planDigest: identity.planDigest, recoveryEnvelope: structuredClone(envelope),
+          idempotencyKey: envelope.idempotencyKey, signal: input.signal ?? null
+        });
+      } catch {
+        continue;
+      }
+      if (!isRecord(inspection) || !isRecord(inspection.evidence) || !isRecord(inspection.verifier)) continue;
+      let outcome = ['completed', 'not_executed', 'unknown'].includes(inspection.outcome)
+        ? inspection.outcome : 'unknown';
+      const evidence = structuredClone(inspection.evidence);
+      if (typeof evidence.source !== 'string' || !evidence.source.trim() || evidence.source.length > 120 ||
+          evidence.operationKey !== envelope.idempotencyKey ||
+          !['committed', 'absent', 'indeterminate'].includes(evidence.observedStatus) ||
+          !/^[a-f0-9]{64}$/.test(evidence.sourceDigest ?? '') ||
+          typeof inspection.verifier.id !== 'string' || !inspection.verifier.id.trim() ||
+          typeof inspection.verifier.version !== 'string' || !inspection.verifier.version.trim() ||
+          !/^[a-f0-9]{64}$/.test(inspection.verifier.evaluatorDigest ?? '')) continue;
+      let result, resultDigest, verification;
+      if (outcome === 'completed') {
+        if (evidence.observedStatus !== 'committed' || !isRecord(inspection.result)) outcome = 'unknown';
+        else {
+          result = structuredClone(inspection.result);
+          resultDigest = digest(canonicalJson(result));
+          try {
+            verification = await verifyTask({
+              task: structuredClone(task), result: structuredClone(result), resultDigest,
+              missionId: identity.missionId, projectId: identity.projectId,
+              planDigest: identity.planDigest, recoveryEnvelope: structuredClone(envelope),
+              signal: input.signal ?? null
+            });
+          } catch { verification = null; }
+          if (!isRecord(verification) || verification.status !== 'passed' ||
+              verification.resultDigest !== resultDigest ||
+              !/^[a-f0-9]{64}$/.test(verification.evaluatorDigest ?? '')) {
+            outcome = 'unknown'; result = undefined; resultDigest = undefined; verification = undefined;
+          }
+        }
+      } else if (outcome === 'not_executed' && evidence.observedStatus !== 'absent') {
+        outcome = 'unknown';
+      }
+      const observedAt = new Date(now ? now() : Date.now()).toISOString();
+      const proofBody = {
+        schema: 'nyaninja/task-reconciliation/v1', outcome,
+        recoveryEnvelopeDigest: envelope.digest, idempotencyKey: envelope.idempotencyKey,
+        verifier: {
+          id: inspection.verifier.id.slice(0, 64),
+          version: inspection.verifier.version.slice(0, 64),
+          evaluatorDigest: inspection.verifier.evaluatorDigest
+        },
+        evidence, observedAt
+      };
+      const reconciliation = { ...proofBody, evidenceDigest: digest(canonicalJson(proofBody)) };
+      try {
+        const persisted = await input.store.reconcileTask({
+          ...identity, taskId: task.id, recoveryEnvelopeDigest: envelope.digest,
+          reconciliation, ...(outcome === 'completed' ? { result, resultDigest, verification } : {}),
+          now: now ? now() : Date.now()
+        });
+        if (persisted?.reconciled) {
+          try {
+            await input.onEvent?.({
+              type: outcome === 'unknown' ? 'mission.task_reconciliation_unresolved' : 'mission.task_reconciled',
+              taskId: task.id, recoveryEnvelopeDigest: envelope.digest,
+              idempotencyKey: envelope.idempotencyKey, reconciliationOutcome: outcome,
+              reconciliationEvidenceDigest: reconciliation.evidenceDigest,
+              verifier: proofBody.verifier,
+              ...(outcome === 'unknown' ? { reason: 'INDEPENDENT_RECONCILIATION_INCONCLUSIVE' } : {})
+            });
+          } catch {}
+        }
+      } catch {
+        // A stale or competing reconciliation never grants permission to execute.
+      }
+    }
+  };
+
   return Object.freeze({
-    run(input = {}) {
+    async run(input = {}) {
+      await reconcileUnknownTasks(input);
       return runMissionTaskGraph({
         ...input,
         store: input.store,
