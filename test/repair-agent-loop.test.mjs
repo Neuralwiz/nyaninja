@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import { canonicalJson, createChangeCapsule, sha256, verifyChangeCapsule } from '../src/repair/change-capsule.mjs';
 import { runRepairAgentLoop } from '../src/repair/repair-agent.mjs';
 
+function selectedCapsule(candidateId) {
+  const candidate = { id: candidateId, eligible: true };
+  return createChangeCapsule({
+    runId: 'selected-' + candidateId,
+    baseline: { sourceSha256: sha256('baseline-' + candidateId), status: 'captured', files: [] },
+    evaluator: { id: 'test-evaluator', sha256: sha256('test-evaluator') },
+    environment: { execution: 'test-sandbox' },
+    candidates: [candidate],
+    decision: { status: 'candidate_selected_pending_review', candidateId }
+  });
+}
+
 test('repair loop explicitly binds immutable attempt capsule A to final capsule B', async () => {
   const baseCapsule = createChangeCapsule({
     runId: 'base-attempt-run',
@@ -65,7 +77,7 @@ test('repair loop fails closed when a selected candidate is absent or ineligible
   assert.equal(result.repairLoop.attempts.length, 1);
   assert.equal(result.repairLoop.attempts[0].status, 'error');
   assert.equal(result.repairLoop.attempts[0].errorCode, 'REPAIR_SELECTED_CANDIDATE_NOT_ELIGIBLE');
-  assert.equal(result.selectedCandidateId, undefined);
+  assert.equal(result.selectedCandidateId, null);
 });
 
 test('repair loop streams attempt lifecycle and forwards repair engine events', async () => {
@@ -75,7 +87,8 @@ test('repair loop streams attempt lifecycle and forwards repair engine events', 
     return {
       status: 'candidate_selected_pending_review',
       selectedCandidateId: 'candidate-live',
-      candidates: [{ id: 'candidate-live', eligible: true, evaluation: { status: 'completed', testsPassed: true } }]
+      candidates: [{ id: 'candidate-live', eligible: true, evaluation: { status: 'completed', testsPassed: true } }],
+      capsule: selectedCapsule('candidate-live')
     };
   }, {
     goal: 'repair a game runtime defect',
@@ -200,7 +213,7 @@ test('math lab and browser observations flow into the shared repair evidence gra
   let captured;
   await runRepairAgentLoop(async input => {
     captured = input.repairContext.repairEvidenceGraph;
-    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'evidence-bound', candidates: [{ id: 'evidence-bound', eligible: true }] };
+    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'evidence-bound', candidates: [{ id: 'evidence-bound', eligible: true }], capsule: selectedCapsule('evidence-bound') };
   }, {
     goal: 'repair based on runtime and math evidence',
     sourceCommitSha: commit,
@@ -276,7 +289,7 @@ test('repair loop preserves diagnostic history when a Mission is resumed', async
   let seen = null;
   const result = await runRepairAgentLoop(async input => {
     seen = input.repairContext.diagnosticHistory;
-    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'candidate-resume', candidates: [{ id: 'candidate-resume', eligible: true }] };
+    return { status: 'candidate_selected_pending_review', selectedCandidateId: 'candidate-resume', candidates: [{ id: 'candidate-resume', eligible: true }], capsule: selectedCapsule('candidate-resume') };
   }, {
     goal: 'resume repair with existing evidence',
     repairContext: { diagnosticHistory: [prior] },
