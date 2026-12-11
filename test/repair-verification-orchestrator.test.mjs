@@ -45,7 +45,8 @@ function fixture({ revision = 12, status = 'awaiting_verification', buildResult 
   };
   const verifier = async input => ({
     status: verifierResult ?? 'passed',
-    resultDigest: input.resultDigest
+    resultDigest: input.resultDigest,
+    evaluatorDigest: digest('e')
   });
   return { coordinator, registry, verifier, events, getMission: () => structuredClone(mission) };
 }
@@ -79,6 +80,9 @@ test('orchestrator builds and inspects the exact repair revision, then records a
   assert.equal(f.events[0].payload.sourceRevision, 12);
   assert.equal(f.events[0].payload.snapshotDigest.length, 64);
   assert.equal(f.getMission().repairVerification.status, 'passed');
+  const verifierCheck = result.checks[2];
+  assert.equal(verifierCheck.verifierDigest, digest('e'));
+  assert.equal(verifierCheck.verifierResultDigest.length, 64);
 });
 
 test('orchestrator never verifies a different workspace revision', async () => {
@@ -177,4 +181,50 @@ test('orchestrator refuses browser evidence without a completed zero-error scree
   assert.equal(result.checks[1].status, 'unknown');
   assert.equal(result.checks[2].status, 'not_run');
   assert.equal(verifierCalls, 0);
+});
+
+
+test('independent verifier receives a digest bound to both build and browser evidence', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  let verifierInput = null;
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry,
+    verifier: async input => {
+      verifierInput = structuredClone(input);
+      return f.verifier(input);
+    },
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'passed');
+  assert.deepEqual(verifierInput.result, {
+    build: {
+      schema: successfulBuild.schema,
+      mode: null,
+      status: successfulBuild.status,
+      workspaceRevision: 12,
+      workspaceIntegrityStatus: 'verified',
+      artifactStatus: 'captured',
+      artifactDigest: digest('d'),
+      artifactWorkspaceRevision: 12,
+      browserStatus: 'inspected',
+      browserArtifactDigest: digest('d'),
+      browserErrorCount: 0,
+      reason: null
+    },
+    browser: successfulBuild.browserEvidence
+  });
+  assert.equal(verifierInput.resultDigest, result.checks[2].verifierResultDigest);
+  assert.equal(result.checks[2].verifierDigest, digest('e'));
+});
+
+test('independent verifier cannot pass without a valid verifier implementation digest', async () => {
+  const f = fixture({ buildResult: successfulBuild });
+  const result = await createRepairVerificationOrchestrator({
+    coordinator: f.coordinator, registry: f.registry,
+    verifier: async input => ({ status: 'passed', resultDigest: input.resultDigest }),
+    verifierBinding: { capabilityId: 'project.build', capabilityVersion: '1', toolName: 'readonly_build_auditor' }
+  }).run({ projectId: 'project-1', missionId: 'mission-1' });
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.checks[2].status, 'unknown');
+  assert.equal(result.checks[2].reason, 'INDEPENDENT_VERIFIER_NOT_PROVEN');
 });
