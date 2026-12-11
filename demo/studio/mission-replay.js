@@ -151,6 +151,7 @@ function installMissionReplay() {
     const snapshot = missionSnapshots.get(activeMissionId);
     const trust = snapshot?.chainIntegrity === "verified"
       ? " · journalens hashkedja verifierad · utfall ej verifierat"
+      : snapshot?.error ? " · journal kunde inte hämtas"
       : snapshot?.chainIntegrity === "not_available" ? " · beständig journal saknas" : "";
     status.textContent = events.length + " händelser · " + (activeMissionId || "aktuellt uppdrag") + trust;
   }
@@ -164,8 +165,8 @@ function installMissionReplay() {
     const payload = event.detail?.payload;
     if (!missionId || missionId !== activeMissionId) return;
     if (payload?.ok !== true || payload?.missionId !== missionId || !Array.isArray(payload.items)) {
-      missionSnapshots.set(missionId, { chainIntegrity: "not_available" });
-      status.textContent = "Beständig replay kunde inte hämtas: " + String(payload?.error || "MISSION_REPLAY_UNAVAILABLE");
+      missionSnapshots.set(missionId, { chainIntegrity: "not_available", error: String(payload?.error || "MISSION_REPLAY_UNAVAILABLE") });
+      status.textContent = "Beständig replay kunde inte hämtas.";
       render();
       return;
     }
