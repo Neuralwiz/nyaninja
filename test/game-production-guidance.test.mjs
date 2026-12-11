@@ -46,7 +46,7 @@ test('game production treats runtime helpers as optional capabilities, never uni
 
 test('sprite production derives world scale and requires exact alpha provenance', () => {
   const guidance = gameProductionGuidance();
-  assert.ok(guidance.includes('game_asset_inventory once before generating anything'));
+  assert.ok(guidance.includes('game_asset_inventory once before general game-asset work'));
   for (const phrase of [
     'SPRITE WORLD-SCALE AND VISUAL PROOF',
     'explicit height derived from this project’s camera and world-coordinate scale',
