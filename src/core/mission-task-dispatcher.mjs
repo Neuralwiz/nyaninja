@@ -374,6 +374,7 @@ export function createMissionTaskDispatcher({
           } catch { verification = null; }
           if (!isRecord(verification) || verification.status !== 'passed' ||
               verification.resultDigest !== resultDigest ||
+              verification.evaluatorDigest !== inspection.verifier.evaluatorDigest ||
               !/^[a-f0-9]{64}$/.test(verification.evaluatorDigest ?? '')) {
             outcome = 'unknown'; result = undefined; resultDigest = undefined; verification = undefined;
           }
