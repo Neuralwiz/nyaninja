@@ -715,6 +715,60 @@ test('project chat history is restored only through the matching owner cookie', 
   ]);
 });
 
+test('owner Mission Replay serves hash-verified durable run history without private payloads', async () => {
+  const missionId = 'mission-replay-route';
+  const runId = 'replay-route-run';
+  const store = {
+    async append(key, value) {
+      if (journalRows.has(key)) throw new Error('JOURNAL_APPEND_ONLY');
+      journalRows.set(key, structuredClone(value));
+    },
+    async list(prefix) {
+      return [...journalRows.entries()].filter(([key]) => key.startsWith(prefix))
+        .sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => structuredClone(value));
+    }
+  };
+  const journal = new RunJournal({ runId, store, projectId: previewProjectId, missionId });
+  await journal.append({
+    kind: 'mission', name: 'mission.task_started', status: 'running',
+    input: { missionId, taskId: 'private-task-id', prompt: 'private prompt text' },
+    output: { credential: 'private credential' }
+  });
+  await journal.append({
+    kind: 'verification', name: 'verification.completed', status: 'completed',
+    input: { missionId, checkId: 'browser-check' }
+  });
+  const replayStub = {
+    ...stub,
+    async getMission(query) { return { projectId: query.projectId, missionId: query.missionId, state: 'completed' }; },
+    async listMissionEvents() { return [{
+      type: 'mission.agent_run_started', payload: { runId }
+    }]; }
+  };
+  const replayEnv = {
+    ...env,
+    REPAIR_COORDINATOR: { getByName() { return replayStub; } }
+  };
+  const path = '/v1/projects/' + previewProjectId + '/missions/' + missionId + '/replay';
+  const denied = await handleRepairControlRequest(new Request('https://repair.example' + path), replayEnv);
+  assert.equal(denied.status, 401);
+
+  const result = await parsed(await handleRepairControlRequest(new Request('https://repair.example' + path, {
+    headers: { cookie: projectAccessCookieHeader(previewProjectId, projectAccessKey).split(';')[0] }
+  }), replayEnv));
+  assert.equal(result.status, 200);
+  assert.equal(result.body.source, 'durable_run_journal');
+  assert.equal(result.body.chainIntegrity, 'verified');
+  assert.equal(result.body.outcomeVerification, 'not_asserted');
+  assert.equal(result.body.runCount, 1);
+  assert.equal(result.body.journalEntryCount, 2);
+  assert.deepEqual(result.body.items.map(item => item.seq), [1, 2]);
+  assert.equal(result.body.items[0].receiptHash, journal.entries[0].hash);
+  assert.equal(JSON.stringify(result.body).includes('private prompt text'), false);
+  assert.equal(JSON.stringify(result.body).includes('private credential'), false);
+  assert.equal(JSON.stringify(result.body).includes('private-task-id'), false);
+});
+
 test('project memory is retrieved from same-project mission sources and excludes current or foreign sessions', () => {
   const projectId = 'a'.repeat(32);
   const memory = buildProjectMemoryContext({
