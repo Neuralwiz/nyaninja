@@ -27,9 +27,10 @@ function safePath(value) {
 function isSensitivePath(path) {
   const name = path.split('/').at(-1).toLowerCase();
   return name === '.env' || name.startsWith('.env.') || name === '.npmrc' ||
-    name === 'id_rsa' || name === 'id_ed25519' ||
-    /\.(?:pem|key|p12|pfx|keystore|jks)$/i.test(name) ||
-    /(^|\/)(?:secrets?|credentials?)(?:\/|$)/i.test(path);
+    name === 'id_rsa' || name === 'id_ed25519' || name === 'credentials.json' ||
+    name === 'service-account.json' || name === 'secrets.json' ||
+    /\\.(?:pem|key|p8|p12|pfx|keystore|jks|tfstate)$/i.test(name) ||
+    /(^|\\/)(?:secrets?|credentials?)(?:\\/|$)/i.test(path);
 }
 function canonicalJson(value) {
   if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
