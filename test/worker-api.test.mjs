@@ -1659,6 +1659,7 @@ test('chat injects source-bound prior project memory and journals its retrieval'
     assert.match(modelInput, /Keep the existing combat feel and add a ranged enemy/);
     assert.match(modelInput, /previous-session-17/);
     assert.match(modelInput, /Current workspace reads, hashes, tool receipts/);
+    assert.match(modelInput, /\"workspaceRevision\":17/);
     assert.match(modelInput, /HISTORICAL MISSION INDEX IS STILL BACKFILLING/);
     assert.doesNotMatch(modelInput, /PRIVATE OTHER PROJECT|another-project-secret|data:image/);
     assert.match(streamText, /Projektminne laddat/);
