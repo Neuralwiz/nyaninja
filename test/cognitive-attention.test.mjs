@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rankCognitiveAttention } from '../src/core/cognitive-attention.mjs';
 import { createNyaNinjaRuntime } from '../src/core/runtime.mjs';
+import { ToolRegistry } from '../src/core/tool-registry.mjs';
 
 const observed = [{ kind: 'observed', ref: 'journal:r7', digest: 'a'.repeat(64) }];
 const signal = (id, overrides = {}) => ({
@@ -111,4 +112,21 @@ test('verified interrupt keeps the previous mission focus first in the resume qu
   });
   assert.equal(result.focus.id, 'urgent');
   assert.deepEqual(result.ranked.map(item => item.id), ['urgent', 'current', 'later']);
+});
+
+test('runtime automatically evaluates journal attention after a completed agent run', async () => {
+  const runtime = createNyaNinjaRuntime({ runId: 'cognitive-agent-auto-test' });
+  const result = await runtime.runAgent({
+    goal: 'Return a short completion',
+    model: { complete: async () => ({ kind: 'final', text: 'Completed.' }) },
+    registry: new ToolRegistry(),
+    authorizeTool: async () => ({ allowed: true }),
+    answerPolicy: { validate: async () => ({ ok: true }), strip: async text => text }
+  });
+  assert.equal(result.status, 'completed');
+  const attention = runtime.journal.entries.filter(entry => entry.name === 'cognition.attention_evaluated');
+  assert.equal(attention.length, 1);
+  assert.equal(attention[0].status, 'completed');
+  assert.equal(attention[0].output.status, 'no_active_signal');
+  assert.equal(await runtime.journal.verify(), true);
 });

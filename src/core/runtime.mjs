@@ -158,6 +158,7 @@ export function createNyaNinjaRuntime({
     }
     await Promise.all(pendingJournalWrites);
     if (journalWriteError) throw new Error('MISSION_JOURNAL_EVENT_PERSISTENCE_FAILED');
+    await evaluateJournalAttention();
     return result;
   };
 
@@ -280,15 +281,19 @@ export function createNyaNinjaRuntime({
     runMissionTaskGraph: runMissionGraph,
     createMissionTaskWorkspace: createTaskWorkspaceForRun,
     integrateMissionTaskWorkspaceResult: integrateTaskWorkspaceForRun,
-    runAgent: input => runAgent({
-      ...input,
-      runId: input?.runId ?? runId,
-      journal: sharedJournal,
-      idempotency: input?.idempotency ?? idempotency ?? undefined,
-      checkpointStore: input?.checkpointStore ?? agentCheckpointStore ?? undefined,
-      checkpointKey: input?.checkpointKey ?? input?.runId ?? runId,
-      patternEngine
-    }),
+    runAgent: async input => {
+      const result = await runAgent({
+        ...input,
+        runId: input?.runId ?? runId,
+        journal: sharedJournal,
+        idempotency: input?.idempotency ?? idempotency ?? undefined,
+        checkpointStore: input?.checkpointStore ?? agentCheckpointStore ?? undefined,
+        checkpointKey: input?.checkpointKey ?? input?.runId ?? runId,
+        patternEngine
+      });
+      await evaluateJournalAttention();
+      return result;
+    },
     runRepairAgent: input => runRepairAgent({
       ...input,
       projectId: input?.projectId ?? projectId,
